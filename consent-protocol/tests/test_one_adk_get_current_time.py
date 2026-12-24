@@ -41,6 +41,7 @@ def test_public_read_declarations_distinguish_clock_and_timezone_requirements() 
     assert "Listing needs no clock lookup" in outgoing
     assert "sentAt" in outgoing and "unique requestId" in outgoing
     assert "A date alone never authorizes cancellation" in outgoing
+    assert "in an email are not listed here" in outgoing and "ask_email_agent" in outgoing
 
 
 def _context(timezone: str | None = None) -> SimpleNamespace:

@@ -1590,6 +1590,7 @@ def test_planner_is_manifest_owned_hands_receipts_to_one_and_briefs_every_catego
     )
     assert "mention receipts or invoices" in instruction
     assert "stays search_inbox" in instruction
+    assert "looks for one particular email" in instruction
     assert "-category:promotions -category:social" in instruction
     assert "presentation_intent" in instruction
     assert "who sent the latest five" in instruction

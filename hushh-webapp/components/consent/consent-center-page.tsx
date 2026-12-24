@@ -26,6 +26,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   useSyncExternalStore,
   useTransition,
 } from "react";
@@ -41,10 +42,7 @@ import {
   type NegativeNetTerms,
 } from "@/lib/services/scope-commerce-service";
 import { AuthService } from "@/lib/services/auth-service";
-import { AlertDialog, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { scheduleConsentStop } from "@/lib/consent/deferred-consent-revoke";
-import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { ConsentSharingRevokeDialog } from "@/components/consent/consent-sharing-revoke-dialog";
 import { ExternalLink, RefreshCcw, Search } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
@@ -89,6 +87,7 @@ import {
 } from "@/lib/consent";
 
 import { HandshakeTimeline } from "@/components/consent/handshake-timeline";
+import { ConsentHistoryClearDialog } from "@/components/consent/consent-history-clear-dialog";
 import {
   buildConsentTrailEventItems,
   consentHistoryBadgeClassName,
@@ -1219,7 +1218,6 @@ function ConsentEntryDetail({
   onDecideBundle,
   onRevoke,
   onRevokeScope,
-  onSystemLogsCleared,
   activeAction,
   isRequestBusy,
   isScopeBusy,
@@ -1264,7 +1262,6 @@ function ConsentEntryDetail({
   onDeny: (entry: ConsentCenterEntry) => void;
   onRevoke: (entry: ConsentCenterEntry) => void;
   onRevokeScope: (scope: string, requestId?: string) => void;
-  onSystemLogsCleared?: () => void;
   activeAction: ConsentActionState | null;
   isRequestBusy: (requestId?: string | null) => boolean;
   isScopeBusy: (scope?: string | null, requestId?: string | null) => boolean;
@@ -1348,7 +1345,6 @@ function ConsentEntryDetail({
     bundleChosen?.key === bundleMemberKey
       ? bundleChosen.refs
       : new Set(bundleMembers.map(bundleMemberRef));
-  const [logDialog, setLogDialog] = useState<"closed" | "confirm" | "busy" | "failed">("closed");
   const [revokeDialogOpen, setRevokeDialogOpen] = useState(false);
   useEffect(() => {
     // Information owners' requested scopes are selected by default; offers
@@ -1359,10 +1355,9 @@ function ConsentEntryDetail({
     setSelectedOfferedScopes([]);
     disarmDeny();
     setRevokeDialogOpen(false);
-    setLogDialog("closed");
   }, [disarmDeny, entry?.id, requestedProposalKey]);
 
-  const { user: authUser, userId: previewUserId } = useAuth();
+  const { userId: previewUserId } = useAuth();
   const {
     vaultKey: previewVaultKey,
     getVaultOwnerToken: getPreviewVaultOwnerToken,
@@ -2024,63 +2019,12 @@ function ConsentEntryDetail({
       ) : null}
 
       {hasGroupedHistory ? (
-        <div className="space-y-3">
-          {String(entry.counterpart_id || "").toLowerCase() === "personal_agent" ||
-          entry.status === "pod_access_allowed" ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-black/[0.08] bg-[color:var(--app-secondary-surface)] px-4 py-3 dark:border-white/[0.10]">
-              <p className="text-xs leading-5 text-muted-foreground">
-                Routine agent check-ins can be hidden without affecting your consent records.
-              </p>
-              <ActionButton type="button" variant="danger" size="action" onClick={() => setLogDialog("confirm")}>
-                Hide routine check-ins
-              </ActionButton>
-              <AlertDialog open={logDialog !== "closed"} onOpenChange={(open) => {
-                if (!open && logDialog !== "busy") setLogDialog("closed");
-              }}>
-                <TaskAlertDialogContent taskSize="confirm" className="consent-presentation-surface">
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>Hide routine check-ins?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      Routine check-ins will disappear from History. Your sharing decisions will stay.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  {logDialog === "failed" ? (
-                    <p role="alert">Could not hide routine check-ins. Try again.</p>
-                  ) : null}
-                  <AlertDialogFooter>
-                    <AlertDialogCancel disabled={logDialog === "busy"}>Cancel</AlertDialogCancel>
-                    <ActionButton type="button" variant="danger" size="action" disabled={logDialog === "busy"}
-                      onClick={async () => {
-                        const owner = snapshotValidatedAuthSessionOwner();
-                        setLogDialog("busy");
-                        try {
-                          const idToken = await authUser?.getIdToken?.();
-                          if (!idToken || !owner || owner.userId !== previewUserId || !isValidatedAuthSessionOwnerCurrent(owner)) {
-                            setLogDialog("failed");
-                            return;
-                          }
-                          await ConsentCenterService.clearSystemLogs({ idToken, userId: previewUserId });
-                          setLogDialog("closed");
-                          if (isValidatedAuthSessionOwnerCurrent(owner)) onSystemLogsCleared?.();
-                        } catch {
-                          setLogDialog("failed");
-                        }
-                      }}
-                    >
-                      {logDialog === "busy" ? "Hiding…" : "Hide check-ins"}
-                    </ActionButton>
-                  </AlertDialogFooter>
-                </TaskAlertDialogContent>
-              </AlertDialog>
-            </div>
-          ) : null}
-          <ConsentHistoryLifecycleDetails
-            entry={entry}
-            onRevokeScope={onRevokeScope}
-            activeAction={activeAction}
-            isScopeBusy={isScopeBusy}
-          />
-        </div>
+        <ConsentHistoryLifecycleDetails
+          entry={entry}
+          onRevokeScope={onRevokeScope}
+          activeAction={activeAction}
+          isScopeBusy={isScopeBusy}
+        />
       ) : null}
 
       {entry.kind === "history" &&
@@ -2151,6 +2095,7 @@ function ConsentSurfaceListSection({
   onStopEntry,
   onStopEntries,
   isEntryStopBusy,
+  footer,
 }: {
   loading: boolean;
   emptyMessage: string;
@@ -2166,6 +2111,7 @@ function ConsentSurfaceListSection({
   onStopEntry?: (entry: ConsentCenterEntry) => void;
   onStopEntries?: (entries: ConsentCenterEntry[]) => void;
   isEntryStopBusy?: (entry: ConsentCenterEntry) => boolean;
+  footer?: ReactNode;
   pagination: {
     page: number;
     limit: number;
@@ -2291,6 +2237,7 @@ function ConsentSurfaceListSection({
                 />
               );
             })}
+        {footer}
       </div>
       {pagination ? (
         // Pagination rides above the Talk to One bar and the navigation while
@@ -2341,6 +2288,7 @@ export function ConsentCenterPage() {
     : undefined;
   const consentScopeKey = apiActor === "ria" ? "ria" : "one";
   const mode: ConsentManagerMode = "consents";
+  const [clearHistoryOpen, setClearHistoryOpen] = useState(false);
   const tab = resolveConsentTab(searchParams);
   // SwipeViews keeps every pane mounted, so each tab's resource must load only
   // once it has actually been visited (never eagerly on mount) - otherwise a
@@ -4018,6 +3966,10 @@ export function ConsentCenterPage() {
       query: deferredQuery,
       sentDocumentRequests: surface === "requests" && sentDocumentRequests,
     });
+  // Clearing covers the owner's own history, never the adviser view, and a
+  // search shows only part of it.
+  const canClearHistory =
+    !riaOutgoingCompatibilityRoute && !searchValue.trim() && !deferredQuery && previousItems.length > 0;
   const consentOverview =
     summaryData && !deferredQuery
       ? consentOverviewCopy({
@@ -4162,6 +4114,7 @@ export function ConsentCenterPage() {
     if (nativePagination.page > 1) actionRow("previous", "Previous page", nativePagination.onPrevious);
     if (nativePagination.hasMore) actionRow("next", "Next page", nativePagination.onNext);
   }
+  if (tab === "history" && canClearHistory) actionRow("clear-history", "Clear history", () => setClearHistoryOpen(true));
   const connectionsPageData = tab === "connections" ? centerResource.data?.activeConnections : null;
   if (connectionsPageData && (connectionsPageData.page > 1 || connectionsPageData.hasMore || connectionsPageData.totalCount > CONSENT_CENTER_PAGE_SIZE)) {
     nativeRows.push({ id: nativeHandles("page-status"), label: `Page ${connectionsPageData.page} of ${Math.max(1, Math.ceil(connectionsPageData.totalCount / CONSENT_CENTER_PAGE_SIZE))}`, enabled: false, readOnly: true });
@@ -4179,7 +4132,7 @@ export function ConsentCenterPage() {
     !(tab === "connections" && centerResource.data && centerResource.data.activeConnections == null) &&
     searchValue.length <= 256 && nativeRows.length <= 200 && nativeRows.every(row => row.label.length > 0 && row.label.length <= 4096 && (!row.detail || row.detail.length <= 4096) && (!row.trailing || row.trailing.length <= 32));
   const nativeActive = customNativePresentationEnabled() && nativeCurrent() && nativeSupported && !nativeChild &&
-    !selectedId && !selectedBundleId && !isPanelOpen && !rowUnlockPrompt.open;
+    !selectedId && !selectedBundleId && !isPanelOpen && !rowUnlockPrompt.open && !clearHistoryOpen;
   const nativeContent: NativeWorkspaceContent = { workspace: "consent", page: "overview", title: "Access", enabled: nativeActive, backEnabled: false,
     sections: [{ id: nativeHandles("section"), rows: nativeRows }], tabs: { label: "Access", options: tabOptions },
     search: { id: searchId, label: searchPlaceholder, query: searchValue, live: true } };
@@ -4474,6 +4427,19 @@ export function ConsentCenterPage() {
                         setParam({ requestId: consentSelectionId(entry) })
                       }
                       pagination={previousPagination}
+                      footer={canClearHistory ? (
+                        <div className="flex justify-center py-1">
+                          <ActionButton
+                            type="button"
+                            variant="ghost"
+                            size="action"
+                            className="min-h-11 text-[color:var(--app-secondary-label)]"
+                            onClick={() => setClearHistoryOpen(true)}
+                          >
+                            Clear history
+                          </ActionButton>
+                        </div>
+                      ) : null}
                     />
                   </SwipeViews>
                 </div>
@@ -4743,10 +4709,6 @@ export function ConsentCenterPage() {
                   },
                 });
               }}
-              onSystemLogsCleared={() => {
-                closeDetailPanel();
-                reconcileDocumentRequest();
-              }}
               activeAction={activeAction}
               isRequestBusy={isRequestBusy}
               isScopeBusy={isScopeBusy}
@@ -4766,6 +4728,14 @@ export function ConsentCenterPage() {
           onConfirm={() => pendingStopDialog?.onConfirm()}
         />
         <OwnerConsentUnlockPrompt prompt={rowUnlockPrompt} />
+        <ConsentHistoryClearDialog
+          open={clearHistoryOpen}
+          onOpenChange={setClearHistoryOpen}
+          onCleared={() => {
+            setParam({ page: null });
+            reconcileDocumentRequest();
+          }}
+        />
       </SettingsPresentationProvider>
       </>}
     </AppPageShell>
