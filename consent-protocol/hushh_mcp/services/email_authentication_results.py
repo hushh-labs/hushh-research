@@ -20,9 +20,8 @@ Which header to read and who wrote it matter as much:
 - DKIM signing domains (``header.d`` / ``header.i``) are parsed quote-safely
   across all DKIM segments so third-party ``dkim=pass`` signatures are
   distinguished from ``From``-aligned signatures.
-- TLS hop counts inspect only the contiguous provider-trusted ``Received``
-  boundary at the top of the header chain, never sender-injected lower hops or
-  sender-chosen ``from`` hostnames.
+- TLS credit stops at the first provider ingress. Lower Received fields are
+  outside that boundary even if they name the same receiver.
 """
 
 from __future__ import annotations
@@ -31,7 +30,10 @@ import ipaddress
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
+
+from publicsuffixlist import PublicSuffixList
 
 AUTH_METHODS = ("spf", "dkim", "dmarc")
 
@@ -42,80 +44,25 @@ GMAIL_TRUSTED_RECEIVER_SUFFIXES: tuple[str, ...] = (
     "googlemail.com",
 )
 
-_RESULT_RE = re.compile(r"([a-z0-9_-]+)(?:/[0-9]+)?\s*=\s*([a-z0-9_-]+)", re.IGNORECASE)
-_ARC_INSTANCE_RE = re.compile(r"i\s*=\s*[0-9]+", re.IGNORECASE)
+_RESULT_RE = re.compile(
+    r"([a-z0-9_-]+)(?:/[0-9]+)?\s*=\s*([a-z0-9_-]+)(?=\s|$)", re.IGNORECASE | re.ASCII
+)
+_ARC_INSTANCE_RE = re.compile(r"i\s*=\s*(?:[1-9]|[1-4][0-9]|50)", re.IGNORECASE)
+_VERIFIER_RE = re.compile(r'(?:"([a-zA-Z0-9.-]+)"|([a-zA-Z0-9.-]+))(?:\s+1)?')
 _PROP_KEY_RE = re.compile(r"([a-z0-9_-]+\.[a-z0-9_-]+)\s*=\s*", re.IGNORECASE)
 _DOMAIN_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
 )
 _RECEIVED_SPF_RE = re.compile(
-    r"^\s*(pass|fail|softfail|neutral|none|temperror|permerror)\b(?:\s*\(\s*([^:()\s]+)\s*:)?",
+    r"^\s*(pass|fail|softfail|neutral|none|temperror|permerror)(?=\s|\(|;|$)(?:\s*\(\s*([^:()\s]+)\s*:)?",
     re.IGNORECASE,
 )
-_RECEIVED_BY_RE = re.compile(r"(?:^|\s)by\s+([^\s;()]+)", re.IGNORECASE)
-_RECEIVED_FROM_RE = re.compile(r"(?:^|\s)from\s+\S", re.IGNORECASE)
-_TLS_PROTO_RE = re.compile(
-    r"\bwith\s+(?:[a-z0-9]*smtps[a-z0-9]*|lmtps[a-z0-9]*)\b",
-    re.IGNORECASE,
+_RECEIVED_ROUTE_RE = re.compile(
+    r'^(?:from\s+([^\s"();]+)\s+)?by\s+([^\s"();]+)(?=\s|$)(?:\s+with\s+(\S+))?',
+    re.IGNORECASE | re.ASCII,
 )
-_TLS_VERSION_RE = re.compile(
-    r"\b(?:version\s*=\s*)?tls(?:v?1(?:\.[0-3]|_[0-3])?)\b",
-    re.IGNORECASE,
-)
-
-# Common two-label public suffixes so sibling subdomains align on the true
-# organizational domain without ever aligning two distinct domains sharing a
-# registry suffix such as ``bank.co.uk`` vs ``attacker.co.uk``.
-_TWO_LABEL_PUBLIC_SUFFIXES: frozenset[str] = frozenset(
-    {
-        "ac.in",
-        "ac.jp",
-        "ac.nz",
-        "ac.uk",
-        "co.id",
-        "co.il",
-        "co.in",
-        "co.jp",
-        "co.ke",
-        "co.kr",
-        "co.nz",
-        "co.th",
-        "co.uk",
-        "co.za",
-        "com.ae",
-        "com.ar",
-        "com.au",
-        "com.br",
-        "com.cn",
-        "com.co",
-        "com.es",
-        "com.hk",
-        "com.mx",
-        "com.my",
-        "com.ng",
-        "com.pe",
-        "com.ph",
-        "com.pk",
-        "com.sa",
-        "com.sg",
-        "com.tr",
-        "com.tw",
-        "com.ua",
-        "com.vn",
-        "edu.au",
-        "gov.au",
-        "gov.in",
-        "gov.uk",
-        "ne.jp",
-        "net.au",
-        "net.in",
-        "or.jp",
-        "org.au",
-        "org.br",
-        "org.in",
-        "org.nz",
-        "org.uk",
-    }
+_TLS_PROTOCOLS = frozenset(
+    {"smtps", "esmtps", "esmtpsa", "lmtps", "lmtpsa", "utf8smtps", "utf8smtpsa"}
 )
 
 
@@ -141,55 +88,55 @@ class ParsedAuthResults:
 
 
 def _normalize_domain(value: str | None) -> str:
-    candidate = str(value or "").strip().lower().rstrip(".")
-    if not candidate or not _DOMAIN_RE.fullmatch(candidate):
+    candidate = str(value or "").strip().removesuffix(".")
+    if not candidate.isascii() or len(candidate) > 253:
         return ""
-    return candidate
+    candidate = candidate.lower()
+    return candidate if _DOMAIN_RE.fullmatch(candidate) else ""
+
+
+@cache
+def _suffixes() -> PublicSuffixList:
+    # Lazy, package-local data only. Include private suffixes to isolate tenants.
+    return PublicSuffixList(accept_unknown=False)
 
 
 def organizational_domain(domain: str | None) -> str:
-    """Return the relaxed organizational domain, or ``""`` for invalid/suffix inputs."""
+    """Return the registrable domain, excluding public suffixes and unknown registries."""
     norm = _normalize_domain(domain)
-    if not norm:
-        return ""
-    labels = norm.split(".")
-    if len(labels) < 2:
-        return ""
-    tail_two = ".".join(labels[-2:])
-    if tail_two in _TWO_LABEL_PUBLIC_SUFFIXES:
-        if len(labels) < 3:
-            return ""
-        return ".".join(labels[-3:])
-    return tail_two
+    return (_suffixes().privatesuffix(norm) or "") if norm else ""
+
+
+def dkim_alignment(signers: Iterable[str | None], from_domain: str | None) -> bool | None:
+    """Any aligned pass suffices. Only report a mismatch when every signer is known."""
+    author = organizational_domain(from_domain)
+    if not author:
+        return None
+    signing_orgs = {organizational_domain(signer) for signer in signers}
+    if author in signing_orgs:
+        return True
+    return False if signing_orgs and "" not in signing_orgs else None
 
 
 def domains_align(signing_domain: str | None, from_domain: str | None) -> bool:
-    """Return True when ``signing_domain`` and ``from_domain`` share an org domain."""
-    sig_org = organizational_domain(signing_domain)
-    from_org = organizational_domain(from_domain)
-    return bool(sig_org and from_org and sig_org == from_org)
+    """Return True only when both domains are known and aligned."""
+    return dkim_alignment((signing_domain,), from_domain) is True
 
 
 def _domain_from_dkim_identity(header_i: str | None) -> str:
     raw = str(header_i or "").strip().lower()
-    if not raw:
+    if raw.count("@") != 1:
         return ""
-    domain_part = raw.rsplit("@", 1)[-1] if "@" in raw else raw
-    return _normalize_domain(domain_part)
+    return _normalize_domain(raw.partition("@")[2])
 
 
-def topmost_header(raw_headers: Iterable[Any], name: str) -> str:
-    """Return the first non-empty value for ``name`` in provider order."""
+def topmost_header(raw_headers: Iterable[Any], name: str) -> str | None:
+    """Distinguish an absent field from a blank first copy that blocks fallback."""
     wanted = name.lower()
     for entry in raw_headers:
-        if not isinstance(entry, Mapping):
-            continue
-        if str(entry.get("name") or "").strip().lower() != wanted:
-            continue
-        value = str(entry.get("value") or "").strip()
-        if value:
-            return value
-    return ""
+        if isinstance(entry, Mapping) and str(entry.get("name") or "").strip().lower() == wanted:
+            return str(entry.get("value") or "").strip()
+    return None
 
 
 def _resinfo_segments(value: str) -> list[str] | None:
@@ -243,7 +190,7 @@ def _resinfo_segments(value: str) -> list[str] | None:
             quoted = char == '"'
             current.append(char)
     segments.append("".join(current).strip())
-    return [segment for segment in segments if segment]
+    return segments
 
 
 def _parse_resinfo_properties(remainder: str) -> dict[str, str]:
@@ -284,6 +231,7 @@ def _parse_resinfo_properties(remainder: str) -> dict[str, str]:
         key = key_match.group(1).lower()
         idx = key_match.end()
         if idx >= length:
+            props[key] = ""
             break
 
         value_chars: list[str] = []
@@ -305,31 +253,38 @@ def _parse_resinfo_properties(remainder: str) -> dict[str, str]:
                     closed = True
                     break
                 value_chars.append(ch)
-            if not closed:
-                break
+            if not closed or (idx < length and not remainder[idx].isspace()):
+                return {}
         else:
             while idx < length and not remainder[idx].isspace():
                 value_chars.append(remainder[idx])
                 idx += 1
 
-        val = "".join(value_chars).strip()
-        if val and key not in props:
-            props[key] = val
+        # An empty or repeated signing property is ambiguous, never absent.
+        props[key] = "" if key in props else "".join(value_chars).strip()
     return props
 
 
 def parse_authentication_results_details(
     value: str,
+    *,
+    arc: bool | None = None,
 ) -> tuple[str | None, dict[str, str], tuple[DkimSignatureResult, ...]]:
     """Return ``(authserv_id, verdicts, dkim_results)`` from an RFC 8601 value."""
     segments = _resinfo_segments(value)
     if segments is None:
         return None, {}, ()
-    if segments and _ARC_INSTANCE_RE.fullmatch(segments[0]):
+    has_instance = bool(segments and _ARC_INSTANCE_RE.fullmatch(segments[0]))
+    # The generic parser accepts either form. Provider reads know the field name.
+    if arc is not None and arc != has_instance:
+        return None, {}, ()
+    if has_instance:
         segments = segments[1:]
     authserv_id: str | None = None
     if segments and "=" not in segments[0]:
-        authserv_id = segments.pop(0).split()[0].lower().rstrip(".")
+        verifier = _VERIFIER_RE.fullmatch(segments.pop(0))
+        if verifier:
+            authserv_id = _normalize_domain(verifier[1] or verifier[2]) or None
     verdicts: dict[str, str] = {}
     dkim_results: list[DkimSignatureResult] = []
     for segment in segments:
@@ -344,7 +299,10 @@ def parse_authentication_results_details(
             header_d = _normalize_domain(props.get("header.d")) or None
             raw_header_i = props.get("header.i")
             header_i = raw_header_i.strip().lower() if raw_header_i else None
-            signing_domain = header_d or (_domain_from_dkim_identity(header_i) or None)
+            # Only infer a signer from Gmail's identity when no d= was supplied.
+            signing_domain = header_d
+            if "header.d" not in props:
+                signing_domain = _domain_from_dkim_identity(header_i) or None
             dkim_results.append(
                 DkimSignatureResult(
                     result=result,
@@ -355,7 +313,7 @@ def parse_authentication_results_details(
             )
         previous = verdicts.get(method)
         masks_failure = method != "dkim" and previous == "pass" and result != "pass"
-        if previous is None or masks_failure:
+        if previous is None or masks_failure or (method == "dkim" and result == "pass"):
             verdicts[method] = result
     return authserv_id, verdicts, tuple(dkim_results)
 
@@ -367,7 +325,8 @@ def parse_authentication_results(value: str) -> tuple[str | None, dict[str, str]
     values. The authserv-id is ``None`` when the value does not open with one.
     A value that cannot be split safely yields no verdicts at all. When SPF or
     DMARC is reported more than once and the results disagree, a non-pass
-    result wins, so an extra ``pass`` can never mask a real failure.
+    result wins, so an extra ``pass`` can never mask a real failure. DKIM is
+    per signature: one pass suffices, with From alignment reported separately.
     """
     authserv_id, verdicts, _dkim_results = parse_authentication_results_details(value)
     return authserv_id, verdicts
@@ -378,15 +337,12 @@ def is_trusted_authserv_id(
     trusted_authserv_ids: Collection[str],
 ) -> bool:
     """Return True when ``authserv_id`` exactly matches an entry in ``trusted_authserv_ids``."""
-    norm = str(authserv_id or "").strip().lower().rstrip(".")
-    if not norm:
-        return False
-    trusted = {str(item).strip().lower().rstrip(".") for item in trusted_authserv_ids if item}
-    return norm in trusted
+    norm = _normalize_domain(authserv_id)
+    return bool(norm and any(norm == _normalize_domain(item) for item in trusted_authserv_ids))
 
 
 def _trusted_received_spf_domains(trusted_authserv_ids: Collection[str]) -> frozenset[str]:
-    trusted = {str(item).strip().lower().rstrip(".") for item in trusted_authserv_ids if item}
+    trusted = {_normalize_domain(item) for item in trusted_authserv_ids} - {""}
     if "mx.google.com" in trusted:
         trusted.add("google.com")
     return frozenset(trusted)
@@ -408,12 +364,15 @@ def read_auth_details(
     """
     lower = {str(key).lower(): str(value or "") for key, value in headers.items()}
 
-    def _header(name: str) -> str:
+    def _header(name: str) -> str | None:
         if raw_headers:
             return topmost_header(raw_headers, name)
-        return lower.get(name, "").strip()
+        return lower[name].strip() if name in lower else None
 
-    auth_header = _header("authentication-results") or _header("arc-authentication-results")
+    auth_header = _header("authentication-results")
+    arc = auth_header is None
+    if arc:
+        auth_header = _header("arc-authentication-results")
     received_spf = _header("received-spf")
 
     authserv_id: str | None = None
@@ -422,8 +381,10 @@ def read_auth_details(
     authserv_trusted: bool | None = None
     untrusted_reason: str | None = None
 
-    if auth_header:
-        authserv_id, verdicts, dkim_results = parse_authentication_results_details(auth_header)
+    if auth_header is not None:
+        authserv_id, verdicts, dkim_results = parse_authentication_results_details(
+            auth_header, arc=arc
+        )
         if trusted_authserv_ids is not None:
             if is_trusted_authserv_id(authserv_id, trusted_authserv_ids):
                 authserv_trusted = True
@@ -448,9 +409,7 @@ def read_auth_details(
                 spf_match.group(1).lower() if spf_match else received_spf.split()[0].lower()
             )
         elif authserv_trusted is not False:
-            spf_verifier = (
-                str(spf_match.group(2) or "").strip().lower().rstrip(".") if spf_match else ""
-            )
+            spf_verifier = _normalize_domain(spf_match.group(2)) if spf_match else ""
             if spf_match and spf_verifier in _trusted_received_spf_domains(trusted_authserv_ids):
                 verdicts["spf"] = spf_match.group(1).lower()
                 if authserv_trusted is None:
@@ -466,6 +425,10 @@ def read_auth_details(
                         )
                     else:
                         untrusted_reason = "Received-SPF header is missing a trusted verifier id"
+
+    if trusted_authserv_ids is not None and authserv_trusted is None:
+        authserv_trusted = False
+        untrusted_reason = "No trusted receiving verifier was reported"
 
     return ParsedAuthResults(
         authserv_id=authserv_id,
@@ -496,46 +459,6 @@ def read_auth_verdicts(
     return details.authserv_id, details.verdicts
 
 
-def _strip_comments_for_routing(value: str) -> str | None:
-    """Remove RFC 5322 comments before parsing ``from`` / ``by`` routing tokens."""
-    out: list[str] = []
-    depth = 0
-    quoted = False
-    escaped = False
-    for char in value:
-        if escaped:
-            escaped = False
-            if not depth:
-                out.append(char)
-            continue
-        if char == "\\" and (quoted or depth):
-            escaped = True
-            if not depth:
-                out.append(char)
-            continue
-        if quoted:
-            out.append(char)
-            quoted = char != '"'
-            continue
-        if depth:
-            if char == "(":
-                depth += 1
-            elif char == ")":
-                depth -= 1
-                if not depth:
-                    out.append(" ")
-            continue
-        if char == "(":
-            depth = 1
-            out.append(" ")
-        else:
-            quoted = char == '"'
-            out.append(char)
-    if depth != 0 or quoted:
-        return None
-    return "".join(out)
-
-
 def _is_trusted_receiver_domain(
     host: str,
     trusted_suffixes: Sequence[str],
@@ -563,70 +486,6 @@ def _is_ipv6_literal(host: str) -> bool:
         return False
 
 
-def _received_by_tail(hop: str) -> tuple[bool, str | None, str]:
-    """Return ``(has_from_before_by, by_host, raw_tail_from_by)`` for one Received header."""
-    stripped = _strip_comments_for_routing(hop)
-    if stripped is None:
-        return False, None, ""
-    head = stripped.split(";", 1)[0]
-    by_match = _RECEIVED_BY_RE.search(head)
-    if by_match is None:
-        return False, None, ""
-    before_by = head[: by_match.start()]
-    has_from = bool(_RECEIVED_FROM_RE.search(before_by))
-    by_host = by_match.group(1).strip().lower().rstrip(".")
-
-    # Locate the matching top-level ``by`` token in the raw header (skipping comments)
-    # so TLS protocol/version inspection ignores sender-chosen ``from`` hostnames.
-    depth = 0
-    quoted = False
-    escaped = False
-    raw_by_pos = -1
-    length = len(hop)
-    for idx in range(length):
-        ch = hop[idx]
-        if escaped:
-            escaped = False
-            continue
-        if ch == "\\" and (quoted or depth):
-            escaped = True
-            continue
-        if quoted:
-            quoted = ch != '"'
-            continue
-        if depth:
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-            continue
-        if ch == "(":
-            depth = 1
-            continue
-        if ch == '"':
-            quoted = True
-            continue
-        if ch == ";":
-            break
-        if (idx == 0 or hop[idx - 1].isspace()) and hop[idx : idx + 2].lower() == "by":
-            after = idx + 2
-            if after < length and hop[after].isspace():
-                raw_by_pos = idx
-                break
-
-    raw_tail = hop[raw_by_pos:].split(";", 1)[0] if raw_by_pos >= 0 else ""
-    return has_from, by_host, raw_tail
-
-
-def _hop_used_tls(raw_by_tail: str) -> bool:
-    if not raw_by_tail:
-        return False
-    stripped_tail = _strip_comments_for_routing(raw_by_tail)
-    if stripped_tail and _TLS_PROTO_RE.search(stripped_tail):
-        return True
-    return bool(_TLS_VERSION_RE.search(raw_by_tail))
-
-
 def count_trusted_tls_hops(
     received_headers: Sequence[str],
     *,
@@ -636,46 +495,32 @@ def count_trusted_tls_hops(
 
     Returns ``(tls_encrypted_hops, trusted_received_hops)``.
 
-    Walks ``received_headers`` from topmost (mailbox side) downward and stops as
-    soon as a hop leaves ``trusted_receiver_suffixes``. Gmail's top-level
-    internal final-delivery hop (``Received: by <ipv6> with SMTP id ...`` with
-    no ``from`` clause) is allowed to bridge only into a contiguous trusted
-    domain hop below it and never earns TLS credit on its own.
+    A leading Gmail IPv6 delivery trace is provisional and earns no TLS
+    credit. Once the provider records a handoff, no earlier trace can
+    establish another trusted receiver simply by repeating its name.
     """
-    if not received_headers:
-        return 0, 0
-
-    if trusted_receiver_suffixes is None:
-        tls_count = 0
-        for hop in received_headers:
-            _has_from, by_host, raw_tail = _received_by_tail(str(hop or ""))
-            if by_host and _hop_used_tls(raw_tail):
-                tls_count += 1
-        return tls_count, len(received_headers)
-
-    pending_internal_ipv6 = 0
-    saw_trusted_domain = False
-    trusted_hops = 0
+    pending_delivery = 0
     tls_hops = 0
-
     for hop in received_headers:
-        has_from, by_host, raw_tail = _received_by_tail(str(hop or ""))
-        if not by_host:
+        # Inspect only the routing clause, never comments, addresses or the date.
+        segments = _resinfo_segments(str(hop or ""))
+        route = _RECEIVED_ROUTE_RE.match(segments[0]) if segments else None
+        if not route:
+            if trusted_receiver_suffixes is None:
+                continue
             break
-        if _is_trusted_receiver_domain(by_host, trusted_receiver_suffixes):
-            if not saw_trusted_domain and pending_internal_ipv6:
-                trusted_hops += pending_internal_ipv6
-                pending_internal_ipv6 = 0
-            saw_trusted_domain = True
-            trusted_hops += 1
-            if _hop_used_tls(raw_tail):
-                tls_hops += 1
+        sender, receiver, protocol = route.groups()
+        encrypted = int((protocol or "").lower() in _TLS_PROTOCOLS)
+        if trusted_receiver_suffixes is None:
+            tls_hops += encrypted
             continue
-        if not saw_trusted_domain and not has_from and _is_ipv6_literal(by_host):
-            # Internal Gmail delivery hop above mx.google.com; hold until a
-            # real Google-domain hop confirms we are inside Gmail's boundary.
-            pending_internal_ipv6 += 1
+        if _is_trusted_receiver_domain(receiver, trusted_receiver_suffixes):
+            return encrypted, pending_delivery + 1
+        if not sender and not pending_delivery and _is_ipv6_literal(receiver):
+            pending_delivery = 1
             continue
         break
 
-    return tls_hops, trusted_hops
+    if trusted_receiver_suffixes is None:
+        return tls_hops, len(received_headers)
+    return 0, 0
