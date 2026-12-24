@@ -433,4 +433,223 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
       }),
     );
   });
+
+  it("releases the composer lock on failed check-in and failed checkout so follow-up composer replies succeed", async () => {
+    const proposalId = "checkin-error-unlock";
+    const pendingLockRef = { current: null as string | null };
+    let replyHandler: LocationConversationReply | null = null;
+    const published: string[] = [];
+    const onConversationText = vi.fn((text: string) => {
+      published.push(text);
+      if (pendingLockRef.current === proposalId) pendingLockRef.current = null;
+    });
+
+    checkInNearbyMock
+      .mockRejectedValueOnce(new Error("Venue check-in failed"))
+      .mockResolvedValueOnce({ active: true });
+    checkoutNearbyMock
+      .mockRejectedValueOnce(new Error("Checkout unavailable"))
+      .mockResolvedValueOnce({ active: false });
+
+    render(
+      <LocationChatCheckIn
+        proposal={{ id: proposalId, action: "nearby_check_in" }}
+        ownerId="owner-1"
+        token="tok-1"
+        onChanged={vi.fn()}
+        onBack={vi.fn()}
+        onConversationText={onConversationText}
+        onConversationReply={(handler) => {
+          replyHandler = handler;
+        }}
+      />,
+    );
+
+    expect(await screen.findByText("Venue A Coffee")).toBeTruthy();
+
+    // (a) Failed composer-triggered check-in must emit error text and unlock the composer.
+    await act(async () => {
+      expect(
+        dispatchLocationComposerReply({
+          proposalId,
+          submittedText: "yes",
+          handle: replyHandler!,
+          pendingLockRef,
+        }),
+      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+    });
+    await waitFor(() => expect(published).toContain("Venue check-in failed"));
+    expect(pendingLockRef.current).toBeNull();
+
+    // Follow-up composer "yes" must be accepted (not refused) and succeed.
+    await act(async () => {
+      expect(
+        dispatchLocationComposerReply({
+          proposalId,
+          submittedText: "yes",
+          handle: replyHandler!,
+          pendingLockRef,
+        }),
+      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+    });
+    await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(pendingLockRef.current).toBeNull());
+    expect(await screen.findByText("Checked in nearby")).toBeTruthy();
+
+    // (b) Failed composer-triggered checkout must emit error text and unlock the composer.
+    await act(async () => {
+      expect(
+        dispatchLocationComposerReply({
+          proposalId,
+          submittedText: "check out",
+          handle: replyHandler!,
+          pendingLockRef,
+        }),
+      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+    });
+    await waitFor(() => expect(published).toContain("Checkout unavailable"));
+    expect(pendingLockRef.current).toBeNull();
+
+    // Follow-up composer "check out" must be accepted and complete checkout.
+    await act(async () => {
+      expect(
+        dispatchLocationComposerReply({
+          proposalId,
+          submittedText: "check out",
+          handle: replyHandler!,
+          pendingLockRef,
+        }),
+      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+    });
+    await waitFor(() => expect(checkoutNearbyMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(pendingLockRef.current).toBeNull());
+  });
+
+  it("releases the composer lock after composer 'retry' both when discovery resolves with places and when discovery rejects", async () => {
+    // Case 1: empty initial places -> "retry" resolves with places (no mismatch) -> follow-up "yes" succeeds.
+    const okProposalId = "checkin-retry-success";
+    const okLockRef = { current: null as string | null };
+    let okHandler: LocationConversationReply | null = null;
+    const okPublished: string[] = [];
+
+    nearbyPlacesMock.mockResolvedValueOnce([]).mockResolvedValueOnce([VENUE_A, VENUE_B]);
+
+    const first = render(
+      <LocationChatCheckIn
+        proposal={{ id: okProposalId, action: "nearby_check_in" }}
+        ownerId="owner-1"
+        token="tok-1"
+        onChanged={vi.fn()}
+        onBack={vi.fn()}
+        onConversationText={(text) => {
+          okPublished.push(text);
+          if (okLockRef.current === okProposalId) okLockRef.current = null;
+        }}
+        onConversationReply={(handler) => {
+          okHandler = handler;
+        }}
+      />,
+    );
+
+    expect(await screen.findByText(/No nearby places matched/i)).toBeTruthy();
+    await act(async () => {
+      expect(
+        dispatchLocationComposerReply({
+          proposalId: okProposalId,
+          submittedText: "retry",
+          handle: okHandler!,
+          pendingLockRef: okLockRef,
+        }),
+      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+    });
+
+    expect(await screen.findByText("Venue A Coffee")).toBeTruthy();
+    await waitFor(() =>
+      expect(okPublished.some((line) => /Found 2 nearby places starting with Venue A Coffee/i.test(line))).toBe(true),
+    );
+    expect(okLockRef.current).toBeNull();
+
+    // Immediate follow-up "yes" must be accepted and submit Venue A.
+    await act(async () => {
+      expect(
+        dispatchLocationComposerReply({
+          proposalId: okProposalId,
+          submittedText: "yes",
+          handle: okHandler!,
+          pendingLockRef: okLockRef,
+        }),
+      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+    });
+    await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
+    expect(checkInNearbyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ placeId: "place-venue-a", durationMinutes: 60, consentAccepted: true }),
+    );
+    first.unmount();
+
+    // Case 2: empty initial places -> "retry" rejects -> emits error text and unlocks follow-up composer reply.
+    vi.clearAllMocks();
+    getPermissionStateMock.mockResolvedValue({ state: "granted", precise: true });
+    getNearbyPresenceMock.mockResolvedValue({ presence: null, attendees: [] });
+    captureCurrentPositionMock.mockResolvedValue({
+      latitude: 18.559,
+      longitude: 73.786,
+      accuracyM: 10,
+      capturedAt: new Date().toISOString(),
+      sourcePlatform: "web",
+    });
+    nearbyPlacesMock
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error("Nearby lookup timed out"));
+
+    const errProposalId = "checkin-retry-error";
+    const errLockRef = { current: null as string | null };
+    let errHandler: LocationConversationReply | null = null;
+    const errPublished: string[] = [];
+    const onBack = vi.fn();
+
+    render(
+      <LocationChatCheckIn
+        proposal={{ id: errProposalId, action: "nearby_check_in" }}
+        ownerId="owner-1"
+        token="tok-1"
+        onChanged={vi.fn()}
+        onBack={onBack}
+        onConversationText={(text) => {
+          errPublished.push(text);
+          if (errLockRef.current === errProposalId) errLockRef.current = null;
+        }}
+        onConversationReply={(handler) => {
+          errHandler = handler;
+        }}
+      />,
+    );
+
+    expect(await screen.findByText(/No nearby places matched/i)).toBeTruthy();
+    await act(async () => {
+      expect(
+        dispatchLocationComposerReply({
+          proposalId: errProposalId,
+          submittedText: "retry",
+          handle: errHandler!,
+          pendingLockRef: errLockRef,
+        }),
+      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+    });
+
+    await waitFor(() => expect(errPublished).toContain("Nearby lookup timed out"));
+    expect(errLockRef.current).toBeNull();
+
+    // Follow-up "cancel" must be accepted immediately after the failed retry.
+    await act(async () => {
+      expect(
+        dispatchLocationComposerReply({
+          proposalId: errProposalId,
+          submittedText: "cancel",
+          handle: errHandler!,
+          pendingLockRef: errLockRef,
+        }),
+      ).toEqual({ status: "handled", immediate: true, assistantText: "Closed check-in." });
+    });
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
 });
