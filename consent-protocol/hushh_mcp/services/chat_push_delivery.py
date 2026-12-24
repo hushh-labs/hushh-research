@@ -178,6 +178,13 @@ def deliver_chat_push(
     eligible: Callable[..., bool] | None = None,
 ) -> bool:
     started = time.monotonic()
+    from hushh_mcp.services.omnichannel_notification_engine import (
+        background_push_disabled,
+        check_transactional_push_allowed_conn,
+    )
+
+    if background_push_disabled():
+        return False
     from api.utils.firebase_admin import ensure_firebase_admin
 
     configured, _ = ensure_firebase_admin()
@@ -203,6 +210,14 @@ def deliver_chat_push(
 
     complete = True
     with db.engine.begin() as conn:
+        if not check_transactional_push_allowed_conn(
+            conn,
+            user,
+            notification_type=kind,
+            data=data,
+            show_alert=True,
+        ):
+            return True
         conn.execute(
             text(
                 "DELETE FROM chat_push_device_deliveries WHERE accepted_at < now() - interval '3 days'"
