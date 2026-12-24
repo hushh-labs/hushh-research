@@ -225,6 +225,7 @@ tests/services/test_drive_live_query_lifecycle.py
 tests/services/test_connector_feature_admission.py
 tests/test_external_connector_oauth_routes.py
 tests/services/test_gmail_metadata_reader.py
+tests/services/test_mail_found_answer.py
 tests/services/test_gmail_chat_tools.py
 tests/test_gmail_skill_follow_up.py
 tests/services/test_email_delegated_read.py
@@ -377,6 +378,7 @@ tests/test_finance_optimize_realtime_contract.py
 tests/test_portfolio_stream_quality_rules.py
 tests/test_portfolio_import_gene_runtime.py
 tests/test_portfolio_import_incremental.py
+tests/test_portfolio_import_log_fields.py
 tests/test_stream_path_query_bounds_cwe400.py
 tests/performance/test_market_cache_instrumentation.py
 tests/test_llm_operon_stream_error_leak.py
@@ -1872,6 +1874,7 @@ tests/test_pod_prefix_storage_gateway.py
 tests/test_pod_capability_broker.py
 tests/test_pod_activation_and_upgrade_clearance.py
 tests/services/test_pod_workspace_9511.py
+tests/services/test_pod_workspace_jobs_wave2.py
 tests/test_pooled_sandbox_cutover.py
 
 # Wave 17 Dev Horizontal Umbrella Cell scale-out and 14-day two-key source-pod retirement policy.

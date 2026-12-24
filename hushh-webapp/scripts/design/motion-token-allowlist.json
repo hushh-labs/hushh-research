@@ -19,7 +19,7 @@
       "components/agent/consent/shared-with-you-card-view.tsx": 2,
       "components/agent/email-delivery-history-card.tsx": 1,
       "components/agent/one-agent-profile-sheet.module.css": 2,
-      "components/agent/one-agent-profile-sheet.tsx": 3,
+      "components/agent/one-agent-profile-sheet.tsx": 2,
       "components/agent/one-model-connection.tsx": 1,
       "components/agent/workspace/agent-bubble.tsx": 2,
       "components/app-ui/command-fields.tsx": 1,
