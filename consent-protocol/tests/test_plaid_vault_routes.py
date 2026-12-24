@@ -832,6 +832,64 @@ def test_remove_is_idempotent_for_an_already_removed_item(authed_client, monkeyp
     assert response.json() == {"removed": True}
 
 
+def test_remove_treats_invalid_access_token_in_matching_env_as_removed(authed_client, monkeypatch):
+    _use(
+        monkeypatch,
+        _FakePlaid({"/item/remove": [_plaid_error("INVALID_ACCESS_TOKEN", "INVALID_INPUT")]}),
+    )
+
+    response = authed_client.post(f"{_BASE}/remove", json={"access_token": _ACCESS_TOKEN})
+
+    assert response.status_code == 200
+    assert response.json() == {"removed": True}
+    assert _ACCESS_TOKEN not in response.text
+
+
+def test_remove_rejects_invalid_access_token_from_other_env(authed_client, monkeypatch):
+    other_env_token = "access-production-11111111-2222-3333-4444-555555555555"  # noqa: S105
+    _use(
+        monkeypatch,
+        _FakePlaid({"/item/remove": [_plaid_error("INVALID_ACCESS_TOKEN", "INVALID_INPUT")]}),
+    )
+
+    response = authed_client.post(f"{_BASE}/remove", json={"access_token": other_env_token})
+
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "INVALID_ACCESS_TOKEN"
+    assert other_env_token not in response.text
+
+
+def test_remove_uses_effective_plaid_environment_over_config_on_fallback(
+    authed_client, monkeypatch
+):
+    prod_token = "access-production-11111111-2222-3333-4444-555555555555"  # noqa: S105
+    monkeypatch.setattr(
+        plaid_vault,
+        "_plaid_config",
+        lambda: replace(
+            _config(), environment="production", base_url="https://production.plaid.com"
+        ),
+    )
+    fallback_error = PlaidApiError(
+        message="invalid token on sandbox fallback",
+        status_code=400,
+        error_code="INVALID_ACCESS_TOKEN",
+        error_type="INVALID_INPUT",
+        environment="sandbox",
+    )
+    monkeypatch.setattr(
+        plaid_vault,
+        "_plaid_client",
+        lambda: _FakePlaid({"/item/remove": [fallback_error]}),
+    )
+
+    response = authed_client.post(f"{_BASE}/remove", json={"access_token": prod_token})
+
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "INVALID_ACCESS_TOKEN"
+    assert prod_token not in response.text
+
+
 # ---------------------------------------------------------------------------
 # Auth, storage and logging guarantees
 # ---------------------------------------------------------------------------
