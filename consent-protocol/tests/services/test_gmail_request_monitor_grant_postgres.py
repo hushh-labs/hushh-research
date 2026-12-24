@@ -63,8 +63,8 @@ LEGACY_DISABLE = """
     WHERE user_id = $1
 """
 
-EXPAND = (MIGRATIONS / "502_gmail_request_monitor_expand.sql").read_text()
-RETAIN = (MIGRATIONS / "rollback/502_gmail_request_monitor_expand.rollback.sql").read_text()
+EXPAND = (MIGRATIONS / "503_gmail_request_monitor_expand.sql").read_text()
+RETAIN = (MIGRATIONS / "rollback/503_gmail_request_monitor_expand.rollback.sql").read_text()
 
 
 async def _exercise_dark_expansion(pool, conn):
@@ -188,7 +188,7 @@ async def test_dark_preparation_requires_applied_source_and_actual_erasure_repai
             for change in (
                 "UPDATE schema_migrations SET status='failed' WHERE migration_id='501'",
                 "DELETE FROM schema_migrations WHERE migration_id='501'",
-                "UPDATE schema_migrations SET migration_id='497' WHERE migration_id='502'",
+                "UPDATE schema_migrations SET migration_id='497' WHERE migration_id='503'",
                 "UPDATE schema_migrations SET checksum_sha256=repeat('0',64) WHERE migration_id='496'",
             ):
                 savepoint = conn.transaction()

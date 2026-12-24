@@ -12,8 +12,8 @@ import pytest
 from tests.test_dev_migration_lane import DB_DIR, _load_ops_module
 
 ROOT = DB_DIR.parents[1]
-DARK = _load_ops_module("schema_502", "scripts/ops/dark_stage_schema.py")
-GUARD = _load_ops_module("guard_502", "scripts/ops/db_migration_release_guard.py")
+DARK = _load_ops_module("schema_503", "scripts/ops/dark_stage_schema.py")
+GUARD = _load_ops_module("guard_503", "scripts/ops/db_migration_release_guard.py")
 
 
 def inputs():
@@ -45,7 +45,7 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
     )
     assert not errors
     assert selected == [f for f in manifest["ordered_migrations"] if f != DARK.STRICT]
-    assert [f[:3] for f in selected[-6:]] == ["495", "496", "498", "500", "501", "502"]
+    assert [f[:3] for f in selected[-7:]] == ["495", "496", "498", "500", "501", "502", "503"]
     assert not any(f.startswith(("491_", "499_")) for f in selected)
     assert GUARD._load_contract(contract_path) == (schema, [])
     assert (
@@ -55,11 +55,15 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
 
 def test_dark_view_rejects_an_unexpected_base_or_incomplete_contract():
     m, c = inputs()
-    for index in (0, -6, -2, -1):
+    for index in (0, -7, -2, -1):
         broken = copy.deepcopy(m)
         broken["ordered_migrations"].pop(index)
         with pytest.raises(ValueError):
             DARK.dark_view(broken, c)
+    missing_history = copy.deepcopy(c)
+    missing_history["required_tables"]["actor_profiles"].remove("consent_history_cleared_at")
+    with pytest.raises(ValueError):
+        DARK.dark_view(m, missing_history)
     c["required_tables"]["gmail_personal_information_requests"].remove("monitor_retired")
     with pytest.raises(ValueError):
         DARK.dark_view(m, c)
