@@ -281,15 +281,14 @@ class FeedAttentionService:
         urgent_in_cases = sum(1 for case in cases if is_urgent_case(case, now))
         total_urgent = len(selection.live) + urgent_in_cases
         if view == "for_you" and cursor is None:
-            # First load shows latest 5 cards (or all urgent if > 5 urgent).
-            min_initial = max(
-                max(0, self.config.act_today_cap - len(selection.live)),
-                urgent_in_cases,
-            )
-            requested = min_initial if limit is None else max(1, min(limit, 100))
-            size = max(requested, urgent_in_cases)
+            # First load (and full-budget refreshes) enforce one consistent total
+            # visible budget across live alerts + action cards, while always showing
+            # every urgent card if urgent count exceeds the budget.
+            target_total = self.config.act_today_cap if limit is None else max(1, min(limit, 50))
+            slots_for_items = max(0, target_total - len(selection.live))
+            size = max(slots_for_items, urgent_in_cases)
         else:
-            size = max(1, min(limit if limit is not None else 20, 100))
+            size = max(1, min(limit if limit is not None else 20, 50))
         page = cases[offset : offset + size]
         remaining_count = max(0, len(cases) - (offset + len(page)))
         all_action_cases = [*selection.live, *selection.needs_you]

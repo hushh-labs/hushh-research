@@ -561,22 +561,37 @@ def select_attention(
         if selected is None:
             break
         result.visible.append(selected)
-    # A settled schedule failure cannot be deferred into quiet overflow.
+    # A settled schedule failure or action-needed card cannot be deferred into digest.
     protected = [case for case in remaining if case.protected]
     result.visible.extend(protected)
     result.digest = sorted(
-        [*deferred_digest, *(case for case in remaining if not case.protected)],
+        [
+            *deferred_digest,
+            *(
+                case
+                for case in remaining
+                if not case.protected and not is_action_required_case(case)
+            ),
+        ],
         key=order,
     )
     result.live.sort(key=order)
+
     # Action-needed inbox: urgent (SOS/blocking failures/deadlines <24h) pinned on top,
-    # followed by latest remaining action-needed cards; never dropped into a digest.
-    result.needs_you.sort(
-        key=lambda case: (
-            0 if is_urgent_case(case, now) else 1,
-            order(case),
-        )
-    )
+    # followed by non-urgent action-needed cards sorted strictly newest-first.
+    def needs_you_order(case: AttentionCase) -> tuple:
+        if is_urgent_case(case, now):
+            deadlines = [row.urgency_deadline for row in case.events if row.urgency_deadline]
+            return (
+                0,
+                0 if case.protected else 1,
+                min(deadlines).timestamp() if deadlines else float("inf"),
+                -case.latest.occurred_at.timestamp(),
+                case.id,
+            )
+        return (1, 0, 0.0, -case.latest.occurred_at.timestamp(), case.id)
+
+    result.needs_you.sort(key=needs_you_order)
     # Following is strictly chronological newest-first (no engagement ranking).
     result.following.sort(key=lambda case: (-case.latest.occurred_at.timestamp(), case.id))
     return result

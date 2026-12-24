@@ -344,3 +344,61 @@ it("shows retry state when preferences fail to load and serializes rapid prefere
   expect(screen.getByRole("button", { name: "08:00" })).toHaveAttribute("aria-pressed", "true");
   view.unmount();
 });
+
+it("opens grouped connection review instead of silently accepting an unspecified request and never marks navigation Done", async () => {
+  const acceptFirst = vi.fn().mockResolvedValue(undefined);
+  const groupedCard = {
+    id: "9".repeat(64), material_version: "c".repeat(64), intent: "review_connections",
+    agent: "connections", state: "pending", why: "2 requests need your review", child_count: 2,
+    needs_you: true, at: "2026-12-24T09:00:00Z",
+    children: [
+      { source_id: "req-a", operation_key: "connection-request:req-a", state: "pending" },
+      { source_id: "req-b", operation_key: "connection-request:req-b", state: "pending" },
+    ],
+  };
+  const actions: FeedActionable[] = [
+    {
+      id: "connection:req-a",
+      operationKey: "connection-request:req-a",
+      title: "Alice",
+      description: "Wants to connect",
+      icon: () => null,
+      iconTone: "capability",
+      sortAt: 2,
+      actions: [{ key: "confirm", label: "Confirm", tone: "primary", run: acceptFirst }],
+    },
+    {
+      id: "connection:req-b",
+      operationKey: "connection-request:req-b",
+      title: "Bob",
+      description: "Wants to connect",
+      icon: () => null,
+      iconTone: "capability",
+      sortAt: 1,
+      actions: [{ key: "confirm", label: "Confirm", tone: "primary", run: vi.fn() }],
+    },
+  ];
+  mocks.attentionPage.mockResolvedValue({
+    items: [groupedCard], live: [], next_cursor: null, remaining_count: 0,
+    covered_operation_keys: ["connection-request:req-a", "connection-request:req-b"],
+    view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+  });
+  mocks.attentionDetail.mockResolvedValue(groupedCard);
+  mocks.attentionFeedback.mockResolvedValue({ ok: true });
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={actions} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+
+  expect(await screen.findByText("2 requests need you")).toBeInTheDocument();
+  // Grouped card must NOT bind Confirm directly to an arbitrary child.
+  expect(screen.queryByRole("button", { name: /Confirm/i })).not.toBeInTheDocument();
+  const reviewBtn = screen.getByRole("button", { name: "Review 2 requests" });
+  fireEvent.click(reviewBtn);
+  expect(acceptFirst).not.toHaveBeenCalled();
+  // Opening grouped review is navigation, not a settled mutation: never show "Done".
+  expect(screen.queryByText("Done")).not.toBeInTheDocument();
+  await waitFor(() => expect(mocks.attentionDetail).toHaveBeenCalledWith(expect.anything(), "9".repeat(64)));
+  view.unmount();
+});

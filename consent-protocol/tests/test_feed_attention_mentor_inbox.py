@@ -193,3 +193,112 @@ def test_mentor_req_2_and_3_page_first_load_five_all_urgent_and_show_more_one_pe
     assert len(urgent_first["items"]) == 6
     assert urgent_first["remaining_count"] == 0
     assert urgent_first["urgent_count"] == 6
+
+
+def test_non_urgent_actions_sort_newest_first_and_never_leak_into_digest():
+    # A 6-hour-old non-urgent action due in 3 days must rank AFTER a brand-new undated action,
+    # and a 3rd same-source action must never leak into selection.digest.
+    older_with_far_deadline = _ev(
+        "old-far-deadline",
+        occurred_at=NOW - timedelta(hours=6),
+        urgency_deadline=NOW + timedelta(days=3),
+    )
+    newer_undated = _ev(
+        "new-undated",
+        occurred_at=NOW - timedelta(minutes=2),
+        urgency_deadline=None,
+    )
+    third_same_source = _ev(
+        "third-same-source",
+        occurred_at=NOW - timedelta(hours=1),
+        urgency_deadline=None,
+    )
+    selection = select_attention(
+        [older_with_far_deadline, newer_undated, third_same_source], [], NOW, CONFIG
+    )
+    assert [c.latest.source_id for c in selection.needs_you] == [
+        "new-undated",
+        "third-same-source",
+        "old-far-deadline",
+    ]
+    assert selection.digest == []
+
+
+def test_for_you_explicit_limit_enforces_consistent_total_budget_with_live_alerts(monkeypatch):
+    class _FakeStore:
+        def runtime(self, owner):
+            return {"enabled": True, "revision": "1"}
+
+        def states(self, owner):
+            return {}
+
+        def feedback(self, owner, states):
+            return []
+
+        def load_preferences(self, owner, *, default_digest_times):
+            return AttentionPreferences(digest_times=default_digest_times)
+
+    class _FakeReader:
+        def _get_db(self):
+            return None
+
+        def _to_item(self, row, owner):
+            return None
+
+    service = FeedAttentionService(_FakeReader(), clock=lambda: NOW)
+    service.store = _FakeStore()
+
+    live_events = [
+        _ev(
+            f"sos-{i}",
+            receipt_id=f"live-{i}",
+            intent="emergency_alert",
+            subagent="location",
+            active_emergency=True,
+            sensitivity="safety",
+            confirmed=True,
+            materiality="emergency",
+            actionability="act",
+            state="active",
+            occurred_at=NOW - timedelta(minutes=i),
+        )
+        for i in range(2)
+    ]
+    normal_events = [
+        _ev(f"req-{i}", receipt_id=f"norm-{i}", occurred_at=NOW - timedelta(minutes=10 + i))
+        for i in range(8)
+    ]
+    all_events = [*live_events, *normal_events]
+    rows_by_id = {
+        ev.receipt_id: {
+            "id": ev.receipt_id,
+            "user_id": "owner-1",
+            "thread_key": f"op:{ev.source_id}",
+            "read_at": None,
+        }
+        for ev in all_events
+    }
+    monkeypatch.setattr(
+        service,
+        "_snapshot",
+        lambda owner: (
+            NOW,
+            all_events,
+            rows_by_id,
+            {},
+            AttentionPreferences(),
+            select_attention(all_events, [], NOW, CONFIG),
+        ),
+    )
+
+    # First load: 2 live + 3 items = 5 total.
+    first = service.page("owner-1", view="for_you")
+    assert len(first["live"]) == 2
+    assert len(first["items"]) == 3
+    assert first["remaining_count"] == 5
+
+    # Refresh with explicit total budget limit=6: 2 live + 4 items = 6 total (never 2 + 6 = 8).
+    refreshed = service.page("owner-1", view="for_you", limit=6)
+    assert len(refreshed["live"]) == 2
+    assert len(refreshed["items"]) == 4
+    assert refreshed["remaining_count"] == 4
