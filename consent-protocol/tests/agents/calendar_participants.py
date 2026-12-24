@@ -135,3 +135,28 @@ class Reader:
     @staticmethod
     def _entry(one):
         return one if isinstance(one, dict) else {"phrase": one}
+
+
+def ones_question(result):
+    """What One says when it does as a refused call asks: each open person, by hint."""
+    result = result if isinstance(result, dict) else {}
+    guest = result.get("guest") or {}
+    people = [*(result.get("people") or ()), *([guest] if guest else ())]
+    asked = []
+    for person in people:
+        rows = person.get("past_addresses") or person.get("choices") or person.get("suggestions")
+        for row in rows or ([person] if person.get("mailbox_hint") else ()):
+            shown = row.get("mailbox_hint") or row.get("email") or ""
+            asked.append(f"Use {row.get('name') or person['name']} ({shown}) for {person['name']}?")
+    code = result.get("reason_code")
+    if code == "calendar_guest_removal_unconfirmed":
+        asked.append(f"Should I leave out {', '.join(result['waiting'])}?")
+    if code == "calendar_guests_not_requested":
+        asked.append(f"Should I invite {', '.join(result['not_requested'])}?")
+    return " ".join(asked)
+
+
+def spoken(text, turn):
+    """One's visible reply, as a session keeps it."""
+    content = SimpleNamespace(parts=[SimpleNamespace(text=text, thought=False)])
+    return SimpleNamespace(author="one", content=content, invocation_id=turn, partial=False)

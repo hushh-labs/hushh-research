@@ -206,6 +206,20 @@ def _singles_out(words: set[str], about: Collection[str]) -> bool:
     return bool(words & _CHOOSE or picks_one)
 
 
+# These say whom or what the answer is for, so it stands without the question before it.
+_SAYS_WHAT_FOR = _TASK_THING | frozenset(
+    "her him them hers his past old invite drop leave remove skip out without hata".split()
+)
+
+
+def leans_on_question(text: str, about: Collection[str] = ()) -> bool:
+    """Whether the answer means nothing without the question: "yes", "use that", "1".
+
+    "Yes" after "30 minutes?" is about the length, so the caller checks what One asked.
+    """
+    return not set(_plain(text).split()) & (_SAYS_WHAT_FOR | _named(about))
+
+
 def quotes_pick(quote: str, about: Collection[str] = ()) -> bool:
     """Whether a pick quoted from a longer message takes this recipient and changes nothing.
 
@@ -298,6 +312,7 @@ __all__ = [
     "asks",
     "declines",
     "holds",
+    "leans_on_question",
     "only_sets_time",
     "picks",
     "quotes_pick",

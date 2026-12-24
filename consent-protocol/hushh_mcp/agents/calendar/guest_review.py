@@ -44,6 +44,7 @@ from pydantic import (
 
 from hushh_mcp.agents.calendar import owner_answer
 from hushh_mcp.agents.calendar.guest_resolution import guest_question
+from hushh_mcp.agents.calendar.last_question import Purpose, asked_about
 from hushh_mcp.agents.calendar.participant_intake import (
     Chosen,
     Participant,
@@ -531,12 +532,37 @@ class _Words:
         """Whether the current message is the owner's very next one after that turn."""
         return bool(turn) and bool(self._prior) and self._prior[-1][0] == turn
 
-    def answers_offer(self, turns: Collection[str], names: Collection[str], address: str) -> bool:
+    def answers(
+        self,
+        names: Collection[str],
+        address: str = "",
+        *,
+        purpose: Purpose = "take",
+        about: Collection[str] = (),
+    ) -> bool:
+        """Whether the owner's message is about this person, not about something else One asked.
+
+        "Yes" and "use that" are read with One's last question: after "30 minutes?" they take
+        no address, invite nobody and leave nobody out.
+        """
+        if not owner_answer.leans_on_question(self.current, [*names, *about]):
+            return True
+        return asked_about(self._reply, names, address, purpose=purpose)
+
+    def answers_offer(
+        self,
+        turns: Collection[str],
+        names: Collection[str],
+        address: str,
+        about: Collection[str] = (),
+    ) -> bool:
         """Whether the current message comes right after this address was put to the owner.
 
         One may answer an edit in words alone and ask about the same address again. That
         reply counts when it shows the person and the mailbox the server offered earlier.
         """
+        if not self.answers(names, address, about=about):
+            return False
         if any(self.follows(turn) for turn in turns):
             return True
         hint = mailbox_hint(address).casefold()
@@ -824,6 +850,7 @@ def _chose(
     return (
         len(names) == 1
         and any(words.follows(turn) for turn in earlier)
+        and words.answers([label, *names], about=offered_words(label, rows))
         and owner_answer.approves(words.current, offered_words(label, rows))
     )
 
@@ -940,7 +967,7 @@ def _took_past_address(guest: Guest, words: _Words, evidence: _Evidence, *, alon
     if (
         not taken
         and len(rows) == 1
-        and words.answers_offer(earlier, shown_as, str(rows[0].get("email") or ""))
+        and words.answers_offer(earlier, shown_as, str(rows[0].get("email") or ""), about)
     ):
         # One suggestion and the owner's very next words: a plain yes, or a quoted pick of it.
         agreed = owner_answer.approves(words.current, about)
@@ -973,7 +1000,10 @@ def _took_asked_address(roster: GuestRoster | None, words: _Words) -> str:
     if not words.follows(asked.invocation_id):
         return ""
     for row in opened_rows(asked.held, roster.owner_id, roster.conversation_id):
-        if owner_answer.approves(words.current, offered_words(row["name"], [row])):
+        about = offered_words(row["name"], [row])
+        if owner_answer.approves(words.current, about) and words.answers(
+            [row["name"]], row["email"], about=about
+        ):
             return f"{row['name']} <{row['email']}>" if row["name"] else str(row["email"])
     return ""
 
@@ -1019,11 +1049,13 @@ def _contact_settled(pick: ContactPick, guest: Guest, words: _Words, evidence: _
         return True
     last_shown = [turn for turn in (*guest.offered, pick.shown_in) if turn != words.turn]
     about = offered_words(pick.searched, [dict(mine, source=CONTACTS)])
-    return (
-        len(pick.options) == 1
-        and words.answers_offer(last_shown, [pick.searched], pick.email)
-        and owner_answer.approves(words.current, about)
+    if len(pick.options) > 1 or not owner_answer.approves(words.current, about):
+        return False
+    # One contact was found, so "Did you mean Lani Kim?" names them without the mailbox.
+    named = any(map(words.follows, last_shown)) and words.answers(
+        [pick.searched, mine["name"]], about=about
     )
+    return named or words.answers_offer(last_shown, [pick.searched], pick.email, about)
 
 
 class Review(NamedTuple):
@@ -1406,7 +1438,11 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             _covers(one, roster.left_out) or any(_mentions(one, text) for text in evidence.removed)
         ):
             continue  # The owner's own words already left them out.
-        if not (just_asked("remove", [label]) and owner_answer.agrees_to_remove(words.current)):
+        if not (
+            just_asked("remove", [label])
+            and owner_answer.agrees_to_remove(words.current)
+            and words.answers([label], purpose="leave_out")
+        ):
             unproven.append(label)
             continue
         for name in [label, *(n for n in roster.unplaced if _covers(n, [one, label]))]:
@@ -1578,8 +1614,11 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             )
             for option in options
         )
-        agreed = just_asked("address", [address]) and owner_answer.approves(
-            words.current, offered_words(name, [{"email": address, "source": EARLIER_READ}])
+        about = offered_words(name, [{"email": address, "source": EARLIER_READ}])
+        agreed = (
+            just_asked("address", [address])
+            and owner_answer.approves(words.current, about)
+            and words.answers([name or said_as], address, about=about)
         )
         ambiguous = match is not None and match.status == "ambiguous"
         singled_out = _picked(address, said_as, options, evidence.picks) or (
@@ -1637,8 +1676,10 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         if not guest.asked:
             unrequested.append(guest.name)
     if unrequested:
-        agreed = just_asked("invite", unrequested) and owner_answer.approves(
-            words.current, unrequested, to_invite=True
+        agreed = (
+            just_asked("invite", unrequested)
+            and owner_answer.approves(words.current, unrequested, to_invite=True)
+            and words.answers(unrequested)
         )
         for guest in guests:
             guest.asked = guest.asked or (guest.name if agreed else "")
