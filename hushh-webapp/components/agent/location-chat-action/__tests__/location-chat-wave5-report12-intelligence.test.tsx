@@ -266,9 +266,19 @@ describe("Wave 5 Report 12 + GPS-grounded Check-In intelligence", () => {
     expect(latestReplyHandler!("pune")).toBe(false);
     expect(checkInNearbyMock).not.toHaveBeenCalled();
 
-    // Intentional exact venue name checks in cleanly.
+    // Typing a venue name selects it and asks for explicit confirmation before publishing.
     await act(async () => {
-      expect(latestReplyHandler!("Third Wave Baner")).toBe(true);
+      expect(latestReplyHandler!("Third Wave Baner")).toEqual({
+        handled: true,
+        immediateReplyText:
+          'Selected Third Wave Baner for 1 hour. Reply "yes" or tap Check in here to confirm.',
+      });
+    });
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+
+    // Explicit "yes" checks in at the selected venue cleanly.
+    await act(async () => {
+      expect(latestReplyHandler!("yes")).toBe(true);
     });
     await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
     expect(checkInNearbyMock).toHaveBeenCalledWith(

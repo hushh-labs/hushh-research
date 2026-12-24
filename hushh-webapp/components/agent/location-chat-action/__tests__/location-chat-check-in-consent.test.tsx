@@ -738,4 +738,90 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     );
     await waitFor(() => expect(pendingLockRef.current).toBeNull());
   });
+
+  it("selects a typed venue name or question ('Venue B Bakery?') without auto-submitting, keeps composer unlocked, and confirms only on explicit 'yes'", async () => {
+    const proposalId = "checkin-typed-venue-confirm";
+    const pendingLockRef = { current: null as string | null };
+    let replyHandler: LocationConversationReply | null = null;
+
+    render(
+      <LocationChatCheckIn
+        proposal={{ id: proposalId, action: "nearby_check_in" }}
+        ownerId="owner-1"
+        token="tok-1"
+        onChanged={vi.fn()}
+        onBack={vi.fn()}
+        onConversationText={() => {
+          if (pendingLockRef.current === proposalId) pendingLockRef.current = null;
+        }}
+        onConversationReply={(handler) => {
+          replyHandler = handler;
+        }}
+      />,
+    );
+
+    expect(await screen.findByText("Venue B Bakery")).toBeTruthy();
+    expect(replyHandler).not.toBeNull();
+
+    // A typed venue question such as "Venue B Bakery?" must select locally and ask for confirmation without broadcasting.
+    let questionStep: ReturnType<typeof dispatchLocationComposerReply> | undefined;
+    await act(async () => {
+      questionStep = dispatchLocationComposerReply({
+        proposalId,
+        submittedText: "Venue B Bakery?",
+        handle: replyHandler!,
+        pendingLockRef,
+      });
+    });
+    expect(questionStep).toEqual({
+      status: "handled",
+      immediate: true,
+      assistantText: 'Selected Venue B Bakery for 1 hour. Reply "yes" or tap Check in here to confirm.',
+    });
+    expect(pendingLockRef.current).toBeNull();
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+
+    // A plain typed venue name ("Venue A Coffee") also selects locally and asks for explicit confirmation.
+    let nameStep: ReturnType<typeof dispatchLocationComposerReply> | undefined;
+    await act(async () => {
+      nameStep = dispatchLocationComposerReply({
+        proposalId,
+        submittedText: "Venue A Coffee",
+        handle: replyHandler!,
+        pendingLockRef,
+      });
+    });
+    expect(nameStep).toEqual({
+      status: "handled",
+      immediate: true,
+      assistantText: 'Selected Venue A Coffee for 1 hour. Reply "yes" or tap Check in here to confirm.',
+    });
+    expect(pendingLockRef.current).toBeNull();
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+
+    // Explicit "yes" confirms and submits the exact selected venue (Venue A).
+    let confirmStep: ReturnType<typeof dispatchLocationComposerReply> | undefined;
+    await act(async () => {
+      confirmStep = dispatchLocationComposerReply({
+        proposalId,
+        submittedText: "yes",
+        handle: replyHandler!,
+        pendingLockRef,
+      });
+    });
+    expect(confirmStep).toEqual({
+      status: "handled",
+      immediate: false,
+      assistantText: "Checking Location…",
+    });
+    await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
+    expect(checkInNearbyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        placeId: "place-venue-a",
+        durationMinutes: 60,
+        consentAccepted: true,
+      }),
+    );
+    await waitFor(() => expect(pendingLockRef.current).toBeNull());
+  });
 });
