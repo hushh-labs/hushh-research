@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBareAffirmativeReviewReply, isBareReviewReply, readTypedReply } from "@/lib/agent/mcp-review-typed-reply";
+import { isBareReviewReply } from "@/lib/agent/mcp-review-typed-reply";
 
 describe("isBareReviewReply", () => {
   it.each([
@@ -13,29 +13,6 @@ describe("isBareReviewReply", () => {
     "no", "n", "nope", "nah", "cancel", "decline", "stop", "don't", "don’t", "do not", "no thanks", "never mind",
   ])("treats %j as a bare negative", (text) => {
     expect(isBareReviewReply(text)).toBe(true);
-  });
-
-  it.each([
-    "send", "send it", "send all", "approve all", "ama", "aama", "pannu", "pannunga", "anuppu", "seri",
-    "haan", "ha", "kar do", "bhej do", "thik hai", "yes send it", "ok send",
-  ])("reads %j as a yes", (text) => {
-    expect(readTypedReply(text)).toEqual({ kind: "yes" });
-    expect(isBareAffirmativeReviewReply(`${text}?`)).toBe(false);
-  });
-
-  it.each(["skip", "venda", "venam", "nahi", "mat bhejo", "chhodo"])("reads %j as a no", (text) => {
-    expect(readTypedReply(text)).toEqual({ kind: "no" });
-  });
-
-  it("keeps the number in send all 3", () => {
-    expect(readTypedReply("send all 3")).toEqual({ kind: "yes", count: 3 });
-  });
-
-  it.each([
-    "ok make it 6", "ok make it shorter", "sure move to tomorrow", "who is he?", "ama wait change the text",
-    "ama wait who is he?", "yes but skip Ankit", "send to Ankit only", "yes no", "ha ha", "send 3",
-  ])("leaves %j for One to read", (text) => {
-    expect(readTypedReply(text)).toBeNull();
   });
 
   it("ignores case, whitespace and punctuation", () => {

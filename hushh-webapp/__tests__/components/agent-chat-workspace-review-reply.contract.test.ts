@@ -210,7 +210,9 @@ describe("the connection card for someone on Hussh", () => {
   it("answers only for people still waiting, through the same function as the tap", () => {
     const reply = between("const answerWaitingCards =", "const interceptBareReviewReply =");
     expect(reply).toContain('answerConnectCard(connectCard.pending, connectCard.unanswered, { kind: "declined" })');
-    expect(reply).toContain("sendAllFromConnectCard(connectCard.pending, connectCard.unanswered)");
+    // A word list can turn a card down, never approve it. One's reading approves, by the tap's own path.
+    expect(reply).not.toContain("sendAllFromConnectCard(");
+    expect(between("const cardForWords = (", "standingAskNoteRef.current =")).toContain("sendAllFromConnectCard(connect.pending,");
     expect(source).toContain("onSend={(people) => sendAllFromConnectCard(pendingAppAction, people)}");
   });
 
@@ -220,9 +222,14 @@ describe("the connection card for someone on Hussh", () => {
     expect(askCard).not.toMatch(/window\.addEventListener|CustomEvent/);
   });
 
-  it("is dropped when a new turn starts, so no old button stays", () => {
+  it("stays only for the owner's own words, and never for a turn the app started", () => {
     const start = between("const runAgentTurn = async (", "setPendingMcpReviews([]);");
-    expect(start).toContain("retireConnectCard();");
+    expect(start).toContain("if (!plainWords || !connectCardStays()) retireConnectCard();");
+    expect(start).toContain("const plainWords = options.typedAtMs !== undefined");
+    // Only the message box counts, not a suggestion, a quote or text another screen handed over.
+    expect(source).toContain("typedAtMs: options.ownWords ? current.createdAtMs : undefined");
+    expect(source.match(/ownWords: /g)).toHaveLength(2);
+    expect(source).toContain("ownWords: !activeReply && !attachment");
   });
 
   it("records a receipt only for a sent request and resumes only a waiting task", () => {

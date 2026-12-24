@@ -7,9 +7,9 @@ import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 
 /**
- * A typed "yes" in the composer is the person's own answer to a waiting card. Whether it may
- * approve the card comes from the action's tier in `approval-policy.ts`: a tap-only action,
- * and any action not listed there, needs a tap.
+ * Whether the person's own words may approve a waiting card. That comes from the action's tier
+ * in `approval-policy.ts`: a tap-only action, and any action not listed there, needs a tap.
+ * What the words mean is read by One (`waiting-card.ts`), never here.
  */
 
 /** True only for an action that a typed yes may approve. */

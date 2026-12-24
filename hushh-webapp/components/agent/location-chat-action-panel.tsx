@@ -2540,10 +2540,20 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     if (paused || !conversational || stage === "setup" || stage === "workspace" || stage === "links" || stage === "public-share" ||
         stage === "check-in" || stage === "self-location" ||
         !allowReview || !ownerId || !token || !onConversationReply) return;
-    const handle: LocationConversationReply = (text, displayedQuestion) => {
+    const inOwnWords = stage === "review" && !staleReview && Boolean(reviewedText && plans?.length) && !failedLabels.length &&
+      locationApprovalTier(intent, approvalFacts) === "smart_approval" && !locationYesNeedsTap(ownerId, intent, approvalFacts);
+    const handle: LocationConversationReply = (text, displayedQuestion, answer) => {
       if (!alive.current || busyRef.current) return false;
+      if (answer) {
+        if (!inOwnWords) return false;
+        if (answer === "cancel") { dismiss(); return true; }
+        setMembersPage(null);
+        void withPending(version => commit(version));
+        return true;
+      }
       if (displayedQuestion !== undefined && displayedQuestion !== question) return false;
-      const decision = locationReviewDecision(text, intent.action.startsWith("share"));
+      // A review the owner can answer in their own words is read by One, never by a word list.
+      const decision = inOwnWords ? null : locationReviewDecision(text, intent.action.startsWith("share"));
       const page = stage === "choose" ? choicePage : stage === "settled" && isReadList(intent.action) ? activityPage : null;
       if (page?.hasPages) {
         const next = nextLocationTextPage(text, page);
@@ -2705,6 +2715,8 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       void withPending(version => commit(version));
       return true;
     };
+    handle.waiting = inOwnWords
+      ? { actionId: "location.send_request", names: plans!.map((plan) => plan.personDisplayLabel || "") } : null;
     onConversationReply(proposal.id, handle);
     return () => onConversationReply(proposal.id, null);
   });

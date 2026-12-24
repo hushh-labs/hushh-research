@@ -464,6 +464,11 @@ export type AgentWalletWidget =
 export type AgentTurnSource = "typed";
 export type AgentRunTurnOptions = {
   source: AgentTurnSource;
+  /**
+   * When the owner sent this. Only set for text from the message box, so a suggestion, a
+   * quoted message or a turn the app started can never answer a card.
+   */
+  typedAtMs?: number;
   directLocationComposer?: boolean;
   locationShareSubmission?: symbol;
   calendarMeeting?: MeetingSelection;

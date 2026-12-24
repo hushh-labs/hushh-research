@@ -140,6 +140,7 @@ import type { ReceiptCanonicalIndex } from "@/lib/profile/gmail-receipt-memory-i
 import { RECEIPT_FUNCTIONS, RECEIPT_TOOL_DECLARATIONS, type ReceiptAnalysisRequest, type ReceiptFunction } from "@/lib/mail/receipt-analysis";
 import { receiptCallRequest, receiptCallRunner, settleReceiptCalls, type ReceiptSetupState } from "./agent-chat-receipt-calls";
 
+import { parseCardAnswer, type CardAnswer } from "@/lib/agent/waiting-card";
 import { parseMainLocationProposal, type MainLocationContinuation, type MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 
 export type AgentChatMessage = {
@@ -342,6 +343,8 @@ export type AgentChatStreamHandlers = {
   onStart?: (payload: { conversationId: string; model?: string }) => void;
   onToolStart?: (payload: AgentChatToolEvent) => void;
   onToolWaiting?: (payload: AgentChatToolEvent) => void;
+  /** One read the owner's message as an answer to the card that was waiting. */
+  onCardAnswer?: (answer: CardAnswer) => void;
   onToolResult?: (payload: AgentChatToolEvent) => void;
   onLocationProposal?: (proposal: MainLocationProposal) => void;
   /** Request ids a server tool reported as waiting on the owner; the workspace renders each as a pending-consent card. */
@@ -4343,6 +4346,11 @@ async function streamAgentChatAttempt(input: {
           op.path.startsWith("/hussh:pending_directive:")
         ) {
           const val = op.value as Record<string, unknown> | null;
+          const cardAnswer = parseCardAnswer(val?.payload);
+          if (cardAnswer) {
+            handlers.onCardAnswer?.(cardAnswer);
+            continue;
+          }
           if (
             val &&
             typeof val === "object" &&

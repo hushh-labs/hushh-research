@@ -22,6 +22,8 @@ import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { useChatOnboardingSession } from "@/lib/agent/chat-onboarding/use-chat-onboarding";
 import { reduceChatOnboarding } from "@/lib/agent/chat-onboarding/chat-onboarding-machine";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
+import { OneKycClientZkService } from "@/lib/services/one-kyc-client-zk-service";
+import { PersonProfileService } from "@/lib/services/person-profile-service";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import type { ChatMemoryMessage } from "@/lib/agent/chat-memory-runtime";
 import { WAKE_LINE_FIRST } from "@/lib/agent/use-rotating-wake-line";
@@ -458,9 +460,17 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
 
   type Directive = { id: string; actionId: string; slots: Record<string, unknown> } & Record<string, unknown>;
 
+  /** What the server read in the owner's words: option numbers on the card that was waiting. */
+  type Reading = { approve?: number[]; decline?: number[]; more?: boolean; cardId?: string; extra?: Directive[] };
+  type WaitingCard = { card_id: string; action_id: string; options: string[]; fresh: boolean; can_pick_some: boolean };
+  const waitingCard = (turn: Record<string, unknown> | undefined) =>
+    (turn as { forwardedProps?: { screenContext?: { waiting_card?: WaitingCard } } })?.forwardedProps?.screenContext?.waiting_card;
+
   /** Opens the real chat, sends one message, and answers it with these directives. */
-  async function plan(slots: Record<string, unknown>, refusal?: string, { payload = {}, directives, card = true }: {
+  async function plan(slots: Record<string, unknown>, refusal?: string, { payload = {}, directives, card = true, reads, hold: held }: {
     payload?: Record<string, unknown>; directives?: Directive[]; card?: boolean;
+    /** The server's reading of the second message. */
+    reads?: Reading; hold?: Promise<void>;
   } = {}) {
     vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
     const turns: Array<Record<string, unknown>> = [];
@@ -469,21 +479,27 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
       if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
       if (path !== "agent-chat") return Response.json({});
       turns.push(JSON.parse(String(init?.body)));
-      const body = frame("start", { sessionId: turns[0]!.threadId }) +
-        frame("message", { author: "one", content: { parts: [{ text: `Planning turn ${turns.length}` }] } }) +
-        (turns.length === 1 ? (directives ?? [{
+      const turn = turns.length;
+      if (turn === 2) await held;
+      const answer = turn === 2 && reads ? frame("client_directive", { id: "chat.answer_card", kind: "action", payload: {
+        actionId: "chat.answer_card", slots: { cardId: reads.cardId ?? waitingCard(turns[1])?.card_id ?? "none",
+          approve: reads.approve ?? [], decline: reads.decline ?? [], more: reads.more ?? false } } }) : "";
+      const body = frame("start", { sessionId: turns[0]!.threadId }) + answer +
+        frame("message", { author: "one", content: { parts: [{ text: `Planning turn ${turn}` }] } }) +
+        (turn === 2 ? reads?.extra ?? [] : turn === 1 ? (directives ?? [{
           id: "people", actionId: "connect.send_request",
           slots: { person: "Menasri Vale", people: [person], resume: true, otherQuestion: false, ...slots }, ...payload,
-        }]).map(({ id, ...rest }) => frame("client_directive", {
+        }]) : []).map(({ id, ...rest }) => frame("client_directive", {
           id, kind: "action", payload: { needsConfirmation: true, trustedActivationRequired: false, ...rest },
-        })).join("") : "") + frame("done", {});
+        })).join("") + frame("done", {});
       return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
     });
     vi.spyOn(ApiService, "getFirebaseIdToken").mockResolvedValue("test-id-token");
     const request = vi.spyOn(ApiService, "apiFetch").mockImplementation(async () => refusal
       ? Response.json({ detail: { message: refusal } }, { status: 410 })
       : Response.json({ request: { id: "r1" } }));
-    const sent = () => request.mock.calls.filter(([path]) => String(path).endsWith("/connections/requests"));
+    const sent = () => request.mock.calls.filter(([path, init]) =>
+      String(path).endsWith("/connections/requests") && init?.method === "POST");
     const view = workspace();
     const send = async (text: string) => {
       fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: text } });
@@ -513,25 +529,85 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     expect(screen.queryByTestId("connect-person-card")).toBeNull();
   });
 
-  it.each(["yes", "send", "proceed", "ama", "pannu", "haan", "kar do"])("sends once on a typed %s, the same way as the tap", async (reply) => {
-    const { turns, sent, send } = await plan({});
+  // The words are never read here: the server's reading decides, whatever they are.
+  it.each(["yes", "connect pannu", "zzz qqq"])("sends once when One reads %j as approval, the same way as the tap", async (reply) => {
+    const { turns, sent, send } = await plan({}, undefined, { reads: { approve: [1] } });
     await send(reply);
     await screen.findByText("Connection request sent to Menasri Vale.");
-    await screen.findByText("Planning turn 2");
+    await screen.findByText("Planning turn 3");
+    expect(waitingCard(turns[1])).toEqual({
+      card_id: expect.any(String), action_id: "connect.send_request", options: ["Menasri Vale"], can_pick_some: true, fresh: true,
+    });
     expect(sent()).toHaveLength(1);
     expect(JSON.parse(String(sent()[0]![1]!.body))).toMatchObject({ person_ref: ref, conversation_id: turns[0]!.threadId });
-    expect(JSON.stringify(turns[1])).toContain('"provider":"connections"');
+    expect(JSON.stringify(turns[2])).toContain('"provider":"connections"');
     expect(screen.getByText(reply)).toBeInTheDocument();
   });
 
-  it.each(["ok make it 6", "ok make it shorter", "ama wait who is he?", "yes but skip Ankit", "send it?"])(
-    "never reads %j as a yes", async (reply) => {
+  it.each(["yes", "ok make it 6", "is that Menasri from Hushh?", "what's my schedule today?"])(
+    "sends nothing and keeps the card when One reads no answer in %j", async (reply) => {
       const { turns, sent, send } = await plan({});
       await send(reply);
       await screen.findByText("Planning turn 2");
       expect(turns).toHaveLength(2);
       expect(sent()).toHaveLength(0);
+      expect(screen.getByTestId("connect-person-send")).toBeInTheDocument();
+      // It can still be answered, and the server is told other words came in between.
+      await send("send it");
+      await screen.findByText("Planning turn 3");
+      expect(waitingCard(turns[2])).toMatchObject({ options: ["Menasri Vale"], fresh: false });
     });
+
+  it("lets go of the card and leaves the rest of the message to the same turn", async () => {
+    const { turns, sent, send } = await plan({}, undefined, { reads: { decline: [1], more: true } });
+    await send("no need, check my calendar");
+    await screen.findByText("Planning turn 2");
+    await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
+    expect(sent()).toHaveLength(0);
+    // The turn is already doing the rest, so no second one picks the task up.
+    expect(turns).toHaveLength(2);
+  });
+
+  it.each([
+    ["another card", { approve: [1], cardId: "someone-else" }],
+    ["a person who is not on it", { approve: [2] }],
+    ["the same person twice", { approve: [1], decline: [1] }],
+  ])("does nothing with an answer about %s, and says so", async (_why, reads) => {
+    const { sent, send } = await plan({}, undefined, { reads });
+    await send("go ahead");
+    await screen.findByText("That didn\u2019t go through. If the card is still there, use its button.");
+    expect(sent()).toHaveLength(0);
+    expect(screen.getByTestId("connect-person-send")).toBeInTheDocument();
+  });
+
+  it("never lets text another screen handed over answer the card", async () => {
+    const { turns, sent } = await plan({}, undefined, { reads: { approve: [1], cardId: "guess" } });
+    act(() => { useOneConversationSession.getState().createHandoff({ reason: "user_requested", calendarInvitation: {
+      ownerId: "owner", accountId: "default", calendarId: "primary", eventId: "event-1", request: "yes, send it",
+    } } as never); });
+    await screen.findByText("Planning turn 2");
+    expect(waitingCard(turns[1])).toBeUndefined();
+    expect(sent()).toHaveLength(0);
+  });
+
+  it.each(["another chat opens", "the vault session ends"])("drops an answer that arrives after %s", async (change) => {
+    let release = () => {};
+    vi.spyOn(historyCache, "loadAgentChatConversationHistory").mockResolvedValue([{
+      id: "b1", role: "assistant", content: "Hello from chat B", created_at: "2030-10-14T10:00:00Z",
+    }] as never);
+    const { sent, send } = await plan({}, undefined, {
+      reads: { approve: [1] }, hold: new Promise<void>((resolve) => { release = resolve; }),
+    });
+    await send("go ahead");
+    if (change === "another chat opens") {
+      act(() => { requestOpenAgentConversation("owner", "11111111-1111-4111-8111-111111111111"); });
+      await screen.findByText("Hello from chat B");
+    } else {
+      act(() => { advanceVaultSessionEpoch(); });
+    }
+    await act(async () => { release(); await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(sent()).toHaveLength(0);
+  });
 
   it("asks for a tap when the owner chose to always tap", async () => {
     vi.spyOn(voicePreferences, "readVoicePreferences").mockReturnValue({
@@ -545,12 +621,12 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
   });
 
   it("takes a typed no as No thanks", async () => {
-    const { turns, sent, send } = await plan({});
-    await send("no thanks");
-    await screen.findByText("Planning turn 2");
+    const { turns, sent, send } = await plan({}, undefined, { reads: { decline: [1] } });
+    await send("vendam");
+    await screen.findByText("Planning turn 3");
     expect(sent()).toHaveLength(0);
-    expect(JSON.stringify(turns[1])).toContain(ref);
-    expect(screen.getByText("no thanks")).toBeInTheDocument();
+    expect(JSON.stringify(turns[2])).toContain(ref);
+    expect(screen.getByText("vendam")).toBeInTheDocument();
     expect(screen.queryByTestId("connect-person-card")).toBeNull();
   });
 
@@ -592,7 +668,7 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
   });
 
   it("turns down only the person not answered yet, and keeps the other's receipt", async () => {
-    const { turns, sent, send } = await plan({ people: [person, other] });
+    const { turns, sent, send } = await plan({ people: [person, other] }, undefined, { reads: { decline: [1] } });
     const finish = hold();
     await tapSend("Menasri Vale, Pema Holt");
     await finish[ref]!();
@@ -601,13 +677,15 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     expect(row("Menasri Vale").dataset.status).toBe("sent");
     await send("no");
     await screen.findByText("Connection request sent to Menasri Vale.");
-    await screen.findByText("Planning turn 2");
+    await screen.findByText("Planning turn 3");
+    // The one already sent is no longer among the choices.
+    expect(waitingCard(turns[1])).toMatchObject({ options: ["Pema Holt"] });
     expect(sent()).toHaveLength(2);
-    expect(JSON.stringify(turns[1])).toContain(`"declined":["${other.personRef}"]`);
+    expect(JSON.stringify(turns[2])).toContain(`"declined":["${other.personRef}"]`);
   });
 
   it("keeps the card for the one in flight after a no to the rest", async () => {
-    const { turns, send } = await plan({ people: [person, other] });
+    const { turns, send } = await plan({ people: [person, other] }, undefined, { reads: { decline: [1] } });
     const finish = hold();
     await tapSend("Menasri Vale, Pema Holt");
     await finish[other.personRef]!(Response.json({}, { status: 500 }));
@@ -615,14 +693,29 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     await send("no");
     await waitFor(() => expect(row("Pema Holt").dataset.status).toBe("declined"));
     expect(row("Menasri Vale").dataset.status).toBe("sending");
-    expect(turns).toHaveLength(1);
+    expect(turns).toHaveLength(2);
     // A second no has nobody left to answer for.
     await send("cancel");
     expect(row("Menasri Vale").dataset.status).toBe("sending");
     await finish[ref]!();
     await screen.findByText("Connection request sent to Menasri Vale.");
+    await screen.findByText("Planning turn 3");
+    expect(JSON.stringify(turns[2])).toContain(`"declined":["${other.personRef}"]`);
+  });
+
+  it("takes an old card away when One plans the task again without it", async () => {
+    const { sent, send } = await plan({ people: [person, other] }, undefined, { reads: { extra: [{
+      id: "calendar", actionId: "", type: "calendar.booking_requests", slots: {},
+    }] } });
+    const finish = hold();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Skip Pema Holt" })); });
+    await tapSend("Menasri Vale");
+    await send("make it 6 instead");
     await screen.findByText("Planning turn 2");
-    expect(JSON.stringify(turns[1])).toContain(`"declined":["${other.personRef}"]`);
+    await finish[ref]!();
+    await screen.findByText("Connection request sent to Menasri Vale.");
+    await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
+    expect(sent()).toHaveLength(1);
   });
 
   it("still says what was sent when a new message arrives first", async () => {
@@ -633,12 +726,11 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     await waitFor(() => expect(row("Pema Holt").dataset.status).toBe("failed"));
     await send("make it 6 instead");
     await screen.findByText("Planning turn 2");
-    // Only the request on its way stays. The other person's button is gone.
-    expect(screen.getAllByTestId("connect-person-card-row")).toHaveLength(1);
+    // The other person still has a button, and only that button can send.
     expect(row("Menasri Vale").dataset.status).toBe("sending");
     await finish[ref]!();
-    await screen.findByText("Connection request sent to Menasri Vale.");
-    await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
+    await waitFor(() => expect(row("Menasri Vale").dataset.status).toBe("sent"));
+    expect(row("Pema Holt").dataset.status).toBe("failed");
     expect(sent()).toHaveLength(2);
     expect(turns).toHaveLength(2);
   });
@@ -742,23 +834,23 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     const third = { ...person, name: "Kushal Rao", personRef: `cp1.${"k".repeat(80)}` };
     const refs = (calls: unknown[][]) => calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)).person_ref);
 
-    it.each(["ama", "send all", "send all 3"])("sends to everyone still waiting on %j", async (reply) => {
-      const { sent, send } = await plan({ people: [person, other, third] });
+    it.each([
+      ["everyone", { approve: [1, 2, 3] }, [0, 1, 2], "Connection request sent to Menasri Vale, Pema Holt and Kushal Rao.", 0],
+      ["only the first and lets the rest go", { approve: [1], decline: [2, 3] }, [0], "Connection request sent to Menasri Vale.", 0],
+      ["only the first and leaves the rest waiting", { approve: [1] }, [0], null, 2],
+    ] as const)("sends to %s", async (_who, reads, sentTo, receipt, waiting) => {
+      const { sent, send } = await plan({ people: [person, other, third] }, undefined, { reads: reads as Reading });
       expect(screen.getByTestId("connect-person-send").textContent).toBe("Send all 3");
-      await send(reply);
-      await screen.findByText("Connection request sent to Menasri Vale, Pema Holt and Kushal Rao.");
-      expect(refs(sent())).toEqual([ref, other.personRef, third.personRef]);
-    });
-
-    it("sends nothing when the number is not the number on the card", async () => {
-      const { sent, send } = await plan({ people: [person, other, third] });
-      await send("send all 2");
-      await screen.findByText("Tap Send all 3 to confirm.");
-      expect(sent()).toHaveLength(0);
+      await send("these ones");
+      await waitFor(() => expect(sent()).toHaveLength(sentTo.length));
+      expect(refs(sent())).toEqual(sentTo.map((index) => [ref, other.personRef, third.personRef][index]));
+      if (receipt) await screen.findByText(receipt);
+      if (waiting) await waitFor(() => expect(screen.getByTestId("connect-person-send").textContent).toBe(`Send all ${waiting}`));
+      else await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
     });
 
     it("leaves out someone skipped and someone already asked", async () => {
-      const { sent, send } = await plan({ people: [person, other, { ...third, relationship: "pending_outgoing" }] });
+      const { sent, send } = await plan({ people: [person, other, { ...third, relationship: "pending_outgoing" }] }, undefined, { reads: { approve: [1] } });
       expect(screen.getByTestId("connect-person-send").textContent).toBe("Send all 2");
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Skip Pema Holt" })); });
       await send("yes");
@@ -845,6 +937,40 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
       expect(cancelled).toHaveBeenCalledOnce();
     });
 
+    it.each([
+      ["runs a smart approval", "connect.accept_request", 1, true],
+      ["never runs a tap-only action", "connect.accept_invite_unknown", 0, false],
+    ])("%s from the owner's words", async (_why, actionId, times, named) => {
+      vi.spyOn(ConnectionsService, "listRequests").mockResolvedValue(pending(["Ankit Shah"]).map((one) => ({
+        ...one, requesterUserId: "u0", addresseeUserId: "owner" })));
+      const accept = vi.spyOn(ConnectionsService, "accept").mockResolvedValue(undefined as never);
+      const { turns, send } = await plan({}, undefined, {
+        directives: [{ ...cancel, actionId }], card: false, reads: { approve: [1], cardId: named ? undefined : "guess" } });
+      if (named) await screen.findByTestId("specialist-directive-card");
+      await send("seri da");
+      await screen.findByText("Planning turn 2");
+      expect(Boolean(waitingCard(turns[1]))).toBe(named);
+      if (named) await screen.findByText("You are now connected with Ankit Shah.");
+      expect(accept).toHaveBeenCalledTimes(times);
+    });
+
+    it("does nothing when the owner cancels the card while One is reading", async () => {
+      vi.spyOn(ConnectionsService, "listRequests").mockResolvedValue(pending(["Ankit Shah"]).map((one) => ({
+        ...one, requesterUserId: "u0", addresseeUserId: "owner" })));
+      const accept = vi.spyOn(ConnectionsService, "accept").mockResolvedValue(undefined as never);
+      let release = () => {};
+      const { send } = await plan({}, undefined, {
+        directives: [{ ...cancel, actionId: "connect.accept_request" }], card: false, reads: { approve: [1] },
+        hold: new Promise<void>((resolve) => { release = resolve; }) });
+      const card = await screen.findByTestId("specialist-directive-card");
+      await send("seri da");
+      fireEvent.click(within(card).getByRole("button", { name: /cancel|not now|no thanks/i }));
+      await waitFor(() => expect(screen.queryByTestId("specialist-directive-card")).toBeNull());
+      await act(async () => { release(); });
+      await screen.findByText("That didn\u2019t go through. If the card is still there, use its button.");
+      expect(accept).not.toHaveBeenCalled();
+    });
+
     it("never lets the server clear an action that needs a yes", async () => {
       vi.spyOn(ConnectionsService, "listRequests").mockResolvedValue(pending(["Ankit Shah"]));
       const accept = vi.spyOn(ConnectionsService, "accept");
@@ -883,8 +1009,25 @@ describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
     proposed: [{ scope: "scope-1", label: "Food preferences" }], duration_default: "P7D", reason_suggestion: "dinner planning",
   };
 
+  /** Everything an information request needs before it can be sent. */
+  function infoReady() {
+    vi.spyOn(PersonProfileService, "getViewer").mockResolvedValue({ personRef: "person_ref_pema_holt", displayName: "Pema Holt", requestableScopes: [
+      { scopeRef: "scope-1", label: "Food preferences", description: null, domain: "food", sensitivity: null, wildcard: false },
+    ], grants: [], requestHistory: [], relationship: { status: "connected", connectionId: "c", connectedAt: null, requestId: null } } as never);
+    vi.spyOn(PersonProfileService, "searchScopeCatalog").mockResolvedValue({ scopes: [], page: 1, hasMore: false, nextPage: null, totalCount: 0 } as never);
+    vi.spyOn(PersonProfileService, "informationRequestPrice").mockImplementation(async ({ personRef, scopeRefs, durationSeconds }) => ({
+      version: 1, personRef, durationSeconds, currency: "USD", coinsPerDollar: 100, binding: "b".repeat(64), totalCoins: 0,
+      availableCoins: 0, shortfallCoins: 0, items: scopeRefs.map((scopeRef) => ({ scopeRef, label: "Food preferences", amountCoins: 0 })),
+    }) as never);
+    vi.spyOn(OneKycClientZkService, "ensureConnector").mockResolvedValue({ connector_key_id: "test-connector" } as never);
+    return vi.spyOn(PersonProfileService, "createInformationRequest").mockReturnValue(new Promise(() => {}) as never);
+  }
+
   async function open(calendar: unknown, request?: unknown) {
-    const frames = (await sse("tool", calendar).text()).split("\n\n");
+    const frames = calendar === undefined
+      ? [{ type: "RUN_STARTED", threadId: "same-conversation", runId: "run-1" }, { type: "RUN_FINISHED", threadId: "same-conversation", runId: "run-1" }]
+        .map((frame) => `data: ${JSON.stringify(frame)}`).concat("")
+      : (await sse("tool", calendar).text()).split("\n\n");
     const more = request ? [
       { type: "TOOL_CALL_START", toolCallId: "call-ask", toolCallName: "propose_information_request" },
       { type: "TOOL_CALL_ARGS", toolCallId: "call-ask", delta: "{}" },
@@ -919,13 +1062,59 @@ describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
-  it.each(["yes", "ama", "send", "confirm"])("never sends guest invitations on a typed %s", async (reply) => {
+  it.each(["pls send", "email bhej do", "send pannu"])("never tells One a tap-only card can be answered by %j", async (reply) => {
+    const { stream, execute, send } = await open(event({ sendUpdates: true, attendees: ["guest@example.com"] }));
+    await screen.findByRole("button", { name: "Add to Calendar" });
+    await send(reply);
+    await waitFor(() => expect(stream).toHaveBeenCalledTimes(2));
+    expect(JSON.stringify(stream.mock.calls[1])).not.toContain("waiting_card");
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it.each(["yes", "confirm"])("never sends guest invitations on a typed %s", async (reply) => {
     const { stream, execute, send } = await open(event({ sendUpdates: true, attendees: ["guest@example.com"] }));
     await screen.findByRole("button", { name: "Add to Calendar" });
     await send(reply);
     await screen.findByText("Tap Add to Calendar to confirm.");
     expect(execute).not.toHaveBeenCalled();
     expect(stream).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["sends the request", { approve: [1], decline: [] }, 1],
+    ["takes the card away", { approve: [], decline: [1] }, 0],
+  ])("%s when One reads the answer to an information request", async (_why, slots, times) => {
+    const create = infoReady();
+    const { stream, send } = await open(undefined, infoRequest);
+    const button = await screen.findByTestId("ask-proposal-send");
+    await waitFor(() => expect(button).toBeEnabled());
+    let asked: { card_id: string } | undefined;
+    stream.mockImplementation(async (_path, init) => {
+      asked = JSON.parse(String(init?.body)).forwardedProps.screenContext.waiting_card;
+      return new Response([
+        { type: "RUN_STARTED", threadId: "same-conversation", runId: "run-2" },
+        { type: "STATE_DELTA", delta: [{ op: "add", path: "/hussh:pending_directive:chat.answer_card", value: { kind: "action", payload: {
+          actionId: "chat.answer_card", slots: { cardId: asked?.card_id, more: false, ...slots } } } }] },
+        { type: "RUN_FINISHED", threadId: "same-conversation", runId: "run-2" },
+      ].map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), { headers: { "Content-Type": "text/event-stream" } });
+    });
+    await send("kelunga");
+    await waitFor(() => expect(asked).toMatchObject({ action_id: "consent.request", options: ["Pema Holt"], can_pick_some: false }));
+    if (times) await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    else await waitFor(() => expect(screen.queryByTestId("ask-proposal-card")).toBeNull());
+    expect(create).toHaveBeenCalledTimes(times);
+  });
+
+  it("never tells One that words may answer one of two cards", async () => {
+    const create = infoReady();
+    const { stream, execute, send } = await open(event({}), infoRequest);
+    await screen.findByRole("button", { name: "Add to Calendar" });
+    await waitFor(() => expect(screen.getByTestId("ask-proposal-send")).toBeEnabled());
+    await send("athu ok da");
+    await waitFor(() => expect(stream).toHaveBeenCalledTimes(2));
+    expect(JSON.stringify(stream.mock.calls[1])).not.toContain("waiting_card");
+    expect(create).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("never answers for one of two cards", async () => {
