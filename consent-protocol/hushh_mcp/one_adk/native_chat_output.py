@@ -113,6 +113,8 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "drive.connect",
         "contacts.connect",
         "consent.cancel_request",
+        # Only this one connection action: a profile card the owner taps (people_offers).
+        "connect.send_request",
         "finance.review_portfolio_import",
         "finance.commit_portfolio_artifact",
     }
@@ -123,6 +125,7 @@ _CALENDAR_STATE_PROVENANCE_DIRECTIVES: dict[str, str] = {
 }
 _STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
     {
+        "connect.send_request",
         "finance.review_portfolio_import",
         "finance.commit_portfolio_artifact",
     }
@@ -261,12 +264,18 @@ def _validate_client_directive(
         action_key = _extract_directive_action_key(payload)
         if action_key is None or action_key in _CALENDAR_STATE_PROVENANCE_DIRECTIVES:
             return None
-        # Finance statement review and commit directives must originate strictly
-        # from server-authored session state_delta keys, never from inline MCP
-        # or tool function_response payloads.
+        # Finance statement review and commit directives, and connection requests, must
+        # originate strictly from server-authored session state_delta keys, never from
+        # inline MCP or tool function_response payloads.
         if action_key in _STATE_PROVENANCE_DIRECTIVE_ACTIONS:
             expected_state_key = f"{STATE_PENDING_DIRECTIVE}:{action_key}"
             if state_key != expected_state_key or kind != "action":
+                return None
+        if action_key == "connect.send_request":
+            from hushh_mcp.one_adk.people_offers import is_card  # noqa: PLC0415
+
+            # No card the server resolved, no card on screen.
+            if not is_card(payload.get("slots")):
                 return None
     try:
         sanitized = _sanitize_directive_value(payload)
@@ -1471,11 +1480,7 @@ def _finance_tool_a2ui_surfaces(
             has_rated_screening = bool(screening.get("is_investable")) or bool(
                 screening.get("is_avoid")
             )
-            if (
-                tool_name in _FINANCE_VERDICT_TOOLS
-                and price_label is None
-                and not has_rated_screening
-            ):
+            if price_label is None and not has_rated_screening:
                 pass
             else:
                 if tool_name == "run_stock_debate" and status == "partial":
@@ -1904,6 +1909,46 @@ def _structured_review_response(tool_name: str, raw: Any) -> dict[str, Any] | No
     return sanitized if isinstance(sanitized, dict) else None
 
 
+_FINANCE_CHAT_JARGON_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"\bP/E\s*/\s*Forward\s+P/E\b", re.IGNORECASE),
+        "Price vs earnings (current / forward)",
+    ),
+    (re.compile(r"\bForward\s+P/E(?:\s+Ratio)?\b", re.IGNORECASE), "Forward price vs earnings"),
+    (re.compile(r"\bP/E\s+Ratio\b", re.IGNORECASE), "Price vs earnings"),
+    (re.compile(r"\bPrice-to-Book\s*\(\s*P/B\s*\)", re.IGNORECASE), "Price vs book value"),
+    (re.compile(r"\bP/B\s+Ratio\b", re.IGNORECASE), "Price vs book value"),
+    (re.compile(r"(?<=\d)\s+P/E\b", re.IGNORECASE), " price vs earnings"),
+    (re.compile(r"(?<=\d)\s+P/B\b", re.IGNORECASE), " price vs book value"),
+    (re.compile(r"\blook-through\s+exposure\b", re.IGNORECASE), "total exposure including ETFs"),
+    (re.compile(r"\blook-through\b", re.IGNORECASE), "including underlying ETF holdings"),
+    (re.compile(r"\bDrawdown\s+control\b", re.IGNORECASE), "Downside protection"),
+)
+
+
+def _scrub_finance_chat_jargon(text: str) -> str:
+    """Replace Finance valuation/portfolio jargon with plain English without altering layout."""
+    if not text or not any(
+        token in text
+        for token in (
+            "P/E",
+            "p/e",
+            "P/B",
+            "p/b",
+            "Price-to-Book",
+            "look-through",
+            "Look-through",
+            "Drawdown",
+            "drawdown",
+        )
+    ):
+        return text
+    out = text
+    for pattern, repl in _FINANCE_CHAT_JARGON_RULES:
+        out = pattern.sub(repl, out)
+    return out
+
+
 def encode_native_chat_output(event: Event, *, location_chat_review: bool = False) -> bytes:
     """Project an admitted One event without exposing provider or session state."""
     if event.author != "one":
@@ -1916,7 +1961,7 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
         if part.thought:
             continue
         if content is not None and content.role == "model" and part.text:
-            parts.append({"text": part.text})
+            parts.append({"text": _scrub_finance_chat_jargon(part.text)})
         response = part.function_response
         if event.partial or response is None:
             continue
