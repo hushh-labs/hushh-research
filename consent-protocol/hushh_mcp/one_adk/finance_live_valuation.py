@@ -79,9 +79,14 @@ async def live_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     missing: list[str] = []
     for symbol in dict.fromkeys(symbols):
+        turn_cached = market.get_turn_quote_snapshot(symbol)
+        if turn_cached is not None:
+            found[symbol] = turn_cached
+            continue
         cached = _QUOTES.get(symbol)
         if cached is not None and now - cached[0] < _QUOTE_TTL_SECONDS:
             found[symbol] = cached[1]
+            market.remember_turn_quote_snapshot(symbol, cached[1])
         else:
             missing.append(symbol)
     missing = missing[:MAX_LIVE_SYMBOLS]
@@ -100,6 +105,7 @@ async def live_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
         row = market._quote_row(symbol, payload.get(symbol))
         if row is not None:
             _QUOTES[symbol] = (now, row)
+            market.remember_turn_quote_snapshot(symbol, row)
             found[symbol] = row
     return found
 
