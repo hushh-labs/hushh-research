@@ -10,10 +10,14 @@ import {
   findLatestPreparedChatGoalCardAsync,
   persistChatGoalCard,
   readPersistedChatGoalCards,
+  resetChatGoalCardMemoryForTests,
   updatePersistedChatGoalCardState,
 } from "@/lib/goals/chat-goal-card-persistence";
 import type { GoalChatProposal } from "@/lib/goals/goal-plan-proposal";
-import { resetEncryptedOwnerUiCacheForTests } from "@/lib/storage/encrypted-owner-ui-cache";
+import {
+  flushEncryptedOwnerUiWritesForTests,
+  resetEncryptedOwnerUiCacheForTests,
+} from "@/lib/storage/encrypted-owner-ui-cache";
 
 const SAMPLE_PROPOSAL: GoalChatProposal = {
   plan: {
@@ -164,6 +168,92 @@ describe("chat goal card persistence (BUG-009)", () => {
         new Set(),
       ),
     ).toBeNull();
+  });
+
+  it.each(["confirmed", "dismissed"] as const)(
+    "settles server-aliased card by draftId so a %s card never resurrects after reload",
+    async (settledState) => {
+      persistChatGoalCard(
+        {
+          ownerId: "user-1",
+          conversationId: "conv-1",
+          assistantId: "local-1",
+          draftId: "d-1",
+          proposal: SAMPLE_PROPOSAL,
+          state: "prepared",
+        },
+        { vaultKey: TEST_VAULT_KEY },
+      );
+
+      aliasPersistedChatGoalCardServerId({
+        ownerId: "user-1",
+        conversationId: "conv-1",
+        assistantId: "local-1",
+        serverMessageId: "srv-1",
+        vaultKey: TEST_VAULT_KEY,
+      });
+
+      // Live-turn onSettled passes the original ephemeral assistantId + draftId.
+      updatePersistedChatGoalCardState({
+        ownerId: "user-1",
+        conversationId: "conv-1",
+        assistantId: "local-1",
+        draftId: "d-1",
+        state: settledState,
+        vaultKey: TEST_VAULT_KEY,
+      });
+      await flushEncryptedOwnerUiWritesForTests();
+
+      // Clear RAM to simulate a full page reload (encrypted cache retained).
+      resetChatGoalCardMemoryForTests();
+      expect(
+        await findLatestPreparedChatGoalCardAsync(
+          "user-1",
+          "conv-1",
+          TEST_VAULT_KEY,
+          new Set(["srv-1"]),
+        ),
+      ).toBeNull();
+    },
+  );
+
+  it("preserves conv-A persisted cards when conv-B writes after a simulated reload", async () => {
+    persistChatGoalCard(
+      {
+        ownerId: "user-1",
+        conversationId: "conv-A",
+        assistantId: "msg-a",
+        draftId: "draft-a",
+        proposal: SAMPLE_PROPOSAL,
+        state: "prepared",
+      },
+      { vaultKey: TEST_VAULT_KEY },
+    );
+    await flushEncryptedOwnerUiWritesForTests();
+
+    // Simulate reload: RAM is empty before conv-B writes.
+    resetChatGoalCardMemoryForTests();
+    persistChatGoalCard(
+      {
+        ownerId: "user-1",
+        conversationId: "conv-B",
+        assistantId: "msg-b",
+        draftId: "draft-b",
+        proposal: SAMPLE_PROPOSAL,
+        state: "prepared",
+      },
+      { vaultKey: TEST_VAULT_KEY },
+    );
+    await flushEncryptedOwnerUiWritesForTests();
+
+    // conv-A must still hydrate cleanly from encrypted cache.
+    const convA = await findLatestPreparedChatGoalCardAsync(
+      "user-1",
+      "conv-A",
+      TEST_VAULT_KEY,
+      new Set(["msg-a"]),
+    );
+    expect(convA?.draftId).toBe("draft-a");
   });
 
   it("does not restore once confirmed or dismissed, or after 24h expiry", () => {
