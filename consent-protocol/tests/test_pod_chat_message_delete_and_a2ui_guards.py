@@ -15,8 +15,11 @@ from api.routes.one import pod_agent_chat
 from hushh_mcp.one_adk import native_chat_output
 from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
 from hushh_mcp.services.pod_chat_message_delete import (
+    CHAT_CARD_ANSWERED_KIND,
     CHAT_MESSAGE_DELETED_KIND,
+    chat_marks_for_conversation,
     deleted_message_ids_for_conversation,
+    record_answered_card,
     reset_deleted_message_projections,
     tombstone_chat_message,
 )
@@ -93,6 +96,98 @@ async def test_tombstone_rejects_invalid_identifiers(tmp_path) -> None:
             await tombstone_chat_message(
                 log, owner_id="owner_1", conversation_id="conv_1", message_id=bad
             )
+
+
+@pytest.mark.asyncio
+async def test_an_answered_card_is_saved_encrypted_and_survives_a_pod_restart(tmp_path) -> None:
+    key = secrets.token_bytes(32)
+    path = str(tmp_path / "pod-store")
+    log = PodCommitLog(LocalObjectStore(path), seal_key=key, owner_id="ha1_owner")
+    reset_deleted_message_projections()
+
+    for _ in range(2):  # The app may send the same answer twice.
+        await record_answered_card(
+            log, owner_id="owner_1", conversation_id="conv_abc", card_id="connector_gmail_1"
+        )
+    await tombstone_chat_message(
+        log, owner_id="owner_1", conversation_id="conv_abc", message_id="msg_1"
+    )
+
+    records = list((tmp_path / "pod-store" / "records").glob("*.bin"))
+    assert len(records) == 2
+    for record in records:
+        raw = record.read_bytes()
+        assert b"gmail" not in raw
+        assert b"conv_abc" not in raw
+        assert CHAT_CARD_ANSWERED_KIND.encode() not in raw
+
+    reset_deleted_message_projections()
+    log = PodCommitLog(LocalObjectStore(path), seal_key=key, owner_id="ha1_owner")
+
+    async def marks(owner: str, conversation: str):
+        return await chat_marks_for_conversation(log, owner_id=owner, conversation_id=conversation)
+
+    assert await marks("owner_1", "conv_abc") == ({"msg_1"}, {"connector_gmail_1"})
+    assert await marks("owner_1", "conv_other") == (set(), set())
+    assert await marks("owner_2", "conv_abc") == (set(), set())
+
+    for bad in ("", "../escape", "has space", "a" * 300):
+        with pytest.raises(ValueError):
+            await record_answered_card(
+                log, owner_id="owner_1", conversation_id="conv_1", card_id=bad
+            )
+
+
+@pytest.mark.asyncio
+async def test_answered_card_route_seals_the_answer_and_history_returns_it(
+    tmp_path, monkeypatch
+) -> None:
+    reset_deleted_message_projections()
+    log = PodCommitLog(
+        LocalObjectStore(str(tmp_path / "route-store")),
+        seal_key=secrets.token_bytes(32),
+        owner_id="ha1_owner",
+    )
+    session = SimpleNamespace(id="conv_1", events=[], state={}, last_update_time=123456.0)
+    owner = SimpleNamespace(
+        owner="owner_1",
+        hushh_id="ha1_owner",
+        log=log,
+        projection=SimpleNamespace(
+            snapshot=AsyncMock(return_value=(None, {(ONE_APP_NAME, "conv_1"): {"deleted": False}}))
+        ),
+        sessions=SimpleNamespace(get_session=AsyncMock(return_value=session)),
+        require_access=AsyncMock(return_value=None),
+    )
+    for conversation, card, status in (("missing", "card_1", 404), ("conv_1", "bad/id", 400)):
+        with pytest.raises(HTTPException) as refused:
+            await pod_agent_chat.answer_card(conversation, card, owner=owner)
+        assert refused.value.status_code == status
+
+    await pod_agent_chat.answer_card("conv_1", "card_1", owner=owner)
+    owner.require_access.assert_awaited()
+
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.consent_chat_admission.consent_history_access",
+        AsyncMock(return_value=({}, False)),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.browser_activity_history.browser_activity_snapshots",
+        AsyncMock(return_value={}),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.pod_mcp_restore.pending_reviews", AsyncMock(return_value=[])
+    )
+    history = await pod_agent_chat.history("conv_1", limit=50, before=None, owner=owner)
+    assert history["answeredCards"] == ["card_1"]
+
+    # An owner whose access ended cannot write to the chat.
+    owner.require_access = AsyncMock(side_effect=HTTPException(status_code=403))
+    with pytest.raises(HTTPException):
+        await pod_agent_chat.answer_card("conv_1", "card_2", owner=owner)
+    assert (await chat_marks_for_conversation(log, owner_id="owner_1", conversation_id="conv_1"))[
+        1
+    ] == {"card_1"}
 
 
 @pytest.mark.asyncio
@@ -177,6 +272,13 @@ def test_pod_ingress_allows_per_message_delete_path() -> None:
     assert is_app_surface("/api/one/pod/agent-chat/conversations/conv_123/messages/msg_abc-1.2")
     assert not is_app_surface("/api/one/pod/agent-chat/conversations/conv_123/messages/a/b")
     assert not is_app_surface("/api/one/pod/agent-chat/conversations/conv_123/messages/")
+
+
+def test_pod_ingress_allows_the_answered_card_path() -> None:
+    base = "/api/one/pod/agent-chat/conversations/conv_123/answered-cards"
+    assert is_app_surface(f"{base}/0b6f6a1e-2f4c-5d1a-9a59-5f1f3c1e2d3b")
+    assert not is_app_surface(f"{base}/a/b")
+    assert not is_app_surface(f"{base}/")
 
 
 def test_a2ui_guards_suppress_empty_advisor_silent_calendar_and_disconnected_plaid() -> None:
