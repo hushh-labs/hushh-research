@@ -905,6 +905,12 @@ HINT = "`j… (past.example)`"
         (f"{SHOWN} Book it for 3 PM? Reply yes to use that address, or say skip.", "take", True),
         ("1. **Jhumma** (j… at past.example)\n\nReply **1** to use that address.", "take", True),
         (f"{SHOWN} Reply **1** to use that address. Nothing is booked yet.", "take", True),
+        (f"1. **Jhumma** ({HINT})\n\nWould you like me to use **1**?", "take", True),
+        (f"1. **Jhumma** ({HINT})\n\nShall I draft the email to **1**, or not?", "take", True),
+        (f"1. b… (past.example)\n2. **Jhumma** ({HINT})\n\nUse **1**?", "take", False),
+        (f"1. **Jhumma** ({HINT})\n\nShould I move it to 1?", "take", False),
+        (f"1. **Jhumma** ({HINT})\n\nShould I use 1 hour?", "take", False),
+        (f"{SHOWN}\n\n1. Use Jhumma's address\n2. Skip them\n\nReply with `1`.", "take", True),
         (
             f"Would you like to:\n1. Use {HINT}\n2. Skip Jhumma\n\nReply with a number.",
             "take",

@@ -41,6 +41,13 @@ _POINTS_LOOSELY = re.compile(
     r"\b(?:this|that|right|correct) one\b"
     r"|\b(?:is|was) (?:it|this|that) (?:the )?(?:right|correct|ok|okay|him|her|them|his|hers)\b"
 )
+_LISTED = re.compile(r"^\s*(\d)[.)]\s+(.+)$", re.M)
+# "Use 1?" or "draft the email to 1?", but never "move it to 1?" or "use 1 hour?".
+_BY_NUMBER = re.compile(
+    r"\b(?:us(?:e|ing)|option|number|pick|choose|go with|(?:draft|send|write)\b[^.?]{0,30}? to)"
+    r" (\d)\b(?![:.]\d|\s*(?:m|mins?|minutes?|h|hrs?|hours?|am|pm|baje)\b)"
+)
+_USES_ADDRESS = re.compile(r"\buse\b.{1,60}\b(?:address|e-?mail)\b")
 _ANY_HINT = re.compile(rf"\w…\w*{_THEN_DOMAIN}")
 
 
@@ -80,6 +87,7 @@ def asked_about(
     if not shows(text):
         return False
     parts = [part.strip() for part in _SENTENCE.split(text) if part.strip()]
+    numbers = {number for number, line in _LISTED.findall(text) if shows(line)}
     questions = [part for part in parts if part.rstrip(")]'’ ").endswith(("?", "؟"))]
 
     def about(part: str) -> bool:
@@ -88,6 +96,10 @@ def asked_about(
         if _LEAVE.search(part) and not re.search(r"\bor\b", part):
             return False  # "Should I skip Jhumma?" A yes to that is the opposite.
         if _INVITES.search(part) and _shows_name(part, names):
+            return True
+        if any(number in numbers for number in _BY_NUMBER.findall(part)):
+            return True
+        if _USES_ADDRESS.search(part) and _shows_name(part, names):
             return True
         loosely = _POINTS_LOOSELY.search(part) and not _WHEN.search(part)
         return shows(part) or bool(_POINTS_BACK.search(part) or loosely)
