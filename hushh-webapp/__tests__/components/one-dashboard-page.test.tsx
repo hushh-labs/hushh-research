@@ -1,3 +1,6 @@
+vi.mock("@/components/account/email-optin-banner", () => ({
+  EmailOptInBanner: () => <div data-testid="one-email-optin-banner" />,
+}));
 vi.mock("@/components/wallet/wallet-entry-warmup", () => ({ WalletEntryWarmup: () => null }));
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -242,6 +245,12 @@ describe("OneDashboardPage", () => {
     expect(nativeLauncherAgent(mode, "location-handle", "#123456")).toMatchObject({ artworkId: "roster-location", iconHex: "#007AFF" });
     expect(nativeLauncherAgent({ ...mode, id: "finance", tone: "finance" }, "finance-handle", "#123456").artworkId).toBe("roster-finance");
     expect(nativeLauncherAgent({ ...mode, id: "messages" }, "messages-handle", "#123456").artworkId).toBe("roster-default");
+  });
+
+  it("offers the email choices in the page, after the agents", () => {
+    const { container } = render(<OneDashboardPage userId="user-1" />);
+    const root = container.querySelector("[data-one-launcher-root]");
+    expect(root?.lastElementChild).toBe(screen.getByTestId("one-email-optin-banner"));
   });
 
   it("leaves pod presence to the shared top bar", () => {

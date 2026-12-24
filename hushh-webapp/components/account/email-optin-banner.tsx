@@ -42,11 +42,9 @@ export function EmailOptInBanner() {
   const { user, userId, loading: authLoading, sessionVerificationRequired } = useAuth();
 
   const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
-  // Account settings already holds these choices. Location screens carry live
-  // sharing controls this banner must never cover.
-  const isQuietRoute = [ROUTES.PROFILE_ACCOUNT, ROUTES.ONE_LOCATION].some(
-    (route) => normalizedPath === route || normalizedPath.startsWith(`${route}/`),
-  );
+  // Offered on the Dashboard only, in the page below the agents, so it can never
+  // cover another screen's controls. The Dashboard stays mounted behind other tabs.
+  const isOfferRoute = normalizedPath === ROUTES.ONE_HOME;
   // Checked again on each navigation, so the offer returns once sharing ends.
   const isSharingLocation = useMemo(
     () => Boolean(normalizedPath && userId && loadLiveShareEntries(userId).length),
@@ -58,7 +56,7 @@ export function EmailOptInBanner() {
     user &&
     userId &&
     !sessionVerificationRequired &&
-    !isQuietRoute &&
+    isOfferRoute &&
     !isSharingLocation
       ? userId
       : null;
@@ -154,7 +152,7 @@ export function EmailOptInBanner() {
       role="region"
       aria-label="Optional email preferences"
       data-testid="one-email-optin-banner"
-      className="fixed inset-x-3 top-[calc(var(--top-inset,0px)+0.75rem)] z-[calc(var(--z-chrome)+2)] mx-auto max-w-md rounded-[18px] border border-[color:var(--app-separator)] bg-popover/96 p-4 text-popover-foreground shadow-lg backdrop-blur-md"
+      className="mx-auto mt-6 w-full max-w-md rounded-[18px] border border-[color:var(--app-separator)] bg-popover p-4 text-popover-foreground"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5">
