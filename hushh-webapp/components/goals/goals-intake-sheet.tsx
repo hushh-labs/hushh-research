@@ -1,0 +1,470 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Button as ActionButton } from "@/components/ui/button";
+import { Button } from "@hushh/morphy/ui/button";
+import { TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
+import { HelperText } from "@/components/app-ui/typography";
+import { useBackLayer } from "@/lib/navigation/back-layers";
+import { ROUTES } from "@/lib/navigation/routes";
+import type { Goal, GoalCheckinConfig, GoalStage, GoalZoneId } from "@/lib/goals/goal-model";
+import {
+  BUYING_GOAL_STAGES,
+  BUYING_QUESTIONS,
+  GOAL_ZONES,
+  detectDuplicateActiveGoal,
+  getGoalZone,
+} from "@/lib/goals/goal-playbooks";
+import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
+import { cn } from "@/lib/utils";
+
+type IntakePhase = "start" | "questions" | "preview";
+
+export function GoalsIntakeSheet({
+  open,
+  existingGoals,
+  saving,
+  error,
+  readbackPending = false,
+  onRetryReadback,
+  onCloseReadback,
+  onSave,
+  onClose,
+}: {
+  open: boolean;
+  existingGoals: readonly Goal[];
+  saving: boolean;
+  error?: string | null;
+  readbackPending?: boolean;
+  onRetryReadback?: () => void;
+  onCloseReadback?: () => void;
+  onSave: (plan: GoalPlanInput) => void;
+  onClose: () => void;
+}) {
+  const [phase, setPhase] = useState<IntakePhase>("start");
+  const [goalTitle, setGoalTitle] = useState("");
+  const [zoneId, setZoneId] = useState<GoalZoneId | null>(null);
+  const [isPurchase, setIsPurchase] = useState(false);
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [freeText, setFreeText] = useState("");
+  const [targetDate, setTargetDate] = useState("");
+  const [checkinMode, setCheckinMode] = useState<"off" | "feed" | "feed_push">("off");
+  const [checkinCadence, setCheckinCadence] = useState<"weekly" | "biweekly">("weekly");
+
+  const activeZoneId: GoalZoneId = zoneId ?? "career";
+  const activeZone = getGoalZone(activeZoneId) ?? GOAL_ZONES[0]!;
+  const isBuying = activeZoneId === "money" && isPurchase;
+  const duplicateGoal = useMemo(
+    () => detectDuplicateActiveGoal(goalTitle, existingGoals),
+    [goalTitle, existingGoals],
+  );
+  const questions = isBuying ? BUYING_QUESTIONS : activeZone.questions;
+  const currentQuestion = questions[questionIndex] ?? null;
+
+  const previewStages: readonly GoalStage[] = isBuying ? BUYING_GOAL_STAGES : activeZone.stages;
+  const flattenedSteps = previewStages
+    .flatMap((stage) => stage.steps.map((step) => step.title))
+    .slice(0, 8);
+
+  function handleClose() {
+    if (saving) return;
+    if (readbackPending && onCloseReadback) {
+      onCloseReadback();
+      return;
+    }
+    onClose();
+  }
+
+  useBackLayer(ROUTES.ONE_GOALS, open ? 3 : 0, () => {
+    if (saving) return true;
+    if (readbackPending) {
+      if (onCloseReadback) onCloseReadback();
+      else onClose();
+      return true;
+    }
+    if (phase === "preview") {
+      setQuestionIndex(Math.max(0, questions.length - 1));
+      setPhase("questions");
+      return true;
+    }
+    if (phase === "questions") {
+      if (questionIndex > 0) setQuestionIndex((idx) => idx - 1);
+      else setPhase("start");
+      return true;
+    }
+    onClose();
+    return true;
+  });
+
+  function startQuestions(selectedZone: GoalZoneId) {
+    setZoneId(selectedZone);
+    if (selectedZone !== "money") setIsPurchase(false);
+    setQuestionIndex(0);
+    setAnswers({});
+    setPhase("questions");
+  }
+
+  function advanceWithAnswer(slot: string, value: string) {
+    const clean = value.trim();
+    if (!clean) return;
+    setAnswers((prev) => ({ ...prev, [slot]: clean }));
+    setFreeText("");
+    const nextIdx = questionIndex + 1;
+    if (nextIdx < questions.length) {
+      setQuestionIndex(nextIdx);
+    } else {
+      setPhase("preview");
+    }
+  }
+
+  function buildFinalPlan(): GoalPlanInput {
+    const cleanTitle = goalTitle.trim() || `${activeZone.label} goal`;
+    const labelBySlot = new Map(questions.map((q) => [q.slot, q.label]));
+    const summaryBits = Object.entries(answers)
+      .filter(([, val]) => val && val !== "Skip - you decide")
+      .map(([slot, val]) => `${labelBySlot.get(slot) ?? "Preference"}: ${val}`);
+    const outcome = summaryBits.length
+      ? `${cleanTitle} (${summaryBits.join(" · ")})`
+      : cleanTitle;
+    const checkin: GoalCheckinConfig | null =
+      checkinMode === "off"
+        ? null
+        : {
+            enabled: true,
+            channel: checkinMode,
+            cadence: checkinCadence,
+            dayOfWeek: 0,
+            hourLocal: 9,
+            unansweredCount: 0,
+          };
+
+    return {
+      title: cleanTitle,
+      outcome,
+      category: activeZone.label,
+      targetDate: targetDate || null,
+      taskIds: [],
+      steps: flattenedSteps,
+      zoneId: activeZone.id,
+      kind: "goal",
+      mode: activeZone.defaultMode,
+      goalKind: isBuying ? "buying" : "general",
+      stages: previewStages.map((stage) => ({
+        ...stage,
+        steps: stage.steps.map((step) => ({ ...step })),
+      })),
+      checkin,
+    };
+  }
+
+  function handleSaveGoal() {
+    if (saving || readbackPending) return;
+    onSave(buildFinalPlan());
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next) handleClose(); }}>
+      <TaskDialogContent
+        size="form"
+        srDescription="Guided conversational goal planner across 10 life zones."
+        showCloseButton={!saving}
+      >
+        <DialogHeader>
+          <DialogTitle>
+            {phase === "start"
+              ? "Start a guided goal"
+              : phase === "questions"
+                ? activeZone.label
+                : "Review your goal"}
+          </DialogTitle>
+        </DialogHeader>
+        <TaskSurfaceBody>
+          {phase === "start" ? (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="guided-goal-title">What do you want to work toward?</Label>
+                <Input
+                  id="guided-goal-title"
+                  placeholder="e.g. Buy an iPhone 16, Lose 5 kg, Land a staff role"
+                  value={goalTitle}
+                  maxLength={240}
+                  onChange={(event) => setGoalTitle(event.target.value)}
+                />
+                {duplicateGoal ? (
+                  <HelperText role="status" className="text-amber-600 dark:text-amber-400">
+                    You already have an active goal named “{duplicateGoal.title}”. You can still continue or rename this one.
+                  </HelperText>
+                ) : null}
+              </div>
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-muted-foreground">Choose a life zone</p>
+                <div role="group" aria-label="Life zones" className="grid grid-cols-2 gap-2">
+                  {GOAL_ZONES.map((zone) => {
+                    const selected = activeZoneId === zone.id;
+                    return (
+                      <button
+                        key={zone.id}
+                        type="button"
+                        onClick={() => startQuestions(zone.id)}
+                        className={cn(
+                          "rounded-xl border px-3 py-2.5 text-left transition-colors",
+                          selected
+                            ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)]/45"
+                            : "border-border hover:bg-muted/50",
+                        )}
+                      >
+                        <span className="block text-sm font-medium text-foreground">{zone.label}</span>
+                        <span className="mt-0.5 block line-clamp-1 text-xs text-muted-foreground">
+                          {zone.shortDescription}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="flex flex-wrap justify-between gap-2 pt-2">
+                <ActionButton type="button" variant="secondary" size="action" onClick={handleClose}>
+                  Cancel
+                </ActionButton>
+                <ActionButton
+                  type="button"
+                  size="flow"
+                  disabled={!goalTitle.trim()}
+                  onClick={() => startQuestions(activeZoneId)}
+                >
+                  Continue
+                </ActionButton>
+              </div>
+            </div>
+          ) : phase === "questions" && currentQuestion ? (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5" aria-label="Question progress">
+                  {questions.map((q, idx) => (
+                    <span
+                      key={q.slot}
+                      className={cn(
+                        "h-1.5 w-6 rounded-full transition-colors",
+                        idx <= questionIndex ? "bg-[color:var(--app-accent)]" : "bg-muted",
+                      )}
+                    />
+                  ))}
+                </div>
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="none"
+                  onClick={() => setPhase("preview")}
+                >
+                  Save now
+                </Button>
+              </div>
+              <p className="text-base font-medium text-foreground">{currentQuestion.question}</p>
+              <div role="group" aria-label="Quick replies" className="flex flex-wrap gap-2">
+                {currentQuestion.chips.map((chip) => (
+                  <Button
+                    key={chip}
+                    type="button"
+                    variant="plain"
+                    className="h-auto min-h-10 rounded-full border border-border px-3.5 py-1.5 text-sm"
+                    onClick={() => advanceWithAnswer(currentQuestion.slot, chip)}
+                  >
+                    {chip}
+                  </Button>
+                ))}
+              </div>
+              {activeZoneId === "money" && questionIndex === 0 ? (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant={isPurchase ? undefined : "plain"}
+                    aria-pressed={isPurchase}
+                    onClick={() => {
+                      setIsPurchase((prev) => !prev);
+                      setQuestionIndex(0);
+                      setAnswers({});
+                    }}
+                  >
+                    {isPurchase ? "Planning a purchase ✓" : "Planning a purchase?"}
+                  </Button>
+                </div>
+              ) : null}
+              <form
+                className="flex items-center gap-2 pt-1"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (freeText.trim()) advanceWithAnswer(currentQuestion.slot, freeText);
+                }}
+              >
+                <Input
+                  aria-label="Type your own answer"
+                  placeholder="Or type your own answer..."
+                  value={freeText}
+                  maxLength={240}
+                  onChange={(event) => setFreeText(event.target.value)}
+                />
+                <ActionButton type="submit" size="compact" disabled={!freeText.trim()}>
+                  Next
+                </ActionButton>
+              </form>
+              <div className="flex justify-between pt-2">
+                <ActionButton
+                  type="button"
+                  variant="secondary"
+                  size="compact"
+                  onClick={() => {
+                    if (questionIndex > 0) setQuestionIndex((idx) => idx - 1);
+                    else setPhase("start");
+                  }}
+                >
+                  Back
+                </ActionButton>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="space-y-1.5 rounded-xl border border-border/70 bg-foreground/[0.02] p-3.5">
+                <p className="text-xs font-medium text-muted-foreground">{activeZone.label}</p>
+                <p className="text-base font-semibold text-foreground">
+                  {goalTitle.trim() || `${activeZone.label} goal`}
+                </p>
+                <div className="pt-2">
+                  <Label htmlFor="guided-goal-date" className="text-xs text-muted-foreground">
+                    Target date (optional)
+                  </Label>
+                  <Input
+                    id="guided-goal-date"
+                    type="date"
+                    className="mt-1 h-9 max-w-[200px]"
+                    value={targetDate}
+                    onChange={(event) => setTargetDate(event.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Plan stages ({previewStages.length})
+                </p>
+                <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
+                  {previewStages.map((stage, stageIdx) => (
+                    <div key={stage.name} className="rounded-xl border border-border/70 px-3 py-2">
+                      <p className="text-xs font-semibold text-foreground">
+                        {`Stage ${stageIdx + 1} - ${stage.name}${stage.timing ? ` (${stage.timing})` : ""}`}
+                      </p>
+                      <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
+                        {stage.steps.map((step) => (
+                          <li key={step.title} className="flex items-start justify-between gap-2">
+                            <span>{step.title}</span>
+                            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                              {step.owner === "one" ? "One" : "You"}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-2 rounded-xl border border-border/70 p-3">
+                <p className="text-xs font-medium text-foreground">Check-ins (optional)</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {([
+                    { id: "off", label: "No check-ins" },
+                    { id: "feed", label: "Feed (Sundays 9 AM)" },
+                    { id: "feed_push", label: "Feed + Push (opt-in)" },
+                  ] as const).map((option) => (
+                    <Button
+                      key={option.id}
+                      type="button"
+                      size="compact"
+                      variant={checkinMode === option.id ? undefined : "plain"}
+                      onClick={() => setCheckinMode(option.id)}
+                    >
+                      {option.label}
+                    </Button>
+                  ))}
+                </div>
+                {checkinMode !== "off" ? (
+                  <div className="flex gap-1.5 pt-1">
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant={checkinCadence === "weekly" ? undefined : "plain"}
+                      onClick={() => setCheckinCadence("weekly")}
+                    >
+                      Weekly
+                    </Button>
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant={checkinCadence === "biweekly" ? undefined : "plain"}
+                      onClick={() => setCheckinCadence("biweekly")}
+                    >
+                      Every 2 weeks
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+              {error ? (
+                <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
+                  <HelperText as="p" role="alert" className="text-destructive">
+                    {error}
+                  </HelperText>
+                  {readbackPending ? (
+                    <div className="flex flex-wrap justify-end gap-2">
+                      {onCloseReadback ? (
+                        <ActionButton
+                          type="button"
+                          variant="secondary"
+                          size="compact"
+                          disabled={saving}
+                          onClick={onCloseReadback}
+                        >
+                          Close
+                        </ActionButton>
+                      ) : null}
+                      {onRetryReadback ? (
+                        <ActionButton
+                          type="button"
+                          size="compact"
+                          disabled={saving}
+                          onClick={onRetryReadback}
+                        >
+                          Retry refresh
+                        </ActionButton>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="flex flex-wrap justify-between gap-2 pt-2">
+                <ActionButton
+                  type="button"
+                  variant="secondary"
+                  size="action"
+                  disabled={saving || readbackPending}
+                  onClick={() => setPhase("start")}
+                >
+                  Edit
+                </ActionButton>
+                <ActionButton
+                  type="button"
+                  size="flow"
+                  disabled={saving || readbackPending}
+                  onClick={handleSaveGoal}
+                >
+                  {saving ? "Saving…" : "Save goal"}
+                </ActionButton>
+              </div>
+            </div>
+          )}
+        </TaskSurfaceBody>
+      </TaskDialogContent>
+    </Dialog>
+  );
+}

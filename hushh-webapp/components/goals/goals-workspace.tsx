@@ -13,7 +13,10 @@ import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { HelperText } from "@/components/app-ui/typography";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
-import type { Goal, GoalStatus } from "@/lib/goals/goal-model";
+import type { Goal, GoalCheckinConfig, GoalEntryKind, GoalStatus, GoalZoneId } from "@/lib/goals/goal-model";
+import { GOAL_ZONES } from "@/lib/goals/goal-playbooks";
+import { GoalsIntakeSheet } from "./goals-intake-sheet";
+import { GoalDetailExtensions } from "./goal-detail-extensions";
 import { goalTasksHref, readGoalLinkId } from "@/lib/goals/goal-navigation";
 import { Button } from "@hushh/morphy/ui/button";
 import { CARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
@@ -311,6 +314,9 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   const [loadError, setLoadError] = useState(false);
   const [selectedId, setSelectedId] = useState(requestedId);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [intakeOpen, setIntakeOpen] = useState(false);
+  const [intakeDraftId, setIntakeDraftId] = useState<string>(() => crypto.randomUUID());
+  const [activeZoneFilter, setActiveZoneFilter] = useState<GoalZoneId | "all">("all");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -376,6 +382,11 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   const goals = useMemo(() => (workspace?.goals ?? [])
     .filter(goal => goal.status !== "deleted")
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [workspace]);
+  useEffect(() => {
+    if (activeZoneFilter !== "all" && !goals.some((goal) => goal.zoneId === activeZoneFilter)) {
+      setActiveZoneFilter("all");
+    }
+  }, [activeZoneFilter, goals]);
   const selected = goals.find(goal => goal.id === selectedId);
   const goalRuns = useGoalScheduledRuns(credentials.userId,
     selected?.id ?? null);
@@ -425,11 +436,18 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     return true;
   }
 
+  function openIntake() {
+    setError(null);
+    setIntakeDraftId(crypto.randomUUID());
+    setIntakeOpen(true);
+  }
+
   function closeReadback() {
     if (inFlight.current) return;
     pendingReadback.current = null;
     setReadbackPending(false);
     setDraft(null);
+    setIntakeOpen(false);
     setConfirm(null);
     showAllGoals();
     setLoadError(true);
@@ -520,6 +538,72 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     });
   }
 
+  function saveGuidedPlan(plan: GoalPlanInput) {
+    const confirmed = { ...credentials, confirmedByUser: true } as const;
+    const normalized = { ...plan, category: plan.category?.trim() || null };
+    const guidedDraftId = intakeDraftId;
+    let savedId: string | null = null;
+    void write(async isCurrent => {
+      const { goalId, result } = await GoalsPkmService.create(normalized, {
+        ...confirmed,
+        isCurrent,
+        draftId: guidedDraftId,
+      });
+      savedId = goalId;
+      return result.success;
+    }, refreshed => {
+      if (!refreshed.goals.some(goal => goal.id === savedId && goal.status !== "deleted")) {
+        setError("Your save was received, but the goal could not be read back. Refresh before trying again.");
+        return false;
+      }
+      setIntakeOpen(false);
+      setSelectedId(savedId);
+      morphyToast.success("Goal saved.");
+      return true;
+    });
+  }
+
+  function logGoalEntry(
+    goal: Goal,
+    entry: { kind: GoalEntryKind; note: string; value?: number; unit?: string },
+  ) {
+    return write(
+      async (isCurrent) =>
+        (
+          await GoalsPkmService.appendEntry({
+            ...credentials,
+            confirmedByUser: true,
+            isCurrent,
+            goalId: goal.id,
+            expectedRevision: goal.revision,
+            entry,
+          })
+        ).success,
+      () => {
+        morphyToast.success("Entry logged.");
+      },
+    );
+  }
+
+  function updateGoalCheckin(goal: Goal, checkin: GoalCheckinConfig | null) {
+    return write(
+      async (isCurrent) =>
+        (
+          await GoalsPkmService.updateCheckin({
+            ...credentials,
+            confirmedByUser: true,
+            isCurrent,
+            goalId: goal.id,
+            expectedRevision: goal.revision,
+            checkin,
+          })
+        ).success,
+      () => {
+        morphyToast.success(checkin?.enabled ? "Check-ins updated." : "Check-ins turned off.");
+      },
+    );
+  }
+
   function saveSteps(goal: Goal, taskIds: string[], steps?: string[]) {
     return write(async isCurrent => (await GoalsPkmService.savePlan({ ...credentials, confirmedByUser: true, isCurrent,
       goalId: goal.id, expectedRevision: goal.revision, plan: { ...goal, taskIds, steps } })).success, () => undefined);
@@ -557,11 +641,12 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
       actions={!draft && !selectedId ? (
         <>
           <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center px-3 text-one-action font-medium text-primary hover:underline">Tasks</Link>
+          <ActionButton variant="secondary" size="flow" disabled={!workspace || loadError} onClick={openIntake}>Guided</ActionButton>
           <ActionButton size="flow" disabled={!workspace || loadError} onClick={() => openEditor(null)}>{newLabel}</ActionButton>
         </>
       ) : null}>
       {!draft && !selectedId && goals.length ? <Input aria-label="Search goals" placeholder="Search goals" value={query} onChange={event => setQuery(event.target.value)} /> : null}
-      {(loadError || readbackPending && error) && !confirm && !draft ? (
+      {(loadError || (readbackPending && error)) && !confirm && !draft && !intakeOpen ? (
         <SurfaceCard className="flex flex-wrap items-center justify-between gap-3 p-4">
           <HelperText as="p" role="alert">{readbackPending ? error : "Your goals could not refresh."}</HelperText>
           <Button variant="none" disabled={saving} onClick={() => { if (pendingReadback.current) void retryReadback(); else void reload(); }}>Retry</Button>
@@ -677,6 +762,13 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             onToggle={task => changeStep(task)} onRename={(task, title) => changeStep(task, title)}
             onAdd={title => saveSteps(selected, selected.taskIds, [title])}
             onRemoveUnavailable={id => saveSteps(selected, selected.taskIds.filter(value => value !== id))} />
+          <GoalDetailExtensions
+            goal={selected}
+            tasksById={tasksById}
+            saving={saving || loadError || readbackPending}
+            onLogEntry={(entry) => logGoalEntry(selected, entry)}
+            onUpdateCheckin={(checkin) => updateGoalCheckin(selected, checkin)}
+          />
           <SurfaceCard className="overflow-hidden p-0">
             <Link
               href={tasksHref}
@@ -761,8 +853,36 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
         </SurfaceCard>
       ) : goals.length ? (
         <div className="space-y-5">
+          {goals.some((goal) => Boolean(goal.zoneId)) ? (
+            <div role="group" aria-label="Filter by zone" className="flex flex-wrap gap-1.5">
+              <Button
+                type="button"
+                size="compact"
+                variant={activeZoneFilter === "all" ? undefined : "plain"}
+                onClick={() => setActiveZoneFilter("all")}
+              >
+                All
+              </Button>
+              {GOAL_ZONES.filter((zone) => goals.some((goal) => goal.zoneId === zone.id)).map((zone) => (
+                <Button
+                  key={zone.id}
+                  type="button"
+                  size="compact"
+                  variant={activeZoneFilter === zone.id ? undefined : "plain"}
+                  onClick={() => setActiveZoneFilter(zone.id)}
+                >
+                  {zone.label}
+                </Button>
+              ))}
+            </div>
+          ) : null}
           {(["active", "completed", "archived"] as const).map(status => {
-            const matches = goals.filter(goal => goal.status === status && goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+            const matches = goals.filter(
+              goal =>
+                goal.status === status &&
+                (activeZoneFilter === "all" || goal.zoneId === activeZoneFilter) &&
+                goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+            );
             return matches.length ? <section key={status} aria-label={STATUS_LABEL[status]} className="space-y-2">
               <h2 data-one-type-role="label" className="text-one-label font-medium text-muted-foreground">{STATUS_LABEL[status]}</h2>
               <ul className="space-y-2">{matches.map(goal => <li key={goal.id}>
@@ -776,13 +896,26 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
               </li>)}</ul>
             </section> : null;
           })}
-          {!goals.some(goal => goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ? <HelperText>No goals match your search.</HelperText> : null}
+          {!goals.some(goal => (activeZoneFilter === "all" || goal.zoneId === activeZoneFilter) && goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ? <HelperText>No goals match your search.</HelperText> : null}
         </div>
       ) : workspace && !loadError ? (
         <SurfaceCard className="space-y-1 p-4 sm:p-5">
           <h2 data-one-type-role="heading" className="font-medium">No goals yet</h2>
           <HelperText>Create a goal, then add its steps.</HelperText>
         </SurfaceCard>
+      ) : null}
+      {intakeOpen ? (
+        <GoalsIntakeSheet
+          open={intakeOpen}
+          existingGoals={goals}
+          saving={saving}
+          error={error}
+          readbackPending={readbackPending}
+          onRetryReadback={() => void retryReadback()}
+          onCloseReadback={closeReadback}
+          onSave={saveGuidedPlan}
+          onClose={() => { if (!saving) setIntakeOpen(false); }}
+        />
       ) : null}
       <AlertDialog open={confirm !== null && !!selected} onOpenChange={open => { if (!open && !saving) { if (pendingReadback.current) closeReadback(); else setConfirm(null); } }}>
         <TaskAlertDialogContent taskSize="confirm">

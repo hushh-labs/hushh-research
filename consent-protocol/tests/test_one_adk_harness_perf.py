@@ -1200,7 +1200,7 @@ def test_saved_goal_view_guidance_travels_with_the_chat_tool(monkeypatch):
     for environment in ("dev", "uat", "stage_dark", "production"):
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
         planning = goal_conversation_instruction(context.state.get)
-        assert bool(planning) is (environment == "dev")
+        assert bool(planning) is (environment != "production")
         assert SAVED_GOALS_TOOL not in planning
         assert review("goal", "view", tool_context=context) == {
             "status": "workspace_requested",
@@ -1245,7 +1245,7 @@ def test_schedule_review_truth_rule_reaches_typed_chat_in_every_environment(monk
     for environment in ("dev", "uat", "stage_dark", "production"):
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
         typed = _Context("typed_chat")
-        assert goal_conversation_enabled(typed.state.get) is (environment == "dev")
+        assert goal_conversation_enabled(typed.state.get) is (environment != "production")
         assert schedule_review_instruction(typed.state.get) == SCHEDULE_REVIEW_INSTRUCTION
         rendered = agent_tree._one_runtime_instruction(typed)
         assert rendered.count(SCHEDULE_REVIEW_INSTRUCTION) == 1
@@ -1379,6 +1379,14 @@ def test_dev_goal_question_survives_native_chat_projection(monkeypatch):
     )
 
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    uat_choice = propose_goal_plan(*args[:2], [], approaches=approaches, tool_context=context)
+    assert uat_choice["status"] == "proposal_ready"
+    assert uat_choice["approaches"] == approaches
+    assert (
+        json.loads(project(choice)[6:])["content"]["parts"][0]["functionResponse"]["response"]
+        == choice
+    )
+    monkeypatch.setenv("ONE_GOAL_CONVERSATION_ENABLED", "false")
     assert propose_goal_plan(*args[:2], [], approaches=approaches, tool_context=context) == {
         "status": "invalid_proposal"
     }

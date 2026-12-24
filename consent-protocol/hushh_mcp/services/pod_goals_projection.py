@@ -26,6 +26,7 @@ import re
 import time
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -108,6 +109,22 @@ def _reject_secret_like_text(value: str) -> str:
     return clean
 
 
+_ALLOWED_GOAL_ZONE_IDS: frozenset[str] = frozenset(
+    (
+        "health",
+        "career",
+        "money",
+        "learning",
+        "relationships",
+        "family",
+        "travel",
+        "home",
+        "creativity",
+        "mind",
+    )
+)
+
+
 class ProjectedGoalItem(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
 
@@ -119,11 +136,45 @@ class ProjectedGoalItem(BaseModel):
     task_ids: list[str] = Field(default_factory=list, max_length=MAX_TASK_LINKS_PER_GOAL)
     revision: int = Field(default=1, ge=1, le=1_000_000)
     updated_at: str = Field(default="", max_length=64)
+    zone_id: str | None = Field(default=None, max_length=40)
+    kind: Literal["goal", "zone"] | None = Field(default=None)
+    parent_goal_id: str | None = Field(default=None, max_length=128)
+    mode: Literal["achieve", "track", "habit", "project"] | None = Field(default=None)
+    stages_summary: list[str] = Field(default_factory=list, max_length=16)
 
     @field_validator("title", "outcome")
     @classmethod
     def _clean_text(cls, value: str) -> str:
         return _reject_secret_like_text(value)
+
+    @field_validator("zone_id")
+    @classmethod
+    def _clean_zone_id(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        cleaned = _reject_secret_like_text(value).lower()
+        if cleaned not in _ALLOWED_GOAL_ZONE_IDS:
+            raise ValueError("Invalid zone_id")
+        return cleaned
+
+    @field_validator("parent_goal_id")
+    @classmethod
+    def _validate_parent_goal_id(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        if not _ID_RE.fullmatch(value):
+            raise ValueError("Invalid parent_goal_id")
+        return value
+
+    @field_validator("stages_summary")
+    @classmethod
+    def _clean_stages_summary(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            normalized = " ".join(item.split())
+            if normalized:
+                cleaned.append(_reject_secret_like_text(normalized)[:160])
+        return cleaned
 
     @field_validator("target_date")
     @classmethod
@@ -132,6 +183,10 @@ class ProjectedGoalItem(BaseModel):
             return None
         if not _DATE_RE.fullmatch(value):
             raise ValueError("target_date must be YYYY-MM-DD")
+        try:
+            date.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("target_date must be a valid calendar date") from exc
         return value
 
     @field_validator("task_ids")
@@ -168,6 +223,31 @@ class PodGoalsPlanPayload(BaseModel):
     goals: list[ProjectedGoalItem] = Field(default_factory=list, max_length=MAX_PROJECTED_GOALS)
     tasks: list[ProjectedTaskItem] = Field(default_factory=list, max_length=MAX_PROJECTED_TASKS)
     source_updated_at: str = Field(default="", max_length=64)
+
+
+def dump_projected_goal(goal: ProjectedGoalItem) -> dict[str, Any]:
+    """Serialize a goal keeping v1 keys stable and omitting unset optional v2 fields."""
+    data: dict[str, Any] = {
+        "id": goal.id,
+        "title": goal.title,
+        "outcome": goal.outcome,
+        "status": goal.status,
+        "target_date": goal.target_date,
+        "task_ids": list(goal.task_ids),
+        "revision": goal.revision,
+        "updated_at": goal.updated_at,
+    }
+    if goal.zone_id is not None:
+        data["zone_id"] = goal.zone_id
+    if goal.kind is not None:
+        data["kind"] = goal.kind
+    if goal.parent_goal_id is not None:
+        data["parent_goal_id"] = goal.parent_goal_id
+    if goal.mode is not None:
+        data["mode"] = goal.mode
+    if goal.stages_summary:
+        data["stages_summary"] = list(goal.stages_summary)
+    return data
 
 
 def _now_ms() -> int:
@@ -526,6 +606,8 @@ def format_pod_goals_grounding(
         linked_task_ids.update(task.id for task in linked)
         done_count = sum(1 for task in linked if task.status == "done")
         meta_parts = [f"status={goal.status}"]
+        if goal.zone_id:
+            meta_parts.append(f"zone={goal.zone_id}")
         meta_parts.append(f"target_date={goal.target_date or 'none'}")
         if linked:
             meta_parts.append(f"steps={done_count}/{len(linked)}")
@@ -533,6 +615,8 @@ def format_pod_goals_grounding(
         if goal.outcome:
             header += f" | outcome: {goal.outcome[:240]}"
         lines.append(header)
+        if goal.stages_summary:
+            lines.append(f"  * stages: {', '.join(goal.stages_summary[:5])}")
         for step in linked[:8]:
             mark = "done" if step.status == "done" else "pending"
             due = f" (due {step.due_at})" if step.due_at else ""

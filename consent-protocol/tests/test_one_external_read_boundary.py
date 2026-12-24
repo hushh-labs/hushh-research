@@ -1543,6 +1543,8 @@ def test_dev_reviewable_draft_admits_only_exact_tool_after_connector_read(monkey
     context.state.pop(STATE_PROBE_UNTRUSTED)
 
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    assert before_external_read_tool(exact, {}, context) is None
+    monkeypatch.setenv("ONE_GOAL_CONVERSATION_ENABLED", "false")
     assert before_external_read_tool(exact, {}, context)["status"] == "blocked"
 
 
