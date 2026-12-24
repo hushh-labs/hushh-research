@@ -273,8 +273,9 @@ export const AgentConnectorContinuationContext =
   createContext<AgentConnectorContinuationHandler | null>(null);
 
 export type AgentConnectorConnectingState = {
-  connectingProvider: WorkspaceConnectorProvider | null;
+  connectingProvider: WorkspaceConnectorProvider | "contacts" | null;
   cancelConnect?: () => void;
+  onDismissConnect?: () => void;
 };
 
 export const AgentConnectorConnectingContext =
@@ -581,7 +582,8 @@ function GoogleConnectorSetupCard({
   const live = useLiveConnection(experience.provider);
   const connectingCtx = useContext(AgentConnectorConnectingContext);
   const continuation = useContext(AgentConnectorContinuationContext);
-  const isConnecting = connectingCtx?.connectingProvider === experience.provider;
+  const isConnecting =
+    Boolean(allowAction) && connectingCtx?.connectingProvider === experience.provider;
   const connected = live === "connected" || (live !== "not_connected" && live !== "reconnect" && experience.status === "manage_available");
   const reconnect = live === "reconnect";
   const [dismissed, setDismissed] = useState(false);
@@ -694,7 +696,10 @@ function GoogleConnectorSetupCard({
                 variant="muted"
                 size="compact"
                 data-connector-action="not-now"
-                onClick={() => setDismissed(true)}
+                onClick={() => {
+                  setDismissed(true);
+                  connectingCtx?.onDismissConnect?.();
+                }}
               >
                 Not now
               </Button>
@@ -1074,7 +1079,8 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
   const vault = useContext(VaultContext);
   const continuation = useContext(AgentConnectorContinuationContext);
   const connectingCtx = useContext(AgentConnectorConnectingContext);
-  const isConnecting = connectingCtx?.connectingProvider === "gmail";
+  const isConnecting =
+    Boolean(allowAction) && connectingCtx?.connectingProvider === "gmail";
   const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
   const token = useCallback(() => user?.getIdToken() ?? Promise.resolve(""), [user]);
   const gmail = useGmailConnectorStatus({ userId, idTokenProvider: user ? token : null });

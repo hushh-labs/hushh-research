@@ -20,13 +20,11 @@ import {
 } from "@/lib/storage/encrypted-owner-ui-cache";
 
 const SAMPLE_PROPOSAL: GoalChatProposal = {
-  plan: {
-    type: "goals.plan",
-    title: "Save for a new iPhone",
-    outcome: "Buy an iPhone 16 Pro on budget by December",
-    category: "Money",
-    steps: ["Compare prices", "Set monthly savings target"],
-  },
+  title: "Save for a new iPhone",
+  outcome: "Buy an iPhone 16 Pro on budget by December",
+  category: "Money",
+  taskIds: [],
+  steps: ["Compare prices", "Set monthly savings target"],
 };
 
 const TEST_VAULT_KEY = "a".repeat(64);
@@ -78,7 +76,7 @@ describe("chat goal card persistence (BUG-009)", () => {
     // Must never bypass filtering when validAssistantIds is an empty Set
     expect(findLatestPreparedChatGoalCard("user-1", "conv-1", new Set())).toBeNull();
 
-    // Malformed proposal shapes are rejected
+    // Malformed proposal shapes and workspace offers are rejected
     persistChatGoalCard({
       ownerId: "user-1",
       conversationId: "conv-1",
@@ -87,9 +85,19 @@ describe("chat goal card persistence (BUG-009)", () => {
       proposal: {} as GoalChatProposal,
       state: "prepared",
     });
-    expect(
-      readPersistedChatGoalCards("user-1", "conv-1").some((c) => c.assistantId === "msg-bad"),
-    ).toBe(false);
+    persistChatGoalCard({
+      ownerId: "user-1",
+      conversationId: "conv-1",
+      assistantId: "msg-workspace",
+      draftId: "draft-workspace",
+      proposal: {
+        workspace: { target: "goal", intent: "view", query: "Save" },
+      },
+      state: "prepared",
+    });
+    const afterBad = readPersistedChatGoalCards("user-1", "conv-1");
+    expect(afterBad.some((c) => c.assistantId === "msg-bad")).toBe(false);
+    expect(afterBad.some((c) => c.assistantId === "msg-workspace")).toBe(false);
 
     // Non-finite updatedAt is rejected on read
     const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Number.NaN);
@@ -254,6 +262,72 @@ describe("chat goal card persistence (BUG-009)", () => {
       new Set(["msg-a"]),
     );
     expect(convA?.draftId).toBe("draft-a");
+  });
+
+  it("updates persisted card state even when RAM cache is cold", async () => {
+    persistChatGoalCard(
+      {
+        ownerId: "user-1",
+        conversationId: "conv-cold",
+        assistantId: "msg-cold",
+        draftId: "draft-cold",
+        proposal: SAMPLE_PROPOSAL,
+        state: "prepared",
+      },
+      { vaultKey: TEST_VAULT_KEY },
+    );
+    await flushEncryptedOwnerUiWritesForTests();
+
+    resetChatGoalCardMemoryForTests();
+    updatePersistedChatGoalCardState({
+      ownerId: "user-1",
+      conversationId: "conv-cold",
+      assistantId: "msg-cold",
+      draftId: "draft-cold",
+      state: "confirmed",
+      receiptGoalId: "goal-cold-1",
+      vaultKey: TEST_VAULT_KEY,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushEncryptedOwnerUiWritesForTests();
+
+    resetChatGoalCardMemoryForTests();
+    expect(
+      await findLatestPreparedChatGoalCardAsync(
+        "user-1",
+        "conv-cold",
+        TEST_VAULT_KEY,
+        new Set(["msg-cold"]),
+      ),
+    ).toBeNull();
+  });
+
+  it("purges encrypted IndexedDB records on lock so pre-lock cards do not resurrect across epochs", async () => {
+    persistChatGoalCard(
+      {
+        ownerId: "user-lock",
+        conversationId: "conv-lock",
+        assistantId: "msg-lock",
+        draftId: "draft-lock",
+        proposal: SAMPLE_PROPOSAL,
+        state: "prepared",
+      },
+      { vaultKey: TEST_VAULT_KEY },
+    );
+    await flushEncryptedOwnerUiWritesForTests();
+
+    clearPersistedChatGoalCardsForOwner("user-lock");
+    await flushEncryptedOwnerUiWritesForTests();
+
+    resetChatGoalCardMemoryForTests();
+    expect(
+      await findLatestPreparedChatGoalCardAsync(
+        "user-lock",
+        "conv-lock",
+        TEST_VAULT_KEY,
+        new Set(["msg-lock"]),
+      ),
+    ).toBeNull();
   });
 
   it("does not restore once confirmed or dismissed, or after 24h expiry", () => {

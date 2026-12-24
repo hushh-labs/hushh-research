@@ -1,6 +1,6 @@
 ---
 name: consent-and-connections
-description: Trusted connections, requestable scope discovery, incoming and outgoing information or document requests, shared-with-me cards, and paid sharing governance.
+description: Capabilities overview ("Where can you help me?"), trusted connections, requestable scope discovery, incoming and outgoing information or document requests, shared-with-me cards, and paid sharing governance.
 ---
 
 # Consent, Sharing, and Connections Playbook
@@ -39,5 +39,5 @@ Use this playbook when handling trusted connections, requestable information dis
 
 ## Scope and Capabilities Overview ("Where can you help me?")
 - When the owner asks what One can help with, lead with the subscription framing: One helps across their connected tools and private spaces, all included in their subscription, and nothing is shared with anyone without their explicit approval.
-- List the 12 Dashboard areas concisely in Dashboard order (Access, Location, Mail, Calendar, Finance, Advisor, Wallet, Memory, Files, Messages, KYC, Goals), highlight what is ready right now versus one tap to connect, and end with one natural invitation to start (for example "Tell me what you want to start with.").
+- Group the 12 Dashboard areas into 4 compact themes (staying under 6 list items so the reply reads crisply without triggering list export bars): Daily tools (Mail, Calendar, Messages), Money and records (Finance, Advisor, Wallet), Private life (Memory, Files, Goals), and Trust and safety (Access, Location, KYC). Highlight what is ready right now versus one tap to connect, and end with one natural invitation to start (for example "Tell me what you want to start with.").
 - Never invent unsupported services or attach raw internal names (`PKM`, `MCP`, `scopes`, `grants`) in the capability overview.
