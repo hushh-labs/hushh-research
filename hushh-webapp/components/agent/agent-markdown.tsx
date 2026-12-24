@@ -27,7 +27,11 @@ import {
   splitMarkdownCollapsibles,
   type CalloutKind,
 } from "@/lib/agent/markdown-extensions";
-import { getUnclosedFenceInfo, stabilizeStreamingMarkdown } from "@/lib/agent/streaming-markdown";
+import {
+  getUnclosedFenceInfo,
+  stabilizeStreamingMarkdown,
+  type UnclosedFenceInfo,
+} from "@/lib/agent/streaming-markdown";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { cn } from "@/lib/utils";
 
@@ -62,10 +66,10 @@ function stringProperty(node: HastElement | undefined, name: string): string | n
 }
 
 /**
- * Tracks trailing unclosed Mermaid fence content from raw input so Mermaid
- * blocks render a quiet neutral placeholder until their closing fence arrives.
+ * The code block still being written, if any. A diagram waits for its closing
+ * fence, and Copy waits too, so nobody copies half a command.
  */
-const UnclosedMermaidContext = createContext<string | null>(null);
+const UnclosedFenceContext = createContext<UnclosedFenceInfo | null>(null);
 
 /* ── Code & Mermaid ───────────────────────────────────────────────────── */
 
@@ -125,16 +129,18 @@ function AgentCodeBlock({ node }: { node: HastElement | undefined }) {
   const code = firstElement(node, "code");
   const text = hastText(code ?? node).replace(/\n$/, "");
   const rawLang = rawLanguageOf(code);
-  const unclosedMermaid = useContext(UnclosedMermaidContext);
+  const unclosedFence = useContext(UnclosedFenceContext);
+  const writing =
+    unclosedFence !== null &&
+    unclosedFence.lang === (rawLang ?? "") &&
+    unclosedFence.content.trim() === text.trim();
   const language = languageLabelOf(rawLang);
   const { copied, copy } = useCopyConfirmation(text);
 
   const tokens = useMemo(() => tokenizeCode(text, rawLang), [text, rawLang]);
 
   if (rawLang === "mermaid") {
-    const isStreamingMermaid =
-      unclosedMermaid !== null && text.trim() === unclosedMermaid.trim();
-    return <AgentMermaidBlock code={text} streaming={isStreamingMermaid} />;
+    return <AgentMermaidBlock code={text} streaming={writing} />;
   }
 
   return (
@@ -157,10 +163,11 @@ function AgentCodeBlock({ node }: { node: HastElement | undefined }) {
         <button
           type="button"
           onClick={() => void copy()}
+          disabled={writing}
           aria-label={copied ? "Code copied" : "Copy code"}
           title={copied ? "Copied" : "Copy code"}
           data-agent-copy-code
-          className="relative grid size-8 cursor-pointer place-items-center rounded-full text-[color:var(--agent-md-muted)] transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+          className="relative grid size-8 cursor-pointer place-items-center rounded-full text-[color:var(--agent-md-muted)] transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:pointer-events-none disabled:opacity-0"
         >
           {copied ? (
             <Check aria-hidden className="size-4 text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]" />
@@ -259,7 +266,7 @@ function TaskCheck({ checked }: { checked: boolean }) {
       aria-label={checked ? "Done" : "Not done"}
       data-agent-task-check
       className={cn(
-        "mt-1 grid size-4 shrink-0 place-items-center rounded-[4px]",
+        "absolute start-0 mt-1 grid size-4 place-items-center rounded-[4px]",
         checked
           ? "bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)]"
           : "shadow-[inset_0_0_0_1.5px_var(--agent-md-muted)]",
@@ -357,7 +364,11 @@ function ListItem({ children, className, id }: { children?: ReactNode; className
   }
   const task = className?.includes("task-list-item");
   return (
-    <li dir="auto" className={cn("pl-1 leading-6", task && "flex list-none items-start gap-2 pl-0")}>
+    <li
+      dir="auto"
+      // The box hangs in the margin, so bold words, links and nested points flow normally.
+      className={cn("leading-6", task ? "relative list-none ps-6" : "pl-1")}
+    >
       {children}
     </li>
   );
@@ -653,18 +664,17 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   // to answer one's source list.
   const clobberPrefix = `am-${useId().replace(/[^a-zA-Z0-9]/g, "")}-`;
 
-  const { segments, unclosedMermaid } = useMemo(() => {
-    const unclosed = isStreaming ? getUnclosedFenceInfo(text) : null;
+  const { segments, unclosedFence } = useMemo(() => {
     const stabilized = isStreaming ? stabilizeStreamingMarkdown(text) : text;
     return {
       segments: splitMarkdownCollapsibles(stabilized),
-      unclosedMermaid: unclosed?.lang === "mermaid" ? unclosed.content : null,
+      unclosedFence: isStreaming ? getUnclosedFenceInfo(text) : null,
     };
   }, [text, isStreaming]);
 
   return (
     <AgentChatActionContext.Provider value={onChatAction}>
-      <UnclosedMermaidContext.Provider value={unclosedMermaid}>
+      <UnclosedFenceContext.Provider value={unclosedFence}>
         <div
           data-slot="markdown"
           className={cn("agent-markdown min-w-0 break-words", className)}
@@ -691,7 +701,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({
             )
           )}
         </div>
-      </UnclosedMermaidContext.Provider>
+      </UnclosedFenceContext.Provider>
     </AgentChatActionContext.Provider>
   );
 });

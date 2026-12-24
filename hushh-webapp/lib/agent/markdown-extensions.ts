@@ -2,7 +2,7 @@
  * Pure remark plugins and safe preprocessors for AgentMarkdown:
  * 1. Callouts / admonitions (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`)
  * 2. Currency-safe inline (`$...$`) and display (`$$...$$`) math AST parsing
- * 3. Soft line breaks (single `\n` in paragraphs/list items -> `<br />`)
+ * 3. Soft line breaks (single `\n` in paragraphs/list items, and a literal `<br>`, -> `<br />`)
  * 4. Safe collapsible section splitter (`:::details Title ... :::` and allowlisted `<details><summary>...</summary>...</details>`)
  */
 
@@ -283,6 +283,7 @@ export function remarkSafeMath() {
 /* ── Soft line breaks ─────────────────────────────────────────────────── */
 
 const SOFT_BREAK_CONTAINERS = new Set(["paragraph", "listItem", "blockquote"]);
+const HTML_LINE_BREAK_RE = /^<br\s*\/?>$/i;
 const SKIP_SOFT_BREAKS = new Set([
   "code",
   "inlineCode",
@@ -323,12 +324,25 @@ function applySoftLineBreaks(parent: MdastNode, inBreakContext: boolean): void {
   parent.children = nextChildren;
 }
 
+/** `<br>` is the only way to break a line inside a table cell. No other tag is read. */
+function applyHtmlLineBreaks(node: MdastNode): void {
+  for (const child of node.children ?? []) {
+    if (child.type === "html" && HTML_LINE_BREAK_RE.test(child.value?.trim() ?? "")) {
+      child.type = "break";
+      delete child.value;
+    }
+    applyHtmlLineBreaks(child);
+  }
+}
+
 /**
  * Remark plugin: converts single `\n` inside paragraphs and list items into
- * `<br />` without affecting code blocks, tables, or footnotes.
+ * `<br />` without affecting code blocks, tables, or footnotes. A literal
+ * `<br>` becomes a line break everywhere except code.
  */
 export function remarkSoftLineBreaks() {
   return (tree: MdastNode) => {
+    applyHtmlLineBreaks(tree);
     applySoftLineBreaks(tree, false);
   };
 }
