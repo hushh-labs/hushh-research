@@ -266,7 +266,7 @@ async def _resolve_provider_ids(
         user_id=owner, account_id=account_id, subject=subject, digest=digest
     )
     if cached is not None:
-        return cached
+        return (str(cached[0]), str(cached[1]))
     snapshot = await _snapshot(schedule, owner, window)
     _remember_snapshot_digests(snapshot, owner=owner, account_id=account_id, subject=subject)
     return _provider_ids(snapshot, owner, subject, digest)
