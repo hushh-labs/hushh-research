@@ -88,6 +88,7 @@ export type AgentMessage = {
   /** What the Location card is still asking, when this message says something else about it. */
   locationQuestion?: string;
   locationTextScope?: LocationConversationScope;
+  locationSettlement?: { title?: string; status: string };
   locationReplyFor?: string;
   locationComposerProposal?: boolean;
   id: string;
@@ -1753,6 +1754,9 @@ export function storedMessageToAgentMessage(
       : {}),
     ...(message.metadata?.locationReplyFor ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
     ...(message.metadata?.locationConversationText ? { locationChatText: displayText } : {}),
+    ...(message.metadata?.locationSettlement?.status
+      ? { locationSettlement: message.metadata.locationSettlement }
+      : {}),
     ...(restoredThinkingSummary ? { thinkingSummary: restoredThinkingSummary } : {}),
     ...(attachments.length ? { attachments } : {}),
     structuredExperience: connectorRead,
@@ -1968,7 +1972,7 @@ export function agentMessagesToStoredMessages(
       receipts.length > 0 ||
       storedExperiences.length > 0 ||
       Boolean(message.locationChatProposal) ||
-      Boolean(message.locationChatText || message.locationReplyFor) ||
+      Boolean(message.locationChatText || message.locationReplyFor || message.locationSettlement) ||
       Boolean(message.attachments?.length) ||
       message.kind === "selection" ||
       Boolean(message.consentBundleId) ||
@@ -1995,6 +1999,7 @@ export function agentMessagesToStoredMessages(
             : {}),
           ...(message.locationChatText ? { locationConversationText: true } : {}),
           ...(message.locationReplyFor ? { locationReplyFor: message.locationReplyFor } : {}),
+          ...(message.locationSettlement?.status ? { locationSettlement: message.locationSettlement } : {}),
           ...(message.kind === "selection" ? { kind: "selection", display: message.text } : {}),
           ...(message.attachments?.length ? { attachments: message.attachments } : {}),
           ...(message.consentBundleId ? { consentBundleId: message.consentBundleId } : {}),

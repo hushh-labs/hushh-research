@@ -300,3 +300,129 @@ def test_nearby_check_in_accepts_place_and_duration_without_private_check_in_pro
         "Use check_in for privately sharing"
         not in location_chat_proposal.LOCATION_CHAT_TYPED_INSTRUCTION
     )
+    assert "private check-in" in location_chat_proposal.LOCATION_CHAT_TYPED_INSTRUCTION.lower()
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Check me in privately with Ankit at Office",
+        "Private check-in at Office",
+        "Check me in privately",
+        "Check me in with Ankit at Office",
+        "Check me in at Office with Ankit",
+        "Check in with my Family circle",
+        "Check in for my Trusted circle",
+        "Check in only with Ankit",
+        "Check in with Jhumma and Neelesh",
+    ],
+)
+def test_private_checkin_prompt_blocks_nearby_check_in_broadening(prompt: str) -> None:
+    """Private or person/Circle check-in prompts must NEVER open a public nearby_check_in card."""
+    user_content = SimpleNamespace(role="user", parts=[SimpleNamespace(text=prompt)])
+    ctx = SimpleNamespace(
+        invocation_id="inv-private-1",
+        user_content=user_content,
+        state={location_chat_proposal.STATE_LOCATION_CHAT_CONVERSATION: True},
+        actions=SimpleNamespace(skip_summarization=False),
+        _invocation_context=SimpleNamespace(
+            invocation_id="inv-private-1", user_content=user_content
+        ),
+    )
+    blocked = location_chat_proposal.propose_location_action(
+        action="nearby_check_in",
+        check_in_place="Office",
+        tool_context=ctx,
+    )
+    assert blocked["status"] == "invalid_proposal"
+    assert "Private check-in is not available" in str(blocked.get("message", ""))
+    assert "share_live" in str(blocked.get("message", ""))
+    assert location_chat_proposal.location_chat_proposal_from_result(blocked) is None
+    assert ctx.actions.skip_summarization is False
+
+
+def test_private_checkin_rejection_blocks_same_turn_retry_and_preserves_share_live_explanation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Same-turn retry after targeted check_in rejection stays blocked; share_live keeps prose."""
+    monkeypatch.setattr(search_answer, "_sole_search", lambda _inv, _name: True)
+
+    # Even without user_content, rejecting targeted check_in blocks a retry to nearby_check_in
+    # within the same invocation.
+    state: dict = {location_chat_proposal.STATE_LOCATION_CHAT_CONVERSATION: True}
+    ctx_no_text = SimpleNamespace(invocation_id="inv-retry-1", state=state)
+    first = location_chat_proposal.propose_location_action(
+        action="check_in",
+        people=["Ankit"],
+        check_in_place="Office",
+        tool_context=ctx_no_text,
+    )
+    assert first["status"] == "invalid_proposal"
+
+    retry = location_chat_proposal.propose_location_action(
+        action="nearby_check_in",
+        check_in_place="Office",
+        tool_context=ctx_no_text,
+    )
+    assert retry["status"] == "invalid_proposal"
+    assert location_chat_proposal.location_chat_proposal_from_result(retry) is None
+
+    # When the model falls back to share_live for a private check-in prompt, it must NOT
+    # skip summarization so the user gets an explicit explanation that private check-in is unavailable.
+    prompt = "Check me in privately with Ankit at Office"
+    user_content = SimpleNamespace(role="user", parts=[SimpleNamespace(text=prompt)])
+    ctx_fallback = SimpleNamespace(
+        invocation_id="inv-fallback-1",
+        user_content=user_content,
+        state={location_chat_proposal.STATE_LOCATION_CHAT_CONVERSATION: True},
+        actions=SimpleNamespace(skip_summarization=False),
+        _invocation_context=SimpleNamespace(
+            invocation_id="inv-fallback-1", user_content=user_content
+        ),
+    )
+    fallback = location_chat_proposal.propose_location_action(
+        action="share_live",
+        share_mode="static_pin",
+        people=["Ankit"],
+        check_in_message="At Office",
+        terms_check="as_requested",
+        complete_turn=False,
+        tool_context=ctx_fallback,
+    )
+    assert fallback["status"] == location_chat_proposal.PROPOSAL_READY
+    assert fallback["action"] == "share_live"
+    assert ctx_fallback.actions.skip_summarization is False
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Check me in",
+        "Check me in nearby",
+        "Check me in at Taj Hotel for 90 minutes",
+        "Check me in at Office for 1 hour",
+        "Check me in at Cafe with a note saying working",
+        "Check me in with my current location",
+        "Share my location with Neelesh for 30 minutes, ask Neelesh for his location for 30 minutes, and check me in nearby",
+        "Share my location privately with Ankit for 1 hour and check me in nearby",
+    ],
+)
+def test_genuine_nearby_and_compound_checkin_prompts_still_allow_nearby_check_in(
+    prompt: str,
+) -> None:
+    """Genuine nearby check-in and explicit compound prompts must never be false-blocked."""
+    user_content = SimpleNamespace(role="user", parts=[SimpleNamespace(text=prompt)])
+    ctx = SimpleNamespace(
+        invocation_id="inv-allowed-1",
+        user_content=user_content,
+        state={location_chat_proposal.STATE_LOCATION_CHAT_CONVERSATION: True},
+        _invocation_context=SimpleNamespace(
+            invocation_id="inv-allowed-1", user_content=user_content
+        ),
+    )
+    ok = location_chat_proposal.propose_location_action(
+        action="nearby_check_in",
+        tool_context=ctx,
+    )
+    assert ok["status"] == location_chat_proposal.PROPOSAL_READY
+    assert ok["action"] == "nearby_check_in"
