@@ -3463,21 +3463,14 @@ export default function ConnectPageClient() {
   );
 
   const exploreNetworkAction = (
-    <div className="flex flex-wrap items-center justify-between gap-2 py-0.5">
-      <span className="text-[12px] text-[color:var(--app-secondary-label)]">
-        Browse people through your connections
-      </span>
+    <div className="flex justify-center py-2">
       <Button
         type="button"
-        variant="plain"
-        size="compact"
+        variant="blue"
+        effect="fill"
+        size="prominent"
         aria-haspopup="dialog"
         data-voice-control-id="connect-explore-network"
-        className={cn(
-          CONNECT_INLINE_BUTTON_CLASSNAME,
-          CONNECT_SECTION_CONTROL_LABEL_CLASSNAME,
-          "!text-[color:var(--app-accent)]",
-        )}
         onClick={(event) => openPersonProfilePreview({ networkList: "discovery" }, event.currentTarget)}
       >
         Explore the network
@@ -3611,7 +3604,7 @@ export default function ConnectPageClient() {
                         <Input
                           type="search"
                           aria-label="Search my connections by name, email or phone"
-                          placeholder="Name, email or phone"
+                          placeholder="Search your connections"
                           value={connectionsQuery}
                           maxLength={CONNECT_SEARCH_MAX_LENGTH}
                           onChange={event => setConnectionsQuery(event.target.value.slice(0, CONNECT_SEARCH_MAX_LENGTH))}

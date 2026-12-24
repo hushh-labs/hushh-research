@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import gzip
 import hashlib
 import http.client
 import json
@@ -40,6 +41,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gha_workflow as gha  # noqa: E402
+from cloudbuild_lane_runner import decode_facts  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY_PATH = ROOT / "config" / "ci-governance.json"
@@ -51,6 +53,10 @@ MODES = ("github", "cloudbuild", "auto", "shadow")
 OFFLOAD_EVENTS = ("pull_request", "merge_group")
 ACTIVE = frozenset({"QUEUED", "PENDING", "WORKING"})
 INFRA_FAILURE = frozenset({"TIMEOUT", "CANCELLED", "INTERNAL_ERROR", "EXPIRED"})
+# Google's limits: https://docs.cloud.google.com/build/docs/configuring-builds/substitute-variable-values
+MAX_SUBSTITUTION_CHARS = 4000
+FACTS_KEY = "_FACTS_B64"
+FACTS_KEY_RE = re.compile(rf"{FACTS_KEY}(?:_(\d+))?")
 TAG_RE = re.compile(r"^[\w][\w.-]{0,127}$")
 NEEDS_REF = re.compile(r"needs(?:\['([\w-]+)'\]|\.([\w-]+))\.outputs(?:\.([\w-]+)|\['([\w-]+)'\])")
 
@@ -252,6 +258,35 @@ class Facts:
             "run_id": run_id,
             "run_attempt": run_attempt,
         }
+
+
+def facts_keys(substitutions: Mapping[str, Any]) -> list[str]:
+    """The facts substitutions, in the order the lane step joins them."""
+    keys = [key for key in substitutions if FACTS_KEY_RE.fullmatch(key)]
+    return sorted(keys, key=lambda key: int(FACTS_KEY_RE.fullmatch(key).group(1) or 0))
+
+
+def facts_substitutions(payload: Mapping[str, Any], declared: Mapping[str, Any]) -> dict[str, str]:
+    """Facts spread over the substitutions the build config declares.
+
+    Facts that fit one value stay plain base64. Larger ones (a long
+    ``backend_test_files``) are gzipped and split. Every declared key is always
+    sent because MUST_MATCH rejects a build that leaves one out.
+    """
+    keys = facts_keys(declared) or [FACTS_KEY]
+    raw = json.dumps(payload, sort_keys=True).encode()
+    blob = base64.b64encode(raw).decode()
+    if len(blob) > MAX_SUBSTITUTION_CHARS and len(keys) > 1:
+        blob = base64.b64encode(gzip.compress(raw, mtime=0)).decode()
+    if len(blob) > MAX_SUBSTITUTION_CHARS * len(keys):
+        raise ValueError(
+            f"{payload['job']}: lane facts need {len(blob)} characters; "
+            f"deploy/ci.cloudbuild.yaml holds {MAX_SUBSTITUTION_CHARS * len(keys)}"
+        )
+    return {
+        key: blob[index * MAX_SUBSTITUTION_CHARS : (index + 1) * MAX_SUBSTITUTION_CHARS]
+        for index, key in enumerate(keys)
+    }
 
 
 KEY_FIELDS = ("event", "sha", "base_sha", "base_ref", "repository", "job", "shard", "needs")
@@ -611,7 +646,9 @@ def build_trust_problems(
     if subs.get("_LANE_IMAGE") != policy.lane_image:
         problems.append("lane image differs")
     try:
-        facts = json.loads(base64.b64decode(subs.get("_FACTS_B64", ""), validate=True))
+        # Only the keys the trusted config joins; the worker never sees any other.
+        keys = facts_keys(config.get("substitutions") or {}) or [FACTS_KEY]
+        facts = decode_facts("".join(subs.get(key, "") for key in keys))
     except (ValueError, TypeError):
         return problems + ["lane facts unreadable"]
     if facts.get("event") != payload["event"]:
@@ -677,7 +714,6 @@ def build_body(
         options.pop("machineType", None)
     else:
         options["machineType"] = policy.fallback_machine_type
-    facts = base64.b64encode(json.dumps(payload, sort_keys=True).encode()).decode()
     return {
         "steps": config["steps"],
         "timeout": f"{(timeout_minutes + policy.bootstrap_slack_minutes) * 60}s",
@@ -686,7 +722,7 @@ def build_body(
             "_SHA": payload["sha"],
             "_BASE_SHA": payload["base_sha"],
             "_PR": payload.get("pr", ""),
-            "_FACTS_B64": facts,
+            **facts_substitutions(payload, config.get("substitutions") or {}),
             "_LANE_IMAGE": policy.lane_image,
             "_RESULTS_BUCKET": policy.logs_bucket,
         },
@@ -1001,6 +1037,11 @@ def cmd_plan(_: argparse.Namespace) -> int:
             and not exact_source
         ):
             ongoing = CloudBuildApi(policy.project, policy.region, gcloud_token(False)).ongoing()
+        if ongoing is not None:
+            # Facts that cannot be sent keep the run on GitHub instead of failing it.
+            declared = gha.load_yaml(CLOUDBUILD_CONFIG).get("substitutions") or {}
+            for run in prepare(lanes, facts, workflow, policy, "", origin="github"):
+                facts_substitutions(run.payload, declared)
         if (
             mode == "auto"
             and ongoing is not None
