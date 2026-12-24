@@ -343,10 +343,15 @@ export const GoalsPkmService = {
 
   updateCheckin(params: GoalEditParams & { checkin: GoalCheckinConfig | null }) {
     const checkin = validateGoalCheckin(params.checkin);
-    return editGoal(params, (goal) => ({
-      ...goal,
-      checkin,
-    }));
+    return editGoal(params, (goal) => {
+      if (checkin?.enabled && goal.status !== "active") {
+        throw new GoalContractError("goal_conflict");
+      }
+      return {
+        ...goal,
+        checkin,
+      };
+    });
   },
 
   setTaskLinks(params: GoalEditParams & { taskIds: string[] }) {

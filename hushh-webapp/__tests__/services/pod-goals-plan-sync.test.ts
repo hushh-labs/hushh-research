@@ -338,7 +338,10 @@ it("retries with v1-only goal fields when an older pod returns 422 and stays con
     bodies.push(body);
     if (body.goals.some((g) => "zone_id" in g || "mode" in g)) {
       return Response.json(
-        { detail: [{ type: "extra_forbidden", msg: "Extra inputs are not permitted" }] },
+        {
+          code: "GOALS_PROJECTION_INVALID",
+          message: "Goals and Tasks projection payload failed contract validation.",
+        },
         { status: 422 },
       );
     }
@@ -493,4 +496,55 @@ it("collapses whitespace before slicing stages_summary and hydrates v2 fields on
     parentGoalId: "parent_1",
     mode: "habit",
   });
+});
+
+it("normalizes valid v2 wire fields and omits invalid zoneId or parentGoalId in mapGoal", () => {
+  const payload = buildPodGoalsPlanPayload({
+    _private: {
+      goals: {
+        schemaVersion: 1,
+        items: [
+          {
+            id: "g-norm",
+            title: "  Focus  ",
+            outcome: "  Done  ",
+            category: null,
+            taskIds: [],
+            revision: 1,
+            status: "active",
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+            completedAt: null,
+            deletedAt: null,
+            zoneId: "  HEALTH ",
+            parentGoalId: "  parent_ok.1:2-3 ",
+            mode: "habit",
+          },
+          {
+            id: "g-bad-v2",
+            title: "Drop bad v2",
+            outcome: "Safe",
+            category: null,
+            taskIds: [],
+            revision: 1,
+            status: "active",
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+            completedAt: null,
+            deletedAt: null,
+            zoneId: "unknown_zone",
+            parentGoalId: "bad parent id with spaces",
+          },
+        ],
+      },
+    },
+  });
+
+  expect(payload?.goals[0]).toMatchObject({
+    zone_id: "health",
+    parent_goal_id: "parent_ok.1:2-3",
+    mode: "habit",
+  });
+  expect(payload?.goals[1]).not.toHaveProperty("zone_id");
+  expect(payload?.goals[1]).not.toHaveProperty("parent_goal_id");
 });
