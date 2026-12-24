@@ -473,6 +473,7 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ci/integration-check.sh",
             "scripts/ci/orchestrate.sh",
             "scripts/ci/account-deletion-check.sh",
+            "scripts/ci/account-deletion-fence-decision.py",
             "scripts/ci/backend-check.sh",
             "scripts/ci/hushh-mcp-package-check.sh",
             "scripts/ci/reuse-local-node-modules.mjs",
