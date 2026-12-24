@@ -85,7 +85,7 @@ export function FilesToolbar({
                 <Button
                   variant="ghost"
                   size="compact"
-                  className="h-8 max-w-44 truncate rounded-lg px-2 text-[13.5px] font-semibold tracking-[-0.01em]"
+                  className="min-h-8 h-auto max-w-44 truncate rounded-lg px-2 py-1 text-one-label font-semibold tracking-[-0.01em] [@media(max-width:767px),(any-pointer:coarse)]:min-h-11"
                   disabled={locked}
                   aria-current={
                     !trash && index === folders.length - 1 ? "page" : undefined
@@ -97,7 +97,7 @@ export function FilesToolbar({
               </span>
             ))}
             {trash ? (
-              <span className="flex shrink-0 items-center gap-1 px-1.5 text-[13.5px] font-medium text-muted-foreground">
+              <span className="flex shrink-0 items-center gap-1 px-1.5 text-one-label font-medium text-muted-foreground">
                 <ChevronRight className="size-3.5" />
                 Trash
               </span>
@@ -113,7 +113,7 @@ export function FilesToolbar({
               onClick={onToggleSelectMode}
               disabled={loading || locked}
               aria-pressed={selectMode}
-              className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]"
+              className="min-h-8 h-auto rounded-full px-2.5 py-1 text-one-label font-medium text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)] [@media(max-width:767px),(any-pointer:coarse)]:min-h-11"
             >
               {selectMode ? "Done" : "Edit"}
             </Button>
@@ -132,6 +132,7 @@ export function FilesToolbar({
             label="Files options"
             title="Files"
             triggerIcon={MoreHorizontal}
+            contentClassName="[&_[role=menuitem]]:text-one-label [&_[role=menuitem]]:[@media(max-width:767px),(any-pointer:coarse)]:min-h-11"
             items={[
               {
                 id: "activity",
