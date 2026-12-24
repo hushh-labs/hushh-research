@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
-import { isChatCardAnswered, markChatCardAnswered } from "@/lib/agent/chat-card-ledger";
+import { isChatCardAnswered, markChatCardAnswered, subscribeChatCardLedger } from "@/lib/agent/chat-card-ledger";
 import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
 import {
   getAuthSessionGeneration,
@@ -317,7 +317,9 @@ export function A2uiConnectorSurfaceCard({
   const ownerId = snapshotValidatedAuthSessionPrincipal()?.ownerId ?? null;
   // A grant notice lasts only until the next check. The saved mark keeps this card
   // settled after a renewal or a reload, while the live accounts still decide.
-  const granted = Boolean(result?.grantChanged) || Boolean(cardId && isChatCardAnswered(ownerId, cardId));
+  const answered = useSyncExternalStore(subscribeChatCardLedger,
+    () => Boolean(cardId && isChatCardAnswered(ownerId, cardId)), () => false);
+  const granted = Boolean(result?.grantChanged) || answered;
   // The grant list describes permissions. It cannot overturn a failed chat read.
   const effectiveStatus = (() => {
     if (!isGoogle) {

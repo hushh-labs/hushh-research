@@ -86,6 +86,7 @@ vi.mock("@capacitor/core", () => ({
   registerPlugin: vi.fn(() => ({})),
 }));
 
+import { isChatCardAnswered, markChatCardAnswered } from "@/lib/agent/chat-card-ledger";
 import { UserLocalStateService } from "@/lib/services/user-local-state-service";
 import { SecureDurableResourceService } from "@/lib/services/secure-durable-resource-service";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
@@ -127,6 +128,16 @@ describe("UserLocalStateService", () => {
 
     expect(mocks.forgetLocationMemory).toHaveBeenCalledWith("uid-1");
   });
+
+  it.each([["sign-out", undefined], ["Reset and deletion", { deleteDurableReceipts: true }]])(
+    "forgets which chat cards were answered on %s", async (_when, options) => {
+      markChatCardAnswered("uid-1", "card-1");
+      markChatCardAnswered("uid-2", "card-1");
+      await UserLocalStateService.clearForUser("uid-1", options);
+      expect(isChatCardAnswered("uid-1", "card-1")).toBe(false);
+      expect(Object.keys({ ...window.localStorage }).filter(key => key.includes("uid-1"))).toEqual([]);
+      expect(isChatCardAnswered("uid-2", "card-1")).toBe(true);
+    });
 
   it("still forgets location even when another cleanup rejects", async () => {
     // The settled batch swallows rejections, but only for work queued after
