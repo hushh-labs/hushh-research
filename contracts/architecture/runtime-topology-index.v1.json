@@ -1930,6 +1930,19 @@
       "primary_access_path": "Firebase-owner-bound optional setup/account email preference. A separately signed production-only integration reads at most 25 coalesced pending revisions and acknowledges exact revisions. Generation-fenced revocation cannot subscribe; fresh permission/address checks precede sending. One settings write and its pending projection commit atomically."
     },
     {
+      "data_class": "personal_metadata",
+      "exact_tables": [
+        "one_push_notification_preferences",
+        "one_user_engagement_state",
+        "one_proactive_push_outbox",
+        "one_push_engagement_ledger"
+      ],
+      "id": "one_omnichannel_push_retention",
+      "lifecycle_status": "current",
+      "owner": "backend-runtime-governance",
+      "primary_access_path": "Owner-authenticated GET/PATCH push preferences, debounced presence heartbeat, click attribution endpoint, and OIDC-authenticated 5-minute Cloud Scheduler omnichannel drain coordinating 6-slot local-timezone dayparting and 24h-30d inactivity win-back with 45-minute Push-First to Email-Fallback de-confliction."
+    },
+    {
       "data_class": "workflow_state",
       "exact_tables": [
         "one_information_request_bundles",
@@ -8053,12 +8066,12 @@
     "action_gateway": "463068cc6f661989877c581f3876a42a9fa41907f178ce7a35bc9241763e24ef",
     "agent_registry": "a18e35457a9b384380f16e24abe092e94c0e3a8282f5e0a1d4e12c873c05bb01",
     "cache_manifest": "581207e54bb816e38dc7b7dd5404a0f27e70226e0cf5601643fcb66c59783b3e",
-    "data_plane": "d1624b38e383ff33638794b04d6bd9c08f5bcdba8814154703c78991c33c72a4",
+    "data_plane": "91b5a075686e5473462628075429236065eca72d444f7ca854846a0539e96519",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "0786bbd67848bdbc57e0da74664277287d87693a5c635f0385b6d189b7ebafa5",
     "route_index": "5397cfd139695deb35161a45d48fd710e09af4ec0036e2a4ba4ab8c0be2f37e7",
     "route_layout": "0f459f24cbee4c29e3f2f52b0af7f0e2984e1625506008827ae8c9f530122b89",
-    "surface_map": "ffa2ed35e60ee7e19e65542090451ccb074fed21b3478d4f60a9f8e5189c2158",
+    "surface_map": "5e8948dc3e2ff5df28cdeda3988bfd341f2eb58a3a04498e3439bae7969757f6",
     "topology_contract": "f308ff6ee829c0b50d16bed353809d0f5a3339854235af4f57794079e1261f69",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
@@ -8072,6 +8085,6 @@
     "one_specialist_tools": 6,
     "physical_routes": 183,
     "semantic_routes": 17,
-    "table_families": 153
+    "table_families": 154
   }
 }

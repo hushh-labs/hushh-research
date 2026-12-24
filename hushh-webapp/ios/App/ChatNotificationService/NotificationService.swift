@@ -136,7 +136,10 @@ final class NotificationService: UNNotificationServiceExtension {
         completionLock.lock()
         guard let callback = handler, let current = best else { completionLock.unlock(); return }
         var content = current
-        if (expectedKey == nil || expectedKey.map({ ChatPreviewKeys.matches(keyId: $0) }) == false),
+        let payloadType = (current.userInfo["type"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let isChatPayload = payloadType == "direct_message" || payloadType == "location_circle_message"
+        if isChatPayload,
+           (expectedKey == nil || expectedKey.map({ ChatPreviewKeys.matches(keyId: $0) }) == false),
            let sanitized = current.mutableCopy() as? UNMutableNotificationContent {
             sanitized.title = "New message"; sanitized.body = "Open Hussh to view your messages"
             sanitized.sound = nil; sanitized.badge = nil

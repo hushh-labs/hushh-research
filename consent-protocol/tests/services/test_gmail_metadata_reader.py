@@ -491,6 +491,33 @@ async def test_read_can_be_revalidated_after_interpretation():
         await reader.require_current()
 
 
+async def test_a_search_gmail_answers_with_no_content_found_nothing():
+    # Gmail answers a search that matches nothing with 204 and no body.
+    reader = _reader(_Gmail(), lambda _: httpx.Response(204))
+    found = await reader.read("search_inbox", {"query": "purple elephant"})
+    assert (found["status"], found["untrusted_external_content"]) == ("ok", [])
+
+
+async def test_the_mail_search_box_shows_no_results_when_gmail_sends_no_content():
+    def respond(request):
+        if request.url.path.endswith("/threads"):
+            return httpx.Response(204)
+        return _response({"messagesTotal": 1, "messagesUnread": 0})
+
+    page = await _reader(_Gmail(), respond).conversation_page(folder="all", query="purple elephant")
+    assert page["conversations"] == []
+
+
+async def test_one_email_answered_with_no_content_is_not_an_empty_success():
+    def respond(request):
+        if request.url.path.endswith("/messages"):
+            return _response({"messages": [{"id": "message-1", "threadId": "thread-1"}]})
+        return httpx.Response(204)
+
+    with pytest.raises(GmailMetadataError, match="retryable"):
+        await _reader(_Gmail(), respond).read("search_inbox", {"query": "invoice"})
+
+
 @pytest.mark.parametrize(
     "status,code",
     [

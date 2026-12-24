@@ -1437,9 +1437,14 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         owner_uid, payload = await self._transaction(write)
         await self._emit_zero_pii_event(
             recipient_user_id=owner_uid,
-            event_type="answer_delivered",
+            event_type="answer_payment_settled",
             resource_id=request_id,
             metadata={"settled_coins": str(payload["amountCoins"])},
+        )
+        await self._emit_zero_pii_event(
+            recipient_user_id=requester_user_id,
+            event_type="answer_delivered",
+            resource_id=request_id,
         )
         return payload
 
@@ -2041,9 +2046,14 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 request_id=request_id,
                 status="approved",
             )
-            return digest
+            return digest, str(request["requester_user_id"])
 
-        digest = await self._transaction(write)
+        digest, requester_uid = await self._transaction(write)
+        await self._emit_zero_pii_event(
+            recipient_user_id=requester_uid,
+            event_type="answer_request_payment_ready",
+            resource_id=request_id,
+        )
         return {"approved": True, "termsDigest": digest, "amountCents": amount_cents}
 
     async def participant_state(self, *, user_id: str, request_id: str) -> dict[str, Any]:
@@ -2727,7 +2737,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     request_id=request_id,
                     status="staged" if stored_has_content else "empty",
                 )
-                return stored_has_content
+                return stored_has_content, str(request["requester_user_id"]), True
             connection.execute(
                 text(
                     """UPDATE pkm_answer_requests
@@ -2758,9 +2768,18 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 request_id=request_id,
                 status="answered" if stored_has_content else "empty",
             )
-            return stored_has_content
+            return stored_has_content, str(request["requester_user_id"]), False
 
-        stored_has_content = await self._transaction(write)
+        stored_has_content, requester_uid, was_staged = await self._transaction(write)
+        await self._emit_zero_pii_event(
+            recipient_user_id=requester_uid,
+            event_type=(
+                "answer_request_payment_ready"
+                if was_staged and stored_has_content
+                else ("answer_delivered" if stored_has_content else "answer_request_not_found")
+            ),
+            resource_id=request_id,
+        )
         return {"delivered": True, "hasContent": stored_has_content}
 
     async def fetch_answer(self, *, requester_user_id: str, request_id: str) -> dict[str, Any]:

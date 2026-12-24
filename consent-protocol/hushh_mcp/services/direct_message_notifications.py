@@ -58,6 +58,10 @@ def wake_direct_message_push_worker() -> None:
 
 
 def dispatch_direct_message_pushes() -> int:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        return 0
     db = get_db()
     processed = 0
     for _ in range(20):
@@ -208,6 +212,11 @@ def dispatch_direct_message_pushes() -> int:
 
 
 async def run_direct_message_push_worker():
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        logger.info("direct_message.push_worker_disabled dark_stage_or_disabled=true")
+        return
     global _wakeup, _grace_wakeup
     _wakeup = asyncio.Event()
     ready = False

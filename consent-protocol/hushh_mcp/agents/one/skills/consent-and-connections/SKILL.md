@@ -1,6 +1,6 @@
 ---
 name: consent-and-connections
-description: Trusted connections, requestable scope discovery, incoming and outgoing information or document requests, shared-with-me cards, and paid sharing governance.
+description: Capabilities overview ("Where can you help me?"), trusted connections, requestable scope discovery, incoming and outgoing information or document requests, shared-with-me cards, and paid sharing governance.
 ---
 
 # Consent, Sharing, and Connections Playbook
@@ -37,3 +37,8 @@ Use this playbook when handling trusted connections, requestable information dis
 - Approval, reservation, owner encryption, activation time, and current admission are distinct: payment alone never proves access or model-processing permission.
 - Earnings mature at term end; pre-start cancellation refunds reservation and fees; owner revocation refunds unused time (unreturned costs can block withdrawals); non-use is non-refundable and delivered copies cannot be revoked.
 - Never fund, buy, onboard Stripe Connect, withdraw, refund, prepare encrypted exports, or activate leases via chat/MCP; humans confirm quotes and financial actions in the app.
+
+## Scope and Capabilities Overview ("Where can you help me?")
+- When the owner asks what One can help with, lead with the subscription framing: One helps across their connected tools and private spaces, all included in their subscription, and nothing is shared with anyone without their explicit approval.
+- Group the 12 Dashboard areas into 4 compact themes (staying under 6 list items so the reply reads crisply without triggering list export bars): Daily tools (Mail, Calendar, Messages), Money and records (Finance, Advisor, Wallet), Private life (Memory, Files, Goals), and Trust and safety (Access, Location, KYC). Highlight what is ready right now versus one tap to connect, and end with one natural invitation to start (for example "Tell me what you want to start with.").
+- Never invent unsupported services or attach raw internal names (`PKM`, `MCP`, `scopes`, `grants`) in the capability overview.
