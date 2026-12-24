@@ -4033,64 +4033,73 @@ export default function ConnectPageClient() {
                     >
                       <div className="space-y-4">
                         {tab !== "nearby" ? (
-                          <label
-                            data-testid="connect-search-row"
-                            className={cn(CONNECT_STICKY_SEARCH_CLASSNAME, styles.circleSearch)}
-                          >
-                            <span className="sr-only">Search people</span>
-                            <SearchIcon
-                              aria-hidden="true"
-                              className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-                            />
-                            <Input
-                              ref={searchInputRef}
-                              type="text"
-                              value={query}
-                              onChange={(event) => setQuery(event.target.value)}
-                              placeholder={CONNECT_SEARCH_PLACEHOLDER}
-                              aria-label="Search people"
-                              data-voice-control-id="one-connect-search"
-                              className={cn(
-                                query
-                                  ? `!${CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME}`
-                                  : CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
-                              )}
-                              enterKeyHint="search"
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                                  event.preventDefault();
-                                  setDirectoryQuery(event.currentTarget.value.trim());
-                                  event.currentTarget.blur();
-                                }
-                              }}
-                              onFocus={(event) => {
-                                const field = event.currentTarget;
-                                const dismiss = () => field.blur();
-                                window.addEventListener("touchmove", dismiss, {
-                                  passive: true,
-                                  once: true,
-                                });
-                                field.addEventListener(
-                                  "blur",
-                                  () => window.removeEventListener("touchmove", dismiss),
-                                  { once: true },
-                                );
-                              }}
-                            />
-                            {query ? (
-                              <button
-                                type="button"
-                                aria-label="Clear search"
-                                onClick={() => {
-                                  setQuery("");
-                                  searchInputRef.current?.focus();
+                          <div>
+                            <label
+                              data-testid="connect-search-row"
+                              className={cn(CONNECT_STICKY_SEARCH_CLASSNAME, styles.circleSearch)}
+                            >
+                              <span className="sr-only">Search people</span>
+                              <SearchIcon
+                                aria-hidden="true"
+                                className="pointer-events-none absolute left-3.5 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground"
+                              />
+                              <Input
+                                ref={searchInputRef}
+                                type="text"
+                                value={query}
+                                maxLength={CONNECT_SEARCH_MAX_LENGTH}
+                                aria-describedby={query.length >= CONNECT_SEARCH_MAX_LENGTH ? "connect-people-search-hint" : undefined}
+                                onChange={(event) => setQuery(event.target.value.slice(0, CONNECT_SEARCH_MAX_LENGTH))}
+                                placeholder={CONNECT_SEARCH_PLACEHOLDER}
+                                aria-label="Search people"
+                                data-voice-control-id="one-connect-search"
+                                className={cn(
+                                  query
+                                    ? `!${CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME}`
+                                    : CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
+                                )}
+                                enterKeyHint="search"
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                                    event.preventDefault();
+                                    setDirectoryQuery(event.currentTarget.value.trim().slice(0, CONNECT_SEARCH_MAX_LENGTH));
+                                    event.currentTarget.blur();
+                                  }
                                 }}
-                                className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
-                              >
-                                <X className="size-4" />
-                              </button>
+                                onFocus={(event) => {
+                                  const field = event.currentTarget;
+                                  const dismiss = () => field.blur();
+                                  window.addEventListener("touchmove", dismiss, {
+                                    passive: true,
+                                    once: true,
+                                  });
+                                  field.addEventListener(
+                                    "blur",
+                                    () => window.removeEventListener("touchmove", dismiss),
+                                    { once: true },
+                                  );
+                                }}
+                              />
+                              {query ? (
+                                <button
+                                  type="button"
+                                  aria-label="Clear search"
+                                  onClick={() => {
+                                    setQuery("");
+                                    searchInputRef.current?.focus();
+                                  }}
+                                  className="absolute inset-y-0 right-0 z-10 flex w-10 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+                                >
+                                  <X className="size-4" />
+                                </button>
+                              ) : null}
+                            </label>
+                            {query.length >= CONNECT_SEARCH_MAX_LENGTH ? (
+                              <p id="connect-people-search-hint" role="status" className="mt-1 px-3 text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
+                                Search is limited to {CONNECT_SEARCH_MAX_LENGTH} characters.
+                              </p>
                             ) : null}
-                          </label>
+                          </div>
                         ) : null}
                           {tab === "nearby" ? <div className="space-y-3"><div>{directorySelector}</div><NearbyDirectories getIdToken={getIdToken} /></div> : (
                             <SettingsGroup
