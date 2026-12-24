@@ -23,8 +23,11 @@ import { useVault } from "@/lib/vault/vault-context";
 
 export function MemoryKnowledgeHub({
   onNavigate,
+  showCoreFiles = true,
 }: {
   onNavigate?: (href: string) => void;
+  /** The Files home lists the core files inside its memory folder instead. */
+  showCoreFiles?: boolean;
 } = {}) {
   const appRouter = useContext(AppRouterContext);
   const navigateTo = (href: string) => {
@@ -136,7 +139,7 @@ export function MemoryKnowledgeHub({
         />
       </SettingsGroup>
 
-      <SettingsGroup title="Core files" separatorInset testId="memory-knowledge-files">
+      {showCoreFiles ? <SettingsGroup title="Core files" separatorInset testId="memory-knowledge-files">
         {coreAgentMarkdownIds(memoryFormat).map((docId) => {
           const meta = CORE_AGENT_MARKDOWN_META[docId];
           const warm = peekCoreAgentMarkdownFile(userId, docId);
@@ -157,7 +160,7 @@ export function MemoryKnowledgeHub({
             />
           );
         })}
-      </SettingsGroup>
+      </SettingsGroup> : null}
     </div>
   );
 }
