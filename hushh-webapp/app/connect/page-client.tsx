@@ -3463,7 +3463,7 @@ export default function ConnectPageClient() {
   );
 
   const exploreNetworkAction = (
-    <div className="flex justify-center pt-2">
+    <div className="flex justify-center py-2">
       <Button
         type="button"
         variant="blue"
@@ -3608,7 +3608,7 @@ export default function ConnectPageClient() {
                           value={connectionsQuery}
                           maxLength={CONNECT_SEARCH_MAX_LENGTH}
                           onChange={event => setConnectionsQuery(event.target.value.slice(0, CONNECT_SEARCH_MAX_LENGTH))}
-                          className="h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:text-[14px] focus-visible:border-[color:color-mix(in_srgb,var(--foreground)_28%,transparent)] focus-visible:ring-[color:color-mix(in_srgb,var(--foreground)_12%,transparent)] focus-visible:outline-none"
+                          className="h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:text-[14px]"
                         />
                         {connectionsQuery.length >= CONNECT_SEARCH_MAX_LENGTH ? (
                           <p role="status" className="mt-1 px-3 text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
@@ -3616,6 +3616,83 @@ export default function ConnectPageClient() {
                           </p>
                         ) : null}
                       </div>
+                      <div
+                        data-testid="connect-search-row"
+                        data-top-chrome-collapse-consumer=""
+                        hidden={activeUnifiedConnectTab !== "discover" || tab === "nearby"}
+                        aria-hidden={
+                          (activeUnifiedConnectTab !== "discover" || tab === "nearby") || undefined
+                        }
+                        inert={activeUnifiedConnectTab !== "discover" || tab === "nearby"}
+                        className={cn(
+                          CONNECT_STICKY_SEARCH_CLASSNAME,
+                          activeUnifiedConnectTab === "discover" && tab !== "nearby"
+                            ? "block"
+                            : "hidden",
+                        )}
+                      >
+                          <div className="relative">
+                            <span className="pointer-events-none absolute inset-y-0 left-0 z-10 flex items-center pl-3.5 text-[color:var(--app-secondary-label)]">
+                              <SearchIcon aria-hidden="true" className="size-4" />
+                            </span>
+                            <Input
+                              ref={searchInputRef}
+                              type="text"
+                              value={query}
+                              maxLength={CONNECT_SEARCH_MAX_LENGTH}
+                              aria-describedby={query.length >= CONNECT_SEARCH_MAX_LENGTH ? "connect-people-search-hint" : undefined}
+                              onChange={(event) => setQuery(event.target.value.slice(0, CONNECT_SEARCH_MAX_LENGTH))}
+                              placeholder={CONNECT_SEARCH_PLACEHOLDER}
+                              aria-label="Search people"
+                              data-voice-control-id="one-connect-search"
+                              className={cn(
+                                "h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 shadow-none [--connect-input-size:16px] [--type-input-value-size:var(--connect-input-size)] sm:[--connect-input-size:12px]",
+                                query
+                                  ? CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME
+                                  : CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
+                              )}
+                              enterKeyHint="search"
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                                  event.preventDefault();
+                                  setDirectoryQuery(event.currentTarget.value.trim().slice(0, CONNECT_SEARCH_MAX_LENGTH));
+                                  event.currentTarget.blur();
+                                }
+                              }}
+                              onFocus={(event) => {
+                                const field = event.currentTarget;
+                                const dismiss = () => field.blur();
+                                window.addEventListener("touchmove", dismiss, {
+                                  passive: true,
+                                  once: true,
+                                });
+                                field.addEventListener(
+                                  "blur",
+                                  () => window.removeEventListener("touchmove", dismiss),
+                                  { once: true },
+                                );
+                              }}
+                            />
+                            {query ? (
+                              <button
+                                type="button"
+                                aria-label="Clear search"
+                                onClick={() => {
+                                  setQuery("");
+                                  searchInputRef.current?.focus();
+                                }}
+                                className="absolute inset-y-0 right-0 z-10 flex h-11 min-h-11 w-11 min-w-11 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+                              >
+                                <X className="size-4" />
+                              </button>
+                            ) : null}
+                          </div>
+                          {query.length >= CONNECT_SEARCH_MAX_LENGTH ? (
+                            <p id="connect-people-search-hint" role="status" className="mt-1 px-3 text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
+                              Search is limited to {CONNECT_SEARCH_MAX_LENGTH} characters.
+                            </p>
+                          ) : null}
+                        </div>
                     </div>
                   </TopBarRouteExtension>
 
@@ -4031,77 +4108,7 @@ export default function ConnectPageClient() {
                       aria-label="Find people"
                       className={CONNECT_SWIPE_PANE_INSET_CLASSNAME}
                     >
-                      <div className="space-y-4">
-                        {tab !== "nearby" ? (
-                          <div>
-                            <label
-                              data-testid="connect-search-row"
-                              className={cn(CONNECT_STICKY_SEARCH_CLASSNAME, styles.circleSearch)}
-                            >
-                              <span className="sr-only">Search people</span>
-                              <SearchIcon
-                                aria-hidden="true"
-                                className="pointer-events-none absolute left-3.5 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground"
-                              />
-                              <Input
-                                ref={searchInputRef}
-                                type="text"
-                                value={query}
-                                maxLength={CONNECT_SEARCH_MAX_LENGTH}
-                                aria-describedby={query.length >= CONNECT_SEARCH_MAX_LENGTH ? "connect-people-search-hint" : undefined}
-                                onChange={(event) => setQuery(event.target.value.slice(0, CONNECT_SEARCH_MAX_LENGTH))}
-                                placeholder={CONNECT_SEARCH_PLACEHOLDER}
-                                aria-label="Search people"
-                                data-voice-control-id="one-connect-search"
-                                className={cn(
-                                  query
-                                    ? `!${CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME}`
-                                    : CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
-                                )}
-                                enterKeyHint="search"
-                                onKeyDown={(event) => {
-                                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                                    event.preventDefault();
-                                    setDirectoryQuery(event.currentTarget.value.trim().slice(0, CONNECT_SEARCH_MAX_LENGTH));
-                                    event.currentTarget.blur();
-                                  }
-                                }}
-                                onFocus={(event) => {
-                                  const field = event.currentTarget;
-                                  const dismiss = () => field.blur();
-                                  window.addEventListener("touchmove", dismiss, {
-                                    passive: true,
-                                    once: true,
-                                  });
-                                  field.addEventListener(
-                                    "blur",
-                                    () => window.removeEventListener("touchmove", dismiss),
-                                    { once: true },
-                                  );
-                                }}
-                              />
-                              {query ? (
-                                <button
-                                  type="button"
-                                  aria-label="Clear search"
-                                  onClick={() => {
-                                    setQuery("");
-                                    searchInputRef.current?.focus();
-                                  }}
-                                  className="absolute inset-y-0 right-0 z-10 flex w-10 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
-                                >
-                                  <X className="size-4" />
-                                </button>
-                              ) : null}
-                            </label>
-                            {query.length >= CONNECT_SEARCH_MAX_LENGTH ? (
-                              <p id="connect-people-search-hint" role="status" className="mt-1 px-3 text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
-                                Search is limited to {CONNECT_SEARCH_MAX_LENGTH} characters.
-                              </p>
-                            ) : null}
-                          </div>
-                        ) : null}
-                          {tab === "nearby" ? <div className="space-y-3"><div>{directorySelector}</div><NearbyDirectories getIdToken={getIdToken} /></div> : (
+                          {tab === "nearby" ? <div className="space-y-3"><div>{directorySelector}</div>{exploreNetworkAction}<NearbyDirectories getIdToken={getIdToken} /></div> : (
                             <SettingsGroup
                               testId="connect-directory-group"
                               headingClassName={cn(
@@ -4166,6 +4173,7 @@ export default function ConnectPageClient() {
                               contentClassName={CONNECT_DIRECTORY_CONTENT_CLASSNAME}
                               separatorInset
                             >
+                              {exploreNetworkAction}
                               {directoryLoading ? (
                                 <div role="status" aria-label="Finding people…">
                                   {Array.from({ length: 4 }, (_, index) => (
@@ -4523,8 +4531,6 @@ export default function ConnectPageClient() {
                                 )}
                             </SettingsGroup>
                           )}
-                        {exploreNetworkAction}
-                      </div>
                     </div>
                     <div
                       data-connect-surface="circles"

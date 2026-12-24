@@ -604,10 +604,10 @@ describe("Top app bar responsive contract", () => {
     expect(rule).toContain("--top-shell-live-height: calc(");
     expect(rule).toContain("--top-shell-mask-solid-height: calc(");
     expect(rule).toContain("--top-shell-mask-visible-height: calc(");
-    // The Connect sticky header pins to --top-shell-mask-solid-height and
-    // must register, or it would follow the settled root value only.
+    // The Connect sticky headers pin to --top-shell-mask-solid-height and
+    // must register, or they would follow the settled root value only.
     const connect = read("app/connect/page-client.tsx");
-    expect(connect.split("data-top-chrome-collapse-consumer").length - 1).toBe(1);
+    expect(connect.split("data-top-chrome-collapse-consumer").length - 1).toBe(2);
   });
 
   it("elevates the active TopShellTabs pill distinctly in dark mode and pins hub tab strips", () => {
