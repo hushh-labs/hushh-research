@@ -48,6 +48,7 @@ Non-owned surfaces:
 4. `.agents/skills/quality-contracts/references/browser-verification-contract.md`
 5. `.agents/skills/quality-contracts/references/assertion-first-ui-contracts.md`
 6. `docs/development/quality/definition-of-done.md`
+7. `.agents/skills/quality-contracts/references/chat-reply-checklist.md` when the change touches One chat
 
 ## Workflow
 
