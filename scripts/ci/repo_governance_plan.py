@@ -415,12 +415,14 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
     if root not in KNOWN_ROOTS and path not in KNOWN_ROOT_FILES:
         return frozenset(), f"unrecognized changed path: {path}"
     if path in {
+        "scripts/ci/account-deletion-fence-decision.py",
         "scripts/ci/verify_stranded_recovery.py",
         "scripts/ci/reconcile_stranded_recovery.py",
         "scripts/ci/review_dark_lifecycle.py",
         "scripts/ci/verify_dark_schema.py",
         "scripts/ci/verify_dark_inventory.py",
         "scripts/ci/qualify_dark_lifecycle.py",
+        "scripts/ops/dark_stage_schema.py",
         "consent-protocol/tests/helpers/drive_worker_gcloud.py",
         "consent-protocol/config/email-auth/disposable-domains.txt",
         "consent-protocol/config/email-auth/risk-manifest.json",
