@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isLongMail, splitQuotedHistory } from "@/lib/mail/email-quoted";
+import { splitQuotedHistory } from "@/lib/mail/email-quoted";
 
 describe("quoted history in an email", () => {
   it("folds an attribution line and the quoted lines under it", () => {
@@ -60,11 +60,5 @@ describe("quoted history in an email", () => {
   it("does not split a mail that is only history", () => {
     const text = "> only quoted\n> lines";
     expect(splitQuotedHistory(text)).toEqual({ fresh: text, quoted: null });
-  });
-
-  it("calls a mail long by its length or its lines", () => {
-    expect(isLongMail("short")).toBe(false);
-    expect(isLongMail("x".repeat(901))).toBe(true);
-    expect(isLongMail(Array.from({ length: 20 }, (_, n) => `line ${n}`).join("\n"))).toBe(true);
   });
 });

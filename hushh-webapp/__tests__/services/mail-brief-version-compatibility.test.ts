@@ -80,6 +80,15 @@ describe("Mail Brief across pod releases", () => {
   });
 });
 
+it("says when the AI key has no credit left, after passing on what was already found", async () => {
+  const found = wire(7, false);
+  pod.mockResolvedValueOnce(new Response(`event: brief\ndata: ${JSON.stringify(found)}\n\nevent: error\ndata: {"code":"AI_CREDIT_EXHAUSTED"}\n\n`,
+    { headers: { "content-type": "text/event-stream" } }));
+  const verified = vi.fn();
+  await expect(MailFollowupsService.brief(mailbox, signal(), verified)).rejects.toMatchObject({ reason: "no_credit" });
+  expect(verified.mock.calls).toEqual([[found, true]]);
+});
+
 it("uses a non-streaming summary and sends the older boundary only on an explicit request", async () => {
   const coverage = {
     ...wire(7).coverage, initial_bootstrap_completed: true, covered_since: 800, extending_since: 200,

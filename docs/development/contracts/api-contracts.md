@@ -462,6 +462,15 @@ schedule's regular due time. It requires at least one minute before the next
 regular run. Clients use `run_now_available` and `run_now_pending` to display
 the action and the delivery state.
 
+`GET /api/one/pod/tasks` advertises `mail_send_later` when any approved email can wait for
+a chosen time. The app prepares the email through `POST /api/one/pod/actions/gmail/proposals`,
+then creates a one-time `agent_email.send_followup.v1` task whose `parameters` are only
+`{proposal, due, review_hash?}` and whose `request_id` is the proposal id. Scheduling uses up that
+approval. The agent checks the mailbox, permission and exact draft again at the chosen time and
+sends once, at most an hour late. An unclear outcome ends as `needs_review` with a last run of
+`outcome_uncertain` and is never sent again. Files are refused, because an agent holds them only
+in memory.
+
 `GET /api/one/pod/tasks` advertises `repeat_modes` when scheduling is available.
 Its task records include an optional `weekdays` selection and up to
 five `recent_runs` per task, newest first, from the sealed schedule journal.
@@ -859,8 +868,8 @@ public reference. Connection requests continue through the existing authenticate
 
 An admitted owner app session may read `GET /api/one/pod/actions/{gmod_id}/status`
 with `pod.act` authority and the current held incarnation. The response contains
-only the matching proposal ID, `gmail_mailbox` kind and prepared, expired, sent
-or outcome-unknown state. It reads the existing sealed proposal ledger and never
+only the matching proposal ID, `gmail_mailbox` kind and prepared, expired, sent,
+scheduled or outcome-unknown state. It reads the existing sealed proposal ledger and never
 contacts Google, dispatches an action or falls back to the hub. Executing or failed
 settlement remains uncertain; only durable executed settlement proves delivery.
 Unknown, foreign and non-send proposals are unavailable.

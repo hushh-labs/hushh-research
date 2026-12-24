@@ -1,0 +1,277 @@
+/* The lists: the same card, gutters and type as the other places in Mail. */
+.browse { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; container-type: inline-size; outline: none; }
+/* The banner, the controls and the list under them. Not a container: on a phone Compose is fixed to the screen from in here. */
+.place { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; outline: none; }
+.place[hidden] { display: none; }
+
+/* The filters of a list that has some. */
+.bar { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; min-height: 44px; margin-block: -4px; }
+.compose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 16px;
+  border: 0;
+  border-radius: var(--mail-radius-button);
+  background: var(--app-accent);
+  color: var(--app-accent-fg);
+  font: inherit;
+  font-size: var(--one-type-action-size);
+  line-height: 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.compose:active { opacity: 0.75; }
+.compose:disabled { opacity: 0.5; cursor: default; }
+.link, .waiting {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--mail-radius-button);
+  background: transparent;
+  color: var(--app-accent-deep);
+  font: inherit;
+  font-size: var(--one-type-action-size);
+  line-height: 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+:global(.dark) :is(.link, .waiting, .back) { color: var(--app-accent-bright); }
+.toolbar .link { padding-inline: 10px; }
+.link:active, .waiting:active, .back:active { opacity: 0.6; }
+.link:disabled { opacity: 0.5; cursor: default; }
+:is(.browse, .reader) button:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; }
+.compose:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.card { overflow: clip; border-radius: var(--mail-radius); background: var(--app-card-surface-default-solid); }
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 16px;
+  border-radius: var(--mail-radius);
+  background: var(--app-accent-tint);
+  font-size: 12px;
+  line-height: 18px;
+}
+/* What this month's receipts add up to, above their list. The button's place is kept while the total is still being added up. */
+.total { display: grid; grid-template-rows: auto 44px; padding: 12px 16px 0; border-radius: var(--mail-radius); background: var(--app-card-surface-default-solid); font-size: 14px; line-height: 21px; }
+.total > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.total p { margin: 0; }
+.total strong { font-size: 16px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.total small { flex: 1 0 100%; min-height: 18px; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
+.total > div + div { flex-wrap: nowrap; align-items: center; justify-content: start; }
+.months { display: inline-flex; margin-inline-start: auto; }
+.months .link { width: 44px; padding: 0; }
+.months svg { width: 18px; height: 18px; }
+.math { margin: 0; padding-block: 4px 12px; font-size: 14px; line-height: 21px; font-variant-numeric: tabular-nums; }
+.math div { display: flex; justify-content: space-between; gap: 12px; padding-block: 4px; }
+.math dd { margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: end; }
+.math [data-total] { border-top: 1px solid var(--app-separator); font-weight: 600; }
+.math [data-total] + div { margin-top: 8px; }
+/* One height for the list and every email, so the window never changes size while an email loads. A small screen gives it less. */
+.mathWindow { height: 720px; }
+.mathBack { gap: 8px; padding: 0; }
+.mathList h3 { margin: 12px 0 0; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; font-weight: 550; }
+.mathList li { flex-wrap: wrap; }
+.choice { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: 8px; padding-bottom: 12px; }
+.choice button { display: inline-flex; min-height: 44px; align-items: center; gap: 6px; padding-inline: 14px; border: 1px solid var(--app-separator); border-radius: var(--mail-radius-button); background: transparent; color: var(--app-label); font: inherit; font-size: 14px; font-weight: 550; cursor: pointer; }
+.choice svg { width: 18px; height: 18px; }
+.choice [data-choice="paid"] svg { color: var(--app-success); }
+.choice [data-choice="not"] svg { color: var(--app-destructive); }
+.choice button:active { opacity: 0.6; }
+.amount { flex: 1 0 100%; padding-bottom: 12px; font-size: 14px; line-height: 21px; }
+.amount > div { display: flex; gap: 4px; }
+.amount input { width: 120px; min-height: 44px; padding-inline: 12px; border: 1px solid var(--app-separator); border-radius: var(--mail-radius-inner); background: transparent; color: var(--app-label); font: inherit; font-size: 16px; }
+.amount .link { padding-inline: 10px; }
+.amount p, .unsaved { margin: 4px 0 0; color: var(--app-destructive); font-size: 14px; line-height: 21px; }
+.mathList li > span { flex: none; font-size: 14px; line-height: 21px; font-variant-numeric: tabular-nums; }
+.notice p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.notice .link { flex: none; }
+.waiting { justify-self: center; min-height: 36px; padding-inline: 16px; background: var(--app-accent-tint); }
+.empty { display: grid; justify-items: center; gap: 4px; padding: 40px 20px; text-align: center; color: var(--app-secondary-label); font-size: 14px; line-height: 21px; }
+.empty p { margin: 0; }
+.card .pages { padding: 6px 8px 6px 16px; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+
+/* Rows. One set of parts; the view only decides where each one sits. */
+.list { margin: 0; padding: 0; list-style: none; }
+/* The dot or the check box, the star and the name each keep one place, whatever the row is doing.
+   --line is the middle of the first line, where the star sits. */
+.row { --row: var(--app-card-surface-default-solid); --line: 20.5px; position: relative; }
+.row + .row, .list + div > .list { border-top: 1px solid var(--app-separator); }
+.row[data-selected] { --row: color-mix(in srgb, var(--app-accent) 9%, var(--app-card-surface-default-solid)); }
+.open {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  column-gap: 8px;
+  width: 100%;
+  padding: 10px 14px 10px 0;
+  border: 0;
+  background: var(--row);
+  color: var(--app-label);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  -webkit-touch-callout: none;
+}
+.placeholder, .open[aria-disabled] { cursor: default; }
+.lead { grid-column: 1; grid-row: 1; display: grid; place-items: center; width: 20px; height: 21px; margin-inline-start: 8px; }
+.unreadDot { width: 8px; height: 8px; border-radius: 50%; background: var(--app-accent); }
+.check { width: 20px; height: 20px; border: 1.5px solid var(--app-secondary-label); border-radius: 50%; }
+.check[data-on] { display: grid; place-items: center; border-color: var(--app-accent); background: var(--app-accent); }
+.check[data-on]::after { content: ""; width: 5px; height: 9px; margin-top: -2px; border: solid var(--app-accent-fg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.sender { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; line-height: 21px; }
+.clip, .subject, .preview, .mailbox { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.count { flex: none; color: var(--app-secondary-label); font-size: 12px; font-variant-numeric: tabular-nums; }
+.marks { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 6px; min-height: 21px; color: var(--app-secondary-label); font-size: 12px; line-height: 21px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.marks svg { width: 14px; height: 14px; }
+.words { grid-column: 2 / 4; grid-row: 2; display: grid; min-width: 0; }
+.subject { font-size: 14px; line-height: 21px; }
+.preview { min-height: 18px; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
+.mailbox { grid-column: 2 / 4; grid-row: 3; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
+.placeholder :is(.sender, .marks, .subject, .preview) { display: flex; align-items: center; }
+.placeholder .subject { height: 21px; }
+.placeholder .preview { height: 18px; }
+.row[data-unread] :is(.sender, .subject) { font-weight: 650; }
+.draft { flex: none; color: var(--app-secondary-label); font-weight: 550; }
+.missing { color: var(--app-secondary-label); font-style: italic; font-weight: 400; }
+
+/* The star is always there. The other actions take the date's place, and only while the row is in use. */
+.star, .actions button {
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--app-secondary-label);
+  cursor: pointer;
+}
+.star { position: absolute; top: 0; left: 26px; place-items: start center; width: 44px; height: 44px; padding: calc(var(--line) - 8.5px) 0 0; }
+.star svg { width: 17px; height: 17px; }
+.star[aria-pressed="true"], .readerActions [aria-label="Star"][aria-pressed="true"] { color: var(--app-warning); }
+.actions { display: none; }
+
+.row[data-view="compact"] { --line: 17px; }
+.row[data-view="compact"] .open { padding-block: 7px; }
+.row[data-view="compact"] :is(.sender, .subject) { line-height: 20px; }
+.row[data-view="compact"] .preview { display: none; }
+
+@media (hover: hover) {
+  .row:not([data-selected]):hover { --row: color-mix(in srgb, var(--app-label) 3.5%, var(--app-card-surface-default-solid)); }
+  .actions {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    display: flex;
+    background: color-mix(in srgb, var(--app-label) 3.5%, var(--app-card-surface-default-solid));
+    opacity: 0;
+    pointer-events: none;
+  }
+  .actions button { width: 34px; height: 29px; border-radius: var(--mail-radius-button); }
+  .actions svg { width: 17px; height: 17px; }
+  .row:is(:hover, :focus-within) .actions { opacity: 1; pointer-events: auto; }
+  .row:has(.actions):is(:hover, :focus-within) .marks { visibility: hidden; }
+  .actions button:hover, .star:hover { background: var(--app-neutral-fill); color: var(--app-label); }
+  .star { top: calc(var(--line) - 14.5px); left: 31px; place-items: center; width: 34px; height: 29px; padding: 0; border-radius: var(--mail-radius-button); }
+}
+
+@container (min-width: 560px) {
+  .open:has(.mailbox) { grid-template-columns: 56px minmax(0, 1fr) minmax(0, max-content) auto; }
+  .open:has(.mailbox) .marks { grid-column: 4; }
+  .open:has(.mailbox) .words { grid-column: 2 / 5; }
+  .mailbox { grid-column: 3; grid-row: 1; max-width: 220px; line-height: 21px; padding-inline-end: 8px; }
+
+  .row[data-view="compact"] { --line: 22px; }
+  .row[data-view="compact"] .open { grid-template-columns: 56px 176px minmax(0, 1fr) auto; min-height: 44px; align-items: center; }
+  .row[data-view="compact"] .open:has(.mailbox) { grid-template-columns: 56px 176px minmax(0, 1fr) minmax(0, max-content) auto; }
+  .row[data-view="compact"] .words { grid-column: 3; grid-row: 1; display: flex; align-items: baseline; gap: 8px; padding: 0; }
+  .row[data-view="compact"] .subject { flex: 0 1 auto; max-width: 70%; }
+  .row[data-view="compact"] .preview { display: block; flex: 1 1 0; }
+  .row[data-view="compact"] .marks { grid-column: 4; }
+  .row[data-view="compact"] .open:has(.mailbox) .marks { grid-column: 5; }
+  .row[data-view="compact"] .mailbox { grid-column: 4; width: 140px; }
+  /* Dates line up down the page, with or without a paperclip. */
+  .row[data-view="compact"] .marks { min-width: 84px; justify-content: flex-end; }
+}
+@media (hover: hover) {
+  @container (min-width: 560px) {
+    .row:has(.actions):is(:hover, :focus-within) .mailbox { visibility: hidden; }
+    .row[data-view="compact"] .actions { top: calc(50% - 14.5px); padding-inline-start: 8px; }
+  }
+}
+/* Two tight lines on a phone. A named mailbox shares the second one. */
+@container (width < 560px) {
+  .row[data-view="compact"] .open:has(.mailbox) { grid-template-columns: 56px minmax(0, 1fr) auto; }
+  .row[data-view="compact"] .open:has(.mailbox) .words { padding-inline-end: 38%; }
+  .row[data-view="compact"] .mailbox { grid-column: 2 / 4; grid-row: 2; justify-self: end; max-width: 36%; line-height: 20px; }
+}
+
+/* A finger's own way to act on a row. */
+.swipe { position: relative; overflow: hidden; }
+.surface { position: relative; z-index: 1; background: var(--row); touch-action: pan-y; transition: transform 220ms cubic-bezier(0.2, 0.9, 0.2, 1); }
+.reveal { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding-inline: 18px; font-size: 13px; line-height: 18px; font-weight: 600; opacity: 0; }
+.reveal[data-side="left"] { justify-content: flex-end; }
+.reveal svg { width: 18px; height: 18px; }
+.reveal[data-tone="accent"] { background: var(--app-accent-tint); color: var(--app-accent-deep); }
+.reveal[data-tone="danger"] { background: var(--app-destructive-tint); color: var(--app-destructive); }
+.swipe[data-swipe="right"] .reveal[data-side="right"], .swipe[data-swipe="left"] .reveal[data-side="left"] { opacity: 1; }
+/* Far enough: letting go now does it. */
+.swipe[data-ready="true"] .reveal[data-tone="accent"] { background: var(--app-accent); color: var(--app-accent-fg); }
+.swipe[data-ready="true"] .reveal[data-tone="danger"] { background: var(--app-destructive); color: #fff; }
+
+.selection {
+  position: sticky;
+  bottom: calc(var(--app-bottom-fixed-ui, 96px) + 12px);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px 4px 16px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: var(--mail-radius);
+  background: var(--app-card-surface-default-solid);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+.selection p { flex: 1; min-width: 0; margin: 0; font-size: 12px; line-height: 18px; font-weight: 600; }
+.selection button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding-inline: 10px; border: 0; border-radius: var(--mail-radius-button); background: transparent; color: var(--app-label); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.selection button:disabled { opacity: 0.4; cursor: default; }
+.selection svg { width: 17px; height: 17px; }
+
+.snoozed { margin: 0; padding: 0; list-style: none; }
+.snoozed li { display: flex; align-items: center; gap: 8px; }
+.snoozed li + li { border-top: 1px solid var(--app-separator); }
+.snoozed li > button:first-child { display: grid; flex: 1; min-width: 0; min-height: 56px; align-content: center; padding: 8px 0; border: 0; background: transparent; color: var(--app-label); font: inherit; text-align: start; cursor: pointer; }
+.snoozed :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snoozed b { font-size: 14px; line-height: 21px; font-weight: 550; }
+.snoozed small { color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
+.snoozed .link { flex: none; padding-inline: 8px; }
+
+.reader { container-type: inline-size; outline: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.readerBar { display: flex; align-items: center; justify-content: space-between; }
+.back { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px 0 0; border: 0; border-radius: var(--mail-radius-button); background: transparent; color: var(--app-accent-deep); font: inherit; font-size: 14px; font-weight: 550; cursor: pointer; }
+.back svg { width: 16px; height: 16px; }
+.readerActions { display: flex; align-items: center; }
+.readerActions button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: var(--mail-radius-button); background: transparent; color: var(--app-label); cursor: pointer; }
+.readerActions svg { width: 19px; height: 19px; }
+.readerActions .reply { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: auto; height: 36px; margin-inline-start: 6px; padding-inline: 14px; background: var(--app-accent); color: var(--app-accent-fg); font: inherit; font-size: 12px; font-weight: 600; }
+.readerActions .reply svg { width: 15px; height: 15px; }
+.readerCard { padding: 16px; }
+.readerMailbox { margin: 0 0 4px; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+@media (hover: hover) {
+  .readerActions button:not(.reply):hover { background: var(--app-neutral-fill); }
+}
+@container (max-width: 380px) {
+  .readerActions button { width: 40px; }
+  .readerActions .reply { margin-inline-start: 2px; padding-inline: 12px; }
+  .readerActions .reply svg, .back span { display: none; }
+  .back { min-width: 44px; }
+  .back svg { width: 20px; height: 20px; }
+  .selection button { padding-inline: 7px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .surface { transition: none; }
+}

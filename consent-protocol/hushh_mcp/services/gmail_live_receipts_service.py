@@ -545,13 +545,18 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
             for item in total_candidates
         ):
             continue
+        # The three letters after an amount are its currency, or only the next word ("$2.99 You").
+        after = match.group(5)
+        stated = match.group(0)
+        if after and after not in VALID_ISO4217_CODES:
+            stated = stated[: match.start(5) - match.start()].rstrip()
         total_candidates.append(
             {
                 "id": f"total:{index}",
                 "label": " ".join(match.group(1).split())[:80],
                 "amount": amount,
                 "currency": currency,
-                "excerpt": _text(match.group(0), 180),
+                "excerpt": _text(stated, 180),
             }
         )
         if len(total_candidates) >= 12:
@@ -1219,7 +1224,7 @@ class ReceiptReadSession:
             path="/messages",
             params={
                 "q": query,
-                "maxResults": max(1, min(25, int(limit))),
+                "maxResults": max(1, min(200, int(limit))),
                 "includeSpamTrash": "false",
                 "fields": "messages(id,threadId)",
             },
@@ -1235,9 +1240,45 @@ class ReceiptReadSession:
                 ids.append(message_id)
         return ids
 
-    async def fetch(self, message_ids: list[str]) -> list[dict[str, Any]]:
+    async def list_all(self, query: str, limit: int) -> tuple[list[str], bool]:
+        """Every match, newest first, and whether there are more than ``limit``.
+
+        Gmail may answer with a short page while it has more, so only its page token says it is done.
+        """
+
+        ids: list[str] = []
+        page: dict[str, Any] = {}
+        while True:
+            listing = await self._service._get(
+                client=self._client,
+                authority=self._authority,
+                path="/messages",
+                params={
+                    "q": query,
+                    "maxResults": 500,
+                    "includeSpamTrash": "false",
+                    "fields": "nextPageToken,messages(id,threadId)",
+                    **page,
+                },
+                budget=self._budget,
+            )
+            ids += [
+                item["id"]
+                for item in listing.get("messages") or []
+                if _PROVIDER_ID.fullmatch(str(item.get("id")))
+            ]
+            token = listing.get("nextPageToken")
+            if not token or len(ids) >= limit:
+                return ids[:limit], bool(token) or len(ids) > limit
+            page = {"pageToken": token}
+
+    async def fetch(
+        self, message_ids: list[str], *, fresh_budget: bool = False
+    ) -> list[dict[str, Any]]:
         """Full messages; ones deleted since they were listed are skipped, not errors."""
 
+        if fresh_budget:  # For a reader that keeps nothing of one batch when it asks for the next.
+            self._budget[0] = _RESPONSE_BUDGET
         return await self._service._fetch_messages(
             client=self._client,
             authority=self._authority,
@@ -2016,26 +2057,28 @@ class GmailLiveReceiptsService:
         document_budget = [min(max(0, budget[0]), MAX_PDF_BYTES * 4 // 3 + 4096)]
 
         async def supplement(message: dict[str, Any]) -> None:
-            if document_budget[0] > 0:
+            try:
                 evidence = await asyncio.to_thread(_evidence, message)
-                has_structured_total = any(
-                    isinstance(entry, dict) and entry.get("total_price")
-                    for entry in evidence.get("structured_jsonld") or []
+            except GmailApiError:
+                return  # Whoever reads this message decides what a broken one means.
+            has_structured_total = any(
+                isinstance(entry, dict) and entry.get("total_price")
+                for entry in evidence.get("structured_jsonld") or []
+            )
+            if (
+                not evidence["test_document"]
+                and not has_structured_total
+                and not _preferred_total(evidence["total_candidates"])
+            ):
+                await self._receipt_document_fallback(
+                    message=message,
+                    client=client,
+                    authority=authority,
+                    budget=document_budget,
+                    semaphore=document_semaphore,
+                    has_signal=bool(evidence["receipt_signals"]),
+                    preview=preview,
                 )
-                if (
-                    not evidence["test_document"]
-                    and not has_structured_total
-                    and not _preferred_total(evidence["total_candidates"])
-                ):
-                    await self._receipt_document_fallback(
-                        message=message,
-                        client=client,
-                        authority=authority,
-                        budget=document_budget,
-                        semaphore=document_semaphore,
-                        has_signal=bool(evidence["receipt_signals"]),
-                        preview=preview,
-                    )
 
         await self._await_tasks([asyncio.create_task(supplement(message)) for message in messages])
         return messages
@@ -2107,6 +2150,7 @@ class GmailLiveReceiptsService:
                         if mime == "application/pdf":
                             pdf_slot += 1
                         if budget[0] <= 0:
+                            message["_receipt_document_unread"] = True
                             break
                         try:
                             content = await self._receipt_document_bytes(
@@ -2139,6 +2183,7 @@ class GmailLiveReceiptsService:
                                 # hide a different total or payment qualification.
                                 continue
                         except (DriveReadError, ValueError, OSError):
+                            message["_receipt_document_unread"] = True
                             continue
                         chunk = "\n\n".join(parsed.pages).strip()
                         if chunk:
@@ -2151,10 +2196,12 @@ class GmailLiveReceiptsService:
                                 break
         except (TimeoutError, httpx.HTTPError, DriveReadError, binascii.Error, ValueError):
             # Optional evidence failure never removes an otherwise real receipt.
+            message["_receipt_document_unread"] = True
             _logger.info("live_receipt_attachment_unavailable")
         except GmailApiError as error:
             if error.code == "GMAIL_REAUTH_REQUIRED":
                 raise
+            message["_receipt_document_unread"] = True
             _logger.info("live_receipt_attachment_unavailable")
         # Preserve separate proof per document, even for two of the same type.
         for fmt, part in extracted_parts:

@@ -18,10 +18,13 @@ test.beforeAll(async () => {
 test.afterAll(() => fixture?.dispose());
 
 async function checkLayout(dialog: Locator) {
-  await expect(dialog).toBeVisible();
   await expect(dialog.locator("h2")).toHaveCSS("font-size", "16px");
   await expect(dialog.locator("h3, strong").first()).toHaveCSS("font-size", "14px");
   await expect(dialog.getByRole("paragraph").filter({ hasText: "neha@owner.example" })).toHaveCSS("font-size", "12px");
+  await checkFit(dialog);
+}
+async function checkFit(dialog: Locator) {
+  await expect(dialog).toBeVisible();
   const dimensions = await dialog.evaluate(element => ({
     overflow: element.scrollWidth - element.clientWidth,
     buttons: Array.from(element.querySelectorAll("button"))
@@ -42,7 +45,7 @@ const choices = {
 const draftDelay = 750;
 const reviewDrafts = {
   "0": {
-    to: "lab.contact@university.example", subject: "Re: Signed document",
+    to: "the.laboratory.office.contact.for.signed.documents@department.university.example", subject: "Re: Signed document from the laboratory office, with every page",
     body: "Hi Sam,\n\nThe lab needs the signed copy before the next step.\n\nWhen could you send it?\n\nBest,\nNeha",
   },
   "source-a": {
@@ -63,10 +66,10 @@ async function openDraft(choice: Locator, source: keyof typeof reviewDrafts) {
       performance.mark("choice");
       function frame() {
         if (!performance.getEntriesByName("feedback").length &&
-          document.querySelector('[role="group"][aria-busy="true"] [role="status"]')?.getClientRects().length) {
+          document.querySelector('[aria-label="Message"][aria-busy="true"]')?.getClientRects().length) {
           performance.measure("feedback", "choice");
         }
-        if (document.querySelector('[aria-label="Message"]')?.getClientRects().length) {
+        if (document.querySelector<HTMLTextAreaElement>('[aria-label="Message"]')?.value) {
           performance.measure("review", "choice");
         } else if (document.querySelector('[role="dialog"]')) requestAnimationFrame(frame);
       }
@@ -74,8 +77,11 @@ async function openDraft(choice: Locator, source: keyof typeof reviewDrafts) {
     }, { once: true });
   });
   await choice.click();
-  const editor = page.getByRole("dialog", { name: "Review draft" });
-  await expect(editor.getByRole("status")).toBeVisible();
+  const editor = page.getByRole("dialog", { name: "Reply" });
+  await expect(editor.getByText("Preparing your draft…")).toBeVisible();
+  // Who it goes to and the subject arrive later, and long ones never move the message.
+  const messageTop = () => editor.getByLabel("Message", { exact: true }).evaluate(element => element.offsetTop);
+  const top = await messageTop();
   await expect(editor.getByLabel("Message", { exact: true })).toHaveValue(draft.body);
   await page.waitForFunction(() => performance.getEntriesByName("review").length > 0);
   const timing = await page.evaluate(() => ({
@@ -85,16 +91,14 @@ async function openDraft(choice: Locator, source: keyof typeof reviewDrafts) {
   await test.info().attach("timing-" + source, { body: JSON.stringify(timing), contentType: "application/json" });
   expect(timing.feedbackMs).toBeLessThan(draftDelay);
   expect(timing.reviewMs).toBeGreaterThanOrEqual(draftDelay);
-  await expect(editor.getByRole("heading", { name: "Review draft" })).toHaveCSS("font-size", "16px");
-  await expect(editor.getByLabel("Subject")).toHaveCSS("font-size", page.viewportSize()!.width <= 767 ? "16px" : "14px");
+  await expect(editor.getByRole("heading", { name: "Reply" })).toHaveCSS("font-size", "16px");
   await expect(editor.getByLabel("Message", { exact: true })).toHaveCSS("font-size", page.viewportSize()!.width <= 767 ? "16px" : "12px");
-  await expect(editor.getByRole("button", { name: "Send now" })).toHaveCSS("font-size", "12px");
-  await expect(editor.getByRole("button", { name: "Save for review" })).toHaveCSS("font-size", "12px");
-  await expect(editor.getByRole("button", { name: "Save for review" })).toHaveCSS("border-radius", "9999px");
+  await expect(editor.getByRole("button", { name: "Confirm and send", exact: true })).toHaveCSS("font-size", "12px");
+  await expect(editor.getByRole("button", { name: "Confirm and send", exact: true })).toHaveCSS("border-radius", "9999px");
   await expect(editor.getByLabel("Subject")).toHaveValue(draft.subject);
-  await expect(editor.getByLabel("Subject")).not.toBeEditable();
-  await expect(editor.getByText(draft.to)).toBeVisible();
-  await expect(editor.getByRole("button", { name: "Send now" })).toBeEnabled();
+  await expect(editor.getByLabel("To", { exact: true })).toHaveValue(draft.to);
+  expect(await messageTop()).toBe(top);
+  await expect(editor.getByRole("button", { name: "Confirm and send", exact: true })).toBeEnabled();
   await page.screenshot({ path: test.info().outputPath("draft-" + source + ".png") });
   await editor.getByRole("button", { name: "Attach files", exact: true }).click({ trial: true, timeout: 2000 });
   const text = editor.getByLabel("Message", { exact: true });
@@ -102,6 +106,7 @@ async function openDraft(choice: Locator, source: keyof typeof reviewDrafts) {
   await expect(text).toHaveValue(draft.body + "\nPS Thanks again.");
   await expect(page.locator("html")).not.toHaveAttribute("data-sent", "true");
   await page.keyboard.press("Escape");
+  await editor.getByRole("button", { name: "Discard", exact: true }).click();
   await expect(editor).toBeHidden();
 }
 
@@ -119,10 +124,10 @@ for (const theme of ["light", "dark"]) for (const width of [360, 390, 1280]) {
     await page.exposeFunction("mailReviewDraft", async (request: { source: keyof typeof reviewDrafts }) => {
       drafts.push(request.source);
       expect(request).toMatchObject(request.source === "0" ? {
-        box: { account: "lab", connection: "grant" }, signer: "Neha",
+        box: { account: "lab", connection: "grant" },
         writing: { purpose: "follow_up", note: choices.Brief[1], tone: "Brief" },
       } : {
-        box: { account: "a", connection: "slot-a" }, signer: "Neha",
+        box: { account: "a", connection: "slot-a" },
         writing: { purpose: "reply", note: trackedOptions[0], tone: "Professional" },
       });
       await new Promise(resolve => setTimeout(resolve, draftDelay));
@@ -172,12 +177,14 @@ for (const theme of ["light", "dark"]) for (const width of [360, 390, 1280]) {
 
     await page.getByRole("button", { name: "View sent email" }).click();
     const conversation = page.getByRole("dialog", { name: "Conversation" });
-    await checkLayout(conversation);
     const attachment = conversation.getByRole("button", { name: "Pricing-sheet.txt" });
     await expect(attachment).toBeVisible();
-    await conversation.getByRole("button", { name: /Sam/ }).click();
-    await expect(attachment).toBeHidden();
-    await expect(conversation.getByText("Please send the pricing sheet to Priya.")).toBeVisible();
+    await expect(conversation.getByRole("heading", { name: "Pricing for the launch" })).toBeVisible();
+    await checkFit(conversation);
+    // The newest email is open already; an earlier one opens beside it.
+    await conversation.getByRole("button", { name: /Sam.*The email this came from/ }).click();
+    await expect(conversation.getByText("To me")).toBeVisible();
+    await expect(attachment).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Open tracked replies" }).click();
     await page.getByRole("button", { name: "Draft reply", exact: true }).first().click();

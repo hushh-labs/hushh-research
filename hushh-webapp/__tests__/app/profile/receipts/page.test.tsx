@@ -1,4 +1,5 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { mailTab, expectMailPlace, goToMail } from "@/__tests__/utils/mail-places";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
@@ -6,6 +7,7 @@ import { webcrypto } from "node:crypto";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { EmailDraftCard } from "@/components/agent/email-draft-card";
 import { createSourceBoundEmailReply, mailHandoffCard } from "@/lib/chat/email-draft-review";
+import { CacheService } from "@/lib/services/cache-service";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import * as productActivity from "@/lib/observability/product-activity-client";
@@ -399,6 +401,8 @@ vi.mock("@/lib/services/vault-service", () => ({
   },
 }));
 
+vi.mock("@/lib/agent/use-one-display-name", () => ({ useOneDisplayName: () => "One" }));
+
 vi.mock("@/lib/pkm/pkm-domain-resource", () => ({
   PkmDomainResourceService: mocks.pkmDomainResourceService,
 }));
@@ -540,12 +544,8 @@ vi.mock("@/lib/profile/gmail-receipt-memory-pkm", () => ({
 }));
 
 import ProfileReceiptsPage from "@/components/gmail/gmail-receipts-page";
-import {
-  clearCachedGmailReceipts,
-} from "@/lib/profile/gmail-receipts-cache";
-import {
-  GmailReceiptsService,
-} from "@/lib/services/gmail-receipts-service";
+import { clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
+import { GmailReceiptsService } from "@/lib/services/gmail-receipts-service";
 import { GmailReceiptMemoryService } from "@/lib/services/gmail-receipt-memory-service";
 import { assignWindowLocation } from "@/lib/utils/browser-navigation";
 import { readGmailConnectReturn, rememberGmailConnectReturn } from "@/lib/profile/gmail-connect-return";
@@ -684,8 +684,11 @@ async function openDisconnectConfirmation() {
   return screen.findByTestId("mail-disconnect-confirm");
 }
 
+const goTo = goToMail;
+
 describe("ProfileReceiptsPage", () => {
-  beforeEach(() => { vi.useRealTimers();
+  beforeEach(() => {
+    vi.useRealTimers();
     vi.clearAllMocks();
     mocks.mailBrief.mockReturnValue(briefState());
     activityAttempts = [];
@@ -813,54 +816,20 @@ describe("ProfileReceiptsPage", () => {
     expect(screen.queryByText(/one \/ mail/i)).toBeNull();
   });
 
-  it("keeps background sync out of the Overview", async () => {
-  mocks.useGmailConnectorStatus.mockReturnValue(
-    makeGmailView({
-      syncRun: {
-        run_id: "background-scan",
-        user_id: "user-123",
-        trigger_source: "manual",
-        status: "running",
-        listed_count: 10,
-        filtered_count: 5,
-        synced_count: 3,
-        extracted_count: 1,
-        duplicates_dropped: 0,
-        extraction_success_rate: 1,
-      },
-      presentation: {
-        ...buildGmailView().presentation,
-        state: "syncing",
-        badgeLabel: "Syncing",
-        description: "Fetching recent purchases.",
-      },
-    }),
-  );
-  render(<ProfileReceiptsPage />);
-    expect(screen.queryByRole("status", { name: "Fetching receipts" })).not.toBeInTheDocument();
-    expect(
-      within(screen.getByRole("tabpanel", { name: "Overview" })).queryByRole("progressbar", { hidden: true }),
-    ).not.toBeInTheDocument();
-    expect(mocks.gmailReceiptsService.syncNow).not.toHaveBeenCalled();
-    expect(GmailReceiptsService.scanReceipts).not.toHaveBeenCalled();
-  });
-
   it("keeps the Mail overview usable after a connected sync failure", async () => {
     const connected = buildGmailView();
     mocks.useGmailConnectorStatus.mockReturnValue(makeGmailView({
       status: { ...connected.status, last_sync_status: "failed" },
       presentation: { ...connected.presentation, state: "sync_failed" },
     }));
-    render(<ProfileReceiptsPage />);
+    render(<ProfileReceiptsPage initialWorkspace="overview" />);
 
     expect(screen.queryByTestId("mail-receipt-sync")).not.toBeInTheDocument();
     expect(screen.queryByText("Status", { exact: true })).not.toBeInTheDocument();
-    // Failed receipt sync must not hide the brief or the mailbox shortcuts.
+    // Failed receipt sync must not hide the brief.
     expect(screen.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
-    const shortcuts = within(screen.getByRole("group", { name: "Mail shortcuts" }));
-    for (const name of ["Inbox", "Sent", "Drafts", "Search", "Compose"]) {
-      expect(shortcuts.getByRole("button", { name, exact: true })).toBeVisible();
-    }
+    // Finding and writing mail are in the Inbox.
+    expect(screen.queryByRole("group", { name: "Mail shortcuts" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Write with One" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Browse mail" })).toBeNull();
     expect(screen.getByRole("button", { name: "Manage mailboxes" })).toBeVisible();
@@ -885,12 +854,10 @@ describe("ProfileReceiptsPage", () => {
 
     render(<ProfileReceiptsPage initialWorkspace="receipts" />);
 
-    for (const name of ["Follow-ups", "Overview"]) {
-      const tab = screen.getByRole("tab", { name, exact: true });
-      expect(tab).toBeEnabled();
-      fireEvent.click(tab);
-      expect(tab).toHaveAttribute("aria-selected", "true");
-      const panel = within(screen.getByRole("tabpanel", { name, exact: true }));
+    for (const name of ["Follow-ups", "Inbox", "Overview"]) {
+      goTo(name);
+      expect(mailTab(name)).toHaveAttribute("aria-selected", "true");
+      const panel = within(screen.getByRole("region", { name, exact: true }));
       expect(panel.getByLabelText("Checking your Gmail status")).toHaveAttribute(
         "aria-busy", "true",
       );
@@ -971,13 +938,13 @@ describe("ProfileReceiptsPage", () => {
       }),
     );
 
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
+    render(<ProfileReceiptsPage initialWorkspace="overview" />);
 
     expect(
       screen.getByRole("heading", { name: /gmail not connected/i }),
     ).toBeTruthy();
     expect(
-      within(screen.getByRole("tabpanel", { name: "Overview" })).getByText(
+      within(screen.getByRole("region", { name: "Overview" })).getByText(
         /shows what needs you/i,
       ),
     ).toBeTruthy();
@@ -1204,12 +1171,13 @@ describe("ProfileReceiptsPage", () => {
 
     render(<ProfileReceiptsPage />);
 
+    goTo("Follow-ups");
     expect(
       await screen.findByRole("button", { name: /connect gmail/i }),
     ).toBeVisible();
 
-    // Follow-ups uses the same connection recovery as the Overview.
-    fireEvent.click(screen.getByRole("tab", { name: "Follow-ups" }));
+    // The Inbox uses the same connection recovery as the other Mail tabs.
+    goTo("Inbox");
     expect(
       screen.getByRole("button", { name: /^connect gmail$/i }),
     ).toBeVisible();
@@ -1251,10 +1219,15 @@ describe("ProfileReceiptsPage", () => {
     expect(screen.queryByRole("heading", { name: "Gmail not connected" })).toBeNull();
   });
 
-  it("never lets a stale KYC value select a Mail tab", async () => {
+  it("opens on the Overview", () => {
+    render(<ProfileReceiptsPage />);
+    expectMailPlace("Overview");
+  });
+
+  it("never lets a stale KYC value select a place in Mail", async () => {
     render(<ProfileReceiptsPage forceWorkspace="kyc" />);
-    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.queryByRole("tab", { name: "KYC" })).toBeNull();
+    expectMailPlace("Overview");
+    expect(screen.queryByRole("button", { name: /KYC|Info Requests/ })).toBeNull();
     expect(screen.queryByText("KYC requests")).toBeNull();
   });
 
@@ -1317,11 +1290,10 @@ describe("ProfileReceiptsPage", () => {
     expect(await openDisconnectConfirmation()).toBeVisible();
   });
 
-  it("offers no way into KYC from Follow-ups", async () => {
+  it("offers no way into KYC from the Overview", async () => {
     render(<ProfileReceiptsPage />);
-    fireEvent.click(screen.getByRole("tab", { name: "Follow-ups" }));
-    // The tab opens the Follow-ups themselves, with no buttons around them.
-    expect(await screen.findByTestId("mail-followups")).toBeVisible();
+    goTo("Overview");
+    expect(await screen.findByRole("heading", { name: "Needs your attention" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Open tracked conversations" })).toBeNull();
     expect(screen.queryByRole("button", { name: "View Overview follow-ups" })).toBeNull();
     expect(screen.queryByTestId("open-kyc")).toBeNull();
@@ -1343,43 +1315,38 @@ describe("ProfileReceiptsPage", () => {
     expect(screen.queryByRole("tab")).toBeNull();
   });
 
-  it("returns to the tab Mail was left on, for the same mailbox, after a draft in Chat", async () => {
+  it("returns to the tab Mail was left on after a draft in Chat", async () => {
     const firstMount = render(<ProfileReceiptsPage />);
-    fireEvent.click(screen.getByRole("tab", { name: "Follow-ups" }));
-    expect(screen.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "true");
+    goTo("Sent");
+    expectMailPlace("Sent");
 
     // Back to Mail from the draft mounts the page again.
     firstMount.unmount();
     render(<ProfileReceiptsPage />);
 
-    expect(screen.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "true");
-    expect(await screen.findByTestId("mail-followups")).toBeVisible();
-    // The mailbox the person was in is still the one shown.
-    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("akshat@example.com");
+    expectMailPlace("Sent");
+    // The profile picture says whose Mail this is, so its one address is not repeated.
+    expect(screen.queryByTestId("mail-account-chip")).toBeNull();
   });
 
   it("opens a Feed-requested workspace over the saved session tab", async () => {
     const firstMount = render(<ProfileReceiptsPage />);
-    fireEvent.click(screen.getByRole("tab", { name: "Follow-ups" }));
-    expect(screen.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    goTo("Sent");
+    expectMailPlace("Sent");
     firstMount.unmount();
 
-    // An old link to Receipts opens the Overview.
-    const feedMount = render(<ProfileReceiptsPage forceWorkspace="receipts" />);
-    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    const feedMount = render(<ProfileReceiptsPage forceWorkspace="followups" />);
+    expectMailPlace("Follow-ups");
     feedMount.unmount();
 
     render(<ProfileReceiptsPage />);
-    expect(screen.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expectMailPlace("Sent");
+  });
+
+  it("opens a link to Receipts under the Inbox, and starts no scan", () => {
+    render(<ProfileReceiptsPage forceWorkspace="receipts" />);
+    expect(mailTab("Inbox")).toHaveAttribute("aria-selected", "true");
+    expect(GmailReceiptsService.scanReceipts).not.toHaveBeenCalled();
   });
 
   it("falls back to same-window OAuth when the retained popup is unavailable", async () => {
@@ -1729,6 +1696,7 @@ describe("ProfileReceiptsPage", () => {
   it("hands One an explicit Compose intent for the reviewed draft card, not a prompt", () => {
     useOneConversationSession.getState().clearSession();
     render(<ProfileReceiptsPage />);
+    goTo("Inbox");
     fireEvent.click(screen.getByRole("button", { name: "Compose" }));
 
     expect(mocks.navigateToAgentChat).toHaveBeenCalledOnce();
@@ -1742,7 +1710,7 @@ describe("ProfileReceiptsPage", () => {
     expect(handoff?.transcript ?? null).toBeNull();
   });
 
-  it("opens exactly the same items in Follow-ups from 'All N in Follow-ups', with the real count", async () => {
+  it("shows every item that needs the owner in place, with the real count", async () => {
     const make = (name: string) => ({
       id: `att_${name}`, kind: "reply", title: `Reply to ${name}`, reason: "They asked you something.", context: null,
       person: name, due: null, term: null,
@@ -1756,19 +1724,31 @@ describe("ProfileReceiptsPage", () => {
     });
     const names = ["Asha", "Bela", "Chet", "Dev", "Esha"];
     mocks.mailBrief.mockReturnValue(briefState({ attention: names.map(make) }));
-    render(<ProfileReceiptsPage />);
+    render(<ProfileReceiptsPage initialWorkspace="overview" />);
 
-    const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
+    const overview = within(screen.getByRole("region", { name: "Overview" }));
     expect(overview.getAllByTestId("attention-card")).toHaveLength(4);
-    // The header counts everything that needs the owner, not just what fits on the Overview.
-    expect(screen.getByTestId("mail-attention-count")).toHaveTextContent("5");
+    // The banner counts everything that needs the owner, not just what fits on the Overview.
+    expect(overview.getByRole("heading", { name: "5 emails need you" })).toBeVisible();
 
-    fireEvent.click(overview.getByRole("button", { name: "All 5 in Follow-ups" }));
-    expect(screen.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "true");
-    const followups = within(screen.getByRole("tabpanel", { name: "Follow-ups" }));
-    expect((await followups.findAllByTestId("attention-card")).map((card) => within(card).getByRole("heading").textContent)).toEqual(
+    fireEvent.click(overview.getByRole("button", { name: "Show all 5" }));
+    expectMailPlace("Overview");
+    expect(overview.getAllByTestId("attention-card").map((card) => within(card).getByRole("heading").textContent)).toEqual(
       names.map((name) => `Reply to ${name}`),
     );
+  });
+
+  it("saves for the Dashboard the number that Mail shows, not the number of cards", async () => {
+    const make = (name: string, kind: "reply" | "follow_up", from = name) => ({
+      id: `att_${name}`, kind, title: `About ${from}`, reason: "Stated in the email.", context: null, person: from, due: null, term: null,
+      action: { kind: "draft_reply", sourceId: `ms1.${name.padEnd(24, "x")}`, draft: null },
+      evidence: [{ sourceId: `ms1.${name.padEnd(24, "x")}`, from, on: "2026-11-20", direction: "received", quote: `Words from ${from} here` }], obligations: [],
+    });
+    // Two need the owner. The third waits on someone else.
+    mocks.mailBrief.mockReturnValue(briefState({ attention: [make("Asha", "reply"), make("Bela", "reply"), make("Chet", "follow_up")] }));
+    render(<ProfileReceiptsPage initialWorkspace="overview" />);
+    expect(within(screen.getByRole("region", { name: "Overview" })).getAllByTestId("attention-card")).toHaveLength(3);
+    expect(CacheService.getInstance().peek<number>("mail_attention_count_user-123")?.data).toBe(2);
   });
 
   it("walks a card to its evidence, then to an editable draft on that thread, and Decline sends nothing", async () => {
@@ -1810,15 +1790,16 @@ describe("ProfileReceiptsPage", () => {
         subject: "Re: Signed document", expiresInSeconds: 900 },
     });
     useOneConversationSession.getState().clearSession();
-    render(<ProfileReceiptsPage />);
+    render(<ProfileReceiptsPage initialWorkspace="followups" />);
 
-    // 1. The card says who, what and when. (Follow-ups is a retained, inert pane; the Overview is the live one.)
-    const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
-    expect(overview.getByText("IIT KGP · Follow-up")).toBeVisible();
-    expect(overview.getByTestId("attention-meta")).toHaveTextContent("Promised 20 November");
+    // 1. The card says who, what and when. It waits on Maya, so it is a follow-up.
+    const followups = within(screen.getByTestId("mail-followups"));
+    expect(followups.getByText("IIT KGP · Follow-up")).toBeVisible();
+    expect(followups.getByTestId("attention-meta")).toHaveTextContent("Promised 20 November");
 
     // 2. Why this? opens the exact message the card rests on, with the quoted words marked.
-    fireEvent.click(overview.getByRole("button", { name: "Why this?" }));
+    fireEvent.click(followups.getByTestId("attention-open"));
+    fireEvent.click(screen.getByTestId("why-this"));
     fireEvent.click(await screen.findByRole("button", { name: "View email" }));
     expect(await screen.findByTestId("brief-quote-mark")).toHaveTextContent(QUOTE);
     expect(mocks.openMailMessage).toHaveBeenCalledWith(expect.objectContaining({ sourceId: SOURCE }));
@@ -1826,7 +1807,7 @@ describe("ProfileReceiptsPage", () => {
     await waitFor(() => expect(screen.queryByTestId("brief-message")).toBeNull());
 
     // 3. Draft follow-up prepares a reply on that very message and hands it to the reviewed card.
-    fireEvent.click(overview.getByRole("button", { name: "Draft follow-up" }));
+    fireEvent.click(followups.getByRole("button", { name: "Draft follow-up" }));
     await waitFor(() => expect(mocks.navigateToAgentChat).toHaveBeenCalledOnce());
     expect(mocks.prepareMailReply).toHaveBeenCalledWith(expect.objectContaining({ sourceId: SOURCE }));
     const compose = useOneConversationSession.getState().pendingHandoff?.mailCompose;
@@ -1893,5 +1874,21 @@ describe("ProfileReceiptsPage", () => {
     await act(async () => reject(Object.assign(new Error("controlled disconnect error"), { name: result === "timeout" ? "TimeoutError" : "Error" })));
     if (result === "failed") expect(attempt.settled).toHaveBeenCalledExactlyOnceWith("failed");
     else expect(attempt.settled).not.toHaveBeenCalled();
+  });
+
+  it("disconnects the mailbox that was named, and says so once it is done", async () => {
+    gmailView.disconnectGmail.mockResolvedValue({ ...buildGmailView().status, connected: false, status: "disconnected", revoked: true } as never);
+    render(<ProfileReceiptsPage initialWorkspace="overview" />);
+    // Disconnect is available through Manage mailboxes, which names the mailbox before anything is deleted.
+    expect(within(await openDisconnectConfirmation()).getByText(/^Disconnect \S+@\S+\?$/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("mail-disconnect-confirm-action"));
+    await waitFor(() => expect(gmailView.disconnectGmail).toHaveBeenCalledTimes(1));
+    const [disconnected, toastOptions] = mocks.toast.promise.mock.calls.at(-1)!;
+    expect(toastOptions).toMatchObject({ loading: "Disconnecting Gmail..." });
+    expect(toastOptions.success(await disconnected)).toBe("Gmail disconnected.");
+    expect(activityAttempts).toHaveLength(1);
+    expect(activityAttempts[0]).toMatchObject({ actionId: "profile.gmail.disconnect", ownerId: "user-123" });
+    expect(activityAttempts[0].started).toHaveBeenCalledOnce();
+    expect(activityAttempts[0].settled).toHaveBeenCalledExactlyOnceWith("returned");
   });
 });
