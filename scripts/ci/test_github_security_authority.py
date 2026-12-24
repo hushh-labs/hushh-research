@@ -1033,6 +1033,147 @@ class MainTeamPublisherTest(unittest.TestCase):
                 self.assertEqual(stdout.getvalue().strip(), f"Deployment security refused: {expected_reason}")
                 self.assertNotIn("sensitive-internal-detail", stdout.getvalue())
 
+    def test_produce_queue_request_accepts_active_runner_gap_and_refuses_terminal_or_mutated_runs(self):
+        import deployment_security as gate
+        import github_team_authority as team
+
+        request = {
+            "kind": "queue",
+            "phase": "admission",
+            "id": 4201,
+            "run_attempt": 1,
+            "head_sha": HEAD,
+        }
+        producer = {
+            "repository": team.REPOSITORY,
+            "run_id": 9901,
+            "attempt": 1,
+            "workflow_path": team.WORKFLOW,
+            "workflow_sha": "b" * 40,
+        }
+        teams = {slug: ["operator"] for slug in team.TEAM_IDS}
+        decision = {"repository": team.REPOSITORY, "branch": "dev", "head": HEAD, "members": []}
+        env = {"CI_TEAM_MEMBERS_TOKEN": "synthetic-members-token"}
+
+        def make_source(**overrides):
+            base = {
+                "id": 4201,
+                "run_attempt": 1,
+                "head_sha": HEAD,
+                "head_branch": f"gh-readonly-queue/dev/pr-11856-{HEAD}",
+                "event": "merge_group",
+                "name": "Queue Validation",
+                "path": ".github/workflows/queue-validation.yml",
+                "workflow_id": 20,
+                "repository": {"full_name": team.REPOSITORY},
+                "status": "in_progress",
+                "conclusion": None,
+                "run_started_at": "2026-12-24T13:00:00Z",
+                "updated_at": "2026-12-24T13:00:10Z",
+            }
+            base.update(overrides)
+            return base
+
+        # 1. Every active non-terminal merge_group status passes (including the
+        # runner-acquisition gap between request-admission and admission).
+        for status in ("in_progress", "queued", "waiting", "pending", "requested"):
+            with self.subTest(initial_status=status):
+                source = make_source(status=status)
+                with patch.object(gate, "verify_run", return_value=producer), \
+                     patch.object(team, "source_identity", return_value=copy.deepcopy(source)), \
+                     patch.object(team, "team_reader", return_value=lambda _: []), \
+                     patch.object(team, "read_teams", return_value=copy.deepcopy(teams)), \
+                     patch.object(team, "authorize_queue", return_value=copy.deepcopy(decision)) as authz:
+                    receipt = team.produce_queue_request(env, self.fail, request)
+                self.assertEqual(receipt["schema_version"], 1)
+                self.assertEqual(receipt["request"], request)
+                self.assertEqual(receipt["producer"], producer)
+                self.assertEqual(receipt["decision"], decision)
+                authz.assert_called_once()
+
+        # 2. Benign status & updated_at transitions across runner handoffs during
+        # authorize_queue pass while keeping every identity field identical.
+        for before_status, after_status in (
+            ("queued", "in_progress"),
+            ("waiting", "in_progress"),
+            ("in_progress", "queued"),
+        ):
+            with self.subTest(transition=f"{before_status}->{after_status}"):
+                before = make_source(status=before_status, updated_at="2026-12-24T13:00:10Z")
+                after = make_source(status=after_status, updated_at="2026-12-24T13:01:08Z")
+                with patch.object(gate, "verify_run", return_value=producer), \
+                     patch.object(team, "source_identity", side_effect=[before, after]), \
+                     patch.object(team, "team_reader", return_value=lambda _: []), \
+                     patch.object(team, "read_teams", return_value=copy.deepcopy(teams)), \
+                     patch.object(team, "authorize_queue", return_value=copy.deepcopy(decision)):
+                    receipt = team.produce_queue_request(env, self.fail, request)
+                self.assertEqual(receipt["decision"], decision)
+
+        # 3. Fail closed before reading teams or authorizing on terminal,
+        # non-active, concluded, or non-merge_group source runs.
+        for label, overrides in (
+            ("completed_success", {"status": "completed", "conclusion": "success"}),
+            ("completed_failure", {"status": "completed", "conclusion": "failure"}),
+            ("completed_cancelled", {"status": "completed", "conclusion": "cancelled"}),
+            ("completed_none", {"status": "completed", "conclusion": None}),
+            ("action_required", {"status": "action_required", "conclusion": None}),
+            ("stale", {"status": "stale", "conclusion": None}),
+            ("empty_status", {"status": "", "conclusion": None}),
+            ("missing_status", {"status": None, "conclusion": None}),
+            ("queued_with_conclusion", {"status": "queued", "conclusion": "cancelled"}),
+            ("in_progress_with_conclusion", {"status": "in_progress", "conclusion": "failure"}),
+            ("wrong_event_in_progress", {"event": "pull_request", "status": "in_progress"}),
+            ("wrong_event_queued", {"event": "pull_request", "status": "queued"}),
+        ):
+            with self.subTest(refused_initial=label):
+                source = make_source(**overrides)
+                with patch.object(gate, "verify_run", return_value=producer), \
+                     patch.object(team, "source_identity", return_value=source), \
+                     patch.object(team, "team_reader", side_effect=AssertionError("team_reader reached")), \
+                     patch.object(team, "authorize_queue", side_effect=AssertionError("authorize_queue reached")):
+                    with self.assertRaisesRegex(
+                        team.Refused, "Merge authorization needs the current running queue attempt"
+                    ):
+                        team.produce_queue_request(env, self.fail, request)
+
+        # 4. Fail closed if the queue run becomes terminal or mutates identity
+        # fields while authorize_queue is executing.
+        for label, after_overrides in (
+            ("cancelled_mid_auth", {"status": "completed", "conclusion": "cancelled"}),
+            ("failed_mid_auth", {"status": "completed", "conclusion": "failure"}),
+            ("completed_mid_auth", {"status": "completed", "conclusion": "success"}),
+            ("concluded_while_queued", {"status": "queued", "conclusion": "cancelled"}),
+            ("branch_mutated", {"status": "in_progress", "head_branch": f"gh-readonly-queue/main/pr-11856-{HEAD}"}),
+            ("started_at_mutated", {"status": "in_progress", "run_started_at": "2026-12-24T13:05:00Z"}),
+        ):
+            with self.subTest(refused_after=label):
+                before = make_source(status="queued", updated_at="2026-12-24T13:00:10Z")
+                after = make_source(updated_at="2026-12-24T13:01:08Z", **after_overrides)
+                with patch.object(gate, "verify_run", return_value=producer), \
+                     patch.object(team, "source_identity", side_effect=[before, after]), \
+                     patch.object(team, "team_reader", return_value=lambda _: []), \
+                     patch.object(team, "read_teams", return_value=copy.deepcopy(teams)), \
+                     patch.object(team, "authorize_queue", return_value=copy.deepcopy(decision)):
+                    with self.assertRaisesRegex(
+                        team.Refused, "Queue or membership changed during authorization"
+                    ):
+                        team.produce_queue_request(env, self.fail, request)
+
+        # 5. Membership drift during authorization still fails closed.
+        before = make_source(status="queued")
+        after = make_source(status="in_progress", updated_at="2026-12-24T13:01:08Z")
+        mutated_teams = copy.deepcopy(teams)
+        mutated_teams["deploy-dev"] = ["operator", "intruder"]
+        with patch.object(gate, "verify_run", return_value=producer), \
+             patch.object(team, "source_identity", side_effect=[before, after]), \
+             patch.object(team, "team_reader", return_value=lambda _: []), \
+             patch.object(team, "read_teams", side_effect=[copy.deepcopy(teams), mutated_teams]), \
+             patch.object(team, "authorize_queue", return_value=copy.deepcopy(decision)):
+            with self.assertRaisesRegex(
+                team.Refused, "Queue or membership changed during authorization"
+            ):
+                team.produce_queue_request(env, self.fail, request)
+
 
 class TeamCheckLifecycleTest(unittest.TestCase):
 
