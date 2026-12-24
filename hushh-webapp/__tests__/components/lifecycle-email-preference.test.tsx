@@ -171,4 +171,37 @@ describe("unified Email preferences section (strict opt-in)", () => {
       expect(screen.getByRole("switch", { name: NUDGES_AND_GUIDES_TITLE })).not.toBeChecked();
     });
   });
+
+  it("keeps the warm cache in sync after saving so reopening Account shows saved toggles immediately", async () => {
+    const savedLifecycle = {
+      ...defaultLifecycle,
+      enabled: true,
+      actionRemindersEnabled: true,
+      nudgesAndGuidesEnabled: true,
+      revision: 1,
+    };
+
+    const view = render(<UnifiedEmailSection />);
+    const actionReminders = await screen.findByRole("switch", { name: ACTION_REMINDERS_TITLE });
+    fireEvent.click(actionReminders);
+
+    mocks.fetch.mockResolvedValueOnce(jsonResponse(savedLifecycle));
+    fireEvent.click(screen.getByRole("button", { name: "Save reminder preferences" }));
+    await screen.findByText("Reminder preferences saved.");
+
+    view.unmount();
+
+    // Reopening the Account sheet with a still-pending GET must not flash stale OFF state.
+    mocks.fetch.mockImplementation((url: string) => {
+      if (url.includes("/api/one/lifecycle-email-preferences")) {
+        return new Promise<Response>(() => undefined);
+      }
+      return Promise.resolve(jsonResponse(defaultMarketing));
+    });
+
+    render(<UnifiedEmailSection />);
+    expect(screen.getByRole("switch", { name: ACTION_REMINDERS_TITLE })).toBeChecked();
+    expect(screen.getByRole("switch", { name: NUDGES_AND_GUIDES_TITLE })).toBeChecked();
+    await screen.findByRole("switch", { name: PRODUCT_UPDATES_TITLE });
+  });
 });
