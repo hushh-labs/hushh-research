@@ -85,7 +85,7 @@ esac
 # The manifest runs in parallel, one pytest-xdist worker per CPU. This script is
 # the switch: CI (protocol-check) and the local `orchestrate.sh core` stage both
 # reach it through backend-check.sh, so there is no flag to forget or to turn
-# off. `--dist loadfile` keeps every test of a file on one worker, in file
+# off. `--dist loadfile` keeps each file within a shard on one worker, in file
 # order, so module-scoped fixtures and in-file ordering behave exactly as they
 # do serially; isolation ACROSS files is what parallelism tests, and
 # tests/conftest.py gives each worker its own offline database for that.
@@ -138,7 +138,23 @@ if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHAR
   SHARDED_PARALLEL_TESTS=()
   position=0
   for test_file in "${PARALLEL_TESTS[@]}"; do
-    if [ "$((position % PROTOCOL_PARALLEL_SHARD_COUNT + 1))" -eq "$PROTOCOL_PARALLEL_SHARD_INDEX" ]; then
+    target_shard=$((position % PROTOCOL_PARALLEL_SHARD_COUNT + 1))
+    # Keep the three long, independently provisioned PostgreSQL runs apart.
+    # Count both files in the rotation so unrelated assignments stay stable.
+    case "$test_file" in
+      tests/test_migrations_are_replay_safe.py)
+        # Move just one parameter. Shard 1 retains canonical-417 and future cases.
+        moved_case="${test_file}::test_private_agent_graduation_preserves_owners_and_refuses_drift[accepted-dev-972]"
+        target_shard=1
+        if [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 1 ]; then
+          PYTEST_PARALLEL_ARGS+=("--deselect=$moved_case")
+        elif [ "$PROTOCOL_PARALLEL_SHARD_INDEX" = 2 ]; then
+          SHARDED_PARALLEL_TESTS+=("$moved_case")
+        fi
+        ;;
+      tests/test_endpoint_version_across_homes.py) target_shard=3 ;;
+    esac
+    if [ "$target_shard" -eq "$PROTOCOL_PARALLEL_SHARD_INDEX" ]; then
       SHARDED_PARALLEL_TESTS+=("$test_file")
     fi
     position=$((position + 1))
