@@ -2175,8 +2175,16 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       "image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "audio/wav",
       "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain",
     ];
-    if (!allowed.includes(file.type) || !file.size || file.size > 5 * 1024 * 1024) {
-      morphyToast.error("Choose a photo, MP4 or WebM video, voice recording, PDF, Word, or text file up to 5 MB.");
+    if (file.size > 5 * 1024 * 1024) {
+      morphyToast.error("File exceeds the 5 MB limit. Choose a smaller file.");
+      return;
+    }
+    if (!file.size) {
+      morphyToast.error("This file is empty. Choose a file up to 5 MB.");
+      return;
+    }
+    if (!allowed.includes(file.type)) {
+      morphyToast.error("Unsupported file type. Choose a photo, video, voice note, PDF, Word, or text file.");
       return;
     }
     attachmentDrafts.current.set(draftScope, file);
