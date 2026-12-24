@@ -2184,7 +2184,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       return;
     }
     if (!allowed.includes(file.type)) {
-      morphyToast.error("Unsupported file type. Choose a photo, video, voice note, PDF, Word, or text file.");
+      morphyToast.error("Unsupported file type.");
       return;
     }
     attachmentDrafts.current.set(draftScope, file);
