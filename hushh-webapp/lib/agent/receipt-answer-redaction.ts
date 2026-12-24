@@ -6,6 +6,8 @@ export const RECEIPT_ANSWER_UNFINISHED_TEXT = "Receipt analysis ended before it 
 const PORTFOLIO_ANSWER_REDACTED_TEXT = "A private portfolio answer was shown for that turn. Ask again to read the portfolio.";
 const PORTFOLIO_ANSWER_UNFINISHED_TEXT = "The portfolio read ended before it finished. Ask again.";
 export const TURN_STOPPED_TEXT = "Stopped.";
+/** A step that had already started cannot be pulled back, so Stop never claims it did nothing. */
+export const TURN_STOPPED_STEP_UNCERTAIN_TEXT = "Stopped. The step that was running may have finished.";
 export const TURN_DETACHED_STOPPED_TEXT = "Stopped before replying. Try again.";
 /** Active unlocked session visibility window for private portfolio/receipt turns. */
 export const RECEIPT_PRIVATE_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -43,9 +45,17 @@ export function isReceiptPrivateVisible(
 }
 const STOPPED_TEXTS = new Set([
   TURN_STOPPED_TEXT,
+  TURN_STOPPED_STEP_UNCERTAIN_TEXT,
   TURN_DETACHED_STOPPED_TEXT,
   "Agent turn canceled.",
 ]);
+/** What a stopped reply says: its partial text, and whether the running step may have finished. */
+export function stoppedReplyText(text: string, stepMayHaveFinished?: boolean): string {
+  if (!stepMayHaveFinished) return text || TURN_STOPPED_TEXT;
+  return text && !STOPPED_TEXTS.has(text)
+    ? `${text}\n\n${TURN_STOPPED_STEP_UNCERTAIN_TEXT}`
+    : TURN_STOPPED_STEP_UNCERTAIN_TEXT;
+}
 const RECEIPT_SETUP_ID = ":receipt-setup";
 
 type Entry = { id: string; experience: unknown };

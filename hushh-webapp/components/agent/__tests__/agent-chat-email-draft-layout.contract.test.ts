@@ -102,6 +102,7 @@ function historyCallbacks() {
     titleRevision, updateAgentChatConversation: vi.fn(),
     warmAgentChatHistoryCache: vi.fn(), renameAgentChatConversation: vi.fn(), deleteAgentChatConversation: vi.fn(),
     clearAgentChatHistoryCache: vi.fn(),
+    setRefreshingHistoryList: vi.fn(),
     setConversations: vi.fn(), setTotalFocusedConversationsCount: vi.fn(), setIsLoadingHistory: vi.fn(), setHistoryActionPendingId: vi.fn(),
     toast: { success: vi.fn(), error: vi.fn(), promise: vi.fn() },
     conversations: [{ id: "selected-chat", is_main_chat: false }],
@@ -125,6 +126,26 @@ function historyCallbacks() {
 }
 
 describe("History caller authority", () => {
+  it("keeps the sidebar pending until the latest list refresh settles", async () => {
+    const { callbacks, deps } = historyCallbacks();
+    let finish!: () => void;
+    let finishLatest!: () => void;
+    deps.warmAgentChatHistoryCache
+      .mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ conversations: [] }); }))
+      .mockReturnValueOnce(new Promise(resolve => { finishLatest = () => resolve({ conversations: [] }); }));
+    const earlier = callbacks.loadConversationList();
+    const latest = callbacks.loadConversationList();
+    finish();
+    await earlier;
+    expect(deps.setRefreshingHistoryList).toHaveBeenLastCalledWith(true);
+    expect(deps.setConversations).not.toHaveBeenCalled();
+    finishLatest();
+    await latest;
+    expect(deps.setRefreshingHistoryList).toHaveBeenLastCalledWith(false);
+    expect(deps.setConversations).toHaveBeenCalledWith([]);
+    publishValidatedAuthSessionPrincipal(null);
+  });
+
   it.each(["current", "owner ABA", "vault change"])("publishes deferred list and rename only for %s", async (transition) => {
     const { callbacks, deps } = historyCallbacks();
     const admittedAuth = snapshotValidatedAuthSessionOwner();
@@ -297,7 +318,9 @@ describe("Initial history warm return", () => {
     "renders expired memory before network and fences %s", async (transition) => {
       publishValidatedAuthSessionPrincipal({ firebaseUid: "history-owner", ownerId: "history-owner", accountGeneration: 0 });
       const start = source.indexOf('    const loadKey = `${applicationOwnerId}:${vaultKeyRef.current ? "unlocked" : "locked"}`;');
-      const end = source.indexOf("    // History is never on the workspace", start);
+      const endMarker = "    setRestoringHistoryList(true);";
+      const endIndex = source.indexOf(endMarker, start);
+      const end = endIndex >= 0 ? endIndex + endMarker.length : -1;
       expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
       const compiled = ts.transpileModule(source.slice(start, end) + "\nreturn loadRecentConversation;",
         { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
@@ -328,7 +351,7 @@ describe("Initial history warm return", () => {
         setConversations: vi.fn(), setTotalFocusedConversationsCount: vi.fn(), setMessages: vi.fn(), updateConversationId: vi.fn(),
         conversationIdRef: { current: "selected-chat" as string | null },
         restoreHistoryConversation: vi.fn(),
-        setHistoryReadyForSlot: vi.fn(), setIsLoadingHistory: vi.fn(), setSlotHistoryFailed: vi.fn(),
+        setHistoryReadyForSlot: vi.fn(), setRestoringHistoryList: vi.fn(), setIsLoadingHistory: vi.fn(), setSlotHistoryFailed: vi.fn(),
         restorePendingMcpReviews: vi.fn(async () => undefined),
         isPinnedOneStreamConversation: (item: { is_main_chat?: boolean }) => item.is_main_chat === true,
         pendingMainChatIdRef: { current: null },
@@ -343,6 +366,7 @@ describe("Initial history warm return", () => {
       };
       const restore = new Function(...Object.keys(deps), compiled)(...Object.values(deps)) as () => Promise<void>;
       const pending = restore();
+      expect(deps.setRestoringHistoryList).toHaveBeenCalledWith(true);
       await vi.waitFor(() => expect(deps.setHistoryReadyForSlot).toHaveBeenCalledWith(true));
       expect(deps.restoreHistoryConversation).toHaveBeenCalledExactlyOnceWith("selected-chat", null);
       expect(deps.warmAgentChatHistoryCache).toHaveBeenCalledTimes(1);

@@ -59,7 +59,7 @@ import { OneThinkingIndicator, type OneTurnPendingPhase } from "@/components/age
 import type { ChatTimeSeparator } from "@/lib/agent/chat-time-separators";
 import { AgentMessageReactionBadge } from "../agent-message-reaction";
 import { QueuedJoinedCaption } from "@/components/agent/agent-queued-stack";
-import { AgentMemoryCaptureStatus } from "@/components/agent/agent-memory-capture-status";
+import { AgentMemoryCaptureStatus, MemoryRemovalLines, type MemoryRemovalLine } from "@/components/agent/agent-memory-capture-status";
 import { AgentMessageAttachments } from "@/components/agent/agent-message-attachments";
 import {
   classifyMediaPreviewKind,
@@ -281,6 +281,8 @@ type AgentBubbleProps = {
   onReport?: (reason: AgentResponseReportReason) => Promise<void>;
   gmailInformationRequestAttachment?: ReactNode;
   driveMemoryReview?: ReactNode;
+  /** Said by the app under One's words, for the same reply. */
+  memoryRemovals?: readonly MemoryRemovalLine[];
   /** "Edit and send again" on a sent paste: a new turn, never an edit of this one. */
   onResendAttachment?: (index: number, editedText: string) => boolean | void | Promise<boolean | void>;
   onConfirmMemoryNeedsOwner?: (reviewedCards: readonly AgentPkmPreviewCard[]) => Promise<void>;
@@ -379,6 +381,8 @@ function areAgentBubblePropsEqual(
       next.gmailInformationRequestAttachment,
     ) &&
     areSlotNodesEqual(prev.driveMemoryReview, next.driveMemoryReview) &&
+    (prev.memoryRemovals?.length ?? 0) === (next.memoryRemovals?.length ?? 0) &&
+    (prev.memoryRemovals ?? []).every((line, index) => line === next.memoryRemovals?.[index]) &&
     Object.is(prev.pendingMemoryCards, next.pendingMemoryCards) &&
     Boolean(prev.canConfirmMemoryNeedsOwner) === Boolean(next.canConfirmMemoryNeedsOwner) &&
     areSlotNodesEqual(prev.ephemeralCard, next.ephemeralCard) &&
@@ -453,6 +457,7 @@ export const AgentBubble = memo(function AgentBubble({
   onReport,
   gmailInformationRequestAttachment,
   driveMemoryReview,
+  memoryRemovals = [],
   onResendAttachment,
   onConfirmMemoryNeedsOwner,
   onRetryMemorySave,
@@ -868,7 +873,7 @@ export const AgentBubble = memo(function AgentBubble({
             data-testid="agent-thought-process-sheet"
             className="mt-1 ml-1 max-h-[min(34dvh,22rem)] overflow-y-auto overscroll-contain border-l border-foreground/[0.09] pl-3.5 pr-1 text-[12.5px] leading-[1.6] text-muted-foreground/85 dark:border-white/[0.1]"
           >
-            <AgentMarkdown text={thinkingSummary} />
+            <AgentMarkdown text={thinkingSummary} isStreaming={isThinkingStreaming} />
           </div>
         </CollapsibleContent>
       </Collapsible>
@@ -1186,7 +1191,7 @@ export const AgentBubble = memo(function AgentBubble({
               pendingLabel={pendingLabel}
               opportunities={turnPanelOpportunities}
               response={
-                assistantText ? (
+                assistantText || memoryRemovals.length ? (
                   <div
                     data-agent-response-bubble
                     data-agent-streaming-settle={
@@ -1200,14 +1205,16 @@ export const AgentBubble = memo(function AgentBubble({
                   >
                     <AgentMarkdown
                       text={assistantText}
-                      onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                      isStreaming={!isUser && (writing || animated.tailSettling)}
+                      onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
                     />
+                    <MemoryRemovalLines lines={memoryRemovals} />
                     {hoverResponseActionsNode}
                   </div>
                 ) : null
               }
             />
-          ) : assistantText ? (
+          ) : assistantText || memoryRemovals.length ? (
             <>
               <div
                 data-agent-streaming-settle={
@@ -1219,9 +1226,11 @@ export const AgentBubble = memo(function AgentBubble({
               >
                 <AgentMarkdown
                   text={assistantText}
-                  onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                  isStreaming={!isUser && (writing || animated.tailSettling)}
+                  onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
                 />
               </div>
+              <MemoryRemovalLines lines={memoryRemovals} />
               {showAssistantBubble && !isError ? hoverResponseActionsNode : null}
             </>
           ) : backgroundOnly || canRenderConsentActions ||

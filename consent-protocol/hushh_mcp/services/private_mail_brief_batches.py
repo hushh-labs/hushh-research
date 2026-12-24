@@ -27,23 +27,33 @@ kept as not yet verified, never as empty.
 """
 
 import asyncio
+import copy
 import json
 import logging
 import time
 from collections import OrderedDict
+from contextlib import aclosing
 from datetime import datetime, timezone
 from functools import partial
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
+import anyio
+
+from hushh_mcp.runtime_providers.dependency_health import (
+    AI_CREDIT_EXHAUSTED,
+    is_resource_exhausted,
+)
+from hushh_mcp.services import mail_group_read, mail_related, mail_rules
 from hushh_mcp.services import mail_overview_brief as brief
-from hushh_mcp.services import mail_related
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+from hushh_mcp.services.mail_ai_policy import MAX_FIRST_REQUESTS, mail_one_request_enabled
 from hushh_mcp.services.mail_overview import (
     BRIEF_SCAN_QUERY,
     BRIEF_TEXT_BYTES_NEWEST,
     MailHistoryExpired,
     MailOverviewError,
 )
+from hushh_mcp.services.mail_priority import owner_acts
 from hushh_mcp.services.mail_source_identity import seal_source_id
 from hushh_mcp.services.pod_ai_selection import ai_selection_revision
 from hushh_mcp.services.pod_mail_sync_state import (
@@ -106,19 +116,41 @@ FULL_THREAD_MESSAGES = 30
 _COVERAGE_ATTEMPTS = 2
 # A call that timed out is split in half this many times in one run before the scan gives up.
 _MAX_HALVINGS = 3
-# Batches asked at the same time. Each is its own model call and its own few Gmail reads; what each
-# finds is written in order once the group is done. Bounded so a scan never meets the provider's
-# rate limit or the private runtime's budget.
-PARALLEL_BATCHES = 3
+# The first batch of a mailbox with nothing to show yet is this small, so its answer comes first.
+FIRST_BATCH_MESSAGES = 6
+# Batches asked at the same time. Each is its own model call and its own few Gmail reads; the next
+# starts as soon as one ends, and what each finds is saved as soon as it is known. Lower this if the
+# provider's rate limit is met: a run that meets it halves its own share and waits longer.
+PARALLEL_BATCHES = 6
 FETCH_CHUNK = 6
+# Gmail reads of up to FETCH_CHUNK messages at the same time, across all batches of a run.
+PARALLEL_FETCHES = 4
 THREAD_STATE_CHUNK = 50
+# While the first batch is being decided, the state of the rest is read this many conversations at a
+# time, so each next batch can start as soon as it is full.
+LATER_STATE_CHUNK = 16
+# Emails read at a time to see which ones rules can settle: as many as Gmail is asked for at once.
+SIFT_MESSAGES = PARALLEL_FETCHES * FETCH_CHUNK
 _SAVE_INTERVAL_SECONDS = 2.0
+# How long a run whose screen went away may take to stop and save what was already decided.
+_CLOSING_SECONDS = 10.0
 _DAY_SECONDS = 86400
 
 # A model call that fails once is tried again before the run gives up, so one dropped call
 # never costs the owner the conversations already read or the ones still to come.
 _MODEL_ATTEMPTS = 3
 _MODEL_RETRY_PAUSE_SECONDS = 0.6
+_RATE_LIMIT_PAUSE_SECONDS = 3.0
+
+# One request for many conversations (see `brief.run_group_gene` for its answer cap). A typical email
+# costs about 100 tokens of answer (a verdict for every conversation, an item with quotes for some), so
+# this many emails leaves twice that and room to think.
+GROUP_MESSAGES = 150
+# After a group read, no automatic one for half an hour, and for an hour after one that failed.
+_READ_PAUSE_SECONDS = 1800
+_FAILED_PAUSE_SECONDS = 3600
+# While the answer is awaited the stream says it is alive this often, so no proxy drops it.
+_HEARTBEAT_SECONDS = 10.0
 
 _MAX_LOCKS = 64
 _locks: "OrderedDict[tuple[str, str], asyncio.Lock]" = OrderedDict()
@@ -175,16 +207,6 @@ async def _together(calls: list) -> list:
     return [task.result() for task in tasks]
 
 
-async def _assess_once(prompt, owner, consent, model):
-    for attempt in range(1, _MODEL_ATTEMPTS + 1):
-        try:
-            return await brief._run_gene(prompt, owner, consent, model=model)
-        except MailOverviewError as exc:
-            if exc.code != "BRIEF_UNAVAILABLE" or attempt == _MODEL_ATTEMPTS:
-                raise
-            await asyncio.sleep(_MODEL_RETRY_PAUSE_SECONDS * attempt)
-
-
 def _context(members: list[dict]) -> tuple[list[str], list[str]]:
     """The messages the model reads for one conversation, and the ones it is not shown.
 
@@ -212,6 +234,13 @@ def _chunks(items: list, size: int):
         yield items[start : start + size]
 
 
+def _entry(stale: tuple) -> tuple:
+    """One conversation to read: its id, the messages read, its signature, the others, all of them."""
+    thread, members, signature = stale
+    context, rest = _context(members)
+    return thread, context, signature, rest, members
+
+
 class _Run:
     def __init__(
         self,
@@ -233,7 +262,10 @@ class _Run:
         history_days,
         history_since,
         notification_slot,
+        read_now=False,
+        background=False,
     ):
+        self.background = background
         self.new_reader, self.check = new_reader, check
         self.owner, self.account = owner, account
         self.credential, self.subject = credential, subject
@@ -259,6 +291,9 @@ class _Run:
         self.mode = "first"
         # What the run did, for one line in the log and for tests. Counts only.
         self.gmail_calls = self.model_calls = self.assessed = self.reused = self.dropped = 0
+        self.settled = 0
+        # The emails of conversations that wait for the model, already read when the rules looked.
+        self._bodies: dict[str, list[dict]] = {}
         # What the last read of each conversation found out about why a finding could not be
         # verified, and who it was between. Both are handed to the ledger when the conversation is
         # saved and are never shown.
@@ -266,8 +301,31 @@ class _Run:
         self._contacts: dict[str, dict[str, list[Any]]] = {}
         # What each conversation names (salted hashes) and the links its last read established.
         self._anchors: dict[str, list[str]] = {}
+        # The batches being decided now. `frames` stops them when the run ends for any reason.
+        self._running: list[asyncio.Task] = []
+        # What each of them was asked about, and which of them the ledger already holds.
+        self._asked: list[list[tuple]] = []
+        self._kept: set[int] = set()
+        # The next conversations of the page, while their state is still being read.
+        self._arriving: asyncio.Task | None = None
+        # Verified findings of conversations whose batch is not finished: shown, saved only with it.
+        self._early: dict[str, tuple[list, list, list]] = {}
+        self._news = asyncio.Event()
+        self.at_once = PARALLEL_BATCHES
+        self._fetching = asyncio.Semaphore(PARALLEL_FETCHES)
+        # Which batch of this pass each conversation was saved with, and how many batches were saved
+        # when it was read: together, who was read without knowing what the other said.
+        self._batches_kept = 0
+        self._saved_as: dict[str, int] = {}
+        self._knew: dict[str, int] = {}
         # What one run found out about how its model calls related to other conversations.
         self.related_offered = self.related_linked = 0
+        self.one_request = mail_one_request_enabled()
+        self.read_now = read_now
+        # Conversations listed by this run and not read yet, and the group read in progress.
+        self._collected: dict[str, list[dict]] = {}
+        self._reading: asyncio.Task | None = None
+        self.usage = {"in": 0, "out": 0}
 
     # -- plumbing ------------------------------------------------------------------------------
 
@@ -310,9 +368,28 @@ class _Run:
 
     def _frame(self, *, complete: bool, saved: bool = False) -> dict[str, Any]:
         now = self.wall()
-        attention, updates, unverified = self.ledger.view(now)
+        ledger = self.ledger
+        if self._early:
+            ledger = copy.copy(ledger)
+            ledger.threads = dict(ledger.threads)
+            for thread, (cards, news, dates) in self._early.items():
+                ledger.put(thread, "", now, cards, news, reminders=dates)
+        attention, updates, unverified = ledger.view(now)
         scan = self.ledger.scan
+        pending: dict[str, Any] = {}
+        if self.one_request and scan["state"] == "ready" and self._reading is None:
+            after = self.ledger.read_after
+            pending = {
+                "pending": {
+                    "count": sum(entry[2] for entry in self.ledger.waiting.values()),
+                    "next_at": datetime.fromtimestamp(after, timezone.utc).isoformat()
+                    if after > now
+                    else None,
+                    "failed": self.ledger.first_read and after > now,
+                }
+            }
         return {
+            **pending,
             "account": self.account,
             "generated_at": self.started.isoformat(),
             "coverage": self.ledger.coverage(
@@ -337,10 +414,10 @@ class _Run:
             ),
             "attention": attention,
             "updates": updates,
-            "reminders": self.ledger.reminders_view(now),
+            "reminders": ledger.reminders_view(now),
             # Reminders a later message closed (a delivery that arrived, a request withdrawn), so a
             # reminder the owner set for one is lifted instead of ringing for something that is over.
-            "closed": self.ledger.closed_reminders(now),
+            "closed": ledger.closed_reminders(now),
             "incomplete": sorted(unverified),
             # Whether what could not be verified is still being looked at again, so the screen can say
             # "checking again" while there are attempts left and only then "could not be verified".
@@ -367,44 +444,335 @@ class _Run:
             stale.append((thread, members, signature))
         return stale
 
-    async def _assess(self, stale: list[tuple]) -> AsyncIterator[None]:
+    def _packed(
+        self,
+        entries: list[tuple],
+        first: int = MODEL_BATCH_MESSAGES,
+        size: int = MODEL_BATCH_MESSAGES,
+    ) -> list[list[tuple]]:
+        """These conversations in groups of about `size` emails, the first group of about `first`."""
         batches: list[list[tuple]] = []
         batch: list[tuple] = []
-        size = 0
-        for thread, members, signature in stale:
-            context, rest = _context(members)
-            if batch and size + len(context) > MODEL_BATCH_MESSAGES:
+        held, limit = 0, first
+        for entry in entries:
+            count = len(entry[1])
+            if batch and held + count > limit:
                 batches.append(batch)
-                batch, size = [], 0
-            batch.append((thread, context, signature, rest, members))
-            size += len(context)
+                batch, held, limit = [], 0, size
+            batch.append(entry)
+            held += count
         if batch:
             batches.append(batch)
-        for start in range(0, len(batches), PARALLEL_BATCHES):
-            if start and self._out_of_time():
-                self.paused = True
-                return
-            async for _ in self._batch_group(batches[start : start + PARALLEL_BATCHES]):
+        return batches
+
+    async def _assess(
+        self, stale: list[tuple], page: dict[str, Any] | None = None
+    ) -> AsyncIterator[None]:
+        """Decide about these conversations, then about the rest of the page as its state is read."""
+        if self.one_request and self.ledger.read_after > self.wall():
+            # Too soon to ask the AI again: they wait, and are counted as not read.
+            self._hold(stale)
+            return
+        self._batches_kept, self._saved_as, self._knew = 0, {}, {}
+        self._bodies = {}
+        async for _ in self._decide_all([], self._sift(page or {}, stale)):
+            yield
+        missed = self._missed()
+        again = [_entry(row) for row in stale if row[0] in missed]
+        async for _ in self._decide_all(self._packed(again)):
+            yield
+
+    async def _sift(
+        self, page: dict[str, Any], stale: list[tuple]
+    ) -> AsyncIterator[tuple[list[tuple], dict, list[list[tuple]]]]:
+        """Read conversations and let rules settle what they can; the rest is packed for the model.
+
+        Yields what rules settled, what they found, and the batches that are ready to be asked about.
+        """
+        done, left = 0, []
+        # With nothing to show yet, the first question is small and is asked as soon as there is one.
+        hurry = not self.ledger.threads and (
+            bool(page.get("later")) or len(self._packed([_entry(row) for row in stale])) > 1
+        )
+        size = FIRST_BATCH_MESSAGES if hurry else SIFT_MESSAGES
+        while True:
+            if done < len(stale):
+                if done and self._out_of_time():
+                    self.paused = True
+                    return
+                group = self._packed([_entry(row) for row in stale[done:]], size, SIFT_MESSAGES)[0]
+                done, size = done + len(group), SIFT_MESSAGES
+                settled, found = await self._settle(group)
+                left += [entry for entry in group if entry[0] not in found]
+                first = FIRST_BATCH_MESSAGES if hurry else MODEL_BATCH_MESSAGES
+                *ready, last = self._packed(left, first) or [[]]
+                if hurry and last and not ready:
+                    ready, last = [last], []
+                hurry, left = hurry and not ready, last
+                yield settled, found, ready
+            elif page.get("later"):
+                chunk = page["later"][:LATER_STATE_CHUNK]
+                try:
+                    states = await self._read(lambda reader, ids=chunk: reader.thread_states(ids))
+                except GmailMetadataError as exc:
+                    if exc.code != "retryable":
+                        raise
+                    # Gmail stayed busy: what was found is kept and the next run goes on from here.
+                    self.paused = True
+                    break
+                page["later"] = page["later"][LATER_STATE_CHUNK:]
+                page["threads"].update(
+                    {thread: {"members": held} for thread, held in states.items()}
+                )
+                stale.extend(self._stale(states))
+            else:
+                break
+        if left:
+            yield [], {}, [left]
+
+    async def _settle(
+        self, group: list[tuple]
+    ) -> tuple[list[tuple], dict[str, tuple[list, list, list, list, list]]]:
+        """Read these conversations and settle by rule the ones that need no model (see mail_rules)."""
+        rows = await self._fetch_batch(group)
+        now, contacts = self.wall(), self.ledger.contacts()
+        threads = {thread for thread, *_ in group}
+        asked = [f["anchors"] for f in self.ledger.findings(threads, now) if f["target_kind"]]
+        found: dict[str, tuple[list, list, list, list, list]] = {}
+        for thread, context, _, rest, _ in group:
+            held = [row for row in rows if row["thread_id"] == thread]
+            self._bodies[thread] = held
+            if rest or len(held) != len(context):
+                continue
+            packet = brief.build_packet(held, now=self.started, limit=None, contacts=contacts)
+            raw = mail_rules.settle(packet)
+            if raw is None:
+                continue
+            # What names the same order or file as something still open may change it: the model reads both.
+            named = set(mail_related.anchors_of(held, self.credential))
+            if any(named & anchors for anchors in asked):
+                continue
+            verified = brief.verify_items(
+                raw, packet, owner_user_id=self.owner, account=self.credential, seal=self.seal
+            )
+            if verified["rejected"]:
+                continue
+            found[thread] = (
+                [],
+                verified["updates"],
+                verified["reminders"],
+                [],
+                verified.get("closings", []),
+            )
+            del self._bodies[thread]
+        self._knew.update(dict.fromkeys(found, self._batches_kept))
+        ruled = [row for row in rows if row["thread_id"] in found]
+        self._contacts.update(_contributions(ruled))
+        self._remember_relations(ruled, found)
+        self.settled += len(found)
+        return [entry for entry in group if entry[0] in found], found
+
+    async def _decide_all(
+        self, batches: list[list[tuple]], rest: AsyncIterator | None = None
+    ) -> AsyncIterator[None]:
+        """Up to `at_once` batches at a time, each saved as soon as it is decided.
+
+        `rest` brings more of them, and what rules settled, while there is room for more.
+        """
+        tasks = self._running = []
+        kept: set[int] = set()
+        self._asked, self._kept = batches, kept
+        more = True
+
+        while True:
+            if (
+                rest is not None
+                and more
+                and self._arriving is None
+                and len(batches) - len(tasks) < self.at_once
+            ):
+                self._arriving = asyncio.ensure_future(anext(rest, None))
+            if any(task.done() and task.exception() for task in tasks):
+                await self._fail()
+            if self._arriving is not None and self._arriving.done():
+                if self._arriving.exception():
+                    await self._fail()
+                found = self._arriving.result()
+                self._arriving = None
+                if found is None:
+                    rest = None
+                    continue
+                settled, decided, asking = found
+                batches.extend(asking)
+                if settled:
+                    await self._keep(settled, (decided, {}))
+                    yield
+                continue
+            while more and len(tasks) < len(batches) and self._active() < self.at_once:
+                if tasks and self._out_of_time():
+                    self.paused, more = True, False
+                else:
+                    tasks.append(asyncio.create_task(self._decide_batch(batches[len(tasks)])))
+            ready = [i for i, task in enumerate(tasks) if task.done() and i not in kept]
+            if ready:
+                await self._keep(batches[ready[0]], tasks[ready[0]].result())
+                kept.add(ready[0])
                 yield
+                await self._save()
+                continue
+            if self._news.is_set():
+                self._news.clear()
+                self._require_selection()
+                yield
+                continue
+            waiting = [task for task in tasks if not task.done()]
+            if self._arriving is not None:
+                waiting.append(self._arriving)
+            if not waiting:
+                return
+            news = asyncio.create_task(self._news.wait())
+            try:
+                await asyncio.wait([*waiting, news], return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                news.cancel()
+
+    def _active(self) -> int:
+        return sum(not task.done() for task in self._running)
+
+    async def _fail(self) -> None:
+        """Stop the rest and raise the first failure, keeping what other batches had decided."""
+        ended = [*self._running, *([self._arriving] if self._arriving is not None else [])]
+        failure = next(exc for task in ended if task.done() and (exc := task.exception()))
+        await self._stop_and_keep()
+        raise failure
+
+    async def _stop_and_keep(self) -> None:
+        """Stop the batches still being decided. What the others had already decided is kept, if the
+        grant still allows it, so the next run does not ask about it again."""
+        decided = [
+            (batch, task)
+            for i, (batch, task) in enumerate(zip(self._asked, self._running, strict=False))
+            if i not in self._kept and task.done() and not task.cancelled() and not task.exception()
+        ]
+        await self._stop()
+        try:
+            for batch, task in decided:
+                await self._keep(batch, task.result())
+        except Exception:
+            _logger.info("private_mail_sync decided_not_kept")
+
+    async def _stop(self) -> None:
+        tasks, self._running = [*self._running], []
+        if self._arriving is not None:
+            tasks.append(self._arriving)
+            self._arriving = None
+        if self._reading is not None:
+            tasks.append(self._reading)
+            self._reading = None
+        self._early.clear()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _missed(self) -> set[str]:
+        """Conversations to ask about once more, now that a related one is known.
+
+        Batches read at the same time do not see each other's findings. When one holds an open request
+        or a date and another, naming the same reference, says later that it was done or moved, the
+        first is read again with that finding beside it.
+        """
+        held = [
+            finding
+            for finding in self.ledger.findings(set(), self.wall())
+            if finding["thread"] in self._saved_as
+        ]
+        return {
+            asked["thread"]
+            for asked in held
+            if asked["target_kind"] is not None
+            for later in held
+            if self._saved_as[later["thread"]] != self._saved_as[asked["thread"]]
+            and later["anchors"] & asked["anchors"]
+            and later["on"] >= asked["on"]
+            and (later["target_kind"] is None or (later["date"] and later["date"] != asked["date"]))
+            and self._saved_as[later["thread"]] >= self._knew[asked["thread"]]
+            and self._saved_as[asked["thread"]] >= self._knew[later["thread"]]
+        }
+
+    def _show_early(self, thread: str, cards: list, updates: list, reminders: list) -> None:
+        """Show what was verified about a conversation while its batch is still being decided.
+
+        Only one not known yet: the saved finding of any other stands until its new one is complete.
+        """
+        if thread not in self.ledger.threads and (cards or updates or reminders):
+            self._early[thread] = (cards, updates, reminders)
+            self._news.set()
+
+    def _listener(
+        self, packet: brief.Packet, thread_of: dict[str, str], rest_of: dict[str, list]
+    ) -> Callable[[str], None]:
+        """Hears one answer as it is written, and shows each attention item once it is verified, so
+        the first one waits for nothing that is written after it."""
+        checked = 0
+
+        def heard(text: str) -> None:
+            nonlocal checked
+            items = brief.finished_attention(text)
+            if len(items) <= checked:
+                return
+            checked = len(items)
+            verified = brief.verify_items(
+                {"attention": items, "updates": []},
+                packet,
+                owner_user_id=self.owner,
+                account=self.credential,
+                seal=self.seal,
+            )
+            for card in verified["attention"]:
+                alias = card["_thread"]
+                thread = thread_of.get(alias)
+                # One that failed a check, or was shown in part, is settled by the finished answer.
+                if thread and not rest_of.get(thread) and not {alias, None} & verified["flagged"]:
+                    self._show_early(thread, [card], [], [])
+
+        return heard
+
+    async def _ask(self, prompt: str, heard: Callable[[str], None]) -> dict[str, Any]:
+        for attempt in range(1, _MODEL_ATTEMPTS + 1):
+            try:
+                answer: dict[str, Any] = await brief._run_gene(
+                    prompt, self.owner, self.consent, model=self.model, on_partial_text=heard
+                )
+                return answer
+            except MailOverviewError as exc:
+                if exc.code != "BRIEF_UNAVAILABLE" or attempt == _MODEL_ATTEMPTS:
+                    raise
+                pause = _MODEL_RETRY_PAUSE_SECONDS
+                if is_resource_exhausted(exc):
+                    pause = _RATE_LIMIT_PAUSE_SECONDS
+                    self.at_once = max(1, self.at_once // 2)
+                await asyncio.sleep(pause * attempt)
+        raise AssertionError("unreachable")
 
     async def _fetch(
         self, ids: list[str], owner_of: dict[str, str], newest: set[str]
     ) -> list[dict]:
         """The readable text of these messages. A conversation's newest message is read further."""
-        rows: list[dict] = []
-        for chunk in _chunks(ids, FETCH_CHUNK):
+
+        async def read(chunk: list[str]) -> list[dict]:
             budgets = {message: BRIEF_TEXT_BYTES_NEWEST for message in chunk if message in newest}
-            got = await self._read(
-                lambda reader, ids=chunk, budgets=budgets: reader.brief_batch(
-                    ids, text_bytes=budgets
+            async with self._fetching:
+                got: list[dict] = await self._read(
+                    lambda reader: reader.brief_batch(chunk, text_bytes=budgets)
                 )
-            )
             if any(owner_of.get(row["message_id"]) != row["thread_id"] for row in got):
                 raise GmailMetadataError("source_changed")
             if self.delivery:
                 self.offered.update(row["message_id"] for row in got)
-            rows.extend(got)
-        return rows
+            return got
+
+        parts = await _together([read(chunk) for chunk in _chunks(ids, FETCH_CHUNK)])
+        return [row for part in parts for row in part]
 
     async def _decide(
         self,
@@ -476,11 +844,9 @@ class _Run:
                     for alias, thread_id in thread_of.items()
                     if thread_id in feedback
                 }
-                raw = await _assess_once(
+                raw = await self._ask(
                     brief.model_prompt(packet, others, corrections),
-                    self.owner,
-                    self.consent,
-                    self.model,
+                    self._listener(packet, thread_of, rest_of),
                 )
             except MailOverviewError as exc:
                 asked = sorted(set(thread_of.values()))
@@ -603,6 +969,11 @@ class _Run:
                 fresh = rest[-room:]
                 owner_of.update({message: thread for message in fresh})
                 pool.extend(await self._fetch(fresh, owner_of, set()))
+            if todo:
+                # What is settled is shown now, not after the others have been asked about again.
+                for thread in reviewed - redo - unverified.keys():
+                    cards, updates, reminders, *_ = found[thread]
+                    self._show_early(thread, cards, updates, reminders)
         for thread, items in stash.items():
             # Keep the first reading until the next attempt settles it.
             self._why[thread] = feedback.get(thread, ())
@@ -621,6 +992,7 @@ class _Run:
         Read from what the ledger already holds, so it costs no Gmail read and no model call, and it is
         empty (and the prompt unchanged) when the owner has nothing else open.
         """
+        self._knew.update(dict.fromkeys(pending, self._batches_kept))
         findings = self.ledger.findings(set(pending), self.wall())
         if not findings:
             return {}
@@ -674,13 +1046,21 @@ class _Run:
                 if closing["id"] not in said and len(parts[4]) < mail_related.MAX_CLOSINGS:
                     parts[4].append(closing)
 
+    async def _fetch_batch(self, batch: list[tuple]) -> list[dict]:
+        owner_of = {message: thread for thread, context, _, _, _ in batch for message in context}
+        newest = {context[-1] for _, context, _, _, _ in batch if context}
+        return await self._fetch(list(owner_of), owner_of, newest)
+
     async def _decide_batch(
         self, batch: list[tuple]
     ) -> tuple[dict[str, tuple[list, list, list, list, list]], dict[str, tuple[str, ...]]]:
-        """Read one batch's mail and have the model decide about its conversations. Writes nothing."""
-        owner_of = {message: thread for thread, context, _, _, _ in batch for message in context}
-        newest = {context[-1] for _, context, _, _, _ in batch if context}
-        rows = await self._fetch(list(owner_of), owner_of, newest)
+        """Have the model decide about one batch's conversations. Writes nothing."""
+        held = [self._bodies.pop(thread, None) for thread, *_ in batch]
+        rows = (
+            await self._fetch_batch(batch)
+            if None in held
+            else [row for part in held for row in part or []]
+        )
         await self.check()
         self._require_selection()
         sizes = {thread: len(context) + len(rest) for thread, context, _, rest, _ in batch}
@@ -692,36 +1072,240 @@ class _Run:
         }
         return await self._decide(rows, sizes, rest_of, [t for t, *_ in batch])
 
-    async def _batch_group(self, group: list[list[tuple]]) -> AsyncIterator[None]:
-        """Up to PARALLEL_BATCHES batches at once; what each found is saved in order afterwards."""
-        if self.model is None:
-            self.model = self.model_factory()
-            if self.model is None:
-                raise MailOverviewError(
-                    "PRIVATE_MAIL_MODEL_UNAVAILABLE", "Mail analysis unavailable.", 503
-                )
-        decided = await _together([self._decide_batch(batch) for batch in group])
+    async def _keep(self, batch: list[tuple], decided: tuple[dict, dict]) -> None:
+        """Save what one batch found, once the grant and the model choice are confirmed again."""
         await self.check()
         self._require_selection()
         now = self.wall()
-        for batch, (found, unverified) in zip(group, decided, strict=True):
-            for thread, _, signature, _, _ in batch:
-                cards, updates, reminders, links, closings = found[thread]
-                self.ledger.put(
-                    thread,
-                    signature,
-                    now,
-                    cards,
-                    updates,
-                    unverified=unverified.get(thread, ()),
-                    reminders=reminders,
-                    why=self._why.pop(thread, ()),
-                    contacts=self._contacts.pop(thread, None),
-                    anchors=self._anchors.pop(thread, None),
-                    links=links,
-                    closings=closings,
+        found, unverified = decided
+        for thread, _, signature, _, _ in batch:
+            cards, updates, reminders, links, closings = found[thread]
+            self._early.pop(thread, None)
+            self.ledger.put(
+                thread,
+                signature,
+                now,
+                cards,
+                updates,
+                unverified=unverified.get(thread, ()),
+                reminders=reminders,
+                why=self._why.pop(thread, ()),
+                contacts=self._contacts.pop(thread, None),
+                anchors=self._anchors.pop(thread, None),
+                links=links,
+                closings=closings,
+            )
+            self._saved_as.setdefault(thread, self._batches_kept)
+            self.assessed += 1
+        self._batches_kept += 1
+
+    # -- one request for many conversations -----------------------------------------------------
+
+    def _hold(self, stale: list[tuple]) -> None:
+        for thread, members, _ in stale:
+            priority = max(
+                2 if member.get("starred") else 1 if member.get("important") else 0
+                for member in members
+            )
+            entry = self.ledger.threads.get(thread)
+            # A conversation read before counts only the emails that arrived since.
+            since = entry[1] if entry else 0
+            emails = sum(member["at"] > since for member in members) or len(members)
+            self.ledger.hold(thread, priority, self.wall(), emails)
+
+    async def read_together(self, stale: list[tuple], *, requests: int = 1) -> None:
+        """Read these changed conversations in at most `requests` AI requests made at once.
+
+        Nothing is asked twice: what does not fit, and what an answer did not decide or prove, stays
+        in `ledger.waiting`. A failed request holds its conversations and pauses automatic reads for an
+        hour. Only a key with no credit is raised. `stale` comes from `_stale`.
+        """
+        ledger = self.ledger
+        if not stale:
+            ledger.first_read, ledger.dirty = False, True
+            await self._save(force=True)
+            return
+        self._hold(stale)
+        order = sorted(
+            stale,
+            key=lambda row: (ledger.waiting[row[0]][0], max(m["at"] for m in row[1])),
+            reverse=True,
+        )
+        entries = []
+        for row in order:
+            thread, context, signature, rest, members = _entry(row)
+            if len(members) <= FULL_THREAD_MESSAGES:
+                # There is no second ask, so what one would have fetched is shown now.
+                context, rest = [member["id"] for member in members], []
+            entries.append((thread, context, signature, rest, members))
+        chosen = [
+            entry
+            for batch in self._packed(entries, GROUP_MESSAGES, GROUP_MESSAGES)[:requests]
+            for entry in batch
+        ]
+        self.model = self.model or self.model_factory()
+        if self.model is None:
+            raise MailOverviewError(
+                "PRIVATE_MAIL_MODEL_UNAVAILABLE", "Mail analysis unavailable.", 503
+            )
+        # Written before asking: a run that dies, or a second device, does not pay for it again.
+        ledger.read_after, ledger.dirty = self.wall() + _FAILED_PAUSE_SECONDS, True
+        await self._save(force=True)
+        if not self.persisted:
+            return
+        settled, ruled = await self._settle(chosen)
+        asked = self._packed(
+            [entry for entry in chosen if entry[0] not in ruled], GROUP_MESSAGES, GROUP_MESSAGES
+        )[:requests]
+        contacts = ledger.contacts()
+        questions = []
+        for batch in asked:
+            rows = [row for entry in batch for row in self._bodies.pop(entry[0], [])]
+            sizes = {entry[0]: len(entry[4]) for entry in batch}
+            packet = brief.build_packet(
+                rows, now=self.started, limit=None, sizes=sizes, contacts=contacts
+            )
+            others = self._others(rows, [entry[0] for entry in batch])
+            self.related_offered += len(others)
+            questions.append((batch, rows, packet, others))
+
+        async def ask(batch, packet, others):
+            if not packet.messages:
+                return {}
+            self.model_calls += 1
+            prompt = mail_group_read.with_open_requests(
+                self,
+                brief.model_prompt(packet, others, mail_last=True),
+                {entry[0] for entry in batch},
+            )
+            try:
+                answer = await brief.run_group_gene(
+                    prompt,
+                    self.owner,
+                    self.consent,
+                    model=self.model,
+                    usage=self.usage,
                 )
-                self.assessed += 1
+                return mail_group_read.hear(self, prompt, answer)
+            except MailOverviewError as exc:
+                return exc
+
+        answers = await _together(
+            [ask(batch, packet, others) for batch, _, packet, others in questions]
+        )
+        await self.check()
+        self._require_selection()
+        if settled:
+            await self._keep(settled, (ruled, {}))
+        failures = [answer for answer in answers if isinstance(answer, MailOverviewError)]
+        for (batch, rows, packet, others), answer in zip(questions, answers, strict=True):
+            if not isinstance(answer, MailOverviewError):
+                await self._keep_group(batch, rows, packet, others, answer)
+        ledger.read_after = self.wall() + (
+            _FAILED_PAUSE_SECONDS if failures else _READ_PAUSE_SECONDS
+        )
+        ledger.first_read, ledger.dirty = ledger.first_read and bool(failures), True
+        await self._save(force=True)
+        for failure in failures:
+            if failure.code == AI_CREDIT_EXHAUSTED:
+                raise failure
+
+    async def _keep_group(self, batch, rows, packet, others, raw) -> None:
+        """Save what one answer proved. A conversation it did not prove stays not read."""
+        everything = ("attention", "updates")
+        verified = brief.verify_items(
+            raw,
+            packet,
+            owner_user_id=self.owner,
+            account=self.credential,
+            seal=self.seal,
+            others=others,
+        )
+        if verified["rejected"]:
+            _logger.info(
+                "private_mail_sync rejected=%s", json.dumps(verified["rejected"], sort_keys=True)
+            )
+        thread_of = {message.thread: message.thread_id for message in packet.messages}
+        verdicts = brief._verdicts(raw, packet)
+        reviewed = {thread_of[alias] for alias in verified["reviewed"]}
+        earlier = {thread_of[alias] for alias in verified["earlier"]}
+        hidden = {
+            thread: [member["at"] for member in members if member["id"] in set(rest)]
+            for thread, _, _, rest, members in batch
+        }
+        for card in verified["attention"]:
+            holder = thread_of.get(card["_thread"])
+            if holder and any(at > card["_since"] for at in hidden[holder]):
+                earlier.add(holder)
+        found: dict[str, tuple[list, list, list, list, list]] = {
+            entry[0]: ([], [], [], [], []) for entry in batch
+        }
+        for slot, section in enumerate(everything + ("reminders",)):
+            for item in verified[section]:
+                holder = thread_of.get(item.get("_thread"))
+                if holder is not None and holder in reviewed:
+                    found[holder][slot].append(item)
+        for link in verified.get("links", []):
+            if link.get("_store") in reviewed:
+                found[link["_store"]][3].append(link)
+                self.related_linked += 1
+        for closing in verified.get("closings", []):
+            if closing.get("_thread") in reviewed:
+                found[closing["_thread"]][4].append(closing)
+        # A rejection that names no conversation: only one the model called empty is surely right.
+        flagged = {thread_of.get(alias) for alias in verified["flagged"] if alias is not None}
+        if None in verified["flagged"]:
+            flagged |= {
+                thread for alias, thread in thread_of.items() if verdicts.get(alias) != "nothing"
+            }
+        kept, unverified, unread = [], {}, []
+        for entry in batch:
+            thread = entry[0]
+            if thread in earlier or thread not in thread_of.values():
+                # Asking again cannot help: it is shown as not verified, never as empty.
+                unverified[thread] = everything
+                self._why[thread] = ("need_earlier",)
+                kept.append(entry)
+            elif thread in reviewed and thread not in flagged:
+                kept.append(entry)
+            else:
+                unread.append(entry)
+                if any(found[thread]):
+                    # What did verify is shown; with no signature the conversation is read again.
+                    kept.append((thread, entry[1], "", entry[3], entry[4]))
+        self._contacts.update(_contributions(rows))
+        self._remember_relations(rows, found)
+        await self._keep(kept, (found, unverified))
+        self._hold([(thread, members, signature) for thread, _, signature, _, members in unread])
+
+    async def _read_waiting(self, requests: int = MAX_FIRST_REQUESTS) -> AsyncIterator[None]:
+        """Read what waits, with the whole window listed, and show it only once it is all answered."""
+        ledger = self.ledger
+        states: dict[str, list[dict] | None] = {
+            thread: self._collected[thread]
+            for thread in ledger.waiting
+            if thread in self._collected
+        }
+        for chunk in _chunks([t for t in ledger.waiting if t not in states], THREAD_STATE_CHUNK):
+            states.update(await self._read(lambda reader, ids=chunk: reader.thread_states(ids)))
+        stale = self._stale(states)
+        for thread in states.keys() - {row[0] for row in stale}:
+            ledger.waiting.pop(thread, None)
+        task = self._reading = asyncio.create_task(self.read_together(stale, requests=requests))
+        while not (await asyncio.wait([task], timeout=_HEARTBEAT_SECONDS))[0]:
+            yield
+        task.result()
+        self._reading = None
+        _logger.info(
+            "private_mail_one_request requests=%d tokens_in=%d tokens_out=%d gmail_calls=%d "
+            "seconds=%.1f waiting=%d",
+            self.model_calls,
+            self.usage["in"],
+            self.usage["out"],
+            self.gmail_calls,
+            self.wall() - (ledger.scan["started"] or self.wall()),
+            len(ledger.waiting),
+        )
         yield
 
     # -- the first scan ------------------------------------------------------------------------
@@ -744,10 +1328,16 @@ class _Run:
         kept = _take_page(self._page_key, needs_baseline=baseline)
         if kept is not None:
             return kept
+        # With nothing to show yet, a few likely urgent conversations are read before the rest.
+        first = (
+            {"first": FIRST_BATCH_MESSAGES}
+            if not self.ledger.threads and not self.one_request
+            else {}
+        )
         try:
             return await self._read(
                 lambda reader: reader.scan_page(
-                    query=query, page_token=token, with_baseline=baseline
+                    query=query, page_token=token, with_baseline=baseline, **first
                 )
             )
         except GmailMetadataError as exc:
@@ -775,7 +1365,7 @@ class _Run:
         if page is None:
             return
         states = {thread: info["members"] for thread, info in page["threads"].items()}
-        async for _ in self._assess(self._stale(states)):
+        async for _ in mail_group_read.arrived(self, self._stale(states)):
             yield
         if self.paused:
             # Refresh membership after the next history check so an older page
@@ -808,13 +1398,21 @@ class _Run:
             if ledger.scan["baseline"] is None and page["baseline"]:
                 ledger.settle_scan(baseline=page["baseline"], total=None)
             states = {thread: info["members"] for thread, info in page["threads"].items()}
-            async for _ in self._assess(self._stale(states)):
-                yield
+            if self.one_request:
+                # Nothing is asked until Gmail has listed the whole window.
+                stale = self._stale(states)
+                self._hold(stale)
+                self._collected.update({thread: members for thread, members, _ in stale})
+                if stale:
+                    ledger.first_read = True
+            else:
+                async for _ in self._assess(self._stale(states), page):
+                    yield
             if self.paused:
                 _keep_page(self._page_key, page)
                 await self._save()
                 return
-            changes: dict[str, Any] = {"seen": ledger.scan["seen"] + len(states)}
+            changes: dict[str, Any] = {"seen": ledger.scan["seen"] + len(page["threads"])}
             if page["next"]:
                 changes["page"] = page["next"]
                 ledger.settle_scan(**changes)
@@ -826,6 +1424,11 @@ class _Run:
                     ledger.covered_since = ledger.scan["after"]
                 ledger.initial_bootstrap_completed = True
                 ledger.settle_scan(**changes, state="ready", page=None, before=None, after=None)
+                if self.one_request:
+                    # Shown before the rules or model changed and older than the window: read too.
+                    for thread in ledger.stale_shown(self.wall()):
+                        ledger.hold(thread, 0, self.wall())
+                        ledger.first_read = True
                 # The position is the baseline read when the scan began, so the time it stands for
                 # is when the scan began. A scan that took days must not claim the day it ended.
                 ledger.settle_history(
@@ -876,7 +1479,7 @@ class _Run:
                 continue
             for chunk in _chunks(result["threads"], THREAD_STATE_CHUNK):
                 states = await self._read(lambda reader, ids=chunk: reader.thread_states(ids))
-                async for _ in self._assess(self._stale(states)):
+                async for _ in mail_group_read.arrived(self, self._stale(states)):
                     yield
                 if self.paused:
                     await self._save()
@@ -906,7 +1509,7 @@ class _Run:
         anchor = float(ledger.history["at"] or ledger.scan["started"] or 0)
         for chunk in _chunks(ledger.shown_threads(self.wall()), THREAD_STATE_CHUNK):
             states = await self._read(lambda reader, ids=chunk: reader.thread_states(ids))
-            async for _ in self._assess(self._stale(states)):
+            async for _ in mail_group_read.arrived(self, self._stale(states)):
                 yield
             if self.paused:
                 await self._save()
@@ -926,7 +1529,7 @@ class _Run:
         """A finding that could not be verified is looked at again once its pause is over."""
         for chunk in _chunks(self.ledger.due_again(self.wall()), THREAD_STATE_CHUNK):
             states = await self._read(lambda reader, ids=chunk: reader.thread_states(ids))
-            async for _ in self._assess(self._stale(states)):
+            async for _ in mail_group_read.arrived(self, self._stale(states)):
                 yield
             if self.paused:
                 await self._save()
@@ -955,7 +1558,23 @@ class _Run:
                     yield
                 if self.paused:
                     return
-            if self.ledger.invalidated_at and self.ledger.scan["state"] == "ready":
+            if self.one_request and self.ledger.scan["state"] == "ready":
+                due = self.read_now or self.ledger.read_after <= self.wall()
+                if (
+                    self.ledger.first_read
+                    and due
+                    and (
+                        self.read_now
+                        or not self.ledger.read_after
+                        or await mail_group_read.first_read_again(self)
+                    )
+                ):
+                    self.read_now = False
+                    async for _ in self._read_waiting():
+                        yield
+                if not self.ledger.first_read and not self.ledger.waiting:
+                    self.ledger.finish_rescan()
+            elif self.ledger.invalidated_at and self.ledger.scan["state"] == "ready":
                 async for _ in self._finish_rescan():
                     yield
                 if self.paused:
@@ -965,6 +1584,9 @@ class _Run:
                 yield
             if self.paused or not self.gap:
                 if not self.paused:
+                    async for _ in mail_group_read.read_waiting(self):
+                        yield
+                if not self.paused and not self.one_request:
                     async for _ in self._retry_unverified():
                         yield
                 if not self.paused and self.ledger.backfill:
@@ -1053,7 +1675,7 @@ class _Run:
                 frame = self._frame(complete=complete)
                 if self.ledger.scan["state"] == "ready":
                     banner = {
-                        "needsInput": len(frame["attention"]),
+                        "needsInput": sum(map(owner_acts, frame["attention"])),
                         "unverified": bool(frame["incomplete"]),
                     }
                     if banner != self.ledger.banner:
@@ -1069,14 +1691,20 @@ class _Run:
                 frame["coverage"]["sync_complete"] &= self.persisted
                 yield frame
             finally:
-                await self._save(force=True)
+                # A closed screen cancels everything here again and again. What the model already
+                # answered is paid for, so it is saved first, but never for longer than this.
+                with anyio.move_on_after(_CLOSING_SECONDS, shield=True):
+                    await self._stop_and_keep()
+                    await mail_group_read.finish(self)
+                    await self._save(force=True)
                 _logger.info(
-                    "private_mail_sync mode=%s threads=%d assessed=%d reused=%d dropped=%d "
+                    "private_mail_sync mode=%s threads=%d assessed=%d settled=%d reused=%d dropped=%d "
                     "model_calls=%d gmail_calls=%d related_offered=%d related_linked=%d "
                     "complete=%s paused=%s",
                     self.mode,
                     len(self.ledger.threads),
                     self.assessed,
+                    self.settled,
                     self.reused,
                     self.dropped,
                     self.model_calls,
@@ -1108,6 +1736,8 @@ async def brief_batches(
     history_days=None,
     history_since=None,
     notification_slot=None,
+    read_now=False,
+    background=False,
 ):
     """Frames of what needs the owner in one mailbox, each a full and verified picture.
 
@@ -1135,9 +1765,13 @@ async def brief_batches(
         history_days,
         history_since,
         notification_slot,
+        read_now and mail_one_request_enabled(),
+        background=background,
     )
-    async for frame in run.frames():
-        yield frame
+    # Closed with this stream, so a screen that goes away stops the batches still being decided.
+    async with aclosing(run.frames()) as frames:
+        async for frame in frames:
+            yield frame
 
 
 _volatile = VolatileStore()

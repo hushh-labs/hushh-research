@@ -22,6 +22,7 @@ class TerminalOwnerAccess:
     lease_id: str
     workspace_id: str
     credential_approval_verified: bool = False
+    subject_id: str = ""
 
 
 _invocation: ContextVar[tuple[SandboxProcessSessionManager, TerminalOwnerAccess] | None] = (
@@ -66,6 +67,7 @@ async def terminal_start(
             actor="agent",
             credential_approval_verified=access.credential_approval_verified,
             timeout_seconds=timeout_seconds,
+            subject_id=access.subject_id,
         )
         return dict(snap.to_dict())
     except TerminalSessionRefused as exc:

@@ -203,6 +203,8 @@ class MarketplaceCenterContributor:
             "counterpart_label": counterpart_label,
             "request_id": request_id,
             "issued_at": request.get("createdAt"),
+            # Approved access has no recorded end here, so it is never "ended".
+            "ended_at": request.get("resolvedAt") if status in {"denied", "revoked"} else None,
             "reason": _safe_str(request.get("message")) or None,
             "metadata": metadata,
         }

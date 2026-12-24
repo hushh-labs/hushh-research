@@ -183,3 +183,151 @@ def test_an_expired_attribution_is_rejected_and_nothing_is_created():
     calls = [str(call.args[0]) for call in conn.execute.call_args_list]
     assert not any("UPDATE one_referral_attributions" in sql for sql in calls)
     assert not any("INSERT INTO one_referral_relationships" in sql for sql in calls)
+
+
+def _campaign_harness(
+    *,
+    profile_created_at: datetime | None,
+    existing_campaign: bool = False,
+    owned_referral: bool = False,
+    missing_table: bool = False,
+):
+    captured_inserts: list[dict] = []
+
+    def execute(query, params=None):
+        sql = str(query)
+        if "SELECT created_at FROM actor_profiles" in sql:
+            if profile_created_at is None:
+                return _Result([])
+            return _Result([SimpleNamespace(created_at=profile_created_at)])
+        if "FROM one_signup_campaign_attributions" in sql:
+            if missing_table:
+                raise RuntimeError('relation "one_signup_campaign_attributions" does not exist')
+            return _Result([SimpleNamespace(x=1)] if existing_campaign else [])
+        if "FROM one_referral_attributions" in sql and "bound_user_id" in sql:
+            return _Result([SimpleNamespace(id=ATTRIBUTION_ID)] if owned_referral else [])
+        if "INSERT INTO one_signup_campaign_attributions" in sql:
+            captured_inserts.append(dict(params or {}))
+            return _Result([SimpleNamespace(user_id=params["uid"])])
+        raise AssertionError(f"unexpected query: {sql}")
+
+    conn = MagicMock()
+    conn.execute.side_effect = execute
+    return conn, captured_inserts
+
+
+def test_bind_campaign_attribution_persists_sanitized_first_touch_signals():
+    conn, inserts = _campaign_harness(
+        profile_created_at=NOW - timedelta(minutes=5),
+        owned_referral=True,
+    )
+
+    with patch.object(one_referral_service, "get_db_connection", side_effect=lambda: _db(conn)):
+        result = one_referral_service.bind_campaign_attribution(
+            "user_new",
+            utm_source="Instagram!@#",
+            utm_medium="Bio_Link",
+            utm_campaign="Winter-Launch",
+            utm_content="Reel_1",
+            utm_term="Private Agent",
+            referrer_host="https://www.hussh.si/one?secret=nope",
+            landing_route="/r/ankit-g6z9?token=do-not-store#frag",
+            referral_attribution_id=ATTRIBUTION_ID,
+            first_seen_at=NOW - timedelta(minutes=10),
+        )
+
+    assert result == {"status": "bound"}
+    assert len(inserts) == 1
+    assert inserts[0] == {
+        "uid": "user_new",
+        "utm_source": "instagram",
+        "utm_medium": "bio_link",
+        "utm_campaign": "winter-launch",
+        "utm_content": "reel_1",
+        "utm_term": "private agent",
+        "referrer_host": "www.hussh.si",
+        "landing_route": "/r/ankit-g6z9",
+        "referral_attribution_id": ATTRIBUTION_ID,
+        "first_seen_at": NOW - timedelta(minutes=10),
+    }
+
+
+def test_bind_campaign_attribution_preserves_first_touch_on_repeat():
+    conn, inserts = _campaign_harness(
+        profile_created_at=NOW - timedelta(minutes=2),
+        existing_campaign=True,
+    )
+
+    with patch.object(one_referral_service, "get_db_connection", side_effect=lambda: _db(conn)):
+        result = one_referral_service.bind_campaign_attribution(
+            "user_new",
+            utm_source="tiktok",
+            utm_campaign="second_touch",
+        )
+
+    assert result == {"status": "already_attributed"}
+    assert inserts == []
+
+
+def test_bind_campaign_attribution_rejects_account_that_predates_campaign_visit():
+    conn, inserts = _campaign_harness(
+        profile_created_at=NOW - timedelta(days=30),
+    )
+
+    with patch.object(one_referral_service, "get_db_connection", side_effect=lambda: _db(conn)):
+        result = one_referral_service.bind_campaign_attribution(
+            "user_existing",
+            utm_source="instagram",
+            utm_campaign="bio",
+            first_seen_at=NOW - timedelta(minutes=5),
+        )
+
+    assert result == {"status": "existing_user"}
+    assert inserts == []
+
+
+def test_bind_campaign_attribution_drops_unowned_referral_id_and_handles_empty_or_unmigrated():
+    assert one_referral_service.bind_campaign_attribution("user_new") == {"status": "empty"}
+
+    conn_missing_profile, _ = _campaign_harness(profile_created_at=None)
+    with patch.object(
+        one_referral_service, "get_db_connection", side_effect=lambda: _db(conn_missing_profile)
+    ):
+        assert one_referral_service.bind_campaign_attribution(
+            "user_new", utm_source="instagram"
+        ) == {"status": "unavailable"}
+
+    conn_unmigrated, _ = _campaign_harness(
+        profile_created_at=NOW - timedelta(minutes=1), missing_table=True
+    )
+    with patch.object(
+        one_referral_service, "get_db_connection", side_effect=lambda: _db(conn_unmigrated)
+    ):
+        assert one_referral_service.bind_campaign_attribution(
+            "user_new", utm_source="instagram"
+        ) == {"status": "unavailable"}
+
+    conn_unowned, inserts = _campaign_harness(
+        profile_created_at=NOW - timedelta(minutes=1), owned_referral=False
+    )
+    with patch.object(
+        one_referral_service, "get_db_connection", side_effect=lambda: _db(conn_unowned)
+    ):
+        assert one_referral_service.bind_campaign_attribution(
+            "user_new", utm_source="instagram", referral_attribution_id=ATTRIBUTION_ID
+        ) == {"status": "bound"}
+    assert [row["referral_attribution_id"] for row in inserts] == [None]
+
+
+def test_bind_campaign_attribution_skips_a_referral_without_its_own_signal():
+    conn, inserts = _campaign_harness(
+        profile_created_at=NOW - timedelta(minutes=1), owned_referral=True
+    )
+
+    with patch.object(one_referral_service, "get_db_connection", side_effect=lambda: _db(conn)):
+        result = one_referral_service.bind_campaign_attribution(
+            "user_new", referral_attribution_id=ATTRIBUTION_ID, landing_route="/r/alice"
+        )
+
+    assert result == {"status": "empty"}
+    assert inserts == []
