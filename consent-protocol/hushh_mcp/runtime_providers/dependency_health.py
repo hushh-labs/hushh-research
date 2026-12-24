@@ -107,6 +107,26 @@ def _provider_status(error: BaseException) -> int | None:
     return _status_code(error) if isinstance(error, Exception) else None
 
 
+#: The code Mail answers with, so the app can say so plainly and stop asking.
+AI_CREDIT_EXHAUSTED = "AI_CREDIT_EXHAUSTED"
+
+# How Gemini, Anthropic and OpenAI say a key has no money left, whatever status carries it.
+_NO_CREDIT_MARKERS = (
+    "prepayment credits are depleted",
+    "credit balance is too low",
+    "insufficient_quota",
+)
+
+
+def is_out_of_credit(error: BaseException) -> bool:
+    """The provider refused because the key has no credit left. Asking again cannot help."""
+    return any(
+        _provider_status(current) == 402
+        or any(marker in _message(current) for marker in _NO_CREDIT_MARKERS)
+        for current in _iter_causes(error)
+    )
+
+
 def is_resource_exhausted(error: BaseException) -> bool:
     """Identify an explicit provider resource-exhaustion response, not a generic outage.
 
@@ -116,7 +136,7 @@ def is_resource_exhausted(error: BaseException) -> bool:
     """
     from .azure_call_lifecycle import AzureRateLimitedError
 
-    if classify_provider_error(error) != PROVIDER_UNAVAILABLE:
+    if classify_provider_error(error) != PROVIDER_UNAVAILABLE or is_out_of_credit(error):
         return False
     for current in _iter_causes(error):
         if isinstance(current, AzureRateLimitedError) or _provider_status(current) == 429:

@@ -382,15 +382,21 @@ async def end_paid_purchase(
             UUID(purchase_id),
         )
     )
+    from hushh_mcp.services.consent_commerce_ports import delete_purchase_export
+
+    owner_user_id = str(row["owner_user_id"])
     if row["status"] in {"revoked", "expired", "failed"}:
+        # Repeating an ended purchase also clears a copy left by an older release.
+        await delete_purchase_export(connection, owner_user_id=owner_user_id, request_id=request_id)
         return public(row)
     now = await connection.fetchval("SELECT clock_timestamp()")
     if not as_owner and row["status"] == "staged" and now >= row["activation_at"]:
         raise ValueError("buyer_cancellation_after_activation_denied")
     service = ScopeCommerceService()
     result = await service.revoke_purchase(
-        owner_user_id=str(row["owner_user_id"]), purchase_id=purchase_id, conn=connection
+        owner_user_id=owner_user_id, purchase_id=purchase_id, conn=connection
     )
+    await delete_purchase_export(connection, owner_user_id=owner_user_id, request_id=request_id)
     await _record_purchase_end(connection, row, purchase_id, as_owner)
     return result
 

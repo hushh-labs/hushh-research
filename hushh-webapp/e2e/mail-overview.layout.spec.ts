@@ -29,7 +29,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) test.describe(() => {
   const touch = width < 1024;
   test.use({ hasTouch: touch });
   for (const theme of ["light", "dark"] as const) {
-    for (const workspace of ["overview", "followups", "receipts"] as const) {
+    for (const workspace of ["overview", "followups"] as const) {
       test(`Mail ${workspace} ${theme} at ${width}px uses the Mail agent column`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
         await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
@@ -124,21 +124,6 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) test.describe(() => {
           // KYC is its own screen: nothing in Follow-ups leads to it or lists it.
           await expect(page.getByTestId("open-kyc")).toHaveCount(0);
           await expect(followupsPanel.getByText("Requests for your details")).toHaveCount(0);
-        }
-        if (workspace === "receipts") {
-          await expect(page.getByText("Amazon", { exact: true })).toBeVisible();
-          await expect(page.getByTestId("receipt-controls")).toBeVisible();
-          const hero = page.locator('[data-mail-hero="receipts"]');
-          await expect(hero.getByRole("heading")).toHaveCSS("font-size", "16px");
-          await expect(hero.getByRole("button", { name: "Breakdown" })).toHaveCSS("font-size", "12px");
-          const receiptsHeader = page.getByTestId("receipts-header");
-          await expect(receiptsHeader.getByRole("heading", { name: "Receipts", level: 2 })).toHaveClass(/\bsr-only\b/);
-          await expect(receiptsHeader.getByRole("tablist", { name: "Receipts view" })).toBeVisible();
-          const month = await page.getByTestId("receipt-month-group").first().getByRole("heading").evaluate(element => {
-            const style = getComputedStyle(element);
-            return [style.fontSize, style.lineHeight, style.fontWeight, style.letterSpacing];
-          });
-          expect(month).toEqual(["14px", "22px", "600", "normal"]);
         }
         expect(errors).toEqual([]);
         await page.screenshot({ path: testInfo.outputPath(`mail-${workspace}-${width}-${theme}.png`) });
@@ -284,7 +269,8 @@ async function openBrief(page: import("@playwright/test").Page, input: { width: 
   await openOverview(page, { width: input.width, height: input.height ?? (input.width >= 768 ? 1000 : 852), shell: true, theme: input.theme, attrs: input.attrs ?? REFERENCE_ATTRS });
   const overview = page.getByRole("tabpanel", { name: "Overview" });
   await expect(overview.getByTestId("attention-card")).toHaveCount(4);
-  await expect(overview.getByTestId("receipt-update-row")).toHaveCount(1);
+  // A price rise found in receipts earlier is not listed: Mail no longer opens Receipts.
+  await expect(overview.getByTestId("receipt-update-row")).toHaveCount(0);
   return overview;
 }
 
@@ -562,10 +548,10 @@ test("Mail Overview: a card's evidence is the exact message, and 'Review follow-
   expect(sends).toEqual([]);
 });
 
-test("Mail Overview: Thank, sent email and Receipts each open the right thing", async ({ page }) => {
+test("Mail Overview: Thank and sent email each open the right thing", async ({ page }) => {
   const overview = await openBrief(page, { width: 1280 });
 
-  // Recent updates: the approval has a Thank draft; the renewal opens its exact Receipts finding.
+  // Recent updates: the approval has a Thank draft.
   const approval = overview.getByTestId("update-row");
   await expect(approval).toContainText("Proposal approved");
   await expect(approval).toContainText("Scope and ₹2.4 lakh budget confirmed.");
@@ -573,20 +559,6 @@ test("Mail Overview: Thank, sent email and Receipts each open the right thing", 
   await expect.poll(() => page.evaluate(() => (window as unknown as { __mailHandoff: () => unknown }).__mailHandoff())).toMatchObject({
     intent: "reply", reply: { body: "Thank you, Priya." },
   });
-  const rise = overview.getByTestId("receipt-update-row");
-  await expect(rise).toContainText("Renewal increases by ₹600");
-  await expect(rise).toContainText("You paid ₹1,200. The 26 Nov renewal is ₹1,800.");
-
-  await rise.getByTestId("open-in-receipts").click();
-  // That exact finding's review opens over the Receipts tab.
-  const review = page.getByTestId("insight-review");
-  await expect(review).toBeVisible();
-  await expect(review).toContainText("New price₹1,800");
-  await expect(review).toContainText("Last paid₹1,200");
-  await expect(page.getByRole("dialog")).toContainText("Your plan is going up");
-  // With the modal closed, Receipts is the tab that is showing.
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("tablist", { name: "Gmail workspace" }).getByRole("tab", { name: "Receipts" })).toHaveAttribute("aria-selected", "true");
 });
 
 test("Mail Overview: 'All N in Follow-ups' shows the real count and opens those same items", async ({ page }) => {
@@ -780,38 +752,6 @@ for (const width of [393, 1024, 1440]) {
     expect(utility).toEqual(["12px", "18px", "550", 44]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
-
-  test(`Mail saved receipt ${width}px opens the matching detail surface`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 852 });
-    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
-    await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
-    await page.route("http://localhost/mail-workspace", route => route.fulfill({
-      contentType: "text/html; charset=utf-8",
-      body: `<!doctype html><html class="light" data-workspace="receipts"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
-    }));
-    await page.goto("http://localhost/mail-workspace");
-    const row = page.getByText("Amazon", { exact: true }).locator("xpath=ancestor::button[1]");
-    await expect(row).toBeVisible();
-    await row.click();
-    const title = page.getByRole("heading", { name: "Amazon" });
-    await expect(title).toBeVisible();
-    await awaitProductFont(page);
-    const titleType = await title.evaluate(element => {
-      const style = getComputedStyle(element);
-      return [style.fontSize, style.lineHeight, style.fontWeight];
-    });
-    expect(titleType).toEqual(["16px", "22px", "600"]);
-    await expect(page.getByTestId("receipt-detail")).toBeVisible();
-    await expect(page.getByText("Saved receipt details are available. Reconnect Gmail or sync again to load the original email and source evidence.")).toBeVisible();
-    const detail = page.getByTestId("receipt-detail");
-    const valueType = await detail.locator("dd").first().evaluate(element => {
-      const style = getComputedStyle(element);
-      return [style.fontSize, style.lineHeight, style.fontWeight];
-    });
-    expect(valueType).toEqual(["12px", "18px", "550"]);
-    await page.getByRole("button", { name: /^Close(?: detail panel)?$/ }).click();
-    await expect(row).toBeFocused();
-  });
 }
 
 for (const width of [360, 393, 430, 768, 1024, 1440]) {
@@ -913,30 +853,6 @@ for (const width of [393, 1024]) {
     await alert.getByRole("button", { name: "Keep monitoring on" }).click();
     await expect(alert).not.toBeVisible();
   });
-
-  test(`Mail receipt updates ${width}px keeps the conditional dialog and focus`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 852 });
-    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
-    await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
-    await page.route("http://localhost/mail-workspace", route => route.fulfill({
-      contentType: "text/html; charset=utf-8",
-      body: `<!doctype html><html class="light" data-workspace="receipts" data-updates="disabled"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
-    }));
-    await page.goto("http://localhost/mail-workspace");
-    const view = page.getByRole("button", { name: "View details" });
-    await expect(view).toBeVisible();
-    await view.click();
-    const dialog = page.getByRole("dialog", { name: "Receipt updates" });
-    await expect(dialog).toBeVisible();
-    const title = await dialog.getByRole("heading", { name: "Receipt updates" }).evaluate(element => {
-      const style = getComputedStyle(element);
-      return [style.fontSize, style.lineHeight, style.fontWeight];
-    });
-    expect(title).toEqual(["16px", "22px", "600"]);
-    await expect(dialog.getByText("New receipt updates aren’t supported by your current setup yet. You can still open saved receipts found on this device.")).toBeVisible();
-    await dialog.getByRole("button", { name: "Got it" }).click();
-    await expect(view).toBeFocused();
-  });
 }
 
 for (const width of [360, 393, 430, 768, 1024, 1440]) {
@@ -1005,35 +921,23 @@ test("Cloud callback keeps its existing loading presentation", async ({ page }) 
 });
 
 for (const width of [360, 1024]) {
-  for (const workspace of ["overview", "receipts"] as const) {
-    test(`Mail ${workspace} ${width}px keeps long synthetic values within the frame`, async ({ page }, testInfo) => {
-      await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
-      await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
-      await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
-      await page.route("http://localhost/mail-stress", route => route.fulfill({
-        contentType: "text/html; charset=utf-8",
-        body: `<!doctype html><html class="light" data-workspace="${workspace}" data-stress="long"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
-      }));
-      await page.goto("http://localhost/mail-stress");
-      if (workspace === "overview") {
-        // The Overview names the mailbox in its header chip, which shortens a long address instead of pushing past the frame.
-        const chip = page.getByTestId("mail-account-chip");
-        await expect(chip).toContainText("alexander.morgan.with.a.very.long.name@international-research-and-services.example");
-        const box = (await chip.boundingBox())!;
-        expect(box.x + box.width).toBeLessThanOrEqual(width);
-      } else {
-        await expect(page.getByTestId("mail-account-chip")).toContainText("alexander.morgan.with.a.very.long.name@international-research-and-services.example");
-      }
-      if (workspace === "receipts") {
-        const merchant = page.getByText("The Very Long International Merchant and Services Group Limited", { exact: true });
-        await expect(merchant).toBeVisible();
-        await merchant.scrollIntoViewIfNeeded();
-        expect((await merchant.boundingBox())!.x + (await merchant.boundingBox())!.width).toBeLessThanOrEqual(width);
-      }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      await page.screenshot({ path: testInfo.outputPath(`mail-${workspace}-${width}-long.png`) });
-    });
-  }
+  test(`Mail overview ${width}px keeps long synthetic values within the frame`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
+    await page.route("http://localhost/mail-stress", route => route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<!doctype html><html class="light" data-workspace="overview" data-stress="long"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+    }));
+    await page.goto("http://localhost/mail-stress");
+    // The Overview names the mailbox in its header chip, which shortens a long address instead of pushing past the frame.
+    const chip = page.getByTestId("mail-account-chip");
+    await expect(chip).toContainText("alexander.morgan.with.a.very.long.name@international-research-and-services.example");
+    const box = (await chip.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: testInfo.outputPath(`mail-overview-${width}-long.png`) });
+  });
 }
 
 for (const width of [393, 1440]) {
@@ -1167,13 +1071,13 @@ test("Mail avatar touch hold exposes identity after release without opening the 
   await expect(avatar).toBeFocused();
 });
 
-test("all three Mail banners are mounted before a warm switch and remain available during it", async ({ page }, info) => {
+test("both Mail banners are mounted before a warm switch and remain available during it", async ({ page }, info) => {
   await openOverview(page, { width: 393, height: 852, attrs: REFERENCE_ATTRS });
   await expect(page.getByTestId("attention-card").first()).toBeVisible();
   // A normal motion preference must also place the pane immediately.
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const times: number[] = [];
-  for (const [index, name] of [[1, "followups"], [2, "receipts"], [0, "overview"]] as const) {
+  for (const [index, name] of [[1, "followups"], [0, "overview"]] as const) {
     const tab = page.getByRole("tablist", { name: "Gmail workspace" }).getByRole("tab").nth(index);
     const elapsed = await tab.evaluate((button, variant) => {
       const hero = document.querySelector('[data-mail-hero="' + variant + '"]');
