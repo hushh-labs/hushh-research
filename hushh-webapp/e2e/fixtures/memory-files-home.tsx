@@ -28,16 +28,18 @@ function SyntheticMore() {
 
 function Fixture() {
   return (
-    <>
+    <div data-app-inline-measure="bottom-chrome">
       <header data-testid="fixture-top-bar" className="mx-auto flex h-14 w-full max-w-[var(--app-shell-agent)] items-center gap-3 px-4">
         <span className="flex-1 text-lg font-semibold">Memory</span>
         <TopBarRouteAccessoryHost />
         <span aria-hidden className="size-10 rounded-full bg-[color:var(--app-neutral-fill)]" />
       </header>
-      <PkmSettingsShell title="Memory" titleRole="agent" titleVisuallyHidden shellWidth="agent">
-        <MemoryFilesHome ownerId="synthetic-owner" more={<SyntheticMore />} />
-      </PkmSettingsShell>
-    </>
+      <div data-app-scroll-root="true" style={{ position: "relative", height: "calc(100dvh - 3.5rem)", overflowY: "auto" }}>
+        <PkmSettingsShell title="Memory" titleRole="agent" titleVisuallyHidden shellWidth="agent">
+          <MemoryFilesHome ownerId="synthetic-owner" more={<SyntheticMore />} />
+        </PkmSettingsShell>
+      </div>
+    </div>
   );
 }
 
