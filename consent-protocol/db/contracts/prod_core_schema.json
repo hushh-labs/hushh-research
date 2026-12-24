@@ -1,7 +1,7 @@
 {
   "contract_name": "prod_core_schema",
-  "expected_migration_version": 503,
-  "expected_schema_head": 503,
+  "expected_migration_version": 504,
+  "expected_schema_head": 504,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",

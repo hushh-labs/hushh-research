@@ -21,7 +21,7 @@ export const ONE_LEAF_WORKSPACE_BACK_RULES: BackRule[] = [
     id: "one-documents-open",
     resolve: (pathname) => {
       if (pathname !== ROUTES.ONE_DOCUMENTS_OPEN) return undefined;
-      return { backHref: ROUTES.CONSENTS, width: "content", align: "center", hideBack: false,
+      return { backHref: ROUTES.CONSENTS, width: "agent", align: "center", hideBack: false,
         items: [{ label: "Access", href: ROUTES.CONSENTS }, { label: "Protected documents" }] };
     },
   },
@@ -43,7 +43,7 @@ export const ONE_LEAF_WORKSPACE_BACK_RULES: BackRule[] = [
       if (pathname !== ROUTES.ONE_REFERRALS) return undefined;
       return {
         backHref: ROUTES.ONE_HOME,
-        width: "content",
+        width: "agent",
         align: "center",
         items: [{ label: "One", href: ROUTES.ONE_HOME }],
         suppressFallbackTitle: true,
