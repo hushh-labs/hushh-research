@@ -293,3 +293,139 @@ def test_tls_hops_ignore_sender_injected_lower_received_headers_and_from_hostnam
         "from app.bank-example.com by o1.bank-example.com with ESMTPS (TLS1.3); Sun, 13 Dec 2026 00:00:00 +0000",
     ]
     assert count_trusted_tls_hops(legit_gmail) == (1, 2)
+
+
+@pytest.mark.parametrize(
+    "verifier",
+    ["", "mx.google.com other", "mx.google.com 1 junk", "mx.google.com..", "mx.google.com.example"],
+)
+def test_invalid_first_verifier_never_falls_through_to_a_lower_pass(verifier):
+    raw = _raw(
+        (
+            "Authentication-Results",
+            f"{verifier}; dkim=pass header.d=example.com" if verifier else "",
+        ),
+        ("Authentication-Results", "mx.google.com; spf=pass; dmarc=pass"),
+        ("ARC-Authentication-Results", "i=1; mx.google.com; dmarc=pass"),
+        ("Received-SPF", "pass (google.com: allowed)"),
+    )
+    result = parse_auth_and_security_headers({}, raw_headers=raw)
+    assert result["authserv_trusted"] is False
+    assert all(result[method] == "unknown" for method in ("spf", "dkim", "dmarc"))
+    assert result["risk_warnings"]
+
+
+def test_absent_verifier_reports_unverified_and_result_tokens_must_be_complete():
+    missing = parse_auth_and_security_headers({"from": "author@example.com"})
+    assert missing["authserv_trusted"] is False
+    assert any("verifier" in note for note in missing["risk_warnings"])
+    assert parse_authentication_results("mx.google.com; spf=pass.extra; dmarc=pass=fail")[1] == {}
+
+
+def test_workspace_dkim_uses_mailbox_not_display_name_and_any_passing_signature():
+    result = parse_auth_and_security_headers(
+        {
+            "from": '"contact@lists.example.net" <news@accounts.example.com>',
+            "authentication-results": (
+                "MX.GOOGLE.COM. (receiver) 1;\r\n dkim=fail header.d=lists.example.net; "
+                'dkim=pass header.d="news.example.com"; dkim=pass header.i=@lists.example.org'
+            ),
+        }
+    )
+    assert result["authserv_trusted"] is True
+    assert result["from_domain"] == "accounts.example.com"
+    assert result["dkim"] == "pass"
+    assert result["dkim_aligned"] is True
+    assert result["dkim_signing_domains"] == ["lists.example.org", "news.example.com"]
+
+
+@pytest.mark.parametrize(
+    "senders",
+    [
+        ["first@example.com", "other@example.net"],
+        ["first@example.com, other@example.net"],
+        ["", "first@example.com"],
+    ],
+)
+def test_ambiguous_from_cannot_establish_alignment(senders):
+    raw = _raw(
+        ("Authentication-Results", "mx.google.com; dkim=pass header.d=example.com"),
+        *(("From", sender) for sender in senders),
+    )
+    result = parse_auth_and_security_headers({"from": "first@example.com"}, raw_headers=raw)
+    assert result["from_domain"] is None
+    assert result["dkim_aligned"] is None
+
+
+@pytest.mark.parametrize(
+    "properties",
+    [
+        "header.d=invalid header.i=@example.com",
+        "header.d=example.com header.d=other.net",
+        "header.i=example.com",
+        'header.x="unrelated"header.d=example.com',
+    ],
+)
+def test_ambiguous_or_malformed_signing_identity_stays_unverified(properties):
+    result = parse_auth_and_security_headers(
+        {
+            "from": "author@example.com",
+            "authentication-results": f"mx.google.com; dkim=pass {properties}",
+        }
+    )
+    assert result["dkim_signing_domains"] == []
+    assert result["dkim_aligned"] is None
+
+
+def test_private_and_wildcard_suffixes_separate_independent_senders():
+    assert not domains_align("a.github.io", "b.github.io")
+    assert domains_align("mail.a.github.io", "a.github.io")
+    assert not domains_align("a.example.ck", "b.example.ck")
+    assert domains_align("news.www.ck", "www.ck")
+
+
+@pytest.mark.parametrize(
+    "received",
+    [
+        "from list.example.org by mx.google.com with SMTP id a (TLS1.3)",
+        "from list.example.org by mx.google.com with SMTP id a for <TLS1.3@example.org>",
+        "from list.example.org by mx.google.com with XESMTPSX id a",
+        'from list.example.org by mx.google.com with SMTP id "with ESMTPS"',
+    ],
+)
+def test_tls_credit_requires_the_receiver_protocol_at_first_ingress(received):
+    lower = "from another.example by mx.google.com with ESMTPS id b"
+    assert count_trusted_tls_hops([received, lower]) == (0, 1)
+    assert count_trusted_tls_hops([received]) == (0, 1)
+
+
+def test_only_the_provider_handoff_can_claim_transport_security():
+    inbound = "from mail.example.org (comment) by mx.google.com with ESMTPSA id a"
+    assert count_trusted_tls_hops([inbound, inbound]) == (1, 1)
+    assert count_trusted_tls_hops([inbound, inbound], trusted_receiver_suffixes=None) == (2, 2)
+    assert count_trusted_tls_hops(['from "by mx.google.com with ESMTPS" by relay.example']) == (
+        0,
+        0,
+    )
+
+
+def test_arc_instance_is_required_only_on_the_arc_field():
+    verdict = "mx.google.com; dkim=pass header.i=@example.com"
+    arc = f"i=1; {verdict}"
+    assert parse_auth_and_security_headers({"arc-authentication-results": arc})["dkim"] == "pass"
+    for key, value in (("arc-authentication-results", verdict), ("authentication-results", arc)):
+        auth = parse_auth_and_security_headers({key: value})
+        assert auth["dkim"] == "unknown"
+        assert auth["authserv_trusted"] is False
+
+
+def test_unknown_registry_does_not_claim_a_third_party_or_an_aligned_sender():
+    auth = parse_auth_and_security_headers(
+        {
+            "from": "author@example.invalid",
+            "authentication-results": "mx.google.com; dkim=pass header.d=example.invalid",
+        }
+    )
+    assert auth["dkim_aligned"] is None
+    assert any("could not be verified" in warning for warning in auth["risk_warnings"])
+    assert not any("third-party" in warning for warning in auth["risk_warnings"])
