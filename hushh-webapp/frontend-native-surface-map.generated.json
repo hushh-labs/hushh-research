@@ -147,10 +147,6 @@
       "file": "app/api/consent/history/route.ts"
     },
     {
-      "template": "/api/consent/history/clear-system-logs",
-      "file": "app/api/consent/history/clear-system-logs/route.ts"
-    },
-    {
       "template": "/api/consent/logout",
       "file": "app/api/consent/logout/route.ts"
     },
@@ -12706,5 +12702,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "0fd3b5e3f5f60bca8782a5fae5d2dfa6e335f1a70676e320796330b4025e3110"
+  "content_sha256": "f1924ab59ce4e2db5c4cb0708a51b35c13404cb1566ae1753a0a17425a5fbd4c"
 }
