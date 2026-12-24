@@ -113,6 +113,7 @@ import {
 import {
   ChatListExportBar,
   extractStructuredChatExport,
+  isExportExplicitlyRequested,
 } from "./chat-list-export-bar";
 
 const InlineAdvisorRequestFlow = dynamic(() =>
@@ -317,6 +318,8 @@ type AgentBubbleProps = {
   onRefreshClient?: () => void;
   /** Controlled by Profile > Appearance "Reasoning & tools" toggle (default false in Chat workspace). */
   showAgentTrace?: boolean;
+  /** Preceding user prompt text; used to gate auto-export cards (BUG-005). */
+  previousUserPrompt?: string;
   vaultKey?: string | null;
   vaultOwnerToken?: string | null;
 };
@@ -422,6 +425,7 @@ function areAgentBubblePropsEqual(
     Boolean(prev.onDeleteMessage) === Boolean(next.onDeleteMessage) &&
     Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient) &&
     Boolean(prev.showAgentTrace ?? true) === Boolean(next.showAgentTrace ?? true) &&
+    (prev.previousUserPrompt ?? "") === (next.previousUserPrompt ?? "") &&
     (prev.vaultKey ?? null) === (next.vaultKey ?? null) &&
     (prev.vaultOwnerToken ?? null) === (next.vaultOwnerToken ?? null)
   );
@@ -477,6 +481,7 @@ export const AgentBubble = memo(function AgentBubble({
   onDeleteMessage,
   onRefreshClient,
   showAgentTrace = true,
+  previousUserPrompt,
   vaultKey = null,
   vaultOwnerToken = null,
 }: AgentBubbleProps) {
@@ -645,8 +650,16 @@ export const AgentBubble = memo(function AgentBubble({
     !isUser && !message.ephemeral && !isStreaming && !isError
       ? visibleAssistantText
       : "";
+  const extractedStructuredExport = exportSourceText
+    ? extractStructuredChatExport(exportSourceText)
+    : null;
+  // BUG-005: Only auto-attach the PDF/Sheet export card when the user explicitly
+  // asked to export/download (or when previousUserPrompt is omitted in direct
+  // component harnesses). Simple lists without an export ask never show clutter.
   const hasStructuredListExport = Boolean(
-    exportSourceText && extractStructuredChatExport(exportSourceText),
+    extractedStructuredExport &&
+      (previousUserPrompt === undefined ||
+        isExportExplicitlyRequested(previousUserPrompt)),
   );
   // Give the assistant turn the same rounded-card shape as the user bubble
   // (just in a neutral tone, not primary) so both sides of the conversation

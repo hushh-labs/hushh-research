@@ -465,8 +465,8 @@ describe("Value-first conversational A2UI onboarding", () => {
     );
     expect(readPostSetupStarterPrompts("owner")).toEqual([
       "Who has access to my information right now?",
-      "What's on my calendar this week?",
-      "Which emails need a reply?",
+      "Where can you help me?",
+      "Connect my mail",
     ]);
     expect(
       window.sessionStorage.getItem(ONBOARDING_RESUME_STORAGE_KEY),

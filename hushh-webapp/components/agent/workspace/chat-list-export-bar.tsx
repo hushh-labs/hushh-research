@@ -124,9 +124,19 @@ function splitListItemFields(rawItem: string): { item: string; details: string }
   return { item: plain, details: "" };
 }
 
+const EXPLICIT_EXPORT_REQUEST_RE =
+  /\b(?:export|download|convert\s+(?:this|it|that)?\s*(?:to|into|as)|(?:give|make|create|generate|prepare|save|turn|put)\s+(?:me\s+)?(?:this|it|that|a|an|the)?\s*(?:pdf|csv|sheet|spreadsheet|excel|xlsx))\b|\b(?:as|to|into)\s+(?:a\s+)?(?:pdf|csv|sheet|spreadsheet|excel|xlsx)\b/i;
+
+/** Returns true only when the user explicitly asked to export or download data. */
+export function isExportExplicitlyRequested(prompt: string | null | undefined): boolean {
+  if (!prompt || typeof prompt !== "string") return false;
+  return EXPLICIT_EXPORT_REQUEST_RE.test(prompt.trim());
+}
+
 /**
  * Extracts a structured Markdown table (>= 3 data rows) or long list (>= 6 substantive items)
- * from a settled assistant message. Returns null when below export threshold.
+ * from a settled assistant message. Returns null when below export threshold or when the
+ * reply is a conversational capability/status answer.
  */
 export function extractStructuredChatExport(markdown: string): StructuredChatExport | null {
   const sanitized = markdown.replace(FENCED_CODE_BLOCK_RE, "").trim();
@@ -218,7 +228,8 @@ export function extractStructuredChatExport(markdown: string): StructuredChatExp
   const includeDetails = detailsCount >= Math.ceil(items.length / 2);
 
   // Avoid attaching a noisy PDF/Sheet export bar to short conversational
-  // Location/Circle status confirmations or plain member rosters.
+  // Location/Circle status confirmations, plain member rosters, or One scope
+  // capability answers (BUG-005).
   const isLocationStatusConfirmation =
     items.length <= 12 &&
     /(?:active location shares|active public links|pending location requests|active check-in|active (?:save my soul|sms|emergency) alerts|everything is (?:currently )?clear on your location)/i.test(
@@ -229,7 +240,11 @@ export function extractStructuredChatExport(markdown: string): StructuredChatExp
     /(?:circle members|location|trusted|sms circle|everything is clear|sharing)/i.test(
       `${title} ${sanitized.slice(0, 220)}`,
     );
-  if (isLocationStatusConfirmation || isPlainCircleLocationRoster) {
+  const isScopeOrCapabilityAnswer =
+    /(?:here is how i can help you|here is where i can help|your information works like a subscription|included in your subscription|everything i can do|tell me what you want to start with|where i can help you|start with one thing today)/i.test(
+      sanitized,
+    );
+  if (isLocationStatusConfirmation || isPlainCircleLocationRoster || isScopeOrCapabilityAnswer) {
     return null;
   }
 

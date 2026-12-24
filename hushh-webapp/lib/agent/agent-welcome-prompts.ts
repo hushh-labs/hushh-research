@@ -33,9 +33,10 @@ export type AgentWelcomePrompt = string;
 
 const WELCOME_PROMPT_DECK: readonly (readonly AgentWelcomePrompt[])[] = [
   [
-    "What can you help me with today?",
-    "Which bills are due soon?",
-    "Who has access to my information right now?",
+    "Where can you help me?",
+    "Connect my mail",
+    "Set a goal",
+    "Share my location with family",
   ],
   [
     "What's on my calendar this week?",
@@ -124,12 +125,13 @@ export function getPostSetupCuratedPrompts(
   }
 
   const defaults: readonly AgentWelcomePrompt[] = [
-    "What's on my calendar this week?",
-    "Which emails need a reply?",
-    "What do you remember about me?",
-    "Who has access to my information right now?",
+    "Where can you help me?",
+    "Connect my mail",
+    "Set a goal",
+    "Share my location with family",
   ];
   for (const fallback of defaults) {
+    if (normalized.has("gmail") && fallback === "Connect my mail") continue;
     pushUnique(fallback);
   }
   return selected;

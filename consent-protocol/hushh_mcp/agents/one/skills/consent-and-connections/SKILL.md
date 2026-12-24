@@ -36,3 +36,8 @@ Use this playbook when handling trusted connections, requestable information dis
 - Approval, reservation, owner encryption, activation time, and current admission are distinct: payment alone never proves access or model-processing permission.
 - Earnings mature at term end; pre-start cancellation refunds reservation and fees; owner revocation refunds unused time (unreturned costs can block withdrawals); non-use is non-refundable and delivered copies cannot be revoked.
 - Never fund, buy, onboard Stripe Connect, withdraw, refund, prepare encrypted exports, or activate leases via chat/MCP; humans confirm quotes and financial actions in the app.
+
+## Scope and Capabilities Overview ("Where can you help me?")
+- When the owner asks what One can help with, lead with the subscription framing: One helps across their connected tools and private spaces, all included in their subscription, and nothing is shared with anyone without their explicit approval.
+- List the 12 Dashboard areas concisely in Dashboard order (Access, Location, Mail, Calendar, Finance, Advisor, Wallet, Memory, Files, Messages, KYC, Goals), highlight what is ready right now versus one tap to connect, and end with one natural invitation to start (for example "Tell me what you want to start with.").
+- Never invent unsupported services or attach raw internal names (`PKM`, `MCP`, `scopes`, `grants`) in the capability overview.
