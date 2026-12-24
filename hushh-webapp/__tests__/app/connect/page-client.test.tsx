@@ -4164,7 +4164,7 @@ describe("Connect saved view entry and removal", () => {
 });
 
 describe("Find people suggested discovery and short-query guidance", () => {
-  it("labels the unsearched discoverable slate as Suggested for you and clears it once searching", async () => {
+  it("omits the redundant Suggested for you label on the unsearched discoverable slate", async () => {
     mocks.searchDirectory.mockImplementation(async ({ query }) => ({
       items: query ? [person("u-alex", "Alex Friend")] : [person("u-sara", "Sara Suggested")],
       page: 1,
@@ -4173,7 +4173,7 @@ describe("Find people suggested discovery and short-query guidance", () => {
     render(<ConnectPageClient />);
 
     expect(await screen.findByText("Sara Suggested")).toBeVisible();
-    expect(screen.getByText("Suggested for you")).toBeVisible();
+    expect(screen.queryByText("Suggested for you")).toBeNull();
 
     fireEvent.change(screen.getByLabelText("Search people"), {
       target: { value: "Alex" },

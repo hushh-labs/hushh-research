@@ -3389,7 +3389,7 @@ export default function ConnectPageClient() {
       // The 44px tap target centres a ~20px label, so 12px of it is blank
       // below "People". Pull the description up by 8px, leaving a 4px breath;
       // the hit area is unchanged.
-      className="relative -mb-2"
+      className="relative"
     >
       {useWebDirectoryPopover ? (
         <Popover open={directoryMenuOpen} onOpenChange={setDirectoryMenuOpen}>
@@ -3400,7 +3400,7 @@ export default function ConnectPageClient() {
               aria-haspopup="menu"
               aria-expanded={directoryMenuOpen}
               aria-label={`Current directory: ${CONNECT_TAB_LABEL[tab]}`}
-              className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-full text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+              className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3.5 py-1.5 text-left transition-colors hover:bg-[color:var(--app-neutral-fill)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
             >
               <SectionLabel
                 as="span"
@@ -3434,7 +3434,7 @@ export default function ConnectPageClient() {
             aria-haspopup="menu"
             aria-expanded={directoryMenuOpen}
             aria-label={`Current directory: ${CONNECT_TAB_LABEL[tab]}`}
-            className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-full text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+            className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3.5 py-1.5 text-left transition-colors hover:bg-[color:var(--app-neutral-fill)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
             onClick={() => setDirectoryMenuOpen((current) => !current)}
           >
             <SectionLabel
@@ -3841,12 +3841,11 @@ export default function ConnectPageClient() {
                           <Button type="button" variant="plain" size="compact"
                             aria-label="Refresh contacts" title="Check for newly accepted connections" aria-busy={connectionsRefreshingFirstPage}
                             disabled={connectionsRefreshingFirstPage} onClick={handleRefreshConnections}
-                            className={cn("min-h-11", styles.utilityAction)}>
+                            className={cn("min-h-11 rounded-full px-3", styles.utilityAction)}>
                             <RefreshCw aria-hidden="true" className={cn("mr-1.5 size-4 shrink-0", connectionsRefreshingFirstPage && "animate-spin")} />
                             {connectionsRefreshingFirstPage ? "Refreshing…" : "Refresh"}
                           </Button>
                         }
-                        description={!connectionsEmptyForNewPerson ? "People you are connected with on hussh." : undefined}
                         separatorInset={false}
                         headingClassName="items-center !mt-0 !mb-1 !px-0"
                         contentId="connect-my-connections-panel"
@@ -4159,13 +4158,6 @@ export default function ConnectPageClient() {
                                 isSelectionMode ? (
                                   <span id="connect-selection-limit">
                                     Pick up to {MAX_BULK_CONNECTION_REQUESTS}, across pages.
-                                  </span>
-                                ) : !hasQuery && people.length > 0 ? (
-                                  <span className="flex flex-col gap-0.5">
-                                    <span>Suggested for you</span>
-                                    <span className="text-[12px] font-normal text-[color:var(--app-secondary-label)]">
-                                      Search by name, email, or phone, or sync Google Contacts.
-                                    </span>
                                   </span>
                                 ) : undefined
                               }
