@@ -113,13 +113,10 @@
 .workspace :global([data-testid="connect-search-row"] input:focus),
 .workspace :global(input[type="search"]:not([data-slot="input-group-control"]):focus),
 .workspace :global([data-slot="input-group"]:has(input[type="search"]):focus-within) {
-  border-color: var(--app-accent);
+  border-color: color-mix(in srgb, var(--foreground) 28%, transparent);
   outline: 0 none transparent;
   outline-offset: 0;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--app-accent) 14%, transparent);
-}
-.workspace :global([data-testid="connect-search-row"]) {
-  padding-bottom: 12px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--foreground) 12%, transparent);
 }
 .connectionViews {
   gap: 9px;
