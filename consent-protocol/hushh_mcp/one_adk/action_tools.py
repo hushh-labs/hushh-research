@@ -4187,6 +4187,9 @@ async def _list_outgoing_information_requests_only(
 async def list_my_outgoing_information_requests(tool_context: ToolContext) -> dict[str, Any]:
     """List sent information bundles, Drive file requests and Drive questions.
 
+    Asks the owner wrote in an email are not listed here. For "what did I ask X
+    for?", also call ask_email_agent before answering.
+
     List first when identifying a sent request by recipient, topic or date,
     including for cancellation. Listing needs no clock lookup. Compare sentAt
     and identity before selecting a unique requestId. A date alone never
@@ -7076,8 +7079,11 @@ def _reachability(
         return "on_screen", None
     if _is_journey_startable(entry):
         return "journey", None
-    for route in (entry.get("reachability") or {}).get("routes") or []:
-        navigation_action_id = _navigation_action_for_route(str(route))
+    # Chat ("/") also shows cards for actions that belong to another screen, so
+    # it is the escort only when no other declared screen can be opened.
+    routes = [str(route) for route in (entry.get("reachability") or {}).get("routes") or []]
+    for route in sorted(routes, key=lambda value: value == "/"):
+        navigation_action_id = _navigation_action_for_route(route)
         if navigation_action_id:
             return "navigate_first", navigation_action_id
     return "unreachable_from_here", None

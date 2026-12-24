@@ -28,6 +28,7 @@ vi.mock("@/lib/cache/cache-sync-service", () => ({
 }));
 
 import { ConsentCenterService } from "@/lib/services/consent-center-service";
+import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { noteConsentMutated } from "@/lib/cache/consent-read-after-write";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
@@ -64,6 +65,20 @@ describe("ConsentCenterService actorless One routes", () => {
     if (state === "unchanged") expect(mockCacheSet).toHaveBeenCalled();
     else expect(mockCacheSet).not.toHaveBeenCalled();
     publishValidatedAuthSessionOwner("test-owner");
+  });
+
+  it("clears history without sending an owner, and refreshes only after success", async () => {
+    mockApiFetch.mockResolvedValueOnce(jsonResponse({ detail: "no" }, 503));
+    const clear = () => ConsentCenterService.clearHistory({ idToken: "tok", userId: "user-1" });
+    await expect(clear()).rejects.toThrow();
+    expect(CacheSyncService.onConsentMutated).not.toHaveBeenCalled();
+    mockApiFetch.mockResolvedValueOnce(jsonResponse({ cleared_at: "2026-12-01T00:00:00Z" }));
+    await clear();
+    expect(mockApiFetch).toHaveBeenLastCalledWith("/api/consent/history/clear", {
+      method: "POST",
+      headers: { Authorization: "Bearer tok" },
+    });
+    expect(CacheSyncService.onConsentMutated).toHaveBeenCalledWith("user-1");
   });
 
   it("requests the isolated Sent documents projection without RIA compatibility", async () => {
