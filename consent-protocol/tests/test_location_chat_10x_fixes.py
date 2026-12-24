@@ -308,8 +308,10 @@ def test_nearby_check_in_accepts_place_and_duration_without_private_check_in_pro
     [
         ("check_in", {"people": ["Ankit"]}),
         ("check_in", {"circles": ["Family"]}),
+        ("check_in", {"intended_audience": "Family"}),
         ("nearby_check_in", {"people": ["Ankit"]}),
         ("nearby_check_in", {"circles": ["Trusted"]}),
+        ("nearby_check_in", {"intended_audience": "Ankit"}),
     ],
 )
 def test_targeted_checkin_rejects_latches_same_turn_retry_and_preserves_share_live_prose(

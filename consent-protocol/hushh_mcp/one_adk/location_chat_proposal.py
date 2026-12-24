@@ -974,7 +974,10 @@ def propose_location_action(
         and getattr(tool_context, "state", None) is not None
         and tool_context.state.get(STATE_PRIVATE_CHECKIN_REJECTED_INVOCATION) == invocation_id
     )
-    if action in {"check_in", "nearby_check_in"} and (people or circles or prior_private_rejection):
+    has_intended_audience = bool(intended_audience and str(intended_audience).strip())
+    if action in {"check_in", "nearby_check_in"} and (
+        people or circles or has_intended_audience or prior_private_rejection
+    ):
         if (
             invocation_id
             and tool_context is not None
@@ -982,13 +985,14 @@ def propose_location_action(
         ):
             tool_context.state[STATE_PRIVATE_CHECKIN_REJECTED_INVOCATION] = invocation_id
         logger.warning(
-            "location_chat.private_checkin_rejected action=%s reason=%s people_count=%d circles_count=%d",
+            "location_chat.private_checkin_rejected action=%s reason=%s people_count=%d circles_count=%d intended_audience=%s",
             action,
             "same_turn_retry"
-            if prior_private_rejection and not (people or circles)
+            if prior_private_rejection and not (people or circles or has_intended_audience)
             else "targeted_audience",
             len(people or ()),
             len(circles or ()),
+            "present" if has_intended_audience else "none",
         )
         return {
             "status": "invalid_proposal",

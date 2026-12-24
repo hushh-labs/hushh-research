@@ -15871,6 +15871,7 @@ export function AgentChatWorkspace({
       "sos_stop",
       "sos_test",
       "emergency_share",
+      "check_in",
       "nearby_check_in",
       "checkout_nearby",
       "view_self",
@@ -15894,6 +15895,7 @@ export function AgentChatWorkspace({
     }
     if (message.receiptRedacted || prop.id === settledLocationReview) return false;
     if (!isResumableWaitingLocationAction(prop.action)) return false;
+    if (message.locationSettlement?.status) return false;
     if (isLocationProposalSettled(applicationOwnerId, prop.id)) return false;
     if (isLocationProposalDismissed(applicationOwnerId, prop.id)) return false;
     return true;
