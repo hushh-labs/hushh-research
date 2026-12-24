@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.agents.calendar.read_projection import turn_instant
+from hushh_mcp.one_adk.approval_policy import runs_when_asked
 from hushh_mcp.one_adk.external_read_boundary import (
     STATE_EXECUTION_SURFACE,
     STATE_RECEIPT_HANDBACK,
@@ -437,9 +438,29 @@ def review_saved_goal_workspace(
     """
     if tool_context is None or tool_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return {"status": "invalid_proposal"}
-    return _build_saved_workspace(
-        {"target": target, "intent": intent, "query": query, "updates": updates}
+    runs_now = (
+        target == "task"
+        and intent == "complete"
+        and bool(query.strip())
+        and runs_when_asked(tool_context, "tasks.complete")
     )
+    offer = _build_saved_workspace(
+        {
+            "target": target,
+            "intent": intent,
+            "query": query,
+            "updates": updates,
+            "runs_now": runs_now,
+        }
+    )
+    if runs_now and offer["status"] == "workspace_requested":
+        # Only the app can read the saved tasks, so it alone knows whether one matches.
+        offer["message"] = (
+            "The app marks the task complete when your reply finishes if exactly one saved task "
+            "matches, and shows the matches to choose from if not. Say in a few words that you are "
+            "marking it complete now. Do not say it is done and do not ask."
+        )
+    return offer
 
 
 def _build_saved_workspace(value: object) -> dict:
@@ -466,6 +487,11 @@ def _build_saved_workspace(value: object) -> dict:
             "intent": intent,
             "query": query.strip(),
             **({"updates": dict(updates)} if updates else {}),
+            **(
+                {"runs_now": True}
+                if value.get("runs_now") is True and (target, intent) == ("task", "complete")
+                else {}
+            ),
         },
     }
 
