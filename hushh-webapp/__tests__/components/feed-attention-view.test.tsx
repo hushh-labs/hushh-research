@@ -176,7 +176,7 @@ it("renders pinned live SOS alerts, persistent Needs you, and proof-grade price 
 });
 
 it("keeps default For you action-only (omitting passive seller digest noise) and supports Show more 1 card per tap + direct confirmed card actions with backfill", async () => {
-  const execute = vi.fn().mockResolvedValue(undefined);
+  const execute = vi.fn().mockResolvedValue("settled");
   const action: FeedActionable = {
     id: "pay-req",
     operationKey: "document:req-1",
@@ -401,4 +401,201 @@ it("opens grouped connection review instead of silently accepting an unspecified
   expect(screen.queryByText("Done")).not.toBeInTheDocument();
   await waitFor(() => expect(mocks.attentionDetail).toHaveBeenCalledWith(expect.anything(), "9".repeat(64)));
   view.unmount();
+});
+
+it("only marks explicitly settled actions Done, surfaces OwnerFacingConsentError, shows requester name on 1-child review_connections, and hides buttons when needs_you is false", async () => {
+  const { OwnerFacingConsentError } = await import("@/lib/consent/consent-owner-copy");
+  const voidAction = vi.fn().mockResolvedValue(undefined);
+  const navigatedAction = vi.fn().mockResolvedValue("navigated");
+  const cancelledAction = vi.fn().mockResolvedValue("cancelled");
+  const failingPay = vi.fn().mockRejectedValue(new OwnerFacingConsentError("Card declined by bank."));
+
+  const singleConnectionCard = {
+    id: "3".repeat(64), material_version: "d".repeat(64), intent: "review_connections",
+    agent: "connections", state: "pending", why: "Wants to connect", child_count: 1,
+    needs_you: true, at: "2026-12-24T09:00:00Z",
+    children: [{ source_id: "req-1", operation_key: "connection-request:req-1", state: "pending" }],
+  };
+  const resolvedCard = {
+    id: "4".repeat(64), material_version: "e".repeat(64), intent: "information_request",
+    agent: "drive", state: "completed", why: "Already resolved", child_count: 1,
+    needs_you: false, at: "2026-12-24T08:00:00Z",
+    children: [{ source_id: "req-done", operation_key: "document:req-done", state: "completed" }],
+  };
+  const actions: FeedActionable[] = [
+    {
+      id: "connection:req-1",
+      operationKey: "connection-request:req-1",
+      title: "Priya Sharma",
+      description: "Wants to connect",
+      icon: () => null,
+      iconTone: "capability",
+      sortAt: 2,
+      actions: [
+        { key: "void-op", label: "Check", tone: "ghost", run: voidAction },
+        { key: "nav-op", label: "Open checkout", tone: "ghost", run: navigatedAction },
+        { key: "cancel-op", label: "Skip", tone: "ghost", run: cancelledAction },
+        { key: "pay", label: "Pay $10", tone: "primary", run: failingPay },
+      ],
+    },
+    {
+      id: "doc:req-done",
+      operationKey: "document:req-done",
+      title: "Stale resolved doc",
+      description: "",
+      icon: () => null,
+      iconTone: "capability",
+      sortAt: 1,
+      actions: [{ key: "approve", label: "Approve", tone: "primary", run: vi.fn() }],
+    },
+  ];
+  mocks.attentionPage.mockResolvedValue({
+    items: [singleConnectionCard, resolvedCard], live: [], next_cursor: null, remaining_count: 0,
+    covered_operation_keys: ["connection-request:req-1", "document:req-done"],
+    view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+  });
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={actions} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+
+  // Single-child review_connections renders requester identity, not "1 request needs you".
+  expect(await screen.findByText("Priya Sharma")).toBeInTheDocument();
+  expect(screen.queryByText("1 request needs you")).not.toBeInTheDocument();
+  // Resolved card (needs_you === false) renders ZERO inline mutation buttons.
+  expect(screen.queryByRole("button", { name: /Approve/i })).not.toBeInTheDocument();
+
+  // Void, navigated, and cancelled actions never show inline "Done" status or trigger refresh.
+  fireEvent.click(screen.getByRole("button", { name: "Check" }));
+  await waitFor(() => expect(voidAction).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", { name: "Open checkout" }));
+  await waitFor(() => expect(navigatedAction).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+  await waitFor(() => expect(cancelledAction).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(mocks.attentionPage).toHaveBeenCalledTimes(1);
+
+  // OwnerFacingConsentError surfaces its exact copy in the inline status row.
+  const payBtn = screen.getByRole("button", { name: /Pay \$10/i });
+  fireEvent.click(payBtn);
+  fireEvent.click(payBtn);
+  expect(await screen.findByText("Card declined by bank.")).toBeInTheDocument();
+  expect(screen.getByRole("status")).not.toHaveTextContent("Done");
+  view.unmount();
+});
+
+it("reveals strictly +1 card across server and pending boundaries, does not inflate on failed Show more, preserves expanded budget on feedback, and clamps limit <= 50", async () => {
+  const makeCard = (n: number) => ({
+    id: String(n).padStart(64, "0"),
+    material_version: "a".repeat(64),
+    intent: "information_request",
+    agent: "drive",
+    state: "pending",
+    why: `Server card ${n}`,
+    child_count: 1,
+    needs_you: true,
+    at: `2026-12-24T0${n % 10}:00:00Z`,
+    children: [{ source_id: `s-${n}`, operation_key: `op:s-${n}`, state: "pending" }],
+  });
+  const pendingActions: FeedActionable[] = [1, 2, 3].map(n => ({
+    id: `pending-${n}`,
+    operationKey: `op:p-${n}`,
+    title: `Pending item ${n}`,
+    description: "",
+    icon: () => null,
+    iconTone: "capability",
+    sortAt: n,
+    actions: [],
+  }));
+  const initialItems = [1, 2, 3, 4].map(makeCard);
+  mocks.attentionPage
+    // First load: 4 server cards + 1 pending = 5 visible (1 server remaining + 2 pending remaining = 3).
+    .mockResolvedValueOnce({
+      items: initialItems, live: [], next_cursor: "c-5", remaining_count: 1,
+      covered_operation_keys: initialItems.map(c => c.children[0]!.operation_key),
+      view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+    })
+    // Failed Show more must not inflate budget.
+    .mockRejectedValueOnce(new Error("transient network"))
+    // Successful Show more adds 5th server card -> budget becomes 6 (5 server + 1 pending = 6).
+    .mockResolvedValueOnce({
+      items: [makeCard(5)], live: [], next_cursor: null, remaining_count: 0,
+      covered_operation_keys: [...initialItems, makeCard(5)].map(c => c.children[0]!.operation_key),
+      view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+    })
+    // After dismiss feedback, refresh must pass expanded limit (7).
+    .mockResolvedValueOnce({
+      items: [...initialItems, makeCard(5)], live: [], next_cursor: null, remaining_count: 0,
+      covered_operation_keys: [...initialItems, makeCard(5)].map(c => c.children[0]!.operation_key),
+      view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+    });
+  mocks.attentionFeedback.mockResolvedValue({ ok: true });
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={pendingActions} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+
+  expect(await screen.findByText("Server card 1")).toBeInTheDocument();
+  expect(screen.getByText("Pending item 1")).toBeInTheDocument();
+  expect(screen.queryByText("Pending item 2")).not.toBeInTheDocument();
+  expect(screen.getByTestId("feed-attention-show-more")).toHaveTextContent("Show more (3 remaining)");
+
+  // Failed Show more does not reveal extra pending items.
+  fireEvent.click(screen.getByTestId("feed-attention-show-more"));
+  expect(await screen.findByRole("button", { name: "Refresh Feed" })).toBeInTheDocument();
+  expect(screen.queryByText("Pending item 2")).not.toBeInTheDocument();
+
+  // Succeeding Show more adds strictly +1 server card (no pending double-count jump).
+  fireEvent.click(screen.getByTestId("feed-attention-show-more"));
+  expect(await screen.findByText("Server card 5")).toBeInTheDocument();
+  expect(screen.queryByText("Pending item 2")).not.toBeInTheDocument();
+  expect(screen.getByTestId("feed-attention-show-more")).toHaveTextContent("Show more (2 remaining)");
+
+  // Next Show more reveals strictly +1 pending item (Pending item 2, not 3).
+  fireEvent.click(screen.getByTestId("feed-attention-show-more"));
+  expect(await screen.findByText("Pending item 2")).toBeInTheDocument();
+  expect(screen.queryByText("Pending item 3")).not.toBeInTheDocument();
+  expect(screen.getByTestId("feed-attention-show-more")).toHaveTextContent("Show more (1 remaining)");
+
+  // Dismiss feedback preserves expanded budget (limit=7) instead of collapsing back to 5.
+  fireEvent.keyDown(screen.getAllByRole("button", { name: "Feed options" })[0]!, { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Dismiss" }));
+  await waitFor(() => expect(mocks.attentionFeedback).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mocks.attentionPage).toHaveBeenLastCalledWith(expect.anything(), "for_you", null, 7));
+  view.unmount();
+
+  // Upper clamp: even with 52 visible cards, Show more clamps refresh limit to 50.
+  mocks.attentionPage.mockReset();
+  const fiftyTwo = Array.from({ length: 52 }, (_, i) => makeCard(i + 1));
+  mocks.attentionPage
+    .mockResolvedValueOnce({
+      items: fiftyTwo, live: [], next_cursor: "c-53", remaining_count: 1,
+      covered_operation_keys: fiftyTwo.map(c => c.children[0]!.operation_key),
+      view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+    })
+    .mockResolvedValueOnce({
+      items: [makeCard(53)], live: [], next_cursor: null, remaining_count: 0,
+      covered_operation_keys: [...fiftyTwo, makeCard(53)].map(c => c.children[0]!.operation_key),
+      view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+    })
+    .mockResolvedValueOnce({
+      items: fiftyTwo, live: [], next_cursor: null, remaining_count: 0,
+      covered_operation_keys: fiftyTwo.map(c => c.children[0]!.operation_key),
+      view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+    });
+  mocks.attentionFeedback.mockClear();
+
+  const largeView = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+  expect(await screen.findByText("Server card 1")).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("feed-attention-show-more"));
+  expect(await screen.findByText("Server card 53")).toBeInTheDocument();
+  fireEvent.keyDown(screen.getAllByRole("button", { name: "Feed options" })[0]!, { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Dismiss" }));
+  await waitFor(() => expect(mocks.attentionPage).toHaveBeenLastCalledWith(expect.anything(), "for_you", null, 50));
+  largeView.unmount();
 });

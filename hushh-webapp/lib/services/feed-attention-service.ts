@@ -85,13 +85,15 @@ async function request<T>(
   return value as T;
 }
 
+export const FEED_ATTENTION_MAX_LIMIT = 50;
+
 export const FeedAttentionService = {
   capabilities: (scope: RequestScope) => request<AttentionCapabilities>("/capabilities", scope),
   page: (scope: RequestScope, view: AttentionView, cursor?: string | null, limit?: number) => {
     const query = new URLSearchParams({ view });
     if (cursor) query.set("cursor", cursor);
     if (typeof limit === "number" && Number.isFinite(limit) && limit >= 1) {
-      query.set("limit", String(Math.floor(limit)));
+      query.set("limit", String(Math.min(FEED_ATTENTION_MAX_LIMIT, Math.floor(limit))));
     }
     return request<AttentionPage>(`?${query}`, scope);
   },

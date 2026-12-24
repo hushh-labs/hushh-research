@@ -26,6 +26,8 @@ function matches(item: AttentionCase, action: FeedActionable): boolean {
 }
 
 export function attentionTitle(item: AttentionCase, actions: FeedActionable[]): string {
+  const action = actions.find(action => matches(item, action));
+  if (action && item.needs_you && item.child_count === 1) return action.title;
   if (item.intent === "review_connections") return `${item.child_count} ${item.child_count === 1 ? "request needs" : "requests need"} you`;
   if (item.intent === "connect" && item.child_count > 1) {
     const accepted = item.children.filter(child => child.state === "accepted").length;
@@ -36,8 +38,6 @@ export function attentionTitle(item: AttentionCase, actions: FeedActionable[]): 
     if (item.intent === "location_check_in") return `Check-In active for ${active} of ${item.child_count}`;
     return active === item.child_count ? `Sharing with ${active} people` : `Sharing with ${active} of ${item.child_count} people`;
   }
-  const action = actions.find(action => matches(item, action));
-  if (action && item.needs_you && item.child_count === 1) return action.title;
   const child = item.children.find(child => child.item)?.item;
   if (child) {
     const copy = presentFeedItem(child);
@@ -145,15 +145,24 @@ function AttentionProofSummary({ detail }: { detail: AttentionCase }) {
   </div>;
 }
 
-const CONFIRM_VERB_PATTERN = /\b(pay|price|set price|send|share|allow|approve|confirm|revoke|stop|decline|deny|reject|cancel)\b/i;
+const MUTATING_CONFIRM_VERB_PATTERN = /\b(pay|price|set price|send|share|allow|approve|accept|grant|confirm|revoke|stop|decline|deny|reject|cancel|update now)\b/i;
 
 function isNavigationActionKey(key: string): boolean {
-  return key.startsWith("open:") || key.startsWith("review-group:") || key === "review" || key === "view";
+  return (
+    key.startsWith("open:") ||
+    key.startsWith("review-group:") ||
+    key.startsWith("review") ||
+    key.startsWith("view") ||
+    key.startsWith("setup-") ||
+    key === "allow-answer" ||
+    key === "details" ||
+    key === "schedule"
+  );
 }
 
 function requiresCardConfirm(action: FeedActionButton): boolean {
   if (isNavigationActionKey(action.key)) return false;
-  return Boolean(action.confirm) || CONFIRM_VERB_PATTERN.test(action.label);
+  return Boolean(action.confirm) || MUTATING_CONFIRM_VERB_PATTERN.test(action.label);
 }
 
 function InlineCardActionButton({
@@ -291,7 +300,8 @@ function AttentionInlineActions({
       const outcome = action.run();
       const isAsync = outcome !== null && typeof outcome === "object" && typeof (outcome as Promise<unknown>).then === "function";
       const resolved = isAsync ? await outcome : outcome;
-      if (!isAsync || resolved === "navigated" || isNavigationActionKey(action.key)) {
+      // Only explicitly settled server mutations show "Done" and trigger inbox backfill.
+      if (resolved !== "settled") {
         return;
       }
       setStatus({ kind: "done", message: "Done" });
@@ -353,10 +363,11 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
     [actions, item],
   );
   const inlineButtons = useMemo<FeedActionButton[]>(() => {
+    // Only unresolved action-needed cards may mount inline buttons.
+    if (!item.needs_you) return [];
     // Grouped cards (multiple children or multiple matched actions) must never
     // bind an inline mutation to an unspecified child; open grouped review instead.
     if (item.child_count > 1 || matchedActions.length > 1) {
-      if (!item.needs_you) return [];
       return [{
         key: `review-group:${item.id}`,
         label: item.intent === "review_connections" ? `Review ${item.child_count} requests` : "Review",
@@ -367,7 +378,7 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
     const singleAction = matchedActions[0];
     if (singleAction && singleAction.actions.length > 0) return singleAction.actions;
     const childItem = item.children.find(child => child.item)?.item;
-    if (item.needs_you && item.next_action && childItem) {
+    if (item.next_action && childItem) {
       return [{
         key: `open:${item.id}`,
         label: item.next_action,
@@ -412,6 +423,7 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
 }
 
 const DIGEST_PRESETS = ["08:00", "09:00", "13:00", "14:00", "18:00", "19:00", "21:00"] as const;
+const FEED_ATTENTION_MAX_LIMIT = 50;
 
 function mutedKindLabel(entry: AttentionMutedEntry): string {
   if (entry.kind === "mute_person") return "Muted person";
@@ -433,7 +445,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [extraPendingShown, setExtraPendingShown] = useState(0);
+  const [totalBudget, setTotalBudget] = useState(5);
   const [seenFailed, setSeenFailed] = useState(false);
   const [detailFailed, setDetailFailed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -471,10 +483,14 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     onDisabledRef.current();
     if (caseIdRef.current) onCaseCloseRef.current?.();
   }, []);
-  const refresh = useCallback(async (cursor?: string | null, limit?: number) => {
-    if (cursor && loadingMoreRef.current) return;
+  const refresh = useCallback(async (cursor?: string | null, limit?: number): Promise<boolean> => {
+    if (cursor && loadingMoreRef.current) return false;
     const generation = ++pageGeneration.current;
     const current = () => generation === pageGeneration.current && isCurrentRef.current();
+    const clampedLimit =
+      typeof limit === "number" && Number.isFinite(limit) && limit >= 1
+        ? Math.min(FEED_ATTENTION_MAX_LIMIT, Math.floor(limit))
+        : undefined;
     if (cursor) {
       loadingMoreRef.current = true;
       setLoadingMore(true);
@@ -484,16 +500,18 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
         { idToken: await getTokenRef.current(), isCurrent: current },
         view,
         cursor,
-        limit,
+        clampedLimit,
       );
-      if (!current()) return;
+      if (!current()) return false;
       paginatedRef.current = Boolean(cursor);
       setPage(previous => cursor && previous?.view === view ? { ...next, items: [...previous.items, ...next.items] } : next);
       setFailed(false);
+      return true;
     } catch (error) {
-      if (!current()) return;
+      if (!current()) return false;
       if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") selectLegacy();
       else setFailed(true);
+      return false;
     } finally {
       if (cursor) {
         loadingMoreRef.current = false;
@@ -502,18 +520,26 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
       if (current()) setLoading(false);
     }
   }, [view, selectLegacy]);
+  const baseCap = Math.min(FEED_ATTENTION_MAX_LIMIT, page?.config?.act_today_cap ?? 5);
+  const expandedLimit = useCallback((): number | undefined => {
+    const clamped = Math.min(FEED_ATTENTION_MAX_LIMIT, totalBudgetRef.current);
+    return clamped > baseCap ? clamped : undefined;
+  }, [baseCap]);
   const handleResolved = useCallback(() => {
-    const baseCap = page?.config?.act_today_cap ?? 5;
-    const targetLimit = totalBudgetRef.current > baseCap ? totalBudgetRef.current : undefined;
-    void refresh(null, targetLimit);
-  }, [page?.config?.act_today_cap, refresh]);
+    void refresh(null, expandedLimit());
+  }, [expandedLimit, refresh]);
   useEffect(() => {
     if (!active) return;
     let retired = false;
     paginatedRef.current = false;
     totalBudgetRef.current = 5;
-    setExtraPendingShown(0);
-    const reload = () => { if (!retired) void refresh(null, totalBudgetRef.current > 5 ? totalBudgetRef.current : undefined); };
+    setTotalBudget(5);
+    const reload = () => {
+      if (!retired) {
+        const clamped = Math.min(FEED_ATTENTION_MAX_LIMIT, totalBudgetRef.current);
+        void refresh(null, clamped > 5 ? clamped : undefined);
+      }
+    };
     const onPoll = () => {
       if (retired) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
@@ -565,7 +591,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     setBusy(true);
     try {
       await FeedAttentionService.feedback({ idToken: await getToken(), isCurrent }, owner, item, operation);
-      if (isCurrent()) await refresh();
+      if (isCurrent()) await refresh(null, expandedLimit());
     } catch (error) {
       if (!isCurrent()) return;
       if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") selectLegacy();
@@ -581,28 +607,31 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const visibleItems = useMemo(() => page?.items ?? [], [page?.items]);
   const pendingVisible = useMemo(() => {
     if (view !== "for_you") return pending;
-    const baseCap = page?.config?.act_today_cap ?? 5;
-    const budget = Math.max(baseCap, totalBudgetRef.current);
+    const budget = Math.max(baseCap, Math.min(FEED_ATTENTION_MAX_LIMIT, totalBudget));
     const usedSlots = (page?.live?.length ?? 0) + visibleItems.length;
-    const allowance = Math.max(0, budget - usedSlots) + extraPendingShown;
+    const allowance = Math.max(0, budget - usedSlots);
     return pending.slice(0, allowance);
-  }, [view, page?.config?.act_today_cap, page?.live?.length, visibleItems.length, pending, extraPendingShown]);
+  }, [view, baseCap, totalBudget, page?.live?.length, visibleItems.length, pending]);
   const pendingRemaining = Math.max(0, pending.length - pendingVisible.length);
   const serverRemaining = page?.remaining_count ?? (page?.next_cursor ? 1 : 0);
   const totalRemaining = serverRemaining + (view === "for_you" ? pendingRemaining : 0);
-  const handleShowMore = useCallback(() => {
+  const handleShowMore = useCallback(async () => {
     if (loadingMore) return;
-    const baseCap = page?.config?.act_today_cap ?? 5;
     const currentTotal = (page?.live?.length ?? 0) + visibleItems.length + pendingVisible.length;
+    const nextBudget = Math.min(FEED_ATTENTION_MAX_LIMIT, Math.max(baseCap, currentTotal) + 1);
     if (page?.next_cursor) {
-      totalBudgetRef.current = Math.max(baseCap, currentTotal) + 1;
-      void refresh(page.next_cursor, 1);
+      const ok = await refresh(page.next_cursor, 1);
+      if (ok && isCurrentRef.current()) {
+        totalBudgetRef.current = nextBudget;
+        setTotalBudget(nextBudget);
+      }
       return;
     }
     if (pendingRemaining > 0) {
-      setExtraPendingShown(count => count + 1);
+      totalBudgetRef.current = nextBudget;
+      setTotalBudget(nextBudget);
     }
-  }, [loadingMore, page?.config?.act_today_cap, page?.live?.length, page?.next_cursor, visibleItems.length, pendingVisible.length, refresh, pendingRemaining]);
+  }, [loadingMore, baseCap, page?.live?.length, page?.next_cursor, visibleItems.length, pendingVisible.length, refresh, pendingRemaining]);
   const totalNeedsYou = (page?.needs_you_count ?? 0) + pending.length;
   const hasAnyVisible = Boolean(
     page?.live?.length ||
@@ -724,7 +753,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
       {view === "needs_you" ? <button type="button" onClick={() => setView("for_you")} className="text-xs font-medium text-[color:var(--app-accent)]">Back to For you</button> : null}
     </div>
     {loading && !page ? <p role="status" className="py-4 text-sm text-muted-foreground">Loading…</p> : null}
-    {failed ? <Button variant="ghost" onClick={() => void refresh()}>Refresh Feed</Button> : null}
+    {failed ? <Button variant="ghost" onClick={() => void refresh(null, expandedLimit())}>Refresh Feed</Button> : null}
     {page?.live?.length ? <div className="space-y-1.5" data-testid="feed-attention-live">
       <p className="px-1 text-xs font-semibold text-[color:var(--app-destructive)]">Active emergency</p>
       <SettingsGroup separatorInset>{page.live.map(item =>
@@ -739,7 +768,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     {view === "needs_you" && pending.length ? <SettingsGroup separatorInset>{pending.map(action => <FeedActionableRow key={action.id} item={action} />)}</SettingsGroup> : null}
     {!loading && !failed && !hasAnyVisible ? <p className="py-5 text-center text-sm text-muted-foreground">{view === "needs_you" ? "Nothing needs you" : view === "following" ? "No updates from favourites yet" : "All clear"}</p> : null}
     {view === "digest" ? <Button variant="ghost" onClick={() => setView("for_you")}>Back to For you</Button> : null}
-    {totalRemaining > 0 ? <Button variant="ghost" disabled={loadingMore} aria-busy={loadingMore} data-testid="feed-attention-show-more" onClick={handleShowMore}>Show more ({totalRemaining} remaining)</Button> : null}
+    {totalRemaining > 0 ? <Button variant="ghost" disabled={loadingMore} aria-busy={loadingMore} data-testid="feed-attention-show-more" onClick={() => void handleShowMore()}>Show more ({totalRemaining} remaining)</Button> : null}
     {prefsOpen ? <SettingsDetailPanel open onOpenChange={open => { if (!open) setPrefsOpen(false); }} mobilePresentation="sheet" title="Feed preferences" headerTextOverflow="wrap">
       <div className="space-y-5 px-4 pb-6" data-testid="feed-attention-preferences">
         {!prefs ? (prefsError ? <div className="space-y-2">
