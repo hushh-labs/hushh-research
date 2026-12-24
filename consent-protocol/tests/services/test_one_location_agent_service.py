@@ -7457,6 +7457,44 @@ def test_auto_approval_mints_a_grant_for_a_current_contact() -> None:
     assert approval_event["metadata"]["auto_approve_enabled_at"] == enabled_at.isoformat()
 
 
+def test_all_contacts_auto_approval_leaves_a_shared_circle_to_the_owner() -> None:
+    service = FourUserMemoryService()
+    service.register_recipient_key(
+        user_id="user_b",
+        key_id="key-user-b",
+        public_key_jwk={"kty": "EC", "crv": "P-256", "x": "user_b", "y": "user_b"},
+    )
+    service._seed_named_circle("123e4567-e89b-12d3-a456-426614174000", "user_a", "user_b")
+    service._seed_auto_approve_preference(rule_version=1)
+    request = service.request_access(
+        requester_user_id="user_b",
+        owner_user_id="user_a",
+        requested_duration_hours=1,
+    )
+
+    with pytest.raises(OneLocationAgentError) as error:
+        service.approve_request(
+            owner_user_id="user_a",
+            request_id=request["id"],
+            duration_hours=None,
+            approval_mode="automatic",
+            auto_approve_rule_version=1,
+        )
+
+    assert error.value.code == "LOCATION_AUTO_APPROVE_REQUEST_OUT_OF_SCOPE"
+    assert service.requests[request["id"]]["status"] == "pending"
+    assert not service.grants
+
+    # The owner can still say yes by hand.
+    approved = service.approve_request(
+        owner_user_id="user_a",
+        request_id=request["id"],
+        duration_hours=1,
+        approval_mode="manual",
+    )
+    assert approved["request"]["status"] == "approved"
+
+
 def test_contact_sync_only_connection_uses_all_contacts_auto_approval() -> None:
     service = FourUserMemoryService()
     service.register_recipient_key(

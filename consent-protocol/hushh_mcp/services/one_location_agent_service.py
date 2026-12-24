@@ -12845,6 +12845,22 @@ class OneLocationAgentService:
                         "This request needs approval.",
                         status_code=403,
                     )
+                if automatic_scope == "all_contacts":
+                    # Sharing a Circle is enough for the owner to choose someone by hand. It
+                    # does not make that person a contact. This holds the connection until the
+                    # grant is written.
+                    only_circle_id = self._lock_circle_share_eligibility(
+                        connection,
+                        owner_user_id=owner_user_id,
+                        recipient_user_id=requester_user_id,
+                        requested_circle_id=None,
+                    )
+                    if only_circle_id is not None:
+                        raise OneLocationAgentError(
+                            "LOCATION_AUTO_APPROVE_REQUEST_OUT_OF_SCOPE",
+                            "This request needs approval.",
+                            status_code=403,
+                        )
                 if automatic_scope == "circles":
                     automatic_circle_ids = [
                         str(value)
