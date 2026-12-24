@@ -283,8 +283,8 @@ connected badge, Firebase session or provider scope is not vault authority.
 | --- | --- |
 | Authentication unresolved | **Redirecting to sign in…**; missing user replaces with `/login?redirect={encoded routeKey}`. No protected workspace mounts. |
 | Presence checking | Safe workspace skeleton or **Preparing Mail…**. Existing in-memory owner token immediately admits content; otherwise `VaultService.checkVault(userId)` determines create/unlock. |
-| No vault / existing locked vault | Automatically opens shared `VaultUnlockDialog` once with title **Set a lock** / **Unlock One**, description **Continue Mail setup once you're unlocked.** The dialog owns passphrase/generated-lock/biometric recovery; Mail does not reimplement these credential controls. |
-| Check failed → **Try again** | **We couldn't confirm your lock yet.** Resets automatic-presentation guard and repeats presence check. No Gmail or receipt read. |
+| No vault / existing locked vault | Automatically opens shared `VaultUnlockDialog` once with title **Create your vault** / **Unlock your vault**, description **Continue Mail setup once your vault is unlocked.** The dialog owns passphrase/generated-lock/biometric recovery; Mail does not reimplement these credential controls. |
+| Check failed → **Try again** | **We couldn't confirm your vault yet.** Resets automatic-presentation guard and repeats presence check. No Gmail or receipt read. |
 | Shared dialog closes | No Mail write or connection. Underlying capability remains inert until owner authority arrives; the wrapper does not itself grant authority on close. |
 | Successful lock setup/unlock | **Opening Mail…** until memory-only token publication settles. Success callback alone does not mount protected content before that authority exists. |
 | Workspace **Set up vault** | Opens dialog **Set up your private vault** / **Set up your private vault to view synced receipt records.** Info toast **Set up or open your private vault to view synced receipts.** Success **Private vault is ready.** |
@@ -1044,7 +1044,7 @@ not caller-supplied Gmail message IDs.
 
 | Open failure | Exact safe copy |
 | --- | --- |
-| Missing auth | `Unlock Hushh to open your mail.` (copy-sensitive runtime string) |
+| Missing auth | `Unlock your vault to open your mail.` (copy-sensitive runtime string) |
 | Disabled | **Opening mail isn't available right now.** |
 | Unauthorized | **Mail didn't allow that.** |
 | Superseded | **This list has been replaced. Ask again to see the current one.** |

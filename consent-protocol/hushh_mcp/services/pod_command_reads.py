@@ -10,6 +10,7 @@ from pydantic import Field
 
 from hushh_mcp.operons.location.plan import CommandValue
 from hushh_mcp.operons.location.references import LocationObservation, fresh_observations
+from hushh_mcp.services.connect_person_ref import is_chat_digest, seal_connect_person
 from hushh_mcp.services.location_command_reads import (
     CommandReadInputError,
     LocationCommandReadService,
@@ -50,6 +51,43 @@ class MetadataCommandReadOptions(CommandValue):
 
 
 class _MetadataCommandReads(LocationCommandReadService):
+    # The chat a directory search is for, when the agent named one. See _connect_facts.
+    _chat = ""
+    _query = ""
+
+    async def read(self, kind: str, **kwargs: Any) -> dict[str, Any]:
+        reference = str(kwargs.get("reference") or "")
+        self._chat = reference if kind == "directory" and is_chat_digest(reference) else ""
+        self._query = str(kwargs.get("query") or "")
+        return await super().read(kind, **kwargs)
+
+    def _project(self, kind: str, value: Any, page: int, limit: int) -> dict[str, Any]:
+        result = super()._project(kind, value, page, limit)
+        if self._chat:
+            for item, row in zip(result["items"], value["items"], strict=False):
+                if row.get("userId"):
+                    item["connect"] = self._connect_facts(row)
+        return result
+
+    def _connect_facts(self, row: dict[str, Any]) -> dict[str, str]:
+        """What a profile card may show, and the sealed reference its button sends back.
+
+        Only public card fields. An email, a phone number and the account id never leave here.
+        """
+        photo = str(row.get("photoUrl") or "")
+        role = str(row.get("roleLabel") or "").strip()
+        return {
+            "ref": seal_connect_person(
+                owner=self.user_id,
+                chat=self._chat,
+                target=str(row.get("userId") or ""),
+                query=self._query,
+                relationship=str(row.get("relationship") or "unknown"),
+            ),
+            **({"photo_url": photo} if photo.startswith("https://") and len(photo) < 1024 else {}),
+            **({"role": role[:80]} if role and "@" not in role else {}),
+        }
+
     def _resolve(self, reference: str, kind: str) -> str:
         # The pod resolves its private candidate handle locally. The owning
         # Circle service still revalidates this resource id under the owner.

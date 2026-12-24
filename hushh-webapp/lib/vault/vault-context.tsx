@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { scheduleIdleSteps } from "@/lib/perf/idle-scheduler";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
@@ -1081,7 +1082,7 @@ export function withVaultRequired<T extends object>(
       return (
         <div className="flex items-center justify-center min-h-[200px]">
           <p className="text-muted-foreground">
-            🔒 Vault locked. Please unlock to continue.
+            {vaultUnlockPrompt("to continue.")}
           </p>
         </div>
       );

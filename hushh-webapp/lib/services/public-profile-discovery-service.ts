@@ -138,6 +138,10 @@ async function requestJob(
   const isStatusRead = path === "" && (!params.method || params.method === "GET");
   const generation = getAuthSessionGeneration();
   const tokenKey = params.token.slice(-16);
+  const disabledKey = `disabled:${generation}`;
+  if (isStatusRead && readUnavailableCache(generation, disabledKey)) {
+    return null;
+  }
   if (isStatusRead && readUnavailableCache(generation, tokenKey)) {
     throw new Error("profile_discovery_unavailable");
   }
@@ -155,6 +159,7 @@ async function requestJob(
     });
     const payload = await response.json().catch(() => ({})) as {
       job?: PublicProfileDiscoveryJob | null;
+      enabled?: boolean;
       detail?: { code?: unknown };
     };
     if (!response.ok) {
@@ -167,6 +172,10 @@ async function requestJob(
       const code = typeof payload.detail?.code === "string" ? payload.detail.code : "";
       if (PROFILE_DISCOVERY_ERROR_COPY[code]) throw new Error(PROFILE_DISCOVERY_ERROR_COPY[code]);
       throw new Error("Profile discovery is temporarily unavailable. Please retry.");
+    }
+    if (isStatusRead && payload.enabled === false) {
+      writeUnavailableCache(generation, disabledKey);
+      return null;
     }
     clearUnavailableCache();
     return payload.job ?? null;

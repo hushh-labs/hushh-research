@@ -605,7 +605,7 @@ async def test_pod_drive_discovery_uses_only_connected_authorized_local_schemas(
 def test_hub_bridged_connector_grant_revocation_takes_effect_on_next_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Proof #5: zero-lag connector grant revocation (no 15s stale positive cache)."""
+    """Proof #5: zero-lag connector grant revocation by default, with opt-in bounded TTL."""
     from hushh_mcp.services import pod_connector_credentials as creds
     from hushh_mcp.services.pod_hub_client import PodHubClient
 
@@ -642,3 +642,17 @@ def test_hub_bridged_connector_grant_revocation_takes_effect_on_next_request(
     assert second is None
     assert not creds._HUB_GRANT_CACHE
     assert calls == ["calendar:grant", "calendar:grant"]
+
+    # Opt-in bounded TTL coalesces rapid reads and invalidates immediately on disconnect/reauth.
+    monkeypatch.setenv("HUSHH_POD_HUB_GRANT_TTL_S", "30")
+    creds.invalidate_hub_grant_cache()
+    state["connected"] = True
+    third = creds.active_connector_credential("calendar")
+    fourth_cached = creds.active_connector_credential("calendar")
+    assert third is not None and fourth_cached is third
+    assert calls == ["calendar:grant", "calendar:grant", "calendar:grant"]
+    state["connected"] = False
+    creds.invalidate_hub_grant_cache("calendar")
+    fifth = creds.active_connector_credential("calendar")
+    assert fifth is None
+    assert calls == ["calendar:grant", "calendar:grant", "calendar:grant", "calendar:grant"]

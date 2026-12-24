@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -117,6 +118,20 @@ class PersonalGmailInformationRequestError(RuntimeError):
         self.status_code = status_code
 
 
+def _dark_stage() -> bool:
+    return os.getenv("HUSHH_TRAFFIC_POSTURE", "").strip().lower() == "stage_dark"
+
+
+def require_gmail_request_monitor_available() -> None:
+    """Keep dark revisions off the live writer's queue until strict grants are installed."""
+    if _dark_stage():
+        raise PersonalGmailInformationRequestError(
+            "Personal Gmail monitoring is temporarily unavailable.",
+            code="PERSONAL_GMAIL_INFORMATION_REQUEST_UNAVAILABLE",
+            status_code=503,
+        )
+
+
 @dataclass(frozen=True)
 class _Classification:
     is_information_request: bool
@@ -145,9 +160,17 @@ def _json_value(value: Any, *, fallback: Any) -> Any:
     return decoded if isinstance(decoded, type(fallback)) else fallback
 
 
+def _object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _array(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _header_map(message: dict[str, Any]) -> dict[str, str]:
-    payload = message.get("payload") if isinstance(message.get("payload"), dict) else {}
-    raw_headers = payload.get("headers") if isinstance(payload.get("headers"), list) else []
+    payload = _object(message.get("payload"))
+    raw_headers = _array(payload.get("headers"))
     headers: dict[str, str] = {}
     for item in raw_headers:
         if not isinstance(item, dict):
@@ -172,19 +195,19 @@ def _decode_b64url(value: Any) -> str:
 
 def _iter_parts(payload: dict[str, Any]) -> Iterable[dict[str, Any]]:
     yield payload
-    parts = payload.get("parts") if isinstance(payload.get("parts"), list) else []
+    parts = _array(payload.get("parts"))
     for part in parts:
         if isinstance(part, dict):
             yield from _iter_parts(part)
 
 
 def _message_text(message: dict[str, Any]) -> str:
-    payload = message.get("payload") if isinstance(message.get("payload"), dict) else {}
+    payload = _object(message.get("payload"))
     plain: list[str] = []
     html: list[str] = []
     for part in _iter_parts(payload):
         mime_type = _text(part.get("mimeType")).lower()
-        body = part.get("body") if isinstance(part.get("body"), dict) else {}
+        body = _object(part.get("body"))
         content = _decode_b64url(body.get("data"))
         if not content:
             continue
@@ -197,9 +220,9 @@ def _message_text(message: dict[str, Any]) -> str:
 
 
 def _has_attachments(message: dict[str, Any]) -> bool:
-    payload = message.get("payload") if isinstance(message.get("payload"), dict) else {}
+    payload = _object(message.get("payload"))
     for part in _iter_parts(payload):
-        body = part.get("body") if isinstance(part.get("body"), dict) else {}
+        body = _object(part.get("body"))
         if _text(body.get("attachmentId")):
             return True
     return False
@@ -248,7 +271,7 @@ def _kyc_identity_fields() -> dict[str, dict[str, Any]]:
         logger.warning("gmail.personal_information_request.kyc_registry_unavailable")
         _KYC_IDENTITY_FIELDS = {}
         return _KYC_IDENTITY_FIELDS
-    raw_fields = payload.get("fields") if isinstance(payload, dict) else []
+    raw_fields = _array(_object(payload).get("fields"))
     _KYC_IDENTITY_FIELDS = {
         _text(field.get("id")): field
         for field in raw_fields
@@ -514,6 +537,7 @@ class PersonalGmailInformationRequestService:
         return self._delivery_service or get_gmail_delivery_service()
 
     async def get_preference(self, *, user_id: str) -> dict[str, Any]:
+        require_gmail_request_monitor_available()
         pool = await get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
@@ -541,6 +565,7 @@ class PersonalGmailInformationRequestService:
     async def set_preference(
         self, *, user_id: str, enabled: bool, mailbox_grant_revision: str | None = None
     ) -> dict[str, Any]:
+        require_gmail_request_monitor_available()
         subject = ""
         monitor_history_id = None
         if enabled:
@@ -697,6 +722,7 @@ class PersonalGmailInformationRequestService:
         offset: int = 0,
         view: str = "active",
     ) -> dict[str, Any]:
+        require_gmail_request_monitor_available()
         page_size = max(1, min(int(limit or 25), _MAX_WORKFLOW_LIMIT))
         page_offset = max(0, int(offset or 0))
         status_filter = ["detected"] if view != "activity" else ["ignored", "blocked", "sent"]
@@ -754,6 +780,7 @@ class PersonalGmailInformationRequestService:
         original email, and preserves the workflow's model-classified labels.
         """
 
+        require_gmail_request_monitor_available()
         pool = await get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
@@ -814,6 +841,7 @@ class PersonalGmailInformationRequestService:
     ) -> dict[str, Any]:
         """Run one traceable KYC scan without exposing diagnostics to callers."""
 
+        require_gmail_request_monitor_available()
         run_id = new_kyc_debug_run_id()
         token = bind_kyc_debug_run(run_id)
         try:
@@ -1295,6 +1323,9 @@ class PersonalGmailInformationRequestService:
         The KYC reply writer's capability is bound to an open request, so an
         ignored or answered request stops authorizing identity writes.
         """
+        # Never authorize a PKM write against the legacy writer's open requests.
+        if _dark_stage():
+            return False
         try:
             uuid.UUID(str(workflow_id))
         except ValueError:
@@ -1312,6 +1343,7 @@ class PersonalGmailInformationRequestService:
         sync cursor or worker state.
         """
 
+        require_gmail_request_monitor_available()
         started_at = time.monotonic()
         bounded = max(1, min(int(max_users or 20), _BACKGROUND_USER_LIMIT))
         rows = await self._claim_enabled_users(max_users=bounded)
@@ -1779,6 +1811,7 @@ class PersonalGmailInformationRequestService:
         after current owner authentication and the source/thread fingerprint
         check used by draft preparation and sending.
         """
+        require_gmail_request_monitor_available()
         _workflow, message = await self._validated_workflow_source(
             user_id=user_id,
             workflow_id=workflow_id,
@@ -1800,6 +1833,7 @@ class PersonalGmailInformationRequestService:
         )
 
     async def ignore_workflow(self, *, user_id: str, workflow_id: str) -> dict[str, Any]:
+        require_gmail_request_monitor_available()
         pool = await get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
@@ -1865,6 +1899,7 @@ class PersonalGmailInformationRequestService:
         recipients, subject, and thread metadata.
         """
 
+        require_gmail_request_monitor_available()
         return await self._source_bound_reply(
             user_id=user_id,
             workflow_id=workflow_id,
@@ -1881,6 +1916,7 @@ class PersonalGmailInformationRequestService:
     ) -> dict[str, Any]:
         """Advance the workflow only after the shared delivery boundary sends."""
 
+        require_gmail_request_monitor_available()
         if result.get("state") == "sent":
             pool = await get_pool()
             async with pool.acquire() as conn:
@@ -2269,4 +2305,5 @@ __all__ = [
     "PersonalGmailInformationRequestError",
     "PersonalGmailInformationRequestService",
     "get_personal_gmail_information_request_service",
+    "require_gmail_request_monitor_available",
 ]

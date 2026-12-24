@@ -354,6 +354,24 @@ def _tool_schema_chars(tool_entries: Any) -> int:
     return total
 
 
+# Waits that no model or tool time shows by itself.
+TURN_STAGES = frozenset({"turn_setup", "scope_check", "people_reading", "people_lookup"})
+_MAX_TIMED_STEPS = 24
+# Where code stood in for a reading a model gives or would give. Each use is counted, so the
+# rate can be read (docs/reference/backend-semantic-boundary.md, "Skips").
+SEMANTIC_OVERRIDES = frozenset(
+    {
+        # A message that is only a new time is not sent to the guest reader.
+        "guests_not_read_for_new_time",
+        # The guest reader quoted the hour of "make it 2" as choice 2.
+        "quoted_choice_was_a_new_time",
+        # Memory that says an action happened, with nothing to show that it did.
+        "memory_claim_not_written",
+        "memory_claim_not_recalled",
+    }
+)
+
+
 @dataclass
 class TurnTiming:
     """Counters for one AG-UI run. Holds no identifying records by construction."""
@@ -401,6 +419,13 @@ class TurnTiming:
     model_id: str = "unavailable"
     thinking_level: str = "unavailable"
     pending_model_call_starts: list[float] | None = None
+    # Whole model steps, each tool call and each people stage, in order. Names come from
+    # code, never from the turn. ``model_call_total_ms`` stops at a step's first chunk.
+    model_step_started_at: float | None = None
+    model_steps_ms: list[int] = field(default_factory=list)
+    tool_steps: list[tuple[str, int]] = field(default_factory=list)
+    stages: dict[str, tuple[int, float]] = field(default_factory=dict)
+    semantic_overrides: dict[str, int] = field(default_factory=dict)
     prompt_chars_peak: int | None = None
     tool_schema_chars_peak: int | None = None
     history_items_peak: int | None = None
@@ -451,6 +476,7 @@ class TurnTiming:
         if self.pending_model_call_starts is None:
             self.pending_model_call_starts = []
         self.pending_model_call_starts.append(now)
+        self.model_step_started_at = now
         config = getattr(request, "config", None)
         # A count is cheap and carries nothing private; it shows how many tools every
         # model step is asked to weigh (the sizes below stay behind the detailed switch).
@@ -505,6 +531,11 @@ class TurnTiming:
         if starts:
             started_at = starts.pop(0)
             self.model_call_total_ms += (time.perf_counter() - started_at) * 1000
+        step_started = self.model_step_started_at
+        if step_started is not None and not getattr(response, "partial", False):
+            self.model_step_started_at = None
+            if len(self.model_steps_ms) < _MAX_TIMED_STEPS:
+                self.model_steps_ms.append(round((time.perf_counter() - step_started) * 1000))
         self.record_usage_metadata(getattr(response, "usage_metadata", None))
 
     def record_usage_metadata(self, usage: Any) -> None:
@@ -631,6 +662,27 @@ class TurnTiming:
             bounded_ms = 0.0
         self.preroute_ms = max(0.0, bounded_ms)
 
+    def record_tool_step(self, name: str, elapsed_ms: int) -> None:
+        if len(self.tool_steps) < _MAX_TIMED_STEPS:
+            self.tool_steps.append((name, elapsed_ms))
+
+    def record_stage(self, stage: str, elapsed_ms: float) -> None:
+        """Add one timed stage. An unknown name is dropped, so no other text can be logged."""
+        if stage in TURN_STAGES:
+            count, total = self.stages.get(stage, (0, 0.0))
+            self.stages[stage] = (count + 1, total + max(0.0, float(elapsed_ms)))
+
+    def step_snapshot(self) -> str:
+        """``model_steps_ms=3511,3383 tool_steps_ms=calendar_events:402 stages_ms=...``."""
+        overrides = (f"{kind}:{count}" for kind, count in self.semantic_overrides.items())
+        stages = (f"{name}:{round(ms)}/{count}" for name, (count, ms) in self.stages.items())
+        return (
+            f"model_steps_ms={','.join(map(str, self.model_steps_ms)) or 'none'} "
+            f"tool_steps_ms={','.join(f'{name}:{ms}' for name, ms in self.tool_steps) or 'none'} "
+            f"stages_ms={','.join(stages) or 'none'} "
+            f"semantic_overrides={','.join(overrides) or 'none'}"
+        )
+
     def set_thinking_level(self, level: str) -> None:
         """Record a bounded enum thinking level without logging free-form text."""
         normalized = str(level or "").strip().upper()
@@ -747,7 +799,7 @@ class TurnTiming:
             "prefetch_hit=%s skill_load_ms=%s portfolio_bounce_ms=%s quote_fetch_ms=%s "
             "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s container_mem_mb=%s pre_stream_ms=%s "
             "workspace_settle_ms=%s pre_model_write_ms=%s pre_model_write_count=%s "
-            "session_write_skipped_count=%s request_build_other_ms=%s",
+            "session_write_skipped_count=%s request_build_other_ms=%s %s",
             self.head,
             self.run,
             _ms_since(self.started_at, self.first_visible_at),
@@ -813,6 +865,7 @@ class TurnTiming:
             self.pre_model_write_count,
             self.session_write_skipped_count,
             self.request_build_other_ms(),
+            self.step_snapshot(),
         )
 
 
@@ -936,7 +989,13 @@ class TimedADKAgent(ADKAgent):
             process_turn=next(_PROCESS_TURNS),
             path_warmed=_TURN_PATH_WARMED.is_set(),
         )
+        from hushh_mcp.one_adk.finance_market_tools import (
+            enter_turn_quote_snapshot,
+            reset_turn_quote_snapshot,
+        )
+
         timing_context = _CURRENT_TURN.set(timing)
+        quote_snapshot_context = enter_turn_quote_snapshot()
         # Set before the bridge starts its background task, which copies this
         # context and so shares the same watch object.
         detach_watch = self._detach_watch(input)
@@ -1055,6 +1114,7 @@ class TimedADKAgent(ADKAgent):
                 detach_watch.resolved.set()
             # A finalizer may close this generator from another Context; one
             # failed reset must not skip the other.
+            reset_turn_quote_snapshot(quote_snapshot_context)
             with contextlib.suppress(ValueError):
                 _CURRENT_TURN_IDENTITY.reset(turn_identity_context)
             with contextlib.suppress(ValueError):
@@ -1233,7 +1293,13 @@ def native_turn_timing(run_id: str) -> Iterator[TurnTiming]:
         process_turn=next(_PROCESS_TURNS),
         path_warmed=_TURN_PATH_WARMED.is_set(),
     )
+    from hushh_mcp.one_adk.finance_market_tools import (
+        enter_turn_quote_snapshot,
+        reset_turn_quote_snapshot,
+    )
+
     token = _CURRENT_TURN.set(timing)
+    quote_token = enter_turn_quote_snapshot()
     try:
         yield timing
     except (asyncio.CancelledError, GeneratorExit):
@@ -1251,6 +1317,7 @@ def native_turn_timing(run_id: str) -> Iterator[TurnTiming]:
         except Exception:
             logger.warning("one_agent_chat_turn_timing_failed")
         # A finalizer may close the stream from another Context.
+        reset_turn_quote_snapshot(quote_token)
         with contextlib.suppress(ValueError):
             _CURRENT_TURN.reset(token)
 
@@ -1344,6 +1411,31 @@ def record_finance_stage(stage: str, elapsed_ms: float) -> None:
     timing = _CURRENT_TURN.get()
     if timing is not None:
         timing.record_finance_stage(stage, elapsed_ms)
+
+
+@contextlib.contextmanager
+def turn_stage(stage: str) -> Iterator[None]:
+    """Time one named stage of the current turn. Outside a turn it does nothing."""
+    started_at = time.perf_counter()
+    try:
+        yield
+    finally:
+        timing = _CURRENT_TURN.get()
+        if timing is not None:
+            timing.record_stage(stage, (time.perf_counter() - started_at) * 1000)
+
+
+def record_semantic_override(kind: str, count: int = 1) -> None:
+    """Count one place where code stood in for a model's reading. Never any of the words.
+
+    Logged on its own as well, because memory is also read and written outside a turn.
+    """
+    if kind not in SEMANTIC_OVERRIDES or count < 1:
+        return
+    logger.info("one.semantic_override kind=%s count=%d", kind, count)
+    timing = _CURRENT_TURN.get()
+    if timing is not None:
+        timing.semantic_overrides[kind] = timing.semantic_overrides.get(kind, 0) + count
 
 
 def record_finance_thinking_level(level: str) -> None:
@@ -1602,6 +1694,8 @@ def _log_tool_outcome(
     from api.middlewares.observability import get_request_id
 
     timing = _CURRENT_TURN.get()
+    if timing is not None:
+        timing.record_tool_step(_sanitize_tool_name(tool), max(0, int(latency_ms)))
     run = _sanitize_correlation_id(timing.run if timing is not None else None)
     request_id = _sanitize_correlation_id(get_request_id())
     # Pre-format into record.msg (with empty record.args) after strict field-level

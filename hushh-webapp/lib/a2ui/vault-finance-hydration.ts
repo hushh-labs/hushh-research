@@ -29,7 +29,7 @@ import {
   subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
-import type { A2uiJsonObject, A2uiSurface } from "./surface-store";
+import type { A2uiComponent, A2uiJsonObject, A2uiSurface } from "./surface-store";
 
 export const HYDRATED_FINANCE_SURFACE_KINDS = new Set([
   "finance_portfolio",
@@ -428,6 +428,143 @@ function buildMarketDataModel(baseline: KaiHomeInsightsV2 | null): A2uiJsonObjec
  * from the unlocked client Vault & warm market cache without mutating active-bridge state
  * or requiring VaultProvider in isolated unit tests.
  */
+const OPTIMIZER_CASH_SYMBOLS = new Set([
+  "CASH",
+  "USD",
+  "SPAXX",
+  "VMFXX",
+  "SWVXX",
+  "FDRXX",
+  "MMF",
+  "FCASH",
+  "CORE",
+  "SWGXX",
+  "SPRXX",
+]);
+
+function buildVaultOptimizerHealthRadar(
+  data: KaiFinancialResource,
+  riskProfile: string,
+): Array<{ dimension: string; score: number; detail: string }> | null {
+  const portfolio = data.activePortfolio;
+  if (!portfolio) return null;
+  const holdings = (portfolio.holdings ?? []).filter(
+    (h) => !("pending_delete" in h && (h as { pending_delete?: boolean }).pending_delete === true),
+  );
+  if (holdings.length === 0) return null;
+
+  let holdingsSum = 0;
+  let cashValue = Number(portfolio.cash_balance ?? portfolio.account_summary?.cash_balance ?? 0) || 0;
+  let hasCashRow = false;
+  let hasBonds = false;
+  let hasIntl = false;
+  let losersCount = 0;
+  let losingWeightVal = 0;
+  const equityWeights: number[] = [];
+
+  for (const h of holdings) {
+    const sym = String(h.symbol ?? "").trim().toUpperCase();
+    const mv = Math.max(0, Number(h.market_value ?? 0) || 0);
+    holdingsSum += mv;
+    const isCash =
+      Boolean((h as { is_cash_equivalent?: boolean }).is_cash_equivalent) ||
+      OPTIMIZER_CASH_SYMBOLS.has(sym) ||
+      String(h.asset_type ?? "").toLowerCase().includes("cash");
+    if (isCash) {
+      hasCashRow = true;
+      continue;
+    }
+    equityWeights.push(mv);
+    const hint = `${h.asset_type ?? ""} ${h.sector ?? ""} ${h.name ?? ""}`.toLowerCase();
+    if (hint.includes("bond") || hint.includes("fixed income") || hint.includes("treasury")) {
+      hasBonds = true;
+    }
+    if (hint.includes("international") || hint.includes("emerging") || hint.includes("global")) {
+      hasIntl = true;
+    }
+    const gl = typeof h.unrealized_gain_loss === "number" ? h.unrealized_gain_loss : null;
+    const glPct = typeof h.unrealized_gain_loss_pct === "number" ? h.unrealized_gain_loss_pct : null;
+    if ((gl !== null && gl < 0) || (glPct !== null && glPct < 0)) {
+      losersCount += 1;
+      losingWeightVal += mv;
+    }
+  }
+  if (hasCashRow && cashValue <= 0) {
+    cashValue = holdings.reduce((acc, h) => {
+      const sym = String(h.symbol ?? "").trim().toUpperCase();
+      const isCash =
+        Boolean((h as { is_cash_equivalent?: boolean }).is_cash_equivalent) ||
+        OPTIMIZER_CASH_SYMBOLS.has(sym);
+      return acc + (isCash ? Math.max(0, Number(h.market_value ?? 0) || 0) : 0);
+    }, 0);
+  }
+  const totalValue = Math.max(
+    Number(portfolio.total_value ?? 0) || 0,
+    holdingsSum + (hasCashRow ? 0 : Math.max(0, cashValue)),
+  );
+  if (totalValue <= 0) return null;
+
+  const sortedPcts = equityWeights
+    .map((mv) => (mv / totalValue) * 100)
+    .sort((a, b) => b - a);
+  const topWeight = sortedPcts[0] ?? 0;
+  const top3Weight = sortedPcts.slice(0, 3).reduce((a, b) => a + b, 0);
+  const top5Weight = sortedPcts.slice(0, 5).reduce((a, b) => a + b, 0);
+  const cashPct = (Math.max(0, cashValue) / totalValue) * 100;
+  const positionCount = holdings.length;
+
+  let baseDiv = Math.min(92, Math.max(20, positionCount * 6.5));
+  if (!hasBonds && !hasIntl) baseDiv -= 12;
+  else if (!hasBonds || !hasIntl) baseDiv -= 6;
+  const diversificationScore = Math.min(100, Math.max(20, Math.round(baseDiv)));
+
+  const singlePen = Math.max(0, topWeight - 12) * 2.0;
+  const top5Pen = Math.max(0, top5Weight - 45) * 0.9;
+  const concentrationScore = Math.min(100, Math.max(15, Math.round(100 - singlePen - top5Pen)));
+
+  const cashTarget = riskProfile === "conservative" ? 10.0 : 5.0;
+  const cashScore =
+    cashPct < cashTarget
+      ? Math.min(100, Math.max(35, Math.round(100 - (cashTarget - cashPct) * 28.0)))
+      : Math.min(100, Math.max(35, Math.round(100 - (cashPct - cashTarget) * 2.5)));
+
+  const losingWeightPct = (losingWeightVal / totalValue) * 100;
+  const downsideScore = Math.min(
+    100,
+    Math.max(25, Math.round(100 - losersCount * 7.5 - Math.max(0, losingWeightPct - 15) * 0.6)),
+  );
+
+  const assetNote =
+    hasBonds && hasIntl
+      ? `${positionCount} holdings · bonds & intl present`
+      : !hasBonds && !hasIntl
+        ? `${positionCount} holdings · no bonds or intl`
+        : `${positionCount} holdings · ${!hasBonds ? "no bonds" : "no international"}`;
+
+  return [
+    { dimension: "Diversification", score: diversificationScore, detail: assetNote },
+    {
+      dimension: "Concentration",
+      score: concentrationScore,
+      detail: `Top ${topWeight.toFixed(1)}% · Top 3 ${top3Weight.toFixed(1)}%`,
+    },
+    { dimension: "Cash buffer", score: cashScore, detail: `${cashPct.toFixed(1)}% cash` },
+    {
+      dimension: "Downside protection",
+      score: downsideScore,
+      detail: `${losersCount} position(s) below what you paid`,
+    },
+  ];
+}
+
+function parseFormattedSpotNumber(label: string | null): number | null {
+  if (!label) return null;
+  const cleaned = label.replace(/[^0-9.-]/g, "");
+  if (!cleaned) return null;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
 export function useA2uiVaultFinanceHydration(
   surface: A2uiSurface,
   portfolioConversationId?: string,
@@ -437,6 +574,7 @@ export function useA2uiVaultFinanceHydration(
   const needsHydration = Boolean(surfaceKind && HYDRATED_FINANCE_SURFACE_KINDS.has(surfaceKind));
   const needsVault =
     surfaceKind === "finance_portfolio" ||
+    surfaceKind === "portfolio_optimizer" ||
     surfaceKind === "plaid_cashflow" ||
     surfaceKind === "stock_preview" ||
     surfaceKind === "portfolio_picker" ||
@@ -658,6 +796,21 @@ export function useA2uiVaultFinanceHydration(
       }
     }
 
+    if (
+      surfaceKind === "portfolio_optimizer" &&
+      isUnlocked &&
+      effectiveFinancialData &&
+      (!Array.isArray(nextDataModel.healthRadar) || nextDataModel.healthRadar.length === 0)
+    ) {
+      const profile =
+        typeof nextDataModel.riskProfile === "string" ? nextDataModel.riskProfile : "balanced";
+      const hydratedRadar = buildVaultOptimizerHealthRadar(effectiveFinancialData, profile);
+      if (hydratedRadar && hydratedRadar.length > 0) {
+        nextDataModel.healthRadar = hydratedRadar;
+        mutated = true;
+      }
+    }
+
     if (surfaceKind === "stock_preview") {
       const ticker =
         typeof surface.dataModel.ticker === "string"
@@ -694,20 +847,119 @@ export function useA2uiVaultFinanceHydration(
           prevStock.change !== "Ready for analysis"
             ? prevStock.change
             : null;
+        // Prefer the backend turn's exact seeded quote over stale market-home movers cache
+        // so card spot price and holding value match the turn's prose to the exact penny.
+        const resolvedPriceLabel =
+          seededPrice ??
+          (quote && typeof quote.price === "number"
+            ? formatMoney(quote.price, "USD")
+            : "Delayed quote");
+        const resolvedChangeLabel =
+          seededChange ?? (quote ? formatPct(quote.changePct) : "Ready for analysis");
+
+        let positionSummary = "Not held in active portfolio";
+        let positionDelta = "";
+        if (!isUnlocked) {
+          positionSummary = "Vault locked";
+        } else if (holding) {
+          const holdingCurrency = holding.facts.currency ?? view?.currency ?? "USD";
+          const surfaceCurrency =
+            typeof surface.dataModel.currency === "string"
+              ? surface.dataModel.currency.trim().toUpperCase()
+              : "USD";
+          const seededSpot = parseFormattedSpotNumber(seededPrice);
+          const qty = typeof holding.facts.quantity === "number" ? holding.facts.quantity : null;
+          const costBasis =
+            typeof holding.facts.cost_basis === "number" && holding.facts.cost_basis > 0
+              ? holding.facts.cost_basis
+              : null;
+          const canDeriveFromSpot =
+            seededSpot !== null &&
+            qty !== null &&
+            qty > 0 &&
+            holdingCurrency.toUpperCase() === surfaceCurrency;
+          const effectiveMarketValue = canDeriveFromSpot
+            ? Math.round(seededSpot * qty * 100) / 100
+            : holding.facts.market_value;
+          const effectiveGain =
+            canDeriveFromSpot && costBasis !== null && effectiveMarketValue !== null
+              ? Math.round((effectiveMarketValue - costBasis) * 100) / 100
+              : typeof holding.facts.unrealized_gain === "number"
+                ? holding.facts.unrealized_gain
+                : null;
+          const effectiveGainPct =
+            effectiveGain !== null && costBasis !== null && costBasis > 0
+              ? (effectiveGain / costBasis) * 100
+              : typeof holding.facts.unrealized_gain_pct === "number"
+                ? holding.facts.unrealized_gain_pct
+                : null;
+
+          positionSummary = formatMoney(effectiveMarketValue, holdingCurrency);
+          if (effectiveGain !== null && effectiveGainPct !== null) {
+            const sign = effectiveGain >= 0 ? "+" : "-";
+            positionDelta = `${sign}${formatMoney(Math.abs(effectiveGain), holdingCurrency)} (${formatPct(effectiveGainPct)})`;
+          } else if (effectiveGainPct !== null) {
+            positionDelta = formatPct(effectiveGainPct);
+          }
+        }
+
         nextDataModel.stock = {
           ...prevStock,
-          price:
-            quote && typeof quote.price === "number"
-              ? formatMoney(quote.price, "USD")
-              : (seededPrice ?? "Delayed quote"),
-          change: quote ? formatPct(quote.changePct) : (seededChange ?? "Ready for analysis"),
-          positionSummary: !isUnlocked
-            ? "Vault locked"
-            : holding
-              ? formatMoney(holding.facts.market_value, holding.facts.currency ?? view?.currency ?? "USD")
-              : "Not held in active portfolio",
+          price: resolvedPriceLabel,
+          change: resolvedChangeLabel,
+          positionSummary,
+          positionDelta,
         };
         mutated = true;
+
+        // Enrich bare-ticker subtitles (e.g. "SBSI · Buy") from the owner's vault
+        // holding name and ensure legacy stock_preview cards also bind positionDelta.
+        const holdingDisplayName =
+          holding &&
+          typeof holding.facts.name === "string" &&
+          holding.facts.name.trim().length > 0 &&
+          holding.facts.name.trim().toUpperCase() !== ticker &&
+          holding.facts.name.trim().toLowerCase() !== "holding"
+            ? holding.facts.name.trim()
+            : null;
+        if (holdingDisplayName || positionDelta) {
+          let nextComponents: Map<string, A2uiComponent> | null = null;
+          for (const [compId, comp] of surface.components.entries()) {
+            if (
+              holdingDisplayName &&
+              comp.component === "SurfaceCard" &&
+              typeof comp.subtitle === "string"
+            ) {
+              const trimmedSub = comp.subtitle.trim();
+              const updatedSub =
+                trimmedSub.toUpperCase() === ticker
+                  ? holdingDisplayName
+                  : trimmedSub.toUpperCase().startsWith(`${ticker} ·`)
+                    ? `${holdingDisplayName}${trimmedSub.slice(ticker.length)}`
+                    : null;
+              if (updatedSub && updatedSub !== comp.subtitle) {
+                if (!nextComponents) nextComponents = new Map(surface.components);
+                nextComponents.set(compId, { ...comp, subtitle: updatedSub });
+              }
+            } else if (positionDelta && comp.component === "MetricStrip") {
+              let stripChanged = false;
+              const updatedItems = comp.items.map((item) => {
+                if (item.label === "Your holding" && item.delta === undefined) {
+                  stripChanged = true;
+                  return { ...item, delta: { "@path": "/stock/positionDelta" } };
+                }
+                return item;
+              });
+              if (stripChanged) {
+                if (!nextComponents) nextComponents = new Map(surface.components);
+                nextComponents.set(compId, { ...comp, items: updatedItems });
+              }
+            }
+          }
+          if (nextComponents) {
+            return { ...surface, components: nextComponents, dataModel: nextDataModel };
+          }
+        }
       }
     }
 

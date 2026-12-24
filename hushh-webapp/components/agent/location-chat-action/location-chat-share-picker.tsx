@@ -183,8 +183,8 @@ export function LocationChatSharePicker({ token, ownerId, initialMode = "share_l
 
   return <section aria-label={requesting ? "Choose whose location to request" : "Choose who can see your location"} className="space-y-3 rounded-2xl border bg-card p-4 text-card-foreground">
     <div>
-      <h3 className="text-base font-semibold">{requesting ? "Ask for location" : checkIn ? "Private check-in" : "Share privately"}</h3>
-      <p className="text-sm text-muted-foreground">{requesting ? "Choose people or Circles, then review your request. Each person decides whether to share." : checkIn ? "Choose who gets your check-in." : "Choose people or Circles, then review who can see your location."}</p>
+      <h3 className="text-base font-semibold">{requesting ? "Ask for location" : "Share privately"}</h3>
+      <p className="text-sm text-muted-foreground">{requesting ? "Choose people or Circles, then review your request. Each person decides whether to share." : "Choose people or Circles, then review who can see your location."}</p>
     </div>
     <Input type="search" value={query} aria-label="Search connections and Circles" placeholder="Search connections and Circles"
       onChange={(event) => search(event.target.value)} />

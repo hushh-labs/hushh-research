@@ -44,6 +44,9 @@ def test_a_private_reply_logs_one_line_with_its_timings(chat, caplog):  # noqa: 
     for measured in ("first_visible_ms", "first_answer_token_ms", "session_ms", "elapsed_ms"):
         assert int(_value(line, measured)) >= 0
     assert int(_value(line, "tools_peak")) > 0
+    # A slow turn shows where it went: setup, then each model step and tool call.
+    assert re.fullmatch(r"turn_setup:\d+/1", _value(line, "stages_ms"))
+    assert re.fullmatch(r"\d+", _value(line, "model_steps_ms"))
     for private in ("chat-timed", "uid-1", "search for a phone", "Here you go"):
         assert private not in line
 

@@ -499,7 +499,7 @@ async def test_background_read_on_a_stopped_agent_never_claims(monkeypatch):
             _READINESS,
             "api/one/pod/goals-plan",
             "api/one/pod/connectors/gmail/accounts",
-            "api/one/pod/connectors/calendar",
+            "api/one/pod/connectors/drive",
         ):
             response = await client.get(f"/u/alice/{path}", headers=_auth("alice"))
             assert response.status_code == 503, path
@@ -521,6 +521,8 @@ async def test_background_read_on_a_stopped_agent_never_claims(monkeypatch):
     [
         ("POST", _CHAT),
         ("GET", "health"),
+        ("GET", "api/one/pod/connectors/calendar"),
+        ("GET", "api/one/pod/connectors/calendar/accounts"),
         ("PUT", "api/one/pod/goals-plan"),
         ("POST", "api/one/pod/actions/gmail/proposals"),
     ],

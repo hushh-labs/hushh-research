@@ -12,5 +12,7 @@ export function notifyCalendarChanged(ownerId: string) {
   invalidateInvitationSnapshots(ownerId);
   invalidateInsightsSnapshots(ownerId);
   invalidateScheduleSnapshots(ownerId);
+  CacheService.getInstance().invalidatePattern("calendar_prep_range_");
+  CacheService.getInstance().invalidatePattern("calendar_booking_workspace_");
   CacheService.getInstance().set(calendarRefreshKey(ownerId), Date.now(), 60_000);
 }
