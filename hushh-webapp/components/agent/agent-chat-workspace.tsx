@@ -101,15 +101,11 @@ import {
   resolveConnectSendRequestProposal,
 } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
-import { useMediaQuery } from "@hushh/morphy/ui/use-media-query";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
-import {
-  formatOwnerModelCompactLabel,
-  formatOwnerModelDisplayLabel,
-  OneModelConnection,
-  OneModelProviderIcon,
-} from "@/components/agent/one-model-connection";
+import { runModelRuntimeAction, runModelSwitchWhenReady } from "@/components/agent/model-runtime-actions";
+import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
+import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
 import {
   recordAgentActionRun,
@@ -233,9 +229,7 @@ import {
   AudioLines,
   ChevronDown,
   ChevronLeft,
-  Cloud,
   KeyRound,
-  Laptop,
   LogIn,
   Send,
   StopSquare,
@@ -288,17 +282,9 @@ import {
   transitionConnectionsDrawer,
   type ConnectionsDrawerMode,
 } from "@/components/agent/agent-connections-drawer";
-import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
 import {
   mergeScopeItems,
 } from "@/lib/consent/consent-scope-items";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { EmailDraftCard, type GmailDraftSaveState } from "@/components/agent/email-draft-card";
 import { type EmailDraftPrimaryAction, type GmailSendReadiness } from "@/lib/agent/email-draft-tool-result";
 import {
@@ -432,7 +418,7 @@ import {
   useAgentDockHost,
 } from "@/components/agent/agent-dock";
 import { useNativeDockPort, useNativeDockPorts } from "@/components/agent/native-dock-port";
-import { NativeChatChrome, NativeHistoryClose, NativeHistoryOpener, type NativeChatChromeHandle } from "@/components/app-ui/native-chat-chrome";
+import { NativeHistoryClose, NativeHistoryOpener, type NativeChatChromeHandle } from "@/components/app-ui/native-chat-chrome";
 import { useOptionalLocationCommand } from "@/components/agent/location-command-provider";
 import {
   useOneVoiceCommandsEnabled,
@@ -860,7 +846,7 @@ import {
   chatHeaderSubtitle,
 } from "./workspace/agent-bubble";
 import { ChatOpeningPlaceholder } from "@/components/agent/chat-opening-placeholder";
-import { CHAT_JUMP_CLASSNAME, CHAT_MODEL_PICKER_CLASSNAME, CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME, OneChatBubble } from "@/components/agent/chat-message-styles";
+import { CHAT_JUMP_CLASSNAME, CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME, OneChatBubble } from "@/components/agent/chat-message-styles";
 import {
   ChatAuxiliarySectionErrorBoundary,
   ChatTranscriptRowErrorBoundary,
@@ -1895,10 +1881,6 @@ export function AgentChatWorkspace({
   const pathname = usePathname();
   const isCanonicalChatActive = pathname === ROUTES.HOME;
   const isCanonicalChatRoute = retainedCanonicalRoot || isCanonicalChatActive;
-  // Default compact during hydration: never flash a second header track on
-  // phones. Resizing retires the old Select instead of leaving an owned popup
-  // attached to a hidden trigger. Both placements use the same operation owner.
-  const hasInlineModelPicker = useMediaQuery("(min-width: 640px) and (min-height: 640px), (min-width: 960px)");
   const agentDockHost = useAgentDockHost();
   const agentDockFrame = useAgentDockFrame();
   const nativeDockPorts = useNativeDockPorts();
@@ -2044,16 +2026,9 @@ export function AgentChatWorkspace({
       queueWarmingSignalRef.current?.();
     }
   }, [chatWake.isWarmingUp, chatWake.livePresence, chatWake.state]);
-  // Puppy One is mounted on FIRST use and hidden thereafter, never unmounted.
-  // Unmounting it destroyed the whole on-device conversation and its Hermes
-  // session on every glance at One, which is exactly what the comment beside
-  // One's own transcript says must not happen to a turn in flight. Lazy,
-  // because a workspace that never opens Puppy must still cost the loopback
-  // gateway and the trusted-device list nothing.
+  // Retain the Puppy transcript and its Hermes session across runtime switches.
+  // The shell can prewarm while idle. Opening the menu reads shared link status.
   const [puppyEverOpened, setPuppyEverOpened] = useState(false);
-  // Prewarm the retained Puppy shell quietly on browser idle (active={false}
-  // ensures zero loopback/gateway network polling until actually switched to)
-  // so even the very first tap on the Cloud / Local toggle runs strictly on GPU.
   useEffect(() => {
     if (puppyEverOpened || !puppyLiveOnBuild || !isCanonicalChatActive || !isVaultUnlocked) {
       return;
@@ -2212,9 +2187,7 @@ export function AgentChatWorkspace({
     });
   }, [transcriptOccluder, beginTranscriptProgrammaticScroll]);
   const enterPuppySurface = useCallback(() => {
-    // Flip the visual GPU cross-slide on Frame 1; run the unconditional voice
-    // stop right after the frame is queued so tapping the Cloud/Local pill
-    // stays 120fps smooth while never leaving a microphone lease behind.
+    // Queue the surface change first, then release the cloud microphone lease.
     setPuppyEverOpened(true);
     setAgentSurface("puppy");
     if (typeof queueMicrotask === "function") {
@@ -2298,7 +2271,8 @@ export function AgentChatWorkspace({
   const pendingDriveSearchSelectionRef = useRef<typeof pendingDriveSearchSelection>(null);
   // Which model runs this person's agent. The catalog is served, so a new
   // generation appears here without a client release.
-  const { modelPreference, modelPreferenceSaving, handleOneModelChange } = useOneModelPreference(user, isCanonicalChatActive && !isPuppySurface && isVaultUnlocked);
+  const { modelPreference, modelPreferenceSaving, handleOneModelChange } = useOneModelPreference(user, isCanonicalChatActive && isVaultUnlocked);
+
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedAgentPrompt[]>([]);
   // A sent prompt shows in the transcript, never twice in the queued stack.
   const queuedStackPrompts = useMemo(
@@ -3100,7 +3074,6 @@ export function AgentChatWorkspace({
   const historyDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const profileTriggerPointerDownAtRef = useRef(0);
   const historyChromeRef = useRef<NativeChatChromeHandle | null>(null);
-  const agentSurfaceFocusRef = useRef<HTMLButtonElement | null>(null);
   const historyPrefersNativeFocus = useRef(false);
   const restoreHistoryFocus = useCallback(() => {
     void historyChromeRef.current?.restoreFocus(historyPrefersNativeFocus.current);
@@ -3705,6 +3678,10 @@ export function AgentChatWorkspace({
     vaultOwnerToken &&
     tokenIsFresh,
   );
+  const [runtimeMenuOwner, setRuntimeMenuOwner] = useState<string | null>(null);
+  const runtimeKey = JSON.stringify([renderedWorkspaceOwnerId, chatChromeContext, hasChatAccess]);
+  const runtimeEnabled = isCanonicalChatActive && hasChatAccess;
+  const pickerLink = usePuppyLink(runtimeEnabled && puppyLiveOnBuild && runtimeMenuOwner === runtimeKey);
   useEffect(() => {
     if (hasChatAccess) return;
     driveCompilationAbortRef.current?.abort();
@@ -3997,12 +3974,6 @@ export function AgentChatWorkspace({
     voiceActive ||
     specialistBusy ||
     queuedPrompts.length > 0;
-  // Whether this person has more than one cloud model to choose between. The
-  // header reserves the picker's slot on this, and renders the control itself
-  // only in One: see the comment at the slot.
-  const canPickOneModel = Boolean(
-    modelPreference && modelPreference.choices.length > 1,
-  );
   const isAgentWaking =
     !isPuppySurface &&
     !authLoading &&
@@ -8474,6 +8445,38 @@ export function AgentChatWorkspace({
       };
     },
     [applicationOwnerId, captureWalletChat, getVaultOwnerToken, openInlineWalletAddWidget, vaultKey],
+  );
+
+  const changeChatRuntime = (next: AgentChatSurface) => {
+    if (next === "puppy") enterPuppySurface();
+    else setAgentSurface(next);
+  };
+  const runtimeControls = {
+    surface: agentSurface,
+    preference: modelPreference,
+    saving: modelPreferenceSaving,
+    puppyLive: puppyLiveOnBuild,
+    onSurfaceChange: changeChatRuntime,
+    onModelChange: handleOneModelChange,
+  };
+  const runtimeControlsRef = useRef(runtimeControls);
+  useEffect(() => {
+    runtimeControlsRef.current = runtimeControls;
+  });
+  useLocalOnboardingActionHandler(
+    "chat.switch_to_puppy",
+    (slots) => runModelRuntimeAction("chat.switch_to_puppy", slots, runtimeControls),
+    { enabled: runtimeEnabled },
+  );
+  useLocalOnboardingActionHandler(
+    "chat.switch_to_one",
+    (slots) => runModelRuntimeAction("chat.switch_to_one", slots, runtimeControls),
+    { enabled: runtimeEnabled },
+  );
+  useLocalOnboardingActionHandler(
+    "chat.switch_model",
+    (slots, context) => runModelSwitchWhenReady(slots, () => runtimeControlsRef.current, context?.signal),
+    { enabled: runtimeEnabled },
   );
 
   useLocalOnboardingActionHandler(
@@ -15969,14 +15972,30 @@ export function AgentChatWorkspace({
       latestResponseScope.current === responseScope && isVaultSessionEpochCurrent(vaultSessionEpoch);
     if (
       !current() ||
-      suggestionsDisabled ||
-      latestSuggestionBlocked.current
+      pendingSuggestionScope === responseScope
     ) {
+      return;
+    }
+    const restoreDraft = () => {
+      if (current()) setInput((draft) => draft || prompt);
+    };
+    if (suggestionBlocked || latestSuggestionBlocked.current) {
+      // A handoff such as Check with One may already be consumed. Leave it
+      // editable without clearing attachments or starting another turn.
+      const canRestoreToComposer = Boolean(
+        isVaultUnlocked &&
+          applicationOwnerId &&
+          workspaceOwnerIdRef.current === applicationOwnerId &&
+          snapshotValidatedAuthSessionOwner()?.userId === applicationOwnerId,
+      );
+      if (canRestoreToComposer) {
+        restoreDraft();
+      }
       const feedback = resolveSuggestionRefusalFeedback({
         ...latestSuggestionBlockStateRef.current,
         vaultCurrent: isVaultSessionEpochCurrent(vaultSessionEpoch),
         scopeCurrent: latestResponseScope.current === responseScope,
-        savedToComposer: false,
+        savedToComposer: canRestoreToComposer,
       });
       toast.info(feedback);
       return;
@@ -16006,7 +16025,7 @@ export function AgentChatWorkspace({
     const restorePrompt = (reason?: GuardedTurnRefusalReason) => {
       clearSelectedFollowUp();
       const canRestoreToComposer = current();
-      if (canRestoreToComposer) setInput((draft) => draft || prompt);
+      restoreDraft();
       if (reason === "suggestion_blocked") {
         const feedback = resolveSuggestionRefusalFeedback({
           ...latestSuggestionBlockStateRef.current,
@@ -17931,7 +17950,7 @@ export function AgentChatWorkspace({
                 <ShellActionSurface
                   variant="icon" ripple={false}
                   data-agent-chat-one-profile-trigger
-                  aria-label={isPuppySurface ? "Open Puppy One and agent controls" : "Open One profile"}
+                  aria-label={isPuppySurface ? "Open Puppy One profile" : "Open One profile"}
                   aria-haspopup="dialog"
                   ref={oneProfileTriggerRef}
                   aria-expanded={isOneProfileOpen}
@@ -17950,7 +17969,7 @@ export function AgentChatWorkspace({
                 aria-describedby={isPuppySurface ? undefined : agentHeaderStatusId}
                 role="button"
                 tabIndex={0}
-                aria-label={isPuppySurface ? "Open Puppy One status and switch agent" : `Open ${oneDisplayName} status and profile`}
+                aria-label={isPuppySurface ? "Open Puppy One status and profile" : `Open ${oneDisplayName} status and profile`}
                 aria-haspopup="dialog"
                 aria-expanded={isOneProfileOpen}
                 onClick={() => {
@@ -17981,143 +18000,19 @@ export function AgentChatWorkspace({
             </div>
 
             <div data-agent-chat-header-region="actions" className="flex shrink-0 items-center gap-2">
-              {/*
-                Order is picker, toggle, profile, and it is load-bearing. The
-                toggle is anchored to the profile button at the right edge, so
-                the current model picker appearing or disappearing during
-                a surface change cannot slide the toggle out from
-                under the thumb that just pressed it. That used to be held by a
-                fixed-width slot reserved for the picker, which cost ~70px of
-                dead space beside the toggle at every width and, on a phone,
-                was the width that pushed the identity under the toggle.
-              */}
-              {/* One's model picker names the CLOUD model and writes One's
-                  preference. In Puppy One it would assert a Gemini is running
-                  on the owner's machine, and choosing an item would silently
-                  rewrite the other agent's model with no visible consequence
-                  on the screen being looked at. Gated, not merely hidden: the
-                  write must not stay reachable from the on-device surface. */}
-              {isPuppySurface && puppyLiveOnBuild && hasInlineModelPicker ?
-                <div ref={setPuppyPickerHost} data-puppy-inline-picker className="flex min-w-0 items-center" /> : null}
-              {!canPickOneModel && modelPreference?.source === "owner_pod" && !isPuppySurface && hasInlineModelPicker
-                ? <OneModelConnection connection={modelPreference} /> : null}
-              {canPickOneModel && modelPreference && !isPuppySurface && hasInlineModelPicker ? (
-                <Select
-                  preferMorphyPopover
-                  value={modelPreference.effective_model}
-                  disabled={modelPreferenceSaving}
-                  onValueChange={handleOneModelChange}
-                >
-                  <SelectTrigger
-                    data-testid="agent-chat-model-picker"
-                    // Names the agent it configures, so it still says which
-                    // one when it is read out of context.
-                    aria-label="One's model"
-                    aria-busy={modelPreferenceSaving || undefined}
-                    title={`Running ${formatOwnerModelDisplayLabel(modelPreference.effective_provider, modelPreference.effective_model)}`}
-                    className={CHAT_MODEL_PICKER_CLASSNAME}
-                  >
-                    <MaterialRipple variant="none" effect="fade" disableHover disabled={modelPreferenceSaving} />
-                    {/* The verified catalog owns labels; Helium and Hydrogen preserve full brand denotation with crisp compact narrow labels. */}
-                    <OneModelProviderIcon
-                      providerKey={modelPreference.effective_provider}
-                      modelId={modelPreference.effective_model}
-                      className="agent-chat-model-icon"
-                    />
-                    {(() => {
-                      const rawChoiceLabel =
-                        modelPreference.choices.find(
-                          (choice) => choice.model_id === modelPreference.effective_model,
-                        )?.label ?? modelPreference.effective_model;
-                      const isNamedGeminiTier =
-                        /helium|hydrogen/i.test(modelPreference.effective_model) ||
-                        /helium|hydrogen/i.test(rawChoiceLabel);
-                      if (isNamedGeminiTier) {
-                        const fullLabel = formatOwnerModelDisplayLabel(
-                          modelPreference.effective_provider ?? "gemini",
-                          modelPreference.effective_model,
-                        );
-                        const compactLabel = formatOwnerModelCompactLabel(
-                          modelPreference.effective_provider ?? "gemini",
-                          modelPreference.effective_model,
-                        );
-                        return (
-                          <>
-                            <span aria-hidden="true" className="truncate xl:hidden">{compactLabel}</span>
-                            <span className="hidden truncate xl:inline">{fullLabel}</span>
-                          </>
-                        );
-                      }
-                      return (
-                        <span className="truncate">
-                          {rawChoiceLabel.replace(/^Gemini\s+/i, "")}
-                        </span>
-                      );
-                    })()}
-                  </SelectTrigger>
-                  <SelectContent
-                    position="popper"
-                    align="end"
-                    sideOffset={6}
-                    className="min-w-[12.5rem]"
-                  >
-                    {modelPreference.choices.map((choice) => (
-                      <SelectItem
-                        key={choice.model_id}
-                        value={choice.model_id}
-                      >
-                        {choice.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ) : null}
-              {/* Responsive parity with Model picker: Cloud/Puppy lives inside the
-                  Character sheet on compact/mobile viewports and stays inline on
-                  wide desktop screens. */}
-              {hasInlineModelPicker ? (
-                <NativeChatChrome kind="agent-surface" owner={renderedWorkspaceOwnerId}
-                  context={chatChromeContext}
-                  eligible={isCanonicalChatActive && hasChatAccess && (customNativePresentationEnabled() || !isHistoryDrawerOpen)}
-                  value={agentSurface} onValueChange={(next) => {
-                    if (next === "puppy") enterPuppySurface();
-                    else setAgentSurface(next);
-                  }} focusRef={agentSurfaceFocusRef}
-                  className="agent-chat-surface-control flex h-11 w-[84px] shrink-0 items-center justify-center sm:w-[112px]">
-                <SegmentedControl
-                  selectedButtonRef={agentSurfaceFocusRef}
-                  variant="sliding"
-                  size="sm"
-                  ariaLabel="Where your agent runs"
-                  value={agentSurface}
-                  onValueChange={(next) => {
-                    const surface = next as AgentChatSurface;
-                    if (surface === "puppy") {
-                      enterPuppySurface();
-                      return;
-                    }
-                    setAgentSurface(surface);
-                  }}
-                  options={[
-                    {
-                      value: "one",
-                      label: "One",
-                      icon: Cloud,
-                      accessibleLabel: "One, your cloud agent",
-                    },
-                    {
-                      value: "puppy",
-                      label: "Puppy",
-                      icon: Laptop,
-                      accessibleLabel: "Puppy One, on your linked computer",
-                    },
-                  ]}
-                  iconClassName="hidden"
-                  labelClassName=""
-                  className="w-full shrink-0 text-xs"
-                />
-                </NativeChatChrome>
-              ) : null}
+              <ModelRuntimeCombobox
+                surface={agentSurface}
+                preference={modelPreference}
+                saving={modelPreferenceSaving}
+                puppyLive={puppyLiveOnBuild}
+                puppyState={pickerLink?.state ?? null}
+                key={runtimeKey}
+                disabled={!runtimeEnabled}
+                onOpenChange={(open) => setRuntimeMenuOwner(open ? runtimeKey : null)}
+                onPuppyHost={setPuppyPickerHost}
+                onSurfaceChange={changeChatRuntime}
+                onModelChange={handleOneModelChange}
+              />
               <ShellActionSurface
                 variant="avatar"
                 data-testid="profile-open-button"
@@ -18168,69 +18063,7 @@ export function AgentChatWorkspace({
 
           <OneAgentProfileSheet presenceState={isPuppySurface ? "connected" : onePresenceState} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={setIsOneProfileOpen} triggerRef={oneProfileTriggerRef}
             nativeReady={isCanonicalChatActive && hasChatAccess && isVaultUnlocked}
-            surfaceControl={!hasInlineModelPicker ? (
-              <div data-testid="character-surface-control" className="w-full">
-                <SegmentedControl
-                  selectedButtonRef={agentSurfaceFocusRef}
-                  variant="sliding"
-                  size="sm"
-                  ariaLabel="Where your agent runs"
-                  value={agentSurface}
-                  onValueChange={(next) => {
-                    const surface = next as AgentChatSurface;
-                    if (surface === "puppy") {
-                      enterPuppySurface();
-                      return;
-                    }
-                    setAgentSurface(surface);
-                  }}
-                  options={[
-                    {
-                      value: "one",
-                      label: "Cloud (One)",
-                      icon: Cloud,
-                      accessibleLabel: "One, your cloud agent",
-                    },
-                    {
-                      value: "puppy",
-                      label: "Local (Puppy)",
-                      icon: Laptop,
-                      accessibleLabel: "Puppy One, on your linked computer",
-                    },
-                  ]}
-                  className="w-full text-xs"
-                />
-              </div>
-            ) : null}
-            modelControl={isPuppySurface && puppyLiveOnBuild && !hasInlineModelPicker
-              ? <div ref={setPuppyPickerHost} className="w-full min-w-0" />
-              : !canPickOneModel && modelPreference?.source === "owner_pod" && !isPuppySurface && !hasInlineModelPicker
-              ? <OneModelConnection connection={modelPreference} fullWidth />
-              : canPickOneModel && modelPreference && !isPuppySurface && !hasInlineModelPicker ? (
-              <Select preferMorphyPopover value={modelPreference.effective_model} disabled={modelPreferenceSaving} onValueChange={handleOneModelChange}>
-                <SelectTrigger aria-label="One's model" aria-busy={modelPreferenceSaving || undefined} className="h-11 min-h-11 w-full rounded-full px-3">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <OneModelProviderIcon
-                      providerKey={modelPreference.effective_provider}
-                      modelId={modelPreference.effective_model}
-                    />
-                    <SelectValue />
-                  </div>
-                </SelectTrigger>
-                <SelectContent
-                  position="popper"
-                  align="start"
-                  sideOffset={6}
-                  className="w-[var(--radix-select-trigger-width)]"
-                >
-                  {modelPreference.choices.map((choice) => (
-                    <SelectItem key={choice.model_id} value={choice.model_id}>
-                      {choice.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : null} />
+          />
 
           {/* Both transcripts are HIDDEN rather than unmounted inside ONE
               GPU-composited cross-slide stage so switching between Cloud (One)
@@ -18266,6 +18099,7 @@ export function AgentChatWorkspace({
                   <PuppyOneSurface
                     key={`${applicationOwnerId}:${vaultSessionEpoch}`}
                     pickerHost={puppyPickerHost}
+                    onReturnToCloud={() => changeChatRuntime("one")}
                     history={puppyHistory}
                     active={isPuppySurface && isVaultUnlocked && (!isCanonicalChatRoute || isCanonicalChatActive)}
                     sharedDock={isCanonicalChatRoute}

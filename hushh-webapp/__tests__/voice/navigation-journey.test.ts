@@ -49,6 +49,11 @@ describe("navigation journeys", () => {
     // the composer and firing it at whoever was still selected in it.
     expect(journeys).toEqual([
       "analysis.start",
+      // Chat owns the model picker, so these open Chat ("/") first. The One
+      // dashboard at /one has no picker to act on.
+      "chat.switch_model",
+      "chat.switch_to_one",
+      "chat.switch_to_puppy",
       // Connect's pending-request lifecycle: accept/reject resolve one exact
       // request from the person's own incoming list, the same shape
       // cancel_request already uses for outgoing ones. All three are
