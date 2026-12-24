@@ -6,7 +6,10 @@ from uuid import uuid4
 
 from db.db_client import get_db
 from hushh_mcp.services.advisor_calendar_binding import binding_hash, event_id, same_instant
-from hushh_mcp.services.advisor_review_notifications import notify_counterpart
+from hushh_mcp.services.advisor_review_notifications import (
+    dispatch_advisor_review_push,
+    notify_counterpart,
+)
 from hushh_mcp.services.advisor_review_store import (
     AdvisorReviewError,
     lock_review,
@@ -76,8 +79,12 @@ class AdvisorMeetingService:
             if automatic_approval:
                 value["_automaticApproval"] = automatic_approval
             write_meeting(conn, request_id, value, past)
-            notify_counterpart(conn, row, viewer, source_id=f"{request_id}:meeting:{value['id']}")
-            return public_meeting(value)
+            pending_push = notify_counterpart(
+                conn, row, viewer, source_id=f"{request_id}:meeting:{value['id']}"
+            )
+            result = public_meeting(value)
+        dispatch_advisor_review_push(pending_push)
+        return result
 
     def stage(self, viewer, request_id, action, proposal_id=None, meeting_id=None):
         with self.db.engine.begin() as conn:

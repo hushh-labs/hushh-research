@@ -227,8 +227,11 @@ class WorldModelNotificationWorker:
                         draft_id=str(event["draft_id"]),
                         outcome=str(event.get("outcome") or "ready"),
                     )
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as push_exc:  # noqa: BLE001
+                    logger.debug(
+                        "pwm.world_model_push_skipped error_type=%s",
+                        type(push_exc).__name__,
+                    )
         except SupportEmailDeliveryUncertainError:
             state = "uncertain"
         except SupportEmailNotConfiguredError:

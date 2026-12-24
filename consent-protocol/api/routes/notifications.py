@@ -139,8 +139,8 @@ async def register_push_token(request: Request):
     if normalized_tz:
         try:
             await run_in_threadpool(sync_device_timezone_sync, user_id, normalized_tz)
-        except Exception:
-            pass
+        except Exception as tz_exc:  # noqa: BLE001
+            logger.debug("push.device_timezone_sync_skipped error_type=%s", type(tz_exc).__name__)
 
     if device_fields.get("preview_key_id"):
         # Registration has committed. Repair only pending retries; a new key
