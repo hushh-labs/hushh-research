@@ -289,7 +289,7 @@ export class LocationCommandRuntime {
           },
         });
     if (this.ports.authority()?.userId !== authority.userId)
-      throw new Error("Your account changed. Unlock to continue.");
+      throw new Error("Your account changed. Unlock your vault to continue.");
     if (!response.ok) {
       const detail = (await response.json().catch(() => ({})))?.detail;
       const code =
@@ -318,7 +318,7 @@ export class LocationCommandRuntime {
     }
     const result = (await response.json()) as T;
     if (this.ports.authority()?.userId !== authority.userId)
-      throw new Error("Your account changed. Unlock to continue.");
+      throw new Error("Your account changed. Unlock your vault to continue.");
     return result;
   }
 

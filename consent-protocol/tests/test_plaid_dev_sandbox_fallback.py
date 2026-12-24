@@ -9,6 +9,7 @@ import pytest
 
 from hushh_mcp.integrations.plaid import client as plaid_client
 from hushh_mcp.integrations.plaid.config import PlaidRuntimeConfig
+from hushh_mcp.integrations.plaid.vault_snapshot import is_already_removed_error
 
 
 def _config(*, environment: str = "production") -> PlaidRuntimeConfig:
@@ -118,3 +119,43 @@ async def test_uat_and_production_never_fallback_to_sandbox_on_invalid_keys(
         await transport.post("/link/token/create", {"user": {"client_user_id": "u1"}})
     assert exc_info.value.error_code == "INVALID_API_KEYS"
     assert seen_hosts == ["https://production.plaid.com"]
+
+
+async def test_error_names_the_plaid_environment_that_answered(monkeypatch):
+    """After the fallback, a dead token must be judged against Sandbox, not config."""
+    plaid_client._DEV_SANDBOX_CREDENTIAL_FINGERPRINTS.clear()
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+
+    class FakeAsyncClient:
+        def __init__(self, *, base_url: str, timeout: httpx.Timeout):
+            self._base_url = base_url
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, path: str, *, json: dict):
+            code = (
+                "INVALID_API_KEYS"
+                if self._base_url == "https://production.plaid.com"
+                else "INVALID_ACCESS_TOKEN"
+            )
+            return httpx.Response(400, json={"error_code": code, "error_type": "INVALID_INPUT"})
+
+    monkeypatch.setattr(plaid_client.httpx, "AsyncClient", FakeAsyncClient)
+    transport = plaid_client.PlaidHttpClient(_config(environment="production"))
+
+    with pytest.raises(plaid_client.PlaidApiError) as exc_info:
+        await transport.post("/item/remove", {"access_token": "synthetic"})
+
+    error = exc_info.value
+    assert (error.error_code, error.environment) == ("INVALID_ACCESS_TOKEN", "sandbox")
+    for token_env, gone in (("sandbox", True), ("production", False)):
+        assert (
+            is_already_removed_error(
+                error, access_token=f"access-{token_env}-synthetic", plaid_environment="production"
+            )
+            is gone
+        )

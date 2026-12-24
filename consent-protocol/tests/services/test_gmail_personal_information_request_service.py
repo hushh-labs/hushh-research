@@ -39,6 +39,35 @@ def _shared_legacy_monitor_owner(monkeypatch, active_account_lifecycle):
     monkeypatch.setattr(owner_placement_guard, "get_owner_hosting_mode", resolve)
 
 
+async def test_dark_stage_blocks_monitor_work_before_any_lease_provider_or_database(monkeypatch):
+    service = PersonalGmailInformationRequestService()
+    monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", "stage_dark")
+    pool = AsyncMock(side_effect=AssertionError("unexpected monitor database access"))
+    monkeypatch.setattr(monitor_module, "get_pool", pool)
+    workflow = {"user_id": "owner", "workflow_id": "00000000-0000-4000-8000-000000000001"}
+    reply = {**workflow, "body": "reply", "html_body": None}
+    for operation, arguments in (
+        (service.get_preference, {"user_id": "owner"}),
+        (service.set_preference, {"user_id": "owner", "enabled": True}),
+        (service.set_preference, {"user_id": "owner", "enabled": False}),
+        (service.list_workflows, {"user_id": "owner"}),
+        (service.refresh_candidate_scopes, workflow),
+        (service.scan_recent, {"user_id": "owner"}),
+        (service.scan_enabled_users, {}),
+        (service.get_source_preview, workflow),
+        (service.ignore_workflow, workflow),
+        (service.prepare_reply, {**reply, "idempotency_key": "key"}),
+        (service.send_reply, {**reply, "action_id": "action"}),
+        (service.record_reply_delivery, {**workflow, "result": {"state": "sent"}}),
+    ):
+        with pytest.raises(PersonalGmailInformationRequestError) as caught:
+            await operation(**arguments)
+        assert caught.value.status_code == 503
+        assert caught.value.code == "PERSONAL_GMAIL_INFORMATION_REQUEST_UNAVAILABLE"
+    assert not await service.is_open_workflow(**workflow)
+    pool.assert_not_awaited()
+
+
 async def test_scheduled_monitor_admits_each_owner_before_reading_content(monkeypatch):
     from hushh_mcp.services import owner_placement_guard
 
