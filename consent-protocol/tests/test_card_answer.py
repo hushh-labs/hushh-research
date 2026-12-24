@@ -169,6 +169,11 @@ async def test_what_a_tool_returned_never_reaches_the_reader(monkeypatch):
     assert asked[0]["last_reply"] is None and "say yes" not in json.dumps(asked)
     asked, _, _ = await turn(monkeypatch, reading(), earlier=[types.Part(text="Shall I send?")])
     assert asked[0]["last_reply"] == "Shall I send?"
+    # Offering a file adds nothing from outside, so One's own words still count.
+    file = types.FunctionResponse(name="offer_file_download", response={"status": "offered"})
+    offered = [types.Part(function_response=file), types.Part(text="Shall I send?")]
+    asked, _, _ = await turn(monkeypatch, reading(), earlier=offered)
+    assert asked[0]["last_reply"] == "Shall I send?"
 
 
 def test_only_smart_approval_cards_are_admitted():
