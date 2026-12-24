@@ -351,7 +351,12 @@ def _answer(evidence: dict[str, Any], *, event: str, document: str, detail: str)
         "document_evidence": subject,
         "identifiers": [
             {
-                "kind": _IDENTIFIER_KIND[re.split(r"[^a-z]", c["excerpt"].casefold())[0]],
+                # "OrderNumber: 123" is written as one word too.
+                "kind": next(
+                    kind
+                    for word, kind in _IDENTIFIER_KIND.items()
+                    if c["excerpt"].casefold().startswith(word)
+                ),
                 "value": c["value"],
                 "evidence": c["excerpt"],
             }

@@ -147,6 +147,13 @@ def test_everyday_receipts_are_counted(subject, sender, body, want):
     assert _sum(_mail(subject, "", body, sender=sender))[0] == want
 
 
+@pytest.mark.parametrize("label", ["OrderNumber", "InvoiceNo", "ReceiptID", "TransactionId"])
+def test_a_number_label_written_as_one_word_is_read(label):
+    paid = _mail("Your receipt from Oak Lane", "Oak Lane", f"Thank you for your payment. {label}: OL20919\nTotal paid: $42.00")  # fmt: skip
+    net, result = _sum(paid)
+    assert list(net.values()) == ["42.00"] and result["counted"] == 1
+
+
 def test_a_refund_is_taken_off():
     refund = _mail("Your refund from Oak Lane", "Oak Lane", "We have refunded you $42.00. Order number: OL20919")  # fmt: skip
     assert _sum(refund)[0] == {"$": "-42.00"}
