@@ -54,7 +54,7 @@ STATUS_ABSENT = "absent"
 HUB_BRIDGED_PROFILE = "hub_bridged"
 
 
-def _parse_hub_grant_ttl_s(raw: Optional[str], *, default: float = 30.0) -> float:
+def _parse_hub_grant_ttl_s(raw: Optional[str], *, default: float = 0.0) -> float:
     if raw is None or not raw.strip():
         return default
     try:
@@ -64,7 +64,9 @@ def _parse_hub_grant_ttl_s(raw: Optional[str], *, default: float = 30.0) -> floa
     return max(0.0, min(parsed, 300.0))
 
 
-_HUB_GRANT_TTL_S = _parse_hub_grant_ttl_s(os.getenv("HUSHH_POD_HUB_GRANT_TTL_S"), default=30.0)
+# Default 0.0 preserves immediate revocation semantics on every read; set
+# HUSHH_POD_HUB_GRANT_TTL_S (e.g. 30) to enable bounded short-TTL grant caching.
+_HUB_GRANT_TTL_S = _parse_hub_grant_ttl_s(os.getenv("HUSHH_POD_HUB_GRANT_TTL_S"), default=0.0)
 _HUB_GRANT_CACHE: dict[str, tuple[Optional["ConnectorCredential"], float]] = {}
 _APPEND_ATTEMPTS = 3
 

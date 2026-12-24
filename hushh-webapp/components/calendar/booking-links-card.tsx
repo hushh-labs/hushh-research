@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { getAuthSessionGeneration, snapshotValidatedAuthSessionOwner, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { snapshotValidatedAuthSessionOwner, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { Check, Link2, MoreHorizontal, Plus, Share2 } from "@/components/icons";
 import {
@@ -40,11 +40,11 @@ export function invalidateBookingWorkspaceCache(): void {
   CacheService.getInstance().invalidatePattern(BOOKING_WORKSPACE_CACHE_PREFIX);
 }
 
-function bookingWorkspaceCacheKey(selectedEmail: string | null | undefined): string {
+function bookingWorkspaceCacheKey(selectedEmail: string | null | undefined): string | null {
   ensureBookingCacheSubscribed();
   const owner = snapshotValidatedAuthSessionOwner();
-  const ownerScope = owner ? `${owner.userId}:${owner.generation}` : `gen:${getAuthSessionGeneration()}`;
-  return `${BOOKING_WORKSPACE_CACHE_PREFIX}${ownerScope}:${snapshotVaultSessionEpoch()}:${(selectedEmail ?? "").toLowerCase()}`;
+  if (!owner?.userId) return null;
+  return `${BOOKING_WORKSPACE_CACHE_PREFIX}${owner.userId}:${owner.generation}:${snapshotVaultSessionEpoch()}:${(selectedEmail ?? "").toLowerCase()}`;
 }
 
 /** Same centered column as the three Calendar tabs. */
@@ -95,7 +95,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
     let active = true;
     const force = revision !== lastRevisionRef.current;
     lastRevisionRef.current = revision;
-    if (!force) {
+    if (!force && workspaceKey) {
       const cached = CacheService.getInstance().peek<Workspace>(workspaceKey);
       if (cached?.isFresh) {
         setWorkspace(cached.data);
@@ -103,7 +103,8 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
         return () => { active = false; };
       }
     }
-    let inflight = !force ? bookingWorkspaceInFlight.get(workspaceKey) : undefined;
+    const flightKey = workspaceKey ?? `anon:${(selectedEmail ?? "").toLowerCase()}`;
+    let inflight = !force ? bookingWorkspaceInFlight.get(flightKey) : undefined;
     if (!inflight) {
       const promise = getToken.current()
         .then(token => ownerRequest<Workspace>(token, {
@@ -111,15 +112,17 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
           ...(selectedEmail ? { expected_destination_email: selectedEmail } : {}),
         }))
         .then(data => {
-          CacheService.getInstance().set(workspaceKey, data, BOOKING_WORKSPACE_TTL_MS);
+          if (workspaceKey) {
+            CacheService.getInstance().set(workspaceKey, data, BOOKING_WORKSPACE_TTL_MS);
+          }
           return data;
         })
         .finally(() => {
-          if (bookingWorkspaceInFlight.get(workspaceKey) === promise) {
-            bookingWorkspaceInFlight.delete(workspaceKey);
+          if (bookingWorkspaceInFlight.get(flightKey) === promise) {
+            bookingWorkspaceInFlight.delete(flightKey);
           }
         });
-      bookingWorkspaceInFlight.set(workspaceKey, promise);
+      bookingWorkspaceInFlight.set(flightKey, promise);
       inflight = promise;
     }
     void inflight
@@ -167,12 +170,12 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
   }
   const added = (link: Link) => setWorkspace(current => {
     const next = current && { ...current, links: [...current.links.filter(item => item.id !== link.id), link] };
-    if (next) CacheService.getInstance().set(workspaceKey, next, BOOKING_WORKSPACE_TTL_MS);
+    if (next && workspaceKey) CacheService.getInstance().set(workspaceKey, next, BOOKING_WORKSPACE_TTL_MS);
     return next;
   });
   const replaced = (link: Link) => setWorkspace(current => {
     const next = current && { ...current, links: current.links.map(item => item.id === link.id ? link : item) };
-    if (next) CacheService.getInstance().set(workspaceKey, next, BOOKING_WORKSPACE_TTL_MS);
+    if (next && workspaceKey) CacheService.getInstance().set(workspaceKey, next, BOOKING_WORKSPACE_TTL_MS);
     return next;
   });
 

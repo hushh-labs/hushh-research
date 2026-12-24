@@ -1043,7 +1043,7 @@ export function pruneSupersededConnectorSurfaces(
     let experiencesChanged = false;
     let nextExperiences = message.structuredExperiences;
     if (message.structuredExperiences?.length) {
-      const a2uiProvidersInExperiences = new Set<string>(nativeProvidersKept);
+      const a2uiProvidersInExperiences = new Set<string>();
       for (const entry of message.structuredExperiences) {
         const meta = connectorCardMetaFromExperience(entry.experience);
         if (meta) {
