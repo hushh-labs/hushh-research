@@ -1,6 +1,6 @@
 {
   "name": "@hushh/morphy",
-  "version": "26.12.8",
+  "version": "26.12.9",
   "private": true,
   "description": "Morphy design system: design tokens, the physics library and primitive components for Hussh surfaces.",
   "license": "Apache-2.0",
