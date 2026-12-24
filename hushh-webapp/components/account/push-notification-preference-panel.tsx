@@ -31,8 +31,9 @@ import { morphyToast } from "@hushh/morphy/ui/morphy";
 const DEFAULT_LOCAL_PREF: PushNotificationPreference = {
   messagesAndRequestsEnabled: true,
   agentActivityEnabled: true,
-  dailyBriefEnabled: true,
-  nudgesAndUnfinishedWorkEnabled: true,
+  dailyBriefEnabled: false,
+  nudgesAndUnfinishedWorkEnabled: false,
+  proactiveOptInAt: null,
   quietHoursEnabled: true,
   quietHoursStart: 22,
   quietHoursEnd: 8,

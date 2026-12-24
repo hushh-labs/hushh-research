@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
+from google.auth.exceptions import TransportError
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from api.middleware import require_firebase_auth_read_only
-from api.routes.account import _require_account_deletion_cleanup_auth
+from api.routes.account import _verify_account_deletion_cleanup_oidc_token
 from api.utils.firebase_admin import get_firebase_auth_app
 from hushh_mcp.services.marketing_preferences import PreferenceConflict
 from hushh_mcp.services.omnichannel_notification_engine import (
@@ -25,6 +28,75 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/one", tags=["One Omnichannel Push"])
 internal_router = APIRouter(prefix="/api/internal/notifications", tags=["Internal Notifications"])
 NO_STORE = {"Cache-Control": "private, no-store, max-age=0", "Pragma": "no-cache"}
+_PUSH_OIDC_VERIFY_TIMEOUT_SECONDS = 5.0
+
+
+async def _require_push_lifecycle_scheduler_auth(request: Request) -> None:
+    """Authenticate the dedicated push lifecycle Cloud Scheduler job via Google OIDC."""
+    audience = str(os.getenv("ONE_PUSH_LIFECYCLE_SCHEDULER_AUDIENCE") or "").strip()
+    service_account = (
+        str(os.getenv("ONE_PUSH_LIFECYCLE_SCHEDULER_SERVICE_ACCOUNT_EMAIL") or "").strip().lower()
+    )
+    if not audience or not service_account:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "ONE_PUSH_LIFECYCLE_OIDC_MISSING",
+                "message": "Push lifecycle scheduler authentication is not configured.",
+            },
+            headers=NO_STORE,
+        )
+
+    authorization = str(request.headers.get("authorization") or "").strip()
+    token = authorization.removeprefix("Bearer ").strip()
+    if not authorization.startswith("Bearer ") or not token or len(token) > 8192:
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "ONE_PUSH_LIFECYCLE_UNAUTHORIZED",
+                "message": "Push lifecycle drain is not authorized.",
+            },
+            headers=NO_STORE,
+        )
+
+    try:
+        claims = await asyncio.wait_for(
+            run_in_threadpool(
+                _verify_account_deletion_cleanup_oidc_token,
+                token,
+                audience,
+            ),
+            timeout=_PUSH_OIDC_VERIFY_TIMEOUT_SECONDS,
+        )
+    except (TimeoutError, TransportError):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "ONE_PUSH_LIFECYCLE_OIDC_UNAVAILABLE",
+                "message": "Push lifecycle authentication is temporarily unavailable.",
+            },
+            headers={**NO_STORE, "Retry-After": "5"},
+        ) from None
+    except Exception:
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "ONE_PUSH_LIFECYCLE_UNAUTHORIZED",
+                "message": "Push lifecycle drain is not authorized.",
+            },
+            headers=NO_STORE,
+        ) from None
+
+    email = str(claims.get("email") or "").strip().lower()
+    if email != service_account or claims.get("email_verified") is not True:
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "ONE_PUSH_LIFECYCLE_UNAUTHORIZED",
+                "message": "Push lifecycle drain is not authorized.",
+            },
+            headers=NO_STORE,
+        )
 
 
 class PushNotificationPreferencePatch(BaseModel):
@@ -133,7 +205,7 @@ async def post_presence_heartbeat(
 async def drain_omnichannel_lifecycle_route(
     response: Response,
     limit: int = Query(default=50, ge=1, le=200),
-    _authorized: None = Depends(_require_account_deletion_cleanup_auth),
+    _authorized: None = Depends(_require_push_lifecycle_scheduler_auth),
 ):
     """Dedicated OIDC 5-minute Cloud Scheduler sweep for daypart pushes, win-back, and email backup."""
     response.headers.update(NO_STORE)
@@ -147,6 +219,7 @@ async def drain_omnichannel_lifecycle_route(
     habit_counts: dict[str, int] = {}
     winback_counts: dict[str, int] = {}
     email_counts: dict[str, int] = {}
+    failed_drains: list[str] = []
     try:
         habit_counts = await asyncio.wait_for(
             drain_daily_habit_and_checkpoint_pushes(limit=limit),
@@ -155,6 +228,7 @@ async def drain_omnichannel_lifecycle_route(
     except Exception:
         logger.warning("omnichannel_drain.habit_push_failed", exc_info=True)
         habit_counts = {"error": 1}
+        failed_drains.append("habit_push")
 
     try:
         winback_counts = await asyncio.wait_for(
@@ -164,6 +238,7 @@ async def drain_omnichannel_lifecycle_route(
     except Exception:
         logger.warning("omnichannel_drain.winback_push_failed", exc_info=True)
         winback_counts = {"error": 1}
+        failed_drains.append("winback_push")
 
     try:
         email_counts = await asyncio.wait_for(
@@ -173,10 +248,15 @@ async def drain_omnichannel_lifecycle_route(
     except Exception:
         logger.warning("omnichannel_drain.lifecycle_email_failed", exc_info=True)
         email_counts = {"error": 1}
+        failed_drains.append("lifecycle_email")
 
-    return {
-        "success": True,
+    payload = {
+        "success": len(failed_drains) == 0,
+        "failed_drains": failed_drains,
         "habit_push": habit_counts,
         "winback_push": winback_counts,
         "lifecycle_email": email_counts,
     }
+    if failed_drains:
+        return JSONResponse(status_code=503, content=payload, headers=NO_STORE)
+    return JSONResponse(status_code=200, content=payload, headers=NO_STORE)

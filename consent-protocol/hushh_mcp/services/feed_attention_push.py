@@ -88,6 +88,10 @@ def is_notable(event_type: object) -> bool:
 
 
 def feed_attention_enabled() -> bool:
+    if os.getenv("ONE_BACKGROUND_PUSH_DISABLED", "").strip().lower() in {"1", "true", "yes", "on"}:
+        return False
+    if os.getenv("HUSHH_DARK_STAGE_REVISION", "").strip().lower() in {"1", "true", "yes", "on"}:
+        return False
     return os.getenv(ENABLE_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 
 

@@ -11,6 +11,7 @@ export interface PushNotificationPreference {
   agentActivityEnabled: boolean;
   dailyBriefEnabled: boolean;
   nudgesAndUnfinishedWorkEnabled: boolean;
+  proactiveOptInAt?: string | null;
   quietHoursEnabled: boolean;
   quietHoursStart: number;
   quietHoursEnd: number;

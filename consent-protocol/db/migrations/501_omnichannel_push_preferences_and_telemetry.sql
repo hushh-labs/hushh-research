@@ -20,8 +20,9 @@ CREATE TABLE IF NOT EXISTS one_push_notification_preferences (
   user_id TEXT PRIMARY KEY REFERENCES actor_profiles(user_id) ON DELETE CASCADE,
   messages_and_requests_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   agent_activity_enabled BOOLEAN NOT NULL DEFAULT TRUE,
-  daily_brief_enabled BOOLEAN NOT NULL DEFAULT TRUE,
-  nudges_and_unfinished_work_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  daily_brief_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  nudges_and_unfinished_work_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  proactive_opt_in_at TIMESTAMPTZ,
   quiet_hours_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   quiet_hours_start SMALLINT NOT NULL DEFAULT 22 CHECK (quiet_hours_start BETWEEN 0 AND 23),
   quiet_hours_end SMALLINT NOT NULL DEFAULT 8 CHECK (quiet_hours_end BETWEEN 0 AND 23),
@@ -149,28 +150,47 @@ BEGIN
   IF TG_OP = 'DELETE' THEN
     UPDATE public.one_proactive_push_outbox
        SET state = 'suppressed', suppress_reason = 'preference_deleted', updated_at = NOW()
-     WHERE user_id = OLD.user_id AND state = 'pending';
+     WHERE user_id = OLD.user_id AND state IN ('pending', 'sending');
     RETURN OLD;
+  END IF;
+  IF NEW.proactive_opt_in_at IS NULL THEN
+    UPDATE public.one_proactive_push_outbox
+       SET state = 'suppressed', suppress_reason = 'proactive_opt_in_required', updated_at = NOW()
+     WHERE user_id = NEW.user_id
+       AND state IN ('pending', 'sending')
+       AND (
+         trigger_key LIKE 'habit.%'
+         OR trigger_key LIKE 'winback.%'
+         OR trigger_key LIKE 'checkpoint.%'
+         OR trigger_key LIKE 'lifecycle.%'
+       );
   END IF;
   IF NOT NEW.daily_brief_enabled THEN
     UPDATE public.one_proactive_push_outbox
        SET state = 'suppressed', suppress_reason = 'daily_brief_disabled', updated_at = NOW()
      WHERE user_id = NEW.user_id
-       AND state = 'pending'
+       AND state IN ('pending', 'sending')
        AND trigger_key LIKE 'habit.%';
   END IF;
   IF NOT NEW.nudges_and_unfinished_work_enabled THEN
     UPDATE public.one_proactive_push_outbox
        SET state = 'suppressed', suppress_reason = 'nudges_disabled', updated_at = NOW()
      WHERE user_id = NEW.user_id
-       AND state = 'pending'
+       AND state IN ('pending', 'sending')
        AND (trigger_key LIKE 'winback.%' OR trigger_key LIKE 'checkpoint.%' OR trigger_key LIKE 'lifecycle.%');
+  END IF;
+  IF NOT NEW.agent_activity_enabled THEN
+    UPDATE public.one_proactive_push_outbox
+       SET state = 'suppressed', suppress_reason = 'agent_activity_disabled', updated_at = NOW()
+     WHERE user_id = NEW.user_id
+       AND state IN ('pending', 'sending')
+       AND trigger_key LIKE 'calendar.%';
   END IF;
   IF array_length(NEW.muted_subagents, 1) IS NOT NULL THEN
     UPDATE public.one_proactive_push_outbox
        SET state = 'suppressed', suppress_reason = 'subagent_muted', updated_at = NOW()
      WHERE user_id = NEW.user_id
-       AND state = 'pending'
+       AND state IN ('pending', 'sending')
        AND subagent_key = ANY(NEW.muted_subagents);
   END IF;
   RETURN NEW;
