@@ -149,13 +149,10 @@ export function LocationPrimaryShareCard({
             <RowLabel as="span" className="block">
               You&apos;re not sharing
             </RowLabel>
-            <span data-location-share-description="" className="ui-text-row-description mt-0.5 block text-[color:var(--app-secondary-label)]">
-              Share your live location with a circle or a contact. You choose for how long.
-            </span>
             {locationAddress ? (
               <span
                 data-testid="one-location-now-current-address"
-                className="mt-1.5 inline-flex max-w-full items-center gap-1.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
+                className="mt-1 inline-flex max-w-full items-center gap-1.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]"
               >
                 <MapPin className="h-3.5 w-3.5 shrink-0 text-[color:var(--app-accent)]" aria-hidden="true" />
                 <span className="min-w-0 truncate">{locationAddress}</span>

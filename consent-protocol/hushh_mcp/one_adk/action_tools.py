@@ -58,6 +58,7 @@ from hushh_mcp.one_adk.action_retrieval import (
     search_actions,
 )
 from hushh_mcp.one_adk.location_chat_proposal import legacy_location_chat_action
+from hushh_mcp.one_adk.people_offers import offer_connection
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.shared_with_me_card import (
     SHARED_WITH_ME_CARD_KIND,
@@ -2904,15 +2905,23 @@ def _filter_connections_with_near_matches(
 async def _connection_query_people(
     tool_context: ToolContext, user_id: str, connections: list[dict[str, Any]], query: str
 ) -> list[dict[str, Any]]:
-    """The shared per-person status for each queried name, directory included."""
-    from hushh_mcp.one_adk.person_lookup import match_connection, owner_said, search_directory_for
+    """The shared per-person status for each queried name, every permitted source included."""
+    from hushh_mcp.one_adk.email_recipient_offer import without_addresses
+    from hushh_mcp.one_adk.people_context import reach
+    from hushh_mcp.one_adk.people_offers import asked_as, note_people
+    from hushh_mcp.one_adk.person_lookup import lookup_people
 
-    names = [name for name in split_spoken_names(query) if "@" not in name]
-    results = [match_connection(connections, name) for name in names]
-    checked = await search_directory_for(
-        results, owner=user_id, directory_names=owner_said(tool_context, names)
+    names = [
+        asked_as(tool_context, user_id, name)
+        for name in split_spoken_names(query)
+        if "@" not in name
+    ]
+    people = await lookup_people(
+        user_id, names, rows=connections, **reach(tool_context, user_id, names)
     )
-    return [person.public() for person in checked]
+    note_people(tool_context, user_id, people)
+    # A past address is shown as a hint until the owner takes it for an email or a meeting.
+    return [without_addresses(p) if p.history else p.public() for p in people]
 
 
 async def list_my_connections(
@@ -2928,6 +2937,9 @@ async def list_my_connections(
     match exists, without guessing. For each queried name, people says whether they are a
     connection, one of several, on Hussh but not connected, only similar, not found, or not
     checked because a source failed. Say which sources were searched before offering another.
+
+    A request to connect with someone new also starts here, not with ask_consent_agent or an
+    app action: with the person's name in query, their card with Send request appears.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
@@ -2965,6 +2977,23 @@ async def list_my_connections(
             result["people"] = await _connection_query_people(
                 tool_context, user_id, all_connections, clean_query
             )
+            from hushh_mcp.one_adk.people_offers import offer_cards
+            from hushh_mcp.one_adk.person_lookup import PLAIN_REPLY
+
+            result = offer_cards(tool_context, user_id, result)
+            if any(person.get("status") != "matched_unique" for person in result["people"]):
+                result["next_step"] = PLAIN_REPLY
+            if any(
+                match.get("number")
+                for person in result["people"]
+                for match in person.get("directory_matches") or ()
+            ):
+                result["next_step"] = (
+                    "Show the numbered people and ask which one. When the owner answers, call "
+                    "list_my_connections again with this same query, whatever their answer "
+                    "looks like. That puts the card of the one they picked on screen. "
+                    f"{PLAIN_REPLY}"
+                )
             trace_rows = filtered["connections"]
         else:
             # The count is the same total Connect shows; One states it, never infers it.
@@ -3571,21 +3600,21 @@ def _resolve_person_for_information(
         if unresolved.kind == "ambiguous":
             raise InformationPersonAmbiguous(list(unresolved.matches))
         from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
-        from hushh_mcp.one_adk.person_lookup import connections_only, owner_said
+        from hushh_mcp.one_adk.person_lookup import connections_only, owner_said, search_scope
 
         if connections_only(tool_context):
             raise ConsentLifecycleError(
                 "PERSON_NOT_FOUND",
-                f"{unresolved.spoken_text or spoken} is not in your connections. "
-                "I didn't look anywhere else, as you asked.",
+                f"I only checked your connections and didn't find "
+                f"{unresolved.spoken_text or spoken} there.",
             )
         typed = tool_context and tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
         if typed and not owner_said(tool_context, [spoken]):
             # A name One filled in or lengthened is not the owner's to search with.
             raise ConsentLifecycleError(
                 "PERSON_NOT_FOUND",
-                f"{unresolved.spoken_text or spoken} is not in your connections. Use the name "
-                "exactly as you were given it, or say who you mean.",
+                f"I didn't find {unresolved.spoken_text or spoken} in your connections. Use the "
+                "name exactly as you were given it, or say who you mean.",
             )
         try:
             candidates, candidates_complete = _directory_candidates(
@@ -3597,16 +3626,24 @@ def _resolve_person_for_information(
             )
             raise ConsentLifecycleError(
                 "PERSON_LOOKUP_UNAVAILABLE",
-                f"{unresolved.spoken_text or spoken} is not in your connections, and other "
-                "Hussh members could not be checked just now. Try again in a moment.",
+                f"I didn't find {unresolved.spoken_text or spoken} in your connections, and I "
+                "couldn't check other people right now. Want me to try again?",
             ) from None
+        if tool_context is not None and search_scope(tool_context) == "mutuals":
+            if candidates and not any("mutualConnectionCount" in c for c in candidates):
+                raise ConsentLifecycleError(
+                    "PERSON_LOOKUP_UNAVAILABLE",
+                    "I couldn't check your mutual connections right now. Want me to try again?",
+                )
+            candidates = [c for c in candidates if c.get("mutualConnectionCount")]
         matches = match_by_name(candidates, spoken, _person_display_name)
         if not candidates_complete:
             raise InformationPersonAmbiguous(matches, candidates_complete=False)
         if not matches:
             raise ConsentLifecycleError(
                 "PERSON_NOT_FOUND",
-                f"{unresolved.spoken_text or spoken} is not in your connections or the directory.",
+                f"I couldn't find {unresolved.spoken_text or spoken} in your connections or "
+                "among people you can search.",
             )
         if len(matches) > 1:
             raise InformationPersonAmbiguous(matches)
@@ -5028,17 +5065,29 @@ async def propose_document_request(
             _, blocked = await _information_read_user_id(tool_context)
             if blocked is not None:
                 return blocked
+            connected = await asyncio.to_thread(private_discovery.list_connections, user_id=user_id)
+            relationship = {
+                "status": "connected"
+                if any(row.get("publicPersonRef") == person_ref for row in connected)
+                else "none"
+            }
         else:
             _, relationship = await asyncio.to_thread(
                 PersonProfileService().get_relationship_target,
                 viewer_user_id=user_id,
                 public_person_ref=person_ref,
             )
-            if relationship.get("status") != "connected":
-                return {
+        if relationship.get("status") != "connected":
+            return await offer_connection(
+                tool_context,
+                user_id,
+                display_name,
+                {
                     "status": "connection_required",
                     "message": "Connect with this person before requesting documents.",
-                }
+                },
+                asked=person,
+            )
         invocation_id = str(getattr(tool_context, "invocation_id", "") or "")
         receipt_data = tool_context.state.get(_STATE_DOCUMENT_CLOCK_RECEIPT)
         try:
@@ -5272,10 +5321,16 @@ async def propose_drive_share(
             public_person_ref=person_ref,
         )
         if relationship.get("status") != "connected":
-            return {
-                "status": "connection_required",
-                "message": "Connect with this person before sharing Drive files.",
-            }
+            return await offer_connection(
+                tool_context,
+                user_id,
+                display_name,
+                {
+                    "status": "connection_required",
+                    "message": "Connect with this person before sharing Drive files.",
+                },
+                asked=person,
+            )
         return {
             "status": "proposal_ready",
             "person": {"personRef": person_ref, "displayName": display_name},
@@ -5696,6 +5751,12 @@ def _resolved_directive_slots(
     Cancellation returns no slots for an unresolved target so no directive
     is parked. Other unresolved handles are refused by their browser handlers.
     """
+    if action_id == "connect.send_request":
+        # Only offer_cards puts people on a card, from its own lookup. A name is all the
+        # model may pass.
+        person = slots.get("person")
+        return {"person": person} if isinstance(person, str) else {}
+
     if action_id == "consent.request":
         proposal_id = str(slots.get("proposal_id") or slots.get("proposalId") or "").strip()
         if not proposal_id:
@@ -5769,6 +5830,50 @@ def _resolved_directive_slots(
     return slots
 
 
+async def _connect_card(tool_context: ToolContext, spoken: str) -> dict[str, Any] | None:
+    """The answer to a typed "connect with ...", or None where the app matches the name.
+
+    Typed chat on the owner's own agent uses the same lookup and card as every other people
+    question. Voice and the app's own screens keep the authored action.
+    """
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.person_lookup import PLAIN_REPLY
+    from hushh_mcp.services.pod_information_discovery import private_information_discovery
+
+    if tool_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
+        return None
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None or private_information_discovery(user_id) is None:
+        # Without the owner's own lookup there is nobody the server can vouch for on a card.
+        return {
+            "status": "unavailable",
+            "message": "A connection request can't be sent from this chat. No request was sent. "
+            "The owner can find the person in Connect and send it there.",
+        }
+    from hushh_mcp.one_adk.people_offers import offer_cards
+    from hushh_mcp.one_adk.person_lookup import active_connections
+
+    rows = await active_connections(user_id)
+    if rows is None:
+        return {
+            "status": "failed",
+            "message": "Could not check your connections right now. Try again in a moment.",
+        }
+    people = await _connection_query_people(tool_context, user_id, rows, spoken)
+    return offer_cards(
+        tool_context,
+        user_id,
+        {
+            "status": "ok",
+            "people": people,
+            "next_step": "Someone matched_unique is already connected, so say so. "
+            f"No request is sent until the owner taps Send request. {PLAIN_REPLY}",
+        },
+    )
+
+
 async def run_app_action(
     action_id: str, slots: dict[str, Any], tool_context: ToolContext
 ) -> dict[str, Any]:
@@ -5786,7 +5891,13 @@ async def run_app_action(
     clean_id = str(action_id or "").strip()
     if redirected := legacy_location_chat_action(tool_context.state, clean_id):
         return redirected
-    clean_slots = {k: v for k, v in (slots or {}).items() if v not in (None, "")}
+    clean_slots = {
+        k: v
+        for k, raw in (slots or {}).items()
+        if (v := raw.strip() if isinstance(raw, str) else raw) not in (None, "")
+    }
+    if clean_id == "connect.send_request":
+        clean_slots = _resolved_directive_slots(clean_id, clean_slots, tool_context)
     entry = get_action_gateway_action(clean_id)
     if entry is not None and (
         clean_id in _GOVERNED_LEDGER_CONFIRMATION_ACTION_IDS
@@ -5866,6 +5977,11 @@ async def run_app_action(
             ),
             "next_tool": "report_no_app_action",
         }
+
+    if clean_id == "connect.send_request" and clean_slots:
+        card = await _connect_card(tool_context, clean_slots["person"])
+        if card is not None:
+            return card
 
     context = _agent_context(tool_context)
     if isinstance(context, dict) and context.get("context_pending") is True:
