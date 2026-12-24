@@ -192,3 +192,101 @@ it("renders quiet weekly seller earnings digest when present and omits it on zer
   expect(digest).toHaveTextContent("$27.33 earned");
   view.unmount();
 });
+
+it("preserves page 2 items across parent re-renders and read-only feed events and guards More double-clicks", async () => {
+  const item1 = {
+    id: "1".repeat(64), material_version: "a".repeat(64), intent: "information_request",
+    agent: "drive", state: "done", why: "Page one item", child_count: 1, needs_you: false,
+    at: "2026-12-22T10:00:00Z", children: [],
+  };
+  const item2 = {
+    id: "2".repeat(64), material_version: "b".repeat(64), intent: "information_request",
+    agent: "drive", state: "done", why: "Page two item", child_count: 1, needs_you: false,
+    at: "2026-12-22T09:00:00Z", children: [],
+  };
+  let resolvePage2!: (value: unknown) => void;
+  mocks.attentionPage
+    .mockResolvedValueOnce({
+      items: [item1], live: [], next_cursor: "cursor-2", covered_operation_keys: [],
+      view: "for_you", config: { snooze_days: 30 },
+    })
+    .mockImplementationOnce(() => new Promise(resolve => { resolvePage2 = resolve; }));
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={() => undefined} onCaseClose={() => undefined} />
+  );
+  expect(await screen.findByText("Page one item")).toBeInTheDocument();
+  const moreBtn = screen.getByRole("button", { name: "More" });
+  fireEvent.click(moreBtn);
+  fireEvent.click(moreBtn);
+  expect(moreBtn).toBeDisabled();
+  await waitFor(() => expect(mocks.attentionPage).toHaveBeenCalledTimes(2));
+
+  await act(async () => {
+    resolvePage2({
+      items: [item2], live: [], next_cursor: null, covered_operation_keys: [],
+      view: "for_you", config: { snooze_days: 30 },
+    });
+  });
+  expect(await screen.findByText("Page two item")).toBeInTheDocument();
+
+  // Re-render with fresh inline callbacks + dispatch a read-only feed event.
+  view.rerender(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={() => undefined} onCaseClose={() => undefined} />
+  );
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent("hushh:feed-state-changed", { detail: { reason: "read" } }));
+  });
+  expect(screen.getByText("Page one item")).toBeInTheDocument();
+  expect(screen.getByText("Page two item")).toBeInTheDocument();
+  expect(mocks.attentionPage).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
+
+it("shows retry state when preferences fail to load and serializes rapid preference toggles", async () => {
+  mocks.attentionPage.mockResolvedValue({
+    items: [], live: [], next_cursor: null, covered_operation_keys: [],
+    view: "for_you", config: { snooze_days: 30 },
+  });
+  const initialPrefs = {
+    digest_times: ["09:00", "18:00"], quiet_hours_start: null, quiet_hours_end: null,
+    focus_mode: false, subagent_tiers: {}, favourite_people: [], favourite_circles: [], muted: [],
+  };
+  mocks.attentionPreferences
+    .mockRejectedValueOnce(new Error("network down"))
+    .mockResolvedValueOnce(initialPrefs);
+
+  let resolveFirstPatch!: (value: unknown) => void;
+  mocks.attentionUpdatePreferences
+    .mockImplementationOnce(() => new Promise(resolve => { resolveFirstPatch = resolve; }))
+    .mockResolvedValueOnce({ ...initialPrefs, focus_mode: true, digest_times: ["08:00", "09:00", "18:00"] });
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+  await screen.findByText("All clear");
+  fireEvent.click(screen.getByRole("button", { name: "Feed preferences" }));
+  expect(await screen.findByText("Couldn’t load preferences.")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  const focusBtn = await screen.findByRole("button", { name: "Off" });
+  const slotBtn = screen.getByRole("button", { name: "08:00" });
+
+  // Rapid clicks before the first PATCH settles must serialize cleanly.
+  fireEvent.click(focusBtn);
+  fireEvent.click(slotBtn);
+  expect(screen.getByRole("button", { name: "On" })).toHaveAttribute("aria-pressed", "true");
+  expect(slotBtn).toHaveAttribute("aria-pressed", "true");
+  await waitFor(() => expect(mocks.attentionUpdatePreferences).toHaveBeenCalledTimes(1));
+
+  await act(async () => {
+    resolveFirstPatch({ ...initialPrefs, focus_mode: true });
+  });
+  await waitFor(() => expect(mocks.attentionUpdatePreferences).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("button", { name: "On" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "08:00" })).toHaveAttribute("aria-pressed", "true");
+  view.unmount();
+});
