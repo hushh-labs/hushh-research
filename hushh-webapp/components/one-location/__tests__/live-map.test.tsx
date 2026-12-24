@@ -102,6 +102,30 @@ describe("LiveMap", () => {
     );
   });
 
+  it("keeps short 3-letter labels like You intact instead of slicing to YO", () => {
+    const Marker = vi.fn(function () {
+      return { getPosition: () => null, setPosition: vi.fn(), setMap: vi.fn(), setIcon: vi.fn() };
+    });
+    const Map = vi.fn(function () {
+      return { panTo: vi.fn() };
+    });
+    // @ts-expect-error test global
+    globalThis.google = {
+      maps: { Map, Marker, Size: mapsSize(), Point: mapsPoint(), event: mapsEvent() },
+    };
+    mockStatus.current = "ready";
+
+    render(<LiveMap point={point} displayName="You" />);
+
+    expect(Marker).toHaveBeenCalledWith(
+      expect.objectContaining({
+        icon: expect.objectContaining({
+          url: expect.stringContaining(encodeURIComponent(">You</text>")),
+        }),
+      }),
+    );
+  });
+
   it("renders the sender photo at their marker and keeps initials while it loads or fails", () => {
     const markerPane = document.createElement("div");
     const removeListener = vi.fn();

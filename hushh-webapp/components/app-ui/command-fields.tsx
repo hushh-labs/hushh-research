@@ -20,7 +20,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { cn } from "@/lib/utils";
 
 // 1. Defined standard class names at the top for better maintainability

@@ -19,6 +19,7 @@ MIGRATION_NAME = "174_hushh_tech_uat_client_foundation.sql"
 DRIVE_RETIREMENT_MIGRATION_NAME = "360_uat_drive_collection_retirement.sql"
 MATRIX_REFERRAL_READER_MIGRATION_NAME = "483_one_matrix_referral_period_reader.sql"
 FEED_ATTENTION_MIGRATION_NAME = "491_feed_attention.sql"
+FEED_ATTENTION_SETTINGS_MIGRATION_NAME = "499_feed_attention_settings.sql"
 UAT_OVERLAY_NAMES = (
     MIGRATION_NAME,
     DRIVE_RETIREMENT_MIGRATION_NAME,
@@ -27,6 +28,7 @@ UAT_OVERLAY_NAMES = (
     "459_feed_request_realtime.sql",
     MATRIX_REFERRAL_READER_MIGRATION_NAME,
     FEED_ATTENTION_MIGRATION_NAME,
+    FEED_ATTENTION_SETTINGS_MIGRATION_NAME,
 )
 ROLLBACK_NAME = "174_hushh_tech_uat_client_foundation.rollback.sql"
 MIGRATION = ROOT / "db" / "migrations" / MIGRATION_NAME

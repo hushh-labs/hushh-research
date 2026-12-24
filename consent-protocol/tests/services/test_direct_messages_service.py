@@ -55,6 +55,22 @@ def test_legacy_tombstone_projection_hides_retained_reactions():
     assert _service()._message_projection(row, "alice")["reactions"] == []
 
 
+@pytest.mark.parametrize(
+    "has_delivery,has_read", [(False, False), (False, True), (True, False), (True, True)]
+)
+def test_message_details_distinguish_recorded_delivery_from_legacy_read_fallback(
+    has_delivery, has_read
+):
+    delivered = datetime(2026, 1, 1, 1, 1, tzinfo=timezone.utc) if has_delivery else None
+    read = datetime(2026, 1, 1, 1, 2, tzinfo=timezone.utc) if has_read else None
+    row = {**_action_message(), "delivered_at": delivered, "read_at": read}
+    result = _service()._message_projection(row, "alice")
+    assert result["deliveryAcknowledgedAt"] == (delivered.isoformat() if delivered else None)
+    assert result["readAt"] == (read.isoformat() if read else None)
+    legacy = delivered or read
+    assert result["deliveredAt"] == (legacy.isoformat() if legacy else None)
+
+
 def test_filtered_inbox_cursor_cannot_be_replayed_for_another_filter_or_owner(monkeypatch):
     row = {"id": _CONVERSATION_ID, "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc)}
     service = _service()
@@ -1141,3 +1157,52 @@ def test_edit_and_reactions_lock_connection_graph_before_message_row(monkeypatch
         ("_require_active_connection", "alice", "bob"),
         "mutation",
     ]
+
+
+def test_list_messages_validates_before_as_message_id(monkeypatch):
+    service = _service()
+    monkeypatch.setattr(
+        service,
+        "_conversation_for_participant",
+        lambda *_a: pytest.fail("Invalid before cursor read DB"),
+    )
+    with pytest.raises(DirectMessagesError) as caught:
+        service.list_messages("alice", _CONVERSATION_ID, before="not-a-uuid")
+    assert caught.value.code == "DIRECT_MESSAGE_NOT_FOUND"
+    assert caught.value.status_code == 404
+
+
+def test_delete_message_syncs_unread_badges_and_emits_utc_action_event(monkeypatch):
+    from contextlib import contextmanager
+
+    import hushh_mcp.services.chat_notification_state as notif_state
+    import hushh_mcp.services.direct_message_route_cipher as route_cipher
+
+    events: list[tuple[str, dict]] = []
+    badge_syncs: list[tuple[str, str, str]] = []
+    service = _service()
+    service._event_notifier = lambda uid, payload: events.append((uid, payload))
+    monkeypatch.setattr(route_cipher.DirectMessageRouteCipher, "seal", lambda *_a: "sealed-tok")
+
+    @contextmanager
+    def tx():
+        yield SimpleNamespace()
+
+    monkeypatch.setattr(service, "_transaction", tx)
+    monkeypatch.setattr(service, "_message_action_row", lambda *_a, **_kw: _action_message())
+    monkeypatch.setattr(service, "_execute_one", lambda *_a, **_kw: {"id": _MESSAGE_ID})
+    monkeypatch.setattr(
+        notif_state,
+        "sync_chat_read",
+        lambda uid, *, conversation="", message_id="", **_kw: (
+            badge_syncs.append((uid, conversation, message_id)) or {}
+        ),
+    )
+
+    result = service.delete_message("alice", _CONVERSATION_ID, _MESSAGE_ID, scope="everyone")
+    assert result["scope"] == "everyone"
+    assert sorted(badge_syncs) == [
+        ("alice", _CONVERSATION_ID, _MESSAGE_ID),
+        ("bob", _CONVERSATION_ID, _MESSAGE_ID),
+    ]
+    assert events and all(payload["at"].endswith("+00:00") for _uid, payload in events)

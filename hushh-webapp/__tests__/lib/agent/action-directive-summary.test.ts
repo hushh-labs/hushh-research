@@ -4,6 +4,10 @@ import {
   coreFileReplacement,
   describeDirectiveForOwner,
   nativeActionReview,
+  reconcileUnverifiedActionMessage,
+  resolveAdvisorReviewCreateFields,
+  resolveConnectNavigationProposal,
+  resolveConnectSendRequestProposal,
   formatStandardDurationHours,
   formatStandardDurationSeconds,
   names,
@@ -250,18 +254,65 @@ describe("describeDirectiveForOwner", () => {
       describeDirectiveForOwner("other.action", "Send a note", {}, {
         requiresConfirmation: true,
       }),
+      describeDirectiveForOwner(
+        "advisor_reviews.create",
+        "Send enquiry",
+        {
+          advisorCrd: "6543210",
+          advisorName: "Maya Patel, CFA",
+          actionKind: "consultation_booking",
+          message: "Review losing holdings.",
+        },
+        { requiresConfirmation: true },
+      ),
     ];
     for (const sentence of sentences) expectOwnerSafe(sentence);
   });
 });
 
 describe("native action review", () => {
+  it("reviews the resolved recipient and exact text before sending a message", () => {
+    const clientMessageId = "11111111-1111-4111-8111-111111111111";
+    expect(nativeActionReview("messages.send_direct", {
+      recipientPersonRef: " person-123 ", recipientName: " Alex ", body: " Hello Alex ", clientMessageId,
+    })).toEqual({ summary: "Send a message to Alex?", details: [{ label: "Message", value: "Hello Alex" }] });
+    for (const value of [null, "", "  ", [], {}]) {
+      expect(nativeActionReview("messages.send_direct", { recipientPersonRef: value, recipientName: "Alex", body: "Hello", clientMessageId })).toBeNull();
+      expect(nativeActionReview("messages.send_direct", { recipientPersonRef: "person-123", recipientName: value, body: "Hello", clientMessageId })).toBeNull();
+      expect(nativeActionReview("messages.send_direct", { recipientPersonRef: "person-123", recipientName: "Alex", body: value, clientMessageId })).toBeNull();
+      expect(nativeActionReview("messages.send_direct", { recipientPersonRef: "person-123", recipientName: "Alex", body: "Hello", clientMessageId: value })).toBeNull();
+    }
+  });
   it("uses the exact replacement for both preview and execution", () => {
     const markdown = "One\n  Two  ";
     const slots = { file_name: "style.md", content_or_patch: markdown, summary: "Other text" };
     expect(coreFileReplacement(slots)).toEqual({ fileName: "style.md", markdown });
     expect(nativeActionReview("core_files.apply_edit", slots)?.details)
       .toEqual([{ label: "New text", value: markdown }]);
+  });
+
+  it("keeps advisor_reviews.create owner-safe and aligns preview and execution fields", () => {
+    const slots = {
+      advisor_crd: "6543210",
+      advisor_name: "Maya Patel, CFA",
+      advisor_person_ref: "person-ria-1",
+      action_kind: "consultation_booking",
+      preferred_slot: "Thu 2:00 PM PT",
+      message_text: "Review concentrated tech holdings.",
+    };
+    const resolved = resolveAdvisorReviewCreateFields(slots);
+    expect(resolved.advisorCrd).toBe("6543210");
+    expect(resolved.advisorPersonRef).toBe("person-ria-1");
+    expect(resolved.outboundMessage).toBe(
+      "Review concentrated tech holdings.\n\nPreferred time: Thu 2:00 PM PT",
+    );
+    const review = nativeActionReview("advisor_reviews.create", slots);
+    expect(review).not.toBeNull();
+    expectOwnerSafe(review!.summary);
+    for (const detail of review!.details) {
+      expectOwnerSafe(detail.label);
+      expectOwnerSafe(detail.value);
+    }
   });
 
   it("does not turn an unbound effect or malformed proposal into a confirmation button", () => {
@@ -271,5 +322,109 @@ describe("native action review", () => {
     for (const contentOrPatch of [null, [], "  ", { hidden: "text" }]) {
       expect(nativeActionReview("core_files.apply_edit", { fileName: "style.md", contentOrPatch })).toBeNull();
     }
+  });
+
+  it("returns valid owner-safe reviews for route.one_connect and Connect navigation aliases", () => {
+    for (const actionId of [
+      "route.one_connect",
+      "route.connect",
+      "connect.open_people",
+      "connect.open_connections",
+      "connect.explore_network",
+      "connect.open_nearby",
+      "connect.search_people",
+    ]) {
+      const review = nativeActionReview(actionId, {});
+      expect(review, `${actionId} should produce a review`).not.toBeNull();
+      expectOwnerSafe(review!.summary);
+      for (const detail of review!.details) {
+        expectOwnerSafe(detail.label);
+        expectOwnerSafe(detail.value);
+      }
+      const nav = resolveConnectNavigationProposal(actionId, {});
+      expect(nav).not.toBeNull();
+      expect(nav!.href.startsWith("/one/connect")).toBe(true);
+    }
+
+    const searchReview = nativeActionReview("route.one_connect", { query: "Priya Singh" });
+    expect(searchReview).toEqual({
+      summary: "Open Connect to search for Priya Singh?",
+      details: [{ label: "Search", value: "Priya Singh" }],
+    });
+    expect(resolveConnectNavigationProposal("route.one_connect", { query: "Priya Singh" })?.href)
+      .toBe("/one/connect?tab=all&q=Priya+Singh");
+  });
+
+  it("returns valid owner-safe reviews for connect.send_request and rejects malformed slots", () => {
+    const byName = nativeActionReview("connect.send_request", { person: "Priya Singh" });
+    expect(byName).toEqual({
+      summary: "Send a connection request to Priya Singh?",
+      details: [{ label: "Person", value: "Priya Singh" }],
+    });
+    expectOwnerSafe(byName!.summary);
+
+    const withNote = nativeActionReview("connect.send_request", {
+      person: "Alice and Bob",
+      message: "Great meeting you today",
+    });
+    expect(withNote).toEqual({
+      summary: "Send a connection request to Alice and Bob?",
+      details: [
+        { label: "Person", value: "Alice and Bob" },
+        { label: "Note", value: "Great meeting you today" },
+      ],
+    });
+    expectOwnerSafe(withNote!.summary);
+
+    const byIdOnly = nativeActionReview("connect.send_request", { userId: "usr_abc123" });
+    expect(byIdOnly).toEqual({
+      summary: "Send this connection request?",
+      details: [],
+    });
+    expect(byIdOnly!.summary).not.toContain("usr_abc123");
+    expect(resolveConnectSendRequestProposal({ userId: "usr_abc123" })?.userId).toBe("usr_abc123");
+
+    expect(describeDirectiveForOwner("connect.send_request", "Send a connection request", { person: "Priya" }))
+      .toBe("Send a connection request to Priya.");
+    expect(describeDirectiveForOwner("connect.send_request", "Send a connection request", {}))
+      .toBe("Send the connection request One set up.");
+
+    for (const invalid of [
+      {},
+      { person: "   " },
+      { userId: "" },
+      { userId: " usr_1 " },
+      { userId: 123 },
+      { person: "x".repeat(201) },
+      { userId: "u".repeat(257) },
+    ]) {
+      expect(nativeActionReview("connect.send_request", invalid)).toBeNull();
+    }
+  });
+
+  it("scrubs streamed prose claiming an absent button or card when client verification fails", () => {
+    const error = "I couldn’t verify the details for this action. I didn’t run it.";
+
+    const replaced = reconcileUnverifiedActionMessage(
+      "I added an Open Connect button below. Tap the Open Connect button to continue.",
+      error,
+      "Open Connect",
+    );
+    expect(replaced).not.toContain("I added an Open Connect button below");
+    expect(replaced).not.toContain("Tap the Open Connect button");
+    expect(replaced).toContain("verify the details");
+    expect(replaced).toContain("didn’t show a button or run it");
+
+    const partial = reconcileUnverifiedActionMessage(
+      "Priya is in your Connect directory. Tap the button below to send a request.",
+      error,
+      "Send a connection request",
+    );
+    expect(partial).toContain("Priya is in your Connect directory.");
+    expect(partial).not.toContain("Tap the button below");
+    expect(partial).toContain("verify the details");
+
+    const plain = reconcileUnverifiedActionMessage("Here is what I found.", error, "Open Connect");
+    expect(plain).toBe(`Here is what I found.\n\n${error}`);
   });
 });

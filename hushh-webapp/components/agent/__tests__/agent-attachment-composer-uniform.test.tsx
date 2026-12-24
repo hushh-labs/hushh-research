@@ -32,6 +32,12 @@ const runtime = vi.hoisted(() => ({
   activeFilesAccess: vi.fn(() => null),
 }));
 
+// The classic wiki picker belongs to Private Pod owners.
+const memoryFormat = vi.hoisted(() => ({ value: "v1" as "v1" | "v2" }));
+vi.mock("@/lib/pkm/memory-format", () => ({
+  resolveMemoryFormat: async () => memoryFormat.value,
+  peekMemoryFormat: () => memoryFormat.value,
+}));
 vi.mock("@/hooks/use-mobile", () => ({
   useIsMobile: () => runtime.mobile,
 }));
@@ -55,6 +61,25 @@ vi.mock("@/lib/files/connection", () => ({
 vi.mock("@/lib/files/service", () => ({
   FilesService: {
     list: (...args: unknown[]) => runtime.filesList(...args),
+    wikiOverview: vi.fn(async () => ({
+      pages: [
+        {
+          pageId: "wpg_0123456789abcdef",
+          title: "Founder Notes",
+          tldr: "Key priorities",
+          folder: "Personal Wiki",
+          updatedAt: "2026-12-16T00:00:00Z",
+        },
+      ],
+    })),
+    wikiPage: vi.fn(async () => ({
+      pageId: "wpg_0123456789abcdef",
+      title: "Founder Notes",
+      tldr: "Key priorities",
+      body: "Ship 2-beat onboarding.",
+      folder: "Personal Wiki",
+      updatedAt: "2026-12-16T00:00:00Z",
+    })),
   },
 }));
 
@@ -70,6 +95,7 @@ import {
   AgentAttachmentDraftTray,
   AgentAttachmentLeadingControls,
 } from "@/components/agent/agent-attachment-composer";
+import { AgentMessageAttachments } from "@/components/agent/agent-message-attachments";
 import { validDockEvent, type DockAction } from "@/lib/capacitor/native-dock";
 
 describe("Modular uniform + add menu, floating horizontal tray, and native tri-flow contracts", () => {
@@ -327,5 +353,83 @@ describe("Modular uniform + add menu, floating horizontal tray, and native tri-f
         }),
       ).toBe(true);
     }
+  });
+
+  it("emits 0ms native hussh://core and hussh://wiki reference pointers without chunk uploads and renders clickable viewer links", async () => {
+    const onSelectLocalFiles = vi.fn();
+    const onSelectOneFile = vi.fn();
+
+    render(
+      <AgentAttachmentLeadingControls
+        vaultUnlocked={true}
+        ownerId="owner-1"
+        vaultKey="vk-1"
+        vaultOwnerToken="vot-1"
+        attachmentCount={0}
+        onSelectLocalFiles={onSelectLocalFiles}
+        onSelectOneFile={onSelectOneFile}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("agent-chat-attach-trigger"));
+    fireEvent.click(await screen.findByTestId("attach-source-personal-wiki"));
+
+    // Pick a Personal Wiki page: emits a 0ms ready reference pointer, zero synthetic File upload.
+    const wikiBtn = await screen.findByTestId("attach-wiki-page-wpg_0123456789abcdef");
+    fireEvent.click(wikiBtn);
+    await waitFor(() => expect(onSelectOneFile).toHaveBeenCalledTimes(1));
+    expect(onSelectLocalFiles).not.toHaveBeenCalled();
+
+    const emitted = onSelectOneFile.mock.calls[0]![0];
+    expect(emitted).toMatchObject({
+      fileId: "hussh://wiki/wpg_0123456789abcdef",
+      name: "Founder Notes",
+      lane: "workspace",
+      source: "one_files",
+      referenceUri: "hussh://wiki/wpg_0123456789abcdef",
+      referenceHref: "/one/files?folder=personal-wiki&page=wpg_0123456789abcdef",
+    });
+    expect(emitted.inlineText).toContain("Ship 2-beat onboarding.");
+
+    render(
+      <>
+        <AgentAttachmentDraftTray
+          attachments={[
+            {
+              localId: "one-hussh://core/memory.md",
+              fileId: "hussh://core/memory.md",
+              name: "memory.md",
+              mimeType: "text/markdown",
+              byteSize: 120,
+              lane: "workspace",
+              source: "one_files",
+              status: "ready",
+              progress: 100,
+              promoted: true,
+              referenceUri: "hussh://core/memory.md",
+              referenceHref: "/one/files?folder=personal-wiki&doc=memory.md",
+              inlineText: "# Memory\n",
+            },
+          ]}
+          onRemove={vi.fn()}
+        />
+        <AgentMessageAttachments
+          mediaAttachments={[emitted]}
+        />
+      </>,
+    );
+
+    const draftLink = screen.getByTestId("agent-draft-attachment-reference-link");
+    expect(draftLink).toHaveAttribute(
+      "href",
+      "/one/files?folder=personal-wiki&doc=memory.md",
+    );
+
+    const sentLink = screen.getByTestId("agent-message-media-attachment");
+    expect(sentLink).toHaveAttribute(
+      "href",
+      "/one/files?folder=personal-wiki&page=wpg_0123456789abcdef",
+    );
+    expect(sentLink).toHaveTextContent("Personal Wiki");
   });
 });

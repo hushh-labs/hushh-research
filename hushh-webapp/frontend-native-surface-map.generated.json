@@ -147,8 +147,8 @@
       "file": "app/api/consent/history/route.ts"
     },
     {
-      "template": "/api/consent/history/clear-system-logs",
-      "file": "app/api/consent/history/clear-system-logs/route.ts"
+      "template": "/api/consent/history/clear",
+      "file": "app/api/consent/history/clear/route.ts"
     },
     {
       "template": "/api/consent/logout",
@@ -205,6 +205,10 @@
     {
       "template": "/api/email/unsubscribe/{token}",
       "file": "app/api/email/unsubscribe/[token]/route.ts"
+    },
+    {
+      "template": "/api/finance/{path*}",
+      "file": "app/api/finance/[...path]/route.ts"
     },
     {
       "template": "/api/hermes/chat",
@@ -426,26 +430,26 @@
     },
     {
       "id": "finance.market",
-      "route": "/one/kai?tab=market",
-      "pathname": "/one/kai",
+      "route": "/one/finance?tab=market",
+      "pathname": "/one/finance",
       "tab_set": "finance",
-      "page_file": "app/one/kai/page.tsx",
+      "page_file": "app/one/finance/page.tsx",
       "native_classification": "native-required-functional"
     },
     {
       "id": "finance.portfolio",
-      "route": "/one/kai?tab=portfolio",
-      "pathname": "/one/kai",
+      "route": "/one/finance?tab=portfolio",
+      "pathname": "/one/finance",
       "tab_set": "finance",
-      "page_file": "app/one/kai/page.tsx",
+      "page_file": "app/one/finance/page.tsx",
       "native_classification": "native-required-functional"
     },
     {
       "id": "finance.analysis",
-      "route": "/one/kai?tab=analysis",
-      "pathname": "/one/kai",
+      "route": "/one/finance?tab=analysis",
+      "pathname": "/one/finance",
       "tab_set": "finance",
-      "page_file": "app/one/kai/page.tsx",
+      "page_file": "app/one/finance/page.tsx",
       "native_classification": "native-required-functional"
     },
     {
@@ -813,7 +817,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/c/[token]",
+        "classification": "excluded-web-only",
+        "reason": "Wallet QR codes open a public card for any scanner, including people without the app. The browser resolves the card token and its expiry or revocation."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -1381,7 +1389,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/email/unsubscribe/[token]",
+        "classification": "excluded-web-only",
+        "reason": "Email recipients can unsubscribe without signing in or installing the app. Native deep-link handling explicitly leaves this token in the browser."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -1584,7 +1596,7 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-          "next_route": "/one/kai?tab=market",
+          "next_route": "/one/finance?tab=market",
           "return_policy": "navigate",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
@@ -1594,7 +1606,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fkai",
         "expectedMarker": "native-route-kai-home",
-        "expectedRoute": "/one/kai?tab=market",
+        "expectedRoute": "/one/finance?tab=market",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -1655,7 +1667,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fkai%2Fanalysis%3Fticker%3DAAPL",
         "expectedMarker": "native-route-kai-home",
-        "expectedRoute": "/one/kai?tab=analysis",
+        "expectedRoute": "/one/finance?tab=analysis",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -1717,7 +1729,7 @@
         "legacyAlias": true,
         "initialRoute": "/login?redirect=%2Fkai%2Fdashboard",
         "expectedMarker": "native-route-kai-home",
-        "expectedRoute": "/one/kai?tab=portfolio",
+        "expectedRoute": "/one/finance?tab=portfolio",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -1780,7 +1792,7 @@
         "legacyAlias": true,
         "initialRoute": "/login?redirect=%2Fkai%2Fdashboard%2Fanalysis%3Fticker%3DAAPL",
         "expectedMarker": "native-route-kai-home",
-        "expectedRoute": "/one/kai?tab=analysis",
+        "expectedRoute": "/one/finance?tab=analysis",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -1889,7 +1901,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fkai%2Fimport",
         "expectedMarker": "native-route-kai-import",
-        "expectedRoute": "/one/kai/import",
+        "expectedRoute": "/one/finance/import",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -2050,7 +2062,7 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "The compatibility redirect has no completion authority.",
-          "next_route": "/one/kai?tab=portfolio",
+          "next_route": "/one/finance?tab=portfolio",
           "return_policy": "navigate",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
@@ -2176,7 +2188,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fkai%2Fportfolio",
         "expectedMarker": "native-route-kai-home",
-        "expectedRoute": "/one/kai?tab=portfolio",
+        "expectedRoute": "/one/finance?tab=portfolio",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -2261,6 +2273,7 @@
         "auth.open_terms",
         "auth.sign_in_apple",
         "auth.sign_in_google",
+        "auth.sign_in_microsoft",
         "onboarding.back_to_intro"
       ],
       "api_dependencies": [],
@@ -3555,6 +3568,735 @@
       "thread_and_consent_contract": null
     },
     {
+      "route": "/one/finance",
+      "page_file": "app/one/finance/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "components/finance/finance-market-hub-page.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "AppPageContentRegion",
+          "SwipeViews"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.finance",
+          "purpose": "Help the person understand and use the finance screen through its generated controls.",
+          "screen": "kai_market",
+          "entry_cue": "Use Market, Portfolio, or Stocks to choose the active finance view.",
+          "proactivity": "on_entry",
+          "primary_action_id": "route.kai_home",
+          "happy_path_action_ids": [
+            "route.kai_home"
+          ],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "Completion is shown only after the selected Finance view settles in the browser.",
+          "next_route": "/one/finance?tab=market",
+          "return_policy": "stay",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/one/finance",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fkai",
+        "expectedMarker": "native-route-kai-home",
+        "expectedRoute": "/one/finance",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded"
+        ],
+        "legacyAlias": true
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
+      "route": "/one/finance/analysis",
+      "page_file": "app/one/finance/analysis/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "app/one/finance/analysis/page.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "AppPageHeaderRegion",
+          "AppPageContentRegion",
+          "SurfaceStack"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.finance.analysis",
+          "purpose": "Help the person understand and use the analysis screen through its generated controls.",
+          "screen": "kai_analysis",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+          "next_route": "/one/finance?tab=analysis",
+          "return_policy": "stay",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/one/finance/analysis",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fanalysis%3Fticker%3DAAPL",
+        "expectedMarker": "native-route-kai-home",
+        "expectedRoute": "/one/finance?tab=analysis&ticker=AAPL",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded"
+        ],
+        "legacyAlias": true
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": true,
+        "back_button_pattern": "route-local-check-required"
+      },
+      "voice_action_contract_file": "app/one/finance/analysis/page.voice-action-contract.json",
+      "voice_action_contract_ids": [
+        "analysis.cancel_active",
+        "analysis.resume_active",
+        "analysis.start",
+        "route.analysis_history",
+        "route.kai_analysis"
+      ],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
+      "route": "/one/finance/import",
+      "page_file": "app/one/finance/import/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "flow",
+        "exemption_reason": "Fullscreen import flow uses FullscreenFlowShell instead of standard AppPageShell.",
+        "shell_verification_file": "app/one/finance/import/page.tsx",
+        "shell_verification_includes": [
+          "FullscreenFlowShell",
+          "KaiFlow"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.finance.import",
+          "purpose": "Help the person understand and use the import screen through its generated controls.",
+          "screen": "import",
+          "entry_cue": "You can say “Open Portfolio Import” to use the primary control on this screen.",
+          "proactivity": "on_entry",
+          "primary_action_id": "route.kai_import",
+          "happy_path_action_ids": [
+            "route.kai_import"
+          ],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+          "next_route": null,
+          "return_policy": "stay",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/one/finance/import",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fimport",
+        "expectedMarker": "native-route-kai-import",
+        "expectedRoute": "/one/finance/import",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded"
+        ]
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": true,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
+      "route": "/one/finance/news",
+      "page_file": "app/one/finance/news/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "components/finance/finance-market-news-page.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "AppPageContentRegion",
+          "KaiWorkspaceHeader"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.finance.news",
+          "purpose": "Help the person read current market headlines through the visible Market News workspace.",
+          "screen": "kai_market_news",
+          "entry_cue": "Your latest market headlines are ready to read.",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "Headlines are read only from the current Market News page; external articles open through their visible links.",
+          "next_route": "/one/finance?tab=market",
+          "return_policy": "navigate",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/one/finance/news",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fnews",
+        "expectedMarker": "native-route-kai-news",
+        "expectedRoute": "/one/finance/news",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded",
+          "empty-valid"
+        ]
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [
+        {
+          "service_file": "lib/finance/finance-market-news-resource.ts",
+          "service_methods": [
+            "getStaleFirst",
+            "refresh",
+            "invalidateUser"
+          ],
+          "nextjs_api_route": "/api/finance/{path*}",
+          "nextjs_proxy_file": "app/api/finance/[...path]/route.ts",
+          "backend_endpoint_family": "/api/finance/market/news/*",
+          "native_transport": "CapacitorHttp direct backend via ApiService.apiFetch on native"
+        }
+      ],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": {
+        "baseline_transport": "Firebase-authenticated public market snapshot",
+        "personalized_transport": "VAULT_OWNER token scopes tracked-symbol headlines; token stays memory-only",
+        "cache_boundary": "browser page cache contains only public provider headlines; server cursor slices its cached snapshot"
+      }
+    },
+    {
+      "route": "/one/finance/plaid/oauth/return",
+      "page_file": "app/one/finance/plaid/oauth/return/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "components/finance/plaid-oauth-return-page.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "AppPageContentRegion"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.finance.plaid.oauth.return",
+          "purpose": "Help the person understand and use the return screen through its generated controls.",
+          "screen": "kai_plaid_oauth_return",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+          "next_route": null,
+          "return_policy": "navigate",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/one/finance/plaid/oauth/return",
+        "classification": "native-required-callback",
+        "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fplaid%2Foauth%2Freturn",
+        "expectedMarker": "native-route-kai-plaid-return",
+        "expectedRoute": "/one/finance/plaid/oauth/return",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "redirect-valid",
+          "unavailable-valid"
+        ]
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
+      "route": "/one/finance/portfolio",
+      "page_file": "app/one/finance/portfolio/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "redirect",
+        "exemption_reason": "Compatibility route only redirects to the canonical Finance Portfolio tab.",
+        "shell_verification_file": "app/one/finance/portfolio/page.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "AppPageContentRegion"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.finance.portfolio",
+          "purpose": "Help the person understand and use the portfolio screen through its generated controls.",
+          "screen": "kai_portfolio_dashboard",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+          "next_route": "/one/finance?tab=portfolio",
+          "return_policy": "stay",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/one/finance/portfolio",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fportfolio",
+        "expectedMarker": "native-route-kai-home",
+        "expectedRoute": "/one/finance?tab=portfolio",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded"
+        ],
+        "legacyAlias": true
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
+      "route": "/one/finance/portfolio/allocation",
+      "page_file": "app/one/finance/portfolio/allocation/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "components/finance/finance-portfolio-detail-page.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "KaiFlow"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.finance.portfolio.allocation",
+          "purpose": "Review portfolio allocation using only real source-backed composition.",
+          "screen": "kai_portfolio_allocation",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "The route is read-only unless a visible source-authorized control is selected.",
+          "next_route": "/one/finance?tab=portfolio",
+          "return_policy": "navigate",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/one/finance/portfolio/allocation",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fportfolio%2Fallocation",
+        "expectedMarker": "native-route-kai-portfolio-allocation",
+        "expectedRoute": "/one/finance/portfolio/allocation",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded"
+        ]
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
+      "route": "/one/finance/portfolio/analysis",
+      "page_file": "app/one/finance/portfolio/analysis/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "components/finance/finance-portfolio-detail-page.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "KaiFlow"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.finance.portfolio.analysis",
+          "purpose": "Review saved portfolio facts, request an Agent One analysis, or explicitly introduce a verified human advisor.",
+          "screen": "kai_portfolio_analysis",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "Source coverage is input coverage, not model accuracy. Advisor contact, full Finance snapshot, connection, Calendar and recurring payment each retain their explicit approval and provider-evidence boundary; opening a workspace completes none of them.",
+          "next_route": "/one/finance?tab=portfolio",
+          "return_policy": "navigate",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/one/finance/portfolio/analysis",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fportfolio%2Fanalysis",
+        "expectedMarker": "native-route-kai-portfolio-analysis",
+        "expectedRoute": "/one/finance/portfolio/analysis",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded"
+        ]
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
+      "route": "/one/finance/portfolio/holdings",
+      "page_file": "app/one/finance/portfolio/holdings/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "components/finance/finance-portfolio-detail-page.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "KaiFlow"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.finance.portfolio.holdings",
+          "purpose": "Review the positions in the active portfolio without exposing the Finance tab pager.",
+          "screen": "kai_portfolio_holdings",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "The route exposes read and source-authorized holding controls only.",
+          "next_route": "/one/finance?tab=portfolio",
+          "return_policy": "navigate",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/one/finance/portfolio/holdings",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fportfolio%2Fholdings",
+        "expectedMarker": "native-route-kai-portfolio-holdings",
+        "expectedRoute": "/one/finance/portfolio/holdings",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded"
+        ]
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
+      "route": "/one/finance/portfolio/performance",
+      "page_file": "app/one/finance/portfolio/performance/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "components/finance/finance-portfolio-detail-page.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "KaiFlow"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.finance.portfolio.performance",
+          "purpose": "Review source-backed portfolio value and performance evidence.",
+          "screen": "kai_portfolio_performance",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "The route never fabricates a time series when source history is unavailable.",
+          "next_route": "/one/finance?tab=portfolio",
+          "return_policy": "navigate",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/one/finance/portfolio/performance",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fportfolio%2Fperformance",
+        "expectedMarker": "native-route-kai-portfolio-performance",
+        "expectedRoute": "/one/finance/portfolio/performance",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded"
+        ]
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
+      "route": "/one/finance/portfolio/sources",
+      "page_file": "app/one/finance/portfolio/sources/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "components/finance/finance-portfolio-detail-page.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "KaiFlow"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.finance.portfolio.sources",
+          "purpose": "Choose and manage the active portfolio source.",
+          "screen": "kai_portfolio_sources",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "Source changes settle only after the existing portfolio source service confirms them.",
+          "next_route": "/one/finance?tab=portfolio",
+          "return_policy": "navigate",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/one/finance/portfolio/sources",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fportfolio%2Fsources",
+        "expectedMarker": "native-route-kai-portfolio-sources",
+        "expectedRoute": "/one/finance/portfolio/sources",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded"
+        ]
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
       "route": "/one/gmail",
       "page_file": "app/one/gmail/page.tsx",
       "physical_page_exists": true,
@@ -3780,13 +4522,11 @@
       "page_file": "app/one/kai/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "standard",
-        "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-market-hub-page.tsx",
+        "mode": "redirect",
+        "exemption_reason": "Compatibility route redirects to the canonical /one/finance?tab=market workspace.",
+        "shell_verification_file": "app/one/kai/page.tsx",
         "shell_verification_includes": [
-          "AppPageShell",
-          "AppPageContentRegion",
-          "SwipeViews"
+          "ClientRedirect"
         ],
         "interaction_layer_policy": {
           "allowed_families": []
@@ -3795,12 +4535,10 @@
           "playbook_id": "route.one.kai",
           "purpose": "Help the person understand and use the kai screen through its generated controls.",
           "screen": "kai_market",
-          "entry_cue": "Use Market, Portfolio, or Stocks to choose the active finance view.",
-          "proactivity": "on_entry",
-          "primary_action_id": "route.kai_home",
-          "happy_path_action_ids": [
-            "route.kai_home"
-          ],
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
           "required_inputs": [],
           "recoveries": {
             "blocked": "Explain the current guard and retain the goal.",
@@ -3811,8 +4549,8 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "Completion is shown only after the selected Finance view settles in the browser.",
-          "next_route": "/one/kai?tab=market",
-          "return_policy": "stay",
+          "next_route": "/one/finance?tab=market",
+          "return_policy": "navigate",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
@@ -3821,7 +4559,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fkai",
         "expectedMarker": "native-route-kai-home",
-        "expectedRoute": "/one/kai",
+        "expectedRoute": "/one/finance",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -3847,14 +4585,11 @@
       "page_file": "app/one/kai/analysis/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "standard",
-        "exemption_reason": null,
+        "mode": "redirect",
+        "exemption_reason": "Compatibility route redirects to the canonical /one/finance?tab=analysis workspace.",
         "shell_verification_file": "app/one/kai/analysis/page.tsx",
         "shell_verification_includes": [
-          "AppPageShell",
-          "AppPageHeaderRegion",
-          "AppPageContentRegion",
-          "SurfaceStack"
+          "KaiAnalysisPageContent"
         ],
         "interaction_layer_policy": {
           "allowed_families": []
@@ -3877,8 +4612,8 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-          "next_route": "/one/kai?tab=analysis",
-          "return_policy": "stay",
+          "next_route": "/one/finance?tab=analysis",
+          "return_policy": "navigate",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
@@ -3887,7 +4622,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fanalysis%3Fticker%3DAAPL",
         "expectedMarker": "native-route-kai-home",
-        "expectedRoute": "/one/kai?tab=analysis&ticker=AAPL",
+        "expectedRoute": "/one/finance?tab=analysis&ticker=AAPL",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -3899,17 +4634,11 @@
         "app_page_shell": false,
         "page_header": false,
         "settings_ui": false,
-        "shared_loader": true,
-        "back_button_pattern": "route-local-check-required"
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
       },
-      "voice_action_contract_file": "app/one/kai/analysis/page.voice-action-contract.json",
-      "voice_action_contract_ids": [
-        "analysis.cancel_active",
-        "analysis.resume_active",
-        "analysis.start",
-        "route.analysis_history",
-        "route.kai_analysis"
-      ],
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
       "api_dependencies": [],
       "native_plugin_dependencies": [],
       "thread_and_consent_contract": null
@@ -3968,12 +4697,11 @@
       "page_file": "app/one/kai/import/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "flow",
-        "exemption_reason": "Fullscreen import flow uses FullscreenFlowShell instead of standard AppPageShell.",
+        "mode": "redirect",
+        "exemption_reason": "Compatibility route redirects to the canonical /one/finance/import workspace.",
         "shell_verification_file": "app/one/kai/import/page.tsx",
         "shell_verification_includes": [
-          "FullscreenFlowShell",
-          "KaiFlow"
+          "ClientRedirect"
         ],
         "interaction_layer_policy": {
           "allowed_families": []
@@ -3982,12 +4710,10 @@
           "playbook_id": "route.one.kai.import",
           "purpose": "Help the person understand and use the import screen through its generated controls.",
           "screen": "import",
-          "entry_cue": "You can say “Open Portfolio Import” to use the primary control on this screen.",
-          "proactivity": "on_entry",
-          "primary_action_id": "route.kai_import",
-          "happy_path_action_ids": [
-            "route.kai_import"
-          ],
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
           "required_inputs": [],
           "recoveries": {
             "blocked": "Explain the current guard and retain the goal.",
@@ -3998,8 +4724,8 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-          "next_route": null,
-          "return_policy": "stay",
+          "next_route": "/one/finance/import",
+          "return_policy": "navigate",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
@@ -4008,7 +4734,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fimport",
         "expectedMarker": "native-route-kai-import",
-        "expectedRoute": "/one/kai/import",
+        "expectedRoute": "/one/finance/import",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -4019,7 +4745,7 @@
         "app_page_shell": false,
         "page_header": false,
         "settings_ui": false,
-        "shared_loader": true,
+        "shared_loader": false,
         "back_button_pattern": "shared-shell"
       },
       "voice_action_contract_file": null,
@@ -4107,7 +4833,7 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-          "next_route": "/one/kai?tab=market",
+          "next_route": "/one/finance?tab=market",
           "return_policy": "navigate",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
@@ -4117,7 +4843,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fmarket",
         "expectedMarker": "native-route-kai-home",
-        "expectedRoute": "/one/kai?tab=market",
+        "expectedRoute": "/one/finance?tab=market",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -4143,13 +4869,11 @@
       "page_file": "app/one/kai/news/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "standard",
-        "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-market-news-page.tsx",
+        "mode": "redirect",
+        "exemption_reason": "Compatibility route redirects to the canonical /one/finance/news workspace.",
+        "shell_verification_file": "app/one/kai/news/page.tsx",
         "shell_verification_includes": [
-          "AppPageShell",
-          "AppPageContentRegion",
-          "KaiWorkspaceHeader"
+          "ClientRedirect"
         ],
         "interaction_layer_policy": {
           "allowed_families": []
@@ -4158,7 +4882,7 @@
           "playbook_id": "route.one.kai.news",
           "purpose": "Help the person read current market headlines through the visible Market News workspace.",
           "screen": "kai_market_news",
-          "entry_cue": "Your latest market headlines are ready to read.",
+          "entry_cue": "",
           "proactivity": "ambient",
           "primary_action_id": null,
           "happy_path_action_ids": [],
@@ -4172,7 +4896,7 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "Headlines are read only from the current Market News page; external articles open through their visible links.",
-          "next_route": "/one/kai?tab=market",
+          "next_route": "/one/finance/news",
           "return_policy": "navigate",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
@@ -4182,7 +4906,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fnews",
         "expectedMarker": "native-route-kai-news",
-        "expectedRoute": "/one/kai/news",
+        "expectedRoute": "/one/finance/news",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -4199,26 +4923,9 @@
       },
       "voice_action_contract_file": null,
       "voice_action_contract_ids": [],
-      "api_dependencies": [
-        {
-          "service_file": "lib/kai/kai-market-news-resource.ts",
-          "service_methods": [
-            "getStaleFirst",
-            "refresh",
-            "invalidateUser"
-          ],
-          "nextjs_api_route": "/api/kai/{path*}",
-          "nextjs_proxy_file": "app/api/kai/[...path]/route.ts",
-          "backend_endpoint_family": "/api/kai/market/news/*",
-          "native_transport": "CapacitorHttp direct backend via ApiService.apiFetch on native"
-        }
-      ],
+      "api_dependencies": [],
       "native_plugin_dependencies": [],
-      "thread_and_consent_contract": {
-        "baseline_transport": "Firebase-authenticated public market snapshot",
-        "personalized_transport": "VAULT_OWNER token scopes tracked-symbol headlines; token stays memory-only",
-        "cache_boundary": "browser page cache contains only public provider headlines; server cursor slices its cached snapshot"
-      }
+      "thread_and_consent_contract": null
     },
     {
       "route": "/one/kai/onboarding",
@@ -4311,7 +5018,7 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "The compatibility redirect has no completion authority.",
-          "next_route": "/one/kai?tab=portfolio",
+          "next_route": "/one/finance?tab=portfolio",
           "return_policy": "navigate",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
@@ -4341,7 +5048,7 @@
       "route_contract": {
         "mode": "standard",
         "exemption_reason": null,
-        "shell_verification_file": "app/one/kai/plaid/oauth/return/page.tsx",
+        "shell_verification_file": "components/finance/plaid-oauth-return-page.tsx",
         "shell_verification_includes": [
           "AppPageShell",
           "AppPageContentRegion"
@@ -4386,11 +5093,11 @@
         ]
       },
       "shell": {
-        "app_page_shell": true,
+        "app_page_shell": false,
         "page_header": false,
         "settings_ui": false,
-        "shared_loader": true,
-        "back_button_pattern": "route-local-check-required"
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
       },
       "voice_action_contract_file": null,
       "voice_action_contract_ids": [],
@@ -4431,7 +5138,7 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-          "next_route": "/one/kai?tab=portfolio",
+          "next_route": "/one/finance?tab=portfolio",
           "return_policy": "stay",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
@@ -4441,7 +5148,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fportfolio",
         "expectedMarker": "native-route-kai-home",
-        "expectedRoute": "/one/kai?tab=portfolio",
+        "expectedRoute": "/one/finance?tab=portfolio",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -4467,12 +5174,11 @@
       "page_file": "app/one/kai/portfolio/allocation/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "standard",
-        "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-portfolio-detail-page.tsx",
+        "mode": "redirect",
+        "exemption_reason": "Compatibility route redirects to the canonical /one/finance/portfolio/allocation workspace.",
+        "shell_verification_file": "app/one/kai/portfolio/allocation/page.tsx",
         "shell_verification_includes": [
-          "AppPageShell",
-          "KaiFlow"
+          "ClientRedirect"
         ],
         "interaction_layer_policy": {
           "allowed_families": []
@@ -4495,7 +5201,7 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "The route is read-only unless a visible source-authorized control is selected.",
-          "next_route": "/one/kai?tab=portfolio",
+          "next_route": "/one/finance/portfolio/allocation",
           "return_policy": "navigate",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
@@ -4505,7 +5211,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fportfolio%2Fallocation",
         "expectedMarker": "native-route-kai-portfolio-allocation",
-        "expectedRoute": "/one/kai/portfolio/allocation",
+        "expectedRoute": "/one/finance/portfolio/allocation",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -4530,12 +5236,11 @@
       "page_file": "app/one/kai/portfolio/analysis/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "standard",
-        "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-portfolio-detail-page.tsx",
+        "mode": "redirect",
+        "exemption_reason": "Compatibility route redirects to the canonical /one/finance/portfolio/analysis workspace.",
+        "shell_verification_file": "app/one/kai/portfolio/analysis/page.tsx",
         "shell_verification_includes": [
-          "AppPageShell",
-          "KaiFlow"
+          "ClientRedirect"
         ],
         "interaction_layer_policy": {
           "allowed_families": []
@@ -4558,7 +5263,7 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "Source coverage is input coverage, not model accuracy. Advisor contact, full Finance snapshot, connection, Calendar and recurring payment each retain their explicit approval and provider-evidence boundary; opening a workspace completes none of them.",
-          "next_route": "/one/kai?tab=portfolio",
+          "next_route": "/one/finance/portfolio/analysis",
           "return_policy": "navigate",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
@@ -4568,7 +5273,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fportfolio%2Fanalysis",
         "expectedMarker": "native-route-kai-portfolio-analysis",
-        "expectedRoute": "/one/kai/portfolio/analysis",
+        "expectedRoute": "/one/finance/portfolio/analysis",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -4593,12 +5298,11 @@
       "page_file": "app/one/kai/portfolio/holdings/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "standard",
-        "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-portfolio-detail-page.tsx",
+        "mode": "redirect",
+        "exemption_reason": "Compatibility route redirects to the canonical /one/finance/portfolio/holdings workspace.",
+        "shell_verification_file": "app/one/kai/portfolio/holdings/page.tsx",
         "shell_verification_includes": [
-          "AppPageShell",
-          "KaiFlow"
+          "ClientRedirect"
         ],
         "interaction_layer_policy": {
           "allowed_families": []
@@ -4621,7 +5325,7 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "The route exposes read and source-authorized holding controls only.",
-          "next_route": "/one/kai?tab=portfolio",
+          "next_route": "/one/finance/portfolio/holdings",
           "return_policy": "navigate",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
@@ -4631,7 +5335,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fportfolio%2Fholdings",
         "expectedMarker": "native-route-kai-portfolio-holdings",
-        "expectedRoute": "/one/kai/portfolio/holdings",
+        "expectedRoute": "/one/finance/portfolio/holdings",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -4656,12 +5360,11 @@
       "page_file": "app/one/kai/portfolio/performance/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "standard",
-        "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-portfolio-detail-page.tsx",
+        "mode": "redirect",
+        "exemption_reason": "Compatibility route redirects to the canonical /one/finance/portfolio/performance workspace.",
+        "shell_verification_file": "app/one/kai/portfolio/performance/page.tsx",
         "shell_verification_includes": [
-          "AppPageShell",
-          "KaiFlow"
+          "ClientRedirect"
         ],
         "interaction_layer_policy": {
           "allowed_families": []
@@ -4684,7 +5387,7 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "The route never fabricates a time series when source history is unavailable.",
-          "next_route": "/one/kai?tab=portfolio",
+          "next_route": "/one/finance/portfolio/performance",
           "return_policy": "navigate",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
@@ -4694,7 +5397,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fportfolio%2Fperformance",
         "expectedMarker": "native-route-kai-portfolio-performance",
-        "expectedRoute": "/one/kai/portfolio/performance",
+        "expectedRoute": "/one/finance/portfolio/performance",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -4719,12 +5422,11 @@
       "page_file": "app/one/kai/portfolio/sources/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "standard",
-        "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-portfolio-detail-page.tsx",
+        "mode": "redirect",
+        "exemption_reason": "Compatibility route redirects to the canonical /one/finance/portfolio/sources workspace.",
+        "shell_verification_file": "app/one/kai/portfolio/sources/page.tsx",
         "shell_verification_includes": [
-          "AppPageShell",
-          "KaiFlow"
+          "ClientRedirect"
         ],
         "interaction_layer_policy": {
           "allowed_families": []
@@ -4747,7 +5449,7 @@
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
           "completion_boundary": "Source changes settle only after the existing portfolio source service confirms them.",
-          "next_route": "/one/kai?tab=portfolio",
+          "next_route": "/one/finance/portfolio/sources",
           "return_policy": "navigate",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
@@ -4757,7 +5459,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fkai%2Fportfolio%2Fsources",
         "expectedMarker": "native-route-kai-portfolio-sources",
-        "expectedRoute": "/one/kai/portfolio/sources",
+        "expectedRoute": "/one/finance/portfolio/sources",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -5245,7 +5947,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/location/invite/[token]",
+        "classification": "excluded-compatibility-redirect",
+        "reason": "Both native shells translate the shared invite URL to /circle/join?invite=<token>. The native-required /circle/join surface owns review and acceptance."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -5403,7 +6109,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/location/request/[token]",
+        "classification": "excluded-compatibility-redirect",
+        "reason": "Older shared links forward the token to /one/location/view/[token]. The web proxy and static export forwarder preserve the same recipient destination."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -5452,7 +6162,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/location/view/[token]",
+        "classification": "excluded-web-only",
+        "reason": "Recipients open a shared location link in the browser without joining a circle or installing the app. The public token grants access to that view only."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -5612,7 +6326,11 @@
       },
       "voice_action_contract_file": "app/one/messages/page.voice-action-contract.json",
       "voice_action_contract_ids": [
+        "messages.ask_question",
         "messages.copy_text",
+        "messages.people_mute_chat",
+        "messages.request_card",
+        "messages.retry_shared_card",
         "messages.start_voice_call",
         "route.messages_connections"
       ],
@@ -7497,6 +8215,72 @@
       "thread_and_consent_contract": null
     },
     {
+      "route": "/one/profile/preferences/finance",
+      "page_file": "app/one/profile/preferences/finance/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "app/profile/profile-workspace-page.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "AppPageHeaderRegion",
+          "AppPageContentRegion",
+          "PageHeader",
+          "SurfaceStack"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.profile.preferences.finance",
+          "purpose": "Help the person understand and use the finance screen through its generated controls.",
+          "screen": "profile_preferences",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+          "next_route": null,
+          "return_policy": "stay",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/one/profile/preferences/finance",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fprofile%2Fpreferences%2Fkai",
+        "expectedMarker": "native-route-profile",
+        "expectedRoute": "/one/profile/preferences/finance",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded"
+        ]
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
       "route": "/one/profile/preferences/gemini",
       "page_file": "app/one/profile/preferences/gemini/page.tsx",
       "physical_page_exists": true,
@@ -7608,7 +8392,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fprofile%2Fpreferences%2Fkai",
         "expectedMarker": "native-route-profile",
-        "expectedRoute": "/one/profile/preferences/kai",
+        "expectedRoute": "/one/profile/preferences/finance",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -8851,9 +9635,9 @@
           "playbook_id": "route.one.setup",
           "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
           "screen": "one_setup_hub",
-          "entry_cue": "Choose your setup options, then Continue to the optional memory import.",
+          "entry_cue": "Name your agent, connect what helps today, pick a style, then finish setup.",
           "proactivity": "on_entry",
-          "primary_action_id": "setup.open_cloud",
+          "primary_action_id": "setup.hub_continue",
           "happy_path_action_ids": [
             "setup.open_cloud",
             "setup.open_gmail",
@@ -10564,7 +11348,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/products/hushh-tech/launch",
+        "classification": "excluded-web-only",
+        "reason": "The external product starts a browser sign-in handoff. Its same-origin Research web proxy issues a single-use code for the validated HTTPS callback."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -10632,8 +11420,8 @@
       "page_file": "app/r/[slug]/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "redirect",
-        "exemption_reason": "Public referral landing route. It records the attribution on the server before anyone signs in, keeps the opaque id it is given, and hands off to the normal sign-in journey; it owns no signed-in app shell of its own and never reveals who the referrer is.",
+        "mode": "hidden",
+        "exemption_reason": "The public invite owns its welcome and introduction. Only an opaque referral handle crosses sign-in.",
         "shell_verification_file": null,
         "shell_verification_includes": [],
         "interaction_layer_policy": {
@@ -10641,7 +11429,7 @@
         },
         "voice_playbook": {
           "playbook_id": "route.r.slug",
-          "purpose": "Explain that the referral link is being opened and the person is being taken into sign-in.",
+          "purpose": "Introduce One and let the visitor explore the introduction or sign in.",
           "screen": "app",
           "entry_cue": "",
           "proactivity": "ambient",
@@ -10662,9 +11450,13 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/r/[slug]",
+        "classification": "excluded-web-only",
+        "reason": "A public referral link introduces One before sign-in or app installation. The browser resolves the slug and carries only an opaque attribution handle through sign-in."
+      },
       "shell": {
-        "app_page_shell": true,
+        "app_page_shell": false,
         "page_header": false,
         "settings_ui": false,
         "shared_loader": false,
@@ -10722,7 +11514,7 @@
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fregister-phone",
         "expectedMarker": "native-route-kai-home",
-        "expectedRoute": "/one/kai",
+        "expectedRoute": "/one/finance",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -11914,5 +12706,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "a51ba7c06a326bb8a89cbb784ac7590e3ccd8cbba47c457d9a29a818ac8a0870"
+  "content_sha256": "b97be6f595ebf33ce03f190dbbd19c65ac8ddae49b3858de7b3c5afad6981a0e"
 }

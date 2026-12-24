@@ -76,13 +76,14 @@ test.beforeAll(async () => {
     "lib/firebase/config.ts": "app,auth,getRecaptchaVerifier,prepareRecaptchaVerifier,resetRecaptcha",
     "lib/services/auth-service.ts": "AuthService",
     "lib/services/feed-service.ts": "FeedService",
-    "lib/capacitor/native-drawers.ts": "nativeDrawersPlatformEligible,nativeDrawerIsolation",
     "lib/agent/use-one-display-name.ts": "useOneDisplayName",
     "lib/cache/use-stale-resource.ts": "useStaleResource",
     "lib/feed/use-feed-live-refresh.ts": "useFeedLiveRefresh",
     "components/profile/live-mirror-preview.tsx": "LiveMirrorPreview",
     "components/app-ui/native-feature-page.tsx": "NativeFeaturePage",
     "lib/vault/vault-context.tsx": "useVault",
+    "lib/feed/use-agent-deployment-follow.ts": "useAgentDeploymentFollow",
+    "lib/feed/use-proactive-agent-wake.ts": "useProactiveAgentWake,hasRecentAwakeVerdict",
     "lib/feed/use-feed-actionables.ts": "useFeedActionables",
     "lib/feed/use-feed-briefing.ts": "useFeedBriefing",
     "lib/calendar/use-calendar-connection-status.ts":
@@ -95,10 +96,8 @@ test.beforeAll(async () => {
       "todoSuggestionsAvailable,suggestTodoTasks",
     "lib/calendar/use-calendar-upcoming-events.ts": "useCalendarUpcomingEvents",
     "lib/services/personal-knowledge-model-service.ts":
-      "PersonalKnowledgeModelService,GEMINI_RUNTIME_CREDENTIAL_REF,GEMINI_RUNTIME_TRANSPORT_REF,GEMINI_VERTEX_LOCATION_REF,GEMINI_VERTEX_PROJECT_REF,RUNTIME_CREDENTIAL_MODE_REF",
-    "lib/services/pkm-write-coordinator.ts": "PkmWriteCoordinator",
-    "lib/morphy-ux/morphy.ts": "morphyToast",
-    "lib/morphy-ux/morphy.tsx": "morphyToast",
+      "PersonalKnowledgeModelService,OPENAI_RUNTIME_CREDENTIAL_REF,GEMINI_RUNTIME_CREDENTIAL_REF,GEMINI_RUNTIME_TRANSPORT_REF,GEMINI_VERTEX_LOCATION_REF,GEMINI_VERTEX_PROJECT_REF,RUNTIME_CREDENTIAL_MODE_REF",
+    "lib/services/pkm-write-coordinator.ts": "PkmWriteCoordinator,PkmWriteReviewConflict",
     "components/app-ui/app-page-shell.tsx":
       "AppPageShell,AppPageHeaderRegion,AppPageContentRegion",
   };
@@ -106,7 +105,7 @@ test.beforeAll(async () => {
     configFile: false,
     logLevel: "error",
     oxc: { jsx: { runtime: "automatic" } },
-    resolve: { alias: [{ find: "@", replacement: root }] },
+    resolve: { alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
       "process.env": "{}",
@@ -118,6 +117,9 @@ test.beforeAll(async () => {
         load(id) {
           const clean = id.split("?")[0];
           const relative = path.relative(root, clean).split(path.sep).join("/");
+          if (relative === "packages/morphy/src/ui/morphy.tsx")
+            return `export {morphyToast} from ${JSON.stringify(boundary)};
+              export {Button} from "./button"; export {Card} from "./card";`;
           if (overrides[relative])
             return `export {${overrides[relative]}} from ${JSON.stringify(boundary)};`;
           if (clean.endsWith("/node_modules/next/navigation.js")) return `export {useSearchParams,usePathname,useRouter} from ${JSON.stringify(boundary)};`;
@@ -209,7 +211,7 @@ for (const [width, dark] of [
     ] as const) {
       await expect(locator).toHaveCSS("font-size", size);
       await expect(locator).toHaveCSS("font-weight", weight);
-      await expect(locator).toHaveCSS("font-family", /Plus Jakarta Sans/);
+      await expect(locator).toHaveCSS("font-family", /Google Sans Flex/);
     }
     await expect(preview.getByRole("button", { name: "Task sources", exact: true })).toBeVisible();
     await expect(preview.getByRole("button", { name: "Suggest tasks", exact: true })).toHaveCount(0);
@@ -483,4 +485,62 @@ for (const [width, height] of [[320, 568], [390, 844], [1440, 900]] as const) {
     await expect(page.getByRole("button", { name: "Demo with Ankit", exact: true })).toHaveCount(0);
     expect(errors).toEqual([]);
   });
+}
+
+for (const width of [390, 1280]) {
+  for (const theme of ["light", "dark"]) {
+    test(`One Approvals expand symmetrically at ${width}px ${theme}`, async ({ page }) => {
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      const url = "http://localhost/todo-fixture?profile=1&approvals=1";
+      await page.route(url, route => route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><html class="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`,
+      }));
+      await page.goto(url);
+      await page.addScriptTag({ content: script });
+      await page.getByRole("tab", { name: "Approvals" }).click();
+      const badge = page.getByTestId("one-agent-presence");
+      await expect(badge).toHaveAttribute("data-agent-state", "online");
+      await expect(badge.getByRole("status")).toHaveText("Online");
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const centered = await badge.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        const text = node.querySelector('[role="status"] > span')!.getBoundingClientRect();
+        return Math.max(Math.abs(text.left - rect.left - (rect.right - text.right)),
+          Math.abs(text.top - rect.top - (rect.bottom - text.bottom)));
+      });
+      expect(centered).toBeLessThanOrEqual(1);
+      const rows = page.getByTestId(/^one-approval-row-/);
+      await expect(rows).toHaveCount(2);
+      const heights = () => rows.evaluateAll(nodes => {
+        if (nodes.length !== 2) throw new Error("Expected both approval rows");
+        return [nodes[0]!.getBoundingClientRect().height, nodes[1]!.getBoundingClientRect().height] as const;
+      });
+      const closed = await heights();
+      expect(Math.abs(closed[0] - closed[1])).toBeLessThanOrEqual(1);
+      for (const row of await rows.all()) {
+        await row.getByRole("button", { name: /Share/ }).click();
+        await expect(row.getByRole("button", { name: "Allow" })).toBeVisible();
+        await row.evaluate(async node => {
+          await Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished));
+        });
+        const [deny, allow] = await row.locator('[data-slot="collapsible-content"] button')
+          .evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+        const box = (await row.boundingBox())!;
+        expect(Math.abs(deny.x - box.x - (box.x + box.width - allow.right))).toBeLessThanOrEqual(1);
+        expect(Math.abs(deny.width - allow.width)).toBeLessThanOrEqual(1);
+        expect(deny.y).toBe(allow.y);
+        expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      }
+      const open = await heights();
+      expect(open[0]).toBeGreaterThan(closed[0]);
+      expect(Math.abs(open[0] - closed[0] - (open[1] - closed[1]))).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: test.info().outputPath(`approvals-${width}-${theme}.png`) });
+      for (const trigger of await rows.getByRole("button", { name: /Share/ }).all()) await trigger.click();
+      await expect.poll(heights).toEqual(closed);
+      expect(errors).toEqual([]);
+    });
+  }
 }

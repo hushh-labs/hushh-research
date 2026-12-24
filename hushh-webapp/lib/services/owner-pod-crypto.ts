@@ -18,6 +18,22 @@ export class OwnerPodError extends Error {
   }
 }
 
+// Only the self-enroll endpoint's documented 403 codes may reach Chat.
+const ENROLLMENT_REFUSALS = [
+  "AUTH_INDEPENDENT_SIGN_IN_REQUIRED",
+  "TRUSTED_DEVICE_BROWSER_APPROVAL_REQUIRED",
+  "TRUSTED_DEVICE_REVIEW_SESSION_REFUSED",
+] as const;
+
+export class OwnerPodEnrollmentError extends OwnerPodError {
+  readonly refusal: (typeof ENROLLMENT_REFUSALS)[number] | null;
+
+  constructor(code: unknown) {
+    super("SELF_ENROLL_FAILED:403");
+    this.refusal = ENROLLMENT_REFUSALS.find(value => value === code) ?? null;
+  }
+}
+
 // -- canonical bytes shared with the pod -----------------------------------------
 
 /**

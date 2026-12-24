@@ -4,9 +4,9 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { useAuth } from "@/hooks/use-auth";
-import { usePortfolioSources, type StatementDeletionReview } from "@/lib/kai/brokerage/use-portfolio-sources";
-import { Button } from "@/lib/morphy-ux/button";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { usePortfolioSources, type StatementDeletionReview } from "@/lib/finance/brokerage/use-portfolio-sources";
+import { Button } from "@hushh/morphy/ui/button";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";

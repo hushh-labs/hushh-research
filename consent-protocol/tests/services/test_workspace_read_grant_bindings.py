@@ -85,7 +85,8 @@ async def test_google_binding_survives_token_refresh_but_fences_reconnect_and_gr
         "connection_revision": "11",
         "refresh_token_ciphertext": "refresh-envelope-a",
         "grant_status": "connected",
-        "scope_csv": "https://www.googleapis.com/auth/drive.readonly",
+        # Drive read authority is the full drive scope since 12774d6822 (scope alignment).
+        "scope_csv": "https://www.googleapis.com/auth/drive",
         "grant_revision": "12",
     }
     db = SimpleNamespace(execute_raw=lambda sql, params: SimpleNamespace(data=[row]))

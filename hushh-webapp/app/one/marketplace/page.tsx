@@ -13,15 +13,15 @@ import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extensio
 import { PkmSectionPreview } from "@/components/profile/pkm-section-preview";
 import { PkmSettingsShell } from "@/components/profile/pkm-settings-shell";
 import { SegmentedTabs } from "@/components/profile/settings-ui";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import {
   buildPkmSectionPreviewPresentation,
   type PkmSectionPreviewPresentation,
 } from "@/lib/profile/pkm-section-preview";
 import { openMarketplaceDeliveryPresentations } from "@/lib/one-marketplace/delivery";
 import { useAuth } from "@/hooks/use-auth";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   PersonalKnowledgeModelService,
@@ -450,7 +450,7 @@ function OneMarketplaceDisabledView() {
         authState="authenticated"
         dataState="empty-valid"
       />
-      <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed p-10 text-center text-sm text-muted-foreground">
+      <div className="flex flex-col items-center gap-3 rounded-[18px] border border-dashed p-[18px] text-center text-sm text-muted-foreground">
         <Store className="h-6 w-6 opacity-60" aria-hidden />
         <p>The Information Marketplace is temporarily disabled.</p>
       </div>
@@ -1264,7 +1264,7 @@ function OneMarketplacePageImpl() {
                           </div>
                           <div className="text-right text-lg font-semibold tracking-tight">
                             {typeof req.priceCents === "number" ? formatCents(req.priceCents, req.currency ?? "USD") : "Review price"}{" "}
-                            <span className="text-sm font-medium text-muted-foreground">on this request · confirm exact terms in Consent</span>
+                            <span className="text-sm font-medium text-muted-foreground">on this request · confirm exact terms in Access</span>
                           </div>
                         </div>
 

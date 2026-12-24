@@ -50,11 +50,11 @@ vi.mock("@/components/onboarding/setup/setup-capability-coordinator", () => ({
   }),
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: {},
 }));
 
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
 }));
 

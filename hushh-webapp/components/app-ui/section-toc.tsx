@@ -10,7 +10,7 @@
 import { Menu } from "@/components/icons";
 
 import { useIsMobile } from "@/hooks/use-mobile";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { SettingsGroup, SettingsRow } from "@/components/profile/settings-ui";
 import { RowDescription } from "@/components/app-ui/typography";
 import { ScrollArea } from "@/components/ui/scroll-area";

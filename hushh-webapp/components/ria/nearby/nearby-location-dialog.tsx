@@ -13,8 +13,8 @@ import { useMemo, useState } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { Input } from "@/components/ui/input";
-import { Button } from "@/lib/morphy-ux/button";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { Button } from "@hushh/morphy/ui/button";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { COUNTRY_PHONE_OPTIONS } from "@/lib/constants/country-phone-options";
 import type { NearbyAnchor } from "@/lib/services/nws-nearby-service";
 
@@ -100,7 +100,7 @@ export function NearbyLocationDialog({
         </Button>
       }
     >
-      <div className="flex flex-col gap-3">
+      <div data-one-type-scale="16-14-12" className="flex flex-col gap-3">
         <SegmentedTabs
           value={mode}
           onValueChange={(value) => {
@@ -186,16 +186,16 @@ export function NearbyLocationDialog({
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => selectCountry(option.value)}
                       >
-                        <span className="w-8 shrink-0 text-[13px] font-semibold tracking-[0.08em]">
+                        <span className="w-8 shrink-0 text-one-action font-semibold tracking-[0.08em]">
                           {option.value}
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-[15px]">
+                        <span className="min-w-0 flex-1 truncate text-one-body">
                           {option.label}
                         </span>
                       </button>
                     ))
                   ) : (
-                    <p className="px-3 py-2 text-[13px] text-muted-foreground">
+                    <p className="px-3 py-2 text-one-caption text-muted-foreground">
                       No country codes found.
                     </p>
                   )}

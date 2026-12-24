@@ -9,7 +9,7 @@ Canonical visual owner: [Quality and Design System Index](./README.md). Use that
 | Layer | Location | Purpose | Rules |
 |---|---|---|---|
 | Stock primitives | `hushh-webapp/components/ui/*` | Registry-backed baseline controls | Keep overwrite-safe. No app semantics here. |
-| Morphy UX | `hushh-webapp/lib/morphy-ux/*` | Standalone design-system root | Own tokens, primitive surface shells, motion, and reusable interaction layers. Do not pull in feature or app-ui code. |
+| Morphy UX | `hushh-webapp/packages/morphy/src/*` | Standalone design-system root | Own tokens, primitive surface shells, motion, and reusable interaction layers. Do not pull in feature or app-ui code. |
 | Morphy AX | `hushh-webapp/lib/morphy-ax/*` | Pure redacted Agent Experience derivation | Composes authored route, chrome, and interaction-layer state. It never owns visuals, routing, actions, or a second store. |
 | App surfaces | `hushh-webapp/components/app-ui/*` | Hussh shell chrome and semantic shared compositions | Own shell, settings, page chrome, and semantic wrappers built on Morphy primitives. |
 | Feature composition | `hushh-webapp/components/<feature>/*`, `hushh-webapp/app/**` | Route-level composition and feature behavior | Reuse stock or app-ui primitives before inventing new surfaces. |
@@ -80,7 +80,7 @@ A lab pattern graduates into production only after it has:
 2. Mobile-safe layout behavior.
 3. Production token alignment.
 4. Verification coverage.
-5. A clear owner in `components/ui`, `lib/morphy-ux`, or `components/app-ui`.
+5. A clear owner in `components/ui`, `packages/morphy/src`, or `components/app-ui`.
 
 ## Repo-Owned Skill Entry Points
 

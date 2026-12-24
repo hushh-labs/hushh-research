@@ -3,7 +3,7 @@
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { HelperText } from "@/components/app-ui/typography";
 import { ProfileAccountWalletIcon } from "@/components/profile/profile-your-account-icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 import { coins, money } from "./payout-format";
 import type { HashcoinRedeem, HashcoinWalletResource } from "./redeem-action";

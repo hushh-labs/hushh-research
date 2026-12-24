@@ -159,7 +159,11 @@ async def recover_browser_tasks(
         if kind == CLOSED_KIND:
             closed_tasks.add(snapshot.binding.task_id)
         elif snapshot.binding.task_id in closed_tasks:
-            _refuse_invalid("append_after_close")
+            # Writers before checkpoint_lock could publish a running checkpoint
+            # after the close. Owner, pod and binding were verified above, so
+            # the damage belongs to this one task: never resumable, no result.
+            logger.warning("pod_browser.task_log_isolated reason=append_after_close")
+            uncertain.add(snapshot.binding.task_id)
         # Older writers combined task and control revisions. A control reset
         # could move the revision backwards even on a verified append chain.
         # Keep every reservation, but never trust a result for this binding.

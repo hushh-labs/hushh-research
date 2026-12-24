@@ -1,19 +1,27 @@
-"""Pinned-model semantic integration; run against an explicitly prepared cache.
+"""Hosted-embedding semantic integration; run with operator Vertex ADC.
 
-Re-run after model, embedding dependency, retrieval, or generated catalog changes.
-HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 uv run pytest <this file> -q
-No model is loaded during collection, and missing model artifacts fail this gate.
+Re-run after a catalog re-bake, a retrieval change, or a hosted model change.
+Needs the checked-in catalog artifact to cover the current catalog and live
+managed Vertex ADC for the query embedding (gcloud auth application-default
+login). Missing either fails this gate: lexical fallback does not establish
+semantic quality.
 """
 
 import pytest
 
 from hushh_mcp.one_adk import action_retrieval as ar
+from hushh_mcp.services import action_catalog_vectors as acv
 from hushh_mcp.services.action_gateway import load_action_gateway
 
 
 @pytest.fixture(scope="module")
 def embedding_model():
-    return ar.get_embedding_client()._load()
+    gateway = load_action_gateway()
+    wired = [entry for entry in gateway["actions"] if acv.is_wired(entry)]
+    assert ar._ensure_passage_vectors(wired, gateway) is not None, (
+        "re-bake: uv run python -m scripts.ops.bake_action_catalog_vectors"
+    )
+    return ar.get_embedding_client().embed_query("warm up")
 
 
 def test_the_incident_phrase_resolves_through_semantic_retrieval(embedding_model):
@@ -29,8 +37,8 @@ def test_the_incident_phrase_resolves_through_semantic_retrieval(embedding_model
     confident one". Embedding retrieval does resolve it, which is why this is
     an integration check: the degraded path is not expected to pass.
 
-    This integration gate requires the pinned model in the prepared cache.
-    Model absence fails; lexical fallback does not establish semantic quality.
+    This integration gate requires the catalog artifact and hosted embeddings.
+    Their absence fails; lexical fallback does not establish semantic quality.
     """
     import asyncio
     from types import SimpleNamespace
@@ -50,6 +58,7 @@ def test_a_paraphrase_with_no_shared_words_still_retrieves(embedding_model):
 
 
 def test_local_model_custom_code_is_rejected_before_import(monkeypatch, tmp_path):
+    # The Drive documents child process still loads a local model per job.
     # GHSA-jhr6-gm9c-rqjv: a local directory must not bypass trust_remote_code.
     # Probe the actual dependency guard, without writing or executing custom code.
     import importlib

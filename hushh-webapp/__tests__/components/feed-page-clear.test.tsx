@@ -182,6 +182,32 @@ describe("Feed history interactions", () => {
     expect(screen.queryByLabelText("Loading feed")).toBeNull();
   });
 
+  // First frame vs settled frame: every Feed placeholder row is a FeedRow in
+  // waiting (64px, a 30px icon well, text, time, 14px chevron well) inside the
+  // same inset group, so rows replace it in place.
+  const FEED_ROW_GEOMETRY = ["min-h-[64px]", "grid-cols-[30px_minmax(0,1fr)_auto_14px]", "px-3", "py-2.5", "gap-x-2"];
+  it("draws the cold Feed placeholder in the row's own geometry", () => {
+    mocks.resourceMissing = true;
+    mocks.historyLoading = true;
+    mocks.actionablesLoading = true;
+    render(<FeedPage />);
+    const rows = screen.getByRole("status", { name: "Loading feed" }).querySelectorAll("[data-feed-row-skeleton]");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).toHaveClass(...FEED_ROW_GEOMETRY);
+    expect(rows[0].querySelector(".size-\\[26px\\]")).not.toBeNull();
+  });
+
+  it("draws a lane that is still loading as rows, not a pill", async () => {
+    mocks.actionablesLoading = true;
+    render(<FeedPage />);
+    await screen.findByText("row-5");
+    const lane = screen.getByRole("region", { name: "Needs you status" });
+    const rows = lane.querySelectorAll("[data-feed-row-skeleton]");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).toHaveClass(...FEED_ROW_GEOMETRY);
+    expect(lane.querySelector(".h-12.rounded-2xl")).toBeNull();
+  });
+
   it("offers recovery for a failed lane while another cold lane is pending", () => {
     mocks.resourceMissing = true;
     mocks.historyLoading = true;
@@ -220,6 +246,18 @@ describe("Feed history interactions", () => {
       next_cursor: null,
       unread_count: 1,
     };
+  });
+
+  it("keeps the history row feedback callback stable across page renders", async () => {
+    const view = render(<FeedPage />);
+    await screen.findByText("row-5");
+    const keep = mocks.feedRowRender.mock.lastCall?.[1];
+    expect(keep).toBeTypeOf("function");
+    mocks.feedRowRender.mockClear();
+    view.rerender(<FeedPage />);
+    expect(mocks.feedRowRender).toHaveBeenCalledWith("5", keep);
+    keep();
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Kept in Feed");
   });
 
   describe("automatic history pagination", () => {
@@ -483,6 +521,7 @@ describe("Feed history interactions", () => {
         ...mocks.data.items[0],
         source_domain: "connected_systems",
         event_type: "document_share_files_sent",
+        activity_group_id: "document:6b4d3c1e-2f5a-4b6c-8d7e-9f0a1b2c3d4e",
         actor_label: "Ankit",
         metadata: {
           request_id: "6b4d3c1e-2f5a-4b6c-8d7e-9f0a1b2c3d4e",
@@ -500,6 +539,40 @@ describe("Feed history interactions", () => {
     expect(sheet).toHaveAttribute("data-request-id", "6b4d3c1e-2f5a-4b6c-8d7e-9f0a1b2c3d4e");
     expect(sheet).toHaveAttribute("data-count", "12");
     expect(mocks.routerPush).not.toHaveBeenCalled();
+  });
+
+  it("pins undated Pending actionables above older dated history rows", async () => {
+    mocks.actionables = [{
+      id: "connection:pending-1",
+      operationKey: "connection:pending-1",
+      title: "Alex wants to connect",
+      description: "",
+      icon: () => null,
+      iconTone: "capability",
+      actions: [],
+      sortAt: 100,
+      displayTimestamp: null,
+    }];
+    await renderAfterAutomaticRead();
+    const pendingRow = screen.getByTestId("feed-actionable-connection:pending-1");
+    const historyRow = screen.getByText("row-5");
+    expect(pendingRow.compareDocumentPosition(historyRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("renders requester-specific copy and deep-link params for consent_denied", async () => {
+    mocks.useRealFeedRow = true;
+    mocks.data.items = [{
+      ...mocks.data.items[0],
+      source_domain: "consent",
+      event_type: "consent_denied",
+      metadata: {
+        feed_audience: "requester",
+        bundle_id: "bundle-99",
+        request_id: "req-99",
+      },
+    }];
+    await renderAfterAutomaticRead();
+    expect(screen.getByText("They declined your request.")).toBeInTheDocument();
   });
 
   it("opens an unread Circle conversation directly through its validated destination", async () => {

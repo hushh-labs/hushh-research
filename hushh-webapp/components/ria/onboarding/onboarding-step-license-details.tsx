@@ -30,7 +30,7 @@ function InfoRow({
       trailing={
         <span
           className={cn(
-            "block w-full min-w-0 whitespace-normal break-words text-left text-[15px] font-medium leading-6 text-foreground sm:text-right",
+            "block w-full min-w-0 whitespace-normal break-words text-left text-one-label font-medium leading-6 text-foreground sm:text-right",
             styles.value,
             numeric && "tabular-nums",
           )}
@@ -71,7 +71,7 @@ function EditableRow({
               value={value}
               onChange={(e) => onChange(e.target.value)}
               className={cn(
-                "min-w-0 flex-1 bg-transparent text-left text-[15px] leading-6 text-foreground outline-none placeholder:text-muted-foreground sm:min-w-[120px] sm:max-w-[200px] sm:text-right",
+                "min-w-0 flex-1 bg-transparent text-left text-one-body leading-6 text-foreground outline-none placeholder:text-muted-foreground sm:min-w-[120px] sm:max-w-[200px] sm:text-right",
                 numeric && "tabular-nums",
               )}
             />

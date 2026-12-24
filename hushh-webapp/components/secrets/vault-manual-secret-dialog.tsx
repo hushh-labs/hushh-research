@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { Eye, EyeOff } from "@/components/icons";
+import { TaskDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -93,7 +93,7 @@ export function VaultManualSecretDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
-      <DialogContent className="sm:max-w-md" data-testid="vault-manual-secret-dialog">
+      <TaskDialogContent size="form" data-testid="vault-manual-secret-dialog">
         <DialogHeader>
           <DialogTitle>{initial?.id ? "Edit Vault item" : "Add to Vault & Secrets"}</DialogTitle>
           <DialogDescription>
@@ -126,7 +126,10 @@ export function VaultManualSecretDialog({
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Vault item type">
               <Button
                 type="button"
-                variant={preset === "api_key" ? "default" : "secondary"}
+                variant="secondary"
+                role="radio"
+                aria-checked={preset === "api_key"}
+                className="aria-checked:ring-1 aria-checked:ring-primary"
                 size="compact"
                 onClick={() => handlePresetChange("api_key")}
               >
@@ -134,7 +137,10 @@ export function VaultManualSecretDialog({
               </Button>
               <Button
                 type="button"
-                variant={preset === "identity_or_note" ? "default" : "secondary"}
+                variant="secondary"
+                role="radio"
+                aria-checked={preset === "identity_or_note"}
+                className="aria-checked:ring-1 aria-checked:ring-primary"
                 size="compact"
                 onClick={() => handlePresetChange("identity_or_note")}
               >
@@ -152,7 +158,7 @@ export function VaultManualSecretDialog({
               value={label}
               onChange={(event) => setLabel(event.target.value)}
               placeholder={preset === "api_key" ? "e.g. OpenAI Production Key" : "e.g. Passport number or recovery note"}
-              className="h-10 w-full rounded-xl border border-border bg-background px-3 text-base sm:text-sm"
+              className="h-11 w-full rounded-[14px] border border-border bg-background px-3 text-base sm:text-sm"
               data-testid="vault-secret-label-input"
             />
           </label>
@@ -167,7 +173,7 @@ export function VaultManualSecretDialog({
                 value={value}
                 onChange={(event) => setValue(event.target.value)}
                 placeholder="Paste key, ID number, or private value"
-                className="h-10 w-full rounded-xl border border-border bg-background pl-3 pr-10 font-mono text-base sm:text-sm"
+                className="h-11 w-full rounded-[14px] border border-border bg-background pl-3 pr-10 font-mono text-base sm:text-sm"
                 data-testid="vault-secret-value-input"
               />
               <button
@@ -242,8 +248,8 @@ export function VaultManualSecretDialog({
           <DialogFooter>
             <Button
               type="button"
-              variant="ghost"
-              size="compact"
+              variant="secondary"
+              size="action"
               disabled={busy}
               onClick={() => onOpenChange(false)}
             >
@@ -251,7 +257,7 @@ export function VaultManualSecretDialog({
             </Button>
             <Button
               type="submit"
-              size="compact"
+              size="flow"
               disabled={!canSave}
               data-testid="vault-secret-save-button"
             >
@@ -259,7 +265,7 @@ export function VaultManualSecretDialog({
             </Button>
           </DialogFooter>
         </form>
-      </DialogContent>
+      </TaskDialogContent>
     </Dialog>
   );
 }

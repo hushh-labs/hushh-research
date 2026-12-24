@@ -346,6 +346,19 @@ it("invalidates an awake observation when foreground re-entry fails", async () =
     document.dispatchEvent(new Event("visibilitychange"));
   });
   expect(result.current.livePresence).toBe("unknown");
+  let finish!: (value: { state: string; etaMs: number }) => void;
+  wakePod.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(45_000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  expect(result.current.isChecking).toBe(true);
+  expect(result.current.livePresence).toBe("unknown");
+  await act(async () => { finish({ state: "awake", etaMs: 0 }); });
+  expect(result.current.livePresence).toBe("awake");
+  expect(result.current.isChecking).toBe(false);
+  expect(wakePod).toHaveBeenCalledTimes(3);
 });
 
 describe("pending wake observations", () => {

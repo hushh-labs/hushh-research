@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   retrySessionVerification: vi.fn(),
   signOut: vi.fn(),
   isVaultUnlocked: true,
+  peekVaultPresence: vi.fn(() => null as boolean | null),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -52,6 +53,12 @@ vi.mock("@/lib/services/auth-service", () => ({
   },
 }));
 
+vi.mock("@/lib/services/vault-service", () => ({
+  VaultService: {
+    peekVaultPresence: mocks.peekVaultPresence,
+  },
+}));
+
 vi.mock("@/components/onboarding/IntroStep", () => ({
   IntroStep: ({ onLogin }: { onLogin: () => void }) => (
     <button onClick={onLogin}>Welcome</button>
@@ -68,7 +75,7 @@ vi.mock("@/components/app-ui/native-route-marker", () => ({
 }));
 vi.mock("@/components/vault/vault-lock-guard", () => ({
   VaultLockGuard: ({ children }: { children: React.ReactNode }) => (
-    <>{children}</>
+    <div data-testid="vault-lock-guard-mounted">{children}</div>
   ),
 }));
 vi.mock("@/components/auth/phone-mandate-guard", () => ({
@@ -80,9 +87,11 @@ vi.mock("@/components/agent/agent-chat-workspace", () => ({
   AgentChatWorkspace: () => <div>Chat workspace</div>,
 }));
 vi.mock("@/components/app-ui/hushh-loader", () => ({
-  HushhLoader: ({ label }: { label: string }) => <div>{label}</div>,
+  HushhLoader: ({ label, stage }: { label: string; stage?: string }) => (
+    <div data-loader-stage={stage ?? ""}>{label}</div>
+  ),
 }));
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: ({ children }: { children: React.ReactNode }) => (
     <button>{children}</button>
   ),
@@ -109,6 +118,8 @@ describe("authenticated root entry", () => {
     mocks.retrySessionVerification.mockReset();
     mocks.signOut.mockReset();
     mocks.isVaultUnlocked = true;
+    mocks.peekVaultPresence.mockReset();
+    mocks.peekVaultPresence.mockReturnValue(null);
     mocks.getIdToken.mockResolvedValue("redacted-id-token");
     mocks.getIdTokenWithRetry.mockResolvedValue("redacted-id-token");
     mocks.resolveAfterLogin.mockResolvedValue("/");
@@ -338,5 +349,52 @@ describe("authenticated root entry", () => {
     expect(mocks.signOut).toHaveBeenCalledTimes(1);
     expect(mocks.signOut).toHaveBeenCalledWith({ skipFcmCleanup: true });
     expect(mocks.resolveAfterLogin).not.toHaveBeenCalled();
+  });
+
+  it("mounts VaultLockGuard immediately for a locked returning owner with cached vault presence while admission settles in background", async () => {
+    let settle!: (path: string) => void;
+    mocks.isVaultUnlocked = false;
+    mocks.peekVaultPresence.mockReturnValue(true);
+    mocks.resolveAfterLogin.mockReturnValue(
+      new Promise<string>((resolve) => {
+        settle = resolve;
+      }),
+    );
+
+    render(<Home />);
+
+    expect(screen.getByTestId("vault-lock-guard-mounted")).toBeInTheDocument();
+    expect(screen.queryByText("Opening chat…")).toBeNull();
+    expect(screen.queryByText("Checking vault…")).toBeNull();
+    await waitFor(() => expect(mocks.resolveAfterLogin).toHaveBeenCalledTimes(1));
+
+    // Background admission stays authoritative: a setup redirect still wins.
+    await act(async () => settle("/one/setup/cloud"));
+    expect(mocks.replace).toHaveBeenCalledWith("/one/setup/cloud");
+  });
+
+  it("holds a cold locked owner on the vault boot stage instead of workspace chat warmup", async () => {
+    mocks.isVaultUnlocked = false;
+    mocks.peekVaultPresence.mockReturnValue(null);
+    mocks.resolveAfterLogin.mockReturnValue(new Promise<string>(() => undefined));
+
+    render(<Home />);
+
+    const loader = screen.getByText("Checking vault…");
+    expect(loader).toHaveAttribute("data-loader-stage", "vault");
+    expect(screen.queryByText("Opening chat…")).toBeNull();
+  });
+
+  it("still blocks explicit deep links behind admission resolution even when vault presence is cached", async () => {
+    mocks.isVaultUnlocked = false;
+    mocks.peekVaultPresence.mockReturnValue(true);
+    mocks.search = "redirect=%2Fone%2Fcalendar";
+    mocks.resolveAfterLogin.mockResolvedValue("/one/calendar");
+
+    render(<Home />);
+
+    await waitFor(() =>
+      expect(mocks.replace).toHaveBeenCalledWith("/one/calendar"),
+    );
   });
 });

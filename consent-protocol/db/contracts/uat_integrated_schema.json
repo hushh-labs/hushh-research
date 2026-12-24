@@ -1,7 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 494,
-  "expected_schema_head": 494,
+  "expected_migration_version": 503,
+  "expected_schema_head": 503,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -172,6 +172,7 @@
     "invalidate_drive_collection_sync",
     "invalidate_drive_group_index",
     "invalidate_drive_packet_sources",
+    "invalidate_gmail_request_monitor",
     "invalidate_selected_drive_documents",
     "issue_pkm_upgrade_claim_v1",
     "mark_drive_bulk_share_v1_removal_source",
@@ -253,6 +254,7 @@
     "reserve_erasure_grant_release",
     "reserve_personal_agent_cloud_removal",
     "reserve_personal_agent_erasure",
+    "reset_gmail_request_monitor",
     "reset_one_attempt_email",
     "reset_one_lifecycle_email_state",
     "resolve_feed_counterpart_user_id",
@@ -295,6 +297,7 @@
     "retire_superseded_pod_signing_key",
     "rollback_pkm_domain_revision_v1",
     "rotate_followup_read_generation",
+    "clear_stale_gmail_mailbox_portrait",
     "settle_legacy_account_generation",
     "stamp_account_generation_retirement",
     "stamp_drive_owner_payout_held_at",
@@ -536,6 +539,7 @@
     ],
     "actor_profiles": [
       "connection_list_shared",
+      "consent_history_cleared_at",
       "contact_discoverable",
       "contact_sync_consent_contract_version",
       "contact_sync_consent_enabled_at",
@@ -2538,6 +2542,12 @@
       "updated_at",
       "user_id"
     ],
+    "feed_attention_favourites": [
+      "created_at",
+      "scope_key",
+      "scope_kind",
+      "user_id"
+    ],
     "feed_attention_preferences": [
       "kind",
       "scope_key",
@@ -2549,6 +2559,15 @@
       "feature",
       "revision",
       "updated_at"
+    ],
+    "feed_attention_settings": [
+      "digest_times",
+      "focus_mode",
+      "quiet_hours_end",
+      "quiet_hours_start",
+      "subagent_tiers",
+      "updated_at",
+      "user_id"
     ],
     "feed_event_counterparts": [
       "counterpart_user_id",
@@ -2619,7 +2638,9 @@
       "last_scan_completed_at",
       "monitor_cursor",
       "monitor_history_id",
+      "monitor_mail_generation",
       "monitor_message_offset",
+      "monitor_subject_sha256",
       "monitoring_enabled",
       "monitoring_enabled_at",
       "monitoring_generation",
@@ -2641,6 +2662,7 @@
       "created_at",
       "gmail_message_id",
       "gmail_thread_id",
+      "monitor_retired",
       "received_at",
       "requested_field_labels",
       "sender_hmac",
@@ -2995,7 +3017,9 @@
       "send_grant_generation",
       "status",
       "user_id",
-      "followup_read_generation"
+      "followup_read_generation",
+      "mailbox_portrait",
+      "mailbox_portrait_refresh_after"
     ],
     "kai_run_state": [
       "run_id",
@@ -4041,6 +4065,19 @@
       "dashboard_longest_streak",
       "last_activity_date",
       "longest_streak"
+    ],
+    "one_signup_campaign_attributions": [
+      "bound_at",
+      "first_seen_at",
+      "landing_route",
+      "referral_attribution_id",
+      "referrer_host",
+      "user_id",
+      "utm_campaign",
+      "utm_content",
+      "utm_medium",
+      "utm_source",
+      "utm_term"
     ],
     "one_voice_conversations": [
       "audio_in_seconds",

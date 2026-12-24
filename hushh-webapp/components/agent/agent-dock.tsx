@@ -9,6 +9,7 @@ type Dock = {
   setHost: (host: HTMLDivElement | null) => void;
   extrasHost: HTMLDivElement | null;
   setExtrasHost: (host: HTMLDivElement | null) => void;
+  hasClaim: boolean;
   composerVisible: boolean;
   suppressed: boolean;
   claim: (id: symbol, visible: boolean, suppressed: boolean) => void;
@@ -26,23 +27,26 @@ const VoiceSurfaceContext = createContext<{ persistent: boolean; expectsComposer
 export function AgentDockProvider({ children }: { children: ReactNode }) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [extrasHost, setExtrasHost] = useState<HTMLDivElement | null>(null);
+  const [hasClaim, setHasClaim] = useState(false);
   const [composerVisible, setComposerVisible] = useState(false);
   const [suppressed, setSuppressed] = useState(false);
   const current = useRef<symbol | null>(null);
   const claim = useCallback((id: symbol, visible: boolean, suppress: boolean) => {
     current.current = id;
+    setHasClaim(true);
     setComposerVisible(visible);
     setSuppressed(suppress);
   }, []);
   const release = useCallback((id: symbol) => {
-      if (current.current !== id) return;
-      current.current = null;
-      setComposerVisible(false);
-      setSuppressed(false);
+    if (current.current !== id) return;
+    current.current = null;
+    setHasClaim(false);
+    setComposerVisible(false);
+    setSuppressed(false);
   }, []);
   const value = useMemo<Dock>(
-    () => ({ host, setHost, extrasHost, setExtrasHost, composerVisible, suppressed, claim, release }),
-    [host, extrasHost, composerVisible, suppressed, claim, release],
+    () => ({ host, setHost, extrasHost, setExtrasHost, hasClaim, composerVisible, suppressed, claim, release }),
+    [host, extrasHost, hasClaim, composerVisible, suppressed, claim, release],
   );
   return <DockContext.Provider value={value}><NativeDockPortProvider>{children}</NativeDockPortProvider></DockContext.Provider>;
 }
@@ -66,9 +70,12 @@ export function useAgentDockSurface() {
   const surface = useContext(VoiceSurfaceContext);
   return useMemo(() => {
     if (!surface.persistent || !dock) return null;
-    if (dock.composerVisible || !surface.expectsComposer) return dock;
+    // Once an active owner has claimed the dock, always respect its explicit
+    // `composerVisible` flag (e.g. `false` when `showVoiceBar === true`).
+    // Only fall back to inspecting mounted DOM children before a claim lands.
+    if (dock.hasClaim || dock.composerVisible || !surface.expectsComposer) return dock;
     const hasMountedComposer = Boolean(
-      dock.host?.querySelector("[data-agent-dock-owner]"),
+      dock.host?.querySelector("[data-agent-dock-owner]:not([hidden]):not([inert])"),
     );
     if (!hasMountedComposer) return dock;
     return { ...dock, composerVisible: true };

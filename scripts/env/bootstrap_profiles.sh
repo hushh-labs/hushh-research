@@ -444,16 +444,12 @@ get_secret_value() {
   local value=""
   if [ "$GCLOUD_AVAILABLE" = "true" ] && \
     value="$(run_with_timeout "$GCLOUD_TIMEOUT_SECONDS" gcloud secrets versions access latest --secret="$secret" --project="$project" 2>/dev/null)"; then
-    value="${value%$'\n'}"
-    value="${value%$'\r'}"
-    printf '%s' "$value"
+    printf '%s' "${value%$'\r'}"
     return 0
   fi
   if [ "$ADC_AVAILABLE" = "true" ] && \
     value="$(adc_rest_get "https://secretmanager.googleapis.com/v1/projects/${project}/secrets/${secret}/versions/latest:access" | decode_secret_manager_payload)"; then
-    value="${value%$'\n'}"
-    value="${value%$'\r'}"
-    printf '%s' "$value"
+    printf '%s' "${value%$'\r'}"
     return 0
   fi
   return 1
@@ -904,6 +900,24 @@ hydrate_backend_cloud_reference() {
     OPENAI_VOICE_TTS_MODEL OPENAI_VOICE_TTS_MODELS OPENAI_VOICE_TTS_DEFAULT_VOICE OPENAI_VOICE_TTS_FORMAT OPENAI_VOICE_TTS_PREFER_QUALITY
 }
 
+# Localhost-only custody broker seal key. Generated on this machine, never pulled
+# from a cloud lane (a hosted seal key opens that lane's owner keys). Idempotent:
+# an existing value, including one captured before a template refresh, is kept.
+ensure_local_custody_seal_key() {
+  local file="$1"
+  local current="${EXISTING_LOCAL_CUSTODY_SEAL_KEY:-}"
+  if [ -z "$current" ]; then
+    current="$(read_env_value "$file" "HUSSH_CUSTODY_BROKER_SEAL_KEY")"
+  fi
+  if [ -n "$current" ] && ! is_placeholder_value "$current"; then
+    upsert_env_value "$file" "HUSSH_CUSTODY_BROKER_SEAL_KEY" "$current"
+    return 0
+  fi
+  upsert_env_value "$file" "HUSSH_CUSTODY_BROKER_SEAL_KEY" \
+    "$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+  SUMMARY+=("generated local HUSSH_CUSTODY_BROKER_SEAL_KEY")
+}
+
 hydrate_backend_local_uatdb() {
   local file="$1"
   local profile="local"
@@ -932,6 +946,7 @@ hydrate_backend_local_uatdb() {
   fi
   upsert_env_value "$file" "PORT" "8000"
   upsert_env_value "$file" "PLAID_WEBHOOK_URL" "$existing_local_plaid_webhook"
+  ensure_local_custody_seal_key "$file"
   upsert_env_value "$file" "CLOUDSQL_PROXY_CREDENTIALS_FILE" "$existing_local_proxy_creds"
 
   # Founder decision 2026-09-26: Drive runs on the Hussh PDA Google projects, not
@@ -990,6 +1005,28 @@ hydrate_backend_local_uatdb() {
     upsert_env_value "$file" "CLOUDSQL_PROXY_PORT" ""
   fi
   compose_backend_runtime_config_json "$file"
+}
+
+# Only public analytics IDs treat surrounding whitespace as formatting.
+# Opaque credentials must keep their original spaces and tabs.
+resolve_analytics_id() {
+  local project="$1" profile="$2" cache_file="$3" key="$4"
+  local suffix value
+  local suffixes=(_UAT _STAGING "")
+  if [ "$profile" = "prod" ]; then
+    suffixes=(_PRODUCTION "")
+  fi
+  for suffix in "${suffixes[@]}"; do
+    if value="$(resolve_cloud_or_cached_secret_value "$project" "$key$suffix" "$cache_file")"; then
+      value="${value#"${value%%[![:space:]]*}"}"
+      value="${value%"${value##*[![:space:]]}"}"
+      if [ -n "$value" ] && ! is_placeholder_value "$value"; then
+        printf '%s' "$value"
+        return 0
+      fi
+    fi
+  done
+  return 0
 }
 
 hydrate_frontend_cloud() {
@@ -1056,28 +1093,8 @@ hydrate_frontend_cloud() {
 
   local measurement_id=""
   local gtm_id=""
-  measurement_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID" "$cache_file" || true)"
-  gtm_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_GTM_ID" "$cache_file" || true)"
-  if [ -z "$measurement_id" ]; then
-    if [ "$profile" = "prod" ]; then
-      measurement_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_PRODUCTION" "$cache_file" || true)"
-    else
-      measurement_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT" "$cache_file" || true)"
-      if [ -z "$measurement_id" ]; then
-        measurement_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING" "$cache_file" || true)"
-      fi
-    fi
-  fi
-  if [ -z "$gtm_id" ]; then
-    if [ "$profile" = "prod" ]; then
-      gtm_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_GTM_ID_PRODUCTION" "$cache_file" || true)"
-    else
-      gtm_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_GTM_ID_UAT" "$cache_file" || true)"
-      if [ -z "$gtm_id" ]; then
-        gtm_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_GTM_ID_STAGING" "$cache_file" || true)"
-      fi
-    fi
-  fi
+  measurement_id="$(resolve_analytics_id "$project" "$profile" "$cache_file" NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)"
+  gtm_id="$(resolve_analytics_id "$project" "$profile" "$cache_file" NEXT_PUBLIC_GTM_ID)"
   set_if_non_empty "$file" "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID" "$measurement_id"
   set_if_non_empty "$file" "NEXT_PUBLIC_GTM_ID" "$gtm_id"
 
@@ -1165,8 +1182,10 @@ sync_active_frontend_profile_if_present() {
 
 EXISTING_LOCAL_PLAID_WEBHOOK=""
 EXISTING_LOCAL_PROXY_CREDS=""
+EXISTING_LOCAL_CUSTODY_SEAL_KEY=""
 if [ -f "$BACKEND_DIR/.env" ]; then
   EXISTING_LOCAL_PLAID_WEBHOOK="$(read_env_value "$BACKEND_DIR/.env" "PLAID_WEBHOOK_URL")"
+  EXISTING_LOCAL_CUSTODY_SEAL_KEY="$(read_env_value "$BACKEND_DIR/.env" "HUSSH_CUSTODY_BROKER_SEAL_KEY")"
   EXISTING_LOCAL_PROXY_CREDS="$(read_env_value "$BACKEND_DIR/.env" "CLOUDSQL_PROXY_CREDENTIALS_FILE")"
   if [ -z "$LOCAL_PROJECT_ID" ]; then
     existing_backend_project="$(read_env_value "$BACKEND_DIR/.env" "GOOGLE_CLOUD_PROJECT")"

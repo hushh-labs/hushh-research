@@ -1,19 +1,14 @@
 /**
- * The authored script for One's first conversation after setup.
+ * The authored script for One's 2-beat first conversation after setup.
  *
- * This is fixed product copy, not model output: the first turn must be instant
- * and deterministic, so there is no model call anywhere in this file. Every
- * turn is rendered through the ordinary assistant bubble by the workspace.
- *
- * The flow asks three questions, one per assistant turn:
- *   name  -> what should the person call their private agent
- *   focus -> what should One help with first (offers one action before continuing)
- *   tone  -> how should One talk
- * Selecting a name saves it directly. A tone choice has its own confirmation.
+ * This is deterministic product copy (no model call on mount) paired with
+ * rich A2UI onboarding cards:
+ *   Beat 1 (`name`) -> what should the person call their private agent (`<= 16` chars)
+ *   Beat 2 (`tone`) -> how should One talk with them (auto-saved immediately to encrypted memory / `style.md`)
  */
 import { ROUTES } from "@/lib/navigation/routes";
 
-export const CHAT_ONBOARDING_QUESTIONS = ["name", "focus", "tone"] as const;
+export const CHAT_ONBOARDING_QUESTIONS = ["name", "tone"] as const;
 export type ChatOnboardingQuestionId = (typeof CHAT_ONBOARDING_QUESTIONS)[number];
 export type ChatOnboardingQuestionStatus = "pending" | "answered" | "skipped";
 
@@ -30,14 +25,21 @@ export const CHAT_ONBOARDING_FOCUS = [
 ] as const;
 export type ChatOnboardingFocus = (typeof CHAT_ONBOARDING_FOCUS)[number];
 
-export const CHAT_ONBOARDING_TONES = ["short_direct", "detailed", "casual"] as const;
+export const CHAT_ONBOARDING_TONES = ["short_direct", "casual", "detailed"] as const;
 export type ChatOnboardingTone = (typeof CHAT_ONBOARDING_TONES)[number];
 
-/** Human label for a tone; also the chip text and the saved preference wording. */
+/** Human label for a tone; also the card title and the saved preference wording. */
 export const CHAT_ONBOARDING_TONE_LABEL: Record<ChatOnboardingTone, string> = {
   short_direct: "Short and direct",
-  detailed: "Detailed",
-  casual: "Casual",
+  casual: "Warm and balanced",
+  detailed: "Detailed and structured",
+};
+
+/** 1-line formatting preview subtitle shown on each Beat 2 style card. */
+export const CHAT_ONBOARDING_TONE_PREVIEW: Record<ChatOnboardingTone, string> = {
+  short_direct: "Bottom line first, crisp bullets, zero fluff.",
+  casual: "Natural, conversational, and easy to scan.",
+  detailed: "Clear headings, tables, and thorough reasoning.",
 };
 
 const FOCUS_LABEL: Record<ChatOnboardingFocus, string> = {
@@ -48,27 +50,18 @@ const FOCUS_LABEL: Record<ChatOnboardingFocus, string> = {
   location: "Location",
   advisor: "Advisor",
   wallet: "Wallet",
-  consent: "Consent",
+  consent: "Access",
   messages: "Messages",
 };
 
-/**
- * Where "help with first" leads. Each entry reuses a flow that already exists:
- * - `connector` opens the workspace's `openConnectorSurface` (the connectors
- *   drawer for Gmail with its default read purpose; Calendar routes to the
- *   Calendar page whose setup connect is `access_level: "read"`);
- * - `route` navigates to an existing setup route.
- * No entry requests a write, send or manage scope. Those stay task-triggered.
- */
+/** Compatibility-retained connect action definitions for legacy focus helpers. */
 export type ChatOnboardingConnectAction =
   | { kind: "connector"; provider: "gmail" | "calendar"; label: string }
   | { kind: "route"; href: string; label: string };
 
 export type ChatOnboardingFocusPlan = {
   focus: ChatOnboardingFocus | "chat";
-  /** Short "what this lets me do" explanation, as One's reply. */
   explanation: string;
-  /** Exactly one inline action; the compatibility-only chat choice has none. */
   action: ChatOnboardingConnectAction | null;
 };
 
@@ -83,7 +76,7 @@ export const CHAT_ONBOARDING_FOCUS_PLAN: Record<ChatOnboardingFocus | "chat", Ch
     focus: "calendar",
     explanation:
       "Once Google Calendar is connected, I can walk you through your week and find free time. I start with read-only access, and I ask before I add or change anything.",
-    action: { kind: "connector", provider: "calendar", label: "Connect Calendar" },
+    action: { kind: "connector", provider: "calendar", label: "Connect Google Calendar" },
   },
   money: {
     focus: "money",
@@ -94,7 +87,7 @@ export const CHAT_ONBOARDING_FOCUS_PLAN: Record<ChatOnboardingFocus | "chat", Ch
   memory: {
     focus: "memory",
     explanation:
-      "Tell me what matters to you and I'll keep it in your encrypted memory. You can see, edit and delete everything I remember.",
+      "Tell me what matters to you and I will keep it in your encrypted memory. You can see, edit, and delete everything I remember.",
     action: { kind: "route", href: ROUTES.PKM, label: "Open Memory" },
   },
   location: {
@@ -115,8 +108,8 @@ export const CHAT_ONBOARDING_FOCUS_PLAN: Record<ChatOnboardingFocus | "chat", Ch
   },
   consent: {
     focus: "consent",
-    explanation: "Review who can access what you share. You can change or revoke access.",
-    action: { kind: "route", href: ROUTES.CONSENTS, label: "Open Consent" },
+    explanation: "See who can view your information and stop sharing at any time.",
+    action: { kind: "route", href: ROUTES.CONSENTS, label: "Open Access" },
   },
   messages: {
     focus: "messages",
@@ -130,10 +123,10 @@ export const CHAT_ONBOARDING_FOCUS_PLAN: Record<ChatOnboardingFocus | "chat", Ch
   },
 };
 
+/** One stays the default name; the card offers two alternatives and a custom name, never "One" itself. */
 export const ONE_NAME_SUGGESTIONS = {
   name_jack: "Jack",
   name_max: "Max",
-  name_one: "One",
 } as const;
 
 export type ChatOnboardingChipId =
@@ -147,14 +140,14 @@ export type ChatOnboardingChipId =
   | "dont_save"
   | "retry_save";
 
-export type ChatOnboardingChip = { id: ChatOnboardingChipId; label: string };
-
-export const CHAT_ONBOARDING_SKIP_LABEL = "Skip this question";
-export const CHAT_ONBOARDING_SKIP_HELP: Record<ChatOnboardingQuestionId, string> = {
-  name: "Skipping keeps the current name for your private agent.",
-  focus: "Skipping connects nothing and moves to question 3.",
-  tone: "Skipping keeps the default reply style. Any answers waiting to be saved still need your approval.",
+export type ChatOnboardingChip = {
+  id: ChatOnboardingChipId;
+  label: string;
+  subtitle?: string;
 };
+
+export const CHAT_ONBOARDING_SKIP_LABEL = "Skip";
+
 export function suggestedOneName(id: ChatOnboardingChipId): string | undefined {
   return Object.hasOwn(ONE_NAME_SUGGESTIONS, id)
     ? ONE_NAME_SUGGESTIONS[id as keyof typeof ONE_NAME_SUGGESTIONS]
@@ -167,7 +160,7 @@ export function nameChips(): ChatOnboardingChip[] {
       id: id as keyof typeof ONE_NAME_SUGGESTIONS,
       label,
     })),
-    { id: "name_other", label: "Choose another name" },
+    { id: "name_other", label: "Custom name" },
     { id: "skip", label: CHAT_ONBOARDING_SKIP_LABEL },
   ];
 }
@@ -187,6 +180,7 @@ export function toneChips(): ChatOnboardingChip[] {
     ...CHAT_ONBOARDING_TONES.map((tone) => ({
       id: `tone_${tone}` as const,
       label: CHAT_ONBOARDING_TONE_LABEL[tone],
+      subtitle: CHAT_ONBOARDING_TONE_PREVIEW[tone],
     })),
     { id: "skip", label: CHAT_ONBOARDING_SKIP_LABEL },
   ];
@@ -195,7 +189,7 @@ export function toneChips(): ChatOnboardingChip[] {
 export function confirmChips(): ChatOnboardingChip[] {
   return [
     { id: "save", label: "Save to memory" },
-    { id: "dont_save", label: "Don't save" },
+    { id: "dont_save", label: "Not now" },
   ];
 }
 
@@ -204,18 +198,15 @@ export function focusLabel(focus: ChatOnboardingFocus | "chat"): string {
 }
 
 // ---------------------------------------------------------------------------
-// Copy. Warm, short, private-agent framing. No em dashes (house rule).
+// Copy. Warm, concise, private-agent framing on hussh. Zero em/en dashes.
 // ---------------------------------------------------------------------------
 
-export const ONE_NAME_QUESTION = "What would you like to call me? You can always change this later.";
+export const ONE_NAME_QUESTION = "What would you like to call me?";
 
 export function welcomeText(displayName: string): string {
-  const greeting = displayName && displayName !== "there" ? `Welcome, ${displayName}.` : "Welcome.";
-  return [
-    `${greeting} I'm Agent One on Hussh. I only work with what you choose to share, and you decide who else sees it.`,
-    "Three optional questions so I can help the right way. Skipping a question moves to the next one.",
-    ONE_NAME_QUESTION,
-  ].join("\n\n");
+  const greeting = displayName && displayName !== "there" ? `Hi ${displayName}, I'm One.` : "Hi, I'm One.";
+  // The name card right below asks the question, so the welcome does not repeat it.
+  return `${greeting} I help with your daily work: mail, meetings, money, and files.`;
 }
 
 export function focusQuestionText(name: string | null, nameSkipped: boolean): string {
@@ -223,31 +214,31 @@ export function focusQuestionText(name: string | null, nameSkipped: boolean): st
   return [lead, "What should I help with first?"].filter(Boolean).join(" ");
 }
 
-export function toneQuestionText(): string {
+export function toneQuestionText(name: string | null = null, nameSkipped = false): string {
+  if (name) {
+    return name === "One"
+      ? "One it is. How should I talk with you?"
+      : `You can call me ${name}. How should I talk with you?`;
+  }
+  if (nameSkipped) return "How should I talk with you?";
   return "How should I talk with you?";
 }
 
 export function resumeQuestionText(question: ChatOnboardingQuestionId): string {
   switch (question) {
     case "name":
-      return ONE_NAME_QUESTION;
-    case "focus":
-      return "Picking up where we left off. What should I help with first?";
+      return "Welcome back.";
     case "tone":
       return "Picking up where we left off. How should I talk with you?";
   }
 }
 
 export function confirmText(tone: ChatOnboardingTone): string {
-  return [
-    "Here's what I'd remember:",
-    `- Keep my replies **${CHAT_ONBOARDING_TONE_LABEL[tone].toLowerCase()}**`,
-    "Save this to your private memory? It's encrypted, and only you can open it.",
-  ].join("\n\n");
+  return `Saved ${CHAT_ONBOARDING_TONE_LABEL[tone].toLowerCase()} replies to your encrypted memory.`;
 }
 
-export const SAVED_TEXT = "Saved. You can change it anytime in Memory. What's on your mind?";
-export const NOT_SAVED_TEXT = "Okay, I won't save it. You're all set. What's on your mind?";
+export const DONE_TEXT = "All set. I remember as we go, and you can edit anything in Memory.";
+export const SAVED_TEXT = DONE_TEXT;
+export const NOT_SAVED_TEXT = DONE_TEXT;
 export const SAVE_FAILED_TEXT =
-  "I couldn't save that just now, so nothing was stored. Try again, or tell me later.";
-export const DONE_TEXT = "You're all set. What's on your mind?";
+  "I could not save that just now. You can update your style anytime in Memory.";

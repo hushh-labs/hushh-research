@@ -12,6 +12,7 @@ from hushh_mcp.services.connected_systems_service import (
     ConnectedSystemBlockedError,
     ConnectedSystemConfigurationError,
 )
+from hushh_mcp.services.crm_product_availability import LOCAL_CRM_ENABLE_FLAG
 from hushh_mcp.services.crm_schema_mapping_service import CrmSchemaMappingError
 
 
@@ -251,6 +252,26 @@ class FakeSchemaMappingService:
 class FakeUnavailableSchemaMappingService:
     async def resolve(self, **_kwargs):
         raise CrmSchemaMappingError("Schema mapping is unavailable.")
+
+
+@pytest.fixture(autouse=True)
+def local_crm_product_enabled(monkeypatch):
+    # 03405e7524 paused the CRM product outside an explicitly enabled local
+    # development runtime; these route contracts run inside that runtime.
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv(LOCAL_CRM_ENABLE_FLAG, "true")
+
+
+def test_connected_systems_routes_are_non_enumerating_404_when_crm_is_paused(monkeypatch):
+    monkeypatch.setenv(LOCAL_CRM_ENABLE_FLAG, "false")
+    service = FakeConnectedSystemsService()
+    monkeypatch.setattr(connected_systems, "get_connected_systems_service", lambda: service)
+    client = TestClient(_build_app())
+
+    response = client.get("/api/connected-systems", headers={"Authorization": "Bearer HCT:test"})
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not found"}
 
 
 @pytest.fixture(autouse=True)

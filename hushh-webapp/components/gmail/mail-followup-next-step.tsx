@@ -2,6 +2,8 @@
 
 import { useId, useState } from "react";
 import { Mail } from "@/components/icons";
+import { MailWritingFields } from "./mail-draft-guidance";
+import type { DraftWriting, MailFollowupsService } from "@/lib/services/mail-followups-service";
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
@@ -45,8 +47,11 @@ export function MailFollowupNextStep({
   onCancelReminder,
   onPlanDraft,
   onCancelDraftPlan,
+  directions,
   onDraftNow,
   onReviewSend,
+  onMarkDone,
+  onDismiss,
 }: {
   task: TodoItem;
   item: MailFollowup;
@@ -63,8 +68,11 @@ export function MailFollowupNextStep({
   onCancelReminder: () => void;
   onPlanDraft: (plan: NonNullable<MailFollowup["draftPlan"]>) => void;
   onCancelDraftPlan: () => void;
-  onDraftNow: (instruction: string) => void;
-  onReviewSend: (sendAt: string, instruction: string) => void;
+  directions?: typeof MailFollowupsService.directions;
+  onDraftNow: (instruction: string, writing: DraftWriting) => void;
+  onReviewSend: (sendAt: string, instruction: string, writing: DraftWriting) => void;
+  onMarkDone?: () => void;
+  onDismiss?: () => void;
 }) {
   const group = useId();
   const defaults = tomorrowMorning();
@@ -73,13 +81,18 @@ export function MailFollowupNextStep({
   const [later, setLater] = useState(Boolean(item.draftPlan));
   const [date, setDate] = useState(dateValue(defaults));
   const [time, setTime] = useState(timeValue(defaults));
-  const [say, setSay] = useState(item.draftPlan?.instruction ?? item.fulfilment);
+  const [writing, setWriting] = useState<DraftWriting>({
+    purpose: (item.next?.waiting_on ?? item.waiting_on) === "owner" ? "reply" : "follow_up",
+    tone: item.draftPlan?.tone ?? "Professional",
+    note: item.draftPlan?.instruction,
+  });
   const sendReady = canSend === true && !scheduled;
   const needsTime = plan !== "draft" || later;
   const at = chosen(date, time);
-  const wording = say.trim();
-  const instruction = wording === item.fulfilment ? `Ask for this outstanding item: ${item.fulfilment}` : wording;
-  const ready = !busy && (!needsTime || Boolean(at)) && (plan === "remind" || Boolean(wording));
+  const wording = writing.note?.trim();
+  const instruction = ((writing.purpose === "reply" ? "Reply to this message: " : "Ask for this outstanding item: ") +
+    (item.next?.title ?? item.fulfilment)).slice(0, 500);
+  const ready = !busy && (!needsTime || Boolean(at));
   const label =
     plan === "remind" ? (reminder ? "Update reminder" : "Set reminder")
     : plan === "send" ? "Review message"
@@ -99,9 +112,9 @@ export function MailFollowupNextStep({
         event.preventDefault();
         if (!ready) return;
         if (plan === "remind" && at) onRemind(at.toISOString());
-        else if (plan === "send" && at) onReviewSend(`${dateValue(at)}T${timeValue(at)}`, instruction);
-        else if (later && at) onPlanDraft({ dueAt: at.toISOString(), instruction });
-        else onDraftNow(instruction);
+        else if (plan === "send" && at) onReviewSend(`${dateValue(at)}T${timeValue(at)}`, instruction, writing);
+        else if (later && at) onPlanDraft({ dueAt: at.toISOString(), instruction: wording || item.next?.title || item.fulfilment, tone: writing.tone });
+        else onDraftNow(instruction, writing);
       }}
     >
       <p className={styles.mailbox}>
@@ -218,23 +231,36 @@ export function MailFollowupNextStep({
       )}
 
       {plan !== "remind" && (
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>What would you like to say?</span>
-          <textarea
-            className={styles.textarea}
-            rows={3}
-            maxLength={240}
-            required
-            value={say}
-            onChange={(event) => setSay(event.target.value)}
-          />
-        </label>
+        <MailWritingFields
+          mailbox={{ account: item.account, connection: item.connection, address }}
+          source={item.next?.source ?? item.source}
+          title={item.next?.title ?? task.title}
+          directions={directions}
+          writing={writing}
+          onChange={setWriting}
+          busy={busy}
+          onChoose={plan === "draft" && !later ? choice => onDraftNow(instruction, choice) : undefined}
+        />
       )}
 
       <div className={styles.footer}>
         <button type="submit" className={styles.cta} disabled={!ready}>
           {busy ? "Working…" : label}
         </button>
+        {onMarkDone || onDismiss ? (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, width: "100%" }}>
+            {onMarkDone ? (
+              <button type="button" className={styles.link} disabled={busy} onClick={onMarkDone}>
+                Mark done
+              </button>
+            ) : null}
+            {onDismiss ? (
+              <button type="button" className={styles.link} disabled={busy} onClick={onDismiss}>
+                Dismiss
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </form>
   );

@@ -20,7 +20,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import { TopBarRouteAccessoryHost } from "./top-bar-route-accessory";
-import { TopBarRouteExtensionHost } from "./top-bar-route-extension";
+import {
+  resolveTopShellFrameMaxWidth,
+  TopBarRouteExtensionHost,
+  useActiveTopBarRouteExtensionWidth,
+} from "./top-bar-route-extension";
 import { visitFeedSearchRoute } from "@/lib/feed/feed-search-memory";
 import { OnboardingRouteActions } from "@/components/onboarding/onboarding-route-actions";
 import { useNativePresentationRegions } from "@/lib/capacitor/native-presentation-regions";
@@ -40,14 +44,12 @@ import {
 } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { OneAgentPresence } from "@/components/dashboard/one-agent-presence";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   APP_SHELL_FRAME_CLASSNAME,
-  APP_SHELL_FRAME_STYLE,
-  APP_MEASURE_STYLES,
 } from "@/components/app-ui/app-page-shell";
-import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
+import { Icon } from "@hushh/morphy/ui";
 import { OpenProfileAction } from "@/components/app-ui/open-profile-action";
 import {
   DropdownMenu,
@@ -62,7 +64,7 @@ import { useSessionChromeSuppressed } from "@/lib/auth/use-session-chrome-suppre
 import { useVault } from "@/lib/vault/vault-context";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { VaultService } from "@/lib/services/vault-service";
-import { getKaiChromeState } from "@/lib/navigation/kai-chrome-state";
+import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import {
   isOneSetupSurfaceRoute,
   KAI_MARKET_PATH,
@@ -75,10 +77,11 @@ import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { AmbientChromeMask } from "@/components/app-ui/ambient-chrome-mask";
 import { NativeShellBack } from "@/components/app-ui/native-shell-back";
 import { usePersonaState } from "@/lib/persona/persona-context";
-import { useKaiSession } from "@/lib/stores/kai-session-store";
+import { useKaiSession } from "@/lib/stores/finance-session-store";
 import type { Persona } from "@/lib/services/ria-service";
 import {
   resolveTopShellBreadcrumb,
+  showsTopShellBackArrow,
   resolveTopShellTitleSlot,
   type TopShellBreadcrumbConfig,
   type TopShellBreadcrumbItem,
@@ -320,6 +323,30 @@ function readTopShellReservedHeight(): number {
     : 0;
 }
 
+const PRIMARY_HEADER = '[data-slot="page-header"][data-page-primary="true"]';
+const HEADER_TARGETS = PRIMARY_HEADER + ", [data-top-chrome-collapse-consumer]";
+
+// React Activity keeps the other panes mounted. Their content cannot move
+// the active header. Only a root change or newly mounted chrome needs a scan.
+export function needsHeaderRefresh(
+  records: MutationRecord[],
+  scrollRoot: HTMLElement | null,
+  header: HTMLElement | null,
+): boolean {
+  if (!scrollRoot?.isConnected || (header && !header.isConnected)) return true;
+  return records.some(({ target, type, addedNodes }) => {
+    if (type === "attributes") return true;
+    if (!(target instanceof Element) || !target.closest("[data-retained-tab-pane]")) return true;
+    if (!scrollRoot.contains(target)) return false;
+    for (const node of addedNodes) {
+      if (node instanceof Element && (node.matches(HEADER_TARGETS) || node.querySelector(HEADER_TARGETS))) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
 function isPrimaryHeaderOutOfView(header: HTMLElement | null): boolean {
   if (!header) return false;
   return header.getBoundingClientRect().bottom <= readTopShellReservedHeight();
@@ -377,7 +404,7 @@ function TopShellBreadcrumbTrail({
                   requestInternalAppNavigation({
                     href: item.href!,
                     scroll: false,
-                    source: "tap",
+                    source: "back",
                     transitionMode: "full",
                   })
                 }
@@ -416,7 +443,6 @@ export function AppTopShell(props: AppTopShellProps) {
 }
 
 const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }: AppTopShellProps) {
-  const router = useRouter();
   const rawSearchParams = useSearchParams();
   const overlayFreeSearchString = stripTransientOverlaySearchString(rawSearchParams);
   const searchParams = useMemo(
@@ -545,9 +571,9 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     let scrollRoot = document.querySelector<HTMLElement>(
       '[data-app-scroll-root="true"]',
     );
-    let header = document.querySelector<HTMLElement>(
-      '[data-slot="page-header"][data-page-primary="true"]',
-    );
+    let header: HTMLElement | null = null;
+    const findHeader = () => (scrollRoot?.closest("[data-retained-tab-pane]") ?? document)
+      .querySelector<HTMLElement>(PRIMARY_HEADER);
     let attachedScrollRoot: HTMLElement | null = null;
     let pageObserver: MutationObserver | null = null;
     let refreshFrame: number | null = null;
@@ -685,9 +711,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     };
 
     const refreshHeader = () => {
-      header = document.querySelector<HTMLElement>(
-        '[data-slot="page-header"][data-page-primary="true"]',
-      );
+      header = findHeader();
       collectConsumers();
       updateHeaderVisibility();
     };
@@ -722,8 +746,8 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     // its scroll root when the fallback resolves. Watch the stable shell
     // parent so the scroll listener follows that replacement without making
     // the Profile/top chrome effect restart for every pathname change.
-    const scheduleHeaderRefresh = () => {
-      if (refreshFrame !== null) return;
+    const scheduleHeaderRefresh = (records: MutationRecord[]) => {
+      if (refreshFrame !== null || !needsHeaderRefresh(records, scrollRoot, header)) return;
       refreshFrame = window.requestAnimationFrame(() => {
         refreshFrame = null;
         const nextScrollRoot = document.querySelector<HTMLElement>(
@@ -735,9 +759,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
         }
         const previous = header;
         if (!header?.isConnected) {
-          header = document.querySelector<HTMLElement>(
-            '[data-slot="page-header"][data-page-primary="true"]',
-          );
+          header = findHeader();
         }
         const now = Date.now();
         // Recompute on any identity change, including present -> null, so
@@ -787,7 +809,9 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       });
       window.addEventListener("resize", updateHeaderVisibility);
 
-      if (!header) {
+      window.clearTimeout(retryTimer);
+      retryTimer = 0;
+      if (!header && !scrollRoot?.closest("[data-retained-tab-pane]")) {
         retryFindHeader();
       }
 
@@ -798,6 +822,8 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
         scrollRoot ??
         document.body;
       pageObserver.observe(observationRoot, {
+        // Peer selection can be an attribute-only commit with no child changes.
+        attributeFilter: ["data-app-scroll-root"],
         childList: true,
         subtree: true,
       });
@@ -892,6 +918,9 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     normalizedPathname !== ROUTES.CALENDAR && normalizedPathname !== ROUTES.ONE_SETUP_CALENDAR;
   const showOneHomeBrand =
     model.mode !== "hidden" && model.brand === "one" && !showOnboardingActions;
+  const showBackArrow = showsTopShellBackArrow(normalizedPathname, topShellBreadcrumb);
+  const tabRootWithoutBack =
+    Boolean(topShellBreadcrumb && !topShellBreadcrumb.hideBack) && !showBackArrow && !showOneHomeBrand;
   const handleTopShellBack = useCallback(() => {
     navigateTopShellBack({
       pathname: normalizedPathname,
@@ -902,7 +931,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
           href: action.href,
           replace: action.mode === "replace",
           scroll: false,
-          source: "tap",
+          source: "back",
           transitionMode: action.transitionMode,
           feedback: "light",
         });
@@ -913,6 +942,15 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
   const [switchingPersona, setSwitchingPersona] = useState<Persona | null>(
     null,
   );
+
+  const openPersonaRoute = useCallback((href: string) => {
+    requestInternalAppNavigation({
+      href,
+      scroll: true,
+      source: "tap",
+      feedback: "selection",
+    });
+  }, []);
 
   const handlePersonaSelect = useCallback(
     async (target: Persona) => {
@@ -945,7 +983,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
 
       if (target === activePersona) {
         if (pathname === ROUTES.RIA_ONBOARDING && target === "investor") {
-          router.push(nextRoute);
+          openPersonaRoute(nextRoute);
         }
         return;
       }
@@ -953,7 +991,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       if (target === "ria" && riaCapability !== "switch") {
         setSwitchingPersona(target);
         trackRiaExistingSessionEntry();
-        router.push(nextRoute);
+        openPersonaRoute(nextRoute);
         return;
       }
 
@@ -967,7 +1005,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
         if (target === "ria") {
           trackRiaExistingSessionEntry();
         }
-        router.push(nextRoute);
+        openPersonaRoute(nextRoute);
       } catch (error) {
         console.error("[TopAppBar] Failed to switch persona:", error);
         trackEvent("persona_switched", {
@@ -983,13 +1021,20 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       activePersona,
       lastKaiPath,
       lastRiaPath,
+      openPersonaRoute,
       pathname,
       riaCapability,
       riaEntryRoute,
-      router,
       switchPersona,
     ],
   );
+
+  const activeExtensionWidth = useActiveTopBarRouteExtensionWidth();
+  const resolvedFrameMaxWidth = resolveTopShellFrameMaxWidth({
+    extensionWidth: activeExtensionWidth,
+    breadcrumbWidth: topShellBreadcrumb?.width,
+    pathname: normalizedPathname,
+  });
 
   const nativeRegionRef = useRef<HTMLDivElement>(null);
   useNativePresentationRegions(nativeRegionRef, !hideChrome);
@@ -998,6 +1043,10 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
   return (
     <div
       data-app-top-bar
+      data-plain-top-title={
+        normalizedPathname === ROUTES.CONNECT || normalizedPathname === ROUTES.ONE_FEED ||
+        normalizedPathname === ROUTES.ONE_HOME || undefined
+      }
       ref={nativeRegionRef}
       data-ui-role="top-navigation"
       data-top-app-bar-tabs-only={tabsOnlyChrome || undefined}
@@ -1042,19 +1091,18 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
         </div>
 
         <div
+          data-top-shell-frame-width={
+            activeExtensionWidth ??
+            topShellBreadcrumb?.width ??
+            (normalizedPathname === ROUTES.ONE_HOME ? "reading" : "default")
+          }
           className={cn(
             APP_SHELL_FRAME_CLASSNAME,
-            "pointer-events-none relative flex w-full flex-col",
+            "app-top-shell-frame pointer-events-none relative flex w-full flex-col",
           )}
-          style={
-            topShellBreadcrumb?.width === "agent"
-              ? APP_MEASURE_STYLES.agent
-              : topShellBreadcrumb?.width === "profile"
-                ? APP_MEASURE_STYLES.reading
-                : topShellBreadcrumb?.width === "mutuals"
-                  ? { maxWidth: "70rem" }
-                  : { ...APP_SHELL_FRAME_STYLE, maxWidth: "80rem" }
-          }
+          style={{
+            maxWidth: `var(--app-workspace-frame-max-width, ${resolvedFrameMaxWidth})`,
+          }}
         >
           <div
             data-testid="top-app-bar-header"
@@ -1088,7 +1136,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                 data-testid="top-app-bar-breadcrumb-row"
                 className="pointer-events-none flex h-full w-full items-center gap-3 sm:gap-4"
               >
-                <div
+                {tabRootWithoutBack ? null : <div
                   data-testid="top-app-bar-nav-slot"
                   className="pointer-events-none flex h-full shrink-0 items-center justify-start"
                   style={{
@@ -1098,10 +1146,10 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                       : "var(--top-bar-side-w)",
                   }}
                 >
-                  {topShellBreadcrumb && !topShellBreadcrumb.hideBack ? (
+                  {showBackArrow ? (
                     // Keep the entire target inside the authored reading frame.
                     <NativeShellBack
-                      label={topShellBreadcrumb.backLabel ?? "Go back"}
+                      label={topShellBreadcrumb?.backLabel ?? "Go back"}
                       onBack={handleTopShellBack}
                       owner={publicLegalBack ? `legal:${normalizedPathname}` : userId ? `account:${userId}` : null}
                       context={`${normalizedPathname}?${searchParams.toString()}`}
@@ -1120,7 +1168,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                       />
                       <span
                         aria-hidden
-                        className="whitespace-nowrap text-[20px] font-semibold leading-none tracking-[-0.035em] text-current"
+                        className="whitespace-nowrap text-[16px] font-semibold leading-none tracking-[-0.035em] text-current"
                       >
                         One
                         <span
@@ -1139,7 +1187,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                   ) : (
                     <div className="h-10 w-10" aria-hidden />
                   )}
-                </div>
+                </div>}
 
                 {/* Shrink the title/status before it can collide with account actions. */}
                 <div

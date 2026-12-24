@@ -34,7 +34,7 @@ if str(CONSENT_ROOT) not in sys.path:
     sys.path.insert(0, str(CONSENT_ROOT))
 
 from db.db_client import get_db  # noqa: E402
-from hushh_mcp.kai_import.normalize_v2 import (  # noqa: E402
+from hushh_mcp.finance_import.normalize_v2 import (  # noqa: E402
     build_financial_analytics_v2,
     build_financial_portfolio_canonical_v2,
 )

@@ -11,7 +11,7 @@ import {
   ProfileInnerWarningIcon,
 } from "@/components/profile/profile-inner-icons";
 import { ProfilePaneCopyIcon } from "@/components/profile/profile-pane-icons";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { holdNextStepCopy, holdReasonCopy, type HoldNextStep } from "@/lib/payouts/review-copy";
 import type { PayoutReview } from "@/lib/services/payout-activity-service";
 import { copyToClipboard } from "@/lib/utils/clipboard";

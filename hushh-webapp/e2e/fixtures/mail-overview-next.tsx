@@ -6,9 +6,8 @@ import mailStyles from "@/components/gmail/mail-workspace.module.css";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 
 const mailbox = { accountId: "synthetic-account", credentialId: "synthetic-grant", email: "neha@hushh.ai" } as unknown as PrivateMailAccount;
-
 createRoot(document.getElementById("root")!).render(
-  <AppPageShell as="div" width="reading" headerContentSpacing="compact" className={`${mailStyles.typography} pb-24`}>
+  <AppPageShell as="div" width="agent" headerContentSpacing="compact" className={`${mailStyles.typography} pb-24`}>
     <AppPageContentRegion>
       <PrivateMailOverview
         mailbox={mailbox}

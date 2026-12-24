@@ -32,7 +32,7 @@ test.beforeAll(async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "wallet-ocr-proof-"));
   const entry = path.join(dir, "entry.ts");
   writeFileSync(entry, `import { scanWalletCard, scanWalletCardForReview } from ${JSON.stringify(path.join(root, "lib/services/wallet-card-scan.ts").replaceAll("\\", "/"))}; window.scanWalletCard = scanWalletCard; window.scanWalletCardForReview = scanWalletCardForReview;`);
-  await build({ configFile: false, publicDir: false, logLevel: "error", resolve: { alias: { "@": root } }, build: { outDir: dir, emptyOutDir: false, lib: { entry, name: "Scan", formats: ["iife"], fileName: () => "scan.js" } } });
+  await build({ configFile: false, publicDir: false, logLevel: "error", resolve: { alias: { "@hushh/morphy": root + "/packages/morphy/src", "@": root } }, build: { outDir: dir, emptyOutDir: false, lib: { entry, name: "Scan", formats: ["iife"], fileName: () => "scan.js" } } });
   server = createServer((req, res) => {
     const name = new URL(req.url!, "http://localhost").pathname;
     if (name === "/synthetic-card.png") { res.setHeader("Content-Type", "image/png"); res.end(syntheticCard); return; }

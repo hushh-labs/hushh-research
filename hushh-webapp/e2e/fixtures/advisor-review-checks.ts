@@ -477,7 +477,7 @@ export function registerAdvisorReviewChecks(
     await page.evaluate(() => { document.body.dataset.advisorMeeting = "confirmed"; });
     await page.getByRole("button", { name: "Open sample agreed meeting" }).click();
     const workspace = page.getByRole("dialog", { name: "Client review" });
-    await expect(workspace.getByRole("link", { name: "Connect Calendar" })).toBeVisible();
+    await expect(workspace.getByRole("link", { name: "Connect Google Calendar" })).toBeVisible();
     await page.evaluate(() => {
       document.body.dataset.advisorCalendar = "connected";
       window.dispatchEvent(new Event("focus"));
@@ -532,7 +532,7 @@ export function registerAdvisorReviewChecks(
         ).toBe("14px");
         await dialog.getByRole("tab", { name: "Meeting", exact: true }).click();
         await expect(
-          dialog.getByRole("link", { name: "Connect Calendar" }),
+          dialog.getByRole("link", { name: "Connect Google Calendar" }),
         ).toHaveAttribute("href", "/one/calendar");
         await dialog.getByRole("tab", { name: "Payment", exact: true }).click();
         await expect(dialog.getByRole("button", { name: "Set up test payouts" })).toBeEnabled();

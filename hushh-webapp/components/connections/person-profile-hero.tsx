@@ -1,12 +1,25 @@
 import type { ReactNode } from "react";
 import { ChevronRight, type FileText } from "@/components/icons";
 import { HelperText, IdentityName } from "@/components/app-ui/typography";
-import { SectionCard } from "@/lib/morphy-ux/ui/surface-primitives";
+import { SectionCard } from "@hushh/morphy/ui/surface-primitives";
 import { ConnectionPersonAvatar } from "./connection-person-avatar";
 import { ConnectionStatusBadges } from "./connection-status-badges";
 import styles from "./person-profile-page.module.css";
 
 import type { PublicAdvisorDetails } from "@/lib/services/person-profile-service";
+import {
+  buildAdvisorPersonaFitLine,
+  formatAdvisorNumericFee,
+  formatAdvisorRatingState,
+} from "@/lib/advisor-review/persona-ranking";
+
+function isNotCurrentlyRegisteredAdvisor(
+  firmName?: string | null,
+  regulatorStatus?: string | null,
+): boolean {
+  const combined = `${firmName || ""} ${regulatorStatus || ""}`.toLowerCase();
+  return /\bnot\s+currently\s+registered\b|\bunregistered\b|\binactive\b/.test(combined);
+}
 
 /** Presentation only. The profile keeps authority, request lifetimes and actions. */
 export function PersonProfileHero({
@@ -29,17 +42,26 @@ export function PersonProfileHero({
 }) {
   const riaVerified = profile.verifiedRole === "Registered investment adviser";
   const adv = riaVerified ? profile.advisorDetails : null;
+  const advNotCurrentlyRegistered = Boolean(
+    adv && isNotCurrentlyRegisteredAdvisor(adv.firmName, (adv as { regulatorStatus?: string | null }).regulatorStatus),
+  );
+  const showActiveRiaBadge = riaVerified && !advNotCurrentlyRegistered;
   const advTrustFacts = adv
     ? [
-        adv.crd ? `CRD ${adv.crd}` : `${adv.regulator || "SEC / FINRA"} verified`,
+        adv.crd
+          ? `CRD ${adv.crd}`
+          : advNotCurrentlyRegistered
+            ? "IAPD record"
+            : `${adv.regulator || "SEC / FINRA"} verified`,
         adv.firmName || null,
         adv.locality || null,
-        adv.feeSummary || "Fee schedule per Form ADV",
-        typeof adv.rating === "number" && (adv.reviewCount ?? 0) > 0
-          ? `★ ${adv.rating.toFixed(1)} (${adv.reviewCount})`
-          : "Verified · No reviews yet",
+        formatAdvisorNumericFee({ ...adv, name: profile.displayName }),
+        formatAdvisorRatingState(adv, advNotCurrentlyRegistered),
       ].filter(Boolean)
     : [];
+  const advPersonaFitLine = adv
+    ? buildAdvisorPersonaFitLine({ ...adv, name: profile.displayName })
+    : null;
 
   return (
     <SectionCard className={styles.hero}>
@@ -60,8 +82,12 @@ export function PersonProfileHero({
           <div className={styles.nameActions}>
             <div className={styles.identity}>
               <IdentityName className={styles.name} dir="auto">{profile.displayName}</IdentityName>
-              {riaVerified ? (
+              {showActiveRiaBadge ? (
                 <div className={styles.role}><ConnectionStatusBadges riaVerified /></div>
+              ) : advNotCurrentlyRegistered ? (
+                <HelperText className={styles.role} data-testid="advisor-not-currently-registered-badge">
+                  IAPD record · Not currently registered
+                </HelperText>
               ) : profile.verifiedRole ? (
                 <HelperText className={styles.role}>{profile.verifiedRole}</HelperText>
               ) : null}
@@ -69,6 +95,11 @@ export function PersonProfileHero({
                 <div className="mt-2 space-y-1.5 text-xs text-muted-foreground" data-testid="advisor-profile-trust-summary">
                   {advTrustFacts.length > 0 ? (
                     <p className="font-medium text-foreground/85">{advTrustFacts.join(" · ")}</p>
+                  ) : null}
+                  {advPersonaFitLine ? (
+                    <p className="font-medium text-primary/90" data-testid="advisor-profile-fit-line">
+                      {advPersonaFitLine}
+                    </p>
                   ) : null}
                   {adv.servicesOffered && adv.servicesOffered.length > 0 ? (
                     <p>Focus: {adv.servicesOffered.join(", ")}</p>

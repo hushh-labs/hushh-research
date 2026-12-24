@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   prepare: vi.fn(),
   key: vi.fn(),
   changed: vi.fn(),
+  summaries: vi.fn(),
 }));
 vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({
@@ -27,13 +28,11 @@ vi.mock("@/hooks/use-auth", () => ({
     userId: "owner",
   }),
 }));
-vi.mock("@/lib/vault/vault-context", () => ({
-  useVault: () => ({
-    vaultKey: "key",
-    vaultOwnerToken: "consent",
-    isVaultUnlocked: true,
-  }),
-}));
+vi.mock("@/lib/vault/vault-context", async () => {
+  const { createContext } = await import("react");
+  const value = { vaultKey: "key", vaultOwnerToken: "consent", isVaultUnlocked: true };
+  return { VaultContext: createContext(value), useVault: () => value };
+});
 vi.mock("@/lib/navigation/back-layers", () => ({ useBackLayer: () => {} }));
 vi.mock("@/lib/agent/local-onboarding-actions", () => ({
   useLocalOnboardingActionHandler: () => {},
@@ -59,7 +58,7 @@ vi.mock(
   }),
 );
 vi.mock("@/lib/services/wallet-service", () => ({
-  WalletService: { prepareCardSharing: mocks.prepare },
+  WalletService: { prepareCardSharing: mocks.prepare, listCardSummaries: mocks.summaries },
 }));
 vi.mock("@/lib/services/wallet-card-share-service", () => ({
   prepareTemporaryCardShares: mocks.encrypt,
@@ -242,4 +241,30 @@ it("offers recovery for a failed Profile lookup without claiming the owner has n
   await screen.findByRole("radio", { name: "Agent One Profile" });
   expect(screen.queryByText(/Add a card to Wallet/)).toBeNull();
   expect(mocks.share).not.toHaveBeenCalled();
+});
+
+
+it("opens the guarded Wallet chooser inside Messages and states unspecified request terms", async () => {
+  mocks.summaries.mockResolvedValue([card]);
+  const { DirectMessageCardRequestCard } = await import("@/components/direct-messages/direct-message-card-request-card");
+  render(<DirectMessageCardRequestCard requestId={id} senderIsViewer={false} />);
+  const choose = await screen.findByRole("button", { name: "Choose card" });
+  expect(screen.getByText("Amount not set · Any Wallet card")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open in Wallet" })).toBeVisible();
+  fireEvent.click(choose);
+  expect(await screen.findByRole("dialog")).toHaveTextContent("Choose a card to share");
+  expect(await screen.findByText(/Travel/)).toBeVisible();
+  expect(mocks.summaries).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner", isCurrent: expect.any(Function) }));
+  expect(mocks.share).not.toHaveBeenCalled();
+});
+
+it("withdraws the request in place and renders a stable Withdrawn receipt", async () => {
+  mocks.get.mockResolvedValue({ ...request, role: "requester" });
+  mocks.decide.mockResolvedValue({ ...request, role: "requester", status: "cancelled" });
+  const { DirectMessageCardRequestCard } = await import("@/components/direct-messages/direct-message-card-request-card");
+  render(<DirectMessageCardRequestCard requestId={id} senderIsViewer />);
+  fireEvent.click(await screen.findByRole("button", { name: "Withdraw request" }));
+  expect(await screen.findByText("Withdrawn")).toBeVisible();
+  expect(mocks.decide).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner" }), id, "cancel");
+  expect(screen.queryByRole("button", { name: "Withdraw request" })).not.toBeInTheDocument();
 });

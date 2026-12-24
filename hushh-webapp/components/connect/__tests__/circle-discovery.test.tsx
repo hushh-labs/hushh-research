@@ -39,7 +39,7 @@ vi.mock("@/lib/one-location/service", () => ({
 vi.mock("@/lib/cache/cache-sync-service", () => ({
   CacheSyncService: { onOneLocationStateMutated: mocks.publish },
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: { promise: mocks.toast },
 }));
 vi.mock("@/lib/observability/client", () => ({ trackEvent: vi.fn() }));

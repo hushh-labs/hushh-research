@@ -1,8 +1,8 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { KaiHomeNewsItem, KaiHomeSectorItem } from "@/lib/services/api-service";
-import { SectorRotationChart } from "@/components/kai/cards/sector-rotation-chart";
-import { OneMarketNewsBriefing } from "@/components/kai/cards/market-news-briefing";
+import { SectorRotationChart } from "@/components/finance/cards/sector-rotation-chart";
+import { OneMarketNewsBriefing } from "@/components/finance/cards/market-news-briefing";
 
 afterEach(cleanup);
 

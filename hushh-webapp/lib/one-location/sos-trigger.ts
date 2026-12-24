@@ -404,3 +404,86 @@ export async function runSosPanic(
   saveSosIncident(incident);
   return { ...incident, delivery };
 }
+
+/**
+ * Fallback emergency SOS path when location access is blocked or unavailable.
+ * Creates active SOS grants with `notifyWithoutLocation: true` so emergency
+ * contacts still receive an immediate alert + message without waiting for GPS.
+ */
+export async function runSosPanicWithoutLocation(params: {
+  vaultOwnerToken: string;
+  ownerUserId?: string | null;
+  recipients: SosShareReadyRecipient[];
+  note?: string | null;
+  isStale?: () => boolean;
+  sendIntent?: SosSendIntent;
+}): Promise<SosPanicResult> {
+  const { vaultOwnerToken, recipients, note } = params;
+  if (!recipients.length) {
+    throw new Error("Add at least one emergency contact before sending an SOS alert.");
+  }
+  const sendIntent = params.sendIntent ?? createSosSendIntent();
+  const isEffectCurrent = () => !params.isStale?.() && sendIntent.isCurrent();
+  const normalizedNote = note?.trim() || null;
+  if (
+    normalizedNote &&
+    normalizedNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH
+  ) {
+    throw new SosPanicError("Message is too long", null);
+  }
+  const startedAt = new Date().toISOString();
+  const owner = String(params.ownerUserId ?? "").trim();
+  const grantIds: string[] = [];
+  const delivery: SosDeliveryOutcome[] = new Array(recipients.length);
+  let firstError: unknown;
+  const incidentSoFar = (): SosIncident => ({
+    grantIds: [...grantIds],
+    startedAt,
+    ...(owner ? { ownerUserId: owner } : {}),
+  });
+
+  await Promise.all(
+    recipients.map(async (recipient, index) => {
+      try {
+        if (!isEffectCurrent()) throw new Error(SOS_SEND_EXPIRED_MESSAGE);
+        const grant = await OneLocationService.createGrant({
+          vaultOwnerToken,
+          recipientUserId: recipient.userId,
+          recipientKeyId: recipient.keyId,
+          durationHours: 8,
+          reason: normalizedNote || "sos_panic",
+          shareKind: "sos",
+          notifyWithoutLocation: true,
+          isEffectCurrent,
+        });
+        grantIds.push(grant.id);
+        if (params.isStale?.()) throw new Error("The signed-in account changed.");
+        saveSosIncident(incidentSoFar());
+        delivery[index] = {
+          userId: recipient.userId,
+          displayName: recipient.displayName,
+          alerted: true,
+        };
+      } catch (error) {
+        firstError ??= sendIntent.isCurrent() ? error : new Error(SOS_SEND_EXPIRED_MESSAGE);
+        delivery[index] = {
+          userId: recipient.userId,
+          displayName: recipient.displayName,
+          alerted: false,
+          failed: true,
+        };
+      }
+    }),
+  );
+
+  if (!grantIds.length || params.isStale?.()) {
+    throw new SosPanicError(
+      firstError instanceof Error ? firstError.message : "Could not send SOS alert.",
+      grantIds.length ? incidentSoFar() : null,
+      delivery,
+    );
+  }
+  const incident = incidentSoFar();
+  saveSosIncident(incident);
+  return { ...incident, delivery };
+}

@@ -28,6 +28,7 @@ from hushh_mcp.operons.mail.money_normalizer import (
     format_canonical_decimal,
     parse_model_amount_value,
 )
+from hushh_mcp.operons.mail.receipt_jsonld import jsonld_evidence_text
 from hushh_mcp.operons.mail.text_hygiene import normalize_clean_text
 
 _logger = logging.getLogger(__name__)
@@ -39,8 +40,22 @@ _LINK_OR_EMAIL_RE = re.compile(r"https?://|www\.|mailto:|@", re.IGNORECASE)
 
 ExtractionTier = Literal["tier0_structured", "tier1_adk_fast", "tier2_adk_deep"]
 AmountProvenance = Literal[
-    "structured_jsonld", "pdf_attachment", "email_body", "subject", "thread", "attachment_ocr"
+    "structured_jsonld",
+    "pdf_attachment",
+    "email_body",
+    "subject",
+    "thread",
+    "attachment_ocr",
+    "docx_attachment",
+    "txt_attachment",
 ]
+
+
+def amount_source_fields(provenance: AmountProvenance | None) -> dict[str, str | None]:
+    """Earlier clients reject the entire page for an unknown provenance enum."""
+    if provenance in ("docx_attachment", "txt_attachment"):
+        return {"amount_provenance": None, "amount_document_format": provenance.split("_")[0]}
+    return {"amount_provenance": provenance}
 
 
 def grounded_money_enabled() -> bool:
@@ -66,21 +81,32 @@ def _norm_ws(value: Any) -> str:
     return normalize_clean_text(value)
 
 
-def _source_pools(evidence: dict[str, Any]) -> list[tuple[AmountProvenance, str]]:
+def receipt_source_pools(evidence: dict[str, Any]) -> list[tuple[AmountProvenance, str]]:
     pools: list[tuple[AmountProvenance, str]] = []
-    jsonld_text = _norm_ws(evidence.get("structured_jsonld_text"))
-    if jsonld_text:
-        pools.append(("structured_jsonld", jsonld_text))
-    ocr_text = _norm_ws(evidence.get("attachment_ocr_text"))
-    if ocr_text:
-        pools.append(("attachment_ocr", ocr_text))
-    pdf_text = _norm_ws(evidence.get("pdf_text"))
-    if pdf_text:
-        pools.append(("pdf_attachment", pdf_text))
+    # Keep each source independent. A second invoice must never supply
+    # the first invoice's currency, payer, or payment confirmation.
+    records = evidence.get("structured_jsonld") or []
+    structured = [jsonld_evidence_text([record]) for record in records if isinstance(record, dict)]
+    for value in structured or [evidence.get("structured_jsonld_text")]:
+        if text := _norm_ws(value):
+            pools.append(("structured_jsonld", text))
+    for value in evidence.get("attachment_ocr_parts") or [evidence.get("attachment_ocr_text")]:
+        if text := _norm_ws(value):
+            pools.append(("attachment_ocr", text))
+    for value in evidence.get("pdf_parts") or [evidence.get("pdf_text")]:
+        if text := _norm_ws(value):
+            pools.append(("pdf_attachment", text))
+    for value in evidence.get("docx_parts") or []:
+        if text := _norm_ws(value):
+            pools.append(("docx_attachment", text))
+    for value in evidence.get("txt_parts") or []:
+        if text := _norm_ws(value):
+            pools.append(("txt_attachment", text))
     thread_text = _norm_ws(evidence.get("thread_text"))
     if thread_text:
         pools.append(("thread", thread_text))
-    email_body = _norm_ws(evidence.get("email_body") or evidence.get("body"))
+    # An empty covering email is still distinct from the combined model input.
+    email_body = _norm_ws(evidence.get("email_body", evidence.get("body")))
     snippet = _norm_ws(evidence.get("snippet"))
     body_text = " ".join(part for part in (snippet, email_body) if part)
     if body_text:
@@ -149,7 +175,7 @@ def validate_line_items(
     """Validate optional plain-text line_items grounded in the message's own evidence."""
     if not isinstance(raw_items, list):
         return ()
-    combined_text = " ".join(text for _prov, text in _source_pools(evidence))
+    combined_text = " ".join(text for _prov, text in receipt_source_pools(evidence))
     combined_lower = combined_text.casefold()
     source_numbers: set[Decimal] = (
         set(extract_numeric_candidates_from_quote(combined_text, currency=currency))
@@ -265,10 +291,13 @@ def _validate_money_fields(
     quote_numbers = extract_numeric_candidates_from_quote(quote, currency=currency)
     if not any(candidate == expected for candidate in quote_numbers):
         return None, currency, "decimal_mismatch"
-    combined_text = "\n".join(text for _prov, text in pools)
-    currency_ok, currency_reason = currency_matches_source(currency, quote, combined_text)
-    if not currency_ok:
-        return None, currency, currency_reason or "currency_not_in_source"
+    # A separate currency header must belong to the attachment that
+    # supplied the quoted total, never a price in the covering email.
+    for source, text in pools:
+        if source == provenance and quote in text:
+            currency_ok, currency_reason = currency_matches_source(currency, quote, text)
+            if not currency_ok:
+                return None, currency, currency_reason or "currency_not_in_source"
     canonical_decimal = format_canonical_decimal(expected, currency)
     if canonical_decimal is None:
         return None, currency, "invalid_amount"
@@ -280,7 +309,7 @@ def verify_grounded_money(
     evidence: dict[str, Any],
 ) -> GroundedMoneyOutcome:
     """Deterministically verify model-extracted money fields against message evidence."""
-    pools = _source_pools(evidence)
+    pools = receipt_source_pools(evidence)
     has_jsonld = bool(evidence.get("structured_jsonld"))
     default_tier: ExtractionTier = "tier0_structured" if has_jsonld else "tier1_adk_fast"
     raw_amount, raw_currency, raw_quote = (

@@ -16,6 +16,7 @@ import {
   type LivingSourceInventory,
 } from "@/lib/pkm/living-source-records";
 import { getLivingSourceSessionVerification } from "@/lib/pkm/living-source-session-verification";
+import { activeMemoryMarkdown } from "@/lib/pkm/memory-slot";
 import { readLabelledSoulFacts, soulFactKey } from "@/lib/pkm/soul-labelled-facts";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
@@ -107,10 +108,10 @@ function withSessionVerification(userId: string, projection: LiveMirrorProjectio
 function soulNameClaims(soul: unknown, verifiedName: string | null): string[] {
   const canonical = verifiedName?.trim();
   if (!canonical || !soul || typeof soul !== "object") return [];
-  const { markdown, _deleted_fact_labels: deletedLabels } = soul as { markdown?: unknown; _deleted_fact_labels?: unknown };
+  const { _deleted_fact_labels: deletedLabels } = soul as { _deleted_fact_labels?: unknown };
   const deleted = new Set((Array.isArray(deletedLabels) ? deletedLabels : [])
     .filter((label): label is string => typeof label === "string").map(soulFactKey));
-  const labelled = readLabelledSoulFacts(typeof markdown === "string" ? markdown : null);
+  const labelled = readLabelledSoulFacts(activeMemoryMarkdown(soul));
   const normalized = (value: string) => value.normalize("NFC").trim().replace(/\s+/g, " ").toLocaleLowerCase();
   const seen = new Set([normalized(canonical)]);
   const names: string[] = [];

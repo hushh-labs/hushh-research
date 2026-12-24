@@ -28,7 +28,7 @@ test.beforeAll(async () => {
         ...["next/navigation", "@/components/agent/agent-structured-experience"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/agent-markdown-boundaries.ts") })),
         ...["@/lib/firebase", "@/lib/services/api-service", "@/lib/vault/vault-context", "@/lib/services/owner-pod-endpoint", "@/lib/hermes/local-host", "@/lib/hermes/use-puppy-link", "@/lib/services/puppy-one-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/puppy-machine-boundary.ts") })),
         { find: "@/lib/agent/use-puppy-catalog", replacement: path.join(root, "e2e/fixtures/puppy-catalog-boundary.ts") },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] }, define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       build: { outDir, emptyOutDir: false, lib: { entry: path.join(root, "e2e/fixtures/puppy-chat-controls.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js" } },
     });
@@ -151,23 +151,48 @@ for (const [width, height, variant, top] of [
     const identity = (await page.locator("[data-agent-chat-identity-pill]").boundingBox())!;
     const user = (await transcript.locator('[data-one-chat-bubble="user"]').boundingBox())!;
     const reply = (await transcript.locator('[data-one-chat-bubble="assistant"]').boundingBox())!;
-    expect(user.y).toBeCloseTo(top, 0);
+    // The shared transcript reserves header clearance, then its column
+    // adds pt-2 / md:pt-3 before the first message.
+    expect(await transcript.evaluate(node => parseFloat(getComputedStyle(node).paddingTop))).toBe(top);
+    expect(user.y).toBeCloseTo(top + (width >= 768 ? 12 : 8), 0);
     expect(user.y).toBeGreaterThan(identity.y + identity.height);
     expect(Math.abs(reply.x * 2 + reply.width - width)).toBeLessThanOrEqual(1);
     expect(Math.abs(user.x + user.width - reply.x - reply.width)).toBeLessThanOrEqual(1);
     expect(await transcript.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
-    const picker = page.getByTestId("puppy-header-chip");
-    if (width >= 640) {
-      await expect(picker).toBeEnabled();
-      const chip = (await picker.boundingBox())!;
-      expect(chip.height).toBe(44);
-      expect(chip.x).toBeGreaterThan(identity.x + identity.width);
-      await picker.click();
-      await page.getByRole("button", { name: "This machine", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "This machine", exact: true })).toBeVisible();
-    } else {
-      await expect(picker).toHaveCount(0);
-    }
+    const actions = page.locator('[data-agent-chat-header-region="actions"]');
+    const trigger = actions.getByTestId("agent-chat-model-picker");
+    await expect(trigger).toHaveRole("combobox");
+    await expect(trigger).toBeEnabled();
+    await expect(actions.locator("button")).toHaveCount(1);
+    await expect(page.getByTestId("puppy-header-chip")).toHaveCount(0);
+    const box = (await trigger.boundingBox())!;
+    expect(box.height).toBe(44);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.x >= identity.x + identity.width || box.y + box.height <= identity.y).toBe(true);
+    expect(await page.locator(".agent-chat-header").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const picker = page.locator("[data-puppy-inline-picker]").getByTestId("puppy-header-chip");
+    await expect(picker).toBeEnabled();
+    await expect(picker).toBeInViewport({ ratio: 1 });
+    await expect(picker).toHaveCSS("height", "44px");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await picker.click();
+    await page.getByRole("button", { name: "This machine", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "This machine", exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
 }
+
+test("unlinked Puppy pairing offers a direct return to One", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("about:blank#pairing");
+  await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`);
+  await page.addScriptTag({ content: script });
+  const pairing = page.getByTestId("puppy-pairing-card");
+  await expect(pairing).toBeVisible();
+  await pairing.getByRole("button", { name: "Back to One" }).tap();
+  await expect(page.getByText("Cloud chat restored")).toBeVisible();
+  await expect(pairing).toHaveCount(0);
+});

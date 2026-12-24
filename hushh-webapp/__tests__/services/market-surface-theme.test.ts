@@ -5,7 +5,7 @@ import {
   marketCardClassName,
   marketInsetClassName,
   marketMicroSurfaceClassName,
-} from "@/components/kai/shared/market-surface-theme";
+} from "@/components/finance/shared/market-surface-theme";
 
 describe("market surface theme contract", () => {
   it("uses shared surface tokens instead of route-local light gradients", () => {

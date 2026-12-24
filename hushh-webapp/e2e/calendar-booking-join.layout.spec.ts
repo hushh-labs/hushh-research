@@ -1,18 +1,22 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import { calendarBoardDayFixture } from "./fixtures/calendar-board-day";
 import { openFixture, qaNow, registerCalendarConnectedFixture, screenshotDirectory } from "./fixtures/calendar-connected-workspace-harness";
 
 registerCalendarConnectedFixture();
 
-/** Free time is a view of the Schedule; a slot is one opening to review a booking from. */
+/** Free time is a card on the Schedule; a Book button is one opening to review a booking from. */
 async function chooseAccount(page: Page, email: string) {
   await page.getByRole("button", { name: /^Show schedule for/ }).click();
   await page.getByRole("menuitemradio", { name: new RegExp(email) }).click();
 }
 async function openFirstSlot(page: Page) {
-  await page.getByLabel("Calendar view").selectOption("free");
-  await page.getByRole("region", { name: "Available times" }).locator("button[data-opening]").first().click();
+  await page.getByRole("region", { name: "Free time" }).locator("button[data-opening]").first().click();
+}
+
+async function chooseBookingOption(page: Page, dialog: Locator, label: string, option: string | RegExp) {
+  await dialog.getByRole("combobox", { name: label, exact: true }).click();
+  await page.getByRole("option", { name: option, exact: typeof option === "string" }).click();
 }
 
 test("booking dropdown arrows have a consistent responsive inset", async ({ page }, testInfo) => {
@@ -20,40 +24,46 @@ test("booking dropdown arrows have a consistent responsive inset", async ({ page
   await openFirstSlot(page);
   const dialog = page.getByRole("dialog", { name: "Schedule meeting" });
   await expect(dialog).toHaveAttribute("data-connect-type-scale", "page");
-  await expect(dialog.getByRole("heading", { name: "Schedule meeting" })).toHaveCSS("line-height", "28px");
+  const titleHeading = dialog.getByRole("heading", { name: "Schedule meeting" });
+  await expect(titleHeading).toHaveCSS("font-size", "20px");
+  await expect(titleHeading).toHaveCSS("font-weight", "600");
+  await expect(titleHeading).toHaveCSS("line-height", "28px");
   await expect(dialog.getByRole("button", { name: "Schedule meeting" })).toHaveCSS("font-weight", "550");
-  await expect(dialog.getByPlaceholder("Project planning meeting").locator("..")).toHaveCSS("font-size", "15px");
+  await expect(dialog.getByPlaceholder("Project planning meeting").locator("..")).toHaveCSS("font-size", "14px");
   for (const width of [320, 393, 480, 481, 620, 621, 767, 768, 1440]) {
     await page.setViewportSize({ width, height: 950 });
     await page.screenshot({ animations: "disabled" });
     for (const label of ["Calendar account and destination", "Duration", "Where"]) {
       const select = dialog.getByRole("combobox", { name: label, exact: true });
       await select.scrollIntoViewIfNeeded();
-      await expect(select).toHaveCSS("font-family", /Plus Jakarta Sans/);
+      await expect(select).toHaveCSS("font-family", /Google Sans Flex/);
       await expect(select).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
-      await expect(select).toHaveCSS("line-height", "22px");
+      await expect(select).toHaveCSS("line-height", width <= 620 ? "24px" : "21px");
       await expect(select).toHaveCSS("font-weight", "400");
       const selectBounds = (await select.boundingBox())!;
-      const chevron = select.locator("..").locator("svg");
+      const chevron = select.locator("svg").last();
       const chevronBounds = (await chevron.boundingBox())!;
       expect(selectBounds.height).toBeGreaterThanOrEqual(44);
-      expect(selectBounds.x + selectBounds.width - chevronBounds.x - chevronBounds.width, `${label} inset at ${width}px`).toBeCloseTo(12, 0);
+      await expect(select).toHaveCSS("padding-inline-end", "12px");
+      const border = await select.evaluate(element => parseFloat(getComputedStyle(element).borderInlineEndWidth));
+      expect(selectBounds.x + selectBounds.width - chevronBounds.x - chevronBounds.width, `${label} inset at ${width}px`).toBeCloseTo(12 + border, 0);
       expect(Math.abs(selectBounds.y + selectBounds.height / 2 - chevronBounds.y - chevronBounds.height / 2)).toBeLessThanOrEqual(1);
-      expect(await select.evaluate(element => parseFloat(getComputedStyle(element).paddingInlineEnd))).toBeGreaterThanOrEqual(40);
+      const labelRight = await select.locator("span.truncate").last().evaluate(element => element.getBoundingClientRect().right);
+      expect(labelRight).toBeLessThanOrEqual(chevronBounds.x);
       await expect(chevron).toHaveAttribute("aria-hidden", "true");
       await expect(chevron).toHaveCSS("pointer-events", "none");
     }
     const title = dialog.getByPlaceholder("Project planning meeting");
     await expect(title).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
-    await expect(title).toHaveCSS("line-height", "22px");
+    await expect(title).toHaveCSS("line-height", width <= 620 ? "24px" : "21px");
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   }
-  await dialog.getByRole("combobox", { name: "Calendar account and destination", exact: true }).selectOption("work");
-  await dialog.getByRole("combobox", { name: "Duration", exact: true }).selectOption("30");
-  await dialog.getByRole("combobox", { name: "Where", exact: true }).selectOption("in_person");
+  await chooseBookingOption(page, dialog, "Calendar account and destination", /qa-work@example\.com/);
+  await chooseBookingOption(page, dialog, "Duration", "30 min");
+  await chooseBookingOption(page, dialog, "Where", "In person");
   await expect(dialog.getByLabel("Location", { exact: true })).toBeVisible();
-  await expect(dialog.getByLabel("Duration")).toHaveValue("30");
+  await expect(dialog.getByRole("combobox", { name: "Duration" })).toHaveText("30 min");
   await expect(dialog.locator("p").filter({ hasText: "qa-work@example.com" })).toBeVisible();
   for (const width of [393, 1440]) {
     await page.setViewportSize({ width, height: 950 });
@@ -67,7 +77,7 @@ test("Schedule books account B in one click and refreshes its event and free tim
   await page.getByTestId("calendar-fixture-authorize").dispatchEvent("click");
 
   await page.getByRole("button", { name: /^QA Client Call 1/ }).click();
-  const joinTrigger = page.getByRole("dialog").getByRole("link", { name: "Join meeting", exact: true });
+  const joinTrigger = page.getByRole("dialog").getByRole("link", { name: /^Join /});
   const handoff = new URL((await joinTrigger.getAttribute("href"))!);
   expect(handoff.origin + handoff.pathname).toBe("https://accounts.google.com/AccountChooser");
   expect(handoff.searchParams.get("Email")).toBe("qa-work@example.com");
@@ -77,7 +87,9 @@ test("Schedule books account B in one click and refreshes its event and free tim
 
   let created: Record<string, unknown> | null = null;
   let reviewed: Record<string, unknown> | null = null;
-  await page.route("**/api/one/calendar/board/day", route => {
+  let execution: Record<string, unknown> | null = null;
+  // A read right after a change asks the hub for a fresh copy (`?refresh=1`), so the route accepts a query.
+  await page.route(/\/api\/one\/calendar\/board\/day(\?.*)?$/, route => {
     const body = route.request().postDataJSON() as Record<string, unknown>;
     const board = calendarBoardDayFixture({
       day: String(body.date), zone: String(body.time_zone), durationMinutes: Number(body.duration_minutes),
@@ -108,8 +120,7 @@ test("Schedule books account B in one click and refreshes its event and free tim
     } });
   });
   await page.route("**/api/one/calendar/proposals/execute", route => {
-    const body = route.request().postDataJSON() as Record<string, unknown>;
-    expect(body).toMatchObject({ proposal_id: "gcal_browser_review", account_id: "work" });
+    execution = route.request().postDataJSON() as Record<string, unknown>;
     created = reviewed;
     return route.fulfill({ json: { action: "create", event: { id: "created-bug-bash", title: "Bug Bash", conference_status: "pending" } } });
   });
@@ -120,7 +131,7 @@ test("Schedule books account B in one click and refreshes its event and free tim
   await expect(dialog.getByLabel("Calendar account and destination")).toHaveCount(0);
   await expect(dialog.getByRole("combobox", { name: "Time zone" })).toHaveCount(0);
   await expect.poll(() => dialog.locator("[data-photo-source=hussh] img").evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
-  await expect(dialog.getByLabel("Duration")).toHaveValue("30");
+  await expect(dialog.getByRole("combobox", { name: "Duration" })).toHaveText("30 min");
   // The full-width date sits above Start on mobile, and both remain inside the dialog.
   const dialogBox = (await dialog.boundingBox())!;
   const dateBox = (await dialog.getByLabel("Date", { exact: true }).boundingBox())!;
@@ -138,10 +149,10 @@ test("Schedule books account B in one click and refreshes its event and free tim
   expect(mobileBounds.y + mobileBounds.height).toBeLessThanOrEqual(950);
   expect(await schedule.evaluate(button => button.scrollWidth)).toBeLessThanOrEqual(await schedule.evaluate(button => button.clientWidth));
   await schedule.click();
+  await expect.poll(() => execution).toMatchObject({ proposal_id: "gcal_browser_review", account_id: "work" });
   await expect(dialog).toHaveCount(0);
   // Google confirmed the event, so the day reads again: the booked time is no longer an opening.
-  await expect(page.getByRole("region", { name: "Available times" }).locator("button[data-opening]")).toHaveCount(0);
-  await page.getByLabel("Calendar view").selectOption("day");
+  await expect(page.getByRole("region", { name: "Free time" }).locator("button[data-opening]")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Bug Bash/ })).toBeVisible();
   expect(created).toMatchObject({ account_id: "work", checked_account_ids: ["default", "work", "projects"], title: "Bug Bash", meeting_type: "google_meet", attendees: ["guest@example.com"], send_updates: true });
   expect(unexpectedRequests).toEqual([]);

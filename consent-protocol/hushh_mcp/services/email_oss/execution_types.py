@@ -13,6 +13,11 @@ _ATTACHMENT_ID = re.compile(r"[A-Za-z0-9_-]{1,4096}\Z")
 _MAX_PAYLOAD_BYTES = 2 * 1024 * 1024
 _MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 _MAX_BODY_BYTES = 32 * 1024
+# Clean-body text one search page shares. A week of newsletters at the 32 KB
+# per-message cap overflows the 256 KB read gate, which refused the whole page;
+# a shared allowance keeps every row and shortens long bodies instead.
+_MAX_PAGE_BODY_BYTES = 64 * 1024
+_MIN_PAGE_BODY_BYTES = 1024
 _MAX_PARTS = 200
 _MAX_DEPTH = 12
 _HEADERS = ("Subject", "From", "To", "Cc", "Date", "Message-ID", "References", "Reply-To")

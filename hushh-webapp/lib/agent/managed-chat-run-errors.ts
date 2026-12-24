@@ -2,11 +2,17 @@
 export const MODEL_CAPACITY_MESSAGE = "One is temporarily at capacity. Please try again in a moment.";
 
 const MESSAGES: Record<string, string> = {
+  // No chat was created. The person keeps the most chats One holds; say how to go on.
+  CHAT_LIMIT_REACHED:
+    "You have 1,000 chats, the most One can keep. Open an older chat to continue it, or delete one to start a new chat.",
   RESOURCE_EXHAUSTED: MODEL_CAPACITY_MESSAGE,
   MODEL_UNAVAILABLE: "One's model service was briefly unavailable. Please try again.",
   SERVER_RESTARTING: "One was interrupted because the service restarted. Please send that again.",
   TEXT_AUTHORITY_ENDED: "Chat access changed. Please check your access before trying again.",
   TEXT_CONTENT_FILTERED: "This response was filtered. Try rephrasing your message.",
+  // The step may already have taken effect, so this never invites a blind resend.
+  AGENT_RUNTIME_UNFINISHED_WORK:
+    "One started a step that didn't finish. Check whether it went through before you try again.",
 };
 
 export function managedChatRunErrorMessage(code?: string): string | undefined {

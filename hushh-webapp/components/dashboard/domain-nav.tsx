@@ -6,12 +6,12 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { TrendingUp } from "@/components/icons";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import { ROUTES } from "@/lib/navigation/routes";
 
 const domains = [
   {
-    name: "Kai",
+    name: "Finance",
     href: ROUTES.KAI_PORTFOLIO,
     icon: TrendingUp,
     status: "active" as const,

@@ -96,7 +96,7 @@ Operons are the business logic building blocks. See [docs/reference/agent-develo
 
 Quick steps:
 
-1. Choose the right module in `hushh_mcp/operons/kai/`:
+1. Choose the right module in `hushh_mcp/operons/finance/`:
    - `calculators.py` -- pure math, no side effects
    - `fetchers.py` -- external API calls (SEC, yfinance, news)
    - `analysis.py` -- orchestration of calculators + fetchers

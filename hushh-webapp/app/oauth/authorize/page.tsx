@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { useAuth } from "@/hooks/use-auth";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ApiService } from "@/lib/services/api-service";
 
 type OAuthApprovalResponse = {
@@ -99,18 +99,18 @@ export default function OAuthAuthorizePage() {
 
   if (loading) {
     return (
-      <main className="mx-auto flex min-h-dvh max-w-lg items-start justify-center px-6 pt-[18vh]">
+      <main className="mx-auto flex min-h-dvh max-w-[560px] items-start justify-center px-6 pt-[18vh]">
         Checking sign-in…
       </main>
     );
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-lg items-start px-6 pt-[12vh]">
+    <main className="mx-auto flex min-h-dvh max-w-[560px] items-start px-6 pt-[12vh]">
       <section className="w-full space-y-5">
         <p className="text-sm font-medium text-primary">Hussh Consent</p>
         <div className="space-y-2">
-          <h1 className="text-3xl font-semibold tracking-tight">
+          <h1 className="text-[28px] font-semibold leading-[36px] tracking-tight">
             Authorize MCP connection
           </h1>
           <p className="text-muted-foreground">
@@ -124,7 +124,7 @@ export default function OAuthAuthorizePage() {
               Sign in to One to review this connection. Your authorization
               request will be preserved.
             </p>
-            <Button asChild>
+            <Button asChild variant="blue" effect="fill" className="min-h-[50px]">
               <Link
                 href={`/login?redirect=${encodeURIComponent(
                   `/oauth/authorize?request=${encodeURIComponent(requestRef)}`,
@@ -146,17 +146,21 @@ export default function OAuthAuthorizePage() {
             <dd>{currentReview.redirect_host}</dd>
           </dl>
         ) : null}
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
+        {error ? <p className="text-sm text-muted-foreground">{error}</p> : null}
         <div className="flex gap-3">
           <Button
             variant="none"
             effect="glass"
+            className="min-h-11"
             onClick={() => complete("deny")}
             disabled={!user || !requestRef || submitting !== null}
           >
             Cancel
           </Button>
           <Button
+            variant="blue"
+            effect="fill"
+            className="min-h-[50px]"
             onClick={() => complete("approve")}
             disabled={!user || !requestRef || !currentReview || submitting !== null}
           >

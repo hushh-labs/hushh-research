@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from uuid import uuid4
 
 from google.adk.agents import LlmAgent
+from google.adk.agents.invocation_context import LlmCallsLimitExceededError
 from google.adk.agents.run_config import RunConfig
 from google.adk.apps import App
 from google.adk.models import Gemini
@@ -19,7 +20,11 @@ from opentelemetry.instrumentation.utils import suppress_instrumentation
 
 from hushh_mcp.hushh_adk.manifest import AgentManifestV2
 from hushh_mcp.hushh_adk.telemetry import private_telemetry
-from hushh_mcp.one_adk.computer_use_agent import BrowserTaskResultV1, build_computer_use_agent
+from hushh_mcp.one_adk.computer_use_agent import (
+    FINDINGS_MAX_CHARS,
+    BrowserTaskResultV1,
+    build_computer_use_agent,
+)
 from hushh_mcp.runtime_providers.azure_browser_adk import AzureBrowserAdkModel
 from hushh_mcp.runtime_providers.lifecycle import close_owned_adk_model
 
@@ -142,7 +147,9 @@ class NativeAdkBrowserModel:
             self._tasks[task_id] = context
         if context.goal != goal:
             raise BrowserRefused("BROWSER_PROCESSING_TERMS_MISMATCH")
-        max_calls = int(getattr(control, "_max_actions", 60) or 60)
+        # One model call per action plus a final answer. The automatic
+        # continuation ceiling, not the 60-action segment, bounds a run.
+        max_calls = int(getattr(control, "action_ceiling", 60) or 60) + 1
         if context.control is not control or context.calls >= max_calls:
             raise BrowserRefused("BROWSER_CONTINUATION_LIMIT")
         runner, sessions, session_id = context.runner, context.sessions, context.session_id
@@ -199,7 +206,12 @@ class NativeAdkBrowserModel:
         settled_call_ids: set[str | None] = set()
         try:
             with suppress_instrumentation():
-                async with asyncio.timeout(900):
+                # Never past the task's own wall clock: a timeout here is the
+                # time limit, reported as such rather than a generic failure.
+                segment_seconds = min(900.0, control.remaining_seconds())
+                if segment_seconds <= 0:
+                    raise BrowserRefused("BROWSER_TIME_LIMIT")
+                async with asyncio.timeout(segment_seconds):
                     async with aclosing(
                         runner.run_async(
                             user_id=owner_id,
@@ -292,7 +304,7 @@ class NativeAdkBrowserModel:
                 await control.require_model_observation()
                 result = BrowserTaskResultV1(
                     outcome="completed",
-                    summary=last_model_text[:1950],
+                    summary=last_model_text[: FINDINGS_MAX_CHARS - 50],
                 )
             if result is None:
                 raise BrowserRefused("BROWSER_MODEL_RESULT_MISSING")
@@ -303,6 +315,12 @@ class NativeAdkBrowserModel:
             # The iterator joins before takeover can acknowledge. Keep history
             # for explicit handback at a completed-call boundary only.
             raise
+        except TimeoutError:
+            await self.release_task(control.binding)
+            raise BrowserRefused("BROWSER_TIME_LIMIT") from None
+        except LlmCallsLimitExceededError:
+            await self.release_task(control.binding)
+            raise BrowserRefused("BROWSER_STEP_LIMIT") from None
         except BrowserRefused as exc:
             if exc.code not in {
                 "BROWSER_MODEL_OBSERVATION_PAUSED",

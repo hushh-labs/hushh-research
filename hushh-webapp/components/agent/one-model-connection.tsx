@@ -31,7 +31,12 @@ export function formatOwnerModelDisplayLabel(
   ) {
     return provider;
   }
-  const geminiMatch = /^gemini[-_ ]+(\d+(?:\.\d+)?)(?:[-_ ]+(hydrogen|pro|flash(?:[-_ ]+lite)?|ultra|nano))?/i.exec(
+  const heliumMatch = /^gemini[-_ ]+(?:(\d+(?:\.\d+)?)[-_ ]+)?helium$/i.exec(trimmed);
+  if (heliumMatch && providerKey === "gemini") {
+    const version = heliumMatch[1];
+    return version ? `${provider} ${version} Helium` : `${provider} Helium`;
+  }
+  const geminiMatch = /^gemini[-_ ]+(\d+(?:\.\d+)?)(?:[-_ ]+(hydrogen|helium|pro|flash(?:[-_ ]+lite)?|ultra|nano))?/i.exec(
     trimmed,
   );
   if (geminiMatch && providerKey === "gemini") {
@@ -43,7 +48,7 @@ export function formatOwnerModelDisplayLabel(
           .join(" ")
       : "";
     if (!tier) return `${provider} ${version}`;
-    if (tier === "Hydrogen") return `${provider} ${version} ${tier}`;
+    if (tier === "Hydrogen" || tier === "Helium") return `${provider} ${version} ${tier}`;
     return `${provider} · ${version} ${tier}`;
   }
   const gptMatch = /^(gpt[-_ ]*[0-9][a-z0-9.-]*)/i.exec(trimmed);
@@ -99,6 +104,10 @@ export function formatOwnerModelCompactLabel(
   rawModel?: string,
 ): string {
   const full = formatOwnerModelDisplayLabel(providerKey, rawModel);
+  const heliumMatch = /^Gemini(?:\s+(\d+(?:\.\d+)?))?\s+Helium$/i.exec(full);
+  if (heliumMatch) {
+    return heliumMatch[1] ? `Gemini ${heliumMatch[1]} · He` : "Gemini · He";
+  }
   const hydrogenMatch = /^Gemini\s+(\d+(?:\.\d+)?)\s+Hydrogen$/i.exec(full);
   if (hydrogenMatch) {
     return `Gemini ${hydrogenMatch[1]} · H`;
@@ -133,7 +142,7 @@ export function OneModelConnection({
       role="group"
       aria-label={`One's AI: ${displayLabel}`}
       title={displayLabel}
-      className={`flex items-center gap-1.5 rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-2.5 text-[12px] font-medium tracking-[-0.01em] text-foreground/90 shadow-[var(--app-glass-shadow)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint] transition-[background-color,border-color,color] duration-[140ms] dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:text-foreground/90 ${fullWidth ? "min-h-11 w-full px-3 py-2" : "agent-chat-model-connection h-9 max-w-[9.5rem] shrink-0 xl:max-w-[13.5rem]"}`}
+      className={`flex items-center gap-1.5 rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 text-[12px] font-medium tracking-[-0.01em] text-foreground/90 shadow-[var(--app-glass-shadow)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint] transition-[background-color,border-color,color] duration-[140ms] dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:text-foreground/90 ${fullWidth ? "min-h-11 w-full px-3 py-2" : "agent-chat-model-connection h-11 max-w-[9.5rem] shrink-0 xl:max-w-[14rem]"}`}
     >
       <OneModelProviderIcon
         providerKey={connection.effective_provider}

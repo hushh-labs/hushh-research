@@ -16,7 +16,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 import type {
   OneLocationCircleSummary,
@@ -205,7 +205,7 @@ export function SmsContactsFlow({
   });
   const sortValue = tab === "circles" ? circleSort : contactSort;
   return <NativeLocationLayer flow="sms-contacts" title="Emergency contacts" viewKey={reviewOpen ? "sms:review" : `sms:${tab}`} tabs={!reviewOpen ? { label: "Contact sources", options: TABS.map(entry => ({ key: entry.value, label: entry.label, selected: tab === entry.value, run: () => { setExpandedCircleId(null); setTab(entry.value); } })) } : undefined} sections={[
-    { key: "summary", rows: [{ key: "summary", label: "Emergency contacts", detail: "Choose who receives your Save My Soul alerts." },
+    { key: "summary", rows: [{ key: "summary", label: "Emergency contacts", detail: "Choose who receives your SMS alerts." },
       { key: "review", label: `${selected.length} added`, run: () => setReviewOpen(true) },
       ...(!reviewOpen ? [{ key: "sort", label: "Sort", choices: (["default", "name-asc", "name-desc"] as const).map(value => ({ key: value, label: value === "default" ? "Default" : value === "name-asc" ? "A–Z" : "Z–A", selected: sortValue === value, run: () => tab === "circles" ? setCircleSort(value) : setContactSort(value) })) }] : []),
     ] },
@@ -223,7 +223,7 @@ export function SmsContactsFlow({
       <div className="min-w-0 w-full">
         <TaskFlowHeader
           title="Emergency contacts"
-          description="Choose who receives your Save My Soul alerts."
+          description="Choose who receives your SMS alerts."
         />
 
         <SelectedContactsPill

@@ -24,6 +24,8 @@ const {
   shouldBypassLocalPhoneMandateMock,
   searchParamsMock,
   syncIdentityMock,
+  signOutMock,
+  navigateMock,
 } = vi.hoisted(() => ({
   replace: vi.fn(),
   resolveAfterLoginMock: vi.fn(),
@@ -32,6 +34,13 @@ const {
   shouldBypassLocalPhoneMandateMock: vi.fn(),
   searchParamsMock: vi.fn(),
   syncIdentityMock: vi.fn(),
+  signOutMock: vi.fn(),
+  navigateMock: vi.fn(),
+}));
+
+vi.mock("@/lib/utils/browser-navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/utils/browser-navigation")>()),
+  requestInternalAppNavigation: navigateMock,
 }));
 
 const user = {
@@ -80,7 +89,7 @@ vi.mock("@/lib/firebase/auth-context", () => ({
     startPhoneVerification: vi.fn(),
     confirmPhoneVerification: vi.fn(),
     refreshUser: vi.fn().mockResolvedValue(user),
-    signOut: vi.fn(),
+    signOut: signOutMock,
   }),
 }));
 vi.mock("@/lib/services/account-identity-service", () => ({
@@ -108,7 +117,7 @@ vi.mock("@/lib/services/pre-vault-user-state-service", () => ({
 vi.mock("@/lib/services/phone-mandate-service", () => ({
   shouldBypassPhoneMandateForLocalhost: shouldBypassLocalPhoneMandateMock,
 }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
 }));
 vi.mock("@/lib/onboarding/onboarding-journey-phase", () => ({
@@ -128,6 +137,45 @@ describe("PhoneMandatePageContent always asks", () => {
     syncOnboardingJourneyMock.mockResolvedValue(undefined);
     searchParamsMock.mockReturnValue(new URLSearchParams());
     syncIdentityMock.mockReset().mockResolvedValue({ phone_verified: false });
+    signOutMock.mockReset();
+    navigateMock.mockReset();
+  });
+
+  // Back used to open the welcome route, which sends a signed-in person who
+  // still owes a number straight back here, so the button looked dead.
+  it.each([
+    ["signs out when every screen still needs the number", "/register-phone?redirect=%2F", null],
+    ["returns to an allowed screen without signing out", "/one", "/one"],
+  ])("Back %s", async (_name, resolved, destination) => {
+    shouldBypassLocalPhoneMandateMock.mockReturnValue(true);
+    searchParamsMock.mockReturnValue(new URLSearchParams({ redirect: "/one/setup/cloud?return_to=%2Fone" }));
+    resolveAfterLoginMock.mockResolvedValue(resolved);
+    render(<PhoneMandatePageContent />);
+    fireEvent.click(await screen.findByRole("button", { name: "Go back" }));
+    if (destination) {
+      await waitFor(() => expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ href: destination })));
+      expect(signOutMock).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() => expect(signOutMock).toHaveBeenCalledOnce());
+      expect(navigateMock).not.toHaveBeenCalled();
+    }
+    expect(resolveAfterLoginMock).toHaveBeenCalledWith(expect.objectContaining({ redirectPath: "/one" }));
+  });
+
+  it("sends a new person to setup, never to hosting, even where they could host their own", async () => {
+    vi.stubEnv("NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED", "1");
+    vi.stubEnv("NEXT_PUBLIC_BYOC_SELECTABLE", "1");
+    try {
+      resolveAfterLoginMock.mockResolvedValue("/register-phone?redirect=%2Fone%2Fsetup");
+      syncIdentityMock.mockResolvedValue({ phone_verified: true });
+      render(<PhoneMandatePageContent />);
+      fireEvent.click(await screen.findByRole("button", { name: "Complete phone verification" }));
+      await waitFor(() => expect(replace).toHaveBeenCalled());
+      const destination = String(replace.mock.calls.at(-1)?.[0]);
+      expect(destination).toMatch(/^\/one\/setup(\?|$)/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("explicitly checks the real phone requirement instead of the route-audit shortcut", async () => {

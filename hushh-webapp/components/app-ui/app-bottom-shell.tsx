@@ -15,6 +15,7 @@ import {
   BOTTOM_CHROME_COLUMN_CLASSNAME,
   BOTTOM_CHROME_INSET_CLASSNAME,
 } from "@/components/app-ui/bottom-chrome-column";
+import { AmbientChromeMask } from "@/components/app-ui/ambient-chrome-mask";
 import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
 import { useOptionalLocationCommand } from "@/components/agent/location-command-provider";
 import { useSessionChromeSuppressed } from "@/lib/auth/use-session-chrome-suppression";
@@ -23,7 +24,7 @@ import {
   bottomChromeScrollTravel,
   setKaiBottomChromePointerLock,
   snapKaiBottomChromeVisible,
-} from "@/lib/navigation/kai-bottom-chrome-visibility";
+} from "@/lib/navigation/finance-bottom-chrome-visibility";
 import { useNativeNavigationBottomInset } from "@/lib/capacitor/native-navigation";
 import { useNativePresentationRegions } from "@/lib/capacitor/native-presentation-regions";
 
@@ -67,6 +68,10 @@ function isComposerOrEditableShellTarget(target: EventTarget | null): boolean {
   );
 }
 
+function reservesComposerSeparately(model: BottomShellModel) {
+  return Boolean(model.agentBarHidden && !model.includeComposerHeight && !model.retainedChatHeightScoped);
+}
+
 /** Shared persistent bottom chrome: separate voice and navigation bars. */
 export const AppBottomShell = memo(function AppBottomShell({ model }: { model: BottomShellModel }) {
   const command = useOptionalLocationCommand();
@@ -80,7 +85,16 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
   // in the composer slot, not a second overlapping shell launcher.
   const shellRef = useRef<HTMLDivElement | null>(null);
   useNativePresentationRegions(shellRef, !hidden);
+  const agentSlotRef = useRef<HTMLDivElement | null>(null);
   const navigationSlotRef = useRef<HTMLDivElement | null>(null);
+  // Cached shell/slot geometry updated strictly by ResizeObserver or initial
+  // mount so bottom-tab switches compute derived clearances without forcing a
+  // synchronous getBoundingClientRect() layout reflow on the tap commit frame.
+  const measuredGeometryRef = useRef<{
+    shellHeight: number;
+    measuredAgentHeight: number;
+    navigationHeight: number;
+  } | null>(null);
   // AgentBar reads client-only auth and location-command state. Rendering its
   // markup only after the first client commit keeps the server and hydration
   // trees identical while preserving the shared shell slot.
@@ -93,12 +107,16 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
   const modelRef = useRef(model);
   useLayoutEffect(() => {
     modelRef.current = model;
-  });
-  const publishHeightRef = useRef<(() => void) | null>(null);
+  }, [model]);
+  const subtractAgentHeight = reservesComposerSeparately(model);
+  const applyHeightRef = useRef<(() => void) | null>(null);
+  const scheduleRemeasureRef = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
     if (hidden) {
-      publishHeightRef.current = null;
+      applyHeightRef.current = null;
+      scheduleRemeasureRef.current = null;
+      measuredGeometryRef.current = null;
       const root = document.documentElement;
       if (root.style.getPropertyValue("--app-bottom-shell-height") !== "0px") {
         root.style.setProperty("--app-bottom-shell-height", "0px");
@@ -114,22 +132,17 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
     const shell = shellRef.current;
     if (!shell) return;
     const root = document.documentElement;
-    const publishHeight = () => {
+    let measureRaf = 0;
+
+    const applyPublishedHeight = () => {
+      const geom = measuredGeometryRef.current;
+      if (!geom) return;
       const activeModel = modelRef.current;
+      const { shellHeight, measuredAgentHeight, navigationHeight } = geom;
       // Chat reserves the composer separately. Publishing its height twice
       // creates a feedback loop between transcript padding and shell layout.
-      const measuredAgentHeight = shell.querySelector("[data-bottom-shell-agent-slot]")?.getBoundingClientRect().height ?? 0;
-      const shellHeight = shell.getBoundingClientRect().height;
-      const agentHeight =
-        activeModel.agentBarHidden &&
-        !activeModel.includeComposerHeight &&
-        !activeModel.retainedChatHeightScoped
-          ? measuredAgentHeight
-          : 0;
+      const agentHeight = reservesComposerSeparately(activeModel) ? measuredAgentHeight : 0;
       const height = `${Math.ceil(shellHeight - agentHeight)}px`;
-      const navigationHeight = navigationSlotRef.current
-        ? Math.ceil(navigationSlotRef.current.getBoundingClientRect().height)
-        : 0;
       const navCollapsedByKeyboard =
         navigationHeight === 0 && root.classList.contains("kb-open");
       // Keep the hide transform clear of the navigation pill's outer border.
@@ -168,17 +181,81 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         );
       }
     };
-    publishHeightRef.current = publishHeight;
-    publishHeight();
-    const observer = new ResizeObserver(publishHeight);
+
+    const measureAndPublish = (entries?: ResizeObserverEntry[]) => {
+      const prev = measuredGeometryRef.current;
+      let shellHeight = prev?.shellHeight ?? 0;
+      let measuredAgentHeight = prev?.measuredAgentHeight ?? 0;
+      let navigationHeight = prev?.navigationHeight ?? 0;
+
+      if (entries && entries.length > 0 && prev) {
+        for (let i = 0; i < entries.length; i += 1) {
+          const entry = entries[i]!;
+          const boxHeight =
+            entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+          if (entry.target === shell) {
+            shellHeight = boxHeight;
+          } else if (entry.target === agentSlotRef.current) {
+            measuredAgentHeight = boxHeight;
+          } else if (entry.target === navigationSlotRef.current) {
+            navigationHeight = Math.ceil(boxHeight);
+          }
+        }
+        if (!agentSlotRef.current) {
+          measuredAgentHeight = 0;
+        }
+        if (!navigationSlotRef.current) {
+          navigationHeight = 0;
+        }
+      } else {
+        const agentSlot =
+          agentSlotRef.current ??
+          shell.querySelector<HTMLElement>("[data-bottom-shell-agent-slot]");
+        measuredAgentHeight = agentSlot?.getBoundingClientRect().height ?? 0;
+        shellHeight = shell.getBoundingClientRect().height;
+        navigationHeight = navigationSlotRef.current
+          ? Math.ceil(navigationSlotRef.current.getBoundingClientRect().height)
+          : 0;
+      }
+
+      const nextGeom = { shellHeight, measuredAgentHeight, navigationHeight };
+      const unchanged =
+        prev !== null &&
+        Math.abs(prev.shellHeight - nextGeom.shellHeight) < 0.5 &&
+        Math.abs(prev.measuredAgentHeight - nextGeom.measuredAgentHeight) < 0.5 &&
+        prev.navigationHeight === nextGeom.navigationHeight;
+      measuredGeometryRef.current = nextGeom;
+      if (!unchanged || !prev) {
+        applyPublishedHeight();
+      }
+    };
+
+    const scheduleRemeasure = () => {
+      if (measureRaf) return;
+      measureRaf = window.requestAnimationFrame(() => {
+        measureRaf = 0;
+        measureAndPublish();
+      });
+    };
+
+    applyHeightRef.current = applyPublishedHeight;
+    scheduleRemeasureRef.current = scheduleRemeasure;
+    measureAndPublish();
+    const observer = new ResizeObserver((entries) => {
+      measureAndPublish(entries);
+    });
     observer.observe(shell);
+    if (agentSlotRef.current) observer.observe(agentSlotRef.current);
     if (navigationSlotRef.current) observer.observe(navigationSlotRef.current);
 
     let cleanupActivePointer: (() => void) | null = null;
     const onNativePointerDownCapture = () => {
       cleanupActivePointer?.();
-      const progress = getComputedStyle(shell).getPropertyValue("--bottom-chrome-progress");
-      shell.style.setProperty("--bottom-shell-pressed-progress", progress.trim() || "0");
+      const inlineProgress = shell.style.getPropertyValue("--bottom-chrome-progress").trim();
+      const progress =
+        inlineProgress ||
+        getComputedStyle(shell).getPropertyValue("--bottom-chrome-progress").trim();
+      shell.style.setProperty("--bottom-shell-pressed-progress", progress || "0");
       shell.dataset.shellPointerPressed = "true";
       setKaiBottomChromePointerLock(true);
       const release = () => {
@@ -207,7 +284,12 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
     shell.addEventListener("click", onNativeClickCapture, true);
 
     return () => {
-      publishHeightRef.current = null;
+      if (measureRaf) {
+        window.cancelAnimationFrame(measureRaf);
+        measureRaf = 0;
+      }
+      applyHeightRef.current = null;
+      scheduleRemeasureRef.current = null;
       observer.disconnect();
       shell.removeEventListener("pointerdown", onNativePointerDownCapture, true);
       shell.removeEventListener("click", onNativeClickCapture, true);
@@ -215,14 +297,16 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
     };
   }, [hidden]);
 
+  // Apply cached clearance math synchronously on tab switch without forcing a
+  // getBoundingClientRect() layout reflow during the tap commit frame.
   useLayoutEffect(() => {
-    publishHeightRef.current?.();
-  }, [
-    model.agentBarHidden,
-    model.includeComposerHeight,
-    model.retainedChatHeightScoped,
-    suppressVoiceSlot,
-  ]);
+    applyHeightRef.current?.();
+  }, [subtractAgentHeight]);
+
+  // Only remeasure when the voice slot mounts/unmounts, coalesced on rAF.
+  useLayoutEffect(() => {
+    scheduleRemeasureRef.current?.();
+  }, [suppressVoiceSlot]);
 
   return (
     <>
@@ -248,10 +332,21 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         data-bottom-chrome-progress-consumer=""
         className={`pointer-events-none fixed inset-x-0 bottom-0 z-[118] ${BOTTOM_CHROME_INSET_CLASSNAME} pb-[max(0.5rem,var(--app-safe-area-bottom-effective))]`}
       >
+        {/* Shared Option A Exponential Canvas Dissolve anchored beneath the floating bottom chrome. */}
+        <div
+          aria-hidden
+          data-testid="bottom-app-shell-mask-frame"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-0 overflow-visible"
+          style={{
+            height: "var(--app-bottom-shell-height, 0px)",
+          }}
+        >
+          <AmbientChromeMask edge="bottom" className="h-full w-full" />
+        </div>
         {/* The one column both bars fill. Neither bar sets its own width. */}
         <div
           data-bottom-shell-motion-stack
-          className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1 transform-gpu will-change-transform [backface-visibility:hidden] [contain:layout_style] [[data-bottom-chrome-settling="true"]_&]:transition-transform [[data-bottom-chrome-settling="true"]_&]:duration-[220ms] [[data-bottom-chrome-settling="true"]_&]:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)] data-[shell-pointer-pressed=true]:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)]`}
+          className={`relative z-10 mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1 transform-gpu will-change-transform [backface-visibility:hidden] [contain:layout_style] [[data-bottom-chrome-settling="true"]_&]:transition-transform [[data-bottom-chrome-settling="true"]_&]:duration-[220ms] [[data-bottom-chrome-settling="true"]_&]:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)] data-[shell-pointer-pressed=true]:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)]`}
           style={{
             transform: model.navigationHidden
               ? undefined
@@ -260,6 +355,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         >
             {!suppressVoiceSlot ? (
             <div
+              ref={agentSlotRef}
               data-bottom-shell-agent-slot
               className="flex w-full justify-center"
               style={agentBarMounted ? undefined : { minHeight: 48 }}

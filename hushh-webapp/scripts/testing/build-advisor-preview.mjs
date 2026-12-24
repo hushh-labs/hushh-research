@@ -19,10 +19,10 @@ await build({
   } }],
   oxc: { jsx: { runtime: "automatic", development: false } },
   resolve: { alias: [
-    ...["@/lib/advisor-review/service", "@/lib/advisor-review/snapshot", "@/lib/services/kai-profile-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/advisor-review-boundaries.ts") })),
+    ...["@/lib/advisor-review/service", "@/lib/advisor-review/snapshot", "@/lib/services/finance-profile-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/advisor-review-boundaries.ts") })),
     { find: "@/lib/services/finance-sharing-service", replacement: path.join(root, "e2e/fixtures/finance-sharing-boundaries.ts") },
     { find: /^next\/navigation$/, replacement: path.join(root, "e2e/fixtures/agent-markdown-boundaries.ts") },
-    { find: "@", replacement: root },
+    { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
   ] },
   define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
   build: { outDir: output, emptyOutDir: false,

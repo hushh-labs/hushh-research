@@ -18,7 +18,7 @@ describe("AgentGetAppPrompt", () => {
     const appStoreLink = screen.getByTestId("agent-get-app-link-ios");
     expect(appStoreLink).toHaveAttribute(
       "href",
-      "https://apps.apple.com/us/app/hussh-one-personal-agent/id6757718917",
+      "https://apps.apple.com/app/id6757718917",
     );
     expect(appStoreLink).toHaveAttribute("target", "_blank");
     expect(appStoreLink).toHaveAttribute("rel", "noopener noreferrer");

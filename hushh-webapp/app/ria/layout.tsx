@@ -18,9 +18,11 @@ export default function RiaLayout({
           {/* The primary workspace shell persists across Profile, Clients, and
               Picks. The onboarding wrapper still owns only its five local
               wizard steps. */}
-          <RiaPrimaryWorkspaceShell>
-            <RiaSwipePager>{children}</RiaSwipePager>
-          </RiaPrimaryWorkspaceShell>
+          <div className="contents" data-one-type-scale="16-14-12">
+            <RiaPrimaryWorkspaceShell>
+              <RiaSwipePager>{children}</RiaSwipePager>
+            </RiaPrimaryWorkspaceShell>
+          </div>
         </RouteErrorBoundary>
       </PhoneMandateGuard>
     </VaultLockGuard>

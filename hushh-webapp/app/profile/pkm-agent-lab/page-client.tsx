@@ -31,7 +31,7 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { SegmentedTabs } from "@/components/profile/settings-ui";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -61,12 +61,12 @@ import {
 } from "@/lib/services/pkm-upgrade-service";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { VaultService } from "@/lib/services/vault-service";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   usePublishVoiceSurfaceMetadata,
   useVoiceSurfaceControlTracking,
-} from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/voice-surface-metadata";
 import {
   resolveVaultAvailabilityState,
   resolveVaultCapabilityState,
@@ -1285,12 +1285,12 @@ export default function PkmAgentLabPageClient() {
           <SettingsGroup
             embedded
             title="Capture preview"
-            description="Kai's latest AI capture preview before it's encrypted and saved."
+            description="Finance's latest AI capture preview before it's encrypted and saved."
           >
             {previewCards.length === 0 ? (
               <SettingsRow
                 title="No pending preview"
-                description="Describe one new preference or memory below. Kai will draft the PKM capture before anything is encrypted or saved."
+                description="Describe one new preference or memory below. One will draft the PKM capture before anything is encrypted or saved."
                 icon={PreviewRowIcon}
                 iconTone="capability"
               />
@@ -1327,7 +1327,7 @@ export default function PkmAgentLabPageClient() {
                       value={message}
                       onChange={(event) => setMessage(event.target.value)}
                       rows={5}
-                      placeholder="Tell Kai one new memory, preference, or intent."
+                      placeholder="Tell One one new memory, preference, or intent."
                     />
                     <div className="flex flex-wrap gap-2">
                       <Button
@@ -1364,7 +1364,7 @@ export default function PkmAgentLabPageClient() {
                     <SettingsGroup embedded title="Save protocol" description="PKM writes now use a version-aware save path that upgrades stale manifests first, retries bounded conflicts, and keeps encrypted history plus read-model projections in sync.">
                       <SettingsRow
                         title="Decision history retention"
-                        description="Kai keeps the newest 3 saved debate versions per ticker and emits a full replacement decision projection on every history mutation."
+                        description="Finance keeps the newest 3 saved debate versions per ticker and emits a full replacement decision projection on every history mutation."
                       />
                     </SettingsGroup>
                     {response ? (

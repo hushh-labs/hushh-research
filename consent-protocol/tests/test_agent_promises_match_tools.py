@@ -3,7 +3,7 @@
 The Finance head's authored instruction ordered `perform_fundamental_analysis`,
 `perform_sentiment_analysis` and `perform_valuation_analysis` while its tool list
 held exactly `ria` and `investor`. Those three functions are real
-(`hushh_mcp/agents/kai/tools.py`) but are decorated with `@hushh_tool` and need an
+(`hushh_mcp/agents/finance/tools.py`) but are decorated with `@hushh_tool` and need an
 active `HushhContext` carrying `agent.kai.analyze`, which this ADK runtime does not
 establish -- so they were never bound. A model ordered to call a tool it does not
 have either refuses or reports an analysis that never ran.

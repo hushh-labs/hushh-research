@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
+from api.routes.one._connector_guards import require_one_mail_enabled
 from hushh_mcp.one_voice.config import voice_mail_reads_enabled, voice_mail_reply_enabled
 from hushh_mcp.services.actor_identity_service import ActorIdentityService
 from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
@@ -54,7 +55,11 @@ from hushh_mcp.services.owner_time import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/one", tags=["One Gmail Delivery"])
+router = APIRouter(
+    prefix="/api/one",
+    tags=["One Gmail Delivery"],
+    dependencies=[Depends(require_one_mail_enabled)],
+)
 
 
 async def _owner_display_name(user_id: str) -> str:

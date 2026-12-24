@@ -1,7 +1,7 @@
 "use client";
 
 import { openPersonProfilePreview } from "@/lib/connections/person-profile-preview";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { SegmentedTabs } from "@hushh/morphy/ui";
 import { cn } from "@/lib/utils";
 
 export type ShareMode = "share" | "request";

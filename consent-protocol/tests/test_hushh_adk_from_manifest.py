@@ -1,8 +1,8 @@
 """Canonical caller proof tests for HushhAgent.from_manifest().
 
 Canonical attach point: ``hushh_mcp/hushh_adk/core.HushhAgent.from_manifest``
-is exercised by ``hushh_mcp/agents/kai/agent.KaiAgent.__init__``, which loads
-``hushh_mcp/agents/kai/agent.yaml`` via ``ManifestLoader.load`` and constructs
+is exercised by ``hushh_mcp/agents/finance/agent.KaiAgent.__init__``, which loads
+``hushh_mcp/agents/finance/agent.yaml`` via ``ManifestLoader.load`` and constructs
 the agent. ``KaiAgent`` is accessed through ``get_kai_agent()``, which is called
 by ``api/routes/agents.py`` on every request to ``/api/kai/message`` and
 ``/api/kai/agent-info``.
@@ -64,7 +64,7 @@ class TestHushhAgentFromManifestCallProof:
 
     Canonical attach point:
       ``hushh_mcp.hushh_adk.core.HushhAgent.from_manifest``
-      called transitively via ``hushh_mcp.agents.kai.agent.KaiAgent.__init__``
+      called transitively via ``hushh_mcp.agents.finance.agent.KaiAgent.__init__``
       which is singleton-cached by ``get_kai_agent()`` invoked by
       ``api/routes/agents.py`` (GET /api/kai/agent-info, POST /api/kai/message).
     """
@@ -165,13 +165,13 @@ class TestHushhAgentFromManifestCallProof:
     # ------------------------------------------------------------------
 
     def test_kai_manifest_yaml_is_schema_valid(self):
-        """The shipped hushh_mcp/agents/kai/agent.yaml must pass ManifestLoader."""
+        """The shipped hushh_mcp/agents/finance/agent.yaml must pass ManifestLoader."""
         manifest_path = os.path.join(
             os.path.dirname(__file__),
             "..",
             "hushh_mcp",
             "agents",
-            "kai",
+            "finance",
             "agent.yaml",
         )
         manifest_path = os.path.abspath(manifest_path)
@@ -200,7 +200,7 @@ class TestHushhAgentFromManifestCallProof:
 
         monkeypatch.setattr(ManifestLoader, "load", staticmethod(_tracking_load))
 
-        from hushh_mcp.agents.kai.agent import KaiAgent
+        from hushh_mcp.agents.finance.agent import KaiAgent
 
         # Instantiate fresh (bypass singleton)
         agent = KaiAgent()
@@ -221,11 +221,11 @@ class TestHushhAgentFromManifestCallProof:
         This directly exercises the singleton path used by api/routes/agents.py.
         """
         # Reset singleton so our call always triggers KaiAgent construction
-        import hushh_mcp.agents.kai.agent as _kai_module
+        import hushh_mcp.agents.finance.agent as _kai_module
 
         _kai_module._kai_agent = None
 
-        from hushh_mcp.agents.kai.agent import get_kai_agent
+        from hushh_mcp.agents.finance.agent import get_kai_agent
 
         agent = get_kai_agent()
         assert isinstance(agent, HushhAgent), (

@@ -36,7 +36,7 @@ test.beforeAll(async () => {
     resolve: {
       alias: [
         { find: "@/lib/agent/first-connect-insights", replacement: path.join(root, "e2e/fixtures/first-connect-insights-boundaries.ts") },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {

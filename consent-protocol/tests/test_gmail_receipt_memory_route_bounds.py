@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.middleware import require_vault_owner_token
-from api.routes.kai import gmail
+from api.routes.finance import gmail
 
 pytestmark = pytest.mark.usefixtures("shared_hub_owner")
 

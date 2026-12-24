@@ -2078,6 +2078,31 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         )
         return list(response.data or [])
 
+    async def fetch_custody_rewrap_candidates(
+        self, *, after_hushh_id: str = "", limit: int = 100
+    ) -> list[dict]:
+        """One keyset page of provisioned pods for the hub custody re-wrap job.
+
+        Ordered by ``hushh_id`` so a run can stop anywhere and resume from the last
+        id it printed. Only the columns the job needs: who owns the pod (the AAD) and
+        whether it is mid-erasure (skipped, never touched).
+        """
+        bounded = max(1, min(int(limit), 500))
+        cursor = str(after_hushh_id or "")
+        response = await asyncio.to_thread(
+            lambda: (
+                self._db()
+                .table(_REGISTRY)
+                .select("user_id", "hushh_id", "status", "backend_metadata")
+                .eq("status", "provisioned")
+                .gt("hushh_id", cursor)
+                .order("hushh_id")
+                .limit(bounded)
+                .execute()
+            )
+        )
+        return list(response.data or [])
+
     async def fetch_upgrade_candidates(self, *, limit: int = 200) -> list[dict]:
         """Every whole pod, with the metadata that says which image it runs.
 

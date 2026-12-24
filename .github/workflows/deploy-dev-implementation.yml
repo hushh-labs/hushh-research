@@ -1096,6 +1096,9 @@ jobs:
             echo "Refusing frontend deploy: the frontend build substitutions were not resolved." >&2
             exit 1
           fi
+          if [[ "${DEV_TARGET:-shared-dev}" == "shared-dev" ]]; then
+            SUBSTITUTIONS+=",_CLOUD_RUN_MEMORY=1Gi"
+          fi
           SUBSTITUTIONS="${SUBSTITUTIONS},${FRONTEND_BUILD_SUBSTITUTIONS}"
           if [[ "${DEV_TARGET:-shared-dev}" == "scope-commerce-sandbox" ]]; then
             SUBSTITUTIONS="$(printf '%s' "$SUBSTITUTIONS" | "${{ env.PROTOCOL_PYTHON }}" scripts/deploy/commerce-preview-substitutions.py --kind frontend)"

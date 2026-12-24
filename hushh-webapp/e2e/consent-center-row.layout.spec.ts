@@ -37,7 +37,7 @@ test.beforeAll(async () => {
           for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
       },
     }],
-    resolve: { alias: [{ find: "@", replacement: root }] },
+    resolve: { alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {
       outDir, emptyOutDir: false,
@@ -123,8 +123,8 @@ function assertGeometry(rows: RowMeasure[], label: string) {
     expect.soft(row.titleWidth, `${label}: ${row.name} title collapsed`).toBeGreaterThan(60);
     if (row.decisions.length !== 2) continue;
     const [decline, allow] = row.decisions;
-    // Don't allow, then Allow last; both full touch targets on one line.
-    expect.soft([decline.label, allow.label]).toEqual(["Don't allow", "Allow"]);
+    // Decline, then Allow last; both full touch targets on one line.
+    expect.soft([decline.label, allow.label]).toEqual(["Decline", "Allow"]);
     for (const target of row.decisions) {
       expect.soft(target.width, `${label}: ${row.name} ${target.label}`).toBeGreaterThanOrEqual(44);
       expect.soft(target.height, `${label}: ${row.name} ${target.label}`).toBeGreaterThanOrEqual(44);
@@ -154,23 +154,21 @@ for (const dark of [false, true])
       });
       expect(typography.title.slice(0, 3), `${label}: title role`).toEqual(["14px", "21px", "550"]);
       expect(typography.support.slice(0, 3), `${label}: support role`).toEqual(["12px", "18px", "400"]);
-      expect(typography.title[3]).toContain("Plus Jakarta Sans");
-      expect(typography.support[3]).toContain("Plus Jakarta Sans");
+      expect(typography.title[3]).toContain("Google Sans Flex");
+      expect(typography.support[3]).toContain("Google Sans Flex");
       const quiet = await page.getByTestId("consent-quiet-action").evaluate((button) => {
         const box = button.getBoundingClientRect();
         const outer = getComputedStyle(button);
-        const inner = getComputedStyle(button, "::before");
-        return { width: box.width, height: box.height, outerBackground: outer.backgroundColor,
-          innerBorder: inner.borderTopWidth, innerRadius: inner.borderTopLeftRadius,
-          innerBackground: inner.backgroundColor, font: [outer.fontSize, outer.lineHeight, outer.fontWeight] };
+        return { width: box.width, height: box.height, background: outer.backgroundColor,
+          border: outer.borderTopWidth, radius: parseFloat(outer.borderTopLeftRadius),
+          font: [outer.fontSize, outer.lineHeight, outer.fontWeight] };
       });
       expect(quiet.width).toBeGreaterThanOrEqual(88);
       expect(quiet.height).toBeGreaterThanOrEqual(44);
-      expect(quiet.outerBackground).toBe("rgba(0, 0, 0, 0)");
-      expect(quiet.innerBorder).toBe("1px");
-      expect(quiet.innerRadius).toBe("999px");
-      expect(quiet.innerBackground).not.toBe("rgba(0, 0, 0, 0)");
-      expect(quiet.font).toEqual(["12px", "18px", "550"]);
+      expect(quiet.background).not.toBe("rgba(0, 0, 0, 0)");
+      expect(quiet.border).toBe("1px");
+      expect(quiet.radius).toBeGreaterThanOrEqual(quiet.height / 2);
+      expect(quiet.font).toEqual(["12.5px", "16px", "500"]);
       await expect(page.locator("button button, button a, a button")).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 
@@ -267,7 +265,7 @@ test("the row opens on tap, Enter and Space, and ✗ / ✓ never open it", async
   const shell = page.locator("[data-testid='consent-entry-row']").first();
   await shell.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(body).toHaveAttribute("data-decided", "allow:food");
-  await shell.getByRole("button", { name: "Don't allow", exact: true }).click();
+  await shell.getByRole("button", { name: "Decline", exact: true }).click();
   await expect(body).toHaveAttribute("data-decided", "decline:food");
   expect(await body.getAttribute("data-opened")).toBeNull();
 
@@ -277,19 +275,23 @@ test("the row opens on tap, Enter and Space, and ✗ / ✓ never open it", async
   await expect(page.getByText("Review", { exact: true })).toHaveCount(0);
 });
 
-test("a quiet command keeps hover, keyboard focus, accent, long copy and disabled behavior", async ({ page }) => {
+test("a quiet command keeps hover, keyboard focus, neutral ink, long copy and disabled behavior", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page, 320, false);
   const command = page.getByTestId("consent-quiet-action");
   await page.evaluate(() => document.documentElement.style.setProperty("--app-accent", "#9a4270"));
-  const resting = await command.evaluate((button) => ({
-    ink: getComputedStyle(button).color,
-    pill: getComputedStyle(button, "::before").backgroundColor,
-  }));
-  expect(resting.ink).toBe("rgb(154, 66, 112)");
+  const resting = await command.evaluate((button) => {
+    const reference = document.createElement("span");
+    reference.style.color = "var(--foreground)";
+    button.append(reference);
+    const expectedInk = getComputedStyle(reference).color;
+    reference.remove();
+    const style = getComputedStyle(button);
+    return { ink: style.color, expectedInk, pill: style.backgroundColor };
+  });
+  expect(resting.ink).toBe(resting.expectedInk);
   await command.hover();
-  const hoveredPill = await command.evaluate((button) => getComputedStyle(button, "::before").backgroundColor);
-  expect(hoveredPill).not.toBe(resting.pill);
+  await expect.poll(() => command.evaluate((button) => getComputedStyle(button).backgroundColor)).not.toBe(resting.pill);
 
   await page.keyboard.press("Tab");
   await command.focus();
@@ -309,11 +311,10 @@ test("a quiet command keeps hover, keyboard focus, accent, long copy and disable
   const disabled = await command.evaluate((button) => ({
     opacity: Number(getComputedStyle(button).opacity),
     height: button.getBoundingClientRect().height,
-    pill: getComputedStyle(button, "::before").backgroundColor,
   }));
   expect(disabled.opacity).toBeLessThan(1);
   expect(disabled.height).toBeGreaterThanOrEqual(44);
-  expect(disabled.pill).toBe(resting.pill);
+  await expect.poll(() => command.evaluate((button) => getComputedStyle(button).backgroundColor)).toBe(resting.pill);
   const center = (await command.boundingBox())!;
   await page.mouse.click(center.x + center.width / 2, center.y + center.height / 2);
   expect(await page.locator("body").getAttribute("data-opened")).toBeNull();

@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { Card } from "@/lib/morphy-ux/card";
+import { Card } from "@hushh/morphy/ui/card";
 import { cn } from "@/lib/utils";
 
 const HOLDINGS = [

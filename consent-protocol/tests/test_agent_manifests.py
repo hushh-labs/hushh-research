@@ -57,23 +57,25 @@ def test_one_chat_keeps_tool_progress_in_activity_cards() -> None:
 def test_one_requires_a_fresh_calendar_read_for_live_schedule_answers() -> None:
     """A confirmed reschedule must not be overwritten by earlier chat prose."""
     instruction = " ".join(load("one").system_instruction.split())
-    assert "Read the live schedule this turn, including after changes." in instruction
-    assert "Failed reads never justify reusing old answers." in instruction
-    assert "calendar_events or calendar_free_slots for the requested window" in instruction
+    assert (
+        "Read the live schedule this turn (even after changes; failed reads never reuse old answers)."
+        in instruction
+    )
+    assert "calendar_events or calendar_free_slots for requested window" in instruction
     assert "Read-only requests cannot prepare bookings or invitation reviews" in instruction
 
 
 def test_core_specialists_have_distinct_ids_and_reserved_authority() -> None:
-    manifests = [load(name) for name in ("kai", "nav", "kyc", "location")]
+    manifests = [load(name) for name in ("finance", "nav", "kyc", "location")]
     assert len({manifest.id for manifest in manifests}) == 4
-    assert load("kai").required_scopes == ["agent.kai.analyze"]
+    assert load("finance").required_scopes == ["agent.kai.analyze"]
     assert load("nav").required_scopes == ["agent.nav.review"]
     assert load("kyc").required_scopes == ["agent.kyc.process"]
     assert load("location").required_scopes == ["cap.location.live.share"]
 
 
 def test_kai_chat_behavior_is_manifest_owned() -> None:
-    manifest = load("kai")
+    manifest = load("finance")
     chat = next(child for child in manifest.subagents if child.id == "agent_kai_chat")
     assert chat.runtime.adk_mode == "chat"
     assert "pkm.profile_summary" in chat.privacy.context_allowlist
@@ -162,7 +164,7 @@ def test_location_transcriber_is_manifest_owned_single_turn_contract() -> None:
 
 
 def test_ria_brochure_reader_is_manifest_owned_single_turn_contract() -> None:
-    manifest = load("kai")
+    manifest = load("finance")
     gene = next(child for child in manifest.subagents if child.id == "agent_ria_brochure")
     assert gene.name == "RIA Brochure Reader"
     assert gene.model.name == "gemini-default"
@@ -176,7 +178,7 @@ def test_ria_brochure_reader_is_manifest_owned_single_turn_contract() -> None:
 
 
 def test_kai_portfolio_optimizer_is_manifest_owned_single_turn_contract() -> None:
-    manifest = load("kai")
+    manifest = load("finance")
     gene = next(
         child for child in manifest.subagents if child.id == "agent_kai_portfolio_optimizer"
     )
@@ -209,7 +211,7 @@ def test_gemini_model_matrix_uses_current_workload_equivalents() -> None:
         "connections",
         "connected_systems",
         "email",
-        "kai",
+        "finance",
         "kyc",
         "location",
         "memory_merge",
@@ -237,9 +239,9 @@ def test_gemini_model_matrix_uses_current_workload_equivalents() -> None:
 
 
 def test_one_command_runtime_has_no_legacy_voice_backends() -> None:
-    assert not (ROOT / "api" / "routes" / "kai" / "agent_voice.py").exists()
+    assert not (ROOT / "api" / "routes" / "finance" / "agent_voice.py").exists()
     assert not (ROOT / "hushh_mcp" / "services" / "agent_voice_service.py").exists()
-    kai_routes = (ROOT / "api" / "routes" / "kai" / "__init__.py").read_text()
+    kai_routes = (ROOT / "api" / "routes" / "finance" / "__init__.py").read_text()
     assert "/agent/voice/stt" not in kai_routes
     assert "/agent/voice/tts" not in kai_routes
 

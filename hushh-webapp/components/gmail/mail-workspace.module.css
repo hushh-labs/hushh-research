@@ -1,6 +1,9 @@
 /* Mail adopts Connect's compact roles; shared chrome keeps its own frame. */
 .typography {
-  composes: scale from "../../lib/morphy-ux/ui/connect-type-scale.module.css";
+  composes: scale from "../../packages/morphy/src/ui/connect-type-scale.module.css";
+  --one-type-body-size: var(--one-type-caption-size);
+  --one-type-body-line: var(--one-type-caption-line);
+  --mail-input-size: var(--one-type-caption-size);
   --type-helper-text-size: 12px;
   --type-helper-text-line: 18px;
   --type-page-subtitle-size: 12px;
@@ -11,6 +14,29 @@
   --type-card-title-size: 14px;
   --type-card-title-line: 22px;
   --type-card-title-weight: 600;
+  --type-row-label-size: var(--one-type-label-size);
+  --type-row-label-line: 21px;
+  --type-row-label-weight: 550;
+  --type-row-label-compact-size: var(--one-type-label-size);
+  --type-row-label-compact-line: 21px;
+  --type-row-label-compact-weight: 550;
+  --type-row-description-size: var(--one-type-caption-size);
+  --type-row-description-line: 18px;
+  --type-row-description-weight: 400;
+  --type-row-description-compact-size: var(--one-type-caption-size);
+  --type-row-description-compact-line: 18px;
+  --type-section-label-size: var(--one-type-heading-size);
+  --type-section-label-line: 22px;
+  --type-section-label-weight: 600;
+  --type-compact-button-label-size: var(--one-type-action-size);
+  --type-compact-button-label-line: 18px;
+  --type-compact-button-label-weight: 550;
+  --type-form-label-size: var(--one-type-label-size);
+  --type-form-label-line: 21px;
+  --type-form-label-weight: 550;
+  --type-input-value-size: var(--mail-input-size);
+  --type-input-value-line: 22px;
+  --type-input-value-weight: 400;
   --foundation-title2-size: 14px;
   --foundation-title2-line: 22px;
   --foundation-title2-weight: 600;
@@ -21,8 +47,8 @@
   --foundation-headline-line: 22px;
   --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;
-  font-size: 14px;
-  line-height: 21px;
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
 }
 .typography :global([data-slot="page-header-description"]),
 .typography :global([data-slot="settings-row-description"]),
@@ -90,7 +116,7 @@
   height: 44px;
   padding-inline: 15px;
   border: 1px solid color-mix(in srgb, var(--app-accent) 32%, var(--app-card-surface-default-solid));
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   background: var(--app-card-surface-default-solid);
   font: inherit;
 }
@@ -110,10 +136,10 @@
 .quietDanger.action:hover { color: var(--app-destructive) !important; }
 .rowName { font-size: 14px; line-height: 21px; font-weight: 550; }
 .sourceGroup { font-size: 12px; line-height: 18px; font-weight: 600; letter-spacing: normal; }
-.status { font-size: 13px; line-height: 18px; font-weight: 600; }
+.status { font-size: var(--one-type-caption-size); line-height: 18px; font-weight: 600; }
 .utilityAction {
-  --type-compact-button-label-size: 13px;
-  --type-compact-button-label-line: 21px;
+  --type-compact-button-label-size: var(--one-type-action-size);
+  --type-compact-button-label-line: 18px;
   --type-compact-button-label-weight: 550;
   display: inline-flex;
   min-height: 44px;
@@ -123,9 +149,9 @@
   background: transparent;
   color: var(--app-accent);
   font-family: var(--font-app-body), system-ui, sans-serif;
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   font-weight: 550;
-  line-height: 21px;
+  line-height: 18px;
   text-decoration: none;
 }
 .utilityAction:active { opacity: 0.6; }
@@ -139,7 +165,8 @@
 .action:active .pill { background: var(--app-accent-tint); }
 .action:disabled { opacity: 0.6; }
 @media (max-width: 620px) {
-  .typography { --type-input-value-size: 16px; }
+  /* iOS zooms when a focused field is smaller than 16px. */
+  .typography { --mail-input-size: var(--one-type-input-mobile-floor); }
   .pill { min-width: 78px; padding-inline: 11px; }
   .utilityAction { --type-compact-button-label-size: 12px; font-size: 12px; }
 }
@@ -147,31 +174,83 @@
   .pill { min-width: 72px; padding-inline: 9px; }
 }
 
-/* Portals inherit the shared dialog title role, independently of section headings. */
-.portal {
-  --foundation-title2-size: 20px;
-  --foundation-title2-line: 28px;
-  --foundation-title2-weight: 600;
-  --foundation-title3-size: 20px;
-  --foundation-title3-line: 28px;
-  --foundation-title3-weight: 600;
-  --type-navigation-title-size: 20px;
-  --type-navigation-title-line: 28px;
+/* Connect, Tasks and consent dialogs set independent sizes in the base layer.
+   Use Mail roles only when the portal itself belongs to this workspace. */
+.typography.portal {
+  --connect-input-size: var(--mail-input-size);
+  --type-input-value-size: var(--mail-input-size);
+  --type-button-label-size: var(--one-type-action-size);
+  --type-compact-button-label-size: var(--one-type-action-size);
+  --foundation-title3-size: var(--one-type-heading-size);
+  --foundation-title3-line: var(--one-type-heading-line);
+  --type-navigation-title-size: 16px;
+  --type-navigation-title-line: 22px;
   --type-navigation-title-weight: 600;
 }
+@layer base {
+  .typography.portal[role][data-slot] :global(:is([data-slot="dialog-title"], [data-slot="drawer-title"], [data-slot="sheet-title"], [data-slot="alert-dialog-title"])) {
+    font-size: var(--type-navigation-title-size) !important;
+    line-height: var(--type-navigation-title-line) !important;
+    font-weight: 600 !important;
+  }
+  .typography.portal[role][data-slot] :global(:is([data-slot="dialog-description"], [data-slot="drawer-description"], [data-slot="sheet-description"], [data-slot="alert-dialog-description"])) {
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
+    font-weight: 400 !important;
+  }
+  .typography.portal :global(.ui-text-input-value) {
+    --type-input-value-size: var(--mail-input-size);
+  }
+}
 .detailPortal {
-  --type-row-description-size: 14px;
-  --type-row-description-line: 20px;
+  --type-row-description-size: var(--one-type-caption-size);
+  --type-row-description-line: 18px;
   --type-row-description-weight: 400;
+}
+.fullPageTitle [data-setup-footer-placement] button {
+  min-height: 44px !important;
 }
 .fullPageTitle,
 .callback {
-  --foundation-title1-size: 28px;
-  --foundation-title1-line: 36px;
+  --foundation-title1-size: var(--one-type-title-size);
+  --foundation-title1-line: var(--one-type-title-line);
   --foundation-title1-weight: 600;
 }
 .callbackStatus :global(p) {
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
   font-weight: 600;
+}
+
+
+@media (width < 768px) {
+  /* Keep the panel content inset while letting the attention rail reach the screen edge. */
+  .workspacePanels {
+    inline-size: calc(100% + var(--page-inline-gutter-standard));
+    margin-inline-end: calc(-1 * var(--page-inline-gutter-standard));
+  }
+  .workspacePanel { padding-inline-end: var(--page-inline-gutter-standard); }
+
+  /* The scroll root reserves the measured chrome. Leave a reading gap after the final Mail row. */
+  .workspaceClearance:global(.app-page-shell) {
+    padding-bottom: max(24px, var(--app-safe-area-bottom-effective, 0px));
+  }
+}
+.navigation {
+  --type-agent-tab-label-size: 14px;
+  --type-agent-tab-label-weight: 600;
+  --one-type-heading-size: 14px;
+}
+.navigation [role="tab"] { min-height:44px; }
+
+/* Mail starts 12px below its tab strip. Keep the shared shell and its sticky controls intact. */
+:global([data-app-scroll-root="true"]) .workspaceClearance:global(.app-page-shell) {
+  --page-header-section-gap: 0px;
+  margin-block-start: calc(4px - var(--top-fade-active, 22px));
+}
+.navigation [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] {
+  color: #205bb8;
+}
+:global(.dark) .navigation [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] {
+  color: #8cbaff;
 }

@@ -2,8 +2,8 @@
 
 import { useId } from "react";
 import { Textarea } from "@/components/ui/textarea";
-import { StatusPill } from "@/lib/morphy-ux/ui/surface-primitives";
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { StatusPill } from "@hushh/morphy/ui/surface-primitives";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
 import { REQUEST_DURATION_OPTIONS } from "@/lib/agent/action-directive-summary";
 import { InformationRequestPriceReview } from "./information-request-price";
 import type { InformationRequestPrice, RequestablePersonScope } from "@/lib/services/person-profile-service";

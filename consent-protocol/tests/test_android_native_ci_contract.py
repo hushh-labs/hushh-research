@@ -21,6 +21,9 @@ def test_android_filter_covers_native_contract_and_fixture_changes():
     )
     patterns = yaml.safe_load(step["with"]["filters"])["android"]
     spec = pathspec.PathSpec.from_lines("gitignore", patterns)
+    # Workflow edits no longer select product lanes through the path filters:
+    # ca468ec709 removed `.github/workflows/ci.yml` from every lane filter
+    # (frontend, backend, ios, android) when core CI was synchronized into Dev.
     for path in (
         "hushh-webapp/android/app/src/main/java/com/hussh/app/plugins/HushhAuth/HushhAuthPlugin.kt",
         "hushh-webapp/android/app/src/test/java/com/hussh/app/plugins/HushhAuth/GoogleIdentityReauthenticationFenceTest.kt",
@@ -28,8 +31,8 @@ def test_android_filter_covers_native_contract_and_fixture_changes():
         "hushh-webapp/scripts/native/verify-native-plugin-contracts.mjs",
         "hushh-webapp/__tests__/fixtures/native/google-services.compile-only.json",
         "hushh-webapp/capacitor.config.ts",
+        "hushh-webapp/package.json",
         "hushh-webapp/package-lock.json",
-        ".github/workflows/ci.yml",
     ):
         assert (ROOT / path).is_file()
         assert spec.match_file(path), path
@@ -55,6 +58,12 @@ def test_android_is_a_required_compile_unit_lane_without_release_authority():
     assert "connectedAndroidTest" not in commands
     assert "android-native-check" in jobs["ci-status"]["needs"]
     gate = jobs["ci-status"]["steps"][0]["run"]
-    assert "needs.paths.outputs.android" in gate
+    # The gate reads the selection through Preflight Gate (adc9f5b047), which
+    # forwards needs.paths.outputs.android (asserted above).
+    assert "needs['preflight-gate'].outputs.android" in gate
+    assert (
+        'if [ "${{ needs[\'preflight-gate\'].outputs.android }}" = "true" ]'
+        ' && [ "$ANDROID_NATIVE" != "success" ]; then'
+    ) in gate
     assert '[ "$ANDROID_NATIVE" != "success" ]' in gate
     assert '"$IOS_NATIVE" "$ANDROID_NATIVE"' in gate

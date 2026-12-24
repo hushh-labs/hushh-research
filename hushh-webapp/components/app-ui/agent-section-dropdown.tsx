@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { Check, ChevronDown } from "@/components/icons";
-import { useRouter } from "next/navigation";
 
 import {
   Command,
@@ -28,8 +27,9 @@ import {
   resolveAgentSectionForPath,
   type AgentSection,
 } from "@/lib/navigation/agent-sections";
-import { useKaiSession } from "@/lib/stores/kai-session-store";
+import { useKaiSession } from "@/lib/stores/finance-session-store";
 import { cn } from "@/lib/utils";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 
 interface AgentSectionDropdownProps {
   pathname: string | null | undefined;
@@ -51,7 +51,6 @@ export function AgentSectionDropdown({
   pathname,
   className,
 }: AgentSectionDropdownProps) {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const sections = getAgentSections();
   const lastAgentSectionId = useKaiSession((s) => s.lastAgentSectionId);
@@ -66,7 +65,12 @@ export function AgentSectionDropdown({
       scope: section.bottomNavScope,
       sectionId: section.id,
     });
-    router.push(section.href);
+    requestInternalAppNavigation({
+      href: section.href,
+      scroll: true,
+      source: "tap",
+      feedback: "selection",
+    });
   };
 
   return (

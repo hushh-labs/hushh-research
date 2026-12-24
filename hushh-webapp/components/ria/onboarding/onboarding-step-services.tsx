@@ -53,7 +53,6 @@ function TextRow({
   inputMode,
   prefix,
   autoComplete,
-  dense,
 }: {
   label: string;
   value: string;
@@ -62,19 +61,17 @@ function TextRow({
   inputMode?: "numeric" | "text";
   prefix?: string;
   autoComplete?: string;
-  dense?: boolean;
 }) {
   return (
     <label
       className={cn(
         "flex items-center gap-4 px-[18px] py-2",
-        dense ? "min-h-[46px]" : "min-h-[56px]"
+        "min-h-11"
       )}
     >
       <span
         className={cn(
-          "shrink-0 text-[color:var(--ria-muted)]",
-          dense ? "text-[14px]" : "text-[16px]"
+          "shrink-0 text-one-body text-[color:var(--ria-muted)]",
         )}
       >
         {label}
@@ -91,8 +88,7 @@ function TextRow({
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}
           className={cn(
-            "min-w-0 flex-1 bg-transparent text-right font-medium text-foreground outline-none placeholder:text-[color:var(--ria-faint)]",
-            dense ? "text-[14px]" : "text-[16px]",
+            "min-w-0 flex-1 bg-transparent text-right text-one-label font-medium text-foreground outline-none placeholder:text-[color:var(--ria-faint)]",
             inputMode === "numeric" && "tabular-nums"
           )}
         />
@@ -213,7 +209,7 @@ export function OnboardingStepServices({
                 }
               >
                 <span
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[13px]"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px]"
                   style={{ backgroundColor: "var(--ria-nav-active)" }}
                 >
                   <Icon
@@ -222,7 +218,7 @@ export function OnboardingStepServices({
                     style={{ color: "var(--ria-gold)" }}
                   />
                 </span>
-                <span className="min-w-0 flex-1 text-[16px] font-medium leading-5 text-foreground">
+                <span className="min-w-0 flex-1 text-one-label font-medium leading-5 text-foreground">
                   {label}
                 </span>
                 <Checkbox
@@ -238,7 +234,7 @@ export function OnboardingStepServices({
         {showServiceError ? (
           <p
             role="alert"
-            className="text-[13px] leading-5 text-[color:var(--ria-warning-text)]"
+            className="text-one-caption text-[color:var(--ria-danger-text)]"
           >
             Select at least one service to continue.
           </p>
@@ -256,7 +252,7 @@ export function OnboardingStepServices({
                 type="button"
                 aria-pressed={selected}
                 onClick={() => toggleFee(fee)}
-                className="flex h-[46px] flex-1 items-center justify-center rounded-[16px] border text-[14px] transition-colors"
+                className="flex h-11 flex-1 items-center justify-center rounded-[16px] border text-[14px] transition-colors"
                 style={
                   selected
                     ? {
@@ -282,18 +278,18 @@ export function OnboardingStepServices({
         {showFeeError ? (
           <p
             role="alert"
-            className="text-[13px] leading-5 text-[color:var(--ria-warning-text)]"
+            className="text-one-caption text-[color:var(--ria-danger-text)]"
           >
             Select at least one fee structure to continue.
           </p>
         ) : null}
       </div>
 
-      <div className="flex h-[56px] items-center rounded-[16px] border border-[color:var(--ria-divider-outer)] bg-[color:var(--card)] px-[18px]">
-        <span className="text-[16px] text-[color:var(--ria-muted)]">
+      <div className="flex h-11 items-center rounded-[14px] border border-[color:var(--ria-divider-outer)] bg-[color:var(--card)] px-[18px]">
+        <span className="text-one-body text-[color:var(--ria-muted)]">
           Min. Engagement
         </span>
-        <span className="ml-auto pr-2.5 text-[16px] text-[color:var(--ria-faint)]">
+        <span className="ml-auto pr-2.5 text-one-body text-[color:var(--ria-faint)]">
           $
         </span>
         <input
@@ -302,7 +298,7 @@ export function OnboardingStepServices({
           value={minEngagementAmount}
           onChange={(event) => onMinEngagementChange(event.target.value)}
           placeholder="250,000"
-          className="w-24 bg-transparent text-right text-[16px] font-medium tabular-nums text-foreground outline-none placeholder:text-[color:var(--ria-faint)]"
+          className="w-24 bg-transparent text-right text-one-label font-medium tabular-nums text-foreground outline-none placeholder:text-[color:var(--ria-faint)]"
         />
       </div>
 
@@ -318,7 +314,7 @@ export function OnboardingStepServices({
             onClick={() => setBioEditing(true)}
             className="block w-full rounded-[18px] border border-[color:var(--ria-divider-outer)] bg-[color:var(--card)] px-[18px] py-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ria-gold)] focus-visible:ring-offset-2"
           >
-            <span className="block text-[15px] leading-[1.5] text-foreground">
+            <span className="block text-one-body leading-[1.5] text-foreground">
               {bio}
             </span>
           </button>
@@ -333,7 +329,7 @@ export function OnboardingStepServices({
             }}
             onChange={(event) => onBioChange(event.target.value)}
             placeholder="Briefly describe your approach..."
-            className="min-h-[122px] w-full resize-none rounded-[18px] border border-[color:var(--ria-divider-outer)] bg-[color:var(--card)] px-[18px] py-4 text-[15px] leading-[1.5] text-foreground outline-none transition-colors placeholder:text-[color:var(--ria-faint)] focus:border-[color:var(--ria-gold)]"
+            className="min-h-[122px] w-full resize-none rounded-[18px] border border-[color:var(--ria-divider-outer)] bg-[color:var(--card)] px-[18px] py-4 text-one-body leading-[1.5] text-foreground outline-none transition-colors placeholder:text-[color:var(--ria-faint)] focus:border-[color:var(--ria-gold)]"
           />
         )}
       </div>
@@ -347,7 +343,6 @@ export function OnboardingStepServices({
             onChange={onFullStreetAddressChange}
             placeholder="Building, floor, street"
             autoComplete="street-address"
-            dense
           />
           <div className="h-px bg-[color:var(--ria-divider-inner)]" />
           <TextRow
@@ -356,7 +351,6 @@ export function OnboardingStepServices({
             onChange={onAreaLocalityChange}
             placeholder="Area or state"
             autoComplete="address-level1"
-            dense
           />
           <div className="h-px bg-[color:var(--ria-divider-inner)]" />
           <TextRow
@@ -365,7 +359,6 @@ export function OnboardingStepServices({
             onChange={onCityChange}
             placeholder="City"
             autoComplete="address-level2"
-            dense
           />
           <div className="h-px bg-[color:var(--ria-divider-inner)]" />
           <TextRow
@@ -375,7 +368,6 @@ export function OnboardingStepServices({
             placeholder="PIN / ZIP"
             inputMode="numeric"
             autoComplete="postal-code"
-            dense
           />
         </SettingsGroup>
 

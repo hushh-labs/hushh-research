@@ -22,7 +22,7 @@ flowchart TB
 
 | Workstream | Focus |
 | --- | --- |
-| [Private-agent runtime evolution](personal-agent/README.md) | Hardware microVM suspend/resume (Google ACE & Kata), standalone Browser workspace, and portable sandbox pools |
+| [Private-agent runtime evolution](personal-agent/README.md) | Agent Sandbox reliability, evaluation of Google Agent Compute Engine, standalone Browser workspace, and portable sandbox pools |
 | [Active implementation plans](implementation/README.md) | Active-only queue for in-flight multi-PR plans and specs (completed plans distilled into Architecture) |
 | [On-device research](on-device/README.md) | Local-device capacity, quantized open-weight models, and packaging research |
 | [Identity assurance](identity-assurance/README.md) | Identity verification and assurance tier designs |
@@ -31,7 +31,7 @@ flowchart TB
 
 ## Further reading
 
-- [Agent Sandbox microVM pool and standalone Terminal](personal-agent/agent-sandbox-microvm-plan.md)
+- [Agent Sandbox pool and standalone Terminal](personal-agent/agent-sandbox-plan.md)
 - [Apple a plus](apple-a-plus/README.md)
 - [Email Agent: Inbox Nudges & A2A (`feat/email-a2a`)](email-agent-nudges-plan.md)
 - [Independent Email OTP and Microsoft Sign-In Plan](independent-email-otp-and-microsoft-sign-in-plan.md)

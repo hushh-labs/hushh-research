@@ -5,7 +5,7 @@ import { Code2, Lock, RefreshCw } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiService } from "@/lib/services/api-service";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 const DEFAULT_WORKSPACE_ID = "ws_default";
 

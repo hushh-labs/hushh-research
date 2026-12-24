@@ -18,6 +18,7 @@ import {
   BOOT_WAKE_ROTATE_START_MS,
   createShuffledWakeOrder,
   isBootSurfaceShown,
+  shouldRotateBootWakeMessages,
   type BootPhase,
   type BootStage,
 } from "@/lib/boot/boot-sequence";
@@ -28,7 +29,7 @@ import {
   startBootSurface,
   useBootSurfaceState,
 } from "@/lib/boot/boot-surface-store";
-import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 
 /**
  * The one boot surface.
@@ -71,6 +72,7 @@ function useRotatingWakeMessage(active: boolean): string {
 
   useIsomorphicLayoutEffect(() => {
     if (!active) {
+      setIndex(0);
       return;
     }
     const drawNext = (): number => {
@@ -138,12 +140,14 @@ export function BootScene({
   contained = false,
 }: BootSceneProps) {
   const titleId = useId();
-  const wakeMessage = useRotatingWakeMessage(active);
+  const rotateWakeMessages = active && shouldRotateBootWakeMessages(stage);
+  const wakeMessage = useRotatingWakeMessage(rotateWakeMessages);
   const [displayMessage, setDisplayMessage] = useState(wakeMessage);
   const [messageVisible, setMessageVisible] = useState(true);
 
   useIsomorphicLayoutEffect(() => {
-    if (!active) {
+    if (!rotateWakeMessages) {
+      setDisplayMessage(BOOT_TITLE);
       setMessageVisible(true);
       return;
     }
@@ -162,7 +166,7 @@ export function BootScene({
       setMessageVisible(true);
     }, 110);
     return () => window.clearTimeout(timer);
-  }, [active, wakeMessage, displayMessage]);
+  }, [rotateWakeMessages, wakeMessage, displayMessage]);
 
   return (
     <section

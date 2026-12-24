@@ -446,3 +446,59 @@ async def test_failed_stop_retires_only_the_failed_link(monkeypatch, timeout, br
     assert link.replaced and not link.pending and link.busy_request_id is None
     assert await broker.get(KEY) is not link and broker.is_linked(KEY)
     assert replacement.closed == [] and replacement.sent == []
+
+
+async def test_a_burst_of_small_deltas_reaches_the_reader_in_order():
+    """One network read can hold more frames than the buffer, before the reader runs."""
+    broker = pb.PuppyBroker()
+    await _link(broker, _Socket())
+    reply = asyncio.create_task(_collect(broker, _request()))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    for index in range(pb.MAX_PENDING_FRAMES * 6):
+        await broker.deliver(
+            KEY, {"type": "inference.delta", "requestId": "r1", "text": str(index)}
+        )
+    await broker.deliver(KEY, {"type": "inference.done", "requestId": "r1"})
+
+    frames = await asyncio.wait_for(reply, timeout=2)
+    assert [f["text"] for f in frames[:-1]] == [str(i) for i in range(pb.MAX_PENDING_FRAMES * 6)]
+    assert frames[-1]["type"] == "inference.done"
+
+
+async def test_losing_the_link_with_a_full_buffer_fails_the_reply_at_once():
+    broker = pb.PuppyBroker()
+    link = await _link(broker, _Socket())
+    reply = broker.dispatch(KEY, _request())
+    first = asyncio.ensure_future(anext(reply))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    for _ in range(pb.MAX_PENDING_FRAMES):
+        await broker.deliver(KEY, {"type": "inference.delta", "requestId": "r1", "text": "x"})
+
+    await broker.remove(KEY, link)
+
+    frames = [await asyncio.wait_for(first, timeout=1)]
+    async with asyncio.timeout(1):
+        frames += [frame async for frame in reply]
+    assert frames[-1]["code"] == "PUPPY_OFFLINE"
+
+
+async def test_a_reader_that_stops_reading_fails_its_reply_and_keeps_the_link(monkeypatch):
+    monkeypatch.setattr(pb, "BUFFER_WAIT_SECONDS", 0.02)
+    broker, socket = pb.PuppyBroker(), _Socket()
+    link = await _link(broker, socket)
+    reply = broker.dispatch(KEY, _request())
+    first = asyncio.ensure_future(anext(reply))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    for _ in range(pb.MAX_PENDING_FRAMES + 2):
+        await broker.deliver(KEY, {"type": "inference.delta", "requestId": "r1", "text": "x"})
+
+    await first
+    async with asyncio.timeout(1):
+        rest = [frame async for frame in reply]
+    assert rest[-1]["code"] == "PUPPY_TIMEOUT"
+    assert {"type": "inference.cancel", "requestId": "r1"} in socket.sent
+    assert await broker.get(KEY) is link and socket.closed == []

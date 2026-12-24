@@ -34,12 +34,36 @@ type PrivateInvitationsResponse = Omit<CalendarInvitationsResponse, "events" | "
 /** A private agent names an invitation by a keyed digest only; there is no calendar id to carry. */
 export const PRIVATE_CALENDAR_ID = "";
 
-export async function readInvitations(params: ReadAuth & InvitationWindow & { timeZone: string; accountId?: string; accountEmail?: string | null }): Promise<CalendarInvitationsResponse & { custody: "private" | "shared" }> {
+export const invitationAccountField = (accountId?: string) => accountId && accountId !== "default" ? { account_id: accountId } : {};
+
+export async function readInvitations(
+  params: ReadAuth & Partial<InvitationWindow> & {
+    timeZone: string;
+    accountId?: string;
+    accountEmail?: string | null;
+    selectedCalendarId?: string;
+    selectedEventId?: string;
+  },
+): Promise<CalendarInvitationsResponse & { custody: "private" | "shared" }> {
   if (!(await sessionUsesPrivateConnectorCustody())) {
-    const result = await GoogleCalendarService.invitations({ ...params, startAt: params.startAt, endAt: params.endAt });
+    const result = await GoogleCalendarService.invitations(params);
     return { ...result, custody: "shared" };
   }
-  const result = await privateScheduleRead<PrivateInvitationsResponse>("calendar/invitations", { time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt }, params);
+  const hasWindow = Boolean(params.startAt && params.endAt);
+  const result = await privateScheduleRead<PrivateInvitationsResponse>("calendar/invitations", {
+    time_zone: params.timeZone,
+    ...(hasWindow ? { start_at: params.startAt, end_at: params.endAt } : {}),
+    ...invitationAccountField(params.accountId),
+  }, params).catch((error: unknown) => {
+    if (params.accountId && params.accountId !== "default" &&
+        error instanceof GoogleCalendarError && error.status === 422 && error.reasonCode === "calendar_window_invalid") {
+      throw new GoogleCalendarError(
+        "This private agent could not check the selected account. If the dates are correct, try again after the agent updates.",
+        error.reasonCode, error.status,
+      );
+    }
+    throw error;
+  });
   if (!result || !Array.isArray(result.events) || !Array.isArray(result.unreadable_calendars)
     || result.events.some(event => typeof event.id !== "string" || !PRIVATE_ID.test(event.id) || !REPLIES.includes(event.response_status) || !Array.isArray(event.conflicts))) {
     throw invalid("Invitations could not be checked.");
@@ -103,7 +127,7 @@ export async function readInvitationDayView(params: ReadAuth & InvitationWindow 
 }): Promise<InvitationDayView> {
   const { event, date } = params;
   const result = params.custody === "private"
-    ? await privateScheduleRead<DayViewResponse>("calendar/invitations/day-view", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, date }, params)
+    ? await privateScheduleRead<DayViewResponse>("calendar/invitations/day-view", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, date, ...invitationAccountField(params.accountId) }, params)
     : await scheduleRead<DayViewResponse>("invitations/day-view", {
       event_id: event.id, calendar_id: event.calendar_id, time_zone: params.timeZone, date,
       ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}),
@@ -137,7 +161,7 @@ export async function readInvitationOpenings(params: ReadAuth & InvitationWindow
 }): Promise<InvitationDayOpenings> {
   const { event, date } = params;
   const result = params.custody === "private"
-    ? await privateScheduleRead<DecisionResponse>("calendar/invitations/decision", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, opening_date: date }, params)
+    ? await privateScheduleRead<DecisionResponse>("calendar/invitations/decision", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, opening_date: date, ...invitationAccountField(params.accountId) }, params)
     : await scheduleRead<DecisionResponse>("invitations/decision", {
       event_id: event.id, calendar_id: event.calendar_id, time_zone: params.timeZone, opening_date: date,
       ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}),
@@ -162,7 +186,7 @@ export async function readInvitationCheck(params: ReadAuth & InvitationWindow & 
 }): Promise<InvitationCheck> {
   const { event } = params;
   const result = params.custody === "private"
-    ? await privateScheduleRead<DecisionResponse>("calendar/invitations/decision", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt }, params)
+    ? await privateScheduleRead<DecisionResponse>("calendar/invitations/decision", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, ...invitationAccountField(params.accountId) }, params)
     : await scheduleRead<DecisionResponse>("invitations/decision", {
       event_id: event.id, calendar_id: event.calendar_id, time_zone: params.timeZone,
       ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}),
@@ -204,7 +228,7 @@ export async function readInvitationHolds(params: ReadAuth & { accountId?: strin
 async function readHoldList(params: ReadAuth & { accountId?: string }): Promise<{ holds: CalendarHold[]; hold_hours: number; enabled?: boolean }> {
   if (!(await sessionUsesPrivateConnectorCustody())) return GoogleCalendarService.holds(params);
   const response = await ApiService.ownerPodRequest("actions/calendar/holds", {
-    method: "POST", cache: "no-store", signal: params.signal, headers: { "Content-Type": "application/json" }, body: "{}",
+    method: "POST", cache: "no-store", signal: params.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(invitationAccountField(params.accountId)),
   }, false, undefined, undefined, params.isEffectCurrent);
   if (!response.ok) throw await calendarError(response, "Holds could not be checked.");
   const result = await response.json() as { holds?: CalendarHold[]; hold_hours?: number; enabled?: boolean };

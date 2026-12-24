@@ -1,6 +1,6 @@
 import * as React from "react";
 
-import { Button as MorphyButton, type ButtonProps } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton, type ButtonProps } from "@hushh/morphy/ui/button";
 import { cn } from "@/lib/utils";
 
 import styles from "./calendar-compact-action.module.css";

@@ -231,7 +231,7 @@ describe("AgentTurnStreamPanel", () => {
     expect(liveActivity).toHaveAttribute("aria-expanded", "false");
     expect(liveActivity).toHaveTextContent(/4 threads found\./);
     fireEvent.click(liveActivity);
-    expect(screen.getByText("gmail_search_mail")).toHaveAttribute("data-adk-tool-badge", "gmail_search_mail");
+    expect(screen.getByText("Mail search")).toHaveAttribute("data-adk-tool-badge", "gmail_search_mail");
 
     rerender(<AgentTurnStreamPanel streamEvents={[finished]} responseText="Four threads found."
       sources={[{ agentId: "agent_email", label: "Mail", reason: "read" }]}
@@ -242,7 +242,7 @@ describe("AgentTurnStreamPanel", () => {
     const summaryButton = screen.getByRole("button", { name: /Used 2 tools · 0\.4s/i });
     expect(summaryButton).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(summaryButton);
-    expect(screen.getByText("gmail_search_mail")).toBeInTheDocument();
+    expect(screen.getByText("Mail search")).toHaveAttribute("data-adk-tool-badge", "gmail_search_mail");
     expect(screen.getByText("4 threads found.")).toBeInTheDocument();
     expect(screen.getByText("Mail assistant consulted.")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Mail read details" })).not.toBeInTheDocument();
@@ -646,8 +646,8 @@ describe("AgentTurnStreamPanel", () => {
     expect(summary).toHaveAttribute("aria-expanded", "true");
     // Single-domain finished trace renders flat 1-line steps without a redundant nested domain disclosure.
     expect(screen.queryByRole("button", { name: /Google Calendar.*2 steps/i })).not.toBeInTheDocument();
-    expect(screen.getByText("calendar_free_slots")).toHaveAttribute("data-adk-tool-badge", "calendar_free_slots");
-    expect(screen.getByText("propose_calendar_event")).toHaveAttribute("data-adk-tool-badge", "propose_calendar_event");
+    expect(screen.getByText("Free times")).toHaveAttribute("data-adk-tool-badge", "calendar_free_slots");
+    expect(screen.getByText("Calendar proposal")).toHaveAttribute("data-adk-tool-badge", "propose_calendar_event");
     expect(screen.getByText("3 slots found.")).toBeInTheDocument();
     expect(screen.getByText("0.8s")).toBeInTheDocument();
     expect(screen.getByText("0.4s")).toBeInTheDocument();

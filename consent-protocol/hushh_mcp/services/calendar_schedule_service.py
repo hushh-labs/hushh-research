@@ -590,7 +590,15 @@ class CalendarScheduleService:
         return ["primary" if item.get("primary") is True else item["id"] for item in calendars]
 
     async def openings_in_window(
-        self, *, user_id, start_at, end_at, duration_minutes, limit, expected_binding=None
+        self,
+        *,
+        user_id,
+        start_at,
+        end_at,
+        duration_minutes,
+        limit,
+        expected_binding=None,
+        extra_busy_intervals: list[tuple[datetime, datetime]] | None = None,
     ):
         start_at, end_at = self.calendar._read_window(start_at, end_at)
         start, end = datetime.fromisoformat(start_at), datetime.fromisoformat(end_at)
@@ -603,8 +611,14 @@ class CalendarScheduleService:
         busy = await self._busy_intervals(
             user_id=user_id, start=start, end=end, calendar_ids=ids, binding=binding
         )
+        if extra_busy_intervals:
+            busy = GoogleCalendarService.merge_busy_intervals(
+                [*busy, *extra_busy_intervals],
+                range_start=start,
+                range_end=end,
+            )
         from hushh_mcp.services.calendar_booking_store import internal_schedule
-        from hushh_mcp.services.calendar_opening_selection import opening_options
+        from hushh_mcp.services.calendar_opening_selection import upcoming_opening_options
 
         schedule = await internal_schedule(self.calendar, user_id)
         gaps = self._free_gaps(start, end, busy)
@@ -615,7 +629,7 @@ class CalendarScheduleService:
                 for a, b in gaps
                 if a < right and b > left
             ]
-        options = opening_options(gaps, duration_minutes, limit)
+        options = upcoming_opening_options(gaps, duration_minutes, limit, window_start=start)
         await self.calendar._check_read_binding(user_id, binding)
         return {
             "time_min": start_at,

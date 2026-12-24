@@ -75,7 +75,7 @@ vi.mock("@/lib/one-location/location-bus", () => {
 vi.mock("@/lib/one-location/key-bootstrap", () => ({
   bootstrapCurrentUserLocationRecipientKey: mocks.bootstrapKey,
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: mocks.toast }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: mocks.toast }));
 
 import { LocationSetupFlow } from "@/components/location/setup/location-setup-flow";
 import { LocationAccountSettingsResource } from "@/lib/location/account-settings";

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from api.routes.one.calendar_booking_links import safe
 from hushh_mcp.agents.calendar import booking_tools
 from hushh_mcp.one_adk import pod_connector_tools as pod
 from hushh_mcp.services import calendar_link_provider as provider
@@ -23,6 +24,7 @@ from hushh_mcp.services.pod_hub_client import PodHubClient, PodHubUnavailable
         ({"grant_generation": ""}, "coverage_incomplete"),
         ({"access_level": None}, "coverage_incomplete"),
         ({"access_level": "read"}, "calendar_permission_required"),
+        ({"calendar_list_access": False}, "calendar_booking_coverage_required"),
     ],
 )
 async def test_booking_inventory_preserves_grant_diagnosis(monkeypatch, row, reason):
@@ -31,6 +33,7 @@ async def test_booking_inventory_preserves_grant_diagnosis(monkeypatch, row, rea
         "connected": True,
         "status": "connected",
         "grant_generation": "generation",
+        "calendar_list_access": True,
         "access_level": "manage",
     }
     service = SimpleNamespace(
@@ -85,10 +88,10 @@ def grant(level):
             403,
             "calendar_permission_required",
             ("events.readonly", "events"),
-            "calendar_booking_unavailable",
+            "calendar_booking_custody_unavailable",
         ),
         (409, "calendar_no_eligible_account", (), "calendar_no_eligible_account"),
-        (409, "calendar_no_eligible_account", ("events",), "calendar_booking_unavailable"),
+        (409, "calendar_no_eligible_account", ("events",), "calendar_booking_custody_unavailable"),
         (503, "calendar_permission_required", (), "calendar_booking_unavailable"),
         (503, "coverage_incomplete", ("events",), "calendar_booking_unavailable"),
         (403, "GOOGLE_POD_TOKEN_REFUSED", (), "calendar_booking_unavailable"),
@@ -103,7 +106,7 @@ async def test_booking_guidance(booking, status, code, local_grants, expected):
     assert "directive" not in result
     if expected != "calendar_permission_required":
         assert "Do not retry" in result["next_step"]
-        assert "connect" not in result["message"].lower()
+        assert "disconnect" not in result["message"].lower()
         assert "permission" not in result["message"].lower()
     if local.called:
         local.assert_called_once_with("calendar", include_hub_bridge=False)
@@ -147,8 +150,43 @@ async def test_brokered_single_use_review(booking):
         "type": "calendar.review_booking",
         "reviewId": "review",
     }
-    assert result["event"]["max_uses"] == 1
+    assert result["link"]["Uses"] == "Works for one booking"
+    assert "max_uses" not in str(result) and "event" not in result
+    assert "in this chat" in result["message"] and "in Calendar" not in result["message"]
     local.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_review_and_links_speak_plain_words(booking):
+    ctx, post, _ = booking
+    event = {
+        "title": "30 Min Meeting",
+        "duration_minutes": 30,
+        "location_config": {"kind": "google_meet", "value": ""},
+        "max_uses": None,
+        "requires_owner_confirmation": True,
+        "slug": "meeting",
+    }
+    post.return_value = SimpleNamespace(
+        status_code=200, json=lambda: {"data": {"id": "review", "event": event}}
+    )
+    result = await booking_tools.propose_calendar_booking_link(ctx)
+    assert result["link"] == {
+        "Title": "30 Min Meeting",
+        "Length": "30 minutes",
+        "Meeting": "Google Meet",
+        "Uses": "Can be booked more than once",
+        "Approval": "You approve each booking",
+    }
+    links = {
+        "links": [{"id": "l1", "event": event | {"max_uses": 1}, "url": "https://x"}],
+        "bookings": [],
+    }
+    post.return_value = SimpleNamespace(status_code=200, json=lambda: {"data": links})
+    listed = await booking_tools.calendar_booking_links(ctx)
+    assert listed["links"][0]["link"]["Uses"] == "Works for one booking"
+    assert listed["links"][0]["id"] == "l1" and listed["links"][0]["url"] == "https://x"
+    assert "max_uses" not in str(listed) and "slug" not in str(listed)
 
 
 @pytest.mark.asyncio
@@ -160,3 +198,66 @@ async def test_private_only_booking_does_not_cross_custody(booking, monkeypatch)
     assert "directive" not in result
     post.assert_not_called()
     local.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_uses", [None, 2])
+async def test_chat_refuses_a_review_that_loses_the_one_use_limit(booking, max_uses):
+    ctx, post, _ = booking
+    data = {"id": "review", "event": {"max_uses": max_uses}}
+    post.return_value = SimpleNamespace(status_code=200, json=lambda: {"data": data})
+    result = await booking_tools.propose_calendar_booking_link(ctx, settings=EventType(max_uses=1))
+    assert result["reason"] == "calendar_booking_limit_unverified"
+    assert "directive" not in result
+
+
+@pytest.mark.asyncio
+async def test_owner_409_keeps_its_reason_and_guest_409_stays_generic():
+    async def unavailable():
+        raise provider.no_eligible_account()
+
+    owner_response = await safe(unavailable(), owner_action="review")
+    assert owner_response.status_code == 409
+    assert b"calendar_no_eligible_account" in owner_response.body
+    assert b"This time or link is no longer available" not in owner_response.body
+    guest_response = await safe(unavailable())
+    assert guest_response.status_code == 409
+    assert b"calendar_no_eligible_account" not in guest_response.body
+    assert b"This time or link is no longer available" in guest_response.body
+
+
+@pytest.mark.asyncio
+async def test_signed_chat_stages_private_review_only_after_custody_handshake(booking, monkeypatch):
+    from hushh_mcp.services.calendar_pod_booking import PrivateCalendarProvider
+
+    ctx, post, _ = booking
+    accounts = {
+        "default": {
+            "google_email": "private@example.com",
+            "access_level": "manage",
+            "calendar_list_access": True,
+            "grant_generation": "a" * 64,
+        }
+    }
+    inventory = AsyncMock(return_value=accounts)
+    monkeypatch.setattr(PrivateCalendarProvider, "inventory", inventory)
+    post.side_effect = [
+        SimpleNamespace(
+            status_code=200,
+            json=lambda: {"data": {"private_review_required": {"pod_id": "serving-pod"}}},
+        ),
+        SimpleNamespace(
+            status_code=200,
+            json=lambda: {"data": {"id": "pod-review", "event": {"max_uses": 1}}},
+        ),
+    ]
+
+    result = await booking_tools.propose_calendar_booking_link(ctx, settings=EventType(max_uses=1))
+
+    assert result["directive"]["payload"]["reviewId"] == "pod-review"
+    assert result["link"] == {"Uses": "Works for one booking"}
+    inventory.assert_awaited_once_with("owner")
+    first, second = (call.kwargs["json"] for call in post.call_args_list)
+    assert first["calendar_review"] == second["calendar_review"]
+    assert "private_inventory" not in first
+    assert second["private_inventory"] == accounts

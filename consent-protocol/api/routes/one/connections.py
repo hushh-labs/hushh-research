@@ -140,6 +140,7 @@ def connections_directory(
 ):
     del request
     try:
+        kwargs: dict[str, Any] = {"exclude_connected": True} if exclude_connected else {}
         return _service().search_directory(
             firebase_uid,
             query=query,
@@ -148,7 +149,7 @@ def connections_directory(
             audience=audience,
             name_only=name_only,
             typed_search=typed_search,
-            **({"exclude_connected": True} if exclude_connected else {}),
+            **kwargs,
         )
     except Exception as exc:  # noqa: BLE001
         raise _handle(exc) from exc

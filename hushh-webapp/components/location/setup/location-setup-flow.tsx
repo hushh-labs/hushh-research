@@ -49,9 +49,9 @@ import {
   useOsLocationPermission,
   type LocationOsPermission,
 } from "@/lib/location/sharing-state";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { CARD_SURFACE } from "@/lib/morphy-ux/tokens/surfaces";
-import { TaskFlowHeader } from "@/lib/morphy-ux/ui/surface-primitives";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { CARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
+import { TaskFlowHeader } from "@hushh/morphy/ui/surface-primitives";
 import { bootstrapCurrentUserLocationRecipientKey } from "@/lib/one-location/key-bootstrap";
 import { LocationBus } from "@/lib/one-location/location-bus";
 import { resolveLocationRecoveryGuide } from "@/lib/one-location/location-permission-recovery";

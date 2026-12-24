@@ -52,6 +52,8 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Literal, NotRequired, TypedDict
 
 from hushh_mcp.services.pod_commit_log import ObjectStore, PodCommitLog, object_key_segments
+from hushh_mcp.services.pod_custody_port import clear_pod_log_key_cache
+from hushh_mcp.services.pod_memory_document import clear_deletion_fence_cache
 from hushh_mcp.services.pod_object_version import ABSENT, ObjectVersion
 
 #: Plaintext on purpose: it must stay readable after the key is gone. It holds an
@@ -341,10 +343,26 @@ async def _close_fences(store: ObjectStore) -> None:
         COMMANDS_OBJECT,
         MCP_OBJECT,
     )
+    from hushh_mcp.services.pod_fold_checkpoint import ACTION_PROPOSALS_KEY as PROPOSALS_PROJECTION
+    from hushh_mcp.services.pod_fold_checkpoint import CORE_FILES_KEY as CORE_FILES_PROJECTION
+    from hushh_mcp.services.pod_fold_checkpoint import FEEDBACK_KEY as FEEDBACK_PROJECTION
+    from hushh_mcp.services.pod_fold_checkpoint import GMAIL_WATCH_KEY as GMAIL_WATCH_PROJECTION
+    from hushh_mcp.services.pod_fold_checkpoint import GOALS_KEY as GOALS_PROJECTION
+    from hushh_mcp.services.pod_fold_checkpoint import MAIL_STATE_KEY as MAIL_STATE_PROJECTION
+    from hushh_mcp.services.pod_fold_checkpoint import (
+        PERSONAL_LEDGER_KEY as PERSONAL_LEDGER_PROJECTION,
+    )
+    from hushh_mcp.services.pod_fold_checkpoint import PKM_KEY as PKM_PROJECTION
+    from hushh_mcp.services.pod_fold_checkpoint import SCHEDULES_KEY as SCHEDULES_PROJECTION
+    from hushh_mcp.services.pod_fold_checkpoint import (
+        SPECIALIST_CHAT_KEY as SPECIALIST_CHAT_PROJECTION,
+    )
+    from hushh_mcp.services.pod_fold_checkpoint import TASKS_KEY as TASKS_PROJECTION
     from hushh_mcp.services.pod_mail_sync_state import (
         LEDGER_KEY as MAIL_SYNC_PROJECTION,  # noqa: PLC0415
     )
     from hushh_mcp.services.pod_memory_bank import MEMORY_BANK_RECORD_KEY  # noqa: PLC0415
+    from hushh_mcp.services.pod_memory_document import MEMORY_DELETIONS_KEY, MEMORY_DOCUMENT_KEY
     from hushh_mcp.services.pod_recovery_projection import KEY as OWNER_PROJECTION
     from hushh_mcp.services.pod_recovery_projection import LEGACY_KEY as LEGACY_OWNER_PROJECTION
 
@@ -356,6 +374,19 @@ async def _close_fences(store: ObjectStore) -> None:
         LEGACY_OWNER_PROJECTION,
         OWNER_PROJECTION,
         MAIL_SYNC_PROJECTION,
+        FEEDBACK_PROJECTION,
+        CORE_FILES_PROJECTION,
+        TASKS_PROJECTION,
+        SPECIALIST_CHAT_PROJECTION,
+        PKM_PROJECTION,
+        SCHEDULES_PROJECTION,
+        GOALS_PROJECTION,
+        MAIL_STATE_PROJECTION,
+        PERSONAL_LEDGER_PROJECTION,
+        GMAIL_WATCH_PROJECTION,
+        PROPOSALS_PROJECTION,
+        MEMORY_DOCUMENT_KEY,
+        MEMORY_DELETIONS_KEY,
     ):
         await _replace(store, key, ERASED_PROJECTION)
     for key in (COMMANDS_OBJECT, MCP_OBJECT):
@@ -419,10 +450,18 @@ async def crypto_erase(
     records = bound_record_keys(raw, owner_id=owner_id, attempt_id=attempt_id)
     browser = bound_browser_keys(raw, owner_id=owner_id, attempt_id=attempt_id)
     targets = (*owned_objects(wrapped_key_object), *records, *browser)
+    # The tombstone is down: no reader may get the key from process memory again.
+    # Cleared again after the deletes, so a read racing the first clear cannot keep it.
+    clear_pod_log_key_cache()
     deleted = 0
-    for key in targets:
-        deleted += int(await store.delete(key))
+    try:
+        for key in targets:
+            deleted += int(await store.delete(key))
+    finally:
+        clear_pod_log_key_cache()
     await _close_fences(store)
+    # A fresh start counts deletions from zero.
+    clear_deletion_fence_cache()
     return {
         "deleted": deleted,
         "alreadyAbsent": len(targets) - deleted,

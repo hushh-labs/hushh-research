@@ -7,7 +7,7 @@ import { productFontStyle, stripAppFontFaces } from "./product-font";
 export async function buildMailWorkspaceFixture(
   followups = false,
   /** Another entry, and modules replaced for it, for a fixture that shares this build (the private Overview). */
-  options: { entry?: string; aliases?: Record<string, string> } = {},
+  options: { entry?: string; aliases?: Record<string, string>; module?: boolean } = {},
 ) {
   let script: string;
   let css: string;
@@ -20,7 +20,7 @@ export async function buildMailWorkspaceFixture(
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "mail-workspace-"));
   fixtureDir = outDir;
   const boundaries = path.join(root, "e2e/fixtures/mail-workspace-boundaries.tsx");
-    const stubbed = ['next/navigation', '@/lib/consent/use-consent-pending-summary-count', '@/lib/feed/use-feed-unread-count', '@/lib/firebase/config', '@/lib/firebase/auth-context', '@/hooks/use-auth', '@/lib/vault/vault-context', '@/hooks/use-effective-avatar-url', '@/lib/persona/persona-context', '@/lib/capacitor/native-presentation-regions', '@/lib/services/vault-service', '@/lib/flows/delete-account', '@/lib/profile/gmail-connector-store', '@/lib/kai/actions/voice-surface-metadata', '@/lib/agent/local-onboarding-actions', '@/lib/capacitor', '@/lib/services/pre-vault-user-state-service', '@/lib/services/kyc-identity-profile-pkm-service', '@/lib/services/gmail-information-requests-service', '@/components/vault/vault-unlock-dialog', '@/lib/services/api-service'];
+    const stubbed = ['next/navigation', '@/lib/consent/use-consent-pending-summary-count', '@/lib/feed/use-feed-unread-count', '@/lib/firebase/config', '@/lib/firebase/auth-context', '@/hooks/use-auth', '@/lib/vault/vault-context', '@/hooks/use-effective-avatar-url', '@/lib/persona/persona-context', '@/lib/capacitor/native-presentation-regions', '@/lib/services/vault-service', '@/lib/flows/delete-account', '@/lib/profile/gmail-connector-store', '@/lib/finance/actions/voice-surface-metadata', '@/lib/agent/local-onboarding-actions', '@/lib/capacitor', '@/lib/services/pre-vault-user-state-service', '@/lib/services/kyc-identity-profile-pkm-service', '@/lib/services/gmail-information-requests-service', '@/components/vault/vault-unlock-dialog', '@/lib/services/api-service'];
     const receiptResource = path.join(root, 'e2e/fixtures/mail-receipt-resource.ts');
   await build({
     configFile: false,
@@ -57,7 +57,7 @@ export async function buildMailWorkspaceFixture(
         })) : []),
         ...stubbed.map(find => ({ find: new RegExp(`^${find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), replacement: boundaries })),
         { find: '@/lib/services/mail-receipt-resource-service', replacement: receiptResource },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {
@@ -68,10 +68,13 @@ export async function buildMailWorkspaceFixture(
       copyPublicDir: false,
       outDir,
       emptyOutDir: false,
+      // An IIFE replaces import.meta.url with undefined. The PDF preview
+      // needs a real module URL to resolve its bundled, local PDF.js worker.
+      rolldownOptions: options.module ? { output: { codeSplitting: false } } : undefined,
       lib: {
         entry: path.join(root, options.entry ?? (followups ? "e2e/fixtures/mail-followups.tsx" : "e2e/fixtures/mail-workspace.tsx")),
         name: "Fixture",
-        formats: ["iife"],
+        formats: options.module ? ["es"] : ["iife"],
         fileName: () => "fixture.js",
       },
     },

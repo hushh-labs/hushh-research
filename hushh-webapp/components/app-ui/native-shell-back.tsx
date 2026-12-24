@@ -7,10 +7,11 @@ import { customNativePresentationEnabled } from "@/lib/capacitor/native-presenta
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftIcon } from "@/components/icons";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
+import { cn } from "@/lib/utils";
 import { NativeChromeLease, chromeLifecycleEventApplies, chromeInvalidationApplies, getNativeChromeCapabilities, hasOutstandingNativeChrome, supportsNativeChrome, nativeChrome, retireNativeChrome, retireOwnedNativeChrome, measureNativeChromeGeometry } from "@/lib/capacitor/native-chrome";
 import { nativeShellOverlayBlocked, useNativeShellOverlayBlocked } from "@/lib/capacitor/native-navigation";
 import { nativeDocumentId, subscribeNativeSessionPrivacy } from "@/lib/capacitor/session-privacy";
-import { useVoiceSurfaceMetadata, getVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { useVoiceSurfaceMetadata, getVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { isSessionChromeSuppressed, useSessionChromeSuppressed } from "@/lib/auth/use-session-chrome-suppression";
 import { isCurrentNativeControlAppearance, NATIVE_CONTROL_CONTRACT_VERSION, useNativeControlAppearance } from "@/lib/capacitor/native-control-appearance";
 
@@ -260,9 +261,11 @@ function ShellBackPresentation({ label, onBack, owner, context, eligible }: {
     <ShellActionSurface data-workspace-back ref={button} variant="icon" aria-label={label} onClick={onBack}
       disabled={hidden} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined}
       style={{ visibility: hidden ? "hidden" : undefined }}
-      className={customNativePresentationEnabled()
-        ? "!border-transparent !bg-transparent !text-[color:var(--app-accent-deep)] !shadow-none hover:!bg-transparent active:!scale-100"
-        : "!text-[color:var(--app-accent-deep)]"}>
+      className={cn(
+        "h-11 w-11 !text-[color:var(--app-accent-deep)]",
+        customNativePresentationEnabled() &&
+          "!border-transparent !bg-transparent !shadow-none hover:!bg-transparent active:!scale-100",
+      )}>
       <ArrowLeftIcon className="h-5 w-5" />
     </ShellActionSurface>
   </div>;

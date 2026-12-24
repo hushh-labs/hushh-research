@@ -14,20 +14,20 @@ import {
   readChatStatementImportMeta,
   startChatStatementImport,
   subscribeChatStatementImport,
-} from "@/lib/kai/import/chat-statement-import";
-import { STATEMENT_FILE_ACCEPT } from "@/lib/kai/import/statement-upload";
-import { connectVaultPlaid } from "@/lib/kai/plaid-vault/vault-sync";
-import { syncPlaidPostureToPersonalWikiBestEffort } from "@/lib/kai/plaid-vault/wiki-posture-sync";
+} from "@/lib/finance/import/chat-statement-import";
+import { STATEMENT_FILE_ACCEPT } from "@/lib/finance/import/statement-upload";
+import { connectVaultPlaid } from "@/lib/finance/plaid-vault/vault-sync";
+import { syncPlaidPostureToPersonalWikiBestEffort } from "@/lib/finance/plaid-vault/wiki-posture-sync";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { ROUTES } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { cn } from "@/lib/utils";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
 
 const PortfolioReviewView = dynamic(
-  () => import("@/components/kai/views/portfolio-review-view").then(module => module.PortfolioReviewView),
+  () => import("@/components/finance/views/portfolio-review-view").then(module => module.PortfolioReviewView),
 );
 
 const POST_IMPORT_CHIPS = [
@@ -49,6 +49,7 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
   const plaidRequestRef = useRef(0);
   const [reviewOpen, setReviewOpen] = useState(false);
   const autoOpenedOfferRef = useRef<string | null>(null);
+  const consumedReviewRequestRef = useRef<number | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [plaidBusy, setPlaidBusy] = useState(false);
   const [plaidState, setPlaidState] = useState<{
@@ -81,15 +82,29 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
 
   useEffect(() => {
     if (state?.phase === "review") {
-      const key = `${state.userId}:${state.offerId}:${state.fileName}`;
+      const key = `${state.userId}:${state.offerId}:${state.reviewId}:${state.fileName}`;
       if (autoOpenedOfferRef.current !== key) {
         autoOpenedOfferRef.current = key;
         setReviewOpen(true);
       }
-    } else if (!state) {
+    } else {
       autoOpenedOfferRef.current = null;
+      consumedReviewRequestRef.current = null;
+      setReviewOpen(false);
     }
   }, [state]);
+
+  useEffect(() => {
+    const requestedAt = meta?.reviewRequestedAt;
+    if (
+      state?.phase === "review" &&
+      typeof requestedAt === "number" &&
+      consumedReviewRequestRef.current !== requestedAt
+    ) {
+      consumedReviewRequestRef.current = requestedAt;
+      setReviewOpen(true);
+    }
+  }, [meta?.reviewRequestedAt, state?.phase]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -287,7 +302,7 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
                       vaultOwnerToken,
                       forceRefresh: true,
                     }).catch(() => undefined);
-                    markChatStatementSaved(userId, offerId, savedPortfolio?.holdings?.length);
+                    markChatStatementSaved(userId, offerId, savedPortfolio?.holdings?.length, state.reviewId);
                     setReviewOpen(false);
                   }}
                   onReimport={() => {
@@ -326,6 +341,11 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
                   ? "Drop or upload a PDF, CSV, or XLSX brokerage statement, or link your brokerage directly via Plaid. Your holdings stay encrypted in your vault."
                   : "Unlock your vault to upload a statement or link a brokerage account."}
               </p>
+              {unlocked ? (
+                <p className="text-xs text-muted-foreground">
+                  Confirming an import sets it as your active portfolio snapshot while keeping earlier saved statements available under Sources.
+                </p>
+              ) : null}
             </div>
             <input ref={fileInput} hidden type="file" accept={STATEMENT_FILE_ACCEPT} onChange={event => {
               const file = event.currentTarget.files?.[0];
@@ -337,25 +357,27 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
                 type="button"
                 variant="blue"
                 size="standard"
+                className="gap-2"
                 disabled={!unlocked || busy}
                 onClick={() => fileInput.current?.click()}
               >
-                <FileUp aria-hidden="true" className="size-4" />
-                Upload your portfolio
+                <FileUp aria-hidden="true" className="size-4 shrink-0" />
+                <span>Upload your portfolio</span>
               </Button>
               <Button
                 type="button"
                 variant="muted"
                 size="standard"
+                className="gap-2"
                 disabled={!unlocked || busy}
                 onClick={() => void handlePlaidConnect()}
               >
                 {isPlaidBusy ? (
-                  <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" />
+                  <Loader2 aria-hidden="true" className="size-4 shrink-0 motion-safe:animate-spin" />
                 ) : (
-                  <Building2 aria-hidden="true" className="size-4" />
+                  <Building2 aria-hidden="true" className="size-4 shrink-0" />
                 )}
-                {isPlaidBusy ? "Opening Plaid…" : "Link via Plaid"}
+                <span>{isPlaidBusy ? "Opening Plaid…" : "Link via Plaid"}</span>
               </Button>
             </div>
           </div>

@@ -7,7 +7,7 @@ import { unwindBackLayer } from "../../lib/navigation/back-layers";
 
 declare global {
   interface Window {
-    onboardingFixture: { ready: boolean; banner?: boolean };
+    onboardingFixture: { ready: boolean; banner?: boolean; locationUnavailable?: boolean };
     onboardingBack: () => boolean;
   }
 }
@@ -37,7 +37,11 @@ function Harness() {
       onBack={() => setExited(true)}
       onComplete={() => setExited(true)}
       onSkip={() => setExited(true)}
-      onPrepareLocation={async () => { setPoint({ latitude: 19.076, longitude: 72.8777 }); return true; }}
+      onPrepareLocation={async () => {
+        if (window.onboardingFixture.locationUnavailable) return false;
+        setPoint({ latitude: 19.076, longitude: 72.8777 });
+        return true;
+      }}
       place={{
         mapInitial: point,
         address: point ? "12 MG Road, Bengaluru 560001" : null,

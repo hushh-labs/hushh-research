@@ -72,6 +72,7 @@ Use package-local commands only when you are working inside a package on purpose
 <repo-root>/bin/hushh protocol floci
 <repo-root>/bin/hushh sync check-main
 <repo-root>/bin/hushh sync main
+<repo-root>/bin/hushh sync base
 ```
 
 ## Notes
@@ -90,4 +91,5 @@ Use package-local commands only when you are working inside a package on purpose
 - Use `./bin/hushh agents data-model-audit` before treating new tables, durable caches, or runtime DB family changes as production-ready.
 - Use `./bin/hushh protocol floci` (or `consent-protocol/bin/consent-protocol floci`) for sub-100ms Tier-1.5 multi-cloud SDK/HTTP wire verification across AWS, GCP, Azure, and capability-prefix storage gateways before building pod images or running live cloud deploys; Tier-1.5 passes never substitute for live cloud qualification.
 - Use `./bin/hushh agents rca --surface runtime|uat|ci` as the canonical machine-readable RCA surface for core runtime, CI, and UAT release failures.
+- Use `./bin/hushh sync base` to bring a PR branch up to date with `dev` (or `--base uat|main`). It merges the base, resolves conflicts in the generated contract artifacts (the capability graph, action gateway, route index, runtime topology and surface map copies) by regenerating them from the merged sources, and commits with sign-off. Other conflicts stop the command; resolve them, `git add` them, and rerun with `--continue`. The merge queue cannot run this, so a queued PR that conflicts on these files must be synced and queued again.
 - Use `./bin/hushh agents pre-pr` as the canonical pre-PR local mirror of `PR Validation` and `CI Status Gate`; add `--include-advisory` only when you intentionally want the wider readiness lane.

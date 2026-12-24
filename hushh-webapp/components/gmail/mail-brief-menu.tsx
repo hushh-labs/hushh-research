@@ -5,6 +5,7 @@ import { useId, useState, type ReactNode } from "react";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { ChevronRight } from "@/components/icons";
 import { SNOOZE_LABEL, snoozeEnds, type SnoozePreset } from "@/lib/mail/mail-reminder-model";
+import mailStyles from "./mail-workspace.module.css";
 import styles from "./mail-brief-menu.module.css";
 
 /** The small dialog the "…" buttons open: a title and a short list of what can be done. */
@@ -24,11 +25,13 @@ export function BriefDialog({
   return (
     <AdaptiveDetailSurface
       open={open}
+      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
       onOpenChange={onOpenChange}
       title={title}
       description={description}
       // In the middle of the screen on a phone as well, never up from the bottom.
       mobilePresentation="dialog"
+      desktopMaxWidthClassName="sm:!max-w-[560px]"
       headerTextOverflow="wrap"
     >
       {children}
@@ -126,6 +129,7 @@ export function WhenChoices({
   onPick,
   latest,
   customLabel = "Choose date and time",
+  onBack,
 }: {
   options: WhenOption[];
   now: Date;
@@ -134,6 +138,7 @@ export function WhenChoices({
   /** A time after this is never accepted (a reminder is never later than the date it is about). */
   latest?: Date;
   customLabel?: string;
+  onBack?: () => void;
 }) {
   const [custom, setCustom] = useState(false);
   const [value, setValue] = useState(() => localInput(new Date(now.getTime() + 3_600_000)));
@@ -178,11 +183,14 @@ export function WhenChoices({
     );
   }
   return (
+    <>
     <MenuList label="When">
       {options.map((option) => (
         <MenuItem key={option.key} label={option.label} note={option.note} disabled={busy} onSelect={() => onPick(option.when)} testId={`when-${option.key}`} />
       ))}
       <MenuItem label={customLabel} disabled={busy} onSelect={() => setCustom(true)} testId="when-custom" />
     </MenuList>
+    {onBack ? <button type="button" className={styles.quiet} disabled={busy} onClick={onBack}>Back</button> : null}
+    </>
   );
 }

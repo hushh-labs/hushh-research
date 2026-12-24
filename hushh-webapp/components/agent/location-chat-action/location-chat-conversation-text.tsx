@@ -2,7 +2,7 @@ import { OneChatBubble } from "@/components/agent/chat-message-styles";
 import type { AgentMessage } from "@/components/agent/workspace/agent-message-transforms";
 
 export function LocationChatConversationText({ message, text }: {
-  message: Pick<AgentMessage, "id" | "status" | "sentAtMs">;
+  message: Pick<AgentMessage, "id" | "status" | "sentAtMs" | "restoredFromHistory">;
   text: string;
 }) {
   if (!text) return null;
@@ -11,7 +11,10 @@ export function LocationChatConversationText({ message, text }: {
       data-message-role="assistant"
       data-message-id={message.id}
       data-message-status={message.status}
-      data-agent-settled-row={message.status !== "streaming" ? "true" : undefined}
+      // Only off-screen restored history rows opt into content-visibility:auto;
+      // toggling it on a live row right at stream completion inflates the row to
+      // contain-intrinsic-size:88px (+34.5px) and drops the first click on pills below.
+      data-agent-settled-row={message.restoredFromHistory ? "true" : undefined}
       data-message-sent-at={message.sentAtMs ? new Date(message.sentAtMs).toISOString() : undefined}
       className="motion-step-enter flex w-full items-start justify-start"
     >

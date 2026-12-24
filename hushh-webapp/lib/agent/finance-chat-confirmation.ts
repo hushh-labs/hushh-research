@@ -1,6 +1,6 @@
 import { executeAgentGatewayAction } from "@/lib/agent/agent-action-runtime";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 
 type ConfirmationContext = Pick<Parameters<typeof executeAgentGatewayAction>[0],
   "userId" | "router" | "appRuntimeState" | "surfaceMetadata" | "hasPortfolioData" |

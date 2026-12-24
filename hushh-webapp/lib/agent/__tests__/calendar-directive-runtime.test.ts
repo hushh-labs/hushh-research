@@ -14,7 +14,8 @@ vi.mock("@/lib/services/todo-list-pkm-service", () => ({
   createTodo: vi.fn(),
 }));
 
-import { runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
+import { calendarFailureText, runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
+import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
 import { readPrivateCalendarReplyStatus } from "@/lib/services/private-google-connections";
 import {
@@ -181,5 +182,26 @@ describe("runCalendarDirective", () => {
       ),
     ).rejects.toThrow("Calendar review is incomplete");
     expect(GoogleCalendarService.executeProposal).not.toHaveBeenCalled();
+  });
+});
+
+describe("calendarFailureText (R207-12: Add to Calendar names its cause)", () => {
+  it.each([
+    [new GoogleCalendarError("Google Calendar request could not be completed", "calendar_unavailable", 502), /didn.t confirm/i],
+    [new GoogleCalendarError("Google connection needs reauthorization", null, 401), /reconnect/i],
+    [new GoogleCalendarError("Google Calendar permission is insufficient", "calendar_permission_required", 403), /permission/i],
+    [new GoogleCalendarError("Google Calendar is rate limited", "calendar_rate_limited", 429), /busy/i],
+    [new GoogleCalendarError("Calendar proposal expired, was already used, or needs a new review", null, 409), /prepare/i],
+    [new TypeError("Load failed"), /connection/i],
+  ])("explains %s in plain words without codes", (error, cause) => {
+    const text = calendarFailureText(error);
+    expect(text).toMatch(cause);
+    expect(text).not.toMatch(/calendar_[a-z_]+|\b(401|403|409|429|502)\b|Load failed/);
+  });
+
+  it("keeps a plain cause the app itself wrote", () => {
+    expect(calendarFailureText(new Error("The conversation changed before scheduling."))).toBe(
+      "The conversation changed before scheduling.",
+    );
   });
 });

@@ -6,9 +6,9 @@ import {
   evaluateKaiActionAvailability,
   getKaiActionById,
   type KaiActionDefinition,
-} from "@/lib/kai/actions/kai-action-gateway";
-import type { AppRuntimeState } from "@/lib/kai/actions/voice-types";
-import type { VoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/finance-action-gateway";
+import type { AppRuntimeState } from "@/lib/finance/actions/voice-types";
+import type { VoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 /**
  * contracts/kai/capability-guard-coverage.v1.json is the registry of every

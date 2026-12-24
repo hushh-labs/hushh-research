@@ -26,14 +26,14 @@ import type { NativeSessionPrivacyState } from "@/lib/capacitor/session-privacy"
 import { snapshotValidatedAuthSessionOwner, publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { areScheduledTasksAvailable, PodScheduledTasksClient } from "@/lib/services/pod-scheduled-tasks";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 const api = vi.hoisted(() => ({ getComputerUseAdmission: vi.fn(), ownerCredentialSealContext: vi.fn(), ownerPodRequest: vi.fn(), apiFetch: vi.fn(), owner: "owner" }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: api }));
 vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getCurrentUser: () => ({ uid: api.owner }) } }));
 
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: { promise: (promise: Promise<unknown>) => promise, error: vi.fn(), info: vi.fn() },
 }));
 
@@ -139,7 +139,7 @@ it("halts in-place on Stop while running and renders a compact receipt on Close"
   fireEvent.click(stop);
   await waitFor(() => expect(api.control).toHaveBeenCalledWith(binding, "halt", 1, expect.any(AbortSignal)));
   const close = await screen.findByRole("button", { name: "Close" });
-  expect(screen.getByRole("button", { name: "Resume agent" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Give control to One" })).toBeEnabled();
   fireEvent.click(close);
   await waitFor(() => expect(api.control).toHaveBeenCalledWith(binding, "cancel", 2, expect.any(AbortSignal)));
   expect(await screen.findByTestId("browser-compact-receipt")).toHaveTextContent("Browser task closed.");
@@ -296,6 +296,17 @@ describe("private browser control", () => {
     await waitFor(() => expect(discover).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
     expect(start).not.toHaveBeenCalled();
+  });
+
+  it("shows an unreadable task list on first visit instead of an empty one", async () => {
+    const discover = vi.spyOn(ComputerUseClient.prototype, "tasks")
+      .mockRejectedValueOnce(new Error("BROWSER_TASK_DISCOVERY_UNAVAILABLE"))
+      .mockResolvedValueOnce([]);
+    render(<ComputerUseActiveTasks ownerId="owner" refreshKey={0} route="/one" />);
+    expect(await screen.findByRole("status")).toHaveTextContent("Couldn’t load your browser tasks");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(discover).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   });
 
   it("does not show unusable Browser controls on an ordinary Shared chat visit", async () => {
@@ -751,6 +762,64 @@ describe("private browser control", () => {
     expect(api.watchFrames).not.toHaveBeenCalled();
   });
 
+  it("offers one handback after takeover and waits for confirmed agent ownership", async () => {
+    const wire = transport();
+    let confirm!: (receipt: ComputerUseSnapshot) => void;
+    wire.releaseControl = vi.fn(() => new Promise<ComputerUseSnapshot>((resolve) => { confirm = resolve; }));
+    render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Take control" }));
+    const release = await screen.findByRole("button", { name: "Give control to One" });
+    expect(screen.queryByRole("button", { name: "Resume agent" })).toBeNull();
+    expect(screen.getByTestId("browser-control-ownership-badge")).toHaveTextContent("In control");
+    fireEvent.click(release);
+    expect(release).toBeDisabled();
+    expect(wire.releaseControl).toHaveBeenCalledWith(binding, 2, expect.any(AbortSignal));
+    expect(screen.getByTestId("browser-control-ownership-badge")).toHaveTextContent("In control");
+    await act(async () => confirm(snapshot({ controlEpoch: 3, revision: 3 })));
+    expect(screen.getByTestId("browser-control-ownership-badge")).toHaveTextContent("One is browsing");
+    expect(screen.getByRole("button", { name: "Take control" })).toBeEnabled();
+    expect(wire.control).toHaveBeenCalledOnce();
+  });
+
+  it.each(["preview", "card"])("rechecks failed handback from the %s without replaying it", async (surface) => {
+    const wire = transport();
+    const owner = snapshot({ phase: "needs_owner", controlOwner: "owner", controlEpoch: 2, revision: 2 });
+    vi.mocked(wire.read).mockResolvedValueOnce(owner).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(owner);
+    vi.mocked(wire.control).mockRejectedValueOnce(new Error("lost receipt"))
+      .mockResolvedValueOnce(snapshot({ controlEpoch: 3, revision: 3 }));
+    render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+    if (surface === "preview") fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Give control to One" }));
+    const check = await screen.findByRole("button", { name: "Check again" });
+    await waitFor(() => expect(check).toBeEnabled());
+    expect(morphyToast.error).toHaveBeenCalledWith(expect.stringContaining("confirm handing control back"));
+    expect(wire.control).toHaveBeenCalledOnce();
+    expect(wire.control).toHaveBeenCalledWith(binding, "resume", 2, expect.any(AbortSignal));
+    expect(wire.read).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Give control to One" })).toBeNull();
+    if (surface === "preview") expect(screen.getByTestId("browser-control-ownership-badge")).toHaveTextContent("Unconfirmed");
+    fireEvent.click(check);
+    fireEvent.click(await screen.findByRole("button", { name: "Give control to One" }));
+    expect(await screen.findByRole("button", { name: surface === "preview" ? "Take control" : "Stop" })).toBeEnabled();
+    expect(wire.control).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps handback blocked in both views until pending downloads are saved", async () => {
+    const wire = transport();
+    vi.mocked(wire.read).mockResolvedValue(snapshot({
+      phase: "needs_owner",
+      controlOwner: "owner",
+      downloads: [{ id: "1".repeat(32), name: "report.pdf", size: 12, sha256: "c".repeat(64), mimeType: "application/pdf" }],
+    }));
+    render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+    expect(await screen.findByRole("button", { name: "Give control to One" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
+    expect(screen.getByRole("button", { name: "Give control to One" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Resume agent" })).toBeNull();
+    expect(wire.control).not.toHaveBeenCalled();
+  });
+
   it("closing the preview stops observation without silently handing control back", async () => {
     const api = transport();
     const context = { clearRect: vi.fn(), drawImage: vi.fn() };
@@ -759,7 +828,7 @@ describe("private browser control", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
     await waitFor(() => expect(api.watchFrames).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Take control" }));
-    await screen.findByRole("button", { name: "Resume agent" });
+    await screen.findByRole("button", { name: "Give control to One" });
     const signal = vi.mocked(api.watchFrames).mock.calls.at(-1)?.[1];
     act(() => fireEvent.click(screen.getByRole("button", { name: "Close browser preview" })));
     expect(signal?.aborted).toBe(true);
@@ -1059,7 +1128,7 @@ it("keeps protected-entry status live while stopping all preview frames", async 
   const wire = transport();
   vi.mocked(wire.read).mockResolvedValue(snapshot({ credentialEntryActive: true, inputPending: true }));
   const view = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
-  await screen.findByText("Signing in privately. AI screen viewing is paused.");
+  await screen.findByText("Signing in. One pauses while you sign in.");
   expect(wire.watchFrames).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled();
   vi.mocked(wire.read).mockResolvedValue(snapshot({ revision: 2, credentialEntryActive: false, code: "BROWSER_CREDENTIAL_SUBMITTED" }));
@@ -1382,7 +1451,7 @@ it("keeps Take control enabled and Review request visible on Browser tab during 
   );
   fireEvent.click(takeControl);
   await waitFor(() =>
-    expect(within(dock).getByRole("button", { name: "Resume agent" })).toBeEnabled(),
+    expect(within(dock).getByRole("button", { name: "Give control to One" })).toBeEnabled(),
   );
   view.unmount();
 });
@@ -1867,4 +1936,105 @@ it("keeps browser status chip title on a single line and auto-reconnects transie
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("uses plain human sign-in copy without internal security machinery wording", async () => {
+  const wire = transport();
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "needs_owner",
+      controlOwner: "agent",
+      approvedOrigins: [],
+    }),
+  );
+  const view = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+  const entryCard = await screen.findByTestId("browser-protected-entry-card");
+  expect(entryCard).toHaveTextContent("Sign in to continue");
+  expect(entryCard).toHaveTextContent("One pauses while you sign in.");
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+  expect(view.container.textContent).not.toMatch(
+    /Protected sign-in|Model screen viewing|Sign in privately/i,
+  );
+  view.unmount();
+});
+
+it("shows clean idle timeout recovery copy and an actionable Continue session button", async () => {
+  const wire = transport();
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "unavailable",
+      capability: "ready",
+      controlOwner: "stopped",
+      code: "BROWSER_IDLE_CLOSED",
+      summary: "The browser was idle for too long and closed.",
+    }),
+  );
+  const onLaunchBrowser = vi.fn();
+  const view = render(
+    <ComputerUseTaskCard
+      binding={binding}
+      transport={wire}
+      onLaunchBrowser={onLaunchBrowser}
+    />,
+  );
+  expect(await screen.findByText("Browser · Timed out")).toBeVisible();
+  expect(screen.getByText("This session timed out. Continue where you left off.")).toBeVisible();
+  expect(screen.queryByText(/idle for too long/i)).toBeNull();
+
+  const continueBtn = screen.getByRole("button", { name: "Continue session" });
+  expect(continueBtn).toBeEnabled();
+  fireEvent.click(continueBtn);
+  expect(onLaunchBrowser).toHaveBeenCalledOnce();
+  view.unmount();
+
+  // Standalone timed-out card without onLaunchBrowser still exposes an actionable Continue session button.
+  const standaloneView = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+  const standaloneContinue = await screen.findByTestId("browser-continue-session");
+  expect(standaloneContinue).toBeEnabled();
+  expect(standaloneContinue).toHaveTextContent("Continue session");
+  standaloneView.unmount();
+});
+
+it("renders Browser task summary markdown cleanly and supports BROWSER_AGENT_STANDBY handback", async () => {
+  const wire = transport();
+  const releaseControl = vi.fn().mockResolvedValue(
+    snapshot({
+      phase: "needs_owner",
+      capability: "ready",
+      controlOwner: "agent",
+      controlEpoch: 3,
+      goalCompleted: true,
+      code: "BROWSER_AGENT_STANDBY",
+      summary: "**Download & Platform Sections:**\n- **Desktop:** Buttons for `macOS` and `Windows`.",
+    }),
+  );
+  wire.releaseControl = releaseControl;
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "needs_owner",
+      capability: "ready",
+      controlOwner: "owner",
+      controlEpoch: 2,
+      goalCompleted: true,
+      summary: "**Download & Platform Sections:**\n- **Desktop:** Buttons for `macOS` and `Windows`.",
+    }),
+  );
+  const view = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+  const summaryEl = await screen.findByTestId("browser-task-summary");
+  // Raw markdown syntax must be rendered, never printed as literal asterisks/backticks.
+  expect(summaryEl.textContent).not.toContain("**Download");
+  expect(summaryEl.querySelector("strong")?.textContent).toContain("Download & Platform Sections:");
+  expect(summaryEl.querySelector("code")?.textContent).toBe("macOS");
+
+  // Owner in control on a finished browser still gets an enabled Give control to One button.
+  const giveBack = screen.getByRole("button", { name: "Give control to One" });
+  expect(giveBack).toBeEnabled();
+  fireEvent.click(giveBack);
+  await waitFor(() => expect(releaseControl).toHaveBeenCalledOnce());
+
+  // Standby keeps live preview wording calm without showing a protected sign-in prompt.
+  expect(await screen.findByText("Browser · Ready for One")).toBeVisible();
+  expect(screen.queryByTestId("browser-protected-entry-card")).toBeNull();
+  expect(screen.getByRole("button", { name: "Take control" })).toBeVisible();
+  view.unmount();
 });

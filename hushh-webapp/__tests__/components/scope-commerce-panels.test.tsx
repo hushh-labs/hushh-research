@@ -21,7 +21,7 @@ import { ScopeCommerceTimeline } from "@/components/consent/scope-commerce-timel
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { resolveLocalOnboardingHandler } from "@/lib/agent/local-onboarding-actions";
-import { getVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { getVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { COMMERCE_RETURN_EVENT } from "@/lib/services/scope-commerce-browser";
 import { commerceMoneyButtonName } from "../../../.agents/skills/reviewer-app-testing/scripts/scope-commerce-rehearsal-contract.mjs";

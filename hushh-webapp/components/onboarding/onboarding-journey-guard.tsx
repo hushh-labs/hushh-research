@@ -2,7 +2,7 @@
 
 import { hasExplicitIncompleteSetup } from "@/lib/onboarding/onboarding-journey-phase";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Capacitor } from "@capacitor/core";
 
@@ -11,7 +11,6 @@ import { SessionVerificationRecovery } from "@/components/auth/session-verificat
 import { useAuth } from "@/hooks/use-auth";
 import { useSessionHydration } from "@/lib/auth/use-session-hydration";
 import {
-  buildOneSetupCloudRoute,
   buildOneSetupRoute,
   isOneSetupCapabilityRoute,
   isCapabilityOnboardingRoute,
@@ -153,14 +152,17 @@ export function OnboardingJourneyGuard({
     null,
   );
 
-  // Read query/hash from window at redirect time instead of useSearchParams:
-  // this guard wraps every route (including the 404 shell) and a CSR bailout
-  // from useSearchParams would break static prerender of /_not-found. The
-  // href is only consumed client-side inside the effect below.
-  const currentHref = useMemo(() => {
+  // Read query/hash from window after commit (inside effects) instead of during
+  // render: in Next.js App Router transitions, `usePathname()` can render the
+  // next pathname before `window.location.search` updates on client `router.push`,
+  // which previously dropped query params like `?locationChatSetup=...` on
+  // `/one/welcome?return_to=...` redirects. Also avoids `useSearchParams` so
+  // static prerender of `/_not-found` stays clean.
+  const readCurrentHref = useCallback(() => {
     if (typeof window === "undefined") return pathname;
     return `${pathname}${window.location.search}${window.location.hash}`;
   }, [pathname]);
+  const currentHref = useMemo(() => readCurrentHref(), [readCurrentHref]);
   const cachedState = userId
     ? (PreVaultUserStateService.getCachedBootstrapState?.(userId) ?? null)
     : null;
@@ -259,7 +261,7 @@ export function OnboardingJourneyGuard({
         // resolve completed entries to the capability workspace.
         if (shouldEjectSetupSurface) {
           const completionTarget = resolveOneSetupCompletionTarget(
-            new URL(currentHref, "https://one.local").searchParams.get("return_to"),
+            new URL(readCurrentHref(), "https://one.local").searchParams.get("return_to"),
             PreVaultSensitiveDraftService.hasFinanceIntent(userId),
           );
           if (redirectTargetRef.current !== completionTarget) {
@@ -281,7 +283,7 @@ export function OnboardingJourneyGuard({
       const needsWelcomeBootstrap = verifyWelcome && !cachedState;
       function redirectPendingWelcome(state: PreVaultUserState): boolean {
         if (verifyWelcome && state.setupCompleted === true && state.initialContactsWelcomeAcknowledged === false && normalizedGuardPathname !== ROUTES.ONE_WELCOME) {
-          const target = buildInitialContactsWelcomeRoute(safeWorldModelInvitationReturnPath(currentHref, userId));
+          const target = buildInitialContactsWelcomeRoute(safeWorldModelInvitationReturnPath(readCurrentHref(), userId));
           if (redirectTargetRef.current !== target) {
             redirectTargetRef.current = target;
             setRedirecting(true);
@@ -383,12 +385,10 @@ export function OnboardingJourneyGuard({
           return;
         }
 
-        const invitationReturnPath = safeWorldModelInvitationReturnPath(currentHref, userId);
-        const redirectTarget = isPooledSandboxSwitchAvailable()
-          ? buildOneSetupCloudRoute(invitationReturnPath)
-          : buildOneSetupRoute({
-              returnTo: invitationReturnPath,
-            });
+        const invitationReturnPath = safeWorldModelInvitationReturnPath(readCurrentHref(), userId);
+        const redirectTarget = buildOneSetupRoute({
+          returnTo: invitationReturnPath,
+        });
         if (redirectTargetRef.current === redirectTarget) {
           return;
         }
@@ -451,6 +451,7 @@ export function OnboardingJourneyGuard({
     pathname,
     normalizedGuardPathname,
     persistentSetupResolved,
+    readCurrentHref,
     retryNonce,
     router,
     sessionVerificationRequired,

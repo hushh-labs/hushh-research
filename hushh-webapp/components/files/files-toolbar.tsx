@@ -123,8 +123,8 @@ export function FilesToolbar({
             size="icon-touch"
             aria-label="File settings"
             onClick={onSettings}
-            disabled={loading || locked}
-            className="size-9 rounded-full"
+            disabled={locked}
+            className="rounded-full"
           >
             <Settings2 className="size-4" />
           </Button>
@@ -161,7 +161,7 @@ export function FilesToolbar({
             placeholder="Search files and wiki"
             value={query}
             onChange={(e) => onQuery(e.target.value)}
-            className="h-10 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] pl-10 pr-4 text-[16px] shadow-none sm:text-[14px]"
+            className="h-11 rounded-[14px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] pl-10 pr-4 text-[16px] shadow-none sm:text-[14px]"
           />
         </div>
         ) : null}
@@ -187,10 +187,9 @@ export function FilesToolbar({
             <Plus className="size-4" />
           </Button>
           <Button
-            size="compact"
+            size="prominent"
             disabled={trash || loading || locked || blocked}
             onClick={onUpload}
-            className="h-10 rounded-full px-4 text-[13.5px] font-semibold"
           >
             <Upload className="size-3.5" />
             Upload

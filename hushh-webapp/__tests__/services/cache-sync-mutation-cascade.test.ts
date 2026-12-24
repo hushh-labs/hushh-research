@@ -3,16 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@capacitor/core", () => ({
   Capacitor: { isNativePlatform: () => false },
 }));
-vi.mock("@/lib/kai/kai-financial-resource", () => ({
+vi.mock("@/lib/finance/finance-financial-resource", () => ({
   KaiFinancialResourceService: { invalidate: vi.fn() },
 }));
 vi.mock("@/lib/pkm/pkm-domain-resource", () => ({
   PkmDomainResourceService: { invalidateDomain: vi.fn() },
 }));
-vi.mock("@/lib/kai/kai-market-home-resource", () => ({
+vi.mock("@/lib/finance/finance-market-home-resource", () => ({
   KaiMarketHomeResourceService: { invalidateUser: vi.fn() },
 }));
-vi.mock("@/lib/kai/kai-market-news-resource", () => ({
+vi.mock("@/lib/finance/finance-market-news-resource", () => ({
   KaiMarketNewsResourceService: { invalidateUser: vi.fn() },
 }));
 vi.mock("@/lib/services/unlock-warm-orchestrator", () => ({

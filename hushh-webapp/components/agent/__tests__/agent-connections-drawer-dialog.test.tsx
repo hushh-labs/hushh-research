@@ -118,4 +118,145 @@ describe("chat drawer dialog layering", () => {
     expect(screen.queryByRole("dialog", { name: "Connectors", exact: true })).toBeNull();
     expect(focus).not.toHaveBeenCalled();
   });
+
+  it("never auto-focuses search input on drawer open even when search precedes New chat in DOM order", async () => {
+    const trigger = { current: null };
+    render(
+      <AgentConnectionsDrawer
+        open
+        onOpenChange={vi.fn()}
+        mode="chats"
+        triggerRef={trigger}
+        externalModalOpen={false}
+        chats={
+          <div data-agent-history-search-controls>
+            <input type="search" aria-label="Search chats" />
+            <button type="button" data-chat-new-button>
+              New chat
+            </button>
+          </div>
+        }
+        connections={null}
+      />,
+    );
+    const searchInput = await screen.findByRole("searchbox", { name: "Search chats" });
+    const newChatButton = screen.getByRole("button", { name: "New chat" });
+    await waitFor(() => expect(newChatButton).toHaveFocus());
+    expect(searchInput).not.toHaveFocus();
+  });
+
+  it("prioritizes Connectors, then New chat, then Close, then Controls, and falls back to the non-editable dialog panel without focusing search", async () => {
+    const trigger = { current: null };
+
+    // 1. Connectors wins over New chat and Search.
+    const view1 = render(
+      <AgentConnectionsDrawer
+        open
+        onOpenChange={vi.fn()}
+        mode="chats"
+        triggerRef={trigger}
+        externalModalOpen={false}
+        chats={
+          <>
+            <span data-agent-history-close>
+              <button type="button">Close history</button>
+            </span>
+            <input type="search" aria-label="Search chats" />
+            <button type="button" data-chat-new-button>
+              New chat
+            </button>
+            <button type="button" data-chat-connectors-button>
+              Open Connectors
+            </button>
+          </>
+        }
+        connections={null}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Open Connectors" })).toHaveFocus(),
+    );
+    view1.unmount();
+
+    // 2. When Connectors and New chat are absent/disabled, Close button wins over Search.
+    const view2 = render(
+      <AgentConnectionsDrawer
+        open
+        onOpenChange={vi.fn()}
+        mode="chats"
+        triggerRef={trigger}
+        externalModalOpen={false}
+        chats={
+          <>
+            <input type="search" aria-label="Search chats" />
+            <button type="button" data-chat-new-button disabled>
+              New chat
+            </button>
+            <span data-agent-history-close>
+              <button type="button">Close history</button>
+            </span>
+          </>
+        }
+        connections={null}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Close history" })).toHaveFocus(),
+    );
+    expect(screen.getByRole("searchbox", { name: "Search chats" })).not.toHaveFocus();
+    view2.unmount();
+
+    // 3. When only an editable search input is enabled, focus falls back to the non-editable dialog panel so mobile keyboards stay closed and Escape still dismisses.
+    const onOpenChange = vi.fn();
+    render(
+      <AgentConnectionsDrawer
+        open
+        onOpenChange={onOpenChange}
+        mode="chats"
+        triggerRef={trigger}
+        externalModalOpen={false}
+        chats={<input type="search" aria-label="Search chats" />}
+        connections={null}
+      />,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Agent chat history" });
+    const searchInput = screen.getByRole("searchbox", { name: "Search chats" });
+    await waitFor(() => expect(dialog).toHaveFocus());
+    expect(searchInput).not.toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it("closes the chat history drawer on Escape even when focus remains on a non-trigger workspace control (e.g. while streaming)", async () => {
+    const close = vi.fn();
+    const trigger = { current: null };
+    render(
+      <>
+        <button type="button">Starting up status control</button>
+        <AgentConnectionsDrawer
+          open
+          onOpenChange={close}
+          mode="chats"
+          triggerRef={trigger}
+          externalModalOpen={false}
+          chats={<button type="button">New chat</button>}
+          connections={null}
+        />
+      </>,
+    );
+    await screen.findByRole("dialog", { name: "Agent chat history" });
+    const workspaceControl = screen.getByRole("button", { name: "Starting up status control" });
+    workspaceControl.focus();
+    expect(workspaceControl).toHaveFocus();
+
+    // Negative control: defaultPrevented Escape must not dismiss the drawer.
+    const prevented = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    prevented.preventDefault();
+    workspaceControl.dispatchEvent(prevented);
+    expect(close).not.toHaveBeenCalled();
+
+    // Unhandled Escape from the workspace control closes the drawer.
+    fireEvent.keyDown(workspaceControl, { key: "Escape" });
+    expect(close).toHaveBeenCalledExactlyOnceWith(false);
+  });
 });

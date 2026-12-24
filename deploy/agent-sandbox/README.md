@@ -9,8 +9,9 @@ in `#9744`).
 
 ## Portability Targets
 
-- **GKE Autopilot / Assured Workloads:** `runtimeClassName: gvisor` is verified live on `hussh-one-sandbox-dev` (`us-central1` Autopilot); `microvm` (`kata-clh` Cloud Hypervisor hardware microVMs) is supported where Autopilot/Standard microVM node pools are enabled.
-- **AWS GovCloud EKS / Azure Gov AKS:** use `runtimeClassName: kata` (Kata microVM).
+- **GKE Autopilot:** `runtimeClassName: gvisor`. This is what runs today. See [isolation and infrastructure names](../../docs/architecture/modules/hosting.md#isolation-and-infrastructure-names).
+- **AWS GovCloud EKS / Azure Gov AKS:** the renderer accepts `runtimeClassName: kata` (Kata microVM). Not deployed or qualified.
+- **`microvm` runtime class:** accepted by the renderer for a future node pool. Not deployed or qualified.
 - **Network Fencing:** `sandbox-network-policy.yaml` restricts sandbox pods strictly to `hussh-consent-hub` on TCP `8080` and `sentinel-egress-proxy` on TCP `3128`, while `sentinel-egress-proxy.yaml` isolates the proxy control port (`8081`) strictly to `hussh-consent-hub`.
 
 ## Reconciler (Plan-First, No Terraform)

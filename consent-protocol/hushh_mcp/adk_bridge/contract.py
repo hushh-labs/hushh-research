@@ -256,6 +256,10 @@ class SpecialistTurnResult:
     # Owner-screen mail brief (email_mail_brief.MailBrief): display names,
     # subjects and counts, never bodies, addresses or provider ids.
     mail_brief: dict | None = field(default=None, repr=False)
+    # Owner-screen facts of the emails an answer cites (mail_search_answer.fact_cards).
+    mail_cards: list[dict] | None = field(default=None, repr=False)
+    # The text answers the whole request, so One has nothing to add to it.
+    reading_is_all: bool = False
     email_page: dict | None = field(default=None, repr=False)
     performance: dict | None = None
     email_selection: dict | None = field(default=None, repr=False)

@@ -1,26 +1,68 @@
 /* The page shell locks h2 to the title3 tokens and h3 to the headline tokens, so each role overrides the token, not the size. */
 .pageTitle {
-  --foundation-title3-size: 24px;
-  --foundation-title3-line: 30px;
-  --foundation-title3-weight: 700;
-  --foundation-title3-tracking: -0.01em;
+  --foundation-title3-size: 16px;
+  --foundation-title3-line: 22px;
+  --foundation-title3-weight: 600;
+  --foundation-title3-tracking: -0.02em;
+}
+.receiptHero [data-mail-hero="receipts"] {
+  min-height: 96px;
+  gap: 8px;
+  padding-inline-end: clamp(12px, 2.5vw, 20px);
+}
+.receiptHero [data-mail-hero="receipts"] > svg {
+  width: clamp(66px, 15%, 124px);
+  max-height: 96px;
+}
+.viewBar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+}
+.viewBar .viewTabs {
+  display: flex;
+  width: 100%;
+  height: 44px;
+  min-width: 0;
+  gap: 0;
+  border-bottom: 1px solid var(--app-separator);
+}
+.viewBar .viewTabs > button {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+  padding-inline: 0;
+  font-size: 12px;
+  overflow: visible;
+}
+.viewTabs > button, .dockedTabs > button { min-height: 44px; }
+.viewActivity {
+  min-width: 44px;
+  min-height: 44px;
+  flex: none;
+  padding-inline: 0;
+  white-space: nowrap;
 }
 .cardTitle {
-  --foundation-headline-size: 18px;
-  --foundation-headline-line: 24px;
-  --foundation-headline-weight: 700;
-  --foundation-headline-tracking: -0.005em;
+  --foundation-headline-size: 14px;
+  --foundation-headline-line: 22px;
+  --foundation-headline-weight: 600;
+  --foundation-headline-tracking: normal;
 }
 .monthTitle {
-  --foundation-headline-size: 17px;
+  --foundation-title3-size: 14px;
+  --foundation-headline-size: 14px;
+  font-size: 14px;
+  line-height: 20px;
   --foundation-headline-line: 22px;
   --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;
 }
 .sectionTitle {
-  --foundation-headline-size: 15px;
+  --foundation-headline-size: 14px;
   --foundation-headline-line: 22px;
-  --foundation-headline-weight: 700;
+  --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;
 }
 .primaryPill {
@@ -30,14 +72,14 @@
   justify-content: center;
   gap: 6px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   padding: 0 24px;
   background: var(--app-accent);
   color: #fff;
   font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
+  font-size: var(--one-type-caption-size);
+  font-weight: 550;
+  line-height: 18px;
   cursor: pointer;
 }
 .primaryPill:hover { background: var(--app-accent-deep); }
@@ -50,14 +92,14 @@
   justify-content: center;
   gap: 6px;
   border: 1px solid color-mix(in srgb, var(--app-accent) 32%, var(--app-card-border-standard));
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   padding: 0 24px;
   background: var(--app-card-surface-default-solid);
   color: var(--app-accent);
   font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
+  font-size: var(--one-type-caption-size);
+  font-weight: 550;
+  line-height: 18px;
   cursor: pointer;
 }
 .secondaryPill:focus-visible { outline: 2px solid var(--app-accent-ring); outline-offset: 2px; }
@@ -68,10 +110,10 @@
 
 /* The Recurring bill chooser: a checkbox, the bill, its rhythm and next date, its amount, a menu. */
 .chooserTitle {
-  --foundation-headline-size: 24px;
-  --foundation-headline-line: 30px;
-  --foundation-headline-weight: 700;
-  --foundation-headline-tracking: -0.01em;
+  --foundation-headline-size: 16px;
+  --foundation-headline-line: 22px;
+  --foundation-headline-weight: 600;
+  --foundation-headline-tracking: -0.02em;
 }
 .billRow {
   display: grid;
@@ -86,15 +128,15 @@
 .billCheck { grid-area: check; display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; cursor: pointer; }
 .checkbox { width: 22px; height: 22px; margin: 0; accent-color: var(--app-accent); cursor: pointer; }
 .checkbox:focus-visible { outline: 2px solid var(--app-accent-ring); outline-offset: 2px; }
-.billName { grid-area: name; min-width: 0; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; font: inherit; }
+.billName { min-height: 44px; grid-area: name; min-width: 0; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; font: inherit; }
 .billName:focus-visible { outline: 2px solid var(--app-accent-ring); outline-offset: 2px; border-radius: 8px; }
-.billWhen { grid-area: when; margin: 0; font-size: 13px; line-height: 19px; color: var(--app-secondary-label); }
-.billAmount { grid-area: amount; margin: 0; text-align: right; font-size: 16px; line-height: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.billWhen { grid-area: when; margin: 0; font-size: var(--one-type-caption-size); line-height: 18px; color: var(--app-secondary-label); }
+.billAmount { grid-area: amount; margin: 0; text-align: right; font-size: 12px; line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .billMenu { grid-area: menu; display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; border: 0; border-radius: 999px; background: transparent; color: var(--app-accent); cursor: pointer; }
 .billMenu:focus-visible { outline: 2px solid var(--app-accent-ring); outline-offset: 2px; }
 @media (min-width: 640px) {
   .billRow { grid-template-columns: 44px minmax(0, 1fr) 168px 112px 44px; grid-template-areas: "check name when amount menu"; column-gap: 12px; padding-block: 8px; }
-  .billWhen { font-size: 14px; line-height: 20px; }
+  .billWhen { font-size: var(--one-type-caption-size); line-height: 18px; }
 }
 .selectionBar {
   position: sticky;
@@ -109,4 +151,38 @@
   border-radius: 20px;
   background: var(--app-card-surface-default-solid);
   box-shadow: var(--shadow-md, 0 8px 24px rgb(0 0 0 / 0.12));
+}
+
+.insightAction {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 16px;
+  border-radius: var(--app-radius-pill, 9999px);
+  background: var(--app-accent-tint);
+  color: var(--app-accent-deep);
+  font-size: 12px;
+  font-weight: 600;
+}
+.filters {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.filters > div:first-child { grid-column: 1 / -1; }
+.filters button, .filters input {
+  min-height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--app-card-border-standard);
+  background: var(--app-card-surface-default-solid);
+  font-size: 12px;
+}
+@media (min-width: 640px) {
+  .filters {
+    grid-template-columns: minmax(0,1fr) repeat(2,minmax(0,22%));
+  }
+  .filters[data-category="true"] {
+    grid-template-columns: minmax(0,1fr) repeat(2,minmax(0,110px)) minmax(0,145px);
+  }
+  .filters > div:first-child { grid-column: auto; }
 }

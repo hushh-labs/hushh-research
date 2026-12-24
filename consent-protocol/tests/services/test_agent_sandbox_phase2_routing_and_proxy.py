@@ -8,6 +8,7 @@ import asyncio
 import http.client
 import json
 import os
+import socket
 import sys
 import urllib.parse
 from collections.abc import Mapping
@@ -384,3 +385,73 @@ def test_sandbox_template_sentinel_service_ip_host_aliases() -> None:
             runtime_class="gvisor",
             sentinel_service_ip="not-an-ip",
         )
+
+
+@pytest.mark.parametrize("ended_by", ["idle", "upstream"])
+def test_an_ended_connect_tunnel_closes_instead_of_answering_in_clear_text(
+    monkeypatch: pytest.MonkeyPatch, ended_by: str
+) -> None:
+    """A client that reuses an ended tunnel must see a closed connection.
+
+    The proxy used to keep the client side open, read the next TLS record as an
+    HTTP request line and answer ``400`` in clear text. The client's TLS layer
+    reported that as ``RECORD_LAYER_FAILURE``, so a reused Gmail connection
+    failed the read instead of reconnecting.
+    """
+    from hushh_mcp.services.agent_sandbox import sentinel_proxy_server as proxy_module
+
+    monkeypatch.setattr(
+        proxy_module,
+        "_CONNECT_TUNNEL_IDLE_TIMEOUT_S",
+        0.2 if ended_by == "idle" else 30.0,
+        raising=False,
+    )
+    real_connect = socket.create_connection
+    upstream_listener = socket.create_server(("127.0.0.1", 0))
+    upstream_port = upstream_listener.getsockname()[1]
+    public_ip = "142.250.72.10"
+
+    def connect(address: tuple[str, int], *args: object, **kwargs: object) -> socket.socket:
+        if address[0] == public_ip:
+            return real_connect(("127.0.0.1", upstream_port), timeout=5.0)
+        return real_connect(address, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(proxy_module.socket, "create_connection", connect)
+    runtime = SentinelProxyRuntime(
+        hmac_key=b"k" * 32,
+        control_token="x" * 32,
+        proxy_port=0,
+        control_port=0,
+        system_allow_hosts=("gmail.googleapis.com",),
+        dns_resolver=lambda _host, _port: [public_ip],
+    )
+    runtime.start_background()
+    try:
+        with real_connect(runtime.proxy_server.server_address[:2], timeout=5.0) as client:
+            client.sendall(
+                b"CONNECT gmail.googleapis.com:443 HTTP/1.1\r\nHost: gmail.googleapis.com\r\n\r\n"
+            )
+            upstream, _ = upstream_listener.accept()
+            with upstream:
+                head = b""
+                while b"\r\n\r\n" not in head:
+                    head += client.recv(4096)
+                assert b" 200 " in head.split(b"\r\n", 1)[0]
+                client.sendall(b"ping")
+                assert upstream.recv(16) == b"ping"
+                upstream.sendall(b"pong")
+                assert client.recv(16) == b"pong"
+                if ended_by == "idle":
+                    upstream.settimeout(5.0)
+                    assert upstream.recv(16) == b""
+            # The next request on this connection starts with a TLS record.
+            answer = b""
+            try:
+                client.sendall(b"\x17\x03\x03\x00\x05abcd\n")
+                answer = client.recv(4096)
+            except (ConnectionResetError, BrokenPipeError):
+                pass
+            assert answer == b""
+    finally:
+        runtime.stop()
+        upstream_listener.close()

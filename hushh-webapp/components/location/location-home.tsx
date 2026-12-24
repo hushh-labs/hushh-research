@@ -19,6 +19,7 @@ export { personInitials };
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import {
   Clock3,
   Hand,
@@ -49,19 +50,19 @@ import {
   hrefForLocationAction,
   hrefForLocationView,
 } from "@/lib/location/screen-ids";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   CARD_SURFACE,
   MUTED_TEXT,
   SUBCARD_SURFACE,
-} from "@/lib/morphy-ux/tokens/surfaces";
+} from "@hushh/morphy/tokens/surfaces";
 import {
   AvatarBubble,
   EmptyState,
   QuickPathRow,
   StatusPill,
   TaskFlowHeader,
-} from "@/lib/morphy-ux/ui/surface-primitives";
+} from "@hushh/morphy/ui/surface-primitives";
 import { ROUTES } from "@/lib/navigation/routes";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
@@ -82,7 +83,7 @@ import {
 } from "@/lib/one-voice/protocol";
 import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import { deriveLocationVoiceActions } from "@/lib/voice/location-voice-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
 
@@ -500,12 +501,7 @@ function PersonSummaryRow({
 }
 
 function useNowMs(intervalMs = 30_000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
-    return () => window.clearInterval(timer);
-  }, [intervalMs]);
-  return now;
+  return useCoarseClock(intervalMs);
 }
 
 /* ------------------------------------------------------------------ */

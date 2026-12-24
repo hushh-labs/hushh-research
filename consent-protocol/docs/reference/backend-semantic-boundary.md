@@ -37,6 +37,20 @@ when it suppresses a result because current authority was lost. No fallback
 model assessment is substituted.
 
 
+### Declared: automated mail settled by rules in the Mail Overview
+
+`hushh_mcp/services/mail_rules.py` answers some automated mail without the Overview
+model. This is the "decides instead" shape below, so its limits are strict. A rule never
+answers for mail a person may have sent, a starred conversation, an invitation, or anyone
+the owner has written to. An order, payment, delivery, sign-in or
+finished build is settled only when every sentence is on a list of plain ones; a
+newsletter only when it says it is one. A question, a problem, a condition, a day still to
+come without the sender's own markup, a language other than English, or a sender from
+health, legal, school, work or public offices sends the whole conversation to the model.
+Mail the mailbox filed under promotions, social or forums is settled as nothing unless it
+holds a word that may need the owner, a day still to come or another language. Rule
+answers pass the same validators as the model's.
+
 ## Visual Context
 
 Canonical visual owner: [consent-protocol](../README.md). Use that map for the top-down system view; this page is the narrower detail beneath it.
@@ -209,6 +223,22 @@ These paths should remain deterministic by design:
   left without the call or answer it preceded. Replayed, the model copied `ask_email_agent({})` for every
   later mail request (UAT, 2026-10-29). Stored history keeps its redaction. Each
   request that loses parts logs `one.history_hygiene removed=<n>`, a count only.
+- root One tool surface: `one_adk/tool_scoping.py` declares a fixed core set on
+  every model call and adds a tool family (one per connector or product area)
+  only from session state: a tool of that family was called in this
+  conversation, One called `load_tools` naming it or loaded its domain skill,
+  or the typed `connectorContinuation` provider marks a just-connected
+  connector. Large connectors split into read and write families (a read never
+  declares writes); a connected Workspace connector keeps one front-door entry
+  tool declared with the core. It never
+  reads the person's words; the keyword packs it replaced are retired. The
+  family list is stored per conversation (`hussh:one_tool_families`), only
+  grows, and is emitted core first then families in join order, so the cached
+  prefix changes at most once per family. Only declarations are scoped: every
+  tool stays callable, and consent, owner and confirm-before-write checks stay
+  in tool execution. Live audio keeps its connect-time list. Accuracy gate:
+  `consent-protocol/scripts/eval_one_tool_surface.py` (30 fixed prompts, any new wrong first
+  tool blocks); size: `consent-protocol/scripts/measure_one_tool_surface.py`.
 
 These are safety and infrastructure concerns, not semantic classification concerns.
 
@@ -370,6 +400,36 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   to saved memory, inaccessible or partial finance information, and an unknown
   spending limit. Expect differentiated tasks with known facts, one question
   for a material unknown, and no sensitive financial details saved by default.
+
+### Chat tasks in a Private Pod
+
+- On a separate typed owner turn, `propose_chat_task` can offer a task for
+  review. Discovery and inspection remain read-only. The owner can also
+  propose directly through `POST /api/one/pod/chat-tasks`. The app session
+  needs `pkm.read`, `pod.act` and the chat key. Only confirmation of the current revision
+  starts the isolated `one_chat_task` ADK task. A new destination is created at
+  confirmation. Steering invalidates the previous attempt and requires review
+  again. A cancellation fences late answers but cannot recall a model request.
+- The child sees the confirmed request, scope and up to six visible excerpts
+  from the target, each limited to 500 characters. Shared turns are excluded.
+  Its only tool is `finish_task`. The runtime checks returned message IDs
+  against the excerpts. A finished answer establishes generation, not factual
+  accuracy. No child can delegate, inherit connector access or execute a write.
+- `read_chat` returns an answer. `save_note` and `create_task` require a
+  second review of the exact note or title and an app session with `pod.act`.
+  Only the bound chat-task approval can consume the proposal. Verify the saved
+  note in the Pod log or read back the created task from One's Pod task
+  store. The task has normal priority and no due date. This does not sync the
+  PKM Tasks workspace. No external actions are supported.
+- The owner-key sealed journal records both chats, request, expiry, revision,
+  attempt and outcome. After worker loss, check status and reconcile without
+  repeating a write. An unverified write remains unknown. Only the history
+  endpoint renders the non-model receipts. Task details stay in Chat tasks.
+- The Pod defaults on in `dev`, `development` and `local` deployments.
+  Elsewhere enable explicitly with `ONE_CHAT_TASKS_ENABLED=1` and the web
+  switch `NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED=1`. Set the Pod switch to `0`
+  to refuse new proposals, runs and actions while preserving status,
+  cancellation and reconciliation.
 
 ### Declared: Saved goals and tasks in Chat
 
@@ -1124,7 +1184,7 @@ would sit on the drift list above. It is declared, and scoped, as catalog search
   `ReceiptOcrOutput` in `consent-protocol/hushh_mcp/agents/email/runtime.py`,
   `GmailLiveReceiptResolveResponse` (`status`, `item`, `tools_used`,
   `reason_code`) and `resolvable_signals` on `GmailLiveReceiptItem` in
-  `consent-protocol/api/routes/kai/gmail.py`, plus the strictly content-free
+  `consent-protocol/api/routes/finance/gmail.py`, plus the strictly content-free
   doorbell `sync-hint` response (`pending_count`, `latest_history_id`,
   `watch_active`, `watch_expires_ms`, `recovery_required`, `watch_scope`) on
   `GET /api/one/pod/connectors/gmail/accounts/{account_id}/receipts/sync-hint`.
@@ -1641,7 +1701,7 @@ agent is added.
   1. Model-declared capability gating in `live_run_config` (avoiding
      unsupported provider handshake fields on Vertex AI).
   2. Placement admission in `live_placement` (Vertex AI on Google Cloud BYOC
-     and Confidential Sandbox; explicit `voice_disabled` on Azure and AWS pods).
+     and Private Sandbox; explicit `voice_disabled` on Azure and AWS pods).
   3. Per-tool consent re-verification (`LiveConsentBoundaryPlugin`), per-turn
      CaMeL untrusted-read provenance blocking (`LiveCaMeLTaintPlugin`, keeping
      `tools` immutable for Vertex prefix caching), deterministic outcome

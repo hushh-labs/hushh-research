@@ -39,6 +39,35 @@ def _shared_legacy_monitor_owner(monkeypatch, active_account_lifecycle):
     monkeypatch.setattr(owner_placement_guard, "get_owner_hosting_mode", resolve)
 
 
+async def test_dark_stage_blocks_monitor_work_before_any_lease_provider_or_database(monkeypatch):
+    service = PersonalGmailInformationRequestService()
+    monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", "stage_dark")
+    pool = AsyncMock(side_effect=AssertionError("unexpected monitor database access"))
+    monkeypatch.setattr(monitor_module, "get_pool", pool)
+    workflow = {"user_id": "owner", "workflow_id": "00000000-0000-4000-8000-000000000001"}
+    reply = {**workflow, "body": "reply", "html_body": None}
+    for operation, arguments in (
+        (service.get_preference, {"user_id": "owner"}),
+        (service.set_preference, {"user_id": "owner", "enabled": True}),
+        (service.set_preference, {"user_id": "owner", "enabled": False}),
+        (service.list_workflows, {"user_id": "owner"}),
+        (service.refresh_candidate_scopes, workflow),
+        (service.scan_recent, {"user_id": "owner"}),
+        (service.scan_enabled_users, {}),
+        (service.get_source_preview, workflow),
+        (service.ignore_workflow, workflow),
+        (service.prepare_reply, {**reply, "idempotency_key": "key"}),
+        (service.send_reply, {**reply, "action_id": "action"}),
+        (service.record_reply_delivery, {**workflow, "result": {"state": "sent"}}),
+    ):
+        with pytest.raises(PersonalGmailInformationRequestError) as caught:
+            await operation(**arguments)
+        assert caught.value.status_code == 503
+        assert caught.value.code == "PERSONAL_GMAIL_INFORMATION_REQUEST_UNAVAILABLE"
+    assert not await service.is_open_workflow(**workflow)
+    pool.assert_not_awaited()
+
+
 async def test_scheduled_monitor_admits_each_owner_before_reading_content(monkeypatch):
     from hushh_mcp.services import owner_placement_guard
 
@@ -64,7 +93,12 @@ async def test_scheduled_monitor_admits_each_owner_before_reading_content(monkey
 
     async def claim(**_k):
         return [
-            {"user_id": owner, "lease_id": owner + "-lease", "monitoring_generation": 1}
+            {
+                "user_id": owner,
+                "lease_id": owner + "-lease",
+                "monitoring_generation": 1,
+                "monitor_mail_generation": "grant-A",
+            }
             for owner in [*modes, ""]
         ]
 
@@ -91,6 +125,14 @@ async def test_scheduled_monitor_admits_each_owner_before_reading_content(monkey
     )
     assert finished == {owner: owner in admitted for owner in [*modes, ""]}
     assert result["completed_users"] == 1 and result["failed_users"] == len(modes)
+
+
+def _monitor_access():
+    return "access-token", {
+        "google_sub": "sub-A",
+        "followup_read_generation": "grant-A",
+        "scope_csv": "https://www.googleapis.com/auth/gmail.readonly",
+    }
 
 
 def _message(*, body: str = "Please provide your passport number.") -> dict[str, object]:
@@ -134,7 +176,11 @@ async def test_monitor_discards_provider_response_after_placement_changes(monkey
     service = PersonalGmailInformationRequestService(gmail_service=GmailService())
 
     async def monitor_state(**_kwargs):
-        return {"monitoring_generation": 1, "classifier_policy_version": 2}
+        return {
+            "monitoring_generation": 1,
+            "monitor_mail_generation": "grant-A",
+            "classifier_policy_version": 2,
+        }
 
     async def checkpoint(**_kwargs):
         return True
@@ -177,7 +223,7 @@ def test_classifier_result_requires_high_confidence_and_normalizes_domains():
 
 
 @pytest.mark.asyncio
-async def test_source_preview_and_chat_context_refetch_the_verified_sender(
+async def test_owner_can_preview_source_but_workflow_id_is_not_model_consent(
     monkeypatch,
 ):
     message = _message(body="Please provide your current education details.")
@@ -187,7 +233,7 @@ async def test_source_preview_and_chat_context_refetch_the_verified_sender(
 
     class GmailService:
         async def get_personal_inbox_message_for_monitoring(
-            self, *, user_id: str, gmail_message_id: str
+            self, *, user_id: str, mailbox_grant_revision: str, gmail_message_id: str
         ):
             assert (user_id, gmail_message_id) == ("owner", "message-1")
             return message
@@ -198,6 +244,8 @@ async def test_source_preview_and_chat_context_refetch_the_verified_sender(
             assert args == ("workflow-1", "owner")
             return {
                 "gmail_message_id": "message-1",
+                "monitoring_generation": 1,
+                "monitor_mail_generation": "grant-A",
                 "gmail_thread_id": "thread-1",
                 "source_hmac": _source_fingerprint(message),
                 "status": "detected",
@@ -224,16 +272,24 @@ async def test_source_preview_and_chat_context_refetch_the_verified_sender(
     )
     monkeypatch.setattr(monitor_module, "get_pool", get_pool)
     service = PersonalGmailInformationRequestService(gmail_service=GmailService())
+    monkeypatch.setattr(
+        service,
+        "_monitor_state",
+        AsyncMock(return_value={"monitoring_generation": 1, "monitor_mail_generation": "grant-A"}),
+    )
     preview = await service.get_source_preview(user_id="owner", workflow_id="workflow-1")
-    context = await service.get_chat_reply_context(user_id="owner", workflow_id="workflow-1")
+    lookup = AsyncMock(side_effect=AssertionError("legacy handoff must not re-fetch content"))
+    monkeypatch.setattr(service, "get_source_preview", lookup)
+    with pytest.raises(PersonalGmailInformationRequestError) as denied:
+        await service.get_chat_reply_context(user_id="owner", workflow_id="workflow-1")
+    assert denied.value.status_code == 403
+    assert denied.value.code == "PERSONAL_GMAIL_FIELD_DISCLOSURE_REQUIRED"
+    lookup.assert_not_awaited()
 
     assert preview["from"] == "Verifier <verify@example.com>"
     assert preview["reply_to"] == "Replies <replies@example.com>"
     assert preview["subject"] == "KYC details"
     assert preview["body"] == "Please provide your current education details."
-    assert "Subject: KYC details" in context
-    assert "Please provide your current education details." in context
-    assert "From: Verifier <verify@example.com>" in context
 
 
 @pytest.mark.asyncio
@@ -350,7 +406,7 @@ async def test_personal_monitor_inbox_read_is_bounded_and_not_a_receipt_query(mo
 
     async def ensure_access_token(*, user_id: str):
         assert user_id == "owner"
-        return "access-token", {}
+        return _monitor_access()
 
     async def list_messages(**kwargs):
         captured.update(kwargs)
@@ -367,7 +423,9 @@ async def test_personal_monitor_inbox_read_is_bounded_and_not_a_receipt_query(mo
     monkeypatch.setattr(service, "_list_messages", list_messages)
     monkeypatch.setattr(service, "_get_message_full", get_full)
 
-    messages = await service.list_personal_inbox_messages_for_monitoring(user_id="owner", limit=99)
+    messages = await service.list_personal_inbox_messages_for_monitoring(
+        user_id="owner", mailbox_grant_revision="grant-A", limit=99
+    )
 
     assert [message["id"] for message in messages] == ["one", "two"]
     assert captured["max_results"] == 30
@@ -383,7 +441,7 @@ async def test_personal_monitor_inbox_page_keeps_gmail_cursor_server_side(monkey
 
     async def ensure_access_token(*, user_id: str):
         assert user_id == "owner"
-        return "access-token", {}
+        return _monitor_access()
 
     async def list_messages(**kwargs):
         captured.update(kwargs)
@@ -403,6 +461,7 @@ async def test_personal_monitor_inbox_page_keeps_gmail_cursor_server_side(monkey
     previous_cursor = "cursor-token-for-test"
     messages, next_page_token = await service.list_personal_inbox_monitor_page(
         user_id="owner",
+        mailbox_grant_revision="grant-A",
         page_token=previous_cursor,
         limit=12,
     )
@@ -418,7 +477,7 @@ async def test_personal_monitor_inbox_page_keeps_self_delivered_inbox_mail(monke
 
     async def ensure_access_token(*, user_id: str):
         assert user_id == "owner"
-        return "access-token", {}
+        return _monitor_access()
 
     async def list_messages(**_kwargs):
         return {"messages": [{"id": "self-delivered"}]}
@@ -435,7 +494,9 @@ async def test_personal_monitor_inbox_page_keeps_self_delivered_inbox_mail(monke
     monkeypatch.setattr(service, "_list_messages", list_messages)
     monkeypatch.setattr(service, "_get_message_full", get_full)
 
-    messages, _next_page_token = await service.list_personal_inbox_monitor_page(user_id="owner")
+    messages, _next_page_token = await service.list_personal_inbox_monitor_page(
+        user_id="owner", mailbox_grant_revision="grant-A"
+    )
 
     assert [message["id"] for message in messages] == ["self-delivered"]
 
@@ -446,7 +507,7 @@ async def test_personal_monitor_inbox_page_returns_an_empty_page_tuple(monkeypat
 
     async def ensure_access_token(*, user_id: str):
         assert user_id == "owner"
-        return "access-token", {}
+        return _monitor_access()
 
     async def list_messages(**_kwargs):
         return {}
@@ -456,6 +517,7 @@ async def test_personal_monitor_inbox_page_returns_an_empty_page_tuple(monkeypat
 
     messages, next_page_token = await service.list_personal_inbox_monitor_page(
         user_id="owner",
+        mailbox_grant_revision="grant-A",
     )
 
     assert messages == []
@@ -474,7 +536,7 @@ async def test_personal_monitor_inbox_page_skips_a_transient_message_fetch_failu
 
     async def ensure_access_token(*, user_id: str):
         assert user_id == "owner"
-        return "access-token", {}
+        return _monitor_access()
 
     async def list_messages(**_kwargs):
         return {"messages": [{"id": "one"}, {"id": "two"}]}
@@ -488,7 +550,9 @@ async def test_personal_monitor_inbox_page_skips_a_transient_message_fetch_failu
     monkeypatch.setattr(service, "_list_messages", list_messages)
     monkeypatch.setattr(service, "_get_message_full", get_full)
 
-    messages, next_page_token = await service.list_personal_inbox_monitor_page(user_id="owner")
+    messages, next_page_token = await service.list_personal_inbox_monitor_page(
+        user_id="owner", mailbox_grant_revision="grant-A"
+    )
 
     assert [message["id"] for message in messages] == ["two"]
     assert next_page_token is None
@@ -505,7 +569,7 @@ async def test_personal_monitor_inbox_page_bounds_fetches_and_retries_google_rat
 
     async def ensure_access_token(*, user_id: str):
         assert user_id == "owner"
-        return "access-token", {}
+        return _monitor_access()
 
     async def list_messages(**_kwargs):
         return {"messages": [{"id": f"message-{index}"} for index in range(8)]}
@@ -532,7 +596,9 @@ async def test_personal_monitor_inbox_page_bounds_fetches_and_retries_google_rat
     monkeypatch.setattr(service, "_get_message_full", get_full)
     monkeypatch.setattr(receipts_module, "_PERSONAL_MONITOR_FETCH_BACKOFF_SECONDS", 0)
 
-    messages, next_page_token = await service.list_personal_inbox_monitor_page(user_id="owner")
+    messages, next_page_token = await service.list_personal_inbox_monitor_page(
+        user_id="owner", mailbox_grant_revision="grant-A"
+    )
 
     assert len(messages) == 8
     assert next_page_token is None
@@ -547,7 +613,7 @@ async def test_personal_monitor_history_page_reads_new_inbox_messages_even_after
 
     async def ensure_access_token(*, user_id: str):
         assert user_id == "owner"
-        return "access-token", {}
+        return _monitor_access()
 
     async def list_history(**kwargs):
         captured.update(kwargs)
@@ -589,6 +655,7 @@ async def test_personal_monitor_history_page_reads_new_inbox_messages_even_after
         next_message_offset,
     ) = await service.list_personal_inbox_monitor_history_page(
         user_id="owner",
+        mailbox_grant_revision="grant-A",
         start_history_id="history-at-opt-in",
         page_token=history_page_token,
         limit=99,
@@ -617,7 +684,7 @@ async def test_personal_monitor_history_page_bounds_message_hydration_with_a_pri
 
     async def ensure_access_token(*, user_id: str):
         assert user_id == "owner"
-        return "access-token", {}
+        return _monitor_access()
 
     async def list_history(**_kwargs):
         return {
@@ -646,6 +713,7 @@ async def test_personal_monitor_history_page_bounds_message_hydration_with_a_pri
         next_message_offset,
     ) = await service.list_personal_inbox_monitor_history_page(
         user_id="owner",
+        mailbox_grant_revision="grant-A",
         start_history_id="history-at-opt-in",
         message_offset=2,
         limit=2,
@@ -663,7 +731,7 @@ async def test_personal_monitor_history_page_does_not_skip_a_failed_message_fetc
     service = GmailReceiptsService()
 
     async def ensure_access_token(*, user_id: str):
-        return "access-token", {}
+        return _monitor_access()
 
     async def list_history(**_kwargs):
         return {
@@ -681,6 +749,7 @@ async def test_personal_monitor_history_page_does_not_skip_a_failed_message_fetc
     with pytest.raises(GmailApiError) as error:
         await service.list_personal_inbox_monitor_history_page(
             user_id="owner",
+            mailbox_grant_revision="grant-A",
             start_history_id="history-at-opt-in",
         )
 
@@ -695,7 +764,7 @@ async def test_personal_monitor_history_page_skips_a_message_deleted_before_hydr
 
     async def ensure_access_token(*, user_id: str):
         assert user_id == "owner"
-        return "access-token", {}
+        return _monitor_access()
 
     async def list_history(**_kwargs):
         return {
@@ -734,6 +803,7 @@ async def test_personal_monitor_history_page_skips_a_message_deleted_before_hydr
         next_message_offset,
     ) = await service.list_personal_inbox_monitor_history_page(
         user_id="owner",
+        mailbox_grant_revision="grant-A",
         start_history_id="history-at-opt-in",
     )
 
@@ -902,7 +972,9 @@ async def test_monitor_opt_in_requires_a_private_vault_before_any_gmail_baseline
 @pytest.mark.asyncio
 async def test_missing_history_checkpoint_establishes_baseline_and_starts_backfill(monkeypatch):
     class GmailService:
-        async def capture_personal_inbox_monitor_history_id(self, *, user_id: str):
+        async def capture_personal_inbox_monitor_history_id(
+            self, *, user_id: str, mailbox_grant_revision: str
+        ):
             assert user_id == "owner"
             return "history-at-opt-in"
 
@@ -924,6 +996,7 @@ async def test_missing_history_checkpoint_establishes_baseline_and_starts_backfi
             "monitor_cursor": None,
             "monitor_message_offset": 0,
             "monitoring_generation": 1,
+            "monitor_mail_generation": "grant-A",
             "initial_inbox_cursor": None,
             "initial_inbox_backfill_completed": False,
         }
@@ -983,6 +1056,7 @@ async def test_pending_initial_inbox_backfill_runs_after_incremental_history(mon
             "monitor_cursor": None,
             "monitor_message_offset": 0,
             "monitoring_generation": 7,
+            "monitor_mail_generation": "grant-A",
             "initial_inbox_scan_completed": False,
             "initial_inbox_backfill_completed": False,
             "initial_inbox_cursor": None,
@@ -1041,6 +1115,7 @@ async def test_initial_inbox_scan_stops_after_the_newest_page(monkeypatch):
         "monitor_cursor": None,
         "monitor_message_offset": 0,
         "monitoring_generation": 7,
+        "monitor_mail_generation": "grant-A",
         "initial_inbox_scan_completed": False,
         "initial_inbox_backfill_completed": False,
         "initial_inbox_cursor": None,
@@ -1106,6 +1181,7 @@ async def test_legacy_initial_backfill_cursor_is_retired_without_fetching_old_ma
         "monitor_cursor": None,
         "monitor_message_offset": 0,
         "monitoring_generation": 7,
+        "monitor_mail_generation": "grant-A",
         "initial_inbox_scan_completed": True,
         "initial_inbox_backfill_completed": False,
         "initial_inbox_cursor": "older-page",
@@ -1184,7 +1260,9 @@ async def test_scan_state_is_not_expired_while_monitoring_remains_enabled(monkey
 @pytest.mark.asyncio
 async def test_owner_confirmed_recent_unread_scan_classifies_preexisting_inbox_mail(monkeypatch):
     class GmailService:
-        async def list_personal_inbox_monitor_page(self, *, user_id: str, page_token, limit: int):
+        async def list_personal_inbox_monitor_page(
+            self, *, user_id: str, page_token, limit: int, mailbox_grant_revision: str
+        ):
             assert user_id == "owner"
             assert limit == 30
             assert page_token is None
@@ -1203,6 +1281,7 @@ async def test_owner_confirmed_recent_unread_scan_classifies_preexisting_inbox_m
             "monitor_cursor": None,
             "monitor_message_offset": 0,
             "monitoring_generation": 7,
+            "monitor_mail_generation": "grant-A",
             "initial_inbox_backfill_completed": False,
             "initial_inbox_cursor": None,
         }
@@ -1263,6 +1342,7 @@ async def test_owner_confirmed_recent_unread_scan_deduplicates_existing_mail(mon
     async def monitor_state(**_kwargs):
         return {
             "monitoring_generation": 7,
+            "monitor_mail_generation": "grant-A",
             "monitor_history_id": "history-at-opt-in",
             "initial_inbox_backfill_completed": False,
             "initial_inbox_cursor": None,
@@ -1314,6 +1394,7 @@ async def test_classifier_policy_update_does_not_recheck_terminal_messages(monke
             "monitor_cursor": None,
             "monitor_message_offset": 0,
             "monitoring_generation": 7,
+            "monitor_mail_generation": "grant-A",
             "classifier_policy_version": 1,
             "initial_inbox_scan_completed": True,
             "initial_inbox_backfill_completed": True,
@@ -1358,6 +1439,7 @@ async def test_incomplete_classification_does_not_advance_the_monitor_checkpoint
             "monitor_cursor": None,
             "monitor_message_offset": 0,
             "monitoring_generation": 7,
+            "monitor_mail_generation": "grant-A",
         }
 
     async def scan_state(**_kwargs):
@@ -1439,6 +1521,11 @@ async def test_classification_progress_emits_a_persisted_request_in_completion_o
     monkeypatch.setattr(service, "_record_scan_state", record_scan_state)
     monkeypatch.setattr(service, "_public_workflow_by_id", public_workflow)
 
+    monkeypatch.setattr(
+        service,
+        "_monitor_state",
+        AsyncMock(return_value={"monitoring_generation": 1, "monitor_mail_generation": "grant-A"}),
+    )
     result = await service._classify_messages(
         user_id="owner",
         messages=[first, second],
@@ -1491,13 +1578,20 @@ async def test_positive_classification_records_a_source_metadata_workflow(monkey
             return False
 
     class Connection:
+        async def execute(self, query, *_args):
+            assert "AND gmail_message_id = $2 AND monitor_retired" in query
+
         def transaction(self):
             return Transaction()
 
         async def fetchrow(self, query, *_args):
             calls.append(query)
             if "FOR SHARE" in query:
-                return {"monitoring_enabled": True, "monitoring_generation": 7}
+                return {
+                    "monitoring_enabled": True,
+                    "monitoring_generation": 7,
+                    "monitor_mail_generation": "grant-A",
+                }
             return {"workflow_id": "workflow-recorded"}
 
     class Acquire:
@@ -2124,3 +2218,77 @@ async def test_dedicated_reply_path_preserves_prepared_sender_review(monkeypatch
     service.record_reply_delivery.assert_awaited_once_with(
         user_id="owner", workflow_id="workflow", result=sent
     )
+
+
+@pytest.mark.asyncio
+async def test_monitor_rejects_a_grant_change_mid_read(monkeypatch):
+    service = PersonalGmailInformationRequestService()
+    monitor_state = AsyncMock(
+        side_effect=[
+            {"monitoring_generation": 1, "monitor_mail_generation": "grant-A"},
+            {"monitoring_generation": 3},
+        ]
+    )
+    monkeypatch.setattr(service, "_monitor_state", monitor_state)
+    fetch = AsyncMock(return_value=[_message()])
+    with pytest.raises(PersonalGmailInformationRequestError) as denied:
+        await service._monitor_provider_read("owner", 1, fetch)
+    assert denied.value.code == "PERSONAL_GMAIL_MONITORING_CHANGED"
+    fetch.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_monitor_opt_in_requires_a_current_verified_mailbox(monkeypatch):
+    gmail = GmailReceiptsService()
+    service = PersonalGmailInformationRequestService(gmail_service=gmail)
+    monkeypatch.setattr(service, "_require_private_vault", AsyncMock())
+    capture = AsyncMock()
+    monkeypatch.setattr(gmail, "capture_personal_inbox_monitor_history_id", capture)
+    row = {
+        "google_sub": "B",
+        "followup_read_generation": "grant-B",
+        "scope_csv": "https://www.googleapis.com/auth/gmail.readonly",
+    }
+    monkeypatch.setattr(gmail, "_ensure_access_token", AsyncMock(return_value=("synthetic", row)))
+    profile = AsyncMock(return_value={"sub": "A", "email_verified": True})
+    monkeypatch.setattr(gmail, "_http_get_json", profile)
+    with pytest.raises(PersonalGmailInformationRequestError):
+        await service.set_preference(user_id="owner", enabled=True)
+    with pytest.raises(GmailApiError) as stale:
+        await service.set_preference(
+            user_id="owner", enabled=True, mailbox_grant_revision="grant-A"
+        )
+    assert stale.value.code == "GMAIL_MONITOR_GRANT_CHANGED"
+    profile.assert_not_awaited()
+    with pytest.raises(GmailApiError) as mismatch:
+        await service.set_preference(
+            user_id="owner", enabled=True, mailbox_grant_revision="grant-B"
+        )
+    assert mismatch.value.code == "GMAIL_MONITOR_SUBJECT_UNVERIFIED"
+    capture.assert_not_awaited()
+    profile.return_value = {"sub": "B", "email_verified": True}
+    assert (
+        await gmail.verify_personal_monitor_subject(
+            user_id="owner", mailbox_grant_revision="grant-B"
+        )
+        == "B"
+    )
+
+
+@pytest.mark.asyncio
+async def test_grant_replacement_before_provider_fetch_never_reads_new_inbox(monkeypatch):
+    gmail = GmailReceiptsService()
+    row = {
+        "google_sub": "B",
+        "followup_read_generation": "grant-B",
+        "scope_csv": "https://www.googleapis.com/auth/gmail.readonly",
+    }
+    monkeypatch.setattr(gmail, "_ensure_access_token", AsyncMock(return_value=("synthetic", row)))
+    listing = AsyncMock()
+    monkeypatch.setattr(gmail, "_list_messages", listing)
+    with pytest.raises(GmailApiError) as error:
+        await gmail.list_personal_inbox_monitor_page(
+            user_id="owner", mailbox_grant_revision="grant-A"
+        )
+    assert error.value.code == "GMAIL_MONITOR_GRANT_CHANGED"
+    listing.assert_not_awaited()

@@ -31,6 +31,7 @@ _PHASE_ACTIONS = {
         "onboarding.claim_one",
         "auth.sign_in_google",
         "auth.sign_in_apple",
+        "auth.sign_in_microsoft",
     },
     "phone_required": {
         "phone_mandate.submit_number",
@@ -109,7 +110,7 @@ class OnboardingAssessmentV1(BaseModel):
         "next_step",
     ] = "next_step"
     candidate_action_id: str | None = Field(default=None, max_length=128)
-    provider: Literal["google", "apple"] | None = None
+    provider: Literal["google", "apple", "microsoft"] | None = None
     missing_input: str | None = Field(default=None, max_length=64)
     ambiguous: bool = False
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)

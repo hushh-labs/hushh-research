@@ -15,8 +15,8 @@ import httpx
 import pytest
 
 from api.routes import market_quotes
-from api.routes.kai import market_insights
-from hushh_mcp.operons.kai import fetchers
+from api.routes.finance import market_insights
+from hushh_mcp.operons.finance import fetchers
 from hushh_mcp.services.market_insights_cache import MarketInsightsCache
 
 
@@ -617,7 +617,7 @@ async def test_live_quote_mode_uses_fast_key_and_forwards_index_sparklines(
 async def test_intraday_1d_stock_history_uses_fast_quote_aware_cache_and_2m_interval(
     monkeypatch, isolated_cache
 ):
-    from api.routes.kai import price_history
+    from api.routes.finance import price_history
 
     async def fake_intraday(symbol: str, *, require_us_listing: bool = False):
         assert symbol == "AAPL"

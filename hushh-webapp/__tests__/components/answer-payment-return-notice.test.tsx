@@ -10,7 +10,7 @@ vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: mocks.user }) }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { apiFetch: mocks.apiFetch } }));
 vi.mock("@/lib/services/drive-request-payment-service", () => ({ DriveRequestPaymentService: { status: mocks.driveStatus } }));
 vi.mock("@/lib/consent/consent-events", () => ({ dispatchConsentStateChanged: mocks.dispatch }));
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: ({ children, onClick }: { children: ReactNode; onClick: () => void }) => <button onClick={onClick}>{children}</button>,
 }));
 

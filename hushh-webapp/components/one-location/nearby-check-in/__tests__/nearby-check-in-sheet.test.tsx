@@ -222,7 +222,7 @@ describe("NearbyCheckInSheet", () => {
     const view = render(<NearbyCheckInSheet {...props} presentationReady={false} />);
     await waitFor(() => expect(service.nearbyPlaces).toHaveBeenCalled());
     expect(ready).toHaveBeenLastCalledWith(false);
-    expect(screen.queryByRole("heading", { name: "Check in nearby" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Check in" })).toBeNull();
     await act(async () => finishPlaces([{ placeId: "stanford-main", text: "Stanford University", latitude: point.latitude, longitude: point.longitude, distanceMeters: 20 }]));
     await waitFor(() => expect(ready).toHaveBeenLastCalledWith(true));
     view.rerender(<NearbyCheckInSheet {...props} presentationReady />);
@@ -276,8 +276,13 @@ describe("NearbyCheckInSheet", () => {
     );
 
     expect(
-      screen.getByRole("heading", { name: "Check in nearby" }),
+      screen.getByRole("heading", { name: "Check in" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText("Check in to let people nearby know you are here."),
+    ).toBeInTheDocument();
+    // Single back control on map — no duplicate sheet close X button.
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
     // The build-stage badge is gone: it reported how finished the feature is,
     // which is a fact about the roadmap, not about the person's decision.
     expect(screen.queryByText("Preview")).not.toBeInTheDocument();
@@ -433,7 +438,7 @@ describe("NearbyCheckInSheet", () => {
     // `!important`; a local text utility cannot protect this hierarchy.
     const drawerTitle = screen.getByRole("heading", {
       level: 1,
-      name: "Check in nearby",
+      name: "Check in",
     });
     expect(drawerTitle).toHaveClass(CHECK_IN_DRAWER_TITLE_CLASSNAME);
 
@@ -448,7 +453,10 @@ describe("NearbyCheckInSheet", () => {
     );
 
     expect(screen.getByRole("button", { name: "Check in" })).toHaveAccessibleDescription(
-      "Checking in shows your name to people checked in nearby.",
+      "People checked in nearby will see your name and photo.",
+    );
+    expect(screen.getByTestId("nearby-visible-until")).toHaveTextContent(
+      /Visible for 1 hour, until \d{2}:\d{2}\./,
     );
     expect(screen.getByText("Allow connection requests")).toHaveClass(
       CHECK_IN_SUBSECTION_TITLE_CLASSNAME,
@@ -533,11 +541,13 @@ describe("NearbyCheckInSheet", () => {
 
     // Consent gates the Check in button, so hiding it would leave a disabled
     // primary action with no visible reason. It stays in the open.
-    await screen.findByText("Checking in shows your name to people checked in nearby.");
+    await screen.findByText("People checked in nearby will see your name and photo.");
     expect(
-      screen.getByText("Checking in shows your name to people checked in nearby."),
+      screen.getByText("People checked in nearby will see your name and photo."),
     ).toBeInTheDocument();
-    expect(screen.getByText("Let people checked in nearby know you're here.")).toHaveClass("sr-only");
+    expect(
+      screen.getByText("Check in to let people nearby know you are here."),
+    ).not.toHaveClass("sr-only");
     expect(screen.getByRole("heading", { name: "Nearby places" })).toHaveClass("sr-only");
     expect(screen.getByRole("heading", { name: "Visibility" })).toHaveClass("sr-only");
     expect(
@@ -588,14 +598,13 @@ describe("NearbyCheckInSheet", () => {
     expect(
       screen.queryByText("Stanford Shopping Center"),
     ).not.toBeInTheDocument();
-    // One supporting line: what kind of place it is. The postal address always
-    // truncated, and the tail it cut was the disambiguating half — so it cost
-    // a line and answered nothing. It survives in the title attribute.
-    expect(screen.getByText("University")).toBeInTheDocument();
+    // Show both category and address so same-name places remain distinguishable (D17).
     expect(
-      screen.queryByText("University · 450 Jane Stanford Way"),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText("University")).toHaveAttribute(
+      screen.getByText("University · 450 Jane Stanford Way"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("University · 450 Jane Stanford Way"),
+    ).toHaveAttribute(
       "title",
       "University · 450 Jane Stanford Way",
     );
@@ -923,7 +932,7 @@ describe("NearbyCheckInSheet", () => {
     const completed = await screen.findByTestId("nearby-presence-completed");
     expect(completed).toHaveTextContent("Check-in ended");
     expect(completed).toHaveTextContent("Stanford University");
-    expect(completed).toHaveTextContent("This check-in has ended.");
+    expect(completed).toHaveTextContent("Check-in ended. Nobody can see it now.");
     expect(
       screen.queryByTestId("nearby-presence-setup"),
     ).not.toBeInTheDocument();
@@ -965,7 +974,7 @@ describe("NearbyCheckInSheet", () => {
     const active = await screen.findByTestId("nearby-presence-active");
     expect(screen.getByText("You’re checked in")).toBeInTheDocument();
     expect(screen.getByText("Stanford University")).toBeInTheDocument();
-    expect(screen.getByText("1h 58m left")).toBeInTheDocument();
+    expect(screen.getByText(/^1h 58m left · ends \d{2}:\d{2}$/)).toBeInTheDocument();
 
     // The radius is drawn on the map behind this card; restating it here, plus
     // the postal address and the current distance, was four facts where the
@@ -1139,7 +1148,13 @@ describe("NearbyCheckInSheet", () => {
     );
 
     await screen.findByTestId("nearby-presence-active");
-    const checkout = screen.getByRole("button", { name: "Leave check-in" });
+    expect(
+      screen.getByText("People nearby see your name. Connection requests are off."),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("nearby-presence-active")).toHaveTextContent(
+      /ends \d{2}:\d{2}/,
+    );
+    const checkout = screen.getByRole("button", { name: "End check-in" });
     // "now" adds nothing a person could act on.
     expect(
       screen.queryByRole("button", { name: "Check out now" }),
@@ -1159,7 +1174,7 @@ describe("NearbyCheckInSheet", () => {
       "bg-[color:var(--app-destructive)]",
     );
     expect(checkout.className).toContain("bg-[color:var(--app-neutral-fill)]");
-    const addTime = screen.getByRole("button", { name: "Add time" });
+    const addTime = screen.getByRole("button", { name: "Add time (30 min / 1h)" });
     expect(addTime.className).toContain("text-[color:var(--app-accent)]");
     expect(checkout.className).not.toContain("text-white");
 
@@ -1205,7 +1220,7 @@ describe("NearbyCheckInSheet", () => {
     );
 
     await screen.findByTestId("nearby-presence-active");
-    fireEvent.click(screen.getByRole("button", { name: "Leave check-in" }));
+    fireEvent.click(screen.getByRole("button", { name: "End check-in" }));
     await waitFor(() => expect(service.checkoutNearby).toHaveBeenCalledTimes(1));
   });
 
@@ -1253,7 +1268,7 @@ describe("NearbyCheckInSheet", () => {
     await waitFor(() => {
       expect(service.getNearbyPresence).toHaveBeenCalledTimes(2);
     });
-    fireEvent.click(screen.getByRole("button", { name: "Leave check-in" }));
+    fireEvent.click(screen.getByRole("button", { name: "End check-in" }));
     await screen.findByTestId("nearby-presence-completed");
 
     resolveOldPoll?.(activeState);
@@ -1303,7 +1318,7 @@ describe("NearbyCheckInSheet", () => {
     );
 
     await screen.findByTestId("nearby-presence-active");
-    fireEvent.click(screen.getByRole("button", { name: "Leave check-in" }));
+    fireEvent.click(screen.getByRole("button", { name: "End check-in" }));
     await waitFor(() => {
       expect(service.checkoutNearby).toHaveBeenCalledTimes(1);
     });
@@ -1320,7 +1335,7 @@ describe("NearbyCheckInSheet", () => {
       await screen.findByTestId("nearby-presence-completed"),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Leave check-in" }),
+      screen.queryByRole("button", { name: "End check-in" }),
     ).not.toBeInTheDocument();
     expect(service.getNearbyPresence).toHaveBeenCalledTimes(1);
   });
@@ -1368,8 +1383,9 @@ describe("NearbyCheckInSheet", () => {
 
     const active = await screen.findByTestId("nearby-presence-active");
     expect(active.textContent).toContain("1 person nearby");
-    fireEvent.click(screen.getByRole("button", { name: "Add time" }));
-    fireEvent.click(screen.getByRole("button", { name: "30 min more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add time (30 min / 1h)" }));
+    expect(screen.getByRole("button", { name: "Add 1 hour" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add 30 min" }));
 
     await waitFor(() => {
       expect(service.extendNearbyPresence).toHaveBeenCalledWith({
@@ -2331,6 +2347,11 @@ describe("NearbyCheckInSheet", () => {
       // a position here would be worse than the error.
       await screen.findByTestId("nearby-location-fallback");
       expect(screen.getByText("Still finding you")).toBeInTheDocument();
+      // Plain, truthful copy with a way forward; no promise that it will pass (#11252).
+      const fallback = screen.getByTestId("nearby-location-fallback");
+      expect(fallback).not.toHaveTextContent(/usually momentary|in a second/i);
+      expect(fallback).toHaveTextContent("Couldn't get your location. Check that Location is on, then tap Try again.");
+      expect(within(fallback).getByRole("button", { name: "Try again" })).toBeEnabled();
     });
 
     it("reads the carried-over fix for the account that asked for it", async () => {
@@ -2577,7 +2598,7 @@ describe("NearbyCheckInSheet", () => {
       );
 
       await screen.findByTestId("nearby-presence-active");
-      fireEvent.click(screen.getByRole("button", { name: "Leave check-in" }));
+      fireEvent.click(screen.getByRole("button", { name: "End check-in" }));
       await screen.findByTestId("nearby-presence-completed");
       return onOpenChange;
     };
@@ -2591,7 +2612,7 @@ describe("NearbyCheckInSheet", () => {
       expect(completed.textContent).toContain("Check-in ended");
       expect(completed.textContent).toContain("Blue Bottle Coffee");
       expect(completed.textContent).toContain(
-        "You're no longer visible nearby.",
+        "Check-in ended. Nobody can see it now.",
       );
       expect(
         screen.queryByTestId("nearby-presence-setup"),
@@ -2699,7 +2720,7 @@ describe("NearbyCheckInSheet", () => {
       const sheet = (vaultKey: string | null, open = true) => <NearbyCheckInSheet open={open} ownerId="user-1" vaultOwnerToken="owner-token" vaultKey={vaultKey} captureCurrentPosition={capture} onOpenChange={onOpenChange} />;
       const view = render(sheet("old-key"));
       await screen.findByTestId("nearby-presence-active");
-      fireEvent.click(screen.getByRole("button", { name: "Leave check-in" }));
+      fireEvent.click(screen.getByRole("button", { name: "End check-in" }));
       fireEvent.click(await screen.findByRole("button", { name: "Save for faster check-ins" }));
       await waitFor(() => expect(service.reverseGeocode).toHaveBeenCalled());
       view.rerender(sheet(null));
@@ -2710,7 +2731,7 @@ describe("NearbyCheckInSheet", () => {
       view.rerender(sheet("new-key", false));
       view.rerender(sheet("new-key"));
       await screen.findByTestId("nearby-presence-active");
-      fireEvent.click(screen.getByRole("button", { name: "Leave check-in" }));
+      fireEvent.click(screen.getByRole("button", { name: "End check-in" }));
       const save = await screen.findByRole("button", { name: "Save for faster check-ins" });
       expect(save).not.toBeDisabled();
       fireEvent.click(save);
@@ -2726,7 +2747,7 @@ describe("NearbyCheckInSheet", () => {
       const sheet = (vaultKey: string | null) => <NearbyCheckInSheet open ownerId="user-1" vaultOwnerToken="owner-token" vaultKey={vaultKey} captureCurrentPosition={capture} onOpenChange={onOpenChange} />;
       const view = render(sheet("old-key"));
       await screen.findByTestId("nearby-presence-active");
-      fireEvent.click(screen.getByRole("button", { name: "Leave check-in" }));
+      fireEvent.click(screen.getByRole("button", { name: "End check-in" }));
       await waitFor(() => expect(service.checkoutNearby).toHaveBeenCalled());
       view.rerender(sheet(null));
       await act(async () => finishCheckout({ presence: null, attendees: [], checkedOut: true }));
@@ -2759,7 +2780,7 @@ describe("NearbyCheckInSheet", () => {
       );
 
       await screen.findByTestId("nearby-presence-active");
-      const checkOut = screen.getByRole("button", { name: "Leave check-in" });
+      const checkOut = screen.getByRole("button", { name: "End check-in" });
       expect(checkOut.closest('[data-ui-role="flow-actions"]')).toHaveClass("mx-auto", "max-w-[244px]");
       // Red is reserved for dangerous and irreversible actions. Checking out is
       // neither — you can check back in.
@@ -2802,7 +2823,7 @@ describe("NearbyCheckInSheet", () => {
       );
 
       await screen.findByTestId("nearby-presence-active");
-      fireEvent.click(screen.getByRole("button", { name: "Leave check-in" }));
+      fireEvent.click(screen.getByRole("button", { name: "End check-in" }));
       await screen.findByTestId("nearby-presence-completed");
       return onOpenChange;
     };
@@ -2821,6 +2842,9 @@ describe("NearbyCheckInSheet", () => {
       await renderAndCheckOutRateable();
 
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(
+        screen.getByText(/Tap a star to save your rating\./),
+      ).toBeInTheDocument();
 
       fireEvent.click(await screen.findByRole("radio", { name: "4 stars" }));
 
@@ -2949,6 +2973,75 @@ describe("NearbyCheckInSheet", () => {
       await renderAndCheckOutRateable();
 
       expect(screen.queryByRole("button", { name: /bookmark/i })).toBeNull();
+    });
+  });
+
+  describe("Report 3 — permission recovery and place disambiguation", () => {
+    it("renders LocationPermissionRecoveryCard instead of 'Still finding you' when location permission is denied", async () => {
+      const denied = new Error("Location permission was not granted.");
+      denied.name = "LocationPermissionDeniedError";
+      const capture = vi.fn().mockRejectedValue(denied);
+
+      render(
+        <NearbyCheckInSheet
+          open
+          ownerId="user-1"
+          vaultOwnerToken="owner-token"
+          captureCurrentPosition={capture}
+          onOpenChange={vi.fn()}
+        />,
+      );
+
+      expect(
+        await screen.findByTestId("location-permission-recovery"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByTestId("location-permission-recovery-steps").querySelectorAll("li"),
+      ).toHaveLength(3);
+      expect(screen.queryByText("Still finding you")).not.toBeInTheDocument();
+      expect(screen.queryByText(/usually momentary/i)).not.toBeInTheDocument();
+    });
+
+    it("disambiguates same-name places by showing both category and address", async () => {
+      service.nearbyPlaces.mockResolvedValue([
+        {
+          placeId: "restroom-1",
+          text: "Restroom",
+          name: "Restroom",
+          category: "Restroom",
+          address: "Terminal 2, Gate 14",
+          distanceMeters: 25,
+          latitude: 37.4275,
+          longitude: -122.1697,
+        },
+        {
+          placeId: "restroom-2",
+          text: "Restroom",
+          name: "Restroom",
+          category: "Restroom",
+          address: "Terminal 2, Food Court",
+          distanceMeters: 60,
+          latitude: 37.4278,
+          longitude: -122.1699,
+        },
+      ]);
+
+      render(
+        <NearbyCheckInSheet
+          open
+          ownerId="user-1"
+          vaultOwnerToken="owner-token"
+          captureCurrentPosition={vi.fn().mockResolvedValue(point)}
+          onOpenChange={vi.fn()}
+        />,
+      );
+
+      expect(
+        await screen.findByText("Restroom · Terminal 2, Gate 14"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("Restroom · Terminal 2, Food Court"),
+      ).toBeInTheDocument();
     });
   });
 });

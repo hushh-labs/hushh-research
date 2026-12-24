@@ -4,9 +4,9 @@ import {
   consolidateHoldingsBySymbol,
   normalizeStoredPortfolio,
 } from "@/lib/utils/portfolio-normalize";
-import { groupHoldingPositions, prepareHoldingEntryEdit } from "@/lib/kai/holding-positions";
-import { resolveEquitySector } from "@/lib/kai/sector-classification";
-import type { Holding } from "@/components/kai/types/portfolio";
+import { groupHoldingPositions, prepareHoldingEntryEdit } from "@/lib/finance/holding-positions";
+import { resolveEquitySector } from "@/lib/finance/sector-classification";
+import type { Holding } from "@/components/finance/types/portfolio";
 
 describe("entry-preserving position projection", () => {
   const entries: Holding[] = [

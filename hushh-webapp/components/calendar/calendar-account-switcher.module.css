@@ -1,15 +1,77 @@
 /* The two-line account rows and the "Your calendars" dialog, on the app's own tokens so light and dark follow the theme. */
-.stack { display: grid; min-width: 0; gap: 1px; }
-.stack strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.stack small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
+/* The text column. One track that may shrink to nothing, so a long address is cut with an ellipsis instead of pushing past its row. */
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 1px; }
+.stack strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.stack small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; }
 .menuLabel { padding: 6px 14px 4px; color: var(--app-secondary-label); font-size: 14px; line-height: 20px; }
 .link { color: var(--app-accent); font-weight: 600; }
-.dialog { --foundation-title2-size: var(--profile-type-dialog-title-size, 20px); --foundation-title2-line: var(--profile-type-dialog-title-line, 28px); --foundation-title2-weight: var(--profile-type-dialog-title-weight, 600); --foundation-title3-size: var(--profile-type-dialog-title-size, 20px); --foundation-title3-line: var(--profile-type-dialog-title-line, 28px); --foundation-title3-weight: var(--profile-type-dialog-title-weight, 600); display: grid; gap: .5rem; max-width: min(460px, calc(100vw - 32px)); padding: 1.35rem; font-family: var(--font-app-body), Inter, system-ui, sans-serif; }
+.dialog { --foundation-title2-size: var(--profile-type-dialog-title-size, 16px); --foundation-title2-line: var(--profile-type-dialog-title-line, 24px); --foundation-title2-weight: var(--profile-type-dialog-title-weight, 600); --foundation-title3-size: var(--profile-type-dialog-title-size, 16px); --foundation-title3-line: var(--profile-type-dialog-title-line, 24px); --foundation-title3-weight: var(--profile-type-dialog-title-weight, 600); font-family: var(--font-app-body), Inter, system-ui, sans-serif; }
 .dialogHead { padding-right: 2rem; text-align: left; }
 .list { display: grid; margin: 0; padding: 0; list-style: none; }
 .row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .85rem; min-height: 68px; border-top: 1px solid color-mix(in srgb, var(--app-secondary-label) 26%, transparent); }
-.badge { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: color-mix(in srgb, var(--app-accent) 16%, transparent); color: var(--app-accent); font-size: 17px; font-weight: 700; }
-.row .stack strong { font-size: 17px; line-height: 24px; }
-.action { min-height: 44px; padding: 0 .1rem; border: 0; background: transparent; color: var(--app-accent); font: inherit; font-size: 16px; font-weight: 600; }
+.badge { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; background: color-mix(in srgb, var(--app-accent) 16%, transparent); color: var(--app-accent); font-size: var(--one-type-title-size); font-weight: 700; }
+.row .stack strong { font-size: var(--one-type-label-size); line-height: 21px; }
+.action { min-height: 44px; padding: 0 .1rem; border: 0; background: transparent; color: var(--app-accent); font: inherit; font-size: var(--one-type-label-size); font-weight: 600; }
+.destructive { color: var(--app-destructive); }
 .action:disabled { opacity: .55; }
 .foot { display: flex; justify-content: space-between; gap: 1rem; padding-top: .35rem; border-top: 1px solid color-mix(in srgb, var(--app-secondary-label) 26%, transparent); }
+.limit { margin: 0; color: var(--app-secondary-label); font-size: 14px; line-height: 20px; }
+
+/*
+ * The Calendar account chip and menu, as the reference draws them: a solid white card (no glass, no gradient),
+ * 310px wide with an 18px radius, 34px circular avatar slots, 14px titles over 12px subtitles and a blue tick
+ * on the chosen row. Scoped here so Mail's own liquid-glass menu is unchanged.
+ */
+.pill.pill[data-testid="calendar-account-chip"] { font-size: var(--one-type-label-size, 14px); line-height: 20px; font-weight: 600; }
+@media (max-width: 620px) {
+  .pill.pill[data-testid="calendar-account-chip"] {
+    max-width: min(172px, calc(100vw - 224px));
+  }
+}
+.pillDot { width: 8px; height: 8px; flex: none; border-radius: 999px; background: var(--dot, #2563eb); }
+.menu.menu[data-slot="dropdown-menu-content"][data-state] {
+  width: min(310px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  padding: 10px;
+  overflow: hidden;
+  border: 1px solid #e6eaf0;
+  border-radius: 18px;
+  background: #ffffff;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: 0 20px 50px rgb(15 23 42 / 0.14);
+}
+:global(.dark) .menu.menu[data-slot="dropdown-menu-content"][data-state] {
+  border-color: rgb(255 255 255 / 0.12);
+  background: var(--app-card-surface-default-solid, #1c1c1f);
+  box-shadow: 0 20px 50px rgb(0 0 0 / 0.5);
+}
+.menuLabel { padding: 6px 10px 4px; font-size: var(--one-type-caption-size, 12px); line-height: 16px; font-weight: 600; letter-spacing: .01em; }
+/* Every row starts at the same left edge, right beside its icon. The doubled selector outranks the Mail row's space-between,
+   which, with no trailing item on an unchosen row, left the text floating in the middle. */
+.menuRow.menuRow { display: flex; width: 100%; min-width: 0; align-items: center; justify-content: flex-start; gap: 10px; overflow: hidden; text-align: left; font-size: var(--one-type-label-size, 14px); }
+.menuRow .stack { flex: 1 1 0; justify-items: stretch; overflow: hidden; text-align: left; }
+/* The tick, the count or the amber dot: never shrunk, always on the right, never under the text. */
+.accessory { flex: none; margin-left: auto; }
+.menuRow .stack strong { font-size: var(--one-type-label-size, 14px); line-height: 20px; font-weight: 600; }
+.menuRow .stack small { font-size: var(--one-type-caption-size, 12px); line-height: 16px; }
+.slot {
+  position: relative; display: grid; flex: none; width: 34px; height: 34px; place-items: center; border-radius: 999px;
+  background: color-mix(in srgb, var(--dot, #2563eb) 14%, transparent); color: var(--dot, #2563eb);
+  font-size: var(--one-type-label-size, 14px); font-weight: 700;
+}
+.slot > span[data-slot="avatar"], .slot > [data-slot="avatar"] { width: 34px; height: 34px; }
+.slot[data-tone="all"] { background: var(--app-accent-surface); color: var(--app-accent-deep); }
+.slot[data-tone="add"] { background: #f1f5f9; color: #475569; }
+/* Gold's deep tone is too pale for small text on light surfaces, so it takes the same step darker as chat links. */
+:global(html[data-accent="gold"]:not(.dark)) .slot[data-tone="all"] { color: color-mix(in oklab, var(--app-accent-deep) 76%, black); }
+:global(html[data-accent="gold"]:not(.dark)) .tick { background: color-mix(in oklab, var(--app-accent-deep) 76%, black); }
+:global(.dark) .slot[data-tone="all"] { color: color-mix(in srgb, var(--app-accent) 72%, white); }
+:global(.dark) .slot[data-tone="add"] { background: rgb(255 255 255 / 0.1); color: rgb(255 255 255 / 0.76); }
+/* Connected is a small emerald dot on the avatar; a lapsed account's dot is amber. */
+.status { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border: 2px solid #ffffff; border-radius: 999px; background: #10b981; }
+.slot[data-lapsed="true"] .status { background: #f59e0b; }
+:global(.dark) .status { border-color: var(--app-card-surface-default-solid, #1c1c1f); }
+.tick { display: inline-grid; width: 20px; height: 20px; place-items: center; border-radius: 999px; background: var(--app-accent-deep); color: var(--app-accent-fg); }
+.count { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; color: #475569; font-size: var(--one-type-caption-size, 12px); line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+:global(.dark) .count { background: rgb(255 255 255 / 0.1); color: rgb(255 255 255 / 0.76); }

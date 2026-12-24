@@ -17,8 +17,8 @@ import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import type { User } from "firebase/auth";
 import { Coins, Users, Trophy, Flame } from "@/components/icons";
 import "./referral-dashboard.css";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 
 import { Progress } from "@/components/ui/progress";
 import { useAuth } from "@/lib/firebase/auth-context";
@@ -27,11 +27,12 @@ import { useReferralStream } from "@/lib/referral/use-referral-stream";
 import { notifyReferralPresenceEligibilityChanged } from "@/lib/referral/presence-eligibility-events";
 import { formatWeeklyPrizeCountdown } from "@/lib/referral/weekly-prize-clock";
 import { isAirPodsReward, rewardDisplayTitle, referralRewardBoard, referralClaimStatus } from "@/lib/referral/reward-presentation";
-import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button, morphyToast } from "@hushh/morphy/ui/morphy";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import { isShareCancellationError, shareLink } from "@/lib/share/share-link";
+import { rebaseReferralLinkToAppOrigin } from "@/lib/share/app-origin";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import {
   ReferralService,
@@ -277,7 +278,10 @@ export function useReferralDashboardModel() {
     };
   }, [connected, reloadAll]);
 
-  const link = summaryRes.status === "ready" ? summaryRes.data.link : "";
+  const link =
+    summaryRes.status === "ready"
+      ? rebaseReferralLinkToAppOrigin(summaryRes.data.link)
+      : "";
   const claims = useReferralClaims(user, userId, milestonesRes, reloadMilestones);
   const shareVisit = useRef<{ active: boolean; owner: string | null; link: string } | null>(null);
   useLayoutEffect(() => {
@@ -423,7 +427,7 @@ function ShellRoot({
           ) : undefined}
         />
         {!showHowItWorks ? (
-          <TopBarRouteExtension width="reading">
+          <TopBarRouteExtension width="agent">
             <div data-top-chrome-collapse-consumer="" className="referral-tab-row">
               <SegmentedTabs
                 value={tab}

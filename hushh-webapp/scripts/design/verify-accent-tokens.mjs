@@ -66,7 +66,7 @@ const FORBIDDEN_HEXES = [
   "#3b82f6",
 ];
 
-const SCAN_DIRS = ["app", "components", "lib"];
+const SCAN_DIRS = ["app", "components", "lib", "packages"];
 
 const ALLOWLIST = new Set([
   "app/globals.css",
@@ -76,6 +76,10 @@ const ALLOWLIST = new Set([
   // var(--app-accent); the remaining rainbow stops (incl. one warm gold) are
   // atmosphere, not the accent identity.
   "components/agent/agent-voice-edge-glow.tsx",
+  // Cartoon avatar palette: shirt colours are part of a person's drawn face,
+  // picked from a stable seed. Following the accent would change who they look
+  // like whenever the preference changed.
+  "lib/avatar/cartoon-avatar.ts",
   // Email HTML, not app UI. Mail clients do not resolve CSS custom
   // properties -- Gmail and Outlook strip or ignore them -- so a token here
   // renders as no colour at all. The accent has to be a literal hex in a
@@ -148,7 +152,7 @@ for (const scanDir of SCAN_DIRS) {
 // otherwise never trip a gate. (Code-syntax palettes like Monokai are not accent hexes and
 // are not in FORBIDDEN_HEXES, so they pass.)
 const CANONICAL_PIPELINE_FILES = [
-  "lib/morphy-ux/pdf-document-formatter.mjs",
+  "packages/morphy/src/tokens/pdf-document-formatter.mjs",
   "scripts/reports/export-markdown-pdf.mjs",
   // The PR-governance contributor dashboard is a second PDF exporter (Molten Gold variant);
   // it must resolve its palette from globals.css too, never a frozen hex copy. Repo-root path.
@@ -212,8 +216,8 @@ if (goldBlockStart === -1) {
 // ── Apple design grammar (see design-system.md → Radius/Weight/Elevation) ──
 // 1. Weight ladder is 300 / 400 / 600 / 700 for prose and general emphasis.
 //    The Apple-system web spec allows 500 for segmented/bottom-tab labels.
-const WEIGHT_500_ALLOWLIST = new Set(["lib/morphy-ux/ui/segmented-pill.tsx"]);
-const morphyDir = path.join(repoRoot, "lib/morphy-ux");
+const WEIGHT_500_ALLOWLIST = new Set(["packages/morphy/src/ui/segmented-pill.tsx"]);
+const morphyDir = path.join(repoRoot, "packages/morphy/src");
 if (fs.existsSync(morphyDir)) {
   for (const filePath of listFiles(morphyDir)) {
     const repoPath = path

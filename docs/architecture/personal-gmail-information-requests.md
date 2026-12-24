@@ -27,7 +27,17 @@ flowchart LR
 
 ## Current delivery slice
 
-1. An owner explicitly enables monitoring from the Gmail workspace.
+1. An owner explicitly enables monitoring from the Gmail workspace. Mail
+   verifies the active Google subject and binds the opt-in to that account and
+   its current Gmail read grant. Disconnecting, replacing the account, or
+   renewing the grant clears the queue and cursor and requires a fresh opt-in.
+   An ordinary access token refresh preserves monitoring after migration 497.
+   During upgrade, a legacy opt-in whose mailbox continuity cannot be proved
+   requires fresh approval. An intervening token update can cause this once.
+   Pending requests become blocked. Earlier activity remains hidden under
+   the existing 30-day retention policy, unless explicitly deleted or replaced
+   by a fresh match for the same Gmail message ID. Rollback disables monitoring
+   and leaves pending work blocked.
 2. Enabling captures the connected Gmail account's current History API marker,
    then transiently checks one newest-first page of up to 30 Inbox messages,
    whether read or unread. The scheduled monitor and **Check now** then read
@@ -57,17 +67,11 @@ flowchart LR
    complete. The stream contains only the same queue metadata, never the source
    email content, address, or provider cursor. The owner selects only exact manifest-backed leaf scope handles;
    wildcard, domain, and subtree scopes are never eligible for automatic
-   drafting. `Draft with One` passes the workflow/thread reference plus
-   canonical KYC field IDs into One. The unlocked client resolves those field
-   aliases against the shared KYC registry and decrypts only the selected PKM
-   segments. With complete coverage, One opens the existing editable,
-   source-bound Gmail reply surface. With incomplete coverage, One asks for
-   only the missing fields in the normal chat composer; the owner's next typed
-   KYC reply confirms the restricted on-device PKM save. The client refreshes
-   the local lookup after a successful write, then prepares that same reply
-   surface. Attachment content is never read
-   automatically; the owner must inspect it in Gmail. Opening an original
-   message always goes back to Gmail.
+   drafting. **Review** opens the local field picker. **Prepare private draft**
+   projects only those selected leaves on the unlocked device. Changing a
+   selection invalidates the draft and any prepared send. A workflow ID alone
+   cannot hand a source email or private fields to a model for drafting.
+   The owner can inspect the original and its attachments in Gmail.
 6. The KYC reply uses the same owner-approved Gmail prepare and send routes as
    an ordinary personal email, passing only the opaque workflow reference. The
    backend derives the reply recipient, subject, reply headers, and thread id
@@ -121,7 +125,14 @@ classifier from inserting new metadata.
 
 Managed drafting that receives decrypted private values requires a distinct,
 independently revocable `agent.email.disclose.llm` consent before it can be
-enabled. This v1 deliberately uses a deterministic client-local draft instead.
+enabled. No such grant is issued today. Mail prepares drafts locally and
+rejects legacy requests for model drafting before fetching the source email.
+
+Migration 497 preserves legacy opt-ins when the recorded opt-in postdates
+both the current connection and its latest credential update. Older records
+cannot prove account continuity, even when the update was a routine refresh.
+Those owners must opt in again. Rolling back clears active monitor state so
+older code cannot reuse an authorization without its account binding.
 
 ## Compatibility
 

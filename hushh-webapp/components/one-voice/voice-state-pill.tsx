@@ -25,7 +25,7 @@ import {
 
 import { AgentVoiceWaveform } from "@/components/agent/agent-voice-waveform";
 import type { AgentVoiceStatus } from "@/lib/agent/agent-voice-state";
-import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
+import { useMediaQuery } from "@hushh/morphy/ui/use-media-query";
 import type { VoicePhase } from "@/lib/one-voice/session-types";
 import { cn } from "@/lib/utils";
 

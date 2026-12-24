@@ -9,13 +9,24 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { ConversationComposer } from "@/components/app-ui/conversation-composer";
 import { guardMessagePaste, guardMessageTyping, messageLengthLabel, messageLimitFeedback } from "@/lib/direct-messages/message-length";
 import { SHELL_ICON_BUTTON_CLASSNAME } from "@/components/app-ui/shell-action-surface";
-import { MessageCircle, ImageIcon, ArrowDown, Plus, Play, FileText, Smile, X } from "@/components/icons";
+import { MessageCircle, ImageIcon, ArrowDown, Plus, Play, FileText, Smile, Mic, X } from "@/components/icons";
 import { CONNECT_CIRCLES_LIST_HREF } from "@/lib/navigation/connect-routes";
 import { CircleChatService, type CircleChatSession, type CircleChatState, type CircleChatReceipt, type CircleMembershipEvent, type CircleChatPage, type CircleMessageState, type ChatMutationResult } from "@/lib/services/circle-chat-service";
 import { ApiError, apiErrorCode } from "@/lib/services/api-client";
 import { MAX_CHAT_IMAGE_BYTES, MAX_CHAT_TEXT, validateChatAttachmentBytes, type ChatImageThumbnail, type ChatMessage, type SealedChatMessage } from "@/lib/circle-chat/crypto";
 import { CircleChatMessage, type CircleMessageAction, type OutgoingChatMessage, type OpenChatMessage as OpenMessage } from "./circle-chat-message";
 import { CircleChatMessageActionDialog } from "./circle-chat-message-action-dialog";
+import { CircleMediaGalleryDialog } from "./circle-media-gallery-dialog";
+import { CirclePinnedBanner } from "./circle-pinned-banner";
+import {
+  clearCircleMessageFromBookmarks,
+  EMPTY_CIRCLE_CHAT_BOOKMARKS,
+  loadCircleChatBookmarks,
+  saveCircleChatBookmarks,
+  toggleCirclePinnedMessage,
+  toggleCircleStarredMessage,
+  type CircleChatBookmarks,
+} from "@/lib/circle-chat/circle-message-bookmarks";
 import { ChatLaneMicAction } from "./circle-chat-mic-action";
 import { FileAttachmentPreview, ImageAttachmentPreview } from "./circle-chat-media";
 import { CIRCLE_CHAT_CHANGED, dispatchCircleChatChanged } from "@/lib/circle-chat/events";
@@ -26,7 +37,7 @@ import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-
 import { chatReadIsBlocked, subscribeChatLayerChanges } from "@/lib/interaction/chat-read-visibility";
 import { useChatAlertVisibility } from "@/lib/notifications/chat-alert-visibility";
 import { FeedPushPrompt } from "@/components/feed/feed-push-prompt";
-import { useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { AgentDockPortal } from "@/components/agent/agent-dock";
 import laneStyles from "./circle-chat-lane.module.css";
 import inlineStyles from "./circle-chat-inline.module.css";
@@ -108,6 +119,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
           if (!active || abort.signal.aborted || !paneActiveRef.current || !foreground()) break;
           if (next.latestSequence !== cursor || next.changed) {
             dispatchCircleChatChanged(session.userId, session.circleId, {
+              messagesChanged: next.latestSequence !== cursor || Boolean(next.readChanged) || (!next.reactionsChanged && !next.membershipChanged && !next.photoChanged && !next.receiptsChanged),
               reactionsChanged: next.reactionsChanged,
               membershipChanged: next.membershipChanged,
             });
@@ -194,7 +206,19 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
       document.removeEventListener("visibilitychange", refresh); };
   }, [session, revision, discardDraft, paneActive]);
 
-  const alertsControl = open && state && !revoked ? <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
+  const [galleryOpen, setGalleryOpen] = useState(false);
+
+  const alertsControl = open && state && !revoked ? <div className="inline-flex shrink-0 items-center gap-1.5">
+    <button
+      type="button"
+      aria-label="Media, links, and docs"
+      title="Media, links, and docs"
+      onClick={() => setGalleryOpen(true)}
+      className="flex h-11 w-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
+    >
+      <ImageIcon className="h-5 w-5" aria-hidden="true" />
+    </button>
+    <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-[12px] text-muted-foreground">
     <span className={chatLane ? "sr-only" : undefined}>Alerts</span>
     <Switch size="ios" aria-label="Chat alerts" checked={!state.muted} disabled={muting} aria-busy={muting}
       title={state.muted ? "Turn on circle alerts" : "Mute circle alerts"}
@@ -203,7 +227,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
         try { const next = await CircleChatService.mute(session, !enabled); setState((old) => old ? { ...old, muted: next.muted } : old); }
         catch (err) { setError(errorText(err)); } finally { setMuting(false); }
       }} />
-  </label> : null;
+  </label></div> : null;
 
   return <>{chatLane && paneActive && alertsControl ? headerActionsHost
     ? createPortal(alertsControl, headerActionsHost)
@@ -215,12 +239,12 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
       {collapsible ? <Button variant="text" className="min-h-11" onClick={() => { setOpen(!open); setStarted(true); }} disabled={revoked || !state} aria-expanded={open}>
         <MessageCircle aria-hidden="true" className="size-4" /> Circle chat
         {state && state.unreadCount > 0 ? <span aria-label={`${state.unreadCount} unread messages`} className="rounded-full bg-primary px-2 text-primary-foreground">{state.unreadCount}</span> : null}
-      </Button> : <div className="flex min-w-0 items-center gap-2 text-sm font-semibold"><MessageCircle className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="text-muted-foreground">Circle chat</span>
+      </Button> : <div className="flex min-w-0 items-center gap-2 text-[14px] font-semibold"><MessageCircle className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="text-muted-foreground">Circle chat</span>
         {state && state.unreadCount > 0 ? <span aria-label={`${state.unreadCount} unread messages`} className="rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground">{state.unreadCount}</span> : null}</div>}
       {alertsControl}
     </div> : null}
-    {open && paneActive && state && !state.muted && !revoked ? <div className="px-3 pt-3"><FeedPushPrompt context="chat" /></div> : null}
-    {revoked ? <div role="alert" className="flex flex-col items-center gap-2 p-4 text-center text-sm">
+    {open && paneActive && state && !state.muted && !revoked ? <div className="px-3 pt-3 empty:hidden"><FeedPushPrompt context="chat" dismissible /></div> : null}
+    {revoked ? <div role="alert" className="flex flex-col items-center gap-2 p-4 text-center text-[12px]">
       <p>You no longer have access to this circle chat.</p>
       {onBackToCircles ? (
         <button type="button" className={quietStyles.action} onClick={onBackToCircles}>Back to circles</button>
@@ -228,22 +252,78 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
         <Link href={CONNECT_CIRCLES_LIST_HREF} className={quietStyles.action}>Open Circles</Link>
       ) : null}
     </div> : null}
-    {error && !revoked ? <div role="alert" className="p-4 text-sm">{error} <Button variant="text" size="sm" className={chatLane ? quietStyles.action : undefined} onClick={() => setRevision((n) => n + 1)}>Reconnect</Button></div> : null}
+    {error && !revoked ? <div role="alert" className="p-4 text-[12px]">{error} <Button variant="text" size="sm" className={chatLane ? quietStyles.action : "min-h-11"} onClick={() => setRevision((n) => n + 1)}>Reconnect</Button></div> : null}
+    {chatLane && !state && !error && !revoked ? (
+      <>
+        <div role="status" aria-label="Loading circle messages" className="flex min-h-0 flex-1 flex-col justify-end gap-3 px-4 py-6 sm:px-6">
+          <div className="h-10 w-48 max-w-[68%] animate-pulse rounded-2xl bg-muted/60" />
+          <div className="ml-auto h-10 w-56 max-w-[72%] animate-pulse rounded-2xl bg-muted/50" />
+          <div className="h-9 w-40 max-w-[55%] animate-pulse rounded-2xl bg-muted/60" />
+        </div>
+        <AgentDockPortal enabled={chatLane} active={open && paneActive} visible={open && paneActive}>
+          <div className={laneStyles.composer} data-theme={chatLaneTheme} data-circle-chat-composer data-messages-type-scale>
+            <ConversationComposer
+              placeholder={`Message ${circleName}`}
+              value=""
+              onChange={() => false}
+              onSend={() => undefined}
+              maxLength={MAX_CHAT_TEXT}
+              visible={open && paneActive}
+              sendDisabled
+              showSend={false}
+              leadingAction={
+                <button
+                  type="button"
+                  className={`${SHELL_ICON_BUTTON_CLASSNAME} ${laneStyles.attachButton} !h-11 !w-11`}
+                  aria-label="Attach photo, video, or document"
+                  disabled
+                >
+                  <Plus aria-hidden="true" className="size-5" />
+                </button>
+              }
+              trailingAction={
+                <button
+                  type="button"
+                  className={`${SHELL_ICON_BUTTON_CLASSNAME} !h-11 !w-11`}
+                  aria-label="Add emoji"
+                  disabled
+                >
+                  <Smile aria-hidden="true" className="size-5" />
+                </button>
+              }
+              emptyAction={
+                <button
+                  type="button"
+                  className={`${SHELL_ICON_BUTTON_CLASSNAME} !h-11 !w-11`}
+                  aria-label="Talk to One"
+                  disabled
+                >
+                  <Mic aria-hidden="true" className="size-5" />
+                </button>
+              }
+            />
+          </div>
+        </AgentDockPortal>
+      </>
+    ) : null}
     {started && state && !revoked ? <div hidden={!open || !paneActive} className={chatLane ? "min-h-0 flex-1" : inlineStyles.thread}><CircleChatThread key={`${threadScope.current.revision}:${state.membershipJoinedAt ?? "legacy"}`} circleName={circleName} session={session} membershipJoinedAt={state.membershipJoinedAt} initialPage={state.latest} visible={open && paneActive} readingBlocked={readingBlocked} chatLane={chatLane} chatLaneTheme={chatLaneTheme}
       circleDetailsHref={circleDetailsHref} onOpenCircleDetails={onOpenCircleDetails}
+      galleryOpen={galleryOpen} onGalleryOpenChange={setGalleryOpen}
       onRead={(sequence) => { acknowledgedRead.current = Math.max(acknowledgedRead.current, sequence); setState((old) => old && old.latestSequence <= sequence ? { ...old, unreadCount: 0 } : old); }}
       onRevoked={() => { accessLost.current?.(); setRevoked(true); setState(null); setOpen(false); }} /></div> : null}
   </section>
   </>;
 }
 
-function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage, visible, onRead, onRevoked, readingBlocked, chatLane, chatLaneTheme, circleDetailsHref, onOpenCircleDetails }: {
+function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage, visible, onRead, onRevoked, readingBlocked, chatLane, chatLaneTheme, circleDetailsHref, onOpenCircleDetails, galleryOpen, onGalleryOpenChange }: {
   session: CircleChatSession; visible: boolean; onRead: (sequence: number) => void; onRevoked: () => void;
   membershipJoinedAt?: string;
   initialPage?: CircleChatPage;
   circleName: string; readingBlocked: boolean; chatLane: boolean; chatLaneTheme: "light" | "dark";
   circleDetailsHref?: string;
   onOpenCircleDetails?: () => void;
+  galleryOpen: boolean;
+  onGalleryOpenChange: (open: boolean) => void;
 }) {
   const blockingLayer = useVoiceSurfaceMetadata()?.interactionLayer?.blocksUnderlyingActions;
   const [messages, setMessages] = useState<OpenMessage[]>([]);
@@ -301,6 +381,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
   const messagesRef = useRef(messages); messagesRef.current = messages;
   const running = useRef(false);
   const refreshPending = useRef(false);
+  const reactionReadRevision = useRef(0);
   const sendLock = useRef(false);
   const atBottomRef = useRef(true);
   const readingPosition = useRef(0);
@@ -407,7 +488,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     setReply((current) => current && (versions.current.get(current.id)?.hidden || versions.current.get(current.id)?.deletedForEveryoneAt) ? null : current);
     setActionRequest((current) => current && (versions.current.get(current.message.id)?.hidden || current.action !== "me" && versions.current.get(current.message.id)?.deletedForEveryoneAt) ? null : current);
   }, []);
-  const append = useCallback((items: OpenMessage[], receipts: CircleChatReceipt[] = [], reactionUpdates: CircleChatPage["reactionUpdates"] = [], generation?: number) => {
+  const append = useCallback((items: OpenMessage[], receipts: CircleChatReceipt[] = [], reactionUpdates: CircleChatPage["reactionUpdates"] = [], generation?: number, reactionRevision?: number) => {
     if (!active.current || generation !== undefined && generation !== historyGeneration.current || (!items.length && !receipts.length && !reactionUpdates?.length)) return;
     const existing = new Map(messagesRef.current.map((item) => [item.id, item]));
     for (const item of items) {
@@ -435,7 +516,8 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     }
     const merged = [...existing.values()].sort((a, b) => a.sequence - b.sequence);
     const byId = new Map(receipts.map((receipt) => [receipt.id, receipt]));
-    const reactionsById = new Map(reactionUpdates?.map((update) => [update.id, update.reactions]));
+    const reactionsById = new Map((reactionRevision === undefined || reactionRevision === reactionReadRevision.current
+      ? reactionUpdates : [])?.map((update) => [update.id, update.reactions]));
     for (let i = 0; i < merged.length; i++) {
       const item = merged[i]!;
       const receipt = byId.get(item.id);
@@ -459,6 +541,13 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       if (active.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
     });
   }, [session.userId, accepts, clearOutgoingComposition]);
+  const reactionSettled = useCallback((messageId: string, reactions?: NonNullable<OpenMessage["reactions"]>) => {
+    if (!active.current || !messagesRef.current.some(item => item.id === messageId && !item.deletedForEveryoneAt)) return;
+    // Reads started before the mutation settled cannot replace its newer result.
+    ++reactionReadRevision.current;
+    if (reactions) append([], [], [{ id: messageId, reactions }]);
+    dispatchCircleChatChanged(session.userId, session.circleId);
+  }, [append, session.userId, session.circleId]);
   const reconcile = useCallback(async (signal?: AbortSignal) => {
     const selected = [replyRef.current, actionRef.current?.message].filter((item): item is OpenMessage => Boolean(item));
     const loaded = new Map([...selected.map((item) => [item.id, item] as const), ...messagesRef.current.map((item) => [item.id, item] as const), ...targetsRef.current]);
@@ -515,6 +604,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         } : {};
         const bootstrapped = initialPageRef.current;
         initialPageRef.current = undefined;
+        let reactionRevision = reactionReadRevision.current;
         let page = bootstrapped ?? await CircleChatService.messages(session, incremental ? { after: last.current, ...receiptRange() } : {}, abort.signal);
         if (!active.current || generation !== historyGeneration.current) continue;
         await reconcile(abort.signal);
@@ -527,17 +617,18 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         // Keep the older scroll window stable while still reconciling live
         // reactions and receipts for the messages visible in that window.
         const holdOlderWindow = anchored.current || !atBottomRef.current && messagesRef.current.length >= 300;
-        append(holdOlderWindow ? [] : await decrypt(page.items), page.receipts, page.reactionUpdates, generation);
+        append(holdOlderWindow ? [] : await decrypt(page.items), page.receipts, page.reactionUpdates, generation, reactionRevision);
         await replyTargetsReady;
         if (generation !== historyGeneration.current) continue;
         if (!holdOlderWindow && active.current && page.items.length) last.current = Math.max(last.current, ...page.items.map((item) => item.sequence));
         // Repair a reconnect gap in bounded pages, without skipping any sequence.
         for (let i = 0; !holdOlderWindow && incremental && page.hasMore && last.current && i < 4 && active.current; i++) {
+          reactionRevision = reactionReadRevision.current;
           page = await CircleChatService.messages(session, { after: last.current, ...receiptRange() }, abort.signal);
           if (generation !== historyGeneration.current) break;
           mergeMembershipEvents(page.events);
           await cacheTargets(page.replyTargets);
-          append(await decrypt(page.items), page.receipts, page.reactionUpdates, generation);
+          append(await decrypt(page.items), page.receipts, page.reactionUpdates, generation, reactionRevision);
           if (generation !== historyGeneration.current) break;
           if (active.current && page.items.length) last.current = Math.max(last.current, ...page.items.map((item) => item.sequence));
         }
@@ -649,7 +740,12 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         const current = refreshed.get(item.id);
         const latest = current && (current.revision ?? 0) > (item.revision ?? 0) ? current : item;
         const receipt = receipts.get(item.id);
-        return receipt ? { ...latest, receipt: { recipientCount: receipt.recipientCount, readCount: receipt.readCount } } : latest;
+        const reactions = latest.deletedForEveryoneAt ? [] : current?.reactions ?? latest.reactions;
+        return {
+          ...latest,
+          reactions,
+          ...(receipt ? { receipt: { recipientCount: receipt.recipientCount, readCount: receipt.readCount } } : {}),
+        };
       }).filter(accepts);
       setMessages(messagesRef.current); setHasOlder(page.hasMore);
       mergeMembershipEvents(page.events); last.current = messagesRef.current.at(-1)?.sequence ?? 0;
@@ -663,19 +759,27 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     } catch (caught) { fail(caught); }
     finally { if (active.current && generation === historyGeneration.current) setJumping(false); }
   };
-  const jump = (target: OpenMessage) => {
+  const showWindowRef = useRef(showWindow);
+  useEffect(() => { showWindowRef.current = showWindow; });
+  const jump = useCallback((target: OpenMessage) => {
     const row = Array.from(messageList.current?.querySelectorAll<HTMLElement>("[data-chat-message]") ?? []).find((item) => item.dataset.chatMessage === target.id);
     if (row) { const bubble = row.querySelector<HTMLElement>("[data-chat-bubble]") ?? row; bubble.tabIndex = -1; bubble.focus({ preventScroll: true }); row.scrollIntoView({ block: "center", behavior: "instant" }); }
-    else void showWindow(target);
-  };
+    else void showWindowRef.current(target);
+  }, []);
   const mutationResult = async (result: ChatMutationResult) => {
     if (!active.current) return;
-    if (result.hiddenId) applyStates([{ id: result.hiddenId, revision: versions.current.get(result.hiddenId)?.revision ?? 0, hidden: true, deletedForEveryoneAt: null }]);
+    if (result.hiddenId) {
+      applyStates([{ id: result.hiddenId, revision: versions.current.get(result.hiddenId)?.revision ?? 0, hidden: true, deletedForEveryoneAt: null }]);
+      clearCircleBookmark(result.hiddenId);
+    }
     const items = result.items ?? [];
     applyStates(items.map((item) => ({ id: item.id, revision: item.revision ?? 0, hidden: false, deletedForEveryoneAt: item.deletedForEveryoneAt ?? null })));
+    for (const item of items) {
+      if (item.deletedForEveryoneAt) clearCircleBookmark(item.id);
+    }
     append(await decrypt(items));
     await cacheTargets(items);
-    dispatchCircleChatChanged(session.userId, session.circleId);
+    dispatchCircleChatChanged(session.userId, session.circleId, { messagesChanged: true });
   };
 
   const chooseAttachment = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -793,6 +897,92 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     () => new Map(messages.map((row) => [row.id, row])),
     [messages],
   );
+  const [bookmarks, setBookmarks] = useState<CircleChatBookmarks>(EMPTY_CIRCLE_CHAT_BOOKMARKS);
+  const bookmarksRef = useRef<CircleChatBookmarks>(EMPTY_CIRCLE_CHAT_BOOKMARKS);
+  bookmarksRef.current = bookmarks;
+  const bookmarksSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const bookmarkScopeRef = useRef(`${session.userId}:${session.circleId}`);
+  bookmarkScopeRef.current = `${session.userId}:${session.circleId}`;
+
+  useEffect(() => {
+    const scope = `${session.userId}:${session.circleId}`;
+    let alive = true;
+    void loadCircleChatBookmarks({
+      ownerId: session.userId,
+      circleId: session.circleId,
+      vaultKey: session.vaultKey,
+      isCurrent: () => alive && bookmarkScopeRef.current === scope,
+    }).then((loaded) => {
+      if (alive && bookmarkScopeRef.current === scope) {
+        bookmarksRef.current = loaded;
+        setBookmarks(loaded);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [session.circleId, session.userId, session.vaultKey]);
+
+  const persistCircleBookmarks = useCallback(
+    (next: CircleChatBookmarks) => {
+      const scope = `${session.userId}:${session.circleId}`;
+      bookmarksSaveQueueRef.current = bookmarksSaveQueueRef.current
+        .then(async () => {
+          if (bookmarkScopeRef.current !== scope) return;
+          await saveCircleChatBookmarks({
+            ownerId: session.userId,
+            circleId: session.circleId,
+            vaultKey: session.vaultKey,
+            bookmarks: next,
+            isCurrent: () => bookmarkScopeRef.current === scope,
+          });
+        })
+        .catch(() => undefined);
+    },
+    [session.circleId, session.userId, session.vaultKey],
+  );
+
+  const toggleStarCircleMessage = useCallback(
+    (messageId: string) => {
+      const next = toggleCircleStarredMessage(bookmarksRef.current, messageId);
+      bookmarksRef.current = next;
+      setBookmarks(next);
+      persistCircleBookmarks(next);
+    },
+    [persistCircleBookmarks],
+  );
+
+  const togglePinCircleMessage = useCallback(
+    (messageId: string) => {
+      const next = toggleCirclePinnedMessage(bookmarksRef.current, messageId);
+      bookmarksRef.current = next;
+      setBookmarks(next);
+      persistCircleBookmarks(next);
+    },
+    [persistCircleBookmarks],
+  );
+
+  const clearCircleBookmark = useCallback(
+    (messageId: string) => {
+      const next = clearCircleMessageFromBookmarks(bookmarksRef.current, messageId);
+      if (next === bookmarksRef.current) return;
+      bookmarksRef.current = next;
+      setBookmarks(next);
+      persistCircleBookmarks(next);
+    },
+    [persistCircleBookmarks],
+  );
+
+  const starredSet = useMemo(
+    () => new Set(bookmarks.starredMessageIds),
+    [bookmarks.starredMessageIds],
+  );
+  const pinnedCircleMessage = bookmarks.pinnedMessageId
+    ? messages.find(
+        (item) =>
+          item.id === bookmarks.pinnedMessageId && !item.deletedForEveryoneAt && !item.failed,
+      ) ?? null
+    : null;
   const timelineItems = useMemo(() => [
     ...messages.map((message, index) => ({ kind: "message" as const, id: `${message.senderUserId}:${message.clientMessageId ?? message.id}`, createdAt: message.createdAt, message, previous: messages[index - 1] })),
     ...(outgoing ? [{ kind: "message" as const, id: `${outgoing.senderUserId}:${outgoing.clientMessageId}`, createdAt: outgoing.createdAt, message: outgoing, previous: messages.at(-1) }] : []),
@@ -800,6 +990,14 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
   ].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.kind.localeCompare(right.kind) || left.id.localeCompare(right.id)), [messages, outgoing, membershipEvents]);
 
   return <div className={`${file ? "[--chat-preview-height:5rem]" : "[--chat-preview-height:0px]"} ${chatLane ? "flex h-full min-h-0 flex-col" : inlineStyles.body}`}>
+    {pinnedCircleMessage ? (
+      <CirclePinnedBanner
+        message={pinnedCircleMessage}
+        viewerUserId={session.userId}
+        onJump={jump}
+        onUnpin={togglePinCircleMessage}
+      />
+    ) : null}
     <div ref={transcript} tabIndex={0} aria-label="Circle messages" onScroll={() => rememberReadingPosition()} style={chatLane ? { height: "auto", minHeight: 0, flex: "1 1 0", paddingBottom: "10rem" } : undefined}
       className={chatLane
         ? `${laneStyles.transcript} overflow-y-auto overscroll-contain bg-transparent py-4 sm:py-5`
@@ -838,18 +1036,27 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         }
       }}>Load earlier messages</Button> : null}
       <div role="log" aria-label="Circle message history" aria-live={atBottom && visible ? "polite" : "off"} aria-relevant="additions" aria-busy={loading || loadingOlder}><ol ref={messageList}>{timelineItems
-        .map((item) => item.kind === "event" ? <CircleMembershipEventPill key={`event:${item.id}`} events={item.events} /> : <CircleChatMessage key={`message:${item.id}`}
-          message={item.message} previous={item.previous} session={session} visible={visible} layoutBlocked={readingBlocked} scrollRoot={transcript} messagesLane={chatLane}
+        .map((item, index) => {
+          const previousTimeline = index > 0 ? timelineItems[index - 1] : undefined;
+          const showDay = !previousTimeline || new Date(item.createdAt).toDateString() !== new Date(previousTimeline.createdAt).toDateString();
+          return item.kind === "event" ? <CircleMembershipEventPill key={`event:${item.id}`} events={item.events} showDay={showDay} /> : <CircleChatMessage key={`message:${item.id}`}
+          message={item.message} previous={item.previous} showDayOverride={showDay} session={session} visible={visible} layoutBlocked={readingBlocked} scrollRoot={transcript} messagesLane={chatLane}
           onReply={handleReply}
+          onReactionSettled={reactionSettled}
           replyDisabled={replyDisabled}
           onAction={handleAction}
+          starred={starredSet.has(item.message.id)}
+          pinned={bookmarks.pinnedMessageId === item.message.id}
+          onToggleStar={toggleStarCircleMessage}
+          onTogglePin={togglePinCircleMessage}
           replyTarget={"replyToMessageId" in item.message && item.message.replyToMessageId ? messageById.get(item.message.replyToMessageId) ?? replyTargets.get(item.message.replyToMessageId) : undefined}
           onJump={jump}
-          onViewerChange={viewerChanged} onMediaError={handleMediaError} />)}</ol></div>
+          onViewerChange={viewerChanged} onMediaError={handleMediaError} />;
+        })}</ol></div>
       {!loading && !error && !messages.length && !outgoing ? (
         <div className={`flex flex-col items-center gap-3 text-center ${membershipEvents.length ? "py-4" : "py-8"}`}>
           {!membershipEvents.length ? (
-            <p className="text-sm text-muted-foreground">Start the conversation. Say hello or share a file.</p>
+            <p className="text-[12px] text-muted-foreground">Start the conversation. Say hello or share a file.</p>
           ) : null}
           {!sending && !pending ? (
             <div className="flex flex-wrap items-center justify-center gap-2">
@@ -870,9 +1077,9 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     <AgentDockPortal enabled={chatLane} active={visible} visible={visible}>
     <div className={chatLane ? laneStyles.composer : "relative space-y-2 border-t border-border/60 p-3 sm:px-5 sm:py-4"} data-theme={chatLane ? chatLaneTheme : undefined} data-circle-chat-composer data-messages-type-scale={chatLane || undefined}>
     {chatLane && latestControl ? <div className={laneStyles.latestControl}>{latestControl}</div> : null}
-    {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+    {error ? <p role="alert" className="text-[12px] text-destructive">{error}</p> : null}
     {reply ? <div className="flex min-w-0 items-center gap-2 rounded-lg border-l-2 border-primary bg-muted/50 px-3 py-2" aria-label="Replying to message">
-      <div className="min-w-0 flex-1 text-sm"><p className="font-semibold"><bdi>{connectPersonName({ displayName: reply.senderName })}</bdi></p><p dir="auto" className="line-clamp-2 break-words">{messages.find((item) => item.id === reply.id)?.content?.text ?? reply.content?.text ?? "Attachment"}</p></div>
+      <div className="min-w-0 flex-1 text-[12px]"><p className="font-semibold"><bdi>{connectPersonName({ displayName: reply.senderName })}</bdi></p><p dir="auto" className="line-clamp-2 break-words">{messages.find((item) => item.id === reply.id)?.content?.text ?? reply.content?.text ?? "Attachment"}</p></div>
       <Button variant="plain" size="icon-touch" aria-label="Cancel reply" disabled={sending || Boolean(pending)} onClick={() => setReply(null)}><X aria-hidden="true" className="size-4" /></Button>
     </div> : null}
     {file && !outgoing ? file.type.startsWith("image/") ? <ImageAttachmentPreview key={`${file.name}:${file.lastModified}`} file={file} disabled={sending || Boolean(pending)} onThumbnail={(previewFile, thumbnail) => { if (previewFile === file) thumbnailRef.current = { file: previewFile, thumbnail }; }} onValidity={(previewFile, valid) => { if (previewFile === file) setValidFile(valid ? previewFile : null); }} onRemove={() => { setFile(null); setValidFile(null); thumbnailRef.current = null; clearFileInputs(); }} />
@@ -890,7 +1097,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       busy={sending} locked={Boolean(pending)} sendLabel={pending ? "Retry message" : "Send message"}
       sendDisabled={loading || jumping || (chatLane && !pending && text.length > MAX_CHAT_TEXT) || (!pending && Boolean(file) && validFile !== file) || (!text.trim() && !file && !pending)}
       showSend={!chatLane || Boolean(text.trim() || file || pending || sending)}
-      trailingAction={chatLane ? <DirectMessageEmojiPicker messagesLane triggerIcon={<Smile className="size-5" />} restoreTriggerFocusOnSelect={false} disabled={sending || Boolean(pending)} dismissSignal={pickerDismissSignal} onEmojiSelect={(emoji) => {
+      trailingAction={<DirectMessageEmojiPicker messagesLane={chatLane} triggerIcon={<Smile className="size-5" />} restoreTriggerFocusOnSelect={false} disabled={sending || Boolean(pending)} dismissSignal={pickerDismissSignal} onEmojiSelect={(emoji) => {
         const editor = composerEditor.current;
         const start = editor?.selectionStart ?? text.length;
         const end = editor?.selectionEnd ?? start;
@@ -901,13 +1108,13 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           if (!active.current || !visibleRef.current || composerEditor.current !== editor) return;
           editor?.focus(); editor?.setSelectionRange(start + emoji.length, start + emoji.length);
         });
-      }} /> : undefined}
-      emptyAction={chatLane ? <ChatLaneMicAction /> : undefined}
+      }} />}
+      emptyAction={<ChatLaneMicAction />}
       leadingAction={<DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button type="button" className={`${SHELL_ICON_BUTTON_CLASSNAME} ${chatLane ? `${laneStyles.attachButton} !h-11 !w-11` : "!h-11 !w-11"}`} aria-label="Attach photo, video, or document" disabled={sending || Boolean(pending)}>{chatLane ? <Plus aria-hidden="true" className="size-5" /> : <ImageIcon aria-hidden="true" className="size-5" />}</button>
+          <button type="button" className={`${SHELL_ICON_BUTTON_CLASSNAME} ${chatLane ? `${laneStyles.attachButton} !h-11 !w-11` : "!h-11 !w-11"}`} aria-label="Attach photo, video, or document" disabled={sending || Boolean(pending)}><Plus aria-hidden="true" className="size-5" /></button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="top" className="min-w-40" data-messages-type-scale={chatLane || undefined}>
+        <DropdownMenuContent align="start" side="top" className="min-w-40" data-one-type-scale="16-14-12" data-messages-type-scale={chatLane || undefined}>
           <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
             <ImageIcon className="h-4 w-4" aria-hidden="true" /> Photo
           </DropdownMenuItem>
@@ -917,7 +1124,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           <DropdownMenuItem onSelect={() => documentInput.current?.click()}>
             <FileText className="h-4 w-4" aria-hidden="true" /> Document
           </DropdownMenuItem>
-          <p className="px-2 pb-0.5 pt-1 text-[11px] text-muted-foreground">Up to 5 MB</p>
+          <p className="px-2 pb-0.5 pt-1 text-[12px] text-muted-foreground">Up to 5 MB</p>
         </DropdownMenuContent>
       </DropdownMenu>} />
     {chatLane ? <p id={draftLengthFeedbackId} className={draftLimitError || text.length >= MAX_CHAT_TEXT ? "m-0 text-xs text-destructive" : text.length >= MAX_CHAT_TEXT * 0.9 ? "m-0 text-xs text-muted-foreground" : "sr-only"}
@@ -925,9 +1132,37 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       {draftLimitError ?? messageLengthLabel(text.length, MAX_CHAT_TEXT)}
     </p> : null}
     {text && persistedDraft.status ? <span className="sr-only" role="status">{persistedDraft.status}</span> : null}
-    {pending && !sending ? <p className="text-xs text-muted-foreground">Delivery is unconfirmed. Retry sends the same message safely.</p> : null}
+    {pending && !sending ? (
+      <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span>Delivery is unconfirmed. Retry sends the same message safely.</span>
+        <button
+          type="button"
+          className="font-medium text-foreground underline underline-offset-2 hover:opacity-80"
+          onClick={() => {
+            updatePending(null);
+            outgoingRef.current = null;
+            setOutgoing(null);
+            setError(null);
+            persistedDraft.preserve(text);
+            composerEditor.current?.focus();
+          }}
+        >
+          Discard retry
+        </button>
+      </p>
+    ) : null}
     </div>
     </AgentDockPortal>
+    <CircleMediaGalleryDialog
+      open={galleryOpen}
+      onOpenChange={onGalleryOpenChange}
+      circleName={circleName}
+      viewerUserId={session.userId}
+      messages={messages}
+      starredMessageIds={bookmarks.starredMessageIds}
+      onJumpToMessage={jump}
+      onToggleStar={toggleStarCircleMessage}
+    />
     {actionRequest && visible && !readingBlocked ? <CircleChatMessageActionDialog key={`${actionRequest.message.id}:${actionRequest.action}`} session={session} messagesLane={chatLane} {...actionRequest}
       onClose={() => setActionRequest(null)} onResult={mutationResult} onAccessError={(error) => { if (unavailable(error)) fail(error); }}
       onRestoreFocus={() => { const id = actionRequest.message.id; requestAnimationFrame(() => {

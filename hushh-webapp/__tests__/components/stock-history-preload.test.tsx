@@ -1,13 +1,13 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StockHistoryPanel } from "@/components/kai/charts/stock-history-panel";
-import type { StockPriceHistory } from "@/lib/kai/price-history";
-import { createStockHistoryResource } from "@/lib/kai/stock-history-resource";
+import { StockHistoryPanel } from "@/components/finance/charts/stock-history-panel";
+import type { StockPriceHistory } from "@/lib/finance/price-history";
+import { createStockHistoryResource } from "@/lib/finance/stock-history-resource";
 import { ApiService } from "@/lib/services/api-service";
 import { CacheService } from "@/lib/services/cache-service";
 
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { getKaiStockPriceHistory: vi.fn() } }));
-vi.mock("@/components/kai/charts/price-history-chart", () => ({
+vi.mock("@/components/finance/charts/price-history-chart", () => ({
   PriceHistoryChart: ({ data }: { data: StockPriceHistory["points"] }) => <div>Last close {data.at(-1)?.value}</div>,
 }));
 

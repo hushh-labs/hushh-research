@@ -15,7 +15,7 @@
   background: transparent;
   color: var(--app-accent);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--one-type-action-size);
   font-weight: 550;
   letter-spacing: 0.01em;
   white-space: nowrap;
@@ -23,11 +23,11 @@
 }
 .reveal:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
 .panel { display: flex; min-width: 0; flex-direction: column; gap: 10px; }
-.toggle { display: flex; align-items: flex-start; gap: 10px; color: var(--app-label); font-size: 15px; line-height: 22px; }
+.toggle { display: flex; align-items: flex-start; gap: 10px; color: var(--app-label); font-size: var(--one-type-caption-size); line-height: 22px; }
 .toggle input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--app-accent); }
-.toggleNote { display: block; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.toggleNote { display: block; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; overflow-wrap: anywhere; }
 .row { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
-.label { color: var(--app-secondary-label); font-size: 13px; line-height: 18px; font-weight: 550; }
+.label { color: var(--app-secondary-label); font-size: var(--one-type-label-size); line-height: 18px; font-weight: 550; }
 .input {
   min-width: 0;
   min-height: 44px;
@@ -37,7 +37,7 @@
   background: var(--app-card-surface-default-solid);
   color: var(--app-label);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
 }
 .input:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
@@ -51,7 +51,7 @@
   border-radius: 999px;
   background: var(--app-accent-tint);
   color: var(--app-accent);
-  font-size: 14px;
+  font-size: var(--one-type-caption-size);
 }
 .chip span { min-width: 0; overflow-wrap: anywhere; }
 .chip button {
@@ -65,4 +65,4 @@
   line-height: 24px;
   cursor: pointer;
 }
-.problem { margin: 0; color: var(--app-destructive, #c62828); font-size: 13px; line-height: 18px; }
+.problem { margin: 0; color: var(--app-destructive, #c62828); font-size: var(--one-type-caption-size); line-height: 18px; }

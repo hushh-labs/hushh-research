@@ -301,6 +301,8 @@ export type OneLocationPublicInvite = {
   id: string;
   ownerUserId: string;
   ownerLabel?: string | null;
+  linkLabel?: string | null;
+  intendedAudience?: string | null;
   ownerDisplayName?: string | null;
   ownerMaskedPhone?: string | null;
   locationAvailable?: boolean;
@@ -374,7 +376,7 @@ export type OneLocationCircleInvite = {
 };
 
 export type OneLocationCircleKind = "family" | "friends" | "other";
-export type OneLocationCircleRole = "owner" | "member";
+export type OneLocationCircleRole = "owner" | "admin" | "member";
 
 export type OneLocationCircleViewerCapabilities = {
   canInviteMembers: boolean;
@@ -392,6 +394,8 @@ export type OneLocationCircleSummary = {
   id: string;
   name: string;
   photoUrl?: string | null;
+  /** Owner-authored Circle metadata, visible to active members. */
+  description?: string | null;
   kind: OneLocationCircleKind;
   role: OneLocationCircleRole;
   /** Owner-authored descriptive type; never changes membership or permissions. */
@@ -490,6 +494,8 @@ export type OneLocationCircleEligibleConnection = {
   connectionId: string;
   userId: string;
   displayName: string;
+  email?: string | null;
+  maskedEmail?: string | null;
   photoUrl?: string | null;
   connectedAt?: string | null;
   connectedFromContacts?: boolean;
@@ -845,6 +851,9 @@ export type RevokeAllGrantsResponse = {
   revokedCount: number;
   revokedGrantIds: string[];
   revokedLinkIds: string[];
+  revokedRecipientNames?: string[];
+  revokedSosRecipientNames?: string[];
+  checkedOutPlace?: string | null;
 };
 
 export type EmergencyOverrideResponse = {
@@ -859,6 +868,7 @@ export type EmergencyStopResponse = {
   revokedCount: number;
   revokedGrantIds: string[];
   notifiedRecipients: number;
+  notifiedRecipientNames?: string[];
 };
 
 export type EmergencyTestResponse = {

@@ -40,12 +40,18 @@ class EmailAgentRuntime:
         max_tool_calls: int = 24,
         recursion_limit: int = 32,
         deadline_seconds: float = 90,
+        answer_reserve_seconds: float | None = None,
     ):
+        # The tail of the deadline is kept for writing the answer: Gmail reads
+        # stop when only the reserve remains.
+        if answer_reserve_seconds is None:
+            answer_reserve_seconds = min(30.0, deadline_seconds / 3)
         if (
             not 1 <= max_model_calls <= 16
             or not 1 <= max_tool_calls <= 64
             or (not 4 <= recursion_limit <= 64)
             or (not 0 < deadline_seconds <= 180)
+            or (not 0 <= answer_reserve_seconds < deadline_seconds)
         ):
             raise ValueError("Invalid Email graph budget")
         self.model_factory, self.execution_factory = (model_factory, execution_factory)
@@ -56,6 +62,7 @@ class EmailAgentRuntime:
         self.supports_email_reviews = supports_email_reviews
         self.max_model_calls, self.max_tool_calls = (max_model_calls, max_tool_calls)
         self.recursion_limit, self.deadline_seconds = (recursion_limit, deadline_seconds)
+        self.answer_reserve_seconds = answer_reserve_seconds
 
     async def handle_turn(self, **kwargs) -> dict[str, Any]:
         result = None

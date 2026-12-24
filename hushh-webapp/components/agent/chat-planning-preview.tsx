@@ -4,7 +4,7 @@ import { useId, useMemo } from "react";
 import Link from "next/link";
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
 import { applyA2uiMessage, ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { areGoalsAvailable } from "@/lib/goals/availability";
 import { goalHref } from "@/lib/goals/goal-navigation";
 import { ROUTES } from "@/lib/navigation/routes";

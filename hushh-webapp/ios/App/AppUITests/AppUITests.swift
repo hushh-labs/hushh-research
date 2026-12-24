@@ -707,7 +707,7 @@ final class AppUITests: XCTestCase {
             // never select an unrelated alert or submit a device passcode.
             let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
             let biometric = system.descendants(matching: .any).matching(NSPredicate(
-                format: "label CONTAINS[c] %@ OR label == %@", "Face ID", "Unlock One"
+                format: "label CONTAINS[c] %@ OR label == %@", "Face ID", "Unlock your vault"
             )).firstMatch.exists
             let passkey = system.descendants(matching: .any).matching(NSPredicate(
                 format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "Scan QR Code", "passkey"
@@ -1060,19 +1060,29 @@ final class AppUITests: XCTestCase {
             XCTFail("Vault gate remained visible; this app session cannot retry private entry")
             return
         }
-        let navigationReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            app.buttons["one-native-tab-chat"].exists || web.buttons["One"].exists
-        }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [navigationReady], timeout: 15), .completed, "SESSION_NAVIGATION_NOT_SETTLED")
         let nativeTabs = app.descendants(matching: .any)
             .matching(identifier: "one-native-navigation").firstMatch
-        let initialChatTab = nativeTabs.buttons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
+        let nativeChatTabById = app.buttons["one-native-tab-chat"].firstMatch
+        let nativeChatTabByLabel = nativeTabs.buttons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
+        let webChatTabRadio = web.radioButtons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
+        let webChatTabButton = web.buttons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
+        let navigationReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            nativeChatTabById.exists || nativeChatTabByLabel.exists || webChatTabRadio.exists || webChatTabButton.exists
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [navigationReady], timeout: 15), .completed, "SESSION_NAVIGATION_NOT_SETTLED")
+        let initialChatTab: XCUIElement = nativeChatTabById.exists
+            ? nativeChatTabById
+            : (nativeChatTabByLabel.exists
+                ? nativeChatTabByLabel
+                : (webChatTabRadio.exists ? webChatTabRadio : webChatTabButton))
         guard waitForAdmittedControl(initialChatTab) else {
             XCTFail("WALLET_WARM_CHAT_TAB_NOT_ADMITTED"); return
         }
         initialChatTab.tap()
         let chatSelected = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "selected == true"), object: initialChatTab
+            predicate: NSPredicate { _, _ in
+                initialChatTab.isSelected || (initialChatTab.value as? String) == "1"
+            }, object: initialChatTab
         )
         guard XCTWaiter.wait(for: [chatSelected], timeout: 10) == .completed else {
             XCTFail("WALLET_WARM_CHAT_TAB_DID_NOT_SETTLE"); return
@@ -9335,6 +9345,27 @@ final class AppUITests: XCTestCase {
             if hosts.count == 1 && navigation.exists && oneTab.exists && oneTab.isHittable && !vaultField.exists && !privacyCover.exists {
                 return
             }
+            // Fresh installs can present post-unlock onboarding prompts
+            // ("Enable quicker unlock?" or "Allow notifications?") before the
+            // signed-in bottom bar becomes hittable. Dismiss them explicitly
+            // without touching generic Continue/Skip product actions.
+            let continueWithPassword = host.buttons["Not now, continue with password"].firstMatch
+            if hosts.count == 1 && !privacyCover.exists && continueWithPassword.exists && continueWithPassword.isHittable {
+                continueWithPassword.tap()
+                NSLog("PERF_UNLOCK dismissed=quicker-unlock-prompt")
+                perfSettle(0.8)
+                continue
+            }
+            let allowNotificationsHeading = host.staticTexts["Allow notifications?"].firstMatch
+            if hosts.count == 1 && !privacyCover.exists && allowNotificationsHeading.exists {
+                let notNow = host.buttons["Not now"].firstMatch
+                if notNow.exists && notNow.isHittable {
+                    notNow.tap()
+                    NSLog("PERF_UNLOCK dismissed=notifications-prompt")
+                    perfSettle(0.8)
+                    continue
+                }
+            }
             if !failHard {
                 let signIn = app.webViews.buttons.matching(NSPredicate(
                     format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "Continue with Apple", "Continue with Google"
@@ -9359,6 +9390,19 @@ final class AppUITests: XCTestCase {
                 if close.exists {
                     close.tap()
                     NSLog("PERF_UNLOCK dismissed=passkey-sheet")
+                    perfSettle(0.8)
+                    continue
+                }
+            }
+            // A physical iPhone can present iOS's "Low Battery" alert over the
+            // app, blocking oneTab.isHittable. Dismiss it cleanly without ever
+            // tapping Low Power Mode (which alters frame pacing and refresh rate).
+            let lowBatteryAlert = springboard.alerts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Low Battery")).firstMatch
+            if lowBatteryAlert.exists {
+                let dismiss = lowBatteryAlert.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "Dismiss", "OK"])).firstMatch
+                if dismiss.exists && dismiss.isHittable {
+                    dismiss.tap()
+                    NSLog("PERF_UNLOCK dismissed=low-battery-alert")
                     perfSettle(0.8)
                     continue
                 }

@@ -22,6 +22,41 @@ describe("InteractionIntentCoordinator", () => {
     expect(cancel).not.toHaveBeenCalled();
   });
 
+  it("keeps unrelated snapshots stable through a tab switch and action updates", () => {
+    const coordinator = new InteractionIntentCoordinator();
+    const emptyRuns = coordinator.getActionRunsSnapshot();
+    const intent = coordinator.requestNavigation({
+      target: "/one/feed",
+      source: "tap",
+      transitionMode: "contextual",
+      start: ({ id }) => {
+        expect(coordinator.getActionRunsSnapshot()).toBe(emptyRuns);
+        coordinator.markNavigationCommitting(id);
+        return vi.fn();
+      },
+    });
+    expect(coordinator.getActionRunsSnapshot()).toBe(emptyRuns);
+    const committing = coordinator.getSnapshot();
+    expect(committing[0]?.status).toBe("committing");
+
+    const run = coordinator.startActionRun({
+      actionId: "analysis.start",
+      label: "Analysis",
+      source: "voice",
+    });
+    const runs = coordinator.getActionRunsSnapshot();
+    expect(runs[0]?.id).toBe(run.id);
+    expect(coordinator.getSnapshot()).toBe(committing);
+    coordinator.settleNavigation(intent.id);
+    expect(coordinator.getActionRunsSnapshot()).toBe(runs);
+    const settled = coordinator.getSnapshot();
+    expect(settled[0]?.status).toBe("settled");
+
+    coordinator.updateActionRun(run.id, { phase: "executing" });
+    expect(coordinator.getActionRunsSnapshot()[0]?.phase).toBe("executing");
+    expect(coordinator.getSnapshot()).toBe(settled);
+  });
+
   it("keeps only the latest pending navigation and preserves a same-target intent", () => {
     const coordinator = new InteractionIntentCoordinator();
     const cancelA = vi.fn();

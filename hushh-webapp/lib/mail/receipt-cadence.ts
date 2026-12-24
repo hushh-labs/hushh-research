@@ -30,7 +30,7 @@ export function merchantKey(row: RecentReceiptRow): string {
 export function merchantSeries(rows: readonly RecentReceiptRow[]): MerchantSeries[] {
   const groups = new Map<string, MerchantSeries>();
   for (const row of rows) {
-    if (row.archived || receiptMoneyKind(row) !== "payment" || !row.receiptDate) continue;
+    if (row.archived || !row.amountConfirmed || receiptMoneyKind(row) !== "payment" || !row.receiptDate) continue;
     const at = parseReceiptDate(row.receiptDate);
     const minor = toMinorPreferDecimal(row.amount, row.amountDecimal, row.currency);
     if (Number.isNaN(at.getTime()) || minor === null || !row.currency) continue;

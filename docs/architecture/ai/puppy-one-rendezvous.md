@@ -228,7 +228,7 @@ about ten seconds of grace. Session affinity is best-effort, so nothing
 guarantees the browser's request lands on the instance holding that Mac's
 socket; making that work needs either a shared broker or an instance-routing
 scheme, and the repo has already been burned by exactly this class of bug.
-`consent-protocol/api/routes/kai/analyze_run_store.py` documents it: an
+`consent-protocol/api/routes/finance/analyze_run_store.py` documents it: an
 in-memory per-instance singleton meant `/stream` landed on an instance that had
 never seen the run, 404 in production, invisible in UAT because UAT ran a single
 instance.
@@ -442,7 +442,7 @@ The design's answer, in two parts:
   is subject to the backend's 3600s timeout instead of the frontend's. It still
   must reconnect with a cursor, because every frame is durable and a dropped
   stream must cost nothing. That property is not optional and is the direct
-  lesson of `consent-protocol/api/routes/kai/analyze_run_store.py`.
+  lesson of `consent-protocol/api/routes/finance/analyze_run_store.py`.
 
 Routing the reader stream direct to the backend is work item **W9**, and it
 brings CORS and auth-header handling with it that the proxy does today.
@@ -980,7 +980,7 @@ Everything cited above, in one place. The Hermes paths are in the fork,
 | Trusted-device schema | `consent-protocol/db/migrations/121_trusted_devices.sql` |
 | Sync state and seal columns | `consent-protocol/db/migrations/176_trusted_device_sync_state.sql` |
 | Heartbeat columns | `consent-protocol/db/migrations/189_trusted_device_heartbeat.sql` |
-| Durable run store, and the multi-instance lesson | `consent-protocol/api/routes/kai/analyze_run_store.py` |
+| Durable run store, and the multi-instance lesson | `consent-protocol/api/routes/finance/analyze_run_store.py` |
 | Historical One Voice relay retirement response | `consent-protocol/api/routes/one/retired_voice.py` |
 | Puppy One WebSocket route | Proposed; no active route until the dedicated rendezvous contract lands |
 | Device-sync pull, the existing outbound read channel | `consent-protocol/api/routes/pkm_routes_shared.py` |

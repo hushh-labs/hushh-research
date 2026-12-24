@@ -8,11 +8,11 @@ No information from these internal proof joins is copied to Feed storage.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from urllib.parse import urlencode
 
-from hushh_mcp.services.feed_activity_policy import event_policy
+from hushh_mcp.services.feed_activity_policy import POLICY, event_policy
 from hushh_mcp.services.feed_attention_policy import (
     Actionability,
     AttentionConfig,
@@ -20,6 +20,23 @@ from hushh_mcp.services.feed_attention_policy import (
     Materiality,
 )
 from hushh_mcp.services.feed_attention_queries import read_source_rows as read_source_rows
+
+# Authored producer contract for agents without a bespoke authority adapter.
+# Each entry maps one closed event type to its attention facts. The source
+# admission predicate (source_action_required) still proves current state.
+PRODUCERS: dict[str, dict] = POLICY["attention_contract"].get("producers", {})
+_MATERIALITY = {"decision", "change", "outcome", "requested_result", "blocker", "routine"}
+_ACTIONABILITY = {"act", "approve", "inform"}
+for _event, _rule in PRODUCERS.items():
+    if (
+        _rule.get("materiality") not in _MATERIALITY
+        or _rule.get("actionability", "inform") not in _ACTIONABILITY
+    ):
+        raise ValueError("Invalid Feed attention producer: " + _event)
+# Payout ledger states that need the owner, or close the money loop.
+_PAYOUT_NEEDS_OWNER = {"awaiting_account"}
+_PAYOUT_PAID = {"transferred"}
+_PAYOUT_REVERSED = {"reversed", "reversal_due"}
 
 
 def person_key(owner: str, source_identity: str) -> str:
@@ -53,6 +70,7 @@ class _Evidence:
     exception: bool = False
     emergency: bool = False
     source_version: str = ""
+    proof: dict = field(default_factory=dict)
 
 
 def _location(evidence: _Evidence, row, metadata) -> None:
@@ -197,7 +215,7 @@ def _information(evidence: _Evidence, facts, metadata, kind, owner_view, now) ->
         # Only live participant-scoped permission effect receipts qualify.
         # Answer delivery has no qualified adapter here yet: fail closed.
         evidence.verified = (
-            kind == "document_share_outcome"
+            kind in {"document_share_outcome", "document_share_files_sent"}
             and type(total) is int
             and type(available) is int
             and total > 0
@@ -223,10 +241,81 @@ def _information(evidence: _Evidence, facts, metadata, kind, owner_view, now) ->
     )
     if (
         evidence.verified
-        and kind == "document_share_outcome"
+        and kind in {"document_share_outcome", "document_share_files_sent"}
         and evidence.state in {"partial", "completed"}
     ):
         evidence.source_version += f":{total}:{available}"
+    _commerce(evidence, facts, metadata, owner_view, owner_pending)
+
+
+def _cents(value) -> int | None:
+    if type(value) is int:
+        return value if value > 0 else None
+    if isinstance(value, str) and value.isdigit():
+        return int(value) or None
+    return None
+
+
+def _commerce(evidence: _Evidence, facts, metadata, owner_view, owner_pending) -> None:
+    """Price, term and payout facts for the same request case.
+
+    Approval belongs to Consent and payment to the payment ledger: these are
+    read-only presentation facts. Processing is never reported as paid.
+    """
+    price = _cents(facts.get("price")) or _cents(metadata.get("current_payment_amount_cents"))
+    if price:
+        evidence.proof["price_cents"] = price
+    if facts.get("negotiation"):
+        evidence.proof["negotiation"] = str(facts["negotiation"])
+    if evidence.expires:
+        evidence.proof["term_expires_at"] = evidence.expires.isoformat()
+    if owner_view and owner_pending and evidence.next_action == "Review":
+        evidence.next_action = "Review price" if price else "Set price"
+    if not owner_view:
+        return
+    payout = metadata.get("owner_payout_status")
+    earning = _cents(metadata.get("owner_earning_cents"))
+    if not isinstance(payout, str):
+        return
+    evidence.proof["payout_state"] = payout
+    if earning:
+        evidence.proof["owner_earning_cents"] = earning
+    if payout in _PAYOUT_NEEDS_OWNER:
+        evidence.verified, evidence.materiality, evidence.action, evidence.next_action = (
+            True,
+            "decision",
+            "act",
+            "Set up payouts",
+        )
+    elif payout in _PAYOUT_PAID and earning:
+        evidence.verified, evidence.materiality, evidence.state = True, "outcome", "paid"
+    elif payout in _PAYOUT_REVERSED:
+        evidence.verified, evidence.materiality, evidence.exception = True, "change", True
+    evidence.source_version += f":payout:{payout}:{earning or ''}"
+
+
+def _producer(evidence: _Evidence, kind: str, metadata) -> None:
+    rule = PRODUCERS.get(kind)
+    if not rule:
+        return
+    evidence.intent = rule["intent"]
+    evidence.materiality = rule["materiality"]
+    evidence.action = rule.get("actionability", "inform")
+    evidence.next_action = rule.get("next_action") if evidence.action != "inform" else None
+    evidence.exception = rule.get("exception") is True
+    evidence.state = kind
+    state_field = rule.get("state_field")
+    if state_field:
+        evidence.state = str(metadata.get(state_field) or "")
+        if not evidence.state:
+            return
+        if evidence.state in rule.get("blocker_states", []):
+            evidence.materiality, evidence.action, evidence.exception = "blocker", "act", True
+            evidence.next_action = rule.get("next_action") or "Review"
+        elif evidence.state != "completed":
+            evidence.materiality = "routine"
+    evidence.verified = True
+    evidence.source_version = kind + ":" + evidence.state
 
 
 def _advisor(evidence: _Evidence, facts, owner_view, now) -> None:
@@ -278,9 +367,16 @@ def source_event(
     operation = str(row.get("thread_key") or "")
     if not operation or operation.startswith("feed:"):
         return None
-    evidence = _Evidence(
-        policy.get("operation", ""), operation, operation, policy.get("scope", "one")
+    resolved_scope = (
+        POLICY.get("classified_scopes", {}).get(str(row.get("subagent_id") or ""))
+        or (
+            POLICY.get("connector_scopes", {}).get(str(metadata.get("connector_key") or ""))
+            if kind == "connector_reconnect_required"
+            else None
+        )
+        or policy.get("scope", "one")
     )
+    evidence = _Evidence(policy.get("operation", ""), operation, operation, resolved_scope)
     peer = str(facts.get("person") or row.get("attention_peer_user_id") or "")
     owner_view = facts.get("viewer_is_owner") is True
     if row["source_domain"] == "location" and metadata.get("current_location_status"):
@@ -293,7 +389,17 @@ def source_event(
         _advisor(evidence, facts, owner_view, now)
     elif metadata.get("workflow_id") and metadata.get("send_state"):
         _reply(evidence, metadata)
+    elif kind in PRODUCERS:
+        _producer(evidence, kind, metadata)
     if not evidence.verified or not evidence.intent:
+        return None
+    # The owner's own completed action is not news unless it failed, changed
+    # or still needs a decision.
+    if (
+        metadata.get("actor_is_self") is True
+        and evidence.materiality in {"outcome", "requested_result"}
+        and not evidence.exception
+    ):
         return None
     peer_key = person_key(owner, peer) if peer else None
     child = str(
@@ -330,5 +436,6 @@ def source_event(
         active_emergency=evidence.emergency,
         person_key=peer_key,
         category=evidence.scope,
+        proof=dict(evidence.proof),
     )
     return replace(event, destination="/one/feed?" + urlencode({"attention_case": event.case_id}))

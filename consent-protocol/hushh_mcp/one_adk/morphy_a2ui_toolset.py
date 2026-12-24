@@ -12,13 +12,19 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any, Literal
 from uuid import uuid4
 
 from google.adk.tools import FunctionTool, ToolContext
 
-from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.external_read_boundary import (
+    STATE_CHAT_INSPECTION,
+    STATE_EXECUTION_SURFACE,
+    STATE_PROBE_UNTRUSTED,
+    STATE_RECEIPT_HANDBACK,
+)
 from hushh_mcp.one_adk.morphy_a2ui import (
     ONE_A2UI_CATALOG_ID,
     build_connector_status_surface,
@@ -31,6 +37,7 @@ from hushh_mcp.one_adk.state_keys import STATE_USER_ID
 A2UI_TOOL_NAME = "send_a2ui_json_to_client"
 A2UI_HISTORY_SURFACE_TYPE = "one.a2ui_surface.v1"
 STATE_NATIVE_VISUAL_CHAT = "temp:one_native_visual_chat"
+STATE_A2UI_SIDECAR_OUTCOMES = "temp:hussh:a2ui_sidecar_outcomes"
 _TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,15}$")
 _SAFE_DATA_MODEL_SCALARS = frozenset(
     {
@@ -58,6 +65,16 @@ _SAFE_DATA_MODEL_SCALARS = frozenset(
         "origin",
         "phase",
         "requestId",
+        "overallScore",
+        "riskProfile",
+        "currency",
+        "observationDate",
+        "decision",
+        "conviction",
+        "companyName",
+        "priceLabel",
+        "changeLabel",
+        "asOfLabel",
     }
 )
 _SAFE_NESTED_PLACEHOLDER_PARENTS = frozenset({"portfolio", "plaid", "market", "stock"})
@@ -70,6 +87,10 @@ _PARTH_FINANCE_CATALOG_COMPONENTS = frozenset(
         "FinancePortfolioPicker",
         "FinancePlaidConnection",
         "FinanceShareProposal",
+        "PortfolioOptimizerSurface",
+        "FinanceStockDecision",
+        "PlaidCashFlow",
+        "ConnectorStatus",
     }
 )
 _VISUAL_UPDATE_OPS = ("updateComponents", "updateDataModel", "deleteSurface")
@@ -265,6 +286,100 @@ def _compile_semantic_surface(
     return None
 
 
+def _record_a2ui_sidecar_outcome(tool_context: ToolContext, status: str) -> None:
+    call_id = getattr(tool_context, "function_call_id", None)
+    if isinstance(call_id, str) and call_id:
+        existing = tool_context.state.get(STATE_A2UI_SIDECAR_OUTCOMES)
+        outcomes = dict(existing) if isinstance(existing, Mapping) else {}
+        outcomes[call_id] = status
+        tool_context.state[STATE_A2UI_SIDECAR_OUTCOMES] = outcomes
+    if status != "card_offered":
+        actions = getattr(tool_context, "actions", None)
+        if actions is not None:
+            actions.skip_summarization = False
+
+
+def can_admit_a2ui_sidecar_call(
+    args: Mapping[str, Any] | None,
+    tool_context: ToolContext,
+) -> bool:
+    """Return True only when a sibling ``send_a2ui_json_to_client`` call will succeed.
+
+    Mirrors the exact read-only admission gates enforced by ``_before_one_tool`` and
+    ``before_external_read_tool`` for ``send_a2ui_json_to_client`` without mutating
+    context actions: ordinary post-read Mail/Calendar/Drive turns permit the presenter,
+    while chat-inspection, private-receipt, consent-answer, feed-attention,
+    untrusted-probe, and receipt-handback turns block it.
+    """
+    state = getattr(tool_context, "state", None)
+    if state is None:
+        return False
+    if (
+        getattr(tool_context, "agent_name", None) != "one"
+        or state.get(STATE_NATIVE_VISUAL_CHAT) is not True
+        or state.get(STATE_EXECUTION_SURFACE) != "typed_chat"
+        or not state.get(STATE_USER_ID)
+        or not state.get("hussh:consent_token")
+    ):
+        return False
+    from hushh_mcp.one_adk.consent_continuation import is_consent_answer_turn
+    from hushh_mcp.one_adk.feed_attention import STATE_FEED_ATTENTION
+    from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_PRIVATE
+
+    invocation = getattr(tool_context, "invocation_id", None)
+    if invocation and state.get(STATE_CHAT_INSPECTION) == invocation:
+        return False
+    if invocation and invocation in (state.get(STATE_RECEIPT_PRIVATE) or []):
+        return False
+    if is_consent_answer_turn(tool_context) or bool(state.get(STATE_FEED_ATTENTION)):
+        return False
+    if invocation and state.get(STATE_PROBE_UNTRUSTED) == invocation:
+        return False
+    if invocation and state.get(STATE_RECEIPT_HANDBACK) == invocation:
+        return False
+    safe_args = args if isinstance(args, Mapping) else {}
+    component = safe_args.get("component")
+    if isinstance(component, str) and component.strip():
+        return (
+            _compile_semantic_surface(
+                component.strip(),
+                section=safe_args.get("section"),
+                view=safe_args.get("view"),
+                ticker=safe_args.get("ticker"),
+                mode=safe_args.get("mode"),
+                audience=safe_args.get("audience"),
+                provider=safe_args.get("provider"),
+                status=safe_args.get("status"),
+            )
+            is not None
+        )
+    raw_payload = safe_args.get("a2ui_json")
+    if isinstance(raw_payload, str):
+        try:
+            raw_payload = json.loads(raw_payload)
+        except (TypeError, ValueError):
+            return False
+    if isinstance(raw_payload, dict):
+        candidates: list[Any] = [raw_payload]
+    elif isinstance(raw_payload, list):
+        candidates = raw_payload
+    else:
+        return False
+    if not 0 < len(candidates) <= 12:
+        return False
+    for entry in candidates:
+        if isinstance(entry, dict) and "createSurface" in entry:
+            surface_obj = entry.get("createSurface")
+            if isinstance(surface_obj, dict) and not surface_obj.get("surfaceId"):
+                entry = {
+                    **entry,
+                    "createSurface": {**surface_obj, "surfaceId": "a2ui_preview"},
+                }
+        if _validate_wire_visual_message(entry) is None:
+            return False
+    return True
+
+
 def send_a2ui_json_to_client(
     tool_context: ToolContext,
     component: str | None = None,
@@ -295,6 +410,7 @@ def send_a2ui_json_to_client(
         or not state.get(STATE_USER_ID)
         or not state.get("hussh:consent_token")
     ):
+        _record_a2ui_sidecar_outcome(tool_context, "unavailable")
         return {"status": "unavailable"}
 
     if isinstance(component, str) and component.strip():
@@ -309,6 +425,7 @@ def send_a2ui_json_to_client(
             status=status,
         )
         if compiled is None:
+            _record_a2ui_sidecar_outcome(tool_context, "invalid_a2ui_surface")
             return {"status": "invalid_a2ui_surface"}
         surface_msg, receipt = compiled
         result: dict[str, Any] = {
@@ -317,6 +434,7 @@ def send_a2ui_json_to_client(
         }
         if receipt:
             result["financeHistoryReceipt"] = receipt
+        _record_a2ui_sidecar_outcome(tool_context, "card_offered")
         return result
 
     raw_payload = a2ui_json
@@ -324,15 +442,18 @@ def send_a2ui_json_to_client(
         try:
             raw_payload = json.loads(raw_payload)
         except (TypeError, ValueError):
+            _record_a2ui_sidecar_outcome(tool_context, "invalid_a2ui_surface")
             return {"status": "invalid_a2ui_surface"}
     if isinstance(raw_payload, dict):
         candidates: list[Any] = [raw_payload]
     elif isinstance(raw_payload, list):
         candidates = raw_payload
     else:
+        _record_a2ui_sidecar_outcome(tool_context, "invalid_a2ui_surface")
         return {"status": "invalid_a2ui_surface"}
 
     if not 0 < len(candidates) <= 12:
+        _record_a2ui_sidecar_outcome(tool_context, "invalid_a2ui_surface")
         return {"status": "invalid_a2ui_surface"}
 
     validated: list[dict[str, Any]] = []
@@ -346,9 +467,11 @@ def send_a2ui_json_to_client(
                 }
         checked = _validate_wire_visual_message(entry)
         if checked is None:
+            _record_a2ui_sidecar_outcome(tool_context, "invalid_a2ui_surface")
             return {"status": "invalid_a2ui_surface"}
         validated.append(checked)
 
+    _record_a2ui_sidecar_outcome(tool_context, "card_offered")
     return {
         "status": "card_offered",
         "validated_a2ui_json": validated,
@@ -421,7 +544,7 @@ def _scrub_surface_for_encrypted_history(message: Any) -> dict[str, Any] | None:
                 # Re-emit only deterministic non-private loading placeholders for @path bindings.
                 if key == "portfolio":
                     clean_data_model["portfolio"] = {
-                        "asOfLabel": "Hydrated locally from your unlocked vault",
+                        "asOfLabel": "Loaded from your vault",
                         "totalValue": "Loading...",
                         "totalDelta": "Encrypted vault",
                         "investedValue": "--",
@@ -438,12 +561,12 @@ def _scrub_surface_for_encrypted_history(message: Any) -> dict[str, Any] | None:
                             {"label": "Current", "value": 100},
                         ],
                         "sourceLabel": "Private vault record",
-                        "coverageLabel": "Zero-knowledge client hydration",
+                        "coverageLabel": "Private to your device",
                         "savedCountLabel": "Checked locally in your unlocked vault",
                     }
                 elif key == "plaid":
                     clean_data_model["plaid"] = {
-                        "statusSubtitle": "Hydrated locally from your unlocked vault",
+                        "statusSubtitle": "Loaded from your vault",
                         "availableCash": "Loading...",
                         "inflows30d": "--",
                         "outflows30d": "--",

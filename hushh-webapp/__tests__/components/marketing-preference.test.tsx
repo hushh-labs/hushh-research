@@ -15,7 +15,7 @@ vi.mock("@capacitor/core", async (importOriginal) => {
   return { ...actual, Capacitor: { ...actual.Capacitor, isNativePlatform: () => mocks.native } };
 });
 vi.mock("@/lib/capacitor/session-privacy", () => ({ nativePrivacyObservation: () => ({ epoch: mocks.epoch, state: { generation: mocks.epoch, appIsActive: mocks.active, shielded: !mocks.active } }), subscribeNativePrivacyObservation: () => () => undefined }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { promise: mocks.toast, dismiss: mocks.dismiss } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { promise: mocks.toast, dismiss: mocks.dismiss } }));
 const empty = { enabled: false, frequency: "weekly", revision: 0, generation: null,
   disclosureVersion: "one-email-updates-v1", consentAt: null, chosenAt: null };
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });

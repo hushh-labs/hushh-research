@@ -56,6 +56,7 @@ whoever wrote last.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import os
@@ -236,8 +237,29 @@ async def restore_durable_private_key(*, storage: Any, dek: Any, log: logging.Lo
         durable = await resolve_durable_private_key_b64(storage=storage, dek=dek)
         if durable and not os.getenv("HUSSH_POD_PRIVATE_KEY"):
             os.environ["HUSSH_POD_PRIVATE_KEY"] = durable
+            if dek is not None:
+                await _rewarm_log_key_cache(log)
     except Exception:  # noqa: BLE001 - preserve the existing explicit ephemeral boot state
         log.warning("pod.durable_identity_unavailable", exc_info=True)
+
+
+async def _rewarm_log_key_cache(log: logging.Logger) -> None:
+    """Cache the log key again under the identity that now includes the restored key.
+
+    ``HUSSH_POD_PRIVATE_KEY`` is one of the inputs the process log key cache is keyed
+    on (``pod_custody_port``), so setting it here orphans the key that
+    ``resolve_boot_custody`` cached off the event loop moments earlier. The next caller
+    then unwrapped on the loop: live Dev 2026-12-21, upgrade admission held a freshly
+    claimed pod's event loop for 1.28 s on that hub round trip. Resolving once more in
+    a worker thread, before any loop-bound consumer starts, keeps it off the loop. A
+    failure is never cached and leaves the first use to resolve as before.
+    """
+    try:
+        from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key  # noqa: PLC0415
+
+        await asyncio.to_thread(resolve_pod_log_key)
+    except Exception as exc:  # noqa: BLE001 - a warm-up never changes boot outcomes
+        log.warning("pod.log_key_rewarm_failed reason=%s", type(exc).__name__)
 
 
 async def initialize_pod_identity(*, storage: Any, dek: Any, log: logging.Logger) -> None:

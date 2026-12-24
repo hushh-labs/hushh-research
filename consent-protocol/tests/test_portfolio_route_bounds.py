@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api import middleware as api_middleware
-from api.routes.kai import portfolio as portfolio_mod
+from api.routes.finance import portfolio as portfolio_mod
 
 
 def _stub_auth():

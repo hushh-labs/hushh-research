@@ -139,11 +139,25 @@ function legacyHubGrant(connector: GoogleConnector, id: string, connected: boole
   }
 }
 
+/**
+ * The agent has no account list at all (an older agent). This is the only failure that means "single login by
+ * design"; any other failed read is transient and says nothing about how many logins the agent holds.
+ */
+export class PrivateGoogleAccountListUnsupportedError extends Error {
+  constructor(connector: GoogleConnector) {
+    super(`Your private agent could not load your ${connector} accounts. Update your agent if this continues.`);
+    this.name = 'PrivateGoogleAccountListUnsupportedError';
+  }
+}
+
+const ACCOUNT_LIST_ABSENT = [404, 405, 501];
+
 export async function privateGoogleAccounts(
   connector: GoogleConnector,
   signal?: AbortSignal,
 ): Promise<PrivateGoogleAccount[]> {
   const response = await ownerPodConnectorGetWithWake(`connectors/${connector}/accounts`, signal);
+  if (ACCOUNT_LIST_ABSENT.includes(response.status)) throw new PrivateGoogleAccountListUnsupportedError(connector);
   if (!response.ok) throw new Error(`Your private agent could not load your ${connector} accounts. Update your agent if this continues.`);
   const value: unknown = await response.json();
   const accounts = (value as { accounts?: unknown } | null)?.accounts;
@@ -180,10 +194,22 @@ export async function privateGoogleAccounts(
   });
 }
 
+export class PrivateMailCustodyUpgradeRequiredError extends Error {
+  readonly code = 'MAIL_PRIVATE_CUSTODY_REQUIRED' as const;
+  readonly accounts: PrivateGoogleAccount[];
+  readonly email: string | null;
+  constructor(accounts: PrivateGoogleAccount[]) {
+    super('Reconnect Gmail to move your mailbox onto your private agent.');
+    this.name = 'PrivateMailCustodyUpgradeRequiredError';
+    this.accounts = accounts;
+    this.email = accounts.find((account) => account.custody === 'hub' && account.email)?.email ?? null;
+  }
+}
+
 export async function privateMailAccounts(signal?: AbortSignal): Promise<PrivateMailAccount[]> {
   const accounts = await privateGoogleAccounts('gmail', signal);
   if (!accounts.every((account): account is PrivateMailAccount => account.custody !== 'hub'))
-    throw new Error('Mailbox actions require a private agent connection.');
+    throw new PrivateMailCustodyUpgradeRequiredError(accounts);
   return accounts;
 }
 
@@ -241,7 +267,10 @@ export async function disconnectPrivateGoogle(connector: GoogleConnector): Promi
 
 export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1, accountId?: string): Promise<Record<string, unknown>> {
   const prefix = kind === 'calendar' ? 'gcal' : 'gmod';
-  if (!new RegExp(`^${prefix}_[A-Za-z0-9_-]{16,64}$`).test(proposalId)) throw new Error('This action belongs to a different agent. Ask your private agent again.');
+  const serviceLabel = kind === 'calendar' ? 'Google Calendar' : 'Gmail';
+  if (!new RegExp(`^${prefix}_[A-Za-z0-9_-]{16,64}$`).test(proposalId)) {
+    throw new Error('This confirmation is no longer valid. Ask One to prepare it again.');
+  }
   const response = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, {
     method: 'POST',
     ...(kind === 'calendar' && (reviewContract === 1 || accountId !== undefined) ? {
@@ -255,11 +284,37 @@ export async function confirmPrivateGoogleAction(proposalId: string, kind: 'cale
       throw Object.assign(new Error('The existing booking changed or was cancelled. Review it again.'), { reasonCode: code });
     }
   }
-  if (!response.ok) throw new Error('Your private agent could not confirm this change. Check the provider before trying again.');
+  if (!response.ok) {
+    throw new Error(`Could not save this ${serviceLabel} change right now. Check ${serviceLabel} before trying again.`);
+  }
   const value = await response.json() as { proposalId?: string; kind?: string; result?: unknown };
-  if (value.proposalId !== proposalId || value.kind !== kind || !value.result || typeof value.result !== 'object' || Array.isArray(value.result))
-    throw new Error('Your private agent could not confirm the outcome. Check the provider before trying again.');
+  if (value.proposalId !== proposalId || value.kind !== kind || !value.result || typeof value.result !== 'object' || Array.isArray(value.result)) {
+    throw new Error(`Could not verify whether this ${serviceLabel} change went through. Check ${serviceLabel} before trying again.`);
+  }
   return value.result as Record<string, unknown>;
+}
+
+/** Turn a cancelled review's final status into success or an honest error. */
+export function requireCalendarReviewCancelled(status: unknown): void {
+  if (status === 'expired') return;
+  if (status === 'executing') {
+    throw new Error('This Calendar change is being saved right now, so it could not be cancelled. Check Google Calendar in a moment.');
+  }
+  if (status === 'executed') {
+    throw new Error('This Calendar change already went ahead. Check Google Calendar.');
+  }
+  if (status === 'failed' || status === 'unknown') {
+    throw new Error('This Calendar review is no longer open. Check Google Calendar to see whether anything changed.');
+  }
+  throw new Error('Could not cancel this Calendar review. It may still be open for a few minutes.');
+}
+
+/** Expire a rejected Calendar review on the owner's agent, so nothing can confirm it later. */
+export async function cancelPrivateCalendarAction(proposalId: string): Promise<void> {
+  if (!/^gcal_[A-Za-z0-9_-]{16,64}$/.test(proposalId)) return requireCalendarReviewCancelled(null);
+  const response = await ApiService.ownerPodRequest(`actions/${proposalId}/cancel`, { method: 'POST' });
+  const value = response.ok ? await response.json().catch(() => null) : null;
+  requireCalendarReviewCancelled(value?.proposalId === proposalId ? value.status : null);
 }
 
 export async function readPrivateCalendarReplyStatus(proposalId: string): Promise<{

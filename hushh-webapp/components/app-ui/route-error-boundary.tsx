@@ -1,8 +1,8 @@
 "use client";
 
 import { Component, createRef, type ErrorInfo, type ReactNode } from "react";
-import { Button } from "@/lib/morphy-ux/button";
-import { Card } from "@/lib/morphy-ux/card";
+import { Button } from "@hushh/morphy/ui/button";
+import { Card } from "@hushh/morphy/ui/card";
 import { AlertTriangle } from "@/components/icons";
 import {
   isChunkLoadError,

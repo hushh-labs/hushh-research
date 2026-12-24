@@ -19,7 +19,7 @@ import { useAuth } from "@/hooks/use-auth";
 import {
   roleClasses,
   type SemanticRole,
-} from "@/lib/morphy-ux/tokens/semantic-roles";
+} from "@hushh/morphy/tokens/semantic-roles";
 import {
   buildPhoneMandateRoute,
   buildProfileVaultRoute,

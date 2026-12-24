@@ -49,13 +49,13 @@ function EmailBody({ presentation, ...model }: EmailPresentation & { presentatio
     workspace: "email", page: "overview", title: "Mail Agent", enabled: true, backEnabled: false,
     sections: [
       { id: "email-introduction", rows: [{ id: ids.intro, label: model.introduction, enabled: true, readOnly: true }] },
-      { id: "email-status", rows: [{ id: ids.status, label: model.loading ? "Loading Mail connection…" : model.connected ? "Mail connected" : "Connect Mail",
+      { id: "email-status", rows: [{ id: ids.status, label: model.loading ? "Loading Gmail connection…" : model.connected ? "Gmail connected" : "Connect Gmail",
         ...(model.loading ? { pending: true } : { detail: model.explanation, symbol: model.connected ? "checkmark.circle" : "envelope", ...(model.connected ? { iconHex: "#16a34a" } : {}) }),
         enabled: true, readOnly: true }] },
-      ...(!model.loading ? [{ id: "email-action", rows: [{ id: model.connected ? ids.chat : ids.mail, label: model.connected ? "Ask One about Mail" : "Connect Mail", enabled: true, chevron: true }] }] : []),
+      ...(!model.loading ? [{ id: "email-action", rows: [{ id: model.connected ? ids.chat : ids.mail, label: model.connected ? "Ask One about Mail" : "Connect Gmail", enabled: true, chevron: true }] }] : []),
     ],
   }, actions, current, back: () => {}, contentFrame: frame, presentationOwner: presentation.owner, active: pathname === ROUTES.EMAIL_AGENT });
-  return <AppPageShell as="main" ref={frame} width="reading" aria-busy={phase !== "native"} data-native-email-workspace={phase}
+  return <AppPageShell as="main" ref={frame} width="reading" data-one-type-scale="16-14-12" aria-busy={phase !== "native"} data-native-email-workspace={phase}
     nativeTest={{ routeId: ROUTES.EMAIL_AGENT, marker: phase === "native" ? "native-route-email-agent" : "native-email-admission", authState: "authenticated",
       dataState: phase === "blocked" ? "error" : phase !== "native" ? "booting" : model.loading ? "loading" : model.connected ? "loaded" : "unavailable-valid" }} />;
 }

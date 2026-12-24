@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { AnswerRequestService } from "@/lib/services/answer-request-service";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 /** A browser return is a hint. Only this answer's order confirms payment. */
 export function AnswerPaymentReturnNotice({ requestId, checkout }: {

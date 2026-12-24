@@ -1,6 +1,8 @@
 "use client";
 
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
+import { syncCoarseClock, useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { QUIET_FLOW_ACTION_CLASSNAME } from "@/components/app-ui/flow-actions";
 import { PERSON_ROW_FEEDBACK_CLASSNAME } from "@/components/connections/person-selection-surface";
 
@@ -45,7 +47,7 @@ import { circleMemberCountLabel } from "@/lib/one-location/circle-member-count";
 import { cn } from "@/lib/utils";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { Button } from "@/components/ui/button";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import type { PlainLocationPoint } from "@/lib/one-location/types";
 import {
   filterPeopleByQuery,
@@ -188,8 +190,7 @@ export function CheckInFlow({
     () =>
       vm.circles.filter(
         (circle) =>
-          circle.systemKind !== "trusted" &&
-          !isForeignSmsSystemCircle(circle),
+          circle.systemKind !== "trusted" && !isForeignSmsSystemCircle(circle),
       ),
     [vm.circles],
   );
@@ -197,7 +198,7 @@ export function CheckInFlow({
     useState<PlainLocationPoint | null>(null);
   const [confirmedAt, setConfirmedAt] = useState<string | null>(null);
   const [mapViewportResetKey, setMapViewportResetKey] = useState(0);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const nowMs = useCoarseClock(5_000);
   const operationIdRef = useRef<string | null>(null);
   const confirmedRecipientKeysRef = useRef<Record<string, string | null> | null>(
     null,
@@ -254,11 +255,6 @@ export function CheckInFlow({
       setCircleLoadingId(null);
     }
   };
-
-  useEffect(() => {
-    const intervalId = window.setInterval(() => setNowMs(Date.now()), 5_000);
-    return () => window.clearInterval(intervalId);
-  }, []);
 
   useEffect(() => {
     if (seeded) return;
@@ -413,7 +409,7 @@ export function CheckInFlow({
         commandSignal: commandContext?.signal,
         commandOwner: commandContext ? vm.userId ?? undefined : undefined,
         confirmedAt: confirmationTime,
-        sourceCircleId: retained ? retained.sourceCircleId : circleSelection?.circle.id ?? null,
+        sourceCircleId: retained ? retained.sourceCircleId : circleSelection?.circle.systemKind === "trusted" ? null : circleSelection?.circle.id ?? null,
         recipientSnapshots: contacts.filter((recipient) => recipientIds.includes(recipient.userId)),
       });
       if (result.succeededRecipientIds.length > 0) {
@@ -434,7 +430,7 @@ export function CheckInFlow({
     continuation?: LocalActionContinuation, savedDraft?: PrivateCheckInDraft): Promise<LocalActionPreparation> => {
     const review = (summary: string): LocalActionPreparation => ({status:"blocked",gate:"navigation",waitForUser:true,
       route:"/one/location?action=check-in",summary});
-    if (!vm.userId) return {status:"blocked",gate:"input",summary:"Unlock One before sending this check-in."};
+    if (!vm.userId) return {status:"blocked",gate:"input",summary:vaultUnlockPrompt("before sending this check-in.")};
     let selectedIds = checkedIds, currentContacts = contacts, currentCircle = circleSelection;
     let reviewedPoint = confirmedPoint ?? point, draftNote = message.trim() || DEFAULT_CHECK_IN_MESSAGE;
     let duration = effectiveDuration, reviewTime = confirmedAt;
@@ -474,7 +470,7 @@ export function CheckInFlow({
       reviewedAt:reviewTime || (sameDraft ? previous.reviewedAt : new Date().toISOString()),
       recipientIds:continuation ? previous?.recipientIds || selectedIds : [...selectedIds],
       recipientKeys:Object.fromEntries(currentContacts.filter((person)=>selectedIds.includes(person.userId)).map((person)=>[person.userId,person.keyId ?? null])),
-      duration, sourceCircleId:currentCircle?.circle.id ?? null,
+      duration, sourceCircleId: currentCircle?.circle.systemKind === "trusted" ? null : currentCircle?.circle.id ?? null,
     };
     if (continuation && previous) retained.recipientKeys = previous.recipientKeys;
     if (!readPrivateCheckInDraft(retained,vm.userId)) return review("Refresh and review your location before sending another check-in.");
@@ -516,7 +512,7 @@ export function CheckInFlow({
     discardPrivateCheckInOperation(operationIdRef.current);
     setConfirmedPoint(null);
     setConfirmedAt(null);
-    setNowMs(Date.now());
+    syncCoarseClock(5_000);
     operationIdRef.current = null;
     confirmedRecipientKeysRef.current = null;
     privateDraft.current = null;

@@ -3,7 +3,11 @@
 """Scheduling interleavings at the private sandbox gateway. No live claims."""
 
 import asyncio
+import base64
+import contextlib
+import json
 import threading
+import time
 from unittest.mock import AsyncMock, Mock
 
 import httpx
@@ -289,3 +293,302 @@ async def test_failed_claim_rollback_is_retried_before_another_admission(monkeyp
     assert await manager.reap_idle_leases() == []
     assert len(posts) == 1
     assert deleted == posts * 3
+
+
+# Per-owner bulkhead and background admission (#9744 decision record, rules 1 and 2).
+_CHAT = "api/one/pod/agent-chat"
+_READINESS = "api/one/pod/live/readiness"
+
+
+def _auth(owner: str) -> dict[str, str]:
+    claims = {
+        "sid": f"pss_{owner}",
+        "hushh_id": owner,
+        "user_id": f"uid_{owner}",
+        "subject_id": "tdv_1",
+        "role": "app",
+        "scopes": ["pkm.read"],
+        "version": 1,
+        "epoch": 1,
+        "iat": int(time.time()),
+        "exp": int(time.time()) + 3600,
+    }
+    body = (
+        base64.urlsafe_b64encode(
+            json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        )
+        .decode("ascii")
+        .rstrip("=")
+    )
+    mac = base64.urlsafe_b64encode(b"\xaa" * 32).decode("ascii").rstrip("=")
+    return {"Authorization": f"Bearer pst1.{body}.{mac}"}
+
+
+def _proxied(manager, hang: asyncio.Event | None = None, seen: list | None = None):
+    """Fake the pod behind the edge. `hang` holds answers from port 8080 until set."""
+
+    async def send(request, **kwargs):
+        if seen is not None:
+            seen.append(request)
+        if hang is not None and request.url.port == 8080:
+            await hang.wait()
+        return httpx.Response(200, json={"ok": True}, request=request)
+
+    return send
+
+
+def _client(app):
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://edge")
+
+
+async def _wait_for(condition, timeout=2.0):
+    async with asyncio.timeout(timeout):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+async def test_stuck_owner_is_bounded_and_cannot_block_another_owner(monkeypatch):
+    manager = _manager()
+    manager._leases.update(alice=_lease("alice"), bob=_lease("bob"))
+    manager._leases["bob"].port = 9090
+    hang = asyncio.Event()
+    monkeypatch.setattr(manager._get_proxy_http_client(), "send", _proxied(manager, hang))
+    app = edge.create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    limit = edge.OWNER_INFLIGHT_LIMIT
+    async with _client(app) as client:
+        stuck = [
+            asyncio.create_task(
+                client.post(f"/u/alice/{_CHAT}", headers=_auth("alice"), content=b"{}")
+            )
+            for _ in range(limit)
+        ]
+        await _wait_for(lambda: manager._leases["alice"].active_http_count == limit)
+        # The stuck owner's next request is refused at once, honestly, instead of hanging.
+        refused = await asyncio.wait_for(
+            client.post(f"/u/alice/{_CHAT}", headers=_auth("alice"), content=b"{}"), 2
+        )
+        assert refused.status_code == 503
+        assert refused.headers["x-hussh-pod-state"] == "waking"
+        assert int(refused.headers["retry-after"]) > 0
+        assert refused.json()["code"] == edge.SANDBOX_OWNER_BUSY_CODE
+        # Another owner is untouched by the stuck owner's requests.
+        other = await asyncio.wait_for(client.get(f"/u/bob/{_READINESS}", headers=_auth("bob")), 2)
+        assert other.status_code == 200
+        hang.set()
+        assert {r.status_code for r in await asyncio.gather(*stuck)} == {200}
+    assert manager.owner_inflight("alice") == 0
+    assert manager.owner_inflight("bob") == 0
+
+
+async def test_background_reads_cannot_take_the_slots_reserved_for_chat(monkeypatch):
+    manager = _manager()
+    manager._leases["alice"] = _lease("alice")
+    hang = asyncio.Event()
+    monkeypatch.setattr(manager._get_proxy_http_client(), "send", _proxied(manager, hang))
+    app = edge.create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    background_cap = edge.OWNER_INFLIGHT_LIMIT - edge.OWNER_RESERVED_INTERACTIVE_SLOTS
+    async with _client(app) as client:
+        reads = [
+            asyncio.create_task(client.get(f"/u/alice/{_READINESS}", headers=_auth("alice")))
+            for _ in range(background_cap)
+        ]
+        await _wait_for(lambda: manager.owner_inflight("alice") == background_cap)
+        refused = await asyncio.wait_for(
+            client.get(f"/u/alice/{_READINESS}", headers=_auth("alice")), 2
+        )
+        assert refused.status_code == 503
+        assert refused.json()["code"] == edge.SANDBOX_OWNER_BUSY_CODE
+        chat = asyncio.create_task(
+            client.post(f"/u/alice/{_CHAT}", headers=_auth("alice"), content=b"{}")
+        )
+        await _wait_for(lambda: manager.owner_inflight("alice") == background_cap + 1)
+        hang.set()
+        assert (await chat).status_code == 200
+        await asyncio.gather(*reads)
+    assert manager.owner_inflight("alice") == 0
+
+
+@pytest.mark.parametrize("failure", ["read_timeout", "unexpected"])
+async def test_owner_slot_is_released_when_the_upstream_fails(monkeypatch, failure):
+    manager = _manager()
+    manager._leases["alice"] = _lease("alice")
+
+    async def send(request, **kwargs):
+        if failure == "read_timeout":
+            raise httpx.ReadTimeout("synthetic")
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setattr(manager._get_proxy_http_client(), "send", send)
+    app = edge.create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    async with _client(app) as client:
+        if failure == "unexpected":
+            with pytest.raises(RuntimeError):
+                await client.post(f"/u/alice/{_CHAT}", headers=_auth("alice"), content=b"{}")
+        else:
+            assert (
+                await client.post(f"/u/alice/{_CHAT}", headers=_auth("alice"), content=b"{}")
+            ).status_code == 503
+    assert manager.owner_inflight("alice") == 0
+    assert manager._leases["alice"].active_http_count == 0
+
+
+async def test_owner_slot_is_released_when_the_client_disconnects_mid_stream(monkeypatch):
+    manager = _manager()
+    manager._leases["alice"] = _lease("alice")
+
+    class Endless(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            while True:
+                yield b"event: delta\n\n"
+                await asyncio.sleep(0)
+
+    async def send(request, **kwargs):
+        headers = {"content-type": "text/event-stream"}
+        return httpx.Response(200, headers=headers, stream=Endless(), request=request)
+
+    monkeypatch.setattr(manager._get_proxy_http_client(), "send", send)
+    app = edge.create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": f"/u/alice/{_CHAT}",
+        "raw_path": f"/u/alice/{_CHAT}".encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"host", b"edge"),
+            (b"authorization", _auth("alice")["Authorization"].encode("ascii")),
+        ],
+        "client": ("127.0.0.1", 1),
+        "server": ("edge", 80),
+    }
+    delivered = []
+    disconnected = asyncio.Event()
+
+    async def receive():
+        if not delivered:
+            delivered.append(True)
+            return {"type": "http.request", "body": b"{}", "more_body": False}
+        await disconnected.wait()
+        return {"type": "http.disconnect"}
+
+    async def send_to_client(message):
+        if message["type"] == "http.response.body" and message.get("body"):
+            # The person closed the app: the next write fails.
+            disconnected.set()
+            raise OSError("client gone")
+
+    with contextlib.suppress(OSError):
+        await asyncio.wait_for(app(scope, receive, send_to_client), 2)
+    await _wait_for(lambda: manager.owner_inflight("alice") == 0)
+    await _wait_for(lambda: manager._leases["alice"].active_http_count == 0)
+
+
+async def test_background_read_on_a_stopped_agent_never_claims(monkeypatch):
+    manager = _manager()
+    claim = AsyncMock(side_effect=AssertionError("background read claimed a pod"))
+    monkeypatch.setattr(manager, "ensure_owner_lease", claim)
+    send = AsyncMock()
+    monkeypatch.setattr(manager._get_proxy_http_client(), "send", send)
+    app = edge.create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    async with _client(app) as client:
+        for path in (
+            _READINESS,
+            "api/one/pod/goals-plan",
+            "api/one/pod/connectors/gmail/accounts",
+            "api/one/pod/connectors/calendar",
+        ):
+            response = await client.get(f"/u/alice/{path}", headers=_auth("alice"))
+            assert response.status_code == 503, path
+            assert response.headers["x-hussh-pod-state"] == "waking"
+            assert int(response.headers["retry-after"]) > 0
+            assert response.json()["code"] == edge.SANDBOX_NOT_RUNNING_CODE
+        brief = await client.post(
+            "/u/alice/api/one/pod/gmail/followups/brief", headers=_auth("alice"), content=b"{}"
+        )
+        assert brief.json()["code"] == edge.SANDBOX_NOT_RUNNING_CODE
+    claim.assert_not_awaited()
+    send.assert_not_awaited()
+    assert not manager.claim_client.active_claims
+    assert manager.owner_inflight("alice") == 0
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", _CHAT),
+        ("GET", "health"),
+        ("PUT", "api/one/pod/goals-plan"),
+        ("POST", "api/one/pod/actions/gmail/proposals"),
+    ],
+)
+async def test_chat_wake_and_writes_still_start_a_stopped_agent(monkeypatch, method, path):
+    manager = _manager()
+    lease = _lease("alice")
+    claim = AsyncMock(return_value=lease)
+    monkeypatch.setattr(manager, "ensure_owner_lease", claim)
+    monkeypatch.setattr(manager._get_proxy_http_client(), "send", _proxied(manager))
+    app = edge.create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    async with _client(app) as client:
+        response = await client.request(
+            method, f"/u/alice/{path}", headers=_auth("alice"), content=b"{}"
+        )
+    assert response.status_code == 200
+    claim.assert_awaited_once_with("alice")
+
+
+async def test_background_read_on_a_running_agent_does_not_keep_it_awake(monkeypatch):
+    now = [1000.0]
+    manager = edge.SandboxEdgeGatewayManager(
+        claim_client=InMemorySandboxClaimClient(),
+        master_seed=bytes(32),
+        clock_s=lambda: now[0],
+        idle_timeout_s=600,
+    )
+    lease = _lease("alice")
+    lease.last_activity_s = 400.0
+    manager._leases["alice"] = lease
+    seen: list[httpx.Request] = []
+    monkeypatch.setattr(manager._get_proxy_http_client(), "send", _proxied(manager, seen=seen))
+    app = edge.create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    async with _client(app) as client:
+        assert (
+            await client.get(f"/u/alice/{_READINESS}", headers=_auth("alice"))
+        ).status_code == 200
+        assert lease.last_activity_s == 400.0
+        assert lease.active_http_count == 0
+        # Background reads get a short upstream deadline; chat keeps the stream deadline.
+        assert seen[-1].extensions["timeout"]["read"] == edge.BACKGROUND_READ_TIMEOUT_S
+        # With nothing in flight, the idle reaper may now retire it.
+        assert await manager.reap_idle_leases() == ["alice"]
+        manager._leases["alice"] = lease
+        assert (
+            await client.post(f"/u/alice/{_CHAT}", headers=_auth("alice"), content=b"{}")
+        ).status_code == 200
+        assert lease.last_activity_s == 1000.0
+        assert seen[-1].extensions["timeout"]["read"] == manager.proxy_read_timeout_s
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "background"),
+    [
+        ("GET", "api/one/pod/live/readiness", True),
+        ("GET", "api/one/pod/live/readiness/", True),
+        ("GET", "api/one/pod/goals-plan", True),
+        ("PUT", "api/one/pod/goals-plan", False),
+        ("GET", "api/one/pod/connectors/drive", True),
+        ("GET", "api/one/pod/connectors/contacts/accounts", True),
+        ("DELETE", "api/one/pod/connectors/gmail", False),
+        ("GET", "api/one/pod/connectors/custom", False),
+        ("POST", "api/one/pod/gmail/followups/brief", True),
+        ("POST", "api/one/pod/gmail/followups/draft", False),
+        ("POST", "api/one/pod/agent-chat", False),
+        ("GET", "health", False),
+        ("POST", "api/one/pod/tasks/worker", False),
+    ],
+)
+def test_background_routes_are_one_explicit_typed_set(method, path, background):
+    assert (edge.background_route(method, path) is not None) is background

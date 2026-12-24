@@ -76,7 +76,7 @@ describe("native resumed-session privacy shield contract", () => {
     const nativeJob = between(workflow, "  ios-native-check:", "  protocol-check:");
     const finalGate = workflow.slice(workflow.indexOf("  ci-status:"));
     expect(preflight).not.toContain("$IOS_NATIVE");
-    expect(nativeJob).toContain("needs: [preflight-gate]");
+    expect(nativeJob).toContain("needs: [preflight-gate, ios-web-export]");
     expect(nativeJob).toMatch(
       /if: >-\s+!cancelled\(\) && needs\['preflight-gate'\]\.result == 'success' &&\s+\(needs\['preflight-gate'\]\.outputs\.ios == 'true'\)/,
     );
@@ -216,6 +216,15 @@ describe("native resumed-session privacy shield contract", () => {
     const plugin = source(
       "android/app/src/main/java/com/hussh/app/plugins/HushhSessionPrivacy/HushhSessionPrivacyPlugin.kt",
     );
+    const launchSplash = source(
+      "android/app/src/main/res/drawable/launch_splash.xml",
+    );
+    const lightSplashColors = source(
+      "android/app/src/main/res/values/splash_colors.xml",
+    );
+    const darkSplashColors = source(
+      "android/app/src/main/res/values-night/splash_colors.xml",
+    );
 
     const onCreate = between(
       activity,
@@ -284,7 +293,14 @@ describe("native resumed-session privacy shield contract", () => {
     expect(activity).toContain('sessionPrivacyCause = "background"');
     expect(activity).toContain('sessionPrivacyCause = "restart"');
     expect(activity).toContain("nativeTestHandler.postDelayed(work, 8_000)");
-    expect(activity).toContain("setBackgroundResource(R.drawable.splash)");
+    expect(activity).toContain("setBackgroundResource(R.drawable.launch_splash)");
+    expect(activity).not.toContain("setBackgroundResource(R.drawable.splash)");
+    expect(launchSplash).toContain("@color/splash_background");
+    expect(launchSplash).toContain('android:gravity="center"');
+    expect(launchSplash).toContain('android:src="@drawable/splash_mark"');
+    expect(launchSplash).not.toContain('gravity="fill"');
+    expect(lightSplashColors).toMatch(/name="splash_background">#[0-9A-Fa-f]{6}</);
+    expect(darkSplashColors).toMatch(/name="splash_background">#[0-9A-Fa-f]{6}</);
     expect(activity).not.toContain("ProgressBar");
     expect(activity).not.toContain("Protecting private information");
     expect(activity).toContain("sessionPrivacyRecoveryPanel?.visibility = View.VISIBLE");

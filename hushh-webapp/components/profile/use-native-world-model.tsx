@@ -1,6 +1,8 @@
 "use client";
 
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { PROFILE_LABELS } from "./profile-menu-model";
+
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { openExternalUrl } from "@/lib/utils/browser-navigation";
@@ -198,7 +200,7 @@ export function useNativeWorldModel({ active, owner, model, onAccount, onMemory 
     root.push(action("sources", "Add a public source", () => choosePanel("sources"), { symbol: "link", chevron: true }));
     if (model.preferences || model.retry || model.spent) root.push(action("research", "Research and email", () => choosePanel("research"), { symbol: "magnifyingglass", chevron: true }));
   }
-  page("world-model", "Personal World Model", root);
+  page("world-model", PROFILE_LABELS.worldModel, root);
   const detail = model.detail ?? local.form?.fact;
   if (detail) {
     const fact = detail, text = statement(fact), content = [...read("fact-statement", text)];

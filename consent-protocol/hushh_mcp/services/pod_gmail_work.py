@@ -30,6 +30,21 @@ def require_binding(binding: dict[str, Any], account_id: str = "") -> None:
         raise ValueError("MAILBOX_CHANGED_REQUIRES_RECOVERY")
 
 
+def matches_grant(point: dict[str, Any], binding: dict[str, str]) -> bool:
+    """A legacy watch may have its grant only on its work or pending page."""
+    work = point.get("work") or {}
+    pending = point.get("pending") or {}
+    if pending.get("batch") and not pending.get("binding"):
+        return False
+    if point.get("credentialId") and point["credentialId"] != binding["credentialId"]:
+        return False
+    return all(
+        all(saved.get(key) == value for key, value in binding.items())
+        for saved in (work, pending.get("binding"))
+        if saved
+    )
+
+
 def enqueue(
     point: dict[str, Any], ids: list[str], binding: dict[str, str], *, account_id: str = ""
 ) -> dict[str, Any]:

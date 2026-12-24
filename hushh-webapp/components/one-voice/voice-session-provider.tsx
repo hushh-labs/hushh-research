@@ -114,6 +114,7 @@ import type {
   VoiceUnavailableReason,
 } from "@/lib/one-voice/ticket";
 import { useOneVoiceReadiness } from "@/lib/one-voice/readiness";
+import { useVoiceMemory } from "@/lib/one-voice/use-voice-memory";
 import { useVault } from "@/lib/vault/vault-context";
 
 // --- injectable dependencies --------------------------------------------------
@@ -379,6 +380,14 @@ function toVoiceError(error: unknown): VoiceError {
     };
   }
   if (isVoiceUnavailable(error)) {
+    if (error.reason === "unauthorized") {
+      return {
+        code: "auth",
+        message:
+          "Your private session expired. Refresh or sign in again to continue with Voice.",
+        recoverable: true,
+      };
+    }
     const retryable = new Set([
       "network",
       "timeout",
@@ -635,11 +644,12 @@ export function VoiceSessionProvider({
   deps?: VoiceSessionDeps;
 }) {
   const { user, userId } = useAuth();
-  const { isVaultUnlocked, vaultOwnerToken } = useVault();
+  const { isVaultUnlocked, vaultOwnerToken, vaultKey, getVaultOwnerToken } = useVault();
   const readiness = useOneVoiceReadiness();
   const runtime = useAgentRuntimeStateOptional();
   const pathname = usePathname();
   const state = useVoiceSessionState();
+  useVoiceMemory({ userId, vaultKey, getToken: getVaultOwnerToken, transcript: state.transcript });
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [osPermissionOverride, setOsPermissionOverride] =
     useState<OsPermission | null>(null);
@@ -1465,7 +1475,12 @@ export function VoiceSessionProvider({
             firebaseIdToken: firebaseProofRef.current,
             conversationId: input.conversationId,
             client: clientKind,
-            ...(MAIN_CHAT_LOCATION_ENABLED && pathnameRef.current === ROUTES.HOME ? { locationChatReview: true } : {}),
+            ...(MAIN_CHAT_LOCATION_ENABLED &&
+            (pathnameRef.current === ROUTES.HOME ||
+              pathnameRef.current === ROUTES.ONE_LOCATION ||
+              pathnameRef.current?.startsWith(`${ROUTES.ONE_LOCATION}/`))
+              ? { locationChatReview: true }
+              : {}),
           };
         },
         onFrame: (frame) => handleFrame(session, frame),
@@ -1512,7 +1527,9 @@ export function VoiceSessionProvider({
           reason: localCloseReason("client_unavailable"),
           now: now(),
         });
-        dispatch({ type: "local_error", error: toVoiceError(error) });
+        if (!session.typedOnly) {
+          dispatch({ type: "local_error", error: toVoiceError(error) });
+        }
         return false;
       }
       if (openingRef.current === opening) openingRef.current = null;
@@ -1613,10 +1630,9 @@ export function VoiceSessionProvider({
         dispatch({ type: "muted", muted: true });
         try {
           await session.client.connect();
-        } catch (error) {
+        } catch {
           if (sessionRef.current !== session || session.tornDown) return false;
           stopRef.current("start_failed");
-          dispatch({ type: "local_error", error: toVoiceError(error) });
           return false;
         }
         if (sessionRef.current !== session || session.tornDown) return false;
@@ -1766,14 +1782,16 @@ export function VoiceSessionProvider({
       return "unlock_required";
     }
     if (!readVoicePreferences(current).voiceEnabled) {
-      dispatch({
-        type: "local_error",
-        error: {
-          code: "voice_disabled",
-          message: "Turn voice on in your settings first.",
-          recoverable: false,
-        },
-      });
+      if (options?.source !== "typed") {
+        dispatch({
+          type: "local_error",
+          error: {
+            code: "voice_disabled",
+            message: "Turn voice on in your settings first.",
+            recoverable: false,
+          },
+        });
+      }
       return "refused";
     }
     if (!conversationIdRef.current)
@@ -2073,7 +2091,10 @@ export function VoiceSessionProvider({
   // -- controller ---------------------------------------------------------------
 
   const start = useCallback(async (options?: { source?: string }) => {
-    await beginRef.current(options);
+    const outcome = await beginRef.current(options);
+    if (options?.source === "typed" && outcome === "refused") {
+      throw new Error("typed_voice_unavailable");
+    }
   }, []);
 
   const stop = useCallback((reason = "tap") => {

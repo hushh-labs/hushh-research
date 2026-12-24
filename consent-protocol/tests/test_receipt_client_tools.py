@@ -287,9 +287,11 @@ class StubReceiptModel(BaseLlm):
             )
         else:
             assert "HOLD52" not in prompt
-            assert PRIVATE_LABEL not in prompt and PRIVATE_ANSWER not in prompt, (
-                "Later ordinary turn must not replay receipt detail"
-            )
+            assert PRIVATE_LABEL not in prompt, "Later ordinary turn must not replay raw tool data"
+            if self.operation != PORTFOLIO_CONTEXT_TOOL:
+                assert PRIVATE_ANSWER not in prompt, (
+                    "Later ordinary turn must not replay receipt detail"
+                )
             yield LlmResponse(
                 content=types.Content(role="model", parts=[types.Part(text=ORDINARY_ANSWER)]),
                 partial=False,
@@ -526,18 +528,24 @@ async def test_native_receipt_result_current_turn_only_and_encrypted_reload(
 
     # Money is a decimal string in this contract. Searching serialized JSON
     # also matches innocent numeric timestamps ending in e.g. 1997.001327.
-    assert (
-        PRIVATE_LABEL not in restored_json
-        and PRIVATE_ANSWER not in restored_json
-        and not any("7.00" in text for text in string_values(json.loads(restored_json)))
-    )
-    assert (
-        PRIVATE_ACCOUNT_ANSWER
-        if account
-        else PRIVATE_PORTFOLIO_ANSWER
-        if portfolio
-        else PRIVATE_RECEIPT_ANSWER
-    ) in restored_json
+    assert PRIVATE_LABEL not in restored_json
+    if portfolio:
+        # Private Pod sessions encrypt history under the owner's key; finished
+        # portfolio answers persist across reload while raw tool payloads remain redacted.
+        assert PRIVATE_ANSWER in restored_json
+        assert PRIVATE_PORTFOLIO_ANSWER not in restored_json
+        # Raw tool payloads stay redacted even though the owner-encrypted answer persists.
+        for ev in restored.events:
+            for part in getattr(getattr(ev, "content", None), "parts", None) or []:
+                if getattr(part, "function_call", None):
+                    assert PRIVATE_LABEL not in json.dumps(part.function_call.args or {})
+                if getattr(part, "function_response", None):
+                    assert PRIVATE_LABEL not in json.dumps(part.function_response.response or {})
+    else:
+        assert PRIVATE_ANSWER not in restored_json and not any(
+            "7.00" in text for text in string_values(json.loads(restored_json))
+        )
+        assert (PRIVATE_ACCOUNT_ANSWER if account else PRIVATE_RECEIPT_ANSWER) in restored_json
     assert restored.state[STATE_RECEIPT_PRIVATE]
     assert STATE_RECEIPT_RESULT not in restored_json and reference not in restored_json
     assert "HOLD52" not in restored_json
@@ -548,11 +556,13 @@ async def test_native_receipt_result_current_turn_only_and_encrypted_reload(
     control = await store.get_session(app_name=APP, user_id=OWNER, session_id=THREAD)
     control_json = control.model_dump_json()
     assert ORDINARY_ANSWER in control_json, "Unrelated assistant answers remain durable"
-    assert (
-        PRIVATE_LABEL not in control_json
-        and PRIVATE_ANSWER not in control_json
-        and not any("7.00" in text for text in string_values(json.loads(control_json)))
-    )
+    assert PRIVATE_LABEL not in control_json
+    if portfolio:
+        assert PRIVATE_ANSWER in control_json
+    else:
+        assert PRIVATE_ANSWER not in control_json and not any(
+            "7.00" in text for text in string_values(json.loads(control_json))
+        )
     assert model.calls == 3
 
 

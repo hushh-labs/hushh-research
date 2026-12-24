@@ -133,6 +133,8 @@ async def execute_owner_input(
         control = task.control
     # BrowserControl serializes input and checks sequence/epoch at dispatch.
     # Do not hold task metadata/review coordination while a website waits.
+    if action.operation in {"type", "keys"}:
+        task.owner_typed = True  # before dispatch, so even an uncertain entry counts
     try:
         await control.execute(action, actor="owner")
         if action.operation in {"click", "navigate", "keys", "type"}:

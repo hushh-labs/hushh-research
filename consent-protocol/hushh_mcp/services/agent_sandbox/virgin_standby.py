@@ -8,6 +8,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import signal
@@ -24,6 +25,11 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 _VALID_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
 _X25519_RAW_LEN = 32
 _MAX_ACTIVATION_BYTES = 16 * 1024
+# A Spot preemption gives the pod about 25 s after SIGTERM. Open chat streams
+# end with a retryable restart error at once (pod_chat_transport drain); this
+# bounds the rest so shutdown hooks still run before the kill, never waiting on
+# a connection indefinitely.
+POD_GRACEFUL_SHUTDOWN_SECONDS = 15
 
 
 def build_readiness_payload(*, uid: int | None = None) -> dict[str, Any]:
@@ -65,6 +71,9 @@ def _derive_public_descriptor(raw_priv: bytes) -> tuple[str, str]:
     return pub_b64, kid
 
 
+logger = logging.getLogger(__name__)
+
+
 def prewarm_runtime_imports() -> None:
     """Pre-import pod_server and provider-free ADK turn path during idle warm-pool standby."""
     os.environ.setdefault("HUSSH_POD_MODE", "1")
@@ -98,6 +107,19 @@ def prewarm_runtime_imports() -> None:
     from hushh_mcp.one_adk.turn_warmup import prewarm_standby_turn_path  # noqa: PLC0415
 
     prewarm_standby_turn_path()
+    _prewarm_market_calendar()
+
+
+def _prewarm_market_calendar() -> None:
+    """Build the market calendar while idle; a failure only means the first use builds it."""
+    try:
+        from hushh_mcp.services.market_refresh_policy import (  # noqa: PLC0415
+            prewarm_market_calendar,
+        )
+
+        prewarm_market_calendar()
+    except Exception as exc:  # noqa: BLE001 - warm-up is best effort, never blocks standby
+        logger.warning("virgin_standby.market_calendar_prewarm_failed error=%s", type(exc).__name__)
 
 
 def _refresh_pod_server_cors(pod_server_mod: Any) -> None:
@@ -120,9 +142,11 @@ def _default_asgi_launcher(bind_host: str, port: int, expected_key_id: str) -> N
     from hushh_mcp.runtime_settings import (  # noqa: PLC0415
         clear_runtime_settings_caches,
     )
+    from hushh_mcp.services.pod_custody_port import clear_pod_log_key_cache  # noqa: PLC0415
 
     reset_token_caches()
     clear_runtime_settings_caches()
+    clear_pod_log_key_cache()
 
     import pod_server  # noqa: PLC0415
     from hushh_mcp.services.pod_self_registration import (  # noqa: PLC0415
@@ -138,6 +162,7 @@ def _default_asgi_launcher(bind_host: str, port: int, expected_key_id: str) -> N
         port=port,
         log_level="warning",
         workers=1,
+        timeout_graceful_shutdown=POD_GRACEFUL_SHUTDOWN_SECONDS,
     )
     uvicorn.Server(config).run()
 
@@ -392,6 +417,13 @@ class VirginStandbyRuntime:
 
                     reset_token_caches()
                     clear_runtime_settings_caches()
+                    from hushh_mcp.services.pod_custody_port import (  # noqa: PLC0415
+                        clear_pod_log_key_cache,
+                    )
+
+                    # The claimed owner's key is a new custody identity; never serve
+                    # anything unwrapped before the claim.
+                    clear_pod_log_key_cache()
 
                     runtime._activated = True
                     runtime.activation_info = {

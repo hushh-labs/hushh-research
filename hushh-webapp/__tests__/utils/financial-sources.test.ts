@@ -7,14 +7,14 @@ import {
   removeStatementSnapshot,
   setActivePlaidSource,
   setActiveStatementSnapshot,
-} from "@/lib/kai/brokerage/financial-sources";
-import { resolvePreferredPortfolioSource } from "@/lib/kai/brokerage/portfolio-sources";
-import { applyStatementHoldingsEdit } from "@/lib/kai/brokerage/statement-holdings-edit";
+} from "@/lib/finance/brokerage/financial-sources";
+import { resolvePreferredPortfolioSource } from "@/lib/finance/brokerage/portfolio-sources";
+import { applyStatementHoldingsEdit } from "@/lib/finance/brokerage/statement-holdings-edit";
 import {
   computeStatementImportId,
   upsertStatementSnapshot,
-} from "@/lib/kai/brokerage/statement-import-identity";
-import { applyConnectionLink, applySnapshot } from "@/lib/kai/plaid-vault/projection";
+} from "@/lib/finance/brokerage/statement-import-identity";
+import { applyConnectionLink, applySnapshot } from "@/lib/finance/plaid-vault/projection";
 
 import { FIRST_PLATYPUS, NOW, firstPlatypusSnapshot } from "../lib/plaid-vault/fixtures";
 

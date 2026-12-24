@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { ArrowLeft, ArrowRight } from "@/components/icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 

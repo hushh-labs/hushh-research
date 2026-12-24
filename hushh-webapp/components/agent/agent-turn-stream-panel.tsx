@@ -207,6 +207,7 @@ const CALENDAR_TOOLS: ReadonlySet<string> = new Set([
   "propose_calendar_event",
   "propose_calendar_reschedule",
   "propose_calendar_cancellation",
+  "confirm_prepared_calendar_proposal",
 ]);
 
 const HIDDEN_BADGE_TOOLS: ReadonlySet<string> = new Set([
@@ -640,7 +641,25 @@ export function AgentTurnStreamPanel({
       const prov = typeof experience.surface.dataModel?.provider === "string"
         ? experience.surface.dataModel.provider
         : "";
-      if (kind) experienceSurfaceSignatures.add(`${kind}:${prov}`);
+      const ticker = typeof experience.surface.dataModel?.ticker === "string"
+        ? experience.surface.dataModel.ticker.trim().toUpperCase()
+        : "";
+      const section = typeof experience.surface.dataModel?.section === "string"
+        ? experience.surface.dataModel.section.trim().toLowerCase()
+        : "";
+      const mode = typeof experience.surface.dataModel?.mode === "string"
+        ? experience.surface.dataModel.mode.trim().toLowerCase()
+        : "";
+      if (kind) experienceSurfaceSignatures.add(`${kind}:${prov}:${ticker}:${section}:${mode}`);
+    }
+  }
+  const decisionTickers = new Set<string>();
+  if (nativeSurfaces) {
+    for (const surface of nativeSurfaces.values()) {
+      if (surface.dataModel?.surfaceKind === "stock_decision" && typeof surface.dataModel?.ticker === "string") {
+        const ticker = surface.dataModel.ticker.trim().toUpperCase();
+        if (ticker) decisionTickers.add(ticker);
+      }
     }
   }
   const seenNativeSignatures = new Set<string>();
@@ -650,11 +669,30 @@ export function AgentTurnStreamPanel({
         const kind = typeof surface.dataModel?.surfaceKind === "string"
           ? surface.dataModel.surfaceKind
           : "";
+        if (kind === "stock_preview" && typeof surface.dataModel?.ticker === "string") {
+          const previewTicker = surface.dataModel.ticker.trim().toUpperCase();
+          if (previewTicker && decisionTickers.has(previewTicker)) {
+            return false;
+          }
+        }
         const prov = typeof surface.dataModel?.provider === "string"
           ? surface.dataModel.provider
           : "";
+        const ticker = typeof surface.dataModel?.ticker === "string"
+          ? surface.dataModel.ticker.trim().toUpperCase()
+          : "";
+        const section = typeof surface.dataModel?.section === "string"
+          ? surface.dataModel.section.trim().toLowerCase()
+          : "";
+        const mode = typeof surface.dataModel?.mode === "string"
+          ? surface.dataModel.mode.trim().toLowerCase()
+          : "";
         const rootComp = surface.components.get("root")?.component ?? "";
-        const sig = kind ? `${kind}:${prov}` : rootComp !== "SurfaceCard" ? `root:${rootComp}` : "";
+        const sig = kind
+          ? `${kind}:${prov}:${ticker}:${section}:${mode}`
+          : rootComp !== "SurfaceCard"
+            ? `root:${rootComp}:${ticker}`
+            : "";
         if (sig) {
           if (experienceSurfaceSignatures.has(sig) || seenNativeSignatures.has(sig)) {
             return false;

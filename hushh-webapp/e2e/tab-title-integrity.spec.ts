@@ -42,7 +42,7 @@ const TAB_STRIPS: ReadonlyArray<{ surface: string; labels: string[] }> = [
 /** The class strings SegmentedTabs emits, read from the component itself. */
 function readSegmentedTabsClasses(): { option: string; label: string } {
   const source = readFileSync(
-    join(process.cwd(), "lib/morphy-ux/ui/segmented-tabs.tsx"),
+    join(process.cwd(), "packages/morphy/src/ui/segmented-tabs.tsx"),
     "utf8",
   );
   const option = source.match(/"(relative isolate flex[^"]+)"/)?.[1];

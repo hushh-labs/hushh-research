@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import type { ComponentProps, MouseEvent } from "react";
 
 import { resolveDirectMessageHref } from "@/lib/direct-messages/navigate-direct-message";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 /** Legacy selection is a prop only, never an anchor URL or browser entry. */
 export function DirectMessageLink({

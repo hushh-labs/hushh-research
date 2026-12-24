@@ -23,7 +23,7 @@ async def test_default_runtime_preserves_non_uat_and_never_falls_back_in_uat(
 ):
     from unittest.mock import AsyncMock
 
-    from hushh_mcp.operons.kai import llm
+    from hushh_mcp.operons.finance import llm
 
     monkeypatch.setenv("ENVIRONMENT", environment)
     monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)

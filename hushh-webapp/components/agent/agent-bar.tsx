@@ -12,11 +12,7 @@ import { RetainedAgentBar } from "./agent-bar-surface";
 import { useAgentDockSurface } from "./agent-dock";
 import { CommandAgentBar } from "@/components/agent/command-agent-bar";
 import { OneVoiceControl } from "@/components/one-voice/one-voice-control";
-import { openProfilePane } from "@/lib/navigation/profile-pane";
-import { useOneVoiceLiveEnabled, useOneVoiceReadiness, useOneVoiceCommandsEnabled } from "@/lib/one-voice/readiness";
-
-const VOICE_HOSTING_UNAVAILABLE_LABEL = "Live voice unavailable. Type or check Hosting";
-const VOICE_AZURE_UNAVAILABLE_LABEL = "Live voice unavailable on Azure hosting";
+import { useOneVoiceLiveEnabled, useOneVoiceCommandsEnabled } from "@/lib/one-voice/readiness";
 
 /**
  * The persistent agent launcher. One stable entry point, two owners: the
@@ -25,7 +21,6 @@ const VOICE_AZURE_UNAVAILABLE_LABEL = "Live voice unavailable on Azure hosting";
  */
 export function AgentBar({ layout = "fixed" }: { layout?: "fixed" | "slot" }) {
   const live = useOneVoiceLiveEnabled();
-  const readiness = useOneVoiceReadiness();
   const commands = useOneVoiceCommandsEnabled();
   const dock = useAgentDockSurface();
   const command = useOptionalLocationCommand();
@@ -44,24 +39,10 @@ export function AgentBar({ layout = "fixed" }: { layout?: "fixed" | "slot" }) {
   if (sharing && !live && !commands && !dock?.composerVisible &&
       !command?.active && !command?.recording && (command?.view.phase ?? "idle") === "idle") return null;
 
-  const azureHosting =
-    readiness.deploymentTarget === "user_azure" ||
-    readiness.deploymentTarget === "azure";
-  const unavailableLabel = commands
-    ? undefined
-    : readiness.status === "unknown" && readiness.microphoneOwner !== "none"
-      ? "Checking voice connection…"
-      : azureHosting
-        ? VOICE_AZURE_UNAVAILABLE_LABEL
-        : VOICE_HOSTING_UNAVAILABLE_LABEL;
-  const openHosting =
-    unavailableLabel === VOICE_HOSTING_UNAVAILABLE_LABEL ||
-    unavailableLabel === VOICE_AZURE_UNAVAILABLE_LABEL
-    ? () => {
-        if (typeof window === "undefined") return;
-        openProfilePane(window.location.pathname, window.location.search, { panel: "hosting", detail: null }, { returnsToOrigin: true });
-      }
-    : undefined;
-  const control = live ? <OneVoiceControl layout={layout} /> : <CommandAgentBar layout={layout} unavailableLabel={unavailableLabel} onOpenHosting={openHosting} />;
+  // Keep the command bar quiet by default when Live voice is off instead of
+  // rendering an unprompted unavailable banner or stray Hosting button.
+  // Tapping the mic while commands are disabled still surfaces a brief
+  // plain-English notice through the command controller.
+  const control = live ? <OneVoiceControl layout={layout} /> : <CommandAgentBar layout={layout} />;
   return layout === "slot" && dock ? <RetainedAgentBar>{control}</RetainedAgentBar> : control;
 }

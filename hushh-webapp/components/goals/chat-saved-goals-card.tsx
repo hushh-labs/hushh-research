@@ -1,8 +1,10 @@
 "use client";
 
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import type { Goal } from "@/lib/goals/goal-model";
 import type { GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
@@ -99,6 +101,7 @@ export function ChatSavedGoalsCard({
   const [status, setStatus] = useState<"loading" | "ready" | "reload">("loading");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  const [confirmGoalId, setConfirmGoalId] = useState<string | null>(null);
   const [updatesApplied, setUpdatesApplied] = useState(false);
   const inFlight = useRef(false);
 
@@ -268,7 +271,7 @@ export function ChatSavedGoalsCard({
                 )}
                 {(selected.status === "active" || selected.status === "pending") && (
                   <Button className="min-h-11" type="button" variant={offerSteps ? "plain" : undefined} disabled={controlsDisabled}
-                    onClick={() => complete(selected)}>{saving ? "Saving…" : completeLabel}</Button>
+                    onClick={() => isGoal(selected) ? setConfirmGoalId(selected.id) : complete(selected)}>{saving ? "Saving…" : completeLabel}</Button>
                 )}
                 {!receiptGoalId && (matches.length > 1 || (!searching && items?.some(item => item.status !== "deleted" && item.id !== selected.id))) && (
                   <Button className="min-h-11" type="button" variant="plain" disabled={saving}
@@ -294,6 +297,22 @@ export function ChatSavedGoalsCard({
           )}
         </>
       ))}
+      <AlertDialog open={confirmGoalId !== null && selected?.id === confirmGoalId}
+        onOpenChange={open => { if (!open) setConfirmGoalId(null); }}>
+        <TaskAlertDialogContent taskSize="confirm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Mark this goal complete?</AlertDialogTitle>
+            <AlertDialogDescription>Unfinished steps will stay in Tasks. You can reopen the goal later.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="action">Cancel</AlertDialogCancel>
+            <AlertDialogAction size="flow" disabled={controlsDisabled}
+              onClick={() => { if (selected && isGoal(selected) && selected.id === confirmGoalId) complete(selected); }}>
+              Mark complete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </TaskAlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

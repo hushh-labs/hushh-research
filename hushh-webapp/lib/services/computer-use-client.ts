@@ -82,6 +82,8 @@ export type DiscoveredBrowserTask = {
   phase: ComputerUsePhase;
   current: boolean;
   conversationId?: string | null;
+  /** Finished in a conversation; One has not reported its result yet. */
+  findingsPending?: boolean;
 };
 
 async function boundedOwnerRequest<T>(
@@ -238,6 +240,7 @@ export class ComputerUseClient {
           ...(typeof item?.conversation_id === "string" && item.conversation_id
             ? { conversationId: item.conversation_id }
             : {}),
+          ...(item?.findings_pending === true && current ? { findingsPending: true } : {}),
         };
       });
     });

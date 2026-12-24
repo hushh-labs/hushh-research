@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hushh
+"""Contracts for change-aware backend test selection."""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import backend_test_selection as selection  # noqa: E402
+
+P = "consent-protocol"
+FILES = {
+    selection.MANIFEST: "# list\n" + "\n".join([
+        "tests/test_direct.py", "tests/test_lazy.py", "tests/test_patched.py", "tests/test_reads.py",
+        "tests/test_scans.py", "tests/test_routes.py", "tests/test_far.py", "tests/test_runs_script.py",
+        "tests/services/test_store_postgres.py", *(f"tests/test_other_{n}.py" for n in range(11)),
+    ]) + "\n",
+    f"{P}/tests/conftest.py": (
+        "import pytest\nfrom hushh_mcp.settings import clear\n"
+        "@pytest.fixture(autouse=True)\ndef gate(monkeypatch):\n    monkeypatch.setattr('hushh_mcp.gate.OPEN', True)\n"
+    ),
+    f"{P}/hushh_mcp/__init__.py": "",
+    f"{P}/hushh_mcp/settings.py": "def clear(): ...\n",
+    f"{P}/hushh_mcp/gate.py": "OPEN = False\n",
+    f"{P}/hushh_mcp/pkg/__init__.py": "from .leaf import Leaf\n",
+    f"{P}/hushh_mcp/pkg/leaf.py": "class Leaf: ...\n",
+    f"{P}/hushh_mcp/one.py": "from hushh_mcp.pkg.leaf import Leaf\n",
+    f"{P}/hushh_mcp/two.py": "from . import one\n",
+    f"{P}/server.py": "from hushh_mcp import two\napp = two\n",
+    f"{P}/db/migrations/001_a.sql": "select 1;\n",
+    f"{P}/config/policy.json": "{}\n",
+    f"{P}/config/orphan.json": "{}\n",
+    f"{P}/docs/guide.md": "words\n",
+    f"{P}/tests/wide_helper.py": "X = 1\n",
+    f"{P}/tests/narrow_helper.py": "X = 1\n",
+    f"{P}/tests/test_direct.py": "from hushh_mcp.pkg import Leaf\n",
+    f"{P}/tests/test_lazy.py": "def test_a():\n    from hushh_mcp.one import Leaf\n",
+    f"{P}/tests/test_patched.py": "def test_a(monkeypatch):\n    monkeypatch.setattr('hushh_mcp.two.one', None)\n",
+    f"{P}/tests/test_reads.py": (
+        "from pathlib import Path\nROOT = Path(__file__).parents[1]\n"
+        "TEXT = (ROOT / 'config' / 'policy.json').read_text()\nfrom tests.narrow_helper import X\n"
+    ),
+    f"{P}/tests/test_scans.py": (
+        "from pathlib import Path\nFILES = sorted((Path(__file__).parents[1] / 'db/migrations').glob('*.sql'))\n"
+    ),
+    f"{P}/tests/test_routes.py": "from server import app\nNAMES = [r for r in app.routes]\n",
+    f"{P}/tests/test_far.py": "from server import app\n",
+    f"{P}/tests/test_runs_script.py": "COMMAND = ['bash', 'scripts/ops/audit.sh']\n",
+    "scripts/ops/audit.sh": "cat consent-protocol/config/audited.yaml\n",
+    f"{P}/config/audited.yaml": "a: 1\n",
+    f"{P}/tests/services/test_store_postgres.py": "import os\n",
+    **{f"{P}/tests/test_other_{n}.py": "from tests.wide_helper import X\n" for n in range(11)},
+    "hushh-webapp/app/page.tsx": "export {}\n",
+}
+
+
+def graph(changed=(), files=None):
+    files = files or FILES
+    return selection.build(files, files.__getitem__, changed)
+
+
+def pick(*changed, files=None, **options):
+    result = selection.choose(graph(changed, files), list(changed), **options)
+    return result, set(result.parallel) | set(result.database)
+
+
+class GraphTest(unittest.TestCase):
+    def test_negative_control_unrelated_change_selects_nothing(self):
+        for path in ("hushh-webapp/app/page.tsx", f"{P}/docs/guide.md"):
+            result, chosen = pick(path)
+            self.assertEqual((result.mode, chosen), ("none", set()), path)
+
+    def test_imports_lazy_imports_reexports_and_string_targets(self):
+        _, chosen = pick(f"{P}/hushh_mcp/pkg/leaf.py", depth=1)
+        self.assertIn("tests/test_direct.py", chosen)  # through the package re-export
+        _, chosen = pick(f"{P}/hushh_mcp/one.py", depth=1)
+        self.assertIn("tests/test_lazy.py", chosen)
+        _, chosen = pick(f"{P}/hushh_mcp/two.py", depth=1)
+        self.assertIn("tests/test_patched.py", chosen)
+
+    def test_files_read_by_path_scan_and_script(self):
+        self.assertEqual(pick(f"{P}/config/policy.json")[1], {"tests/test_reads.py"})
+        self.assertEqual(pick(f"{P}/config/audited.yaml")[1], {"tests/test_runs_script.py"})
+        migration = pick(f"{P}/db/migrations/001_a.sql")[0]
+        self.assertEqual(migration.parallel, ("tests/test_scans.py",))
+        self.assertEqual(migration.database, ("tests/services/test_store_postgres.py",))
+
+    def test_depth_bounds_everything_but_route_inventories(self):
+        _, chosen = pick(f"{P}/hushh_mcp/pkg/leaf.py")
+        self.assertIn("tests/test_routes.py", chosen)
+        self.assertNotIn("tests/test_far.py", chosen)
+        self.assertIn("tests/test_far.py", pick(f"{P}/hushh_mcp/pkg/leaf.py", depth=None)[1])
+
+    def test_changed_and_deleted_files(self):
+        self.assertEqual(pick(f"{P}/tests/test_far.py")[1], {"tests/test_far.py"})
+        remaining = {k: v for k, v in FILES.items() if not k.endswith("/one.py")}
+        self.assertIn("tests/test_lazy.py", pick(f"{P}/hushh_mcp/one.py", files=remaining)[1])
+
+    def test_narrow_helper_selects_its_users_only(self):
+        self.assertEqual(pick(f"{P}/tests/narrow_helper.py")[1], {"tests/test_reads.py"})
+
+
+class SelectEverythingTest(unittest.TestCase):
+    def assertAll(self, path, files=None):
+        result, chosen = pick(path, files=files)
+        self.assertEqual(result.mode, "all", (path, result.reason))
+        self.assertEqual(len(chosen), 20, path)
+
+    def test_shared_inputs(self):
+        for path in sorted(selection.GLOBAL_FILES) + [prefix + "x" for prefix in selection.GLOBAL_PREFIXES]:
+            self.assertAll(path)
+        self.assertAll(f"{P}/tests/services/conftest.py")
+
+    def test_modules_loaded_for_every_test(self):
+        self.assertAll(f"{P}/hushh_mcp/settings.py")
+        self.assertAll(f"{P}/hushh_mcp/gate.py")
+
+    def test_widely_used_helper(self):
+        self.assertAll(f"{P}/tests/wide_helper.py")
+
+    def test_backend_file_nothing_mentions(self):
+        self.assertAll(f"{P}/config/orphan.json")
+
+    def test_other_events_destinations_and_missing_lists(self):
+        everything = sum(1 for line in (ROOT / selection.MANIFEST).read_text().splitlines()
+                         if line.strip() and not line.startswith("#"))
+        for event, base, changed in (
+            ("merge_group", "dev", ["docs/a.md"]), ("workflow_dispatch", "dev", ["docs/a.md"]), ("", "dev", ["docs/a.md"]),
+            ("pull_request", "uat", ["docs/a.md"]), ("pull_request", "main", ["docs/a.md"]),
+            ("pull_request", "", ["docs/a.md"]), ("pull_request", "dev", None),
+        ):
+            result = selection.select(event, base, changed)
+            self.assertEqual(result.mode, "all", (event, base, changed))
+            self.assertEqual(len(result.parallel) + len(result.database), everything)
+
+    def test_unparseable_source_and_stale_manifest(self):
+        for broken in ({f"{P}/hushh_mcp/one.py": "def ("}, {f"{P}/tests/test_far.py": None}):
+            files = {k: v for k, v in {**FILES, **broken}.items() if v is not None}
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                for name, text in files.items():
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text(text, encoding="utf-8")
+                subprocess.run(["git", "init", "-q", temp], check=True)  # noqa: S603
+                subprocess.run(["git", "-C", temp, "add", "-A"], check=True)  # noqa: S603
+                result = selection.select("pull_request", "dev", [f"{P}/hushh_mcp/two.py"], root=root)
+            self.assertEqual(result.mode, "all")
+            self.assertIn("dependency graph unavailable", result.reason)
+
+
+class RepositoryTest(unittest.TestCase):
+    def run_main(self, payload):
+        with tempfile.TemporaryDirectory() as temp:
+            changed = Path(temp, "changed.json")
+            changed.write_text(payload, encoding="utf-8")
+            out = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                code = selection.main(["--event", "pull_request", "--base-ref", "dev", "--changed-files", str(changed)])
+        self.assertEqual(code, 0)
+        return json.loads(out.getvalue())
+
+    def test_real_module_selects_its_own_tests_in_manifest_order(self):
+        result = self.run_main(json.dumps(json.dumps([f"{P}/hushh_mcp/services/one_location_circle_service.py"])))
+        self.assertEqual(result["mode"], "selected")
+        self.assertIn("tests/services/test_location_circle_command_postgres.py", result["database"])
+        manifest = (ROOT / selection.MANIFEST).read_text(encoding="utf-8").split()
+        self.assertEqual(result["parallel"], sorted(result["parallel"], key=manifest.index))
+        self.assertLess(len(result["parallel"]), 700)
+
+    def test_unreadable_list_runs_everything(self):
+        self.assertEqual(self.run_main("")["mode"], "all")
+
+    def test_manifest_additions_select_the_new_tests_and_any_other_edit_selects_all(self):
+        head = (ROOT / selection.MANIFEST).read_text(encoding="utf-8")
+        entries = [x for x in head.splitlines() if x.strip() and not x.startswith("#")]
+        base = "\n".join(x for x in head.splitlines() if x != entries[3])
+        self.assertEqual(selection.added_manifest_tests(base, head), [entries[3]])
+        for other in (None, "", head + "\ntests/test_removed.py", "\n".join(reversed(entries))):
+            self.assertIsNone(selection.added_manifest_tests(other, head))
+        def pick(base_text):
+            return selection.select("pull_request", "dev", [selection.MANIFEST], base_manifest=base_text)
+        added = pick(base)
+        self.assertEqual(added.mode, "selected")
+        self.assertIn(entries[3], added.parallel + added.database)
+        self.assertEqual(pick(None).mode, "all")
+
+    def test_lane_outputs_name_files_only_for_a_small_selection(self):
+        def outputs(parallel, database, lane="true", mode="selected"):
+            return selection.lane_outputs(selection.Selection(mode, "", parallel, database), lane)
+        self.assertEqual(outputs(("a", "b"), ("p",)), {
+            "backend_tests": "affected", "backend_test_files": "a b p", "database": "true"})
+        self.assertEqual(outputs(("a",), ("p",), "false"), {
+            "backend_tests": "affected", "backend_test_files": "a", "database": "false"})
+        self.assertEqual(outputs(("a",), ())["database"], "false")
+        for large in (outputs(("a",) * 401, ()), outputs((), ("p",) * 61), outputs(("a",), ("p",), mode="all")):
+            self.assertEqual(large, {"backend_tests": "all", "backend_test_files": "", "database": "true"})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,7 +8,7 @@ import { registerCircleChatKeyboardCases } from "./fixtures/circle-chat-keyboard
 
 // Production React component and CSS; fixture replaces only the service port.
 // Protocol/crypto proofs are separate and do not claim this adapter is a backend.
-let script: string;
+let scripts: Map<string, string>;
 let css: string;
 test.beforeAll(async () => {
   const root = process.cwd();
@@ -25,17 +25,19 @@ test.beforeAll(async () => {
       } }],
       resolve: { alias: [
         ...["@/hooks/use-auth", "@/lib/vault/vault-context", "@/lib/one-location/service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/circle-chat-boundary.ts") })),
+        { find: "@/lib/firebase/config", replacement: path.join(root, "e2e/fixtures/circle-chat-boundary.ts") },
         { find: "next/navigation", replacement: path.join(root, "e2e/fixtures/direct-chat-navigation.tsx") },
         { find: "@/components/consent/notification-provider", replacement: path.join(root, "e2e/fixtures/circle-chat-notification-boundary.ts") },
         { find: "@/lib/services/circle-chat-service", replacement: path.join(root, "e2e/fixtures/circle-chat-boundary.ts") },
         { find: "@/lib/services/api-service", replacement: path.join(root, "e2e/fixtures/circle-chat-http-boundary.ts") },
         { find: "@/lib/cache/cache-sync-service", replacement: path.join(root, "e2e/fixtures/circle-chat-cache-boundary.ts") },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] }, define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}",
         __CIRCLE_CHAT_FIXTURE_MEDIA__: JSON.stringify(fs.readFileSync(path.join(root, "public/one-location/onboarding/orbit-office.webp")).toString("base64")) },
-      build: { outDir, emptyOutDir: false, lib: { entry: path.join(root, "e2e/fixtures/circle-chat.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js" } },
+      build: { outDir, emptyOutDir: false, rolldownOptions: { output: { codeSplitting: false } }, lib: { entry: path.join(root, "e2e/fixtures/circle-chat.tsx"), name: "Fixture", formats: ["es"], fileName: () => "fixture.js" } },
     });
-    script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+    scripts = new Map(fs.readdirSync(outDir).filter(file => /\.[cm]?js$/.test(file))
+      .map(file => [file, fs.readFileSync(path.join(outDir, file), "utf8")]));
     moduleCss = fs.readdirSync(outDir).filter(file => file.endsWith(".css")).map(file => fs.readFileSync(path.join(outDir, file), "utf8")).join("\n");
   } finally { fs.rmSync(outDir, { recursive: true, force: true }); }
   const { compile } = await import("tailwindcss");
@@ -47,6 +49,29 @@ test.beforeAll(async () => {
   });
   css = stripAppFontFaces(compiler.build([...candidates])) + moduleCss + productFontStyle();
 });
+async function mountFixtureScript(page: Page) {
+  let pageError: Error | undefined;
+  const captureError = (error: Error) => { pageError = error; };
+  page.on("pageerror", captureError);
+  const base = "http://localhost/__circle-layout__/";
+  await page.route(`${base}**`, route => {
+    const name = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
+    const body = scripts.get(name);
+    return body === undefined
+      ? route.fulfill({ status: 404 })
+      : route.fulfill({ contentType: "text/javascript", body });
+  });
+  try {
+    await page.addScriptTag({ type: "module", url: `${base}fixture.js` });
+    await expect.poll(async () => {
+      if (pageError) throw pageError;
+      return page.locator("#root > *").count();
+    }, { timeout: 5000 }).toBeGreaterThan(0);
+  } finally {
+    page.off("pageerror", captureError);
+  }
+}
+
 async function mount(page: Page, dark = false, workspace = false, inviteCode = false, v14 = false) {
   await page.route("http://localhost/fixture-person-*.webp", (route) => {
     const index = Number(route.request().url().match(/person-(\d+)/)![1]);
@@ -54,7 +79,7 @@ async function mount(page: Page, dark = false, workspace = false, inviteCode = f
   });
   await page.route("http://localhost/circle-chat-fixture*", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${dark ? "dark" : ""}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>` }));
   await page.goto(`http://localhost/circle-chat-fixture${workspace ? `?workspace=1${inviteCode ? "&inviteCode=1" : ""}${v14 ? "&v14=1" : ""}` : ""}`);
-  await page.addScriptTag({ content: script });
+  await mountFixtureScript(page);
   await awaitProductFont(page);
   await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
   await page.bringToFront();
@@ -105,7 +130,7 @@ for (const { width, dark } of [{ width: 320, dark: false }, { width: 393, dark: 
           contained: box.left >= 0 && box.right <= innerWidth && button.scrollWidth <= button.clientWidth + 1,
           fill: style.backgroundColor,
           color: style.color,
-          iconFill: icon ? getComputedStyle(icon).fill : null,
+          iconFill: icon ? getComputedStyle(icon.querySelector("pattern rect") ?? icon).fill : null,
         };
       }),
     );
@@ -145,7 +170,7 @@ for (const width of [320, 393, 768, 1440]) test(`short circle messages keep time
     return { textBottom: text.bottom, timeTop: time.top, timeSize: parseFloat(getComputedStyle([...element.querySelectorAll("time")].at(-1)!).fontSize) };
   });
   expect(geometry.timeTop).toBeLessThan(geometry.textBottom);
-  expect(geometry.timeSize).toBeLessThanOrEqual(11);
+  expect(geometry.timeSize).toBeLessThanOrEqual(12);
   await page.screenshot({ path: test.info().outputPath(`inline-circle-time-${width}.png`), animations: "disabled" });
 });
 
@@ -237,7 +262,7 @@ for (const width of [320, 393, 1440]) {
     await page.setViewportSize({ width, height: 852 });
     await page.route("http://localhost/circle-create-fixture*", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="dark"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>` }));
     await page.goto("http://localhost/circle-create-fixture?workspace=1&create=1");
-    await page.addScriptTag({ content: script });
+    await mountFixtureScript(page);
     await awaitProductFont(page);
     const dialog = page.getByRole("dialog", { name: "Create a Circle" });
     await dialog.getByRole("textbox", { name: "Circle name" }).fill("Weekend friends");
@@ -267,7 +292,7 @@ for (const width of [320, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       await page.route("http://localhost/circle-lane-fixture*", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${dark ? "dark" : ""}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>` }));
       await page.goto("http://localhost/circle-lane-fixture?lane=1");
-      await page.addScriptTag({ content: script });
+      await mountFixtureScript(page);
       await awaitProductFont(page);
       const editor = page.getByRole("textbox", { name: "Message" });
       await expect(editor).toBeVisible();
@@ -536,7 +561,7 @@ for (const width of [320, 393, 1440]) {
     await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("Draft survives members navigation");
     await page.getByRole("textbox", { name: "Message" }).fill("");
     await expect(page.getByRole("button", { name: "Open shared image" })).toBeVisible();
-    await page.locator('input[type="file"]').setInputFiles({ name: "meetup.webp", mimeType: "image/webp", buffer: fs.readFileSync(path.join(process.cwd(), "public/one-location/onboarding/orbit-office.webp")) });
+    await page.locator('[data-circle-attachment-kind="photo"]').setInputFiles({ name: "meetup.webp", mimeType: "image/webp", buffer: fs.readFileSync(path.join(process.cwd(), "public/one-location/onboarding/orbit-office.webp")) });
     await expect(page.getByRole("img", { name: "Image ready to send" })).toBeVisible();
     await page.mouse.move(0, 0);
     await page.getByRole("heading", { name: "Business Circle", exact: true }).click();
@@ -587,7 +612,7 @@ test("shows a sent photo immediately through slow preparation and upload without
   await mount(page, false, true);
   await expect(page.getByRole("button", { name: "Open shared image" })).toBeVisible();
   await page.evaluate(() => Object.assign((window as any).chatFixture, { prepareDelayMs: 1500, sendDelayMs: 1500 }));
-  await page.locator('input[type="file"]').setInputFiles({ name: "meetup.webp", mimeType: "image/webp", buffer: fs.readFileSync(path.join(process.cwd(), "public/one-location/onboarding/orbit-office.webp")) });
+  await page.locator('input[data-circle-attachment-kind="photo"]').setInputFiles({ name: "meetup.webp", mimeType: "image/webp", buffer: fs.readFileSync(path.join(process.cwd(), "public/one-location/onboarding/orbit-office.webp")) });
   await expect(page.getByRole("img", { name: "Image ready to send" })).toBeVisible();
   const started = Date.now();
   await page.getByRole("button", { name: "Send message" }).click();
@@ -631,7 +656,7 @@ test("incoming messages preserve reading position and your reply returns to the 
 
 test("the native keyboard reveal keeps an image caption and send control above the keyboard", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 }); await mount(page, false, true);
-  await page.locator('input[type="file"]').setInputFiles({ name: "caption.webp", mimeType: "image/webp", buffer: fs.readFileSync(path.join(process.cwd(), "public/one-location/onboarding/orbit-office.webp")) });
+  await page.locator('input[data-circle-attachment-kind="photo"]').setInputFiles({ name: "caption.webp", mimeType: "image/webp", buffer: fs.readFileSync(path.join(process.cwd(), "public/one-location/onboarding/orbit-office.webp")) });
   const editor = page.getByRole("textbox", { name: "Message" });
   await editor.fill("A multiline image caption\n".repeat(20));
   await page.evaluate(() => { document.documentElement.classList.add("kb-open", "native-keyboard-inset"); document.documentElement.style.setProperty("--kb-height", "300px"); });
@@ -655,7 +680,7 @@ for (const width of [393, 1100]) test(`circle switches preserve the active dock 
     body: `<!doctype html><html><head><title>Circle switch diagnostic</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`,
   }));
   await page.goto("http://localhost/circle-switch-fixture?lane=1&switch=1");
-  await page.addScriptTag({ content: script });
+  await mountFixtureScript(page);
   await awaitProductFont(page);
   const editor = page.getByRole("textbox", { name: "Message", exact: true });
   await editor.fill("Keep this circle draft");
@@ -719,15 +744,16 @@ for (const width of [320, 393, 1100, 1440]) {
       body: `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`,
     }));
     await page.goto("http://localhost/circle-list-fixture?lane=1&list=1");
-    await page.addScriptTag({ content: script });
+    await mountFixtureScript(page);
     await awaitProductFont(page);
     const heading = page.getByRole("heading", { name: "Messages", exact: true });
     await expect(heading).toBeVisible();
     const geometry = await readCircleInboxGeometry(heading);
-    expect(geometry.fontSize).toBe("17px");
+    expect(geometry.fontSize).toBe("16px");
     expect(geometry.lineHeight).toBe("22px");
     expect(geometry.weight).toBe("600");
-    expect(geometry.headerHeight).toBe(width < 380 ? 120 : width >= 768 && width < 1280 ? 96 : 68);
+    const stackedHeader = width >= 768 && width < 1280;
+    expect(geometry.headerHeight).toBe(stackedHeader ? 96 : 68);
     if (width >= 768) {
       // Both split panes reserve the centered dock; phone lists fill their pane.
       expect(Math.abs(geometry.listHeight - geometry.threadHeight)).toBeLessThanOrEqual(1);
@@ -737,7 +763,7 @@ for (const width of [320, 393, 1100, 1440]) {
       expect(Math.abs(geometry.listHeight - geometry.paneHeight)).toBeLessThanOrEqual(1);
     }
     expect(geometry.titleLeft).toBeGreaterThanOrEqual(18 + 44);
-    if (width < 380 || width >= 768 && width < 1280) expect(geometry.actionTop).toBeGreaterThanOrEqual(geometry.titleBottom);
+    if (stackedHeader) expect(geometry.actionTop).toBeGreaterThanOrEqual(geometry.titleBottom);
     else expect(geometry.titleRight).toBeLessThanOrEqual(geometry.actionLeft);
     expect(geometry.actionRight).toBeLessThanOrEqual(width);
     expect(geometry.pageWidth).toBeLessThanOrEqual(width + 1);
@@ -745,8 +771,7 @@ for (const width of [320, 393, 1100, 1440]) {
     await expect(search).toBeVisible();
     await expect(page.getByRole("button", { name: "Refresh circles" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Switch theme" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Edit circles" })).toHaveAttribute("href", "/one/connect?tab=circles");
-    await expect(page.getByRole("link", { name: "Create circle" })).toHaveAttribute("href", "/one/connect?tab=circles&action=create-circle");
+    await expect(page.getByRole("button", { name: "Create circle", exact: true })).toBeVisible();
     await expect(search).toHaveAttribute("placeholder", "Search circles");
     const band = await search.evaluate(el => {
       const field = el.closest("label")!.getBoundingClientRect();
@@ -763,7 +788,7 @@ for (const width of [320, 393, 1100, 1440]) {
     expect(band.fontWeight).toBe("400");
     await expect(page.getByRole("button", { name: "Weekend friends 2 members" })).toBeVisible();
     await search.fill("unmatched");
-    await expect(page.getByText("No matching circles")).toBeVisible();
+    await expect(page.locator('[data-ui-role="grouped-card"]').filter({ hasText: "No matching circles" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Weekend friends 2 members" })).toHaveCount(0);
     await search.fill("weekend");
     await expect(page.getByRole("button", { name: "Weekend friends 2 members" })).toBeVisible();
@@ -775,6 +800,42 @@ for (const width of [320, 393, 1100, 1440]) {
     await expect(page).toHaveURL("http://localhost/one");
   });
 }
+
+test("Messages Circle members opens interactive Add people, Rename and Invite sheets above its scrim", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route("http://localhost/one/messages*", route => route.fulfill({
+    contentType: "text/html",
+    body: `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`,
+  }));
+  await page.goto("http://localhost/one/messages?lane=1&members=1");
+  await mountFixtureScript(page);
+  await page.getByRole("button", { name: "Circle details", exact: true }).click();
+  const members = page.getByRole("dialog", { name: "Circle members", exact: true });
+  await expect(members).toBeVisible();
+  await members.getByRole("button", { name: "Back to chat", exact: true }).click({ trial: true });
+  const parentLayer = await members.evaluate(element => Number(getComputedStyle(element).zIndex));
+  const parentScrim = page.locator('[data-slot="dialog-overlay"][data-state="open"]');
+  expect(await parentScrim.evaluate(element => Number(getComputedStyle(element).zIndex))).toBeLessThan(parentLayer);
+
+  await members.getByRole("button", { name: "Edit", exact: true }).click();
+  const rename = page.getByRole("dialog", { name: "Rename Circle", exact: true });
+  expect(await rename.evaluate(element => Number(getComputedStyle(element).zIndex))).toBeGreaterThan(parentLayer);
+  await rename.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await members.getByTestId("one-location-circle-add-people-row").click();
+  const add = page.getByRole("dialog", { name: "Add people", exact: true });
+  await add.getByRole("searchbox").fill("Alex");
+  await page.keyboard.press("Escape");
+  await expect(add).toBeHidden();
+
+  await members.getByTestId("one-location-circle-invite-code-row").click();
+  const invite = page.getByRole("dialog", { name: "Invite code", exact: true });
+  await invite.getByRole("button", { name: "Create code", exact: true }).click({ trial: true });
+  await page.keyboard.press("Escape");
+  await expect(invite).toBeHidden();
+  await members.getByRole("button", { name: "Back to chat", exact: true }).click();
+  await expect(members).toBeHidden();
+});
 
 for (const width of [393, 1440]) test(`Connect circle controls stay compact and aligned at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });

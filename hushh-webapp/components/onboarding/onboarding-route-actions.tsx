@@ -15,7 +15,7 @@ import { AccountCloudCleanup } from "@/components/profile/account-cloud-cleanup"
 import { useCloudRemovalControl } from "@/components/profile/cloud-removal-control";
 import { accountCleanupProvider } from "@/lib/services/account-cloud-cleanup";
 import { buildLoginRouteWithAuthSessionNotice } from "@/lib/auth/session-invalidation";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   AlertDialog,
   AlertDialogAction,

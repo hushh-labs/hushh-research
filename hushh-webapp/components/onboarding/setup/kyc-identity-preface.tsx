@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/use-auth";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   isValidDateOfBirth,
   type KycIdentityProfile,
@@ -19,6 +19,7 @@ import {
 import { cn } from "@/lib/utils";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
 
+import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
 import { useVault } from "@/lib/vault/vault-context";
 import { KycIdentityProfilePkmService } from "@/lib/services/kyc-identity-profile-pkm-service";
 
@@ -28,6 +29,7 @@ const EXTERNAL_PROFILE_EXPORT_PROMPT =
 export function KycIdentityPreface({ onComplete }: { onComplete: () => void }) {
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
+  const memoryFormat = useMemoryFormat(userId, Boolean(vaultKey && vaultOwnerToken));
   const [aboutMe, setAboutMe] = useState("");
   // Typed by the person, never read off the export. The pasted summary is
   // written by another assistant and is not evidence of a legal name, a real
@@ -166,15 +168,18 @@ export function KycIdentityPreface({ onComplete }: { onComplete: () => void }) {
             </div>
 
             <div className="space-y-6">
-              <ExternalAiArchiveImportSection
-                userId={userId}
-                isVaultUnlocked={isVaultUnlocked}
-                vaultKey={vaultKey}
-                vaultOwnerToken={vaultOwnerToken}
-                owningRoute="/one/setup/email"
-                onRequireVaultUnlock={() => setVaultDialogOpen(true)}
-                onImported={() => setArchiveImported(true)}
-              />
+              {/* An archive is unpacked into the Wiki, which sandbox owners don't have. */}
+              {memoryFormat === "v2" ? null : (
+                <ExternalAiArchiveImportSection
+                  userId={userId}
+                  isVaultUnlocked={isVaultUnlocked}
+                  vaultKey={vaultKey}
+                  vaultOwnerToken={vaultOwnerToken}
+                  owningRoute="/one/setup/email"
+                  onRequireVaultUnlock={() => setVaultDialogOpen(true)}
+                  onImported={() => setArchiveImported(true)}
+                />
+              )}
 
               <section aria-labelledby="copy-import-request" className="space-y-3">
                 <h2 id="copy-import-request" className="text-sm font-semibold text-foreground">

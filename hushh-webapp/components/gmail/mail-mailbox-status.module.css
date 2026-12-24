@@ -39,7 +39,7 @@
   max-width: 100%;
   min-width: 0;
   overflow: hidden;
-  font-size: 15px;
+  font-size: var(--one-type-label-size);
   line-height: 20px;
   font-weight: 600;
   text-overflow: ellipsis;
@@ -48,7 +48,7 @@
 .meta {
   max-width: 100%;
   color: var(--app-secondary-label);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
 }
 .item[data-failed="true"] .meta { color: var(--app-destructive); }
@@ -60,7 +60,7 @@
   background: transparent;
   color: var(--app-accent);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--one-type-action-size);
   font-weight: 600;
   cursor: pointer;
 }

@@ -14,9 +14,9 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-import { loadPlaidOAuthResumeSession } from "@/lib/kai/brokerage/plaid-oauth-session";
-import { readFinancialNws } from "@/lib/kai/plaid-vault/nws-financial-report";
-import { PLAID_VAULT_SOURCE_MANAGED_BRANCHES, type FinancialDomain } from "@/lib/kai/plaid-vault/types";
+import { loadPlaidOAuthResumeSession } from "@/lib/finance/brokerage/plaid-oauth-session";
+import { readFinancialNws } from "@/lib/finance/plaid-vault/nws-financial-report";
+import { PLAID_VAULT_SOURCE_MANAGED_BRANCHES, type FinancialDomain } from "@/lib/finance/plaid-vault/types";
 import {
   buildVaultPlaidStatus,
   completeVaultOAuthReturn,
@@ -27,7 +27,7 @@ import {
   relinkVaultPlaid,
   revokeAllVaultPlaidAtPlaid,
   sealVaultPlaidConnection,
-} from "@/lib/kai/plaid-vault/vault-sync";
+} from "@/lib/finance/plaid-vault/vault-sync";
 
 describe("local Plaid sandbox proof marker", () => {
   it("keeps ordinary Link-token requests unmarked", async () => {
@@ -679,6 +679,7 @@ describe("revoking every bank before the account is erased", () => {
     expect(outcome).toEqual({ revoked: 3, failed: 0 });
     expect(client.removeVaultItem).toHaveBeenCalledTimes(2);
     expect([...pendingSeal.recoverPendingSeals.mock.calls[0]![0].sealedItemIds]).toEqual(["item_1", "item_2"]);
+    expect(pendingSeal.recoverPendingSeals.mock.calls[0]![0].persist).toBe(false);
     expect(coordinator.saveMergedDomain).not.toHaveBeenCalled();
   });
 

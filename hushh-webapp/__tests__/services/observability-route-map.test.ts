@@ -354,4 +354,28 @@ describe("route ids from the native (trailing-slash) build", () => {
   it("keeps empty and root pathnames on the dashboard", () => {
     expect(resolveRouteId("")).toBe(resolveRouteId("/"));
   });
+
+  it("normalizes People Messages and Circle Chat API endpoints without leaking IDs or emojis", () => {
+    expect(normalizeApiPathToTemplate("/api/one/messages/conversations?filter=unread")).toBe(
+      "/api/one/messages/conversations",
+    );
+    expect(normalizeApiPathToTemplate("/api/one/messages/with/person/p_abc")).toBe(
+      "/api/one/messages/with/person/{person_ref}",
+    );
+    expect(normalizeApiPathToTemplate("/api/one/messages/conversations/c1/messages/m2/reaction")).toBe(
+      "/api/one/messages/conversations/{conversation_id}/messages/{message_id}/reaction",
+    );
+    expect(normalizeApiPathToTemplate("/api/one/messages/conversations/c1/read?throughMessageId=m9")).toBe(
+      "/api/one/messages/conversations/{conversation_id}/read",
+    );
+    expect(normalizeApiPathToTemplate("/api/one/circles/cir_1/chat?includeMessages=true")).toBe(
+      "/api/one/circles/{circle_id}/chat",
+    );
+    expect(normalizeApiPathToTemplate("/api/one/circles/cir_1/chat/messages/resolve")).toBe(
+      "/api/one/circles/{circle_id}/chat/messages/resolve",
+    );
+    expect(normalizeApiPathToTemplate("/api/one/circles/cir_1/chat/messages/m7/reactions/%F0%9F%91%8D")).toBe(
+      "/api/one/circles/{circle_id}/chat/messages/{message_id}/reactions/{emoji}",
+    );
+  });
 });

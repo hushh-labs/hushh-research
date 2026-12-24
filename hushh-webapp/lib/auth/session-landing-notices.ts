@@ -15,17 +15,17 @@ export const LANDING_NOTICES: Record<
   },
   account_deleted: {
     code: "account_deleted",
-    message: "This account’s information was deleted. Contact support if you cannot start again.",
+    message: "Account deleted. You can now start fresh.",
     toastId: "auth-session-account-deleted",
   },
   account_deleted_cloud_pending: {
     code: "account_deleted_cloud_pending",
-    message: "Your account is deleted. Some cloud resources are awaiting permanent deletion.",
+    message: "Account deleted. Some cloud cleanup is still finishing.",
     toastId: "auth-session-account-deleted-cloud-pending",
   },
   account_deleted_ready_to_start_fresh: {
     code: "account_deleted_ready_to_start_fresh",
-    message: "Your old account is deleted. Continue below to start fresh.",
+    message: "Account deleted. You can now start fresh.",
     toastId: "auth-session-account-deleted-ready",
   },
   account_deletion_finishing: {
@@ -35,7 +35,7 @@ export const LANDING_NOTICES: Record<
   },
   account_deletion_requested: {
     code: "account_deletion_requested",
-    message: "Deletion requested. Cleanup continues; sign in to check progress.",
+    message: "Deleting your account… Sign in to check progress.",
     toastId: "auth-session-account-deletion-requested",
   },
   account_deletion_identity_retained: {

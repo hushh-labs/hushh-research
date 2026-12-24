@@ -5,13 +5,11 @@ import type { User } from "firebase/auth";
 import { ClipboardList, Plus } from "@/components/icons";
 import { TodoListPkmService, createTodo, type TodoItem } from "@/lib/services/todo-list-pkm-service";
 import { TodoAddItemSheet, type EditableTodoFields } from "@/components/todos/todo-add-item-sheet";
-import { DueReceiptRow, extractDueReceipts, groupByDate } from "@/components/todos/todo-list-presentation";
+import { groupByDate } from "@/components/todos/todo-list-presentation";
 import { useTodoLiveTasks } from "@/lib/todos/use-todo-live-tasks";
 import { taskCapabilitySchema, type TaskCapability } from "@/lib/todos/task-suggestion-model";
 import { TodoTaskSources } from "@/components/todos/todo-task-sources";
 import { TodoTaskDetail } from "@/components/todos/todo-task-detail";
-import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
-import { getCachedGmailReceipts, cachedGmailReceiptDisplayItems } from "@/lib/profile/gmail-receipts-cache";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import styles from "./one-agent-profile-sheet.module.css";
 import workspace from "@/components/todos/todo-workspace.module.css";
@@ -82,22 +80,6 @@ export function OneTodoPreview({
     () => user.getIdToken(),
     [user],
   );
-  const gmail = useGmailConnectorStatus({
-    userId: ready && current && choicesOwner === identity && selected.includes("gmail") ? ownerId : null,
-    idTokenProvider: ready && current && choicesOwner === identity && selected.includes("gmail") ? idTokenProvider : null,
-  });
-  const receiptAccountKey =
-    gmail.status?.google_sub || gmail.status?.google_email || null;
-  const cachedReceipts = useMemo(() => {
-    if (!ready || !current || choicesOwner !== identity || !selected.includes("gmail") || !receiptAccountKey) return null;
-    return getCachedGmailReceipts(ownerId, receiptAccountKey);
-  }, [ready, current, choicesOwner, identity, selected, receiptAccountKey, ownerId]);
-
-  const dueReceipts = useMemo(() => {
-    if (!cachedReceipts) return [];
-    return extractDueReceipts(cachedGmailReceiptDisplayItems(cachedReceipts));
-  }, [cachedReceipts]);
-
   const live = useTodoLiveTasks({ userId: ownerId, vaultOwnerToken, idTokenProvider, enabled: ready && current && choicesOwner === identity, tasks, selectedCapabilities: selected });
   const openTasks = live.pending;
   const completedTasks = tasks.filter(task => task.status === "done");
@@ -204,15 +186,15 @@ export function OneTodoPreview({
         <p role="status" className={styles.notice}>
           Unlock your vault to view your to-do list.
         </p>
-      ) : loading || (sourceLoading && !openTasks.length && !dueReceipts.length) ? (
+      ) : loading || (sourceLoading && !openTasks.length) ? (
         <p role="status" className={styles.notice}>
           Loading your to-do list…
         </p>
-      ) : !openTasks.length && !dueReceipts.length ? error || sourceError ? null : (
+      ) : !openTasks.length ? error || sourceError ? null : (
         <div className={styles.empty}>
           <ClipboardList className="size-7" aria-hidden />
           <p>All clear.</p>
-          <span>Tasks and due payments will appear here.</span>
+          <span>Tasks will appear here.</span>
         </div>
       ) : (
         <div>
@@ -220,7 +202,6 @@ export function OneTodoPreview({
             <h4 className={workspace.groupLabel}>{group.label}</h4>
             {group.tasks.map(task => <TodoCompactRow key={task.id} task={task} saving={loading || Boolean(savingTaskId)} onToggle={toggleTask} onOpen={task => setDetail({ identity, task })} />)}
           </section>)}
-          {dueReceipts.length ? <section><h4 className={workspace.groupLabel}>Receipts & Due Payments</h4>{dueReceipts.map(receipt => <DueReceiptRow key={receipt.id} receipt={receipt} />)}</section> : null}
         </div>
       )}
       {completedTasks.length ? <details className={workspace.completed}>

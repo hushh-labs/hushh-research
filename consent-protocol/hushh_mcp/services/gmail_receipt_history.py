@@ -12,7 +12,13 @@ from typing import Any, Protocol
 
 import httpx
 
-from hushh_mcp.services.gmail_receipt_continuity import history_changes, open_state, seal_state
+from hushh_mcp.services.gmail_receipt_continuity import (
+    EXTRACTION_DEFERRED,
+    history_changes,
+    next_deferral_count,
+    open_state,
+    seal_state,
+)
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
 
 MAX_PAGE = 50
@@ -274,7 +280,17 @@ def delta_response(
             public = dict(item)
             public["source_evidence"] = public.pop("_source_evidence", [])
             items.append(public)
-    continuation_state = {
+    deferred = [
+        str(message["id"])
+        for message, (_item, _evidence, reason) in zip(eligible, projected, strict=True)
+        if reason == EXTRACTION_DEFERRED
+    ]
+    assessed = [
+        (message, outcome)
+        for message, outcome in zip(eligible, projected, strict=True)
+        if outcome[2] != EXTRACTION_DEFERRED
+    ]
+    continuation_state: dict[str, Any] = {
         "kind": "continuation",
         "history": start,
         "target": target,
@@ -285,6 +301,15 @@ def delta_response(
         "offset": offset + per_page if inside_page else 0,
         "fingerprint": fingerprint if inside_page else None,
     }
+    if deferred:
+        # Replay this exact slice so the checkpoint never passes a deferred message.
+        more = True
+        continuation_state.update(
+            token=state.get("token"),
+            offset=offset,
+            fingerprint=fingerprint,
+            deferrals=next_deferral_count(state.get("deferrals")),
+        )
     return {
         "items": items,
         "page": page,
@@ -297,7 +322,20 @@ def delta_response(
         if not more
         else None,
         "unavailable_events": [event_id(identity) for identity in missing],
-        "coverage": delta_coverage(selected, eligible, items, projected, page, per_page, more, now),
+        "deferred_events": [event_id(identity) for identity in deferred],
+        "coverage": {
+            **delta_coverage(
+                selected,
+                [message for message, _outcome in assessed],
+                items,
+                [outcome for _message, outcome in assessed],
+                page,
+                per_page,
+                more,
+                now,
+            ),
+            "deferred_count": len(deferred),
+        },
     }
 
 

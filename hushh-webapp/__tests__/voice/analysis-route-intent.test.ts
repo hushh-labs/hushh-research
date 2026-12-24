@@ -5,7 +5,7 @@ import {
   pickCancelledAnalysisReturnEntry,
   shouldShowAnalysisPreview,
   type AnalysisPreviewGate,
-} from "@/lib/kai/analysis-route-intent";
+} from "@/lib/finance/analysis-route-intent";
 
 function params(raw: string): URLSearchParams {
   const normalized = raw.startsWith("?") ? raw.slice(1) : raw;

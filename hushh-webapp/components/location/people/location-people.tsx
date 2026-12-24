@@ -31,12 +31,12 @@ import {
   LOCATION_VOICE_SCREEN_IDS,
   hrefForLocationAction,
 } from "@/lib/location/screen-ids";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { MUTED_TEXT } from "@/lib/morphy-ux/tokens/surfaces";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { MUTED_TEXT } from "@hushh/morphy/tokens/surfaces";
 import {
   EmptyState,
   StatusPill,
-} from "@/lib/morphy-ux/ui/surface-primitives";
+} from "@hushh/morphy/ui/surface-primitives";
 import { ROUTES } from "@/lib/navigation/routes";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { OneLocationService } from "@/lib/one-location/service";
@@ -46,7 +46,7 @@ import type {
   OneLocationRecipient,
 } from "@/lib/one-location/types";
 import { deriveLocationVoiceActions } from "@/lib/voice/location-voice-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const PAGE_SIZE = 50;
 const PEOPLE_VOICE_ACTIONS = deriveLocationVoiceActions("one_location_people");

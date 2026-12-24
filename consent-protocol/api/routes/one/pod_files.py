@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from api.routes.one.pod_session import verified_session
@@ -23,6 +23,7 @@ from hushh_mcp.services.pod_files.runtime import (
 )
 from hushh_mcp.services.pod_s3_object_store import PodMultiCloudStorageError
 from hushh_mcp.services.pod_session_authority import ROLE_APP, PodSessionRefused
+from hushh_mcp.services.pod_subject_work import SubjectRevoked, run_until_revoked
 from hushh_mcp.services.pod_workspace.checkpoint_store import WorkspaceRefused
 from hushh_mcp.services.wiki_memory.contracts import WikiRefused
 
@@ -84,6 +85,30 @@ async def list_files(owner: Owner, parent: str = "root", cursor: str = "", trash
     try:
         async with operation() as library:
             return await library.list_folder(parent, cursor, trash=trash)
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc
+
+
+@router.get("/recent")
+async def recent_files(owner: Owner):
+    """Recently changed files for the first screen."""
+    from hushh_mcp.one_adk.files_tools import owner_recent
+
+    try:
+        async with operation() as library:
+            return {"entries": await owner_recent(library)}
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc
+
+
+@router.get("/search")
+async def search_files(owner: Owner, q: Annotated[str, Query(max_length=200)] = ""):
+    """Owner search across names and the words inside small text files."""
+    from hushh_mcp.one_adk.files_tools import owner_search
+
+    try:
+        async with operation() as library:
+            return {"entries": await owner_search(library, q)}
     except (FilesRefused, PodMultiCloudStorageError) as exc:
         raise refusal(exc) from exc
 
@@ -153,6 +178,51 @@ async def mutate_file(body: Mutation, owner: Owner):
     try:
         async with operation(mutation=True) as library:
             return await library.mutate(**body.model_dump())
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc
+
+
+_EDITABLE_TEXT_SUFFIXES = (".txt", ".md", ".markdown")
+
+
+class ReplaceTextRequest(EntryRequest):
+    revision: int = Field(ge=1)
+    text: str = Field(max_length=CHUNK_BYTES)
+
+
+@router.post("/replace")
+async def replace_text_file(body: ReplaceTextRequest, owner: Owner):
+    """Save edited text over a ready .txt or .md file, as a new content version.
+
+    The revision check makes a stale editor fail with FILES_REVISION_CONFLICT
+    instead of overwriting newer content; Undo restores the previous version.
+    """
+    data = body.text.encode("utf-8")
+    if len(data) > CHUNK_BYTES:
+        raise HTTPException(status_code=413, detail={"code": "FILES_CHUNK_TOO_LARGE"})
+    try:
+        async with operation(mutation=True) as library:
+            entry = await library.stat(body.file_id)
+            if not str(entry.get("name") or "").lower().endswith(_EDITABLE_TEXT_SUFFIXES):
+                raise FilesRefused("FILES_NOT_EDITABLE", 409)
+            return await library.replace_content(body.file_id, revision=body.revision, data=data)
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc
+
+
+class PurgeRequest(EntryRequest):
+    revision: int = Field(ge=1)
+    confirmed: bool = False
+
+
+@router.post("/purge")
+async def purge_file(body: PurgeRequest, owner: Owner):
+    """Delete one trashed entry for good. Needs the owner's tap (confirmed)."""
+    if not body.confirmed:
+        raise HTTPException(status_code=403, detail={"code": "FILES_CONFIRMATION_REQUIRED"})
+    try:
+        async with operation(mutation=True) as library:
+            return await library.purge(body.file_id, revision=body.revision)
     except (FilesRefused, PodMultiCloudStorageError) as exc:
         raise refusal(exc) from exc
 
@@ -1006,12 +1076,17 @@ async def execute_workspace_command(body: WorkspaceExecuteBody, owner: Owner):
     _ = body.request_id
     try:
         async with workspace_operation(mutation=True) as ws:
-            return await ws.execute(
-                workspace_id=body.workspace_id,
-                argv=body.argv,
-                actor=body.actor,
-                timeout_seconds=body.timeout_seconds,
+            return await run_until_revoked(
+                str(owner.get("subject_id") or ""),
+                ws.execute(
+                    workspace_id=body.workspace_id,
+                    argv=body.argv,
+                    actor=body.actor,
+                    timeout_seconds=body.timeout_seconds,
+                ),
             )
+    except SubjectRevoked:
+        raise HTTPException(403, detail={"code": "POD_SESSION_ENDED"}) from None
     except (WorkspaceRefused, FilesRefused, PodMultiCloudStorageError) as exc:
         raise wiki_refusal(exc) from exc
 
@@ -1115,10 +1190,38 @@ async def complete_chat_staged_file(body: EntryRequest, owner: Owner):
 
 @router.get("/chat-staging/content")
 async def read_chat_staged_content(owner: Owner, file_id: str, download: bool = False):
+    from hushh_mcp.one_adk.multimodal_attachments import (
+        is_hussh_reference_uri,
+        resolve_hussh_reference_attachment,
+    )
     from hushh_mcp.services.pod_files.chat_staging import (
         normalize_mime_type,
         read_attachment_bytes,
     )
+
+    if is_hussh_reference_uri(file_id):
+        try:
+            owner_id = str(getattr(owner, "owner", "") or getattr(owner, "user_id", "") or "")
+            entry, raw = await resolve_hussh_reference_attachment(file_id, owner_id=owner_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail={"code": "INVALID_ATTACHMENT_REFERENCE"}
+            ) from exc
+        except LookupError as exc:
+            raise HTTPException(
+                status_code=404, detail={"code": "ATTACHMENT_REFERENCE_NOT_FOUND"}
+            ) from exc
+        safe_filename = str(entry.get("name") or "attachment.md").replace('"', "_")
+        disposition = "attachment" if download else "inline"
+        return Response(
+            raw,
+            media_type="text/markdown",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Disposition": f'{disposition}; filename="{safe_filename}"',
+            },
+        )
 
     try:
         async with operation() as library:

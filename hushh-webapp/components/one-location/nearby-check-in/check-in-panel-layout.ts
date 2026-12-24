@@ -39,32 +39,38 @@ export const CHECK_OUT_BUTTON_VARIANT: ButtonProps["variant"] = "secondary";
 export const CHECK_IN_PANEL_DESKTOP_WIDTH_REM = 26;
 
 /**
- * The drawer's type ladder.
- *
- * These semantic roles deliberately beat the foundation's raw h1/h2/h3
- * rules, which are `!important`. A local `text-[15px]` on an h2 therefore
- * never controlled the rendered size and the three setup sections expanded
- * to display headings. Keeping the roles here also lets the browser contract
- * measure the exact classes the React surface ships.
+ * The drawer uses a 24/20/17 hierarchy. Location overlays apply important
+ * title and section-heading rules, while standalone check-in headings use
+ * the major-section and row-label roles. Set their inputs on the headings
+ * themselves so the rest of the sheet keeps the compact Location scale.
  */
 export const CHECK_IN_DRAWER_TITLE_CLASSNAME =
-  "check-in-drawer-title ui-text-page-title";
+  "check-in-drawer-title ui-text-page-title [--one-type-title-size:1.5rem] [--one-type-title-line:1.875rem]";
 
-export const CHECK_IN_SECTION_TITLE_CLASSNAME =
-  "check-in-section-title ui-text-major-section-title";
+export const CHECK_IN_SECTION_TITLE_CLASSNAME = [
+  "check-in-section-title ui-text-major-section-title",
+  "[--one-type-heading-size:var(--type-major-section-title-size)]",
+  "[--one-type-heading-line:var(--type-major-section-title-line)]",
+].join(" ");
 
-export const CHECK_IN_SUBSECTION_TITLE_CLASSNAME =
-  "check-in-subsection-title ui-text-headline";
+export const CHECK_IN_SUBSECTION_TITLE_CLASSNAME = [
+  "check-in-subsection-title ui-text-headline",
+  "[--one-type-heading-size:1.0625rem] [--one-type-heading-line:1.375rem]",
+  "[--type-row-label-size:var(--one-type-heading-size)]",
+  "[--type-row-label-line:var(--one-type-heading-line)]",
+].join(" ");
 
 /**
- * Place categories are filters, not headings or primary CTAs.
- *
- * Phone labels stay at 14/18 inside a 36px chip so the visible choices do not
- * crowd out the place list; `sm` and wider use the design-system compact label
- * size of 15/20. The row itself remains a one-line horizontal scroller.
+ * Keep the 44px hit area and trim inline padding across the thirteen filters.
+ * The small button and the Location compact-action role share one responsive
+ * label size (14/18 on phones, 15/20 from sm).
  */
-export const CHECK_IN_CATEGORY_CHIP_CLASSNAME =
-  "shrink-0 rounded-full text-[14px] font-semibold leading-[18px] sm:text-[15px] sm:leading-5";
+export const CHECK_IN_CATEGORY_CHIP_CLASSNAME = [
+  "min-h-11 min-w-11 shrink-0 rounded-full px-2.5 font-semibold",
+  "[--one-type-action-size:0.875rem] [--one-type-action-line:1.125rem]",
+  "sm:[--one-type-action-size:0.9375rem] sm:[--one-type-action-line:1.25rem]",
+  "text-[length:var(--one-type-action-size)] leading-[var(--one-type-action-line)]",
+].join(" ");
 
 /** The visibility preference uses the Location accent. */
 export const CHECK_IN_VISIBILITY_SWITCH_CLASSNAME =
@@ -105,7 +111,7 @@ export const CHECK_IN_PLACE_ROW_ON_CLASSNAME =
 
 /** The venue name. One line, always — a wrapped name doubles every row. */
 export const CHECK_IN_PLACE_NAME_CLASSNAME =
-  "block truncate text-sm font-semibold leading-5";
+  "block truncate text-[14px] font-semibold leading-5";
 
 /** The single supporting line under it: what kind of place this is. */
 export const CHECK_IN_PLACE_META_CLASSNAME =

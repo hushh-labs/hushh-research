@@ -21,7 +21,7 @@ import {
   isValidatedAuthSessionOwnerCurrent,
   snapshotValidatedAuthSessionOwner,
 } from "@/lib/auth/session-owner";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { registerPeriodicTask } from "@/lib/perf/idle-scheduler";
 import { cn } from "@/lib/utils";
 import {
@@ -131,6 +131,7 @@ function ThoughtProcessBody({
         {displayedText.trim() ? (
           <AgentMarkdown
             text={displayedText}
+            isStreaming={isStreaming || animated.tailSettling}
             className="text-[14px] leading-6 text-foreground/90"
           />
         ) : (

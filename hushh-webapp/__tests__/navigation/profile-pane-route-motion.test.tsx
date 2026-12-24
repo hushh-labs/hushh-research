@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { beginRouteTransition, useRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
+import { beginRouteTransition, useRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 import { useProfilePanePresentation } from "@/lib/navigation/use-profile-pane-presentation";
 import { openProfilePane, pushProfilePaneLocation, profilePanelParentForPresentation,
   getProfilePaneHistoryDepth, popProfilePaneLocation, resolveProfilePaneUrlState } from "@/lib/navigation/profile-pane";
@@ -114,35 +114,19 @@ it("starts the enter beat immediately on pathname commit without holding two bla
   }
 });
 
-it("resolves View Transition updateCallback synchronously on pathname commit even while requestAnimationFrame is suppressed", async () => {
+it("commits synchronously on Frame 0 and enters in useLayoutEffect without calling startViewTransition or depending on requestAnimationFrame", async () => {
   vi.useFakeTimers();
   const originalRaf = window.requestAnimationFrame;
-  // Simulate Chromium/WebKit rendering suppression while startViewTransition awaits updateCallback:
-  // requestAnimationFrame NEVER fires until updateCallback's returned Promise resolves!
   window.requestAnimationFrame = vi.fn(() => 1);
   const doc = document as Document & {
-    startViewTransition?: (update: () => void | Promise<void>) => {
-      ready: Promise<void>;
-      finished: Promise<void>;
-      skipTransition: () => void;
-    };
+    startViewTransition?: ReturnType<typeof vi.fn>;
   };
   const originalStartVt = doc.startViewTransition;
+  const startVtSpy = vi.fn();
+  doc.startViewTransition = startVtSpy;
   const content = document.createElement("main");
   content.dataset.appShellContent = "true";
   document.body.append(content);
-  let updateSettled = false;
-  doc.startViewTransition = vi.fn((update) => {
-    const maybePromise = update();
-    void Promise.resolve(maybePromise).then(() => {
-      updateSettled = true;
-    });
-    return {
-      ready: Promise.resolve(),
-      finished: Promise.resolve(),
-      skipTransition: vi.fn(),
-    };
-  });
 
   try {
     window.history.replaceState(null, "", "/one");
@@ -163,9 +147,11 @@ it("resolves View Transition updateCallback synchronously on pathname commit eve
     });
     await Promise.resolve();
 
-    // Must settle immediately on DOM commit without advancing timers or firing rAF!
-    expect(updateSettled).toBe(true);
-    expect(document.documentElement.dataset.routeTransition).toBe("idle");
+    // Never invokes OLD->OLD synchronous startViewTransition and starts the
+    // compositor spring enter immediately on pathname commit without waiting on rAF.
+    expect(startVtSpy).not.toHaveBeenCalled();
+    expect(document.documentElement.dataset.routeDirection).toBe("push");
+    expect(document.documentElement.dataset.routeTransition).toBe("entering");
     view.unmount();
   } finally {
     window.requestAnimationFrame = originalRaf;

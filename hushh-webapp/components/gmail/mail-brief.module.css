@@ -22,15 +22,15 @@
 }
 .brandName {
   margin: 0;
-  font-size: 26px;
-  line-height: 32px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: var(--one-type-title-size);
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 .who { display: flex; min-width: 0; align-items: center; gap: 10px; }
 /* Beside the app bar's own avatar: compact, and never wider than the room the bar leaves. */
 .accessory { display: flex; min-width: 0; max-width: min(66vw, 460px); align-items: center; gap: 6px; }
-.accessory .chip { min-height: 40px; font-size: 15px; line-height: 20px; }
+.accessory .chip { min-height: 40px; font-size: var(--one-type-label-size); line-height: 20px; }
 .accessory .chipEmail { max-width: min(44vw, 260px); }
 .accessory .addAccount { min-height: 40px; }
 .chip {
@@ -44,8 +44,8 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 15px;
-  line-height: 22px;
+  font-size: var(--one-type-body-size);
+  line-height: 21px;
   font-weight: 550;
   cursor: pointer;
 }
@@ -199,13 +199,13 @@
   gap: 6px;
   padding-inline: 12px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   background: var(--app-card-surface-default-solid);
   color: var(--app-accent);
   font: inherit;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
+  font-weight: 550;
   cursor: pointer;
 }
 .addAccount:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
@@ -226,7 +226,7 @@
   border-radius: 999px;
   background: var(--app-accent);
   color: var(--app-accent-fg);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 1;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -241,7 +241,7 @@
   border-radius: 999px;
   background: #0b8f73;
   color: #fff;
-  font-size: 20px;
+  font-size: var(--one-type-title-size);
   font-weight: 700;
 }
 
@@ -249,15 +249,16 @@
 .brief {
   display: flex;
   flex-direction: column;
-  gap: 28px;
-  padding-block: 12px 8px;
+  gap: 12px;
+  /* No top padding: the first row starts where Location's first card does, directly under the tab strip. */
+  padding-block: 0 8px;
   /* The app sizes every heading from these tokens (with !important); the brief sets its own scale here. */
-  --foundation-title2-size: var(--type-section-label-size);
-  --foundation-title2-line: var(--type-section-label-line);
-  --foundation-title2-weight: var(--type-section-label-weight);
-  --foundation-title3-size: var(--type-section-label-size);
-  --foundation-title3-line: var(--type-section-label-line);
-  --foundation-title3-weight: var(--type-section-label-weight);
+  --foundation-title2-size: var(--one-type-heading-size);
+  --foundation-title2-line: 22px;
+  --foundation-title2-weight: 600;
+  --foundation-title3-size: var(--one-type-heading-size);
+  --foundation-title3-line: 22px;
+  --foundation-title3-weight: 600;
 }
 .section { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
 .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 44px; }
@@ -273,8 +274,8 @@
   background: transparent;
   color: var(--app-accent);
   font: inherit;
-  font-size: 15px;
-  line-height: 22px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
   font-weight: 550;
   cursor: pointer;
 }
@@ -291,15 +292,49 @@
   padding: 0;
   list-style: none;
 }
-/* Two columns where there is room for two cards, one on a phone. Every card stands on its own. */
+/* The shared Follow-ups list keeps its existing container layout. */
 @container (min-width: 560px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (width < 768px) {
+  .cards.attentionGrid {
+    --attention-peek: clamp(56px, 16vw, 100px);
+    --attention-gap: 14px;
+    display: flex;
+    inline-size: calc(100% + var(--page-inline-gutter-standard));
+    gap: var(--attention-gap);
+    margin-inline-end: calc(-1 * var(--page-inline-gutter-standard));
+    padding-block: 2px 10px;
+    padding-inline: 2px var(--page-inline-gutter-standard);
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scroll-padding-inline-start: 2px;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    touch-action: pan-y pinch-zoom;
+  }
+  .cards.attentionGrid[data-dragging="true"] { scroll-snap-type: none; }
+  .attentionGrid:has(> .cardItem + .cardItem)::after {
+    content: "";
+    flex: 0 0 calc(var(--attention-peek) - var(--attention-gap));
+  }
+  .attentionGrid::-webkit-scrollbar { display: none; }
+  .attentionGrid > .cardItem { flex: 0 0 calc(100% - var(--attention-peek)); scroll-snap-align: start; }
+  .attentionGrid > .cardItem:only-child { flex-basis: 100%; }
+  .attentionGrid .card { gap: 12px; padding-block: 22px 18px; }
+  .attentionGrid .card > .rule { margin-block-start: 28px; }
+}
+@media (width >= 768px) {
+  .cards.attentionGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (width >= 1024px) {
+  .cards.attentionGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .card { transition: transform 180ms ease-out, box-shadow 180ms ease-out; }
   .card:hover, .card:focus-within { transform: translateY(-2px); box-shadow: 0 2px 4px rgb(16 24 40 / 0.06), 0 18px 34px -18px rgb(16 24 40 / 0.32); }
 }
-.cardItem { display: flex; min-width: 0; }
+.cardItem { display: flex; min-width: 0; flex-direction: column; }
 .card {
   position: relative;
   flex: 1;
@@ -309,14 +344,11 @@
   gap: 8px;
   padding: 18px 18px 14px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 22px;
+  border-radius: 18px;
   background: var(--app-card-surface-default-solid);
   /* A card sits above the page: a hairline edge and a soft, wide shadow, not a flat outline. */
   box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -20px rgb(16 24 40 / 0.28);
 }
-/* The top row: who it is from, and in the opposite corner the one badge that says how much it matters. */
-.cardTop { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 10px; }
-.cardTop .cardLabel { flex: 1; min-width: 0; }
 .badge {
   flex: none;
   max-width: 55%;
@@ -339,36 +371,59 @@
 }
 .badge:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
 .badge:active { opacity: 0.7; }
-.cardLabel {
+.cardSender {
+  display: flex;
+  min-width: 0;
+  gap: 4px;
   margin: 0;
+  color: var(--app-secondary-label);
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
+}
+.cardLabel {
+  min-width: 0;
   overflow: hidden;
   color: var(--app-secondary-label);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
   font-weight: 550;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .cardTitle {
+  flex: none;
+  min-inline-size: 0;
   margin: 0;
-  min-height: 0;
-  --foundation-headline-size: var(--type-row-label-size);
-  --foundation-headline-line: var(--type-row-label-line);
-  --foundation-headline-weight: var(--type-row-label-weight);
-  --foundation-headline-tracking: -0.005em;
+  block-size: 2lh;
+  --foundation-headline-size: var(--one-type-heading-size);
+  --foundation-headline-line: 21px;
+  --foundation-headline-weight: 600;
+  --foundation-headline-tracking: normal;
   overflow-wrap: anywhere;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 .rule { height: 1px; margin: 0; border: 0; background: var(--app-separator); }
 /* One finished line under the title: who asked, what is owed, the stated amount and date. */
-.cardSummary { margin: 0; color: var(--app-secondary-label); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
-/* Every card has the same two rows: what it is waiting on, then who and Why this? */
-.meta { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cardSummary { margin: 0; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 20px; overflow-wrap: anywhere; }
+/* The compact card keeps both footer lines aligned with the avatars. */
+.cardMeta { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; }
+.cardMeta .fact > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cardMeta .link { white-space: nowrap; }
+.detail { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
+.detail > .badge { align-self: flex-start; max-width: 100%; }
+.detailSender { white-space: normal; overflow-wrap: anywhere; }
 .metaFoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
-.people { display: flex; flex: none; align-items: center; }
+.card > .metaFoot { align-items: flex-start; }
+.people { display: flex; flex: none; align-items: center; position: relative; z-index: 1; }
+.avatarSlot { position: relative; }
+.avatarSlot + .avatarSlot { margin-left: -5px; }
+.avatarSlot:hover, .avatarSlot:focus-within { z-index: 1; }
+.avatarControl { display: block; margin-block: -4px; padding: 4px 0; border: 0; border-radius: 50%; background: transparent; -webkit-touch-callout: none; }
+.avatarControl:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
+.avatarIdentity { position: absolute; z-index: 1; inset-block-end: calc(100% + 4px); inset-inline-start: 0; width: max-content; max-inline-size: min(240px, 65vw); padding: 5px 8px; border: 1px solid var(--app-separator); border-radius: 8px; background: var(--app-card-surface-default-solid); color: var(--foreground); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
 .person {
   display: grid;
   width: 28px;
@@ -376,14 +431,15 @@
   place-items: center;
   border: 2px solid var(--app-card-surface-default-solid);
   border-radius: 999px;
-  background: var(--app-accent-tint);
-  color: var(--app-accent);
+  background: hsl(var(--mail-avatar-hue) 58% 88%);
+  color: hsl(var(--mail-avatar-hue) 65% 24%);
   font-size: 12px;
   line-height: 1;
   font-weight: 700;
   letter-spacing: 0;
 }
-.person + .person { margin-left: -5px; background: var(--app-neutral-fill); color: var(--app-secondary-label); }
+:global(.dark) .person { background: hsl(var(--mail-avatar-hue) 32% 24%); color: hsl(var(--mail-avatar-hue) 65% 88%); }
+.person .personFallback { background: transparent; color: inherit; font: inherit; }
 .facts { display: flex; min-width: 0; min-height: 20px; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
 .fact {
   display: flex;
@@ -391,8 +447,8 @@
   align-items: flex-start;
   gap: 6px;
   color: var(--app-secondary-label);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
 }
 .fact > svg { margin-top: 2px; }
 .fact > span { min-width: 0; overflow-wrap: anywhere; }
@@ -419,20 +475,19 @@
   align-self: flex-start;
   padding-inline: 20px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   background: var(--app-accent-tint);
   color: var(--app-accent);
   font: inherit;
-  font-size: 15px;
-  line-height: 22px;
-  font-weight: 600;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
+  font-weight: 550;
   cursor: pointer;
 }
-.card .rule { margin-top: auto; }
-.card .pill { min-height: 44px; padding-inline: 15px; }
-
-.card .link, .card .pill, .card .moreButton, .card .badge { position: relative; z-index: 1; }
-/* The draft button and the card's "…" menu share one row, the menu at the far edge. */
+.card .actionRow { margin-top: auto; }
+.actionRow .pill { min-height: 44px; padding-inline: 15px; white-space: nowrap; }
+.cardOpen:focus-visible { outline-offset: -3px; border-radius: inherit; }
+.card .link, .card .pill { position: relative; z-index: 1; }
 .actionRow { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
 .moreButton {
   display: inline-grid;
@@ -451,9 +506,9 @@
 .moreButton:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
 .moreButton:active { opacity: 0.7; }
 .pillPrimary { background: var(--app-accent); color: var(--app-accent-fg); }
-.note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
-.note .link { min-height: 32px; font-size: 13px; line-height: 18px; }
-.fail { margin: 0; color: var(--app-destructive); font-size: 13px; line-height: 18px; }
+.note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; }
+.note .link { min-height: 32px; font-size: var(--one-type-action-size); line-height: 18px; }
+.fail { margin: 4px 0 0; overflow-wrap: anywhere; color: var(--app-destructive); font-size: var(--one-type-caption-size); line-height: 18px; }
 
 /* ── Recent updates and Recently completed ── */
 .lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; align-items: start; }
@@ -462,7 +517,7 @@
   padding: 4px 20px;
   list-style: none;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 22px;
+  border-radius: 18px;
   background: var(--app-card-surface-default-solid);
   box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -22px rgb(16 24 40 / 0.24);
 }
@@ -493,7 +548,7 @@
   min-height: 52px;
   border-top: 1px solid var(--app-separator);
 }
-.pagerCount { color: var(--app-secondary-label); font-size: 13px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.pagerCount { color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; font-variant-numeric: tabular-nums; }
 .pagerActions { display: flex; align-items: center; gap: 4px 16px; margin-inline-start: auto; }
 .pagerActions .link { white-space: nowrap; }
 .rowIcon {
@@ -516,9 +571,9 @@
 .rowText { grid-area: text; min-width: 0; }
 .rowTitle {
   margin: 0;
-  --foundation-headline-size: var(--type-row-label-size);
-  --foundation-headline-line: var(--type-row-label-line);
-  --foundation-headline-weight: var(--type-row-label-weight);
+  --foundation-headline-size: var(--one-type-heading-size);
+  --foundation-headline-line: 21px;
+  --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;
   overflow-wrap: anywhere;
 }
@@ -526,10 +581,10 @@
 .rowHead { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .rowHead .rowTitle { flex: 1; min-width: 0; }
 .rowHead .badge { margin-block: 0; }
-.rowLine { margin: 2px 0 0; color: var(--app-secondary-label); font-size: var(--type-row-description-size); line-height: var(--type-row-description-line); overflow-wrap: anywhere; }
-.rowStamp { margin: 4px 0 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
+.rowLine { margin: 2px 0 0; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; overflow-wrap: anywhere; }
+.rowStamp { margin: 4px 0 0; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; }
 .rowAction { grid-area: action; display: flex; flex-direction: column; align-items: flex-end; gap: 0; }
-.rowText .link { min-height: 36px; font-size: 14px; }
+.rowText .link { min-height: 36px; font-size: var(--one-type-action-size); }
 
 /* ── Honest states ── */
 .state {
@@ -542,8 +597,8 @@
   border-radius: 24px;
   background: var(--app-card-surface-default-solid);
   color: var(--app-secondary-label);
-  font-size: 15px;
-  line-height: 22px;
+  font-size: var(--one-type-body-size);
+  line-height: 21px;
 }
 .state p { margin: 0; }
 .skeleton {
@@ -561,10 +616,10 @@
   gap: 0 6px;
   margin: 0;
   color: var(--app-secondary-label);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
 }
-.updated .link { min-height: 44px; font-size: 13px; line-height: 18px; }
+.updated .link { min-height: 44px; font-size: var(--one-type-action-size); line-height: 18px; }
 
 /* ── Secondary tools: search, recent mail, write ── */
 .tools { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -575,19 +630,19 @@
   gap: 8px;
   padding-inline: 16px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   background: var(--app-card-surface-default-solid);
   color: var(--app-accent);
   font: inherit;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
+  font-weight: 550;
   cursor: pointer;
 }
 .toolButton[aria-expanded="true"] { background: var(--app-accent-tint); }
 
 /* ── Why this? ── */
-.whyReason { margin: 0 0 12px; font-size: 15px; line-height: 22px; }
+.whyReason { margin: 0 0 12px; font-size: var(--one-type-body-size); line-height: 21px; }
 .whyList { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .whyItem {
   display: flex;
@@ -598,12 +653,12 @@
   border-radius: 16px;
   background: var(--app-card-surface-compact);
 }
-.whyFrom { margin: 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
-.whyQuote { margin: 0; font-size: 15px; line-height: 22px; }
-.whyBody { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 22px; }
+.whyFrom { margin: 0; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; }
+.whyQuote { margin: 0; font-size: var(--one-type-body-size); line-height: 21px; }
+.whyBody { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--one-type-body-size); line-height: 21px; }
 .whyLoading, .whySection { display: flex; flex-direction: column; gap: 8px; }
 .whySection { padding: 14px 16px; border: 1px solid var(--app-card-border-standard); border-radius: 16px; background: var(--app-card-surface-compact); }
-.whyLabel { margin: 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; font-weight: 600; }
+.whyLabel { margin: 0; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; font-weight: 600; }
 /* The history under an email, folded until asked for, in a quiet block with a rule on its left edge. */
 .quotedRegion { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .quotedBlock {
@@ -613,14 +668,14 @@
   color: var(--app-secondary-label);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 14px;
+  font-size: var(--one-type-caption-size);
   line-height: 20px;
 }
 /* Attachments as plain rows: the name, then its size. */
 .fileList { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.fileRow { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 15px; line-height: 22px; }
+.fileRow { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: var(--one-type-label-size); line-height: 21px; }
 .fileName { min-width: 0; overflow-wrap: anywhere; }
-.fileSize { flex: none; color: var(--app-secondary-label); font-size: 13px; }
+.fileSize { flex: none; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); }
 .skeletonLine {
   display: block;
   height: 14px;
@@ -651,11 +706,13 @@
   .lower { grid-template-columns: minmax(0, 1fr); gap: 28px; }
 }
 @media (max-width: 620px) {
-  .brandName { font-size: 22px; line-height: 28px; }
+  .brandName { font-size: var(--one-type-title-size); line-height: 22px; }
   .brandIcon, .avatar { width: 40px; height: 40px; }
-  .avatar { font-size: 17px; }
-  .chip { font-size: 13px; }
-  .chipEmail { max-width: 148px; }
+  .avatar { font-size: var(--one-type-body-size); }
+  .accessory { max-width: calc(100vw - 210px); }
+  .chip { font-size: var(--one-type-action-size); }
+  .accessory .chipEmail,
+  .chipEmail { max-width: min(148px, calc(100vw - 252px)); }
   .brief { gap: 24px; }
   .card { padding: 14px; }
   .row { grid-template-columns: 40px minmax(0, 1fr); grid-template-areas: "icon text" ". action"; }
@@ -664,7 +721,9 @@
   .panel { padding-inline: 16px; }
 }
 @media (max-width: 350px) {
+  .accessory .chipEmail,
   .chipEmail { max-width: 104px; }
+  .brief { --foundation-title2-size: var(--one-type-heading-size); --foundation-title3-size: var(--one-type-heading-size); }
 }
 
 /* ── Search and recent mail on a private mailbox ── */
@@ -680,10 +739,10 @@
   background: var(--app-card-surface-default-solid);
   color: inherit;
   font: inherit;
-  font-size: var(--type-input-value-size);
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
 }
 .searchInput:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
-.listTitle { margin: 4px 0 0; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--app-secondary-label); }
+.listTitle { margin: 4px 0 0; font-size: var(--one-type-heading-size); line-height: 22px; font-weight: 600; color: var(--app-secondary-label); }
 .mailRow { list-style: none; border-bottom: 1px solid var(--app-card-border-standard); }
 .mailRow:last-child { border-bottom: 0; }
 .mailRowButton {
@@ -702,8 +761,8 @@
   cursor: pointer;
 }
 .mailRowButton:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; border-radius: 12px; }
-.mailRowSubject { overflow: hidden; font-size: var(--type-row-label-size); line-height: var(--type-row-label-line); font-weight: var(--type-row-label-weight); text-overflow: ellipsis; white-space: nowrap; }
-.mailRowSender { overflow: hidden; font-size: var(--type-row-description-size); line-height: var(--type-row-description-line); color: var(--app-secondary-label); text-overflow: ellipsis; white-space: nowrap; }
+.mailRowSubject { overflow: hidden; font-size: var(--one-type-label-size); line-height: 21px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.mailRowSender { overflow: hidden; font-size: var(--one-type-caption-size); line-height: 18px; color: var(--app-secondary-label); text-overflow: ellipsis; white-space: nowrap; }
 
 .composerSurface[data-task-surface] {
   border-color: var(--app-glass-border);
@@ -733,7 +792,7 @@
   align-items: baseline; gap: 2px 12px;
   margin: 0; padding-bottom: 12px;
   border-bottom: 1px solid var(--app-separator);
-  font-size: 14px; line-height: 1.5;
+  font-size: var(--one-type-caption-size); line-height: 1.5;
 }
 .draftEnvelope dt { color: var(--app-secondary-label); }
 .draftEnvelope dd { margin: 0; overflow-wrap: anywhere; }
@@ -742,22 +801,28 @@
 /* Mirror the subject's wrapping so it grows with long mail titles on WebKit as well. */
 .subjectLine > span, .subjectLine > textarea {
   grid-area: 1 / 1; min-width: 0; padding: 4px 0; margin: 0;
-  font: inherit; font-size: clamp(17px, 2.4vw, 20px); font-weight: 600;
-  line-height: 1.35; letter-spacing: -.015em; overflow-wrap: anywhere; white-space: pre-wrap;
+  font: inherit; font-size: var(--one-type-heading-size); font-weight: 600;
+  line-height: var(--one-type-heading-line); letter-spacing: -.015em; overflow-wrap: anywhere; white-space: pre-wrap;
 }
 .subjectLine > span { visibility: hidden; }
 .subjectLine > textarea, .letterBody {
   width: 100%; border: 0; border-radius: 4px; background: transparent; color: var(--app-label);
 }
 .subjectLine > textarea { resize: none; overflow: hidden; }
+/* Keep the hidden sizing copy aligned with the app's mobile textarea zoom floor. */
+@media (max-width: 767px) {
+  .subjectLine > :is(span, textarea) {
+    font-size: var(--one-type-input-mobile-floor);
+  }
+}
 .letterBody {
   field-sizing: content;
   min-height: min(24dvh, 10rem); max-height: min(36dvh, 22rem); padding: 3px 0; resize: vertical;
-  font: inherit; font-size: 16px; line-height: 1.6;
+  font: inherit; font-size: var(--mail-input-size, var(--one-type-caption-size)); line-height: 1.6;
 }
 .letter textarea:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 3px; }
 .draftFooter { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 16px; }
-.draftFooter small { flex: 1 1 10rem; color: var(--app-secondary-label); font-size: 13px; line-height: 1.4; }
+.draftFooter small { flex: 1 1 10rem; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 1.4; }
 .draftFooter button [data-slot="mail-action-pill"] { border-color: transparent; color: var(--app-accent-fg); background: var(--app-accent); }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .draftFooter button { transition: transform 160ms ease; }
@@ -820,7 +885,7 @@
   border: 1px solid var(--app-card-border-standard);
   border-radius: .75rem;
   padding: .625rem;
-  font-size: var(--type-input-value-size);
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
   background: var(--app-card-surface-default-solid);
 }
 
@@ -878,7 +943,7 @@
   background: transparent;
   color: var(--app-label);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--one-type-caption-size);
   line-height: 22px;
   text-align: left;
   cursor: pointer;
@@ -892,9 +957,20 @@
   text-decoration-thickness: 1px;
 }
 .obligationNote {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
   color: var(--app-secondary-label);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 22px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
+
+.brief button, .accessory .chip, .accessory .addAccount, .brief .rowText .link { min-height: 44px; }
+.brief .h2 {--foundation-title2-size:16px;font-size:16px;line-height:22px}
+.brief .cardTitle {--foundation-title3-size:14px;--foundation-title3-line:20px;font-size:14px;line-height:20px;--foundation-headline-size:14px;font-weight:600}
+.brief .card {box-shadow:none; border:0;gap:5px}
+.brief .fact, .brief .cardLabel, .brief .link, .brief .cardSummary, .brief .actionRow .pill {font-size:12px;line-height:18px}
+.brief .actionRow .pill {color:#1b55b2;background:#e8f1ff;font-weight:600}
+.brief .actionRow .pillPrimary {color:white;background:#2863c8}
+.brief .card > .rule {margin-block-start:0;background:transparent}

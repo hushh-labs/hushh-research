@@ -16,7 +16,7 @@ what moves. Do not optimise around the current implementation.
 flowchart TB
   U0["Unplaced owner<br/>choose a placement"]
   subgraph LEGACY["Legacy Shared continuity (pre-cutover migration source only)"]
-    S1["Legacy continuity records"] --> S2["Migrated into Confidential Sandbox<br/>or BYOC on active lanes"]
+    S1["Legacy continuity records"] --> S2["Migrated into Private Sandbox<br/>or BYOC on active lanes"]
   end
   U0 -->|"cutover migration"| S1
   subgraph IS["The end state: Unified Single-Owner Private Agent One"]
@@ -31,7 +31,7 @@ flowchart TB
   end
   LEGACY -->|"cutover"| IS
   IS --- HOW
-  HOW --> D1["Hussh Confidential Sandbox<br/>(GKE Autopilot, active Dev &amp; UAT)"]
+  HOW --> D1["Hussh Private Sandbox<br/>(GKE Autopilot, active Dev &amp; UAT)"]
   HOW --> D2["Bring Your Own Cloud<br/>(owner GCP or Azure)"]
   HOW --> D3["Local Puppy<br/>(owner silicon model relay)"]
   D1 -->|"lossless verified cutover<br/>with owner approval"| D2
@@ -133,7 +133,7 @@ migration or placement behavior is deployed.
 
 **Cutover Update (2026-12-11):** Across Dev and UAT (with cold dark-staged Production warm-pool
 readiness), `Hussh Shared` chat and legacy hosted-pod GCP-to-Azure migration UI are retired in
-favor of one unified single-owner Private-Pod runtime across **Hussh Confidential Sandbox**
+favor of one unified single-owner Private-Pod runtime across **Hussh Private Sandbox**
 (Google Cloud `gVisor` warm pool, `$0` idle compute, `<2s` Edge Gateway termination self-heal,
 compacted shutdown checkpoints, scheduled background autonomy, and 12-hour `pst1.` browser
 sessions) and **Bring Your Own Cloud** (`user_gcp`, `user_azure`), paired with **Local Puppy**
@@ -746,7 +746,7 @@ remove an account. Rollback refuses retained receipts. The enumeration follows t
    on the hosted tier must be able to move their agent into their own project with one
    click, keeping the same HusshID and everything the agent has learned, with the re-seal
    happening inside the destination pod because hussh structurally cannot perform it.
-   Lossless cutover replaces multi-cloud hosted shuffling across `Hussh Confidential Sandbox`
+   Lossless cutover replaces multi-cloud hosted shuffling across `Hussh Private Sandbox`
    (Google Cloud default), `BYOC`, and `Local Puppy`.
 
 ## Open questions this document does not yet answer
@@ -815,7 +815,7 @@ hosting must remain explicit; it is distinct from an owner-controlled cloud.
 ## Sources
 
 - Founder directive, 2026-08-06, realigning execution with the intended architecture.
-- Companion records: [hosting module](../../architecture/modules/hosting.md), [Agent Sandbox microVM pool plan](../../roadmap/personal-agent/agent-sandbox-microvm-plan.md), the plan of record and the interface-to-agent routing map in `docs/architecture/`, and the dev fast-lane runbook in `docs/operations/`.
+- Companion records: [hosting module](../../architecture/modules/hosting.md), [Agent Sandbox plan](../../roadmap/personal-agent/agent-sandbox-plan.md), the plan of record and the interface-to-agent routing map in `docs/architecture/`, and the dev fast-lane runbook in `docs/operations/`.
 - Tracking issues: [#9744](https://github.com/hushh-labs/hushh-research/issues/9744) · [#9511](https://github.com/hushh-labs/hushh-research/issues/9511) · [#9736](https://github.com/hushh-labs/hushh-research/issues/9736) · [#9517](https://github.com/hushh-labs/hushh-research/issues/9517) · [#9370](https://github.com/hushh-labs/hushh-research/issues/9370) · [#5507](https://github.com/hushh-labs/hushh-research/issues/5507).
 
 ## Consent freshness and lifecycle boundaries

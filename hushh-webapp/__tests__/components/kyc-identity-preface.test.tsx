@@ -7,6 +7,7 @@ import { ApiService } from "@/lib/services/api-service";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 
 const mocks = vi.hoisted(() => ({
+  format: "v1",
   saveProfile: vi.fn(),
   toastError: vi.fn(),
   toastInfo: vi.fn(),
@@ -30,6 +31,11 @@ vi.mock("@/components/vault/vault-unlock-dialog", () => ({
   VaultUnlockDialog: ({ open }: { open: boolean }) =>
     open ? <div role="dialog">Vault setup</div> : null,
 }));
+vi.mock("@/lib/pkm/memory-format", () => ({
+  peekMemoryFormat: () => mocks.format, resolveMemoryFormat: async () => mocks.format }));
+vi.mock("@/components/files/external-ai-archive-import-section", () => ({
+  ExternalAiArchiveImportSection: () => <div data-testid="archive-import" />,
+}));
 vi.mock("sonner", () => ({
   toast: {
     error: mocks.toastError,
@@ -47,6 +53,7 @@ describe("KycIdentityPreface", () => {
   afterEach(() => { publishValidatedAuthSessionOwner(null); vi.restoreAllMocks(); });
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.format = "v1";
     mocks.vault.isVaultUnlocked = false;
     mocks.vault.vaultKey = null;
     mocks.vault.vaultOwnerToken = null;
@@ -60,6 +67,15 @@ describe("KycIdentityPreface", () => {
       configurable: true,
       value: { writeText: mocks.writeText },
     });
+  });
+
+  it.each([["v1", 1], ["v2", 0]])("offers the archive upload only to owners with a wiki (%s)", async (format, shown) => {
+    mocks.format = format;
+    Object.assign(mocks.vault, { isVaultUnlocked: true, vaultKey: "key", vaultOwnerToken: "token" });
+    render(<KycIdentityPreface onComplete={vi.fn()} />);
+    enterIdentityForm();
+    await waitFor(() => expect(screen.queryAllByTestId("archive-import")).toHaveLength(shown));
+    expect(screen.getByRole("heading", { name: "2. Paste the response" })).toBeInTheDocument();
   });
 
   it("leads with an external-agent import request", () => {

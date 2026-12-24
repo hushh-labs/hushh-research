@@ -72,7 +72,7 @@ async def test_abandoned_handoff_schedules_active_memory_cleanup(monkeypatch):
     )
     assert reference in request_secrets._values
     delay, callback, args = scheduled[0]
-    assert delay == 60
+    assert delay == 240
     callback(*args)
     assert reference not in request_secrets._values
 

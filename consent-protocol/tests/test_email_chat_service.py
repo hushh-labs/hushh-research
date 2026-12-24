@@ -254,6 +254,9 @@ from tests.email_oss_cases.turn_context import (
     test_legacy_unmarked_partial_and_error_turns_cannot_supply_history as test_legacy_unmarked_partial_and_error_turns_cannot_supply_history,
 )
 from tests.email_oss_cases.turn_context import (
+    test_mail_brief_instruction_leads_with_priorities_and_next_steps as test_mail_brief_instruction_leads_with_priorities_and_next_steps,
+)
+from tests.email_oss_cases.turn_context import (
     test_owner_calendar_clock_uses_local_day_and_dst_without_query_rewriting as test_owner_calendar_clock_uses_local_day_and_dst_without_query_rewriting,
 )
 from tests.email_oss_cases.turn_context import (
@@ -261,6 +264,24 @@ from tests.email_oss_cases.turn_context import (
 )
 from tests.email_oss_cases.turn_context import (
     test_rejects_another_owner_or_conversation as test_rejects_another_owner_or_conversation,
+)
+from tests.email_oss_cases.weekly_budget import (
+    test_deadline_keeps_what_was_done_and_says_what_was_not as test_deadline_keeps_what_was_done_and_says_what_was_not,
+)
+from tests.email_oss_cases.weekly_budget import (
+    test_last_model_call_writes_the_brief_from_what_was_read as test_last_model_call_writes_the_brief_from_what_was_read,
+)
+from tests.email_oss_cases.weekly_budget import (
+    test_slow_gmail_read_stops_at_the_answer_reserve as test_slow_gmail_read_stops_at_the_answer_reserve,
+)
+from tests.email_oss_cases.weekly_budget import (
+    test_small_page_keeps_full_bodies_negative_control as test_small_page_keeps_full_bodies_negative_control,
+)
+from tests.email_oss_cases.weekly_budget import (
+    test_spent_tool_budget_lets_the_model_answer_with_partial_coverage as test_spent_tool_budget_lets_the_model_answer_with_partial_coverage,
+)
+from tests.email_oss_cases.weekly_budget import (
+    test_weekly_summary_page_fits_the_read_gate_with_shortened_bodies as test_weekly_summary_page_fits_the_read_gate_with_shortened_bodies,
 )
 from tests.helpers.email_chat_fakes import (
     _TOKEN,

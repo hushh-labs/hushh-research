@@ -5,8 +5,8 @@ import Link from "next/link";
 import { AppPageContentRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
 import { Button } from "@/components/ui/button";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
-import { getStatementSnapshotOptions } from "@/lib/kai/brokerage/financial-sources";
-import { vaultConnections } from "@/lib/kai/plaid-vault/vault-sync";
+import { getStatementSnapshotOptions } from "@/lib/finance/brokerage/financial-sources";
+import { vaultConnections } from "@/lib/finance/plaid-vault/vault-sync";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { armFeedSearchReturn } from "@/lib/feed/feed-search-memory";
 import { feedResultHref } from "@/lib/feed/result-navigation";
@@ -42,7 +42,7 @@ export function FeedFinanceRecordDetail({ kind, id }: { kind: "statement" | "ins
       } else {
         const connection = vaultConnections(financial)[id];
         if (connection) record = { title: connection.institution_name || "Linked institution", facts: [
-          ["Connection", connection.status === "needs_relink" ? "Sign-in needed" : "Connected"],
+          ["Connection", connection.status === "needs_relink" ? "Reconnect needed" : "Connected"],
           ["Last refreshed", connection.last_refreshed_at ? new Date(connection.last_refreshed_at).toLocaleString() : ""],
         ].filter((fact): fact is [string, string] => Boolean(fact[1])) };
       }
@@ -52,8 +52,8 @@ export function FeedFinanceRecordDetail({ kind, id }: { kind: "statement" | "ins
   }, [attempt, capture, id, kind, ready, session, valid]);
   const current = ready && valid && state?.session === session ? state : null;
   const record = current?.record;
-  const sources = feedResultHref("/one/kai/portfolio/sources");
-  return <AppPageShell as="main" width="reading"><AppPageContentRegion>
+  const sources = feedResultHref("/one/finance/portfolio/sources");
+  return <AppPageShell as="main" width="agent"><AppPageContentRegion>
     <article className="space-y-5 px-4 py-5" data-testid="feed-finance-record-detail">
       <h1 className="text-xl font-semibold">{record?.title || (kind === "statement" ? "Statement" : "Institution")}</h1>
       {record ? <>

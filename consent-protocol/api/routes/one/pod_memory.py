@@ -64,6 +64,7 @@ from pydantic import BaseModel, ConfigDict, Field
 # helpers are the single implementation, and a test that stubs the turn's
 # consent verifier must stub this route's in the same motion.
 from api.routes.one import pod_turn as _turn
+from hushh_mcp.services.pod_subject_work import SubjectRevoked, run_until_revoked
 
 if TYPE_CHECKING:
     # A TYPE ONLY: importing the reviewer here would pull `pod_memory_service`
@@ -327,17 +328,22 @@ async def run_conversation_close(
 
         review = run_memory_review
     try:
-        result = await review(
-            memory_service=service,
-            model=model_object,
-            runtime_provider=provider,
-            runtime_model=model,
-            reason="close",
-            budget_seconds=config.memory_review_budget_seconds,
-            max_records=config.memory_review_max_records,
-            session_owner_id=_pod_own_id() or str(claims.get("user_id") or ""),
-            policy=review_policy_for_session(session),
+        result = await run_until_revoked(
+            str((session or {}).get("subject_id") or ""),
+            review(
+                memory_service=service,
+                model=model_object,
+                runtime_provider=provider,
+                runtime_model=model,
+                reason="close",
+                budget_seconds=config.memory_review_budget_seconds,
+                max_records=config.memory_review_max_records,
+                session_owner_id=_pod_own_id() or str(claims.get("user_id") or ""),
+                policy=review_policy_for_session(session),
+            ),
         )
+    except SubjectRevoked:
+        raise HTTPException(status_code=403, detail="pod session ended") from None
     except Exception as exc:  # noqa: BLE001 - a close never surfaces as a 500
         logger.warning("pod_memory.close_failed reason=%s", type(exc).__name__)
         refusal = _turn.owner_ai_refusal(exc, provider)  # typed, as on the turn itself

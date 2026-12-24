@@ -3,6 +3,9 @@
 """Real gateway handlers with an in-memory transport on both sides."""
 
 import asyncio
+import base64
+import json
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -14,8 +17,32 @@ from hushh_mcp.services.agent_sandbox import edge_gateway_app as edge
 from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import InMemorySandboxClaimClient
 
 
+def _relay_auth(owner: str = "owner") -> str:
+    claims = {
+        "sid": "pss_relay_test",
+        "hushh_id": owner,
+        "user_id": f"uid_{owner}",
+        "subject_id": "tdv_device",
+        "role": "device",
+        "scopes": ["puppy.inference"],
+        "version": 1,
+        "epoch": 1,
+        "iat": int(time.time()),
+        "exp": int(time.time()) + 3600,
+    }
+    body = (
+        base64.urlsafe_b64encode(
+            json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        )
+        .decode("ascii")
+        .rstrip("=")
+    )
+    mac = base64.urlsafe_b64encode(b"\xaa" * 32).decode("ascii").rstrip("=")
+    return f"Bearer pst1.{body}.{mac}"
+
+
 class _Relay:
-    headers = {"authorization": "Bearer pst1.synthetic.test"}
+    headers = {"authorization": _relay_auth("owner")}
     scope = {}
     url = SimpleNamespace(query="")
     close_code = 1000

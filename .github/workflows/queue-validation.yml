@@ -20,21 +20,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Queue the protected Main broker first, then release the submitter slot.
+  # GitHub can still schedule admission first, so it retains the bounded wait.
+  request-admission:
+    name: "Request Main queue permission"
+    permissions:
+      contents: read
+      actions: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_id: ${{ steps.submit.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.merge_group.base_sha }}
+          path: .queue-authority
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/ci/
+          persist-credentials: false
+      - id: submit
+        name: Submit only from a supporting base on the first attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          helper=.queue-authority/scripts/ci/dispatch_queue_admission.py
+          if [[ "$GITHUB_RUN_ATTEMPT" == 1 && -f "$helper" ]]; then
+            python3 "$helper"
+          else
+            echo "Older bases and reruns authorize inline."
+          fi
+
   admission:
+    needs: request-admission
     permissions:
       contents: read
       actions: write
       pull-requests: read
     name: "Merge authority and tested inputs"
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Covers the Main permission run's full wait: AUTHORITY_QUEUE_WAIT_SECONDS plus AUTHORITY_WAIT_SECONDS.
+    timeout-minutes: 45
     outputs:
       reuse: ${{ steps.plan.outputs.reuse }}
+      # A rerun of only the failed gate keeps this attempt's receipt name.
+      inputs_artifact: queue-inputs-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.merge_group.head_sha }}
+          # Preserve the full graph for speculative predecessors and exact tree hashes.
           fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /config/ci-governance.json
           persist-credentials: false
       # Authority code comes from the protected destination, not the candidate
       # asking to change it. Candidate checks still inspect the combined tree.
@@ -42,10 +81,15 @@ jobs:
         with:
           ref: ${{ github.event.merge_group.base_sha }}
           path: .queue-authority
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/
+            /config/ci-governance.json
           persist-credentials: false
       - name: Inspect every queued PR and its current validation
         id: plan
         env:
+          QUEUE_ADMISSION_RUN_ID: ${{ needs.request-admission.outputs.run_id }}
           GH_TOKEN: ${{ github.token }}
         run: python3 .queue-authority/scripts/ci/queue_combined_result.py plan --receipt "$RUNNER_TEMP/queue-inputs.json"
       - uses: actions/upload-artifact@v7
@@ -58,6 +102,16 @@ jobs:
   combined-checks:
     name: "Combined source"
     needs: admission
+    # ci.yml's backup compute planner and Cloud Build Lanes request id-token:
+    # write; a called workflow can never exceed its caller's grant, so the
+    # default GitHub-compute run needs it declared here too (unused unless
+    # vars.CI_COMPUTE_BACKEND opts in).
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      security-events: read
+      id-token: write
     if: needs.admission.outputs.reuse == 'false'
     uses: ./.github/workflows/ci.yml
 
@@ -70,7 +124,7 @@ jobs:
     needs: [admission, combined-checks]
     if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 45
     steps:
       - name: Require an unambiguous validation result
         env:
@@ -86,16 +140,23 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.merge_group.head_sha }}
+          # Preserve the full graph for speculative predecessors and exact tree hashes.
           fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /config/ci-governance.json
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.merge_group.base_sha }}
           path: .queue-authority
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/
+            /config/ci-governance.json
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: queue-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.admission.outputs.inputs_artifact }}
           path: ${{ runner.temp }}/queue-admission
       - name: Recheck membership, review and validation attempts
         env:

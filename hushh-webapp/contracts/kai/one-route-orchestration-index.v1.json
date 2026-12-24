@@ -43,6 +43,9 @@
       "action_ids": [
         "analysis.confirm_preview",
         "calendar.invitation.review",
+        "chat.switch_model",
+        "chat.switch_to_one",
+        "chat.switch_to_puppy",
         "onboarding.claim_one",
         "wallet.add",
         "wallet.list",
@@ -778,7 +781,7 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-        "next_route": "/one/kai?tab=market",
+        "next_route": "/one/finance?tab=market",
         "return_policy": "navigate",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
@@ -1122,7 +1125,7 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "The compatibility redirect has no completion authority.",
-        "next_route": "/one/kai?tab=portfolio",
+        "next_route": "/one/finance?tab=portfolio",
         "return_policy": "navigate",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
@@ -1269,6 +1272,7 @@
         "auth.open_terms",
         "auth.sign_in_apple",
         "auth.sign_in_google",
+        "auth.sign_in_microsoft",
         "onboarding.back_to_intro"
       ],
       "action_coverage": "inherited",
@@ -2160,6 +2164,787 @@
       "native_surface_id": null
     },
     {
+      "route_pattern": "/one/finance",
+      "page_file": "app/one/finance/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.finance",
+      "context_policy": "publish",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance",
+        "purpose": "Help the person understand and use the finance screen through its generated controls.",
+        "screen": "kai_market",
+        "entry_cue": "Use Market, Portfolio, or Stocks to choose the active finance view.",
+        "proactivity": "on_entry",
+        "primary_action_id": "route.kai_home",
+        "happy_path_action_ids": [
+          "route.kai_home"
+        ],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Completion is shown only after the selected Finance view settles in the browser.",
+        "next_route": "/one/finance?tab=market",
+        "return_policy": "stay",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_market",
+      "voice_contract_file": null,
+      "action_ids": [
+        "analysis.back_to_history",
+        "analysis.cancel_active",
+        "analysis.confirm_preview",
+        "analysis.open_debate_tab",
+        "analysis.open_detailed_tab",
+        "analysis.open_summary_tab",
+        "analysis.resume_active",
+        "analysis.start",
+        "market.sectors.show_all",
+        "market.sectors.show_day",
+        "market.sectors.show_highlights",
+        "market.sectors.show_week",
+        "market.stock.quote.retry",
+        "market.stocks.retry",
+        "route.back",
+        "route.kai_home",
+        "route.kai_portfolio_allocation",
+        "route.kai_portfolio_holdings",
+        "route.kai_portfolio_performance",
+        "route.kai_portfolio_sources"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "vault",
+      "native_surface_id": "native-route-kai-home"
+    },
+    {
+      "route_pattern": "/one/finance?tab=analysis",
+      "page_file": "app/one/finance/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.finance",
+      "context_policy": "publish",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance.analysis",
+        "purpose": "Help the person understand and use the analysis screen through its generated controls.",
+        "screen": "kai_analysis",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+        "next_route": "/one/finance?tab=analysis",
+        "return_policy": "stay",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_analysis",
+      "voice_contract_file": null,
+      "action_ids": [
+        "analysis.back_to_history",
+        "analysis.cancel_active",
+        "analysis.confirm_preview",
+        "analysis.open_debate_tab",
+        "analysis.open_detailed_tab",
+        "analysis.open_summary_tab",
+        "analysis.resume_active",
+        "analysis.start",
+        "market.sectors.show_all",
+        "market.sectors.show_day",
+        "market.sectors.show_highlights",
+        "market.sectors.show_week",
+        "market.stock.quote.retry",
+        "market.stocks.retry",
+        "route.analysis_history",
+        "route.back",
+        "route.kai_analysis",
+        "route.kai_home",
+        "route.kai_portfolio_allocation",
+        "route.kai_portfolio_holdings",
+        "route.kai_portfolio_performance",
+        "route.kai_portfolio_sources"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "vault",
+      "native_surface_id": "native-route-kai-home"
+    },
+    {
+      "route_pattern": "/one/finance?tab=analysis&focus=active",
+      "page_file": "app/one/finance/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.finance",
+      "context_policy": "publish",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance.analysis",
+        "purpose": "Help the person understand and use the analysis screen through its generated controls.",
+        "screen": "kai_analysis",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+        "next_route": "/one/finance?tab=analysis",
+        "return_policy": "stay",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_analysis",
+      "voice_contract_file": null,
+      "action_ids": [
+        "analysis.back_to_history",
+        "analysis.cancel_active",
+        "analysis.confirm_preview",
+        "analysis.open_debate_tab",
+        "analysis.open_detailed_tab",
+        "analysis.open_summary_tab",
+        "analysis.resume_active",
+        "analysis.start",
+        "market.sectors.show_all",
+        "market.sectors.show_day",
+        "market.sectors.show_highlights",
+        "market.sectors.show_week",
+        "market.stock.quote.retry",
+        "market.stocks.retry",
+        "route.analysis_history",
+        "route.back",
+        "route.kai_analysis",
+        "route.kai_home",
+        "route.kai_portfolio_allocation",
+        "route.kai_portfolio_holdings",
+        "route.kai_portfolio_performance",
+        "route.kai_portfolio_sources"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "vault",
+      "native_surface_id": "native-route-kai-home"
+    },
+    {
+      "route_pattern": "/one/finance?tab=analysis&view=history",
+      "page_file": "app/one/finance/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.finance",
+      "context_policy": "publish",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance.analysis",
+        "purpose": "Help the person understand and use the analysis screen through its generated controls.",
+        "screen": "kai_analysis",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+        "next_route": "/one/finance?tab=analysis",
+        "return_policy": "stay",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_analysis",
+      "voice_contract_file": null,
+      "action_ids": [
+        "analysis.back_to_history",
+        "analysis.cancel_active",
+        "analysis.confirm_preview",
+        "analysis.open_debate_tab",
+        "analysis.open_detailed_tab",
+        "analysis.open_summary_tab",
+        "analysis.resume_active",
+        "analysis.start",
+        "market.sectors.show_all",
+        "market.sectors.show_day",
+        "market.sectors.show_highlights",
+        "market.sectors.show_week",
+        "market.stock.quote.retry",
+        "market.stocks.retry",
+        "route.analysis_history",
+        "route.back",
+        "route.kai_analysis",
+        "route.kai_home",
+        "route.kai_portfolio_allocation",
+        "route.kai_portfolio_holdings",
+        "route.kai_portfolio_performance",
+        "route.kai_portfolio_sources"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "vault",
+      "native_surface_id": "native-route-kai-home"
+    },
+    {
+      "route_pattern": "/one/finance?tab=portfolio",
+      "page_file": "app/one/finance/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.finance",
+      "context_policy": "publish",
+      "voice_playbook": {
+        "playbook_id": "route.kai.dashboard",
+        "purpose": "Help the person understand and use the dashboard screen through its generated controls.",
+        "screen": "kai_portfolio_dashboard",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+        "next_route": null,
+        "return_policy": "navigate",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_portfolio_dashboard",
+      "voice_contract_file": null,
+      "action_ids": [
+        "analysis.back_to_history",
+        "analysis.cancel_active",
+        "analysis.confirm_preview",
+        "analysis.open_debate_tab",
+        "analysis.open_detailed_tab",
+        "analysis.open_summary_tab",
+        "analysis.resume_active",
+        "analysis.start",
+        "market.sectors.show_all",
+        "market.sectors.show_day",
+        "market.sectors.show_highlights",
+        "market.sectors.show_week",
+        "market.stock.quote.retry",
+        "market.stocks.retry",
+        "route.back",
+        "route.kai_home",
+        "route.kai_portfolio_allocation",
+        "route.kai_portfolio_holdings",
+        "route.kai_portfolio_performance",
+        "route.kai_portfolio_sources"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "vault",
+      "native_surface_id": "native-route-kai-home"
+    },
+    {
+      "route_pattern": "/one/finance/analysis",
+      "page_file": "app/one/finance/analysis/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.finance.analysis",
+      "context_policy": "minimal",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance.analysis",
+        "purpose": "Help the person understand and use the analysis screen through its generated controls.",
+        "screen": "kai_analysis",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+        "next_route": "/one/finance?tab=analysis",
+        "return_policy": "stay",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_analysis",
+      "voice_contract_file": "app/one/finance/analysis/page.voice-action-contract.json",
+      "action_ids": [
+        "analysis.cancel_active",
+        "analysis.resume_active",
+        "analysis.start",
+        "route.analysis_history",
+        "route.kai_analysis"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "vault",
+      "native_surface_id": "native-route-kai-home"
+    },
+    {
+      "route_pattern": "/one/finance/import",
+      "page_file": "app/one/finance/import/page.tsx",
+      "route_mode": "flow",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.finance.import",
+      "context_policy": "publish",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance.import",
+        "purpose": "Help the person understand and use the import screen through its generated controls.",
+        "screen": "import",
+        "entry_cue": "You can say “Open Portfolio Import” to use the primary control on this screen.",
+        "proactivity": "on_entry",
+        "primary_action_id": "route.kai_import",
+        "happy_path_action_ids": [
+          "route.kai_import"
+        ],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+        "next_route": null,
+        "return_policy": "stay",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "import",
+      "voice_contract_file": null,
+      "action_ids": [
+        "route.kai_import"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "none",
+      "native_surface_id": "native-route-kai-import"
+    },
+    {
+      "route_pattern": "/one/finance/news",
+      "page_file": "app/one/finance/news/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.finance.news",
+      "context_policy": "minimal",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance.news",
+        "purpose": "Help the person read current market headlines through the visible Market News workspace.",
+        "screen": "kai_market_news",
+        "entry_cue": "Your latest market headlines are ready to read.",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Headlines are read only from the current Market News page; external articles open through their visible links.",
+        "next_route": "/one/finance?tab=market",
+        "return_policy": "navigate",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_market_news",
+      "voice_contract_file": null,
+      "action_ids": [
+        "route.kai_news"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "none",
+      "native_surface_id": "native-route-kai-news"
+    },
+    {
+      "route_pattern": "/one/finance/plaid/oauth/return",
+      "page_file": "app/one/finance/plaid/oauth/return/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "transitional",
+      "instruction_id": "route.one.finance.plaid.oauth.return",
+      "context_policy": "suppress",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance.plaid.oauth.return",
+        "purpose": "Help the person understand and use the return screen through its generated controls.",
+        "screen": "kai_plaid_oauth_return",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+        "next_route": null,
+        "return_policy": "navigate",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_plaid_oauth_return",
+      "voice_contract_file": null,
+      "action_ids": [],
+      "action_coverage": "none",
+      "delegation_policy": {
+        "mode": "block_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "none",
+      "native_surface_id": "native-route-kai-plaid-return"
+    },
+    {
+      "route_pattern": "/one/finance/portfolio",
+      "page_file": "app/one/finance/portfolio/page.tsx",
+      "route_mode": "redirect",
+      "orchestration_class": "transitional",
+      "instruction_id": "route.one.finance.portfolio",
+      "context_policy": "suppress",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance.portfolio",
+        "purpose": "Help the person understand and use the portfolio screen through its generated controls.",
+        "screen": "kai_portfolio_dashboard",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+        "next_route": "/one/finance?tab=portfolio",
+        "return_policy": "stay",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_portfolio_dashboard",
+      "voice_contract_file": null,
+      "action_ids": [],
+      "action_coverage": "none",
+      "delegation_policy": {
+        "mode": "block_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "none",
+      "native_surface_id": "native-route-kai-home"
+    },
+    {
+      "route_pattern": "/one/finance/portfolio/allocation",
+      "page_file": "app/one/finance/portfolio/allocation/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.finance.portfolio.allocation",
+      "context_policy": "minimal",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance.portfolio.allocation",
+        "purpose": "Review portfolio allocation using only real source-backed composition.",
+        "screen": "kai_portfolio_allocation",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "The route is read-only unless a visible source-authorized control is selected.",
+        "next_route": "/one/finance?tab=portfolio",
+        "return_policy": "navigate",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_portfolio_allocation",
+      "voice_contract_file": null,
+      "action_ids": [
+        "route.kai_portfolio_allocation"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "none",
+      "native_surface_id": "native-route-kai-portfolio-allocation"
+    },
+    {
+      "route_pattern": "/one/finance/portfolio/analysis",
+      "page_file": "app/one/finance/portfolio/analysis/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.finance.portfolio.analysis",
+      "context_policy": "minimal",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance.portfolio.analysis",
+        "purpose": "Review saved portfolio facts, request an Agent One analysis, or explicitly introduce a verified human advisor.",
+        "screen": "kai_portfolio_analysis",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Source coverage is input coverage, not model accuracy. Advisor contact, full Finance snapshot, connection, Calendar and recurring payment each retain their explicit approval and provider-evidence boundary; opening a workspace completes none of them.",
+        "next_route": "/one/finance?tab=portfolio",
+        "return_policy": "navigate",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_portfolio_analysis",
+      "voice_contract_file": null,
+      "action_ids": [
+        "finance.advisor.recommend",
+        "route.kai_portfolio_analysis"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "vault",
+      "native_surface_id": "native-route-kai-portfolio-analysis"
+    },
+    {
+      "route_pattern": "/one/finance/portfolio/holdings",
+      "page_file": "app/one/finance/portfolio/holdings/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.finance.portfolio.holdings",
+      "context_policy": "minimal",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance.portfolio.holdings",
+        "purpose": "Review the positions in the active portfolio without exposing the Finance tab pager.",
+        "screen": "kai_portfolio_holdings",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "The route exposes read and source-authorized holding controls only.",
+        "next_route": "/one/finance?tab=portfolio",
+        "return_policy": "navigate",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_portfolio_holdings",
+      "voice_contract_file": null,
+      "action_ids": [
+        "route.kai_portfolio_holdings"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "none",
+      "native_surface_id": "native-route-kai-portfolio-holdings"
+    },
+    {
+      "route_pattern": "/one/finance/portfolio/performance",
+      "page_file": "app/one/finance/portfolio/performance/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.finance.portfolio.performance",
+      "context_policy": "minimal",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance.portfolio.performance",
+        "purpose": "Review source-backed portfolio value and performance evidence.",
+        "screen": "kai_portfolio_performance",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "The route never fabricates a time series when source history is unavailable.",
+        "next_route": "/one/finance?tab=portfolio",
+        "return_policy": "navigate",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_portfolio_performance",
+      "voice_contract_file": null,
+      "action_ids": [
+        "route.kai_portfolio_performance"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "none",
+      "native_surface_id": "native-route-kai-portfolio-performance"
+    },
+    {
+      "route_pattern": "/one/finance/portfolio/sources",
+      "page_file": "app/one/finance/portfolio/sources/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.finance.portfolio.sources",
+      "context_policy": "minimal",
+      "voice_playbook": {
+        "playbook_id": "route.one.finance.portfolio.sources",
+        "purpose": "Choose and manage the active portfolio source.",
+        "screen": "kai_portfolio_sources",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Source changes settle only after the existing portfolio source service confirms them.",
+        "next_route": "/one/finance?tab=portfolio",
+        "return_policy": "navigate",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "kai_portfolio_sources",
+      "voice_contract_file": null,
+      "action_ids": [
+        "route.kai_portfolio_sources"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "none",
+      "native_surface_id": "native-route-kai-portfolio-sources"
+    },
+    {
       "route_pattern": "/one/gmail",
       "page_file": "app/one/gmail/page.tsx",
       "route_mode": "standard",
@@ -2297,20 +3082,18 @@
     {
       "route_pattern": "/one/kai",
       "page_file": "app/one/kai/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
+      "route_mode": "redirect",
+      "orchestration_class": "transitional",
       "instruction_id": "route.one.kai",
-      "context_policy": "publish",
+      "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.one.kai",
         "purpose": "Help the person understand and use the kai screen through its generated controls.",
         "screen": "kai_market",
-        "entry_cue": "Use Market, Portfolio, or Stocks to choose the active finance view.",
-        "proactivity": "on_entry",
-        "primary_action_id": "route.kai_home",
-        "happy_path_action_ids": [
-          "route.kai_home"
-        ],
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
         "required_inputs": [],
         "recoveries": {
           "blocked": "Explain the current guard and retain the goal.",
@@ -2321,8 +3104,8 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "Completion is shown only after the selected Finance view settles in the browser.",
-        "next_route": "/one/kai?tab=market",
-        "return_policy": "stay",
+        "next_route": "/one/finance?tab=market",
+        "return_policy": "navigate",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
       "interaction_layer_policy": {
@@ -2330,43 +3113,22 @@
       },
       "canonical_screen": "kai_market",
       "voice_contract_file": null,
-      "action_ids": [
-        "analysis.back_to_history",
-        "analysis.cancel_active",
-        "analysis.confirm_preview",
-        "analysis.open_debate_tab",
-        "analysis.open_detailed_tab",
-        "analysis.open_summary_tab",
-        "analysis.resume_active",
-        "analysis.start",
-        "market.sectors.show_all",
-        "market.sectors.show_day",
-        "market.sectors.show_highlights",
-        "market.sectors.show_week",
-        "market.stock.quote.retry",
-        "market.stocks.retry",
-        "route.back",
-        "route.kai_home",
-        "route.kai_portfolio_allocation",
-        "route.kai_portfolio_holdings",
-        "route.kai_portfolio_performance",
-        "route.kai_portfolio_sources"
-      ],
-      "action_coverage": "inherited",
+      "action_ids": [],
+      "action_coverage": "none",
       "delegation_policy": {
-        "mode": "no_delegation",
+        "mode": "block_delegation",
         "allowed_delegate_agent_ids": []
       },
-      "trust_boundary": "vault",
+      "trust_boundary": "none",
       "native_surface_id": "native-route-kai-home"
     },
     {
-      "route_pattern": "/one/kai?tab=analysis",
-      "page_file": "app/one/kai/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
-      "instruction_id": "route.one.kai",
-      "context_policy": "publish",
+      "route_pattern": "/one/kai/analysis",
+      "page_file": "app/one/kai/analysis/page.tsx",
+      "route_mode": "redirect",
+      "orchestration_class": "transitional",
+      "instruction_id": "route.one.kai.analysis",
+      "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.one.kai.analysis",
         "purpose": "Help the person understand and use the analysis screen through its generated controls.",
@@ -2385,290 +3147,22 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-        "next_route": "/one/kai?tab=analysis",
-        "return_policy": "stay",
-        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
-      },
-      "interaction_layer_policy": {
-        "allowed_families": []
-      },
-      "canonical_screen": "kai_analysis",
-      "voice_contract_file": null,
-      "action_ids": [
-        "analysis.back_to_history",
-        "analysis.cancel_active",
-        "analysis.confirm_preview",
-        "analysis.open_debate_tab",
-        "analysis.open_detailed_tab",
-        "analysis.open_summary_tab",
-        "analysis.resume_active",
-        "analysis.start",
-        "market.sectors.show_all",
-        "market.sectors.show_day",
-        "market.sectors.show_highlights",
-        "market.sectors.show_week",
-        "market.stock.quote.retry",
-        "market.stocks.retry",
-        "route.analysis_history",
-        "route.back",
-        "route.kai_analysis",
-        "route.kai_home",
-        "route.kai_portfolio_allocation",
-        "route.kai_portfolio_holdings",
-        "route.kai_portfolio_performance",
-        "route.kai_portfolio_sources"
-      ],
-      "action_coverage": "inherited",
-      "delegation_policy": {
-        "mode": "no_delegation",
-        "allowed_delegate_agent_ids": []
-      },
-      "trust_boundary": "vault",
-      "native_surface_id": "native-route-kai-home"
-    },
-    {
-      "route_pattern": "/one/kai?tab=analysis&focus=active",
-      "page_file": "app/one/kai/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
-      "instruction_id": "route.one.kai",
-      "context_policy": "publish",
-      "voice_playbook": {
-        "playbook_id": "route.one.kai.analysis",
-        "purpose": "Help the person understand and use the analysis screen through its generated controls.",
-        "screen": "kai_analysis",
-        "entry_cue": "",
-        "proactivity": "ambient",
-        "primary_action_id": null,
-        "happy_path_action_ids": [],
-        "required_inputs": [],
-        "recoveries": {
-          "blocked": "Explain the current guard and retain the goal.",
-          "cancelled": "Respect the cancellation and retain a safe next step.",
-          "failed": "Acknowledge the failure without claiming completion.",
-          "timeout": "Retain the goal and offer one safe retry.",
-          "callback_error": "Return to the verified callback recovery path without claiming success.",
-          "route_mismatch": "Use the verified current route and its generated actions only."
-        },
-        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-        "next_route": "/one/kai?tab=analysis",
-        "return_policy": "stay",
-        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
-      },
-      "interaction_layer_policy": {
-        "allowed_families": []
-      },
-      "canonical_screen": "kai_analysis",
-      "voice_contract_file": null,
-      "action_ids": [
-        "analysis.back_to_history",
-        "analysis.cancel_active",
-        "analysis.confirm_preview",
-        "analysis.open_debate_tab",
-        "analysis.open_detailed_tab",
-        "analysis.open_summary_tab",
-        "analysis.resume_active",
-        "analysis.start",
-        "market.sectors.show_all",
-        "market.sectors.show_day",
-        "market.sectors.show_highlights",
-        "market.sectors.show_week",
-        "market.stock.quote.retry",
-        "market.stocks.retry",
-        "route.analysis_history",
-        "route.back",
-        "route.kai_analysis",
-        "route.kai_home",
-        "route.kai_portfolio_allocation",
-        "route.kai_portfolio_holdings",
-        "route.kai_portfolio_performance",
-        "route.kai_portfolio_sources"
-      ],
-      "action_coverage": "inherited",
-      "delegation_policy": {
-        "mode": "no_delegation",
-        "allowed_delegate_agent_ids": []
-      },
-      "trust_boundary": "vault",
-      "native_surface_id": "native-route-kai-home"
-    },
-    {
-      "route_pattern": "/one/kai?tab=analysis&view=history",
-      "page_file": "app/one/kai/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
-      "instruction_id": "route.one.kai",
-      "context_policy": "publish",
-      "voice_playbook": {
-        "playbook_id": "route.one.kai.analysis",
-        "purpose": "Help the person understand and use the analysis screen through its generated controls.",
-        "screen": "kai_analysis",
-        "entry_cue": "",
-        "proactivity": "ambient",
-        "primary_action_id": null,
-        "happy_path_action_ids": [],
-        "required_inputs": [],
-        "recoveries": {
-          "blocked": "Explain the current guard and retain the goal.",
-          "cancelled": "Respect the cancellation and retain a safe next step.",
-          "failed": "Acknowledge the failure without claiming completion.",
-          "timeout": "Retain the goal and offer one safe retry.",
-          "callback_error": "Return to the verified callback recovery path without claiming success.",
-          "route_mismatch": "Use the verified current route and its generated actions only."
-        },
-        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-        "next_route": "/one/kai?tab=analysis",
-        "return_policy": "stay",
-        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
-      },
-      "interaction_layer_policy": {
-        "allowed_families": []
-      },
-      "canonical_screen": "kai_analysis",
-      "voice_contract_file": null,
-      "action_ids": [
-        "analysis.back_to_history",
-        "analysis.cancel_active",
-        "analysis.confirm_preview",
-        "analysis.open_debate_tab",
-        "analysis.open_detailed_tab",
-        "analysis.open_summary_tab",
-        "analysis.resume_active",
-        "analysis.start",
-        "market.sectors.show_all",
-        "market.sectors.show_day",
-        "market.sectors.show_highlights",
-        "market.sectors.show_week",
-        "market.stock.quote.retry",
-        "market.stocks.retry",
-        "route.analysis_history",
-        "route.back",
-        "route.kai_analysis",
-        "route.kai_home",
-        "route.kai_portfolio_allocation",
-        "route.kai_portfolio_holdings",
-        "route.kai_portfolio_performance",
-        "route.kai_portfolio_sources"
-      ],
-      "action_coverage": "inherited",
-      "delegation_policy": {
-        "mode": "no_delegation",
-        "allowed_delegate_agent_ids": []
-      },
-      "trust_boundary": "vault",
-      "native_surface_id": "native-route-kai-home"
-    },
-    {
-      "route_pattern": "/one/kai?tab=portfolio",
-      "page_file": "app/one/kai/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
-      "instruction_id": "route.one.kai",
-      "context_policy": "publish",
-      "voice_playbook": {
-        "playbook_id": "route.kai.dashboard",
-        "purpose": "Help the person understand and use the dashboard screen through its generated controls.",
-        "screen": "kai_portfolio_dashboard",
-        "entry_cue": "",
-        "proactivity": "ambient",
-        "primary_action_id": null,
-        "happy_path_action_ids": [],
-        "required_inputs": [],
-        "recoveries": {
-          "blocked": "Explain the current guard and retain the goal.",
-          "cancelled": "Respect the cancellation and retain a safe next step.",
-          "failed": "Acknowledge the failure without claiming completion.",
-          "timeout": "Retain the goal and offer one safe retry.",
-          "callback_error": "Return to the verified callback recovery path without claiming success.",
-          "route_mismatch": "Use the verified current route and its generated actions only."
-        },
-        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-        "next_route": null,
+        "next_route": "/one/finance?tab=analysis",
         "return_policy": "navigate",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
       "interaction_layer_policy": {
         "allowed_families": []
       },
-      "canonical_screen": "kai_portfolio_dashboard",
-      "voice_contract_file": null,
-      "action_ids": [
-        "analysis.back_to_history",
-        "analysis.cancel_active",
-        "analysis.confirm_preview",
-        "analysis.open_debate_tab",
-        "analysis.open_detailed_tab",
-        "analysis.open_summary_tab",
-        "analysis.resume_active",
-        "analysis.start",
-        "market.sectors.show_all",
-        "market.sectors.show_day",
-        "market.sectors.show_highlights",
-        "market.sectors.show_week",
-        "market.stock.quote.retry",
-        "market.stocks.retry",
-        "route.back",
-        "route.kai_home",
-        "route.kai_portfolio_allocation",
-        "route.kai_portfolio_holdings",
-        "route.kai_portfolio_performance",
-        "route.kai_portfolio_sources"
-      ],
-      "action_coverage": "inherited",
-      "delegation_policy": {
-        "mode": "no_delegation",
-        "allowed_delegate_agent_ids": []
-      },
-      "trust_boundary": "vault",
-      "native_surface_id": "native-route-kai-home"
-    },
-    {
-      "route_pattern": "/one/kai/analysis",
-      "page_file": "app/one/kai/analysis/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
-      "instruction_id": "route.one.kai.analysis",
-      "context_policy": "minimal",
-      "voice_playbook": {
-        "playbook_id": "route.one.kai.analysis",
-        "purpose": "Help the person understand and use the analysis screen through its generated controls.",
-        "screen": "kai_analysis",
-        "entry_cue": "",
-        "proactivity": "ambient",
-        "primary_action_id": null,
-        "happy_path_action_ids": [],
-        "required_inputs": [],
-        "recoveries": {
-          "blocked": "Explain the current guard and retain the goal.",
-          "cancelled": "Respect the cancellation and retain a safe next step.",
-          "failed": "Acknowledge the failure without claiming completion.",
-          "timeout": "Retain the goal and offer one safe retry.",
-          "callback_error": "Return to the verified callback recovery path without claiming success.",
-          "route_mismatch": "Use the verified current route and its generated actions only."
-        },
-        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-        "next_route": "/one/kai?tab=analysis",
-        "return_policy": "stay",
-        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
-      },
-      "interaction_layer_policy": {
-        "allowed_families": []
-      },
       "canonical_screen": "kai_analysis",
-      "voice_contract_file": "app/one/kai/analysis/page.voice-action-contract.json",
-      "action_ids": [
-        "analysis.cancel_active",
-        "analysis.resume_active",
-        "analysis.start",
-        "route.analysis_history",
-        "route.kai_analysis"
-      ],
-      "action_coverage": "inherited",
+      "voice_contract_file": null,
+      "action_ids": [],
+      "action_coverage": "none",
       "delegation_policy": {
-        "mode": "no_delegation",
+        "mode": "block_delegation",
         "allowed_delegate_agent_ids": []
       },
-      "trust_boundary": "vault",
+      "trust_boundary": "none",
       "native_surface_id": "native-route-kai-home"
     },
     {
@@ -2717,20 +3211,18 @@
     {
       "route_pattern": "/one/kai/import",
       "page_file": "app/one/kai/import/page.tsx",
-      "route_mode": "flow",
-      "orchestration_class": "interactive",
+      "route_mode": "redirect",
+      "orchestration_class": "transitional",
       "instruction_id": "route.one.kai.import",
-      "context_policy": "publish",
+      "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.one.kai.import",
         "purpose": "Help the person understand and use the import screen through its generated controls.",
         "screen": "import",
-        "entry_cue": "You can say “Open Portfolio Import” to use the primary control on this screen.",
-        "proactivity": "on_entry",
-        "primary_action_id": "route.kai_import",
-        "happy_path_action_ids": [
-          "route.kai_import"
-        ],
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
         "required_inputs": [],
         "recoveries": {
           "blocked": "Explain the current guard and retain the goal.",
@@ -2741,8 +3233,8 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-        "next_route": null,
-        "return_policy": "stay",
+        "next_route": "/one/finance/import",
+        "return_policy": "navigate",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
       "interaction_layer_policy": {
@@ -2750,12 +3242,10 @@
       },
       "canonical_screen": "import",
       "voice_contract_file": null,
-      "action_ids": [
-        "route.kai_import"
-      ],
-      "action_coverage": "inherited",
+      "action_ids": [],
+      "action_coverage": "none",
       "delegation_policy": {
-        "mode": "no_delegation",
+        "mode": "block_delegation",
         "allowed_delegate_agent_ids": []
       },
       "trust_boundary": "none",
@@ -2829,7 +3319,7 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-        "next_route": "/one/kai?tab=market",
+        "next_route": "/one/finance?tab=market",
         "return_policy": "navigate",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
@@ -2850,15 +3340,15 @@
     {
       "route_pattern": "/one/kai/news",
       "page_file": "app/one/kai/news/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
+      "route_mode": "redirect",
+      "orchestration_class": "transitional",
       "instruction_id": "route.one.kai.news",
-      "context_policy": "minimal",
+      "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.one.kai.news",
         "purpose": "Help the person read current market headlines through the visible Market News workspace.",
         "screen": "kai_market_news",
-        "entry_cue": "Your latest market headlines are ready to read.",
+        "entry_cue": "",
         "proactivity": "ambient",
         "primary_action_id": null,
         "happy_path_action_ids": [],
@@ -2872,7 +3362,7 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "Headlines are read only from the current Market News page; external articles open through their visible links.",
-        "next_route": "/one/kai?tab=market",
+        "next_route": "/one/finance/news",
         "return_policy": "navigate",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
@@ -2881,12 +3371,10 @@
       },
       "canonical_screen": "kai_market_news",
       "voice_contract_file": null,
-      "action_ids": [
-        "route.kai_news"
-      ],
-      "action_coverage": "inherited",
+      "action_ids": [],
+      "action_coverage": "none",
       "delegation_policy": {
-        "mode": "no_delegation",
+        "mode": "block_delegation",
         "allowed_delegate_agent_ids": []
       },
       "trust_boundary": "none",
@@ -2960,7 +3448,7 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "The compatibility redirect has no completion authority.",
-        "next_route": "/one/kai?tab=portfolio",
+        "next_route": "/one/finance?tab=portfolio",
         "return_policy": "navigate",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
@@ -3046,7 +3534,7 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-        "next_route": "/one/kai?tab=portfolio",
+        "next_route": "/one/finance?tab=portfolio",
         "return_policy": "stay",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
@@ -3067,10 +3555,10 @@
     {
       "route_pattern": "/one/kai/portfolio/allocation",
       "page_file": "app/one/kai/portfolio/allocation/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
+      "route_mode": "redirect",
+      "orchestration_class": "transitional",
       "instruction_id": "route.one.kai.portfolio.allocation",
-      "context_policy": "minimal",
+      "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.one.kai.portfolio.allocation",
         "purpose": "Review portfolio allocation using only real source-backed composition.",
@@ -3089,7 +3577,7 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "The route is read-only unless a visible source-authorized control is selected.",
-        "next_route": "/one/kai?tab=portfolio",
+        "next_route": "/one/finance/portfolio/allocation",
         "return_policy": "navigate",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
@@ -3098,12 +3586,10 @@
       },
       "canonical_screen": "kai_portfolio_allocation",
       "voice_contract_file": null,
-      "action_ids": [
-        "route.kai_portfolio_allocation"
-      ],
-      "action_coverage": "inherited",
+      "action_ids": [],
+      "action_coverage": "none",
       "delegation_policy": {
-        "mode": "no_delegation",
+        "mode": "block_delegation",
         "allowed_delegate_agent_ids": []
       },
       "trust_boundary": "none",
@@ -3112,10 +3598,10 @@
     {
       "route_pattern": "/one/kai/portfolio/analysis",
       "page_file": "app/one/kai/portfolio/analysis/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
+      "route_mode": "redirect",
+      "orchestration_class": "transitional",
       "instruction_id": "route.one.kai.portfolio.analysis",
-      "context_policy": "minimal",
+      "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.one.kai.portfolio.analysis",
         "purpose": "Review saved portfolio facts, request an Agent One analysis, or explicitly introduce a verified human advisor.",
@@ -3134,7 +3620,7 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "Source coverage is input coverage, not model accuracy. Advisor contact, full Finance snapshot, connection, Calendar and recurring payment each retain their explicit approval and provider-evidence boundary; opening a workspace completes none of them.",
-        "next_route": "/one/kai?tab=portfolio",
+        "next_route": "/one/finance/portfolio/analysis",
         "return_policy": "navigate",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
@@ -3143,25 +3629,22 @@
       },
       "canonical_screen": "kai_portfolio_analysis",
       "voice_contract_file": null,
-      "action_ids": [
-        "finance.advisor.recommend",
-        "route.kai_portfolio_analysis"
-      ],
-      "action_coverage": "inherited",
+      "action_ids": [],
+      "action_coverage": "none",
       "delegation_policy": {
-        "mode": "no_delegation",
+        "mode": "block_delegation",
         "allowed_delegate_agent_ids": []
       },
-      "trust_boundary": "vault",
+      "trust_boundary": "none",
       "native_surface_id": "native-route-kai-portfolio-analysis"
     },
     {
       "route_pattern": "/one/kai/portfolio/holdings",
       "page_file": "app/one/kai/portfolio/holdings/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
+      "route_mode": "redirect",
+      "orchestration_class": "transitional",
       "instruction_id": "route.one.kai.portfolio.holdings",
-      "context_policy": "minimal",
+      "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.one.kai.portfolio.holdings",
         "purpose": "Review the positions in the active portfolio without exposing the Finance tab pager.",
@@ -3180,7 +3663,7 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "The route exposes read and source-authorized holding controls only.",
-        "next_route": "/one/kai?tab=portfolio",
+        "next_route": "/one/finance/portfolio/holdings",
         "return_policy": "navigate",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
@@ -3189,12 +3672,10 @@
       },
       "canonical_screen": "kai_portfolio_holdings",
       "voice_contract_file": null,
-      "action_ids": [
-        "route.kai_portfolio_holdings"
-      ],
-      "action_coverage": "inherited",
+      "action_ids": [],
+      "action_coverage": "none",
       "delegation_policy": {
-        "mode": "no_delegation",
+        "mode": "block_delegation",
         "allowed_delegate_agent_ids": []
       },
       "trust_boundary": "none",
@@ -3203,10 +3684,10 @@
     {
       "route_pattern": "/one/kai/portfolio/performance",
       "page_file": "app/one/kai/portfolio/performance/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
+      "route_mode": "redirect",
+      "orchestration_class": "transitional",
       "instruction_id": "route.one.kai.portfolio.performance",
-      "context_policy": "minimal",
+      "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.one.kai.portfolio.performance",
         "purpose": "Review source-backed portfolio value and performance evidence.",
@@ -3225,7 +3706,7 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "The route never fabricates a time series when source history is unavailable.",
-        "next_route": "/one/kai?tab=portfolio",
+        "next_route": "/one/finance/portfolio/performance",
         "return_policy": "navigate",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
@@ -3234,12 +3715,10 @@
       },
       "canonical_screen": "kai_portfolio_performance",
       "voice_contract_file": null,
-      "action_ids": [
-        "route.kai_portfolio_performance"
-      ],
-      "action_coverage": "inherited",
+      "action_ids": [],
+      "action_coverage": "none",
       "delegation_policy": {
-        "mode": "no_delegation",
+        "mode": "block_delegation",
         "allowed_delegate_agent_ids": []
       },
       "trust_boundary": "none",
@@ -3248,10 +3727,10 @@
     {
       "route_pattern": "/one/kai/portfolio/sources",
       "page_file": "app/one/kai/portfolio/sources/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
+      "route_mode": "redirect",
+      "orchestration_class": "transitional",
       "instruction_id": "route.one.kai.portfolio.sources",
-      "context_policy": "minimal",
+      "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.one.kai.portfolio.sources",
         "purpose": "Choose and manage the active portfolio source.",
@@ -3270,7 +3749,7 @@
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
         "completion_boundary": "Source changes settle only after the existing portfolio source service confirms them.",
-        "next_route": "/one/kai?tab=portfolio",
+        "next_route": "/one/finance/portfolio/sources",
         "return_policy": "navigate",
         "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
       },
@@ -3279,12 +3758,10 @@
       },
       "canonical_screen": "kai_portfolio_sources",
       "voice_contract_file": null,
-      "action_ids": [
-        "route.kai_portfolio_sources"
-      ],
-      "action_coverage": "inherited",
+      "action_ids": [],
+      "action_coverage": "none",
       "delegation_policy": {
-        "mode": "no_delegation",
+        "mode": "block_delegation",
         "allowed_delegate_agent_ids": []
       },
       "trust_boundary": "none",
@@ -5144,6 +5621,53 @@
       "native_surface_id": "native-route-profile"
     },
     {
+      "route_pattern": "/one/profile/preferences/finance",
+      "page_file": "app/one/profile/preferences/finance/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.profile.preferences.finance",
+      "context_policy": "minimal",
+      "voice_playbook": {
+        "playbook_id": "route.profile.preferences.finance",
+        "purpose": "Help the person understand and use the finance screen through its generated controls.",
+        "screen": "profile_preferences",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain the current guard and retain the goal.",
+          "cancelled": "Respect the cancellation and retain a safe next step.",
+          "failed": "Acknowledge the failure without claiming completion.",
+          "timeout": "Retain the goal and offer one safe retry.",
+          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
+        "next_route": null,
+        "return_policy": "stay",
+        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "profile_preferences",
+      "voice_contract_file": null,
+      "action_ids": [
+        "help.open_examples",
+        "route.profile_preferences_panel",
+        "route.voice_settings"
+      ],
+      "action_coverage": "none",
+      "delegation_policy": {
+        "mode": "no_delegation",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "none",
+      "native_surface_id": "native-route-profile"
+    },
+    {
       "route_pattern": "/one/profile/preferences/gemini",
       "page_file": "app/one/profile/preferences/gemini/page.tsx",
       "route_mode": "standard",
@@ -6059,9 +6583,9 @@
         "playbook_id": "route.one.setup",
         "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
         "screen": "one_setup_hub",
-        "entry_cue": "Choose your setup options, then Continue to the optional memory import.",
+        "entry_cue": "Name your agent, connect what helps today, pick a style, then finish setup.",
         "proactivity": "on_entry",
-        "primary_action_id": "setup.open_cloud",
+        "primary_action_id": "setup.hub_continue",
         "happy_path_action_ids": [
           "setup.open_cloud",
           "setup.open_gmail",
@@ -7293,13 +7817,13 @@
     {
       "route_pattern": "/r/[slug]",
       "page_file": "app/r/[slug]/page.tsx",
-      "route_mode": "redirect",
+      "route_mode": "hidden",
       "orchestration_class": "transitional",
       "instruction_id": "route.r.slug",
       "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.r.slug",
-        "purpose": "Explain that the referral link is being opened and the person is being taken into sign-in.",
+        "purpose": "Introduce One and let the visitor explore the introduction or sign in.",
         "screen": "app",
         "entry_cue": "",
         "proactivity": "ambient",
@@ -7327,7 +7851,7 @@
       "action_ids": [],
       "action_coverage": "none",
       "delegation_policy": {
-        "mode": "block_delegation",
+        "mode": "no_delegation",
         "allowed_delegate_agent_ids": []
       },
       "trust_boundary": "none",

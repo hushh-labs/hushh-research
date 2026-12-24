@@ -781,7 +781,7 @@
         "source_sha256": "f14c890e4da136e0814df8ae67faf97835f2120edbfc2e4e34df1b044a91f5b2"
       },
       {
-        "key": "module_size|consent-protocol/api/routes/kai/gmail.py||module exceeds the advisory operon budget",
+        "key": "module_size|consent-protocol/api/routes/finance/gmail.py||module exceeds the advisory operon budget",
         "selection": "incoming exact",
         "source_sha256": "3bcfa8a2b5f8467ff763c8c71900eda51ecbf6c20bd523dc8fdd3d2d37032999"
       },
@@ -5342,208 +5342,208 @@
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/api/routes/kai/analyze.py|analyze_ticker|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/api/routes/finance/analyze.py|analyze_ticker|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/api/routes/kai/analyze.py",
+      "path": "consent-protocol/api/routes/finance/analyze.py",
       "symbol": "analyze_ticker",
       "value": 83
     },
     {
       "detail": "class exceeds the advisory operon budget",
-      "key": "class_size|consent-protocol/api/routes/kai/analyze_run_store.py|KaiRunStore|class exceeds the advisory operon budget",
+      "key": "class_size|consent-protocol/api/routes/finance/analyze_run_store.py|KaiRunStore|class exceeds the advisory operon budget",
       "kind": "class_size",
       "limit": 250,
-      "path": "consent-protocol/api/routes/kai/analyze_run_store.py",
+      "path": "consent-protocol/api/routes/finance/analyze_run_store.py",
       "symbol": "KaiRunStore",
       "value": 327
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/api/routes/kai/analyze_run_store.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/api/routes/finance/analyze_run_store.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/api/routes/kai/analyze_run_store.py",
+      "path": "consent-protocol/api/routes/finance/analyze_run_store.py",
       "symbol": null,
       "value": 848
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/api/routes/kai/chat.py|analyze_portfolio_loser|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/api/routes/finance/chat.py|analyze_portfolio_loser|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/api/routes/kai/chat.py",
+      "path": "consent-protocol/api/routes/finance/chat.py",
       "symbol": "analyze_portfolio_loser",
       "value": 83
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/api/routes/kai/gmail.py|gmail_live_receipt_scan|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/api/routes/finance/gmail.py|gmail_live_receipt_scan|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/api/routes/kai/gmail.py",
+      "path": "consent-protocol/api/routes/finance/gmail.py",
       "symbol": "gmail_live_receipt_scan",
       "value": 105
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/api/routes/kai/gmail.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/api/routes/finance/gmail.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/api/routes/kai/gmail.py",
+      "path": "consent-protocol/api/routes/finance/gmail.py",
       "symbol": null,
       "value": 973
     },
     {
       "detail": "class exceeds the advisory operon budget",
-      "key": "class_size|consent-protocol/api/routes/kai/import_run_manager.py|KaiPortfolioImportRunManager|class exceeds the advisory operon budget",
+      "key": "class_size|consent-protocol/api/routes/finance/import_run_manager.py|KaiPortfolioImportRunManager|class exceeds the advisory operon budget",
       "kind": "class_size",
       "limit": 250,
-      "path": "consent-protocol/api/routes/kai/import_run_manager.py",
+      "path": "consent-protocol/api/routes/finance/import_run_manager.py",
       "symbol": "KaiPortfolioImportRunManager",
       "value": 369
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/api/routes/kai/import_run_manager.py|_run_worker|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/api/routes/finance/import_run_manager.py|_run_worker|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/api/routes/kai/import_run_manager.py",
+      "path": "consent-protocol/api/routes/finance/import_run_manager.py",
       "symbol": "_run_worker",
       "value": 108
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/api/routes/kai/import_run_manager.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/api/routes/finance/import_run_manager.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/api/routes/kai/import_run_manager.py",
+      "path": "consent-protocol/api/routes/finance/import_run_manager.py",
       "symbol": null,
       "value": 533
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/api/routes/kai/losers.py|_build_deterministic_optimization_fallback|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/api/routes/finance/losers.py|_build_deterministic_optimization_fallback|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/api/routes/kai/losers.py",
+      "path": "consent-protocol/api/routes/finance/losers.py",
       "symbol": "_build_deterministic_optimization_fallback",
       "value": 260
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/api/routes/kai/losers.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/api/routes/finance/losers.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/api/routes/kai/losers.py",
+      "path": "consent-protocol/api/routes/finance/losers.py",
       "symbol": null,
       "value": 1015
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/api/routes/kai/market_insights.py|_build_signals|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/api/routes/finance/market_insights.py|_build_signals|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/api/routes/kai/market_insights.py",
+      "path": "consent-protocol/api/routes/finance/market_insights.py",
       "symbol": "_build_signals",
       "value": 917
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/api/routes/kai/market_insights.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/api/routes/finance/market_insights.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/api/routes/kai/market_insights.py",
+      "path": "consent-protocol/api/routes/finance/market_insights.py",
       "symbol": null,
       "value": 3670
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/api/routes/kai/plaid_vault.py|vault_snapshot|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/api/routes/finance/plaid_vault.py|vault_snapshot|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/api/routes/kai/plaid_vault.py",
+      "path": "consent-protocol/api/routes/finance/plaid_vault.py",
       "symbol": "vault_snapshot",
       "value": 90
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/api/routes/kai/plaid_vault.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/api/routes/finance/plaid_vault.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/api/routes/kai/plaid_vault.py",
+      "path": "consent-protocol/api/routes/finance/plaid_vault.py",
       "symbol": null,
       "value": 642
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/api/routes/kai/portfolio.py|_aggregate_holdings_by_symbol|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/api/routes/finance/portfolio.py|_aggregate_holdings_by_symbol|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/api/routes/kai/portfolio.py",
+      "path": "consent-protocol/api/routes/finance/portfolio.py",
       "symbol": "_aggregate_holdings_by_symbol",
       "value": 578
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/api/routes/kai/portfolio.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/api/routes/finance/portfolio.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/api/routes/kai/portfolio.py",
+      "path": "consent-protocol/api/routes/finance/portfolio.py",
       "symbol": null,
       "value": 3540
     },
     {
       "detail": "class exceeds the advisory operon budget",
-      "key": "class_size|consent-protocol/api/routes/kai/run_manager.py|KaiAnalyzeRunManager|class exceeds the advisory operon budget",
+      "key": "class_size|consent-protocol/api/routes/finance/run_manager.py|KaiAnalyzeRunManager|class exceeds the advisory operon budget",
       "kind": "class_size",
       "limit": 250,
-      "path": "consent-protocol/api/routes/kai/run_manager.py",
+      "path": "consent-protocol/api/routes/finance/run_manager.py",
       "symbol": "KaiAnalyzeRunManager",
       "value": 537
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/api/routes/kai/run_manager.py|_run_worker|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/api/routes/finance/run_manager.py|_run_worker|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/api/routes/kai/run_manager.py",
+      "path": "consent-protocol/api/routes/finance/run_manager.py",
       "symbol": "_run_worker",
       "value": 140
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/api/routes/kai/run_manager.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/api/routes/finance/run_manager.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/api/routes/kai/run_manager.py",
+      "path": "consent-protocol/api/routes/finance/run_manager.py",
       "symbol": null,
       "value": 745
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/api/routes/kai/stream.py|_merge_ria_pick_package_context|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/api/routes/finance/stream.py|_merge_ria_pick_package_context|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/api/routes/kai/stream.py",
+      "path": "consent-protocol/api/routes/finance/stream.py",
       "symbol": "_merge_ria_pick_package_context",
       "value": 1430
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/api/routes/kai/stream.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/api/routes/finance/stream.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/api/routes/kai/stream.py",
+      "path": "consent-protocol/api/routes/finance/stream.py",
       "symbol": null,
       "value": 3047
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/api/routes/kai/support.py|send_support_message|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/api/routes/finance/support.py|send_support_message|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/api/routes/kai/support.py",
+      "path": "consent-protocol/api/routes/finance/support.py",
       "symbol": "send_support_message",
       "value": 82
     },
@@ -6387,64 +6387,64 @@
     },
     {
       "detail": "class exceeds the advisory operon budget",
-      "key": "class_size|consent-protocol/hushh_mcp/agents/kai/debate_engine.py|DebateEngine|class exceeds the advisory operon budget",
+      "key": "class_size|consent-protocol/hushh_mcp/agents/finance/debate_engine.py|DebateEngine|class exceeds the advisory operon budget",
       "kind": "class_size",
       "limit": 250,
-      "path": "consent-protocol/hushh_mcp/agents/kai/debate_engine.py",
+      "path": "consent-protocol/hushh_mcp/agents/finance/debate_engine.py",
       "symbol": "DebateEngine",
       "value": 1148
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/hushh_mcp/agents/kai/debate_engine.py|_build_agent_prompt|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/hushh_mcp/agents/finance/debate_engine.py|_build_agent_prompt|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/hushh_mcp/agents/kai/debate_engine.py",
+      "path": "consent-protocol/hushh_mcp/agents/finance/debate_engine.py",
       "symbol": "_build_agent_prompt",
       "value": 311
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/hushh_mcp/agents/kai/debate_engine.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/hushh_mcp/agents/finance/debate_engine.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/hushh_mcp/agents/kai/debate_engine.py",
+      "path": "consent-protocol/hushh_mcp/agents/finance/debate_engine.py",
       "symbol": null,
       "value": 1299
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/hushh_mcp/agents/kai/fundamental_agent.py|analyze|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/hushh_mcp/agents/finance/fundamental_agent.py|analyze|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/hushh_mcp/agents/kai/fundamental_agent.py",
+      "path": "consent-protocol/hushh_mcp/agents/finance/fundamental_agent.py",
       "symbol": "analyze",
       "value": 164
     },
     {
       "detail": "class exceeds the advisory operon budget",
-      "key": "class_size|consent-protocol/hushh_mcp/agents/kai/renaissance_agent.py|RenaissanceAgent|class exceeds the advisory operon budget",
+      "key": "class_size|consent-protocol/hushh_mcp/agents/finance/renaissance_agent.py|RenaissanceAgent|class exceeds the advisory operon budget",
       "kind": "class_size",
       "limit": 250,
-      "path": "consent-protocol/hushh_mcp/agents/kai/renaissance_agent.py",
+      "path": "consent-protocol/hushh_mcp/agents/finance/renaissance_agent.py",
       "symbol": "RenaissanceAgent",
       "value": 269
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/hushh_mcp/agents/kai/sentiment_agent.py|analyze|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/hushh_mcp/agents/finance/sentiment_agent.py|analyze|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/hushh_mcp/agents/kai/sentiment_agent.py",
+      "path": "consent-protocol/hushh_mcp/agents/finance/sentiment_agent.py",
       "symbol": "analyze",
       "value": 144
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/hushh_mcp/agents/kai/valuation_agent.py|analyze|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/hushh_mcp/agents/finance/valuation_agent.py|analyze|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/hushh_mcp/agents/kai/valuation_agent.py",
+      "path": "consent-protocol/hushh_mcp/agents/finance/valuation_agent.py",
       "symbol": "analyze",
       "value": 121
     },
@@ -6702,28 +6702,28 @@
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/hushh_mcp/kai_import/extract_v2.py|run_stream_pass_v2|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/hushh_mcp/finance_import/extract_v2.py|run_stream_pass_v2|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/hushh_mcp/kai_import/extract_v2.py",
+      "path": "consent-protocol/hushh_mcp/finance_import/extract_v2.py",
       "symbol": "run_stream_pass_v2",
       "value": 263
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/hushh_mcp/kai_import/extract_v2.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/hushh_mcp/finance_import/extract_v2.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/hushh_mcp/kai_import/extract_v2.py",
+      "path": "consent-protocol/hushh_mcp/finance_import/extract_v2.py",
       "symbol": null,
       "value": 588
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/hushh_mcp/kai_import/normalize_v2.py|build_financial_analytics_v2|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/hushh_mcp/finance_import/normalize_v2.py|build_financial_analytics_v2|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/hushh_mcp/kai_import/normalize_v2.py",
+      "path": "consent-protocol/hushh_mcp/finance_import/normalize_v2.py",
       "symbol": "build_financial_analytics_v2",
       "value": 138
     },
@@ -7460,55 +7460,55 @@
     },
     {
       "detail": "operon imports agent, tool, concrete service, or database code",
-      "key": "dependency_direction|consent-protocol/hushh_mcp/operons/kai/fetchers.py|hushh_mcp.services.fmp_call_budget|operon imports agent, tool, concrete service, or database code",
+      "key": "dependency_direction|consent-protocol/hushh_mcp/operons/finance/fetchers.py|hushh_mcp.services.fmp_call_budget|operon imports agent, tool, concrete service, or database code",
       "kind": "dependency_direction",
       "limit": null,
-      "path": "consent-protocol/hushh_mcp/operons/kai/fetchers.py",
+      "path": "consent-protocol/hushh_mcp/operons/finance/fetchers.py",
       "symbol": "hushh_mcp.services.fmp_call_budget",
       "value": null
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/hushh_mcp/operons/kai/fetchers.py|fetch_market_data_batch|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/hushh_mcp/operons/finance/fetchers.py|fetch_market_data_batch|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/hushh_mcp/operons/kai/fetchers.py",
+      "path": "consent-protocol/hushh_mcp/operons/finance/fetchers.py",
       "symbol": "fetch_market_data_batch",
       "value": 286
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/hushh_mcp/operons/kai/fetchers.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/hushh_mcp/operons/finance/fetchers.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/hushh_mcp/operons/kai/fetchers.py",
+      "path": "consent-protocol/hushh_mcp/operons/finance/fetchers.py",
       "symbol": null,
       "value": 1777
     },
     {
       "detail": "operon imports agent, tool, concrete service, or database code",
-      "key": "dependency_direction|consent-protocol/hushh_mcp/operons/kai/llm.py|hushh_mcp.agents.kai.runtime|operon imports agent, tool, concrete service, or database code",
+      "key": "dependency_direction|consent-protocol/hushh_mcp/operons/finance/llm.py|hushh_mcp.agents.finance.runtime|operon imports agent, tool, concrete service, or database code",
       "kind": "dependency_direction",
       "limit": null,
-      "path": "consent-protocol/hushh_mcp/operons/kai/llm.py",
-      "symbol": "hushh_mcp.agents.kai.runtime",
+      "path": "consent-protocol/hushh_mcp/operons/finance/llm.py",
+      "symbol": "hushh_mcp.agents.finance.runtime",
       "value": null
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/hushh_mcp/operons/kai/llm.py|analyze_sentiment_with_gemini|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/hushh_mcp/operons/finance/llm.py|analyze_sentiment_with_gemini|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/hushh_mcp/operons/kai/llm.py",
+      "path": "consent-protocol/hushh_mcp/operons/finance/llm.py",
       "symbol": "analyze_sentiment_with_gemini",
       "value": 221
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/hushh_mcp/operons/kai/llm.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/hushh_mcp/operons/finance/llm.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/hushh_mcp/operons/kai/llm.py",
+      "path": "consent-protocol/hushh_mcp/operons/finance/llm.py",
       "symbol": null,
       "value": 1084
     },
@@ -10655,46 +10655,46 @@
     },
     {
       "detail": "class exceeds the advisory operon budget",
-      "key": "class_size|consent-protocol/hushh_mcp/services/kai_chat_service.py|KaiChatService|class exceeds the advisory operon budget",
+      "key": "class_size|consent-protocol/hushh_mcp/services/finance_chat_service.py|KaiChatService|class exceeds the advisory operon budget",
       "kind": "class_size",
       "limit": 250,
-      "path": "consent-protocol/hushh_mcp/services/kai_chat_service.py",
+      "path": "consent-protocol/hushh_mcp/services/finance_chat_service.py",
       "symbol": "KaiChatService",
       "value": 1006
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/hushh_mcp/services/kai_chat_service.py|_check_data_completeness|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/hushh_mcp/services/finance_chat_service.py|_check_data_completeness|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/hushh_mcp/services/kai_chat_service.py",
+      "path": "consent-protocol/hushh_mcp/services/finance_chat_service.py",
       "symbol": "_check_data_completeness",
       "value": 174
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/hushh_mcp/services/kai_chat_service.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/hushh_mcp/services/finance_chat_service.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/hushh_mcp/services/kai_chat_service.py",
+      "path": "consent-protocol/hushh_mcp/services/finance_chat_service.py",
       "symbol": null,
       "value": 1128
     },
     {
       "detail": "class exceeds the advisory operon budget",
-      "key": "class_size|consent-protocol/hushh_mcp/services/kai_invite_email_service.py|KaiInviteEmailService|class exceeds the advisory operon budget",
+      "key": "class_size|consent-protocol/hushh_mcp/services/finance_invite_email_service.py|KaiInviteEmailService|class exceeds the advisory operon budget",
       "kind": "class_size",
       "limit": 250,
-      "path": "consent-protocol/hushh_mcp/services/kai_invite_email_service.py",
+      "path": "consent-protocol/hushh_mcp/services/finance_invite_email_service.py",
       "symbol": "KaiInviteEmailService",
       "value": 261
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/hushh_mcp/services/kai_invite_email_service.py|send_ria_invite|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/hushh_mcp/services/finance_invite_email_service.py|send_ria_invite|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/hushh_mcp/services/kai_invite_email_service.py",
+      "path": "consent-protocol/hushh_mcp/services/finance_invite_email_service.py",
       "symbol": "send_ria_invite",
       "value": 100
     },
@@ -14392,19 +14392,19 @@
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/tests/operons/kai/test_calculator_pure_helpers.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/tests/operons/finance/test_calculator_pure_helpers.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/tests/operons/kai/test_calculator_pure_helpers.py",
+      "path": "consent-protocol/tests/operons/finance/test_calculator_pure_helpers.py",
       "symbol": null,
       "value": 528
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/tests/operons/kai/test_calculators.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/tests/operons/finance/test_calculators.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/tests/operons/kai/test_calculators.py",
+      "path": "consent-protocol/tests/operons/finance/test_calculators.py",
       "symbol": null,
       "value": 503
     },
@@ -17119,37 +17119,37 @@
     },
     {
       "kind": "function_size",
-      "path": "consent-protocol/tests/test_kai_analyze_run_manager.py",
+      "path": "consent-protocol/tests/test_finance_analyze_run_manager.py",
       "detail": "function exceeds the advisory gene budget",
       "value": 86,
       "limit": 80,
       "symbol": "test_run_manager_stream_resume_replays_and_continues",
-      "key": "function_size|consent-protocol/tests/test_kai_analyze_run_manager.py|test_run_manager_stream_resume_replays_and_continues|function exceeds the advisory gene budget"
+      "key": "function_size|consent-protocol/tests/test_finance_analyze_run_manager.py|test_run_manager_stream_resume_replays_and_continues|function exceeds the advisory gene budget"
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/tests/test_kai_analyze_run_store.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/tests/test_finance_analyze_run_store.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/tests/test_kai_analyze_run_store.py",
+      "path": "consent-protocol/tests/test_finance_analyze_run_store.py",
       "symbol": null,
       "value": 791
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|consent-protocol/tests/test_kai_auth_matrix.py||module exceeds the advisory operon budget",
+      "key": "module_size|consent-protocol/tests/test_finance_auth_matrix.py||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "consent-protocol/tests/test_kai_auth_matrix.py",
+      "path": "consent-protocol/tests/test_finance_auth_matrix.py",
       "symbol": null,
       "value": 669
     },
     {
       "detail": "function exceeds the advisory gene budget",
-      "key": "function_size|consent-protocol/tests/test_kai_market_public_cache.py|test_concurrent_public_module_failure_degrades_without_collapsing_home|function exceeds the advisory gene budget",
+      "key": "function_size|consent-protocol/tests/test_finance_market_public_cache.py|test_concurrent_public_module_failure_degrades_without_collapsing_home|function exceeds the advisory gene budget",
       "kind": "function_size",
       "limit": 80,
-      "path": "consent-protocol/tests/test_kai_market_public_cache.py",
+      "path": "consent-protocol/tests/test_finance_market_public_cache.py",
       "symbol": "test_concurrent_public_module_failure_degrades_without_collapsing_home",
       "value": 82
     },
@@ -22009,46 +22009,46 @@
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|hushh-webapp/lib/morphy-ux/ambient-chrome.ts||module exceeds the advisory operon budget",
+      "key": "module_size|hushh-webapp/packages/morphy/src/ui/ambient-chrome.ts||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "hushh-webapp/lib/morphy-ux/ambient-chrome.ts",
+      "path": "hushh-webapp/packages/morphy/src/ui/ambient-chrome.ts",
       "symbol": null,
       "value": 613
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|hushh-webapp/lib/morphy-ux/material-ripple.tsx||module exceeds the advisory operon budget",
+      "key": "module_size|hushh-webapp/packages/morphy/src/ui/material-ripple.tsx||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "hushh-webapp/lib/morphy-ux/material-ripple.tsx",
+      "path": "hushh-webapp/packages/morphy/src/ui/material-ripple.tsx",
       "symbol": null,
       "value": 509
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|hushh-webapp/lib/morphy-ux/streaming-accordion.tsx||module exceeds the advisory operon budget",
+      "key": "module_size|hushh-webapp/packages/morphy/src/ui/streaming-accordion.tsx||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "hushh-webapp/lib/morphy-ux/streaming-accordion.tsx",
+      "path": "hushh-webapp/packages/morphy/src/ui/streaming-accordion.tsx",
       "symbol": null,
       "value": 527
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|hushh-webapp/lib/morphy-ux/ui/swipe-views.tsx||module exceeds the advisory operon budget",
+      "key": "module_size|hushh-webapp/packages/morphy/src/ui/swipe-views.tsx||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "hushh-webapp/lib/morphy-ux/ui/swipe-views.tsx",
+      "path": "hushh-webapp/packages/morphy/src/ui/swipe-views.tsx",
       "symbol": null,
       "value": 1182
     },
     {
       "detail": "module exceeds the advisory operon budget",
-      "key": "module_size|hushh-webapp/lib/morphy-ux/utils.ts||module exceeds the advisory operon budget",
+      "key": "module_size|hushh-webapp/packages/morphy/src/ui/utils.ts||module exceeds the advisory operon budget",
       "kind": "module_size",
       "limit": 500,
-      "path": "hushh-webapp/lib/morphy-ux/utils.ts",
+      "path": "hushh-webapp/packages/morphy/src/ui/utils.ts",
       "symbol": null,
       "value": 734
     },
@@ -28902,7 +28902,7 @@
         {
           "classification": "within_parent_metric",
           "detail": "module exceeds the advisory operon budget",
-          "key": "module_size|hushh-webapp/lib/morphy-ux/ui/swipe-views.tsx||module exceeds the advisory operon budget",
+          "key": "module_size|hushh-webapp/packages/morphy/src/ui/swipe-views.tsx||module exceeds the advisory operon budget",
           "kind": "module_size",
           "limit": 500,
           "multiset_slot": 0,
@@ -28910,7 +28910,7 @@
             "branch": 1143,
             "main": 1150
           },
-          "path": "hushh-webapp/lib/morphy-ux/ui/swipe-views.tsx",
+          "path": "hushh-webapp/packages/morphy/src/ui/swipe-views.tsx",
           "previous": 1143,
           "ratchet_reason": "finding worsened",
           "rationale": "Combined source metric is within the exact incoming-main size; retain both parents and pin only this occurrence-ranked slot.",
@@ -34711,7 +34711,7 @@
       {
         "after": 955,
         "before": 938,
-        "key": "module_size|consent-protocol/api/routes/kai/gmail.py||module exceeds the advisory operon budget",
+        "key": "module_size|consent-protocol/api/routes/finance/gmail.py||module exceeds the advisory operon budget",
         "lineage": "beyond_parent",
         "parent_measurements": {
           "05e5fcd17b05d8c81e5e30948547135217724d05": [
@@ -38273,7 +38273,7 @@
         },
         {
           "accepted": 1143,
-          "key": "module_size|hushh-webapp/lib/morphy-ux/ui/swipe-views.tsx||module exceeds the advisory operon budget",
+          "key": "module_size|hushh-webapp/packages/morphy/src/ui/swipe-views.tsx||module exceeds the advisory operon budget",
           "occurrence": 0,
           "previous": 1128
         },
@@ -38987,7 +38987,7 @@
         "hushh-webapp/lib/contacts/__tests__/use-contact-sync.test.tsx": "d7b8ba3703aac72ed8dc7d63873ae6f68dba3b9c9d3ca542cea40f3aa125164d",
         "hushh-webapp/lib/feed/feed-item-renderers.tsx": "f2e2e66e0e73c446807a357b3f7539413dc6a7af5811938f8630eb1642257f71",
         "hushh-webapp/lib/feed/use-feed-actionables.ts": "b5920f2244d112f5ebe4d2dfcdfbcf31fed08daf4ac60b490b30962ecb87e324",
-        "hushh-webapp/lib/morphy-ux/ui/swipe-views.tsx": "8c1f8a8a0d07c36a6376bd5a2508962617878e2d0cf1d9bdcf272051193f45bd",
+        "hushh-webapp/packages/morphy/src/ui/swipe-views.tsx": "8c1f8a8a0d07c36a6376bd5a2508962617878e2d0cf1d9bdcf272051193f45bd",
         "hushh-webapp/lib/navigation/profile-routes.ts": "feaa6fd0b0cd209164df49cfe6c3d51dd0c34debe5dfb6f854a78f9811efccbe",
         "hushh-webapp/lib/navigation/routes.ts": "f6a1aac9ff9ee6c0fcf7f0fcb6be244b7146451ebe2b158a1acb842332ae19b4",
         "hushh-webapp/lib/navigation/top-shell-breadcrumbs.ts": "65bb1d1060ae1a86f6ca7db781054008518cbfe867aec6883adacc3622a0ac90",
@@ -42376,7 +42376,7 @@
         "after": 96,
         "before": null,
         "classification": "bounded_union_of_preserved_parent_spans",
-        "key": "function_size|consent-protocol/api/routes/kai/gmail.py|gmail_live_receipt_scan|function exceeds the advisory gene budget",
+        "key": "function_size|consent-protocol/api/routes/finance/gmail.py|gmail_live_receipt_scan|function exceeds the advisory gene budget",
         "occurrence": 0,
         "source_sha256": "65e000481b50ded5afbf565e4b3471a653c6d487fcc2adea1e3c246afc09c0c4"
       },
@@ -42736,7 +42736,7 @@
         "after": 932,
         "before": 909,
         "classification": "bounded_union_of_preserved_parent_spans",
-        "key": "module_size|consent-protocol/api/routes/kai/gmail.py||module exceeds the advisory operon budget",
+        "key": "module_size|consent-protocol/api/routes/finance/gmail.py||module exceeds the advisory operon budget",
         "occurrence": 0,
         "source_sha256": "65e000481b50ded5afbf565e4b3471a653c6d487fcc2adea1e3c246afc09c0c4"
       },
@@ -48311,7 +48311,7 @@
       },
       {
         "accepted_ceiling": 1182,
-        "key": "module_size|hushh-webapp/lib/morphy-ux/ui/swipe-views.tsx||module exceeds the advisory operon budget",
+        "key": "module_size|hushh-webapp/packages/morphy/src/ui/swipe-views.tsx||module exceeds the advisory operon budget",
         "occurrence_rank": 0,
         "previous_ceiling": 1147,
         "review": "Exact reviewed concurrent-main composition debt. Existing owner, Back, artwork approval and unresolved receipt boundaries retained. Epoch retirement releases only local waits and fences late UI work; pinned SQL replay preserves all authored values. Both parents substantive tests retained. No deployment or financial acceptance inferred.",
@@ -49896,7 +49896,7 @@
         "after": 938,
         "before": 932,
         "classification": "bounded_union_of_preserved_parent_spans",
-        "key": "module_size|consent-protocol/api/routes/kai/gmail.py||module exceeds the advisory operon budget",
+        "key": "module_size|consent-protocol/api/routes/finance/gmail.py||module exceeds the advisory operon budget",
         "occurrence": 0,
         "source_sha256": "3bcfa8a2b5f8467ff763c8c71900eda51ecbf6c20bd523dc8fdd3d2d37032999"
       },
@@ -64915,7 +64915,7 @@
         "prior_value": 558
       },
       {
-        "key": "class_size|consent-protocol/api/routes/kai/run_manager.py|KaiAnalyzeRunManager|class exceeds the advisory operon budget",
+        "key": "class_size|consent-protocol/api/routes/finance/run_manager.py|KaiAnalyzeRunManager|class exceeds the advisory operon budget",
         "rank": 0,
         "value": 537,
         "source_sha256": "3f31222f33d6d504f0a3844c02b343469da5950044ef0ef56a218e8c5f4989d9",
@@ -64929,14 +64929,14 @@
         "prior_value": 329
       },
       {
-        "key": "function_size|consent-protocol/hushh_mcp/operons/kai/llm.py|stream_gemini_response|function exceeds the advisory gene budget",
+        "key": "function_size|consent-protocol/hushh_mcp/operons/finance/llm.py|stream_gemini_response|function exceeds the advisory gene budget",
         "rank": 0,
         "value": 221,
         "source_sha256": "36bdabaa5800f85288ee9c84a39dbee8fbc3e4dc0ab5b6fd7beba359fc0e1484",
         "prior_value": 213
       },
       {
-        "key": "function_size|consent-protocol/api/routes/kai/run_manager.py|_run_worker|function exceeds the advisory gene budget",
+        "key": "function_size|consent-protocol/api/routes/finance/run_manager.py|_run_worker|function exceeds the advisory gene budget",
         "rank": 0,
         "value": 140,
         "source_sha256": "3f31222f33d6d504f0a3844c02b343469da5950044ef0ef56a218e8c5f4989d9",
@@ -64950,7 +64950,7 @@
         "prior_value": 124
       },
       {
-        "key": "function_size|consent-protocol/tests/test_kai_analyze_run_manager.py|test_run_manager_stream_resume_replays_and_continues|function exceeds the advisory gene budget",
+        "key": "function_size|consent-protocol/tests/test_finance_analyze_run_manager.py|test_run_manager_stream_resume_replays_and_continues|function exceeds the advisory gene budget",
         "rank": 0,
         "value": 86,
         "source_sha256": "6bd47c42f123445cf92c77b15d3666e54401fc0c7605b0fc5c863e28b46847c6"
@@ -64963,7 +64963,7 @@
         "prior_value": 10417
       },
       {
-        "key": "module_size|consent-protocol/api/routes/kai/stream.py||module exceeds the advisory operon budget",
+        "key": "module_size|consent-protocol/api/routes/finance/stream.py||module exceeds the advisory operon budget",
         "rank": 0,
         "value": 3047,
         "source_sha256": "c4cde5d7a5ad0fe2471760cdc152adfe88c2fbb5945396afea3b66e750970863",
@@ -64977,7 +64977,7 @@
         "prior_value": 1626
       },
       {
-        "key": "module_size|consent-protocol/hushh_mcp/operons/kai/llm.py||module exceeds the advisory operon budget",
+        "key": "module_size|consent-protocol/hushh_mcp/operons/finance/llm.py||module exceeds the advisory operon budget",
         "rank": 0,
         "value": 1071,
         "source_sha256": "36bdabaa5800f85288ee9c84a39dbee8fbc3e4dc0ab5b6fd7beba359fc0e1484",
@@ -64998,7 +64998,7 @@
         "prior_value": 848
       },
       {
-        "key": "module_size|consent-protocol/api/routes/kai/run_manager.py||module exceeds the advisory operon budget",
+        "key": "module_size|consent-protocol/api/routes/finance/run_manager.py||module exceeds the advisory operon budget",
         "rank": 0,
         "value": 745,
         "source_sha256": "3f31222f33d6d504f0a3844c02b343469da5950044ef0ef56a218e8c5f4989d9",
@@ -69257,7 +69257,7 @@
         "review": "Reviewed frozen-main inheritance or semantic main integration. Retains current consent, identity, deletion, migration and content-access behavior with private-agent placement and lazy runtime composition. No dependency-direction or import-initialization exception; source-size inheritance is not deployed acceptance."
       },
       {
-        "key": "function_size|consent-protocol/api/routes/kai/market_insights.py|_get_market_insights_payload|function exceeds the advisory gene budget",
+        "key": "function_size|consent-protocol/api/routes/finance/market_insights.py|_get_market_insights_payload|function exceeds the advisory gene budget",
         "rank": 0,
         "before": 912,
         "after": 917,
@@ -69270,7 +69270,7 @@
         "review": "Reviewed frozen-main inheritance or semantic main integration. Retains current consent, identity, deletion, migration and content-access behavior with private-agent placement and lazy runtime composition. No dependency-direction or import-initialization exception; source-size inheritance is not deployed acceptance."
       },
       {
-        "key": "function_size|consent-protocol/api/routes/kai/market_insights.py|build_payload|function exceeds the advisory gene budget",
+        "key": "function_size|consent-protocol/api/routes/finance/market_insights.py|build_payload|function exceeds the advisory gene budget",
         "rank": 0,
         "before": 806,
         "after": 811,
@@ -69903,7 +69903,7 @@
         "review": "Reviewed frozen-main inheritance or semantic main integration. Retains current consent, identity, deletion, migration and content-access behavior with private-agent placement and lazy runtime composition. No dependency-direction or import-initialization exception; source-size inheritance is not deployed acceptance."
       },
       {
-        "key": "function_size|consent-protocol/hushh_mcp/operons/kai/fetchers.py|fetch_market_data|function exceeds the advisory gene budget",
+        "key": "function_size|consent-protocol/hushh_mcp/operons/finance/fetchers.py|fetch_market_data|function exceeds the advisory gene budget",
         "rank": 0,
         "before": 194,
         "after": 196,
@@ -70490,7 +70490,7 @@
         "review": "Reviewed frozen-main inheritance or semantic main integration. Retains current consent, identity, deletion, migration and content-access behavior with private-agent placement and lazy runtime composition. No dependency-direction or import-initialization exception; source-size inheritance is not deployed acceptance."
       },
       {
-        "key": "function_size|consent-protocol/hushh_mcp/operons/kai/fetchers.py|_fetch_yahoo_quotes|function exceeds the advisory gene budget",
+        "key": "function_size|consent-protocol/hushh_mcp/operons/finance/fetchers.py|_fetch_yahoo_quotes|function exceeds the advisory gene budget",
         "rank": 0,
         "before": null,
         "after": 106,
@@ -70656,7 +70656,7 @@
         "review": "Reviewed frozen-main inheritance or semantic main integration. Retains current consent, identity, deletion, migration and content-access behavior with private-agent placement and lazy runtime composition. No dependency-direction or import-initialization exception; source-size inheritance is not deployed acceptance."
       },
       {
-        "key": "function_size|consent-protocol/api/routes/kai/market_insights.py|_get_market_news_feed_page|function exceeds the advisory gene budget",
+        "key": "function_size|consent-protocol/api/routes/finance/market_insights.py|_get_market_news_feed_page|function exceeds the advisory gene budget",
         "rank": 0,
         "before": 99,
         "after": 100,
@@ -71177,7 +71177,7 @@
         "review": "Reviewed frozen-main inheritance or semantic main integration. Retains current consent, identity, deletion, migration and content-access behavior with private-agent placement and lazy runtime composition. No dependency-direction or import-initialization exception; source-size inheritance is not deployed acceptance."
       },
       {
-        "key": "module_size|consent-protocol/api/routes/kai/market_insights.py||module exceeds the advisory operon budget",
+        "key": "module_size|consent-protocol/api/routes/finance/market_insights.py||module exceeds the advisory operon budget",
         "rank": 0,
         "before": 3596,
         "after": 3670,
@@ -71631,7 +71631,7 @@
         "review": "Reviewed frozen-main inheritance or semantic main integration. Retains current consent, identity, deletion, migration and content-access behavior with private-agent placement and lazy runtime composition. No dependency-direction or import-initialization exception; source-size inheritance is not deployed acceptance."
       },
       {
-        "key": "module_size|consent-protocol/hushh_mcp/operons/kai/fetchers.py||module exceeds the advisory operon budget",
+        "key": "module_size|consent-protocol/hushh_mcp/operons/finance/fetchers.py||module exceeds the advisory operon budget",
         "rank": 0,
         "before": 1642,
         "after": 1777,
@@ -73944,7 +73944,7 @@
         ]
       },
       {
-        "key": "module_size|consent-protocol/hushh_mcp/operons/kai/llm.py||module exceeds the advisory operon budget",
+        "key": "module_size|consent-protocol/hushh_mcp/operons/finance/llm.py||module exceeds the advisory operon budget",
         "rank": 0,
         "before": 1071,
         "after": 1084,
@@ -75897,7 +75897,7 @@
         "review": "History protocol extracted to a typed injected-port module (functions at most 53 lines); existing service retains bounded authority, account admission, event identity and a stable delegation facade. Bootstrap context and checkpoint helpers are independently extracted; no provider or consent authority duplicated."
       },
       {
-        "key": "function_size|consent-protocol/api/routes/kai/gmail.py|gmail_live_receipt_scan|function exceeds the advisory gene budget",
+        "key": "function_size|consent-protocol/api/routes/finance/gmail.py|gmail_live_receipt_scan|function exceeds the advisory gene budget",
         "rank": 0,
         "before": 96,
         "after": 105,
@@ -75969,7 +75969,7 @@
         "review": "One synchronous owner-scoped Mail purge belongs at the existing lock boundary; ciphertext retention and unrelated owner state are preserved. No new lifecycle authority."
       },
       {
-        "key": "module_size|consent-protocol/api/routes/kai/gmail.py||module exceeds the advisory operon budget",
+        "key": "module_size|consent-protocol/api/routes/finance/gmail.py||module exceeds the advisory operon budget",
         "rank": 0,
         "before": 955,
         "after": 973,
@@ -76867,7 +76867,7 @@
         "source_sha256": "0a9712743767070b718a3b6da33e537a3bc0b4aa8c4913a04424ab2c0d560b2f"
       },
       {
-        "key": "function_size|consent-protocol/api/routes/kai/support.py|send_support_message|function exceeds the advisory gene budget",
+        "key": "function_size|consent-protocol/api/routes/finance/support.py|send_support_message|function exceeds the advisory gene budget",
         "before": 81,
         "after": 82,
         "source_sha256": "325ff7da685ff1415525c2e0a77bbd39b44db78aa48d3ad36a11c47637e9924c"

@@ -56,6 +56,7 @@ class RevokeAllLocationGrantsRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
     include_sos: bool = Field(default=False, alias="includeSos")
     include_public_links: bool = Field(default=True, alias="includePublicLinks")
+    include_nearby_check_in: bool = Field(default=False, alias="includeNearbyCheckIn")
 
 
 class EmergencyOverrideRequest(BaseModel):
@@ -187,6 +188,7 @@ def revoke_all_location_grants(
             owner_user_id=_user_id(token_data),
             include_sos=payload.include_sos,
             include_public_links=payload.include_public_links,
+            include_nearby_check_in=payload.include_nearby_check_in,
         )
     except Exception as exc:
         raise _handle_error(exc) from exc

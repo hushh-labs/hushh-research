@@ -71,7 +71,7 @@ function sameOrder(a: RecentReceiptRow, b: RecentReceiptRow): boolean {
 }
 
 function duplicateCharges(rows: readonly RecentReceiptRow[]): ReceiptInsight[] {
-  const payments = rows.filter((row) => !row.archived && receiptMoneyKind(row) === "payment" && Number.isFinite(time(row)));
+  const payments = rows.filter((row) => !row.archived && row.amountConfirmed && receiptMoneyKind(row) === "payment" && Number.isFinite(time(row)));
   const found: ReceiptInsight[] = [];
   const used = new Set<string>();
   for (const [index, first] of payments.entries()) {
@@ -103,7 +103,7 @@ function missingRefunds(rows: readonly RecentReceiptRow[], now: Date): ReceiptIn
   for (const cancelled of live.filter((row) => receiptMoneyKind(row) === "cancelled")) {
     if (now.getTime() - time(cancelled) < REFUND_WAIT_DAYS * DAY) continue;
     const purchase = live
-      .filter((row) => receiptMoneyKind(row) === "payment" && merchantKey(row) === merchantKey(cancelled) && time(row) <= time(cancelled) && sameOrder(row, cancelled))
+      .filter((row) => row.amountConfirmed && receiptMoneyKind(row) === "payment" && merchantKey(row) === merchantKey(cancelled) && time(row) <= time(cancelled) && sameOrder(row, cancelled))
       .sort((a, b) => time(b) - time(a))[0];
     const amount = purchase ? toMinor(purchase.amount, purchase.currency) : null;
     if (!purchase || amount === null) continue;

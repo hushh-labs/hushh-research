@@ -14,11 +14,17 @@ import logging
 import os
 from typing import Any, Optional
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
+
+from api.routes.one._connector_guards import require_one_mail_enabled
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"])
+router = APIRouter(
+    prefix="/api/one/pod",
+    tags=["personal-agent"],
+    dependencies=[Depends(require_one_mail_enabled)],
+)
 
 _MAX_BODY = 64 * 1024
 

@@ -30,7 +30,18 @@ CHAT_STAGING_RETENTION_DAYS = 90
 CHAT_STAGING_RETENTION_MS = CHAT_STAGING_RETENTION_DAYS * 24 * 60 * 60 * 1000
 
 AttachmentLane = Literal["perception", "workspace"]
-AttachmentSource = Literal["camera", "photos", "device", "one_files", "google_drive", "generated"]
+AttachmentSource = Literal[
+    "camera",
+    "photos",
+    "device",
+    "one_files",
+    "google_drive",
+    "generated",
+    "core_files",
+    "personal_wiki",
+    "wiki",
+    "memory",
+]
 StagingScope = Literal["chat_attachment", "generated_deliverable"]
 
 _PERCEPTION_MIME_PREFIXES = ("image/", "audio/")

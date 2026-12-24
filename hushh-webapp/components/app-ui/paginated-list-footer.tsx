@@ -36,7 +36,7 @@ export function PaginatedListFooter({
   onPrevious: () => void;
   onNext: () => void;
   pending?: boolean;
-  buttonSize?: "sm" | "compact";
+  buttonSize?: "sm" | "compact" | "action";
   className?: string;
 }) {
   if (!shouldRenderPaginatedListFooter({ page, limit, total, hasMore })) {

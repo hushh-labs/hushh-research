@@ -16,8 +16,8 @@ import {
 } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
 import { HelperText } from "@/components/app-ui/typography";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { StreamingCursor } from "@/lib/morphy-ux/streaming-cursor";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { StreamingCursor } from "@hushh/morphy/ui/streaming-cursor";
 import { cn } from "@/lib/utils";
 
 /** `waiting` is paused on the person (e.g. a review), neither running nor done. */
@@ -158,6 +158,58 @@ export function groupStreamProgressItems(
   });
 }
 
+const HUMAN_TOOL_BADGE_LABELS: Readonly<Record<string, string>> = {
+  propose_calendar_event: "Calendar proposal",
+  propose_calendar_reschedule: "Calendar reschedule",
+  propose_calendar_cancellation: "Calendar cancellation",
+  confirm_prepared_calendar_proposal: "Calendar confirmation",
+  calendar_free_slots: "Free times",
+  calendar_shared_free_slots: "Shared free times",
+  calendar_availability: "Availability check",
+  calendar_events: "Calendar events",
+  calendar_summary: "Schedule summary",
+  calendar_calendars: "Calendars",
+  calendar_event_detail: "Event details",
+  calendar_invitations: "Invitations",
+  open_calendar_invitation: "Invitation review",
+  calendar_opening_detail: "Time option",
+  calendar_insights: "Schedule insights",
+  calendar_changes: "Calendar changes",
+  calendar_meeting_notes: "Meeting notes",
+  calendar_evidence_check: "Meeting check",
+  gmail_search_mail: "Mail search",
+  gmail_scan_receipts: "Receipt scan",
+  gmail_read_thread: "Mail thread",
+  gmail_read_attachment: "Mail attachment",
+  gmail_list_needs_reply: "Needs reply",
+  gmail_mailbox_insights: "Mailbox insights",
+  gmail_manage_labels: "Mail labels",
+  gmail_manage_drafts: "Mail draft",
+  gmail_manage_settings: "Mail settings",
+  open_gmail_email_draft: "Email draft",
+  open_gmail_reply_draft: "Reply draft",
+  open_gmail_forward_draft: "Forward draft",
+  propose_gmail_mailbox_change: "Mailbox change",
+  propose_gmail_todo: "Email follow-up",
+  search_my_contacts: "Contacts search",
+  list_my_connections: "Connections",
+  start_browser_task: "Web task",
+};
+
+export function humanizeToolBadge(badge: string): string {
+  if (Object.hasOwn(HUMAN_TOOL_BADGE_LABELS, badge)) {
+    return HUMAN_TOOL_BADGE_LABELS[badge]!;
+  }
+  const words = badge
+    .replace(/^(propose|open|list|get|read|run)_/, "")
+    .split(/[._-]+/)
+    .filter(Boolean);
+  if (words.length === 0) return badge;
+  return words
+    .map((word, index) => (index === 0 ? word[0]!.toUpperCase() + word.slice(1) : word))
+    .join(" ");
+}
+
 function StreamStepRow({
   item,
   compactLabel = false,
@@ -195,9 +247,9 @@ function StreamStepRow({
           {item.toolBadge ? (
             <span
               data-adk-tool-badge={item.toolBadge}
-              className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground/45"
+              className="ml-1.5 text-[11px] font-normal text-muted-foreground/55"
             >
-              {item.toolBadge}
+              {humanizeToolBadge(item.toolBadge)}
             </span>
           ) : null}
         </p>
@@ -591,9 +643,9 @@ export function AppStreamPanel({
   // or whenever a step needs attention, and collapse to one summary pill on done.
   const activityNeedsAttention = progressItems.some(
     (item) =>
-      item.status === "waiting" ||
       item.status === "error" ||
-      item.attentionOnDone === true,
+      item.attentionOnDone === true ||
+      (showActivityTrace && item.status === "waiting"),
   );
   const showActivity = progressItems.length > 0 &&
     (showActivityTrace || (!isStreaming && activityNeedsAttention));
@@ -639,7 +691,7 @@ export function AppStreamPanel({
         : formatConciseStepSummary(liveFocusStep)
       : undefined;
   const finishedSummaryTitle =
-    !isStreaming && progressItems.length > 0
+    !isStreaming && progressItems.length > 0 && showActivityTrace
       ? `Used ${progressItems.length} ${progressItems.length === 1 ? "tool" : "tools"}${
           totalToolDurationMs > 0 ? ` · ${(totalToolDurationMs / 1000).toFixed(1)}s` : ""
         }${summaryDomains.length > 0 && progressItems.length >= 2 ? ` · ${summaryDomains.join(", ")}` : ""}`
@@ -669,6 +721,7 @@ export function AppStreamPanel({
               )
             ) : null}
             {showActivity ? (
+              showActivityTrace ? (
                 <AppStreamSection
                   title="Activity"
                   summaryTitle={finishedSummaryTitle ?? liveFocusSummary}
@@ -680,6 +733,21 @@ export function AppStreamPanel({
                   settledClosed={!isStreaming && !resolvedActivityOpen}
                   onOpenChange={(next) => setActivityToggle({ basis: activityBasis, open: next })}
                 />
+              ) : (
+                <div className="space-y-1">
+                  {progressItems
+                    .filter((item) => item.status === "error" || item.attentionOnDone === true)
+                    .map((item) => (
+                      <p
+                        key={item.id}
+                        role="status"
+                        className="text-xs text-muted-foreground"
+                      >
+                        {item.message || item.label}
+                      </p>
+                    ))}
+                </div>
+              )
             ) : null}
           </div>
         ) : null}

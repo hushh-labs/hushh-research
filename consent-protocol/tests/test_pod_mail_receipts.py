@@ -688,3 +688,38 @@ async def test_pod_resolve_semaphore_concurrent_race_and_cancel_timeout_permit_r
     assert to_resp.status_code == 200
     assert json.loads(to_resp.body)["reason_code"] == "timeout"
     assert not sem.locked()
+
+
+def test_private_invoice_preview_is_bound_to_selected_mailbox_and_detail_action(mail, monkeypatch):
+    detail = AsyncMock(return_value={"invoice_pdf": {"index": 0, "base64": "JVBERi0xLjQ="}})
+
+    def factory(connection, require_access):
+        async def current():
+            await require_access()
+            connection.current()
+
+        return SimpleNamespace(detail=detail), current
+
+    monkeypatch.setattr(route, "owner_receipt_service", factory)
+    url = target(mail).removesuffix("scan") + "detail"
+    headers = {"Authorization": "Bearer owner"}
+    args = {
+        "credential_id": mail.second.credential_id,
+        "source_id": "grs1_fixture",
+        "invoice_index": 0,
+    }
+    assert (
+        mail.client.post(url, json={**args, "invoice_index": 2}, headers=headers).status_code == 422
+    )
+    assert mail.client.post(target(mail), json=args, headers=headers).status_code == 422
+    assert (
+        mail.client.post(
+            url, json={**args, "credential_id": mail.first.credential_id}, headers=headers
+        ).status_code
+        == 409
+    )
+    detail.assert_not_awaited()
+    result = mail.client.post(url, json=args, headers=headers)
+    assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+    assert detail.await_args.kwargs["invoice_index"] == 0
+    assert detail.await_args.kwargs["source_id"] == "grs1_fixture"

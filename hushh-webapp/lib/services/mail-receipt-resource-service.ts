@@ -45,7 +45,8 @@ type ResolveFlight = {
   sourceId: string;
   budgetMs: number;
   activeCallers: number;
-  extendBudget: (ms: number) => void;
+  manualCallers: number;
+  extendBudget: (ms: number, fromNow?: boolean) => void;
 };
 const resources = new Map<string, Resource>();
 const restores = new Map<string, RestoreEntry>();
@@ -275,17 +276,20 @@ function attachCallerSignalToResolveFlight(
   signal: AbortSignal | undefined,
   desiredBudgetMs: number,
   isExisting: boolean,
+  isManual: boolean,
 ): Promise<ResolveReceiptResult> {
   if (desiredBudgetMs > flight.budgetMs) {
-    flight.extendBudget(desiredBudgetMs);
+    flight.extendBudget(desiredBudgetMs, isManual);
   }
   if (isExisting) {
     flight.activeCallers += 1;
+    if (isManual) flight.manualCallers += 1;
   }
   if (!signal) {
     if (isExisting) {
       void flight.promise.finally(() => {
         flight.activeCallers = Math.max(0, flight.activeCallers - 1);
+        if (isManual) flight.manualCallers = Math.max(0, flight.manualCallers - 1);
       });
     }
     return flight.promise;
@@ -297,7 +301,8 @@ function attachCallerSignalToResolveFlight(
       detached = true;
       signal.removeEventListener("abort", onAbort);
       flight.activeCallers = Math.max(0, flight.activeCallers - 1);
-      if (abortedByCaller && flight.activeCallers <= 0) {
+      if (isManual) flight.manualCallers = Math.max(0, flight.manualCallers - 1);
+      if (abortedByCaller && flight.activeCallers <= 0 && flight.manualCallers <= 0) {
         flight.controller.abort(new DOMException("Receipt resolution cancelled.", "AbortError"));
       }
     };
@@ -457,10 +462,15 @@ export class MailReceiptResourceService {
         const durable = await loadReceiptSnapshot(guarded, account);
         let previous = durable?.value ?? null;
         let expected = durable ?? absentExpected;
-        const pending = previous?.sync?.pending;
+        // Deltas never revisit unchanged messages. Reuse the existing bounded,
+        // resumable bootstrap once for pre-evidence snapshots. Retain their
+        // records and source handles when Gmail is unavailable or incomplete.
+        const revisit = Boolean(previous?.sync && !previous.sync.settlement_version &&
+          previous.rows.some(row => row.events.some(e => e.status === "paid" || e.status === "refunded" || e.kind === "refund")));
+        const pending = revisit ? null : previous?.sync?.pending;
         const resumable = pending && Date.now() - pending.started_at >= 0 && Date.now() - pending.started_at < 100 * 60_000;
         let observedHint: ReceiptSyncHint | null = null;
-        if (options.privateMailbox && !forceRun && previous && previous.sync?.checkpoint && !resumable) {
+        if (options.privateMailbox && !forceRun && !revisit && previous && previous.sync?.checkpoint && !resumable) {
           const hintOutcome = await trySyncHintShortCircuit({
             key, account, session, guarded, privateMailbox: options.privateMailbox, previous, expected, signal, current,
           });
@@ -476,7 +486,7 @@ export class MailReceiptResourceService {
         const startedAt = resumable ? pending.started_at : Date.now();
         const priorPartial = resumable ? pending.prior_partial : previous?.coverage.partial ?? false;
         let cursor: string | null = resumable ? pending.cursor : null;
-        let checkpoint = previous?.sync?.checkpoint ?? null;
+        let checkpoint = revisit ? null : previous?.sync?.checkpoint ?? null;
         let items: ReceiptListItem[] = [];
         const unavailable = new Set<string>();
         let response: GmailLiveReceiptScanResponse;
@@ -642,7 +652,12 @@ export class MailReceiptResourceService {
     const key = identity(session.userId, account);
     const resolveKey = resolveIdentity(session.userId, account, trimmed);
     let existing = resolveFlights.get(resolveKey);
-    if (existing && (!isVaultSessionEpochCurrent(existing.epoch) || !existing.isCurrent())) {
+    if (
+      existing &&
+      (existing.controller.signal.aborted ||
+        !isVaultSessionEpochCurrent(existing.epoch) ||
+        !existing.isCurrent())
+    ) {
       existing.controller.abort();
       resolveFlights.delete(resolveKey);
       publishResolving(key, trimmed, false);
@@ -652,16 +667,17 @@ export class MailReceiptResourceService {
       return Promise.reject(new DOMException("Receipt resolution cancelled.", "AbortError"));
     }
     const desiredBudgetMs = options.timeoutMs ?? RESOLVE_OPERATION_MS;
+    const isManual = options.timeoutMs === undefined || desiredBudgetMs >= RESOLVE_OPERATION_MS;
     if (existing) {
-      return attachCallerSignalToResolveFlight(existing, options.signal, desiredBudgetMs, true);
+      return attachCallerSignalToResolveFlight(existing, options.signal, desiredBudgetMs, true, isManual);
     }
     const epoch = snapshotVaultSessionEpoch();
     const controller = new AbortController();
     const startedAt = Date.now();
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const armBudgetTimer = (ms: number) => {
+    const armBudgetTimer = (ms: number, fromNow = false) => {
       if (timer) clearTimeout(timer);
-      const remaining = Math.max(0, startedAt + ms - Date.now());
+      const remaining = fromNow ? Math.max(0, ms) : Math.max(0, startedAt + ms - Date.now());
       timer = setTimeout(() => {
         controller.abort(new DOMException("Receipt resolution timed out.", "TimeoutError"));
       }, remaining);
@@ -675,10 +691,11 @@ export class MailReceiptResourceService {
       sourceId: trimmed,
       budgetMs: desiredBudgetMs,
       activeCallers: 1,
-      extendBudget: (ms: number) => {
+      manualCallers: isManual ? 1 : 0,
+      extendBudget: (ms: number, fromNow = false) => {
         if (ms <= flight.budgetMs || controller.signal.aborted) return;
         flight.budgetMs = ms;
-        armBudgetTimer(ms);
+        armBudgetTimer(ms, fromNow);
       },
     };
     armBudgetTimer(desiredBudgetMs);
@@ -729,6 +746,6 @@ export class MailReceiptResourceService {
       }
     });
     resolveFlights.set(resolveKey, flight);
-    return attachCallerSignalToResolveFlight(flight, options.signal, desiredBudgetMs, false);
+    return attachCallerSignalToResolveFlight(flight, options.signal, desiredBudgetMs, false, isManual);
   }
 }

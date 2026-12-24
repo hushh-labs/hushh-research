@@ -1,154 +1,523 @@
-"""Two-tier per-turn indexed capability routing for root agent leaf tool declarations.
+"""State-based tool surface for root One: a small core plus families that join on use.
 
-`_one_roster_tools()` stays intact as the complete static roster for capability
-matrix generation and governance assertions, while `scope_leaf_tools_before_model`
-combines:
-1. Tier-1 O(1) semantic stem indexing so common turns include only matching leaf
-   tool schemas (~4-8 KB instead of ~50 KB) in a single model call.
-2. Tier-2 dynamic capability-pack activation (`activate_capability_pack`) + a
-   compact capability directory whenever any leaf pack is pruned on a live turn,
-   guaranteeing 100% action recall even when phrasing is oblique or indirect.
+Root One declares about 150 tools. Sending every declaration on every model
+call costs roughly 34k prompt tokens before the person has typed a word. This
+module keeps a small CORE set on every call and adds a FAMILY of tools (one
+per connector or product area) only once session state shows the family is in
+use. A family joins when, and only when:
+
+1. a tool of that family was called earlier in this conversation;
+2. the model called ``load_tools`` naming the family (same turn: the next
+   model step already declares it); or
+3. the person just finished connecting that connector in Chat (the typed
+   ``connectorContinuation`` provider marker); or
+4. One loaded the matching domain skill with ``load_skill`` (read families).
+
+Large connectors are split into read, write and management families, so using
+a read tool never declares the write tools.
+
+Connection still gates connector families upstream: a Workspace toolset with
+no connected account emits no declarations whatever this module decides. While
+a gated connector is connected, its one front-door entry tool (the tool the
+root kernel routes that connector to) stays declared with the core set.
+Nothing here reads the person's words. There are no keyword lists: the model
+chooses families through ``load_tools`` and session state records the choice.
+
+Within a conversation the declared list only grows. The active families are
+stored in session state in the order they joined, and declarations are
+emitted as the sorted core first, then each family's sorted tools in join
+order. Adding a family therefore appends to the end of the list, so the cached
+prompt prefix changes at most once per family per conversation (and once per
+connection change, for front doors).
+
+Only declarations are scoped. ``llm_request.tools_dict`` keeps every tool, so
+a call to a tool that is not declared yet still reaches the same tool code and
+its consent, owner and confirm-before-write checks, which all live in tool
+execution and ``before_tool`` callbacks, never in declaration visibility.
 """
 
 from __future__ import annotations
 
-import os
+import functools
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from google.genai import types as genai_types
 
-CALENDAR_LEAF_TOOLS: frozenset[str] = frozenset(
-    {
-        "calendar_summary",
-        "calendar_insights",
-        "calendar_changes",
-        "calendar_invitations",
-        "open_calendar_invitation",
-        "calendar_calendars",
-        "calendar_events",
-        "calendar_event_detail",
-        "calendar_availability",
-        "calendar_schedules",
-        "calendar_booking_links",
-        "propose_calendar_schedule",
-        "propose_calendar_booking_link",
-        "calendar_free_slots",
-        "propose_calendar_event",
-        "propose_calendar_reschedule",
-        "propose_calendar_cancellation",
-    }
-)
+LOAD_TOOLS_TOOL_NAME = "load_tools"
+# Conversation-scoped (persisted with the session, never ``temp:``) so a later
+# turn, a compacted history or a reload never shrinks the declared list.
+STATE_ACTIVE_TOOL_FAMILIES = "hussh:one_tool_families"
+_STATE_CONNECTOR_CONTINUATION = "temp:hussh:connector_continuation"
 
-LOCATION_LEAF_TOOLS: frozenset[str] = frozenset(
+# Always declared. Each line names why the tool cannot wait for a family load.
+CORE_TOOLS: frozenset[str] = frozenset(
     {
-        "list_my_location_circles",
-        "get_location_circle_members",
-        "list_my_location_shares",
-        "list_location_shared_with_me",
-        "list_pending_location_requests",
-        "list_my_outgoing_location_requests",
-        "list_eligible_location_recipients",
-        "get_location_sharing_history",
-        "get_location_checkin_history",
-        "get_last_sos_summary",
-        "list_my_public_location_links",
-        "get_location_setup_status",
-    }
-)
-
-DRIVE_LEAF_TOOLS: frozenset[str] = frozenset(
-    {
-        "read_selected_drive_search_result",
-        "create_drive_file",
-        "copy_drive_file",
-        "move_drive_file",
-        "comment_on_drive_file",
-        "propose_drive_file_share",
-        "propose_drive_file_trash",
-        "propose_document_request",
-        "propose_drive_share",
-        "propose_drive_bulk_share",
-        "inspect_selected_drive_files",
-    }
-)
-
-SHARING_LIST_LEAF_TOOLS: frozenset[str] = frozenset(
-    {
-        "list_my_connections",
-        "list_information_shared_with_me",
+        # Progressive disclosure: skills and tool families.
+        "list_skills",
+        "load_skill",
+        "load_skill_resource",
+        LOAD_TOOLS_TOOL_NAME,
+        # Navigation and governed app actions (screens, wallet list, consent actions).
+        "run_app_action",
+        "list_app_actions",
+        "open_screen",
+        "propose_app_action",
+        # Turn essentials: clock, public web, Chat rendering and reply chrome.
+        "get_current_time",
+        "google_search",
+        "send_a2ui_json_to_client",
+        "suggest_follow_ups",
+        "react_to_message",
+        # The person's own memory and account: read and remember.
+        "read_my_pkm_domain_summary",
+        "add_to_pkm",
+        "read_my_profile_status",
+        "read_account_context",
+        "ask_memory_agent",
+        "search_wiki",
+        "read_wiki_page",
+        "files",
+        # Consent status: what is waiting, who holds what, what can be asked.
+        "list_pending_information_requests",
         "list_active_grants",
         "list_my_outgoing_information_requests",
-        "list_pending_information_requests",
-        "list_pending_connection_requests",
+        "list_information_shared_with_me",
+        "discover_person_information",
+        "list_my_connections",
+        "ask_consent_agent",
+        # Connector lifecycle: status and connect cards for every connector.
+        "manage_connector",
+        "inspect_private_connectors",
+        # Domain specialists: one cheap entry point per connector area.
+        "finance",
+        "ask_email_agent",
+        "ask_documents_agent",
+        "ask_location_agent",
+        "ask_connected_systems_agent",
     }
 )
 
-MAIL_LEAF_TOOLS: frozenset[str] = frozenset(
-    {
-        "open_gmail_email_draft",
-        "open_gmail_information_request_reply",
-        "propose_gmail_mailbox_change",
-        "propose_gmail_todo",
-    }
-)
-
-STYLE_MODEL_LEAF_TOOLS: frozenset[str] = frozenset(
-    {
-        "propose_style_settings",
-        "set_preferred_model",
-        "list_available_models",
-    }
-)
-
-ONBOARDING_GOAL_LEAF_TOOLS: frozenset[str] = frozenset(
-    {
-        "resolve_onboarding_goal",
-        "report_no_app_action",
-        "propose_goal_plan",
-        "review_saved_goal_workspace",
-        "propose_pod_schedule",
-        "review_pod_schedule_control",
-    }
-)
-
-RECEIPT_CLIENT_LEAF_TOOLS: frozenset[str] = frozenset(
-    {
-        "list_recent_receipts",
-        "receipt_spending",
-        "highest_receipt_spend",
-        "most_frequently_purchased_products",
-    }
-)
-
-_MIN_DECLARATIONS_TO_SCOPE = 26
-ACTIVATE_PACK_TOOL_NAME = "activate_capability_pack"
-
-CAPABILITY_PACKS_BY_ID: dict[str, frozenset[str]] = {
-    "calendar": CALENDAR_LEAF_TOOLS,
-    "location": LOCATION_LEAF_TOOLS,
-    "drive_files": DRIVE_LEAF_TOOLS,
-    "sharing_consent": SHARING_LIST_LEAF_TOOLS,
-    "mail": MAIL_LEAF_TOOLS,
-    "style_model": STYLE_MODEL_LEAF_TOOLS,
-    "onboarding_goals": ONBOARDING_GOAL_LEAF_TOOLS,
-    "receipts": RECEIPT_CLIENT_LEAF_TOOLS,
+# family id -> (one-line summary for ``load_tools``, declared tool names).
+# Large connectors are split into read, write and management families: using a
+# read tool never declares the write tools.
+TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
+    "gmail_read": (
+        "Gmail read: search mail, read threads and attachments, mail needing a reply",
+        frozenset(
+            {
+                "gmail_search_mail",
+                "gmail_read_thread",
+                "gmail_read_attachment",
+                "gmail_list_needs_reply",
+            }
+        ),
+    ),
+    "gmail_insights": (
+        "Gmail insights: mailbox patterns and statistics, scan mail for receipts and invoices",
+        frozenset(
+            {
+                "gmail_mailbox_insights",
+                "gmail_scan_receipts",
+            }
+        ),
+    ),
+    "gmail_write": (
+        "Gmail write: new email draft (open_gmail_email_draft), reply, forward, draft list, to-dos from mail",
+        frozenset(
+            {
+                "open_gmail_email_draft",
+                "open_gmail_reply_draft",
+                "open_gmail_forward_draft",
+                "open_gmail_information_request_reply",
+                "gmail_manage_drafts",
+                "propose_gmail_todo",
+            }
+        ),
+    ),
+    "gmail_manage": (
+        "Gmail organize: labels, archive, mark read, filters and mailbox settings",
+        frozenset(
+            {
+                "propose_gmail_mailbox_change",
+                "gmail_manage_labels",
+                "gmail_manage_settings",
+            }
+        ),
+    ),
+    "calendar_read": (
+        "Calendar read: events, free slots, availability, summary, invitations, event detail",
+        frozenset(
+            {
+                "calendar_events",
+                "calendar_free_slots",
+                "calendar_summary",
+                "calendar_availability",
+                "calendar_invitations",
+                "calendar_event_detail",
+                "calendar_calendars",
+            }
+        ),
+    ),
+    "calendar_insights": (
+        "Calendar insights: changes, patterns, meeting notes, shared free time, evidence",
+        frozenset(
+            {
+                "calendar_changes",
+                "calendar_insights",
+                "calendar_meeting_notes",
+                "calendar_evidence_check",
+                "calendar_shared_free_slots",
+                "calendar_opening_detail",
+            }
+        ),
+    ),
+    "calendar_write": (
+        "Calendar write: create, move or cancel events, answer invitations",
+        frozenset(
+            {
+                "propose_calendar_event",
+                "propose_calendar_reschedule",
+                "propose_calendar_cancellation",
+                "confirm_prepared_calendar_proposal",
+                "open_calendar_invitation",
+            }
+        ),
+    ),
+    "calendar_booking": (
+        "Calendar booking: booking links and recurring schedules, read or change",
+        frozenset(
+            {
+                "propose_calendar_booking_link",
+                "propose_calendar_schedule",
+                "calendar_booking_links",
+                "calendar_schedules",
+            }
+        ),
+    ),
+    "drive_read": (
+        "Google Drive read: find, list and read files",
+        frozenset(
+            {
+                "discover_workspace_tools",
+                "read_workspace_tool",
+                "discover_google_drive_tools",
+                "read_google_drive",
+                "inspect_selected_drive_files",
+                "read_selected_drive_search_result",
+            }
+        ),
+    ),
+    "drive_write": (
+        "Google Drive write: create, copy, move, comment, share or trash files",
+        frozenset(
+            {
+                "create_drive_file",
+                "copy_drive_file",
+                "move_drive_file",
+                "comment_on_drive_file",
+                "propose_drive_file_share",
+                "propose_drive_file_trash",
+                "propose_drive_share",
+                "propose_drive_bulk_share",
+            }
+        ),
+    ),
+    "contacts": (
+        "Google Contacts: search the person's contacts",
+        frozenset(
+            {
+                "search_my_contacts",
+            }
+        ),
+    ),
+    "location": (
+        "Location: where I am, circles, who sees me, requests, history, share or stop",
+        frozenset(
+            {
+                "get_my_location",
+                "propose_location_action",
+                "list_my_location_circles",
+                "get_location_circle_members",
+                "list_my_location_shares",
+                "list_location_shared_with_me",
+                "list_pending_location_requests",
+                "list_my_outgoing_location_requests",
+                "list_eligible_location_recipients",
+                "get_location_sharing_history",
+                "get_location_checkin_history",
+                "get_last_sos_summary",
+                "list_my_public_location_links",
+                "get_location_setup_status",
+                "get_my_location_live_summary",
+            }
+        ),
+    ),
+    "sharing": (
+        "Information requests: ask someone for information or a document, counter, revoke, pricing, earnings, connection requests",
+        frozenset(
+            {
+                "propose_information_request",
+                "propose_document_request",
+                "propose_request_counter_offer",
+                "propose_request_revocation",
+                "list_pending_connection_requests",
+                "get_my_request_pricing",
+                "propose_request_pricing_update",
+                "get_my_earnings_summary",
+                "list_my_payout_history",
+            }
+        ),
+    ),
+    "finance_markets": (
+        "Markets: quotes, movers, ticker news, earnings, stock verdicts and debate",
+        frozenset(
+            {
+                "show_stock_preview",
+                "show_market_gainers",
+                "get_market_quotes",
+                "get_market_movers",
+                "get_ticker_news",
+                "get_cached_stock_verdict",
+                "get_stock_verdict",
+                "run_stock_debate",
+                "get_earnings_summary",
+            }
+        ),
+    ),
+    "finance_portfolio": (
+        "Portfolio: holdings snapshot and context, import, optimizer, portfolio goals",
+        frozenset(
+            {
+                "show_portfolio_card",
+                "show_portfolio_upload",
+                "read_portfolio_snapshot",
+                "read_portfolio_context",
+                "import_portfolio_artifact",
+                "run_portfolio_optimizer",
+                "start_app_goal",
+                "continue_app_goal",
+            }
+        ),
+    ),
+    "finance_advisors": (
+        "Advisors: find verified advisors, fees, review brief, enquiry or booking",
+        frozenset(
+            {
+                "get_advisor_setup_status",
+                "search_verified_advisors",
+                "prepare_advisor_review_brief",
+                "propose_advisor_enquiry_or_booking",
+                "read_advisor_brochure_fees",
+            }
+        ),
+    ),
+    "wallet": (
+        "Wallet and bank accounts: saved cards, Plaid balances, cash flow",
+        frozenset(
+            {
+                "propose_wallet_card_action",
+                "sync_plaid_connector",
+                "read_plaid_mirror",
+                "read_plaid_financial_posture",
+            }
+        ),
+    ),
+    "receipts": (
+        "Receipts on this device: purchases, spending totals, top spend, frequent products",
+        frozenset(
+            {
+                "list_recent_receipts",
+                "receipt_spending",
+                "highest_receipt_spend",
+                "most_frequently_purchased_products",
+            }
+        ),
+    ),
+    "personal_ledger": (
+        "Bills, savings ledger, and repeat orders: savings totals, recurring bill rules, payment prep, and order preferences",
+        frozenset(
+            {
+                "record_savings_entry",
+                "get_savings_ledger",
+                "upsert_bill_rule",
+                "list_bill_rules",
+                "record_order_preference",
+                "lookup_order_preferences",
+                "prepare_bill_payment",
+            }
+        ),
+    ),
+    "messages": (
+        "Messages: read and send messages to connections and circles",
+        frozenset(
+            {
+                "list_recent_messages",
+                "read_message_thread",
+                "list_circle_messages",
+                "list_circle_members",
+                "propose_send_message",
+                "propose_send_circle_message",
+            }
+        ),
+    ),
+    "chats": (
+        "Chats: list, search, inspect, rename, switch, start, clear or delete chats",
+        frozenset(
+            {
+                "list_chats",
+                "search_chats",
+                "inspect_chat",
+                "propose_chat_task",
+                "rename_chat",
+                "switch_chat",
+                "start_new_chat",
+                "propose_clear_or_delete_chat",
+            }
+        ),
+    ),
+    "tasks": (
+        "Tasks and feed: list, add, complete, remove tasks; feed activity",
+        frozenset(
+            {
+                "list_tasks",
+                "create_task",
+                "complete_task",
+                "propose_remove_task",
+                "list_feed_activity",
+                "dismiss_feed_item",
+            }
+        ),
+    ),
+    "planning_goals": (
+        "Goals: goal plans, saved goal workspace, onboarding goals",
+        frozenset(
+            {
+                "propose_goal_plan",
+                "review_saved_goal_workspace",
+                "resolve_onboarding_goal",
+                "report_no_app_action",
+            }
+        ),
+    ),
+    "planning_schedules": (
+        "Schedules: recurring agent schedules and scheduled file organizing",
+        frozenset(
+            {
+                "propose_pod_schedule",
+                "review_pod_schedule_control",
+                "propose_file_schedule",
+            }
+        ),
+    ),
+    "settings": (
+        "Settings: theme, accent, agent name, model, style, notifications, core files",
+        frozenset(
+            {
+                "set_theme",
+                "set_accent_color",
+                "set_agent_name",
+                "set_reasoning_trace",
+                "set_queue_while_replying",
+                "check_or_enable_notifications",
+                "list_available_models",
+                "set_preferred_model",
+                "propose_style_settings",
+                "read_core_file",
+                "propose_core_file_edit",
+            }
+        ),
+    ),
+    "memory": (
+        "Memory upkeep: trace where a remembered claim came from, tidy saved memory",
+        frozenset(
+            {
+                "trace_claim",
+                "optimize_personal_memory",
+            }
+        ),
+    ),
+    "apps": (
+        "Connected apps: the person's own custom connectors (MCP) and their tools",
+        frozenset(
+            {
+                "probe_private_connector",
+            }
+        ),
+    ),
+    "computer": (
+        "Computer: browser tasks and terminal sessions on the person's agent",
+        frozenset(
+            {
+                "start_browser_task",
+                "wait_for_browser_task",
+                "terminal_start",
+                "terminal_poll",
+                "terminal_write",
+                "terminal_stop",
+            }
+        ),
+    ),
 }
 
-# Calendar stays with One's semantic planner, including implicit follow-ups.
-# Keep the existing named pack API and other domain activation behavior.
-ALL_SCOPED_LEAF_TOOLS: frozenset[str] = (
-    frozenset().union(*CAPABILITY_PACKS_BY_ID.values()) - CALENDAR_LEAF_TOOLS
+# Generated tool names (owner-added connectors) carry a fixed machine prefix
+# from their toolset, never words from the person.
+_GENERATED_NAME_FAMILIES: tuple[tuple[str, str], ...] = (
+    ("mcp_", "apps"),
+    ("connector_unavailable_", "apps"),
 )
 
-# Pod private /one/files tools and ADK progressive skill tools stay always-on
-# (outside ALL_SCOPED_LEAF_TOOLS) so queries never fail recall or collide.
-POD_FILES_ALWAYS_ON_TOOLS: frozenset[str] = frozenset({"files", "propose_file_schedule"})
-ADK_SKILL_ALWAYS_ON_TOOLS: frozenset[str] = frozenset(
-    {"list_skills", "load_skill", "load_skill_resource"}
-)
-# Suppressed under STATE_NATIVE_VISUAL_CHAT when one_finance_chat_semantic_brain is active
-# so Root One relies on deterministic <1ms Morphy-One A2UI auto-projection instead of
-# duplicate legacy show_* Finance card tools.
+# Connector provider -> its families, in the order a first use needs them. The
+# first is what a just-connected connector's continuation joins (a read).
+CONNECTOR_FAMILIES: dict[str, tuple[str, ...]] = {
+    "gmail": ("gmail_read", "gmail_write", "gmail_insights", "gmail_manage"),
+    "calendar": ("calendar_read", "calendar_write", "calendar_insights", "calendar_booking"),
+    "drive": ("drive_read", "drive_write"),
+    "contacts": ("contacts",),
+    "location": ("location",),
+    "plaid": ("wallet",),
+    "stripe": ("apps",),
+    "custom": ("apps",),
+    "browser": ("computer",),
+}
+# Typed connector continuation provider -> family (connector_continuation.py).
+CONNECTOR_PROVIDER_FAMILIES: dict[str, str] = {
+    provider: families[0] for provider, families in CONNECTOR_FAMILIES.items()
+}
+
+# Domain skill -> the read families its playbook drives. Loading the playbook
+# with ``load_skill`` is One's own decision about the area, so those tools join on
+# the next step, like ADK's ``adk_additional_tools`` (hushh_mcp/agents/one/skills/).
+# Write families join only by use or ``load_tools``.
+SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
+    "app-control": ("tasks", "settings"),
+    "bills-savings-and-orders": ("personal_ledger", "receipts"),
+    "browser-and-blind-broker": ("computer",),
+    "calendar-scheduling": ("calendar_read",),
+    "chat-management": ("chats", "messages"),
+    "consent-and-connections": ("sharing", "messages"),
+    "contacts-and-people": ("contacts",),
+    "custom-mcp-connectors": ("apps",),
+    "drive-and-files": ("drive_read",),
+    # Finance & Wallet families load together when the playbook is opened so advisor and Plaid tools stay ready.
+    "finance-and-wallet": (
+        "finance_portfolio",
+        "finance_markets",
+        "finance_advisors",
+        "wallet",
+        "receipts",
+    ),
+    "gmail-correspondence": ("gmail_read",),
+    "goals-and-schedules": ("planning_goals", "planning_schedules"),
+    "location-and-safety": ("location",),
+    "vault-memory-and-secrets": ("memory",),
+}
+_LOAD_SKILL_TOOL_NAME = "load_skill"
+
+_FAMILY_BY_TOOL: dict[str, str] = {
+    name: family_id for family_id, (_summary, names) in TOOL_FAMILIES.items() for name in names
+}
+
 LEGACY_FINANCE_CARD_TOOLS: frozenset[str] = frozenset(
     {
         "show_portfolio_card",
@@ -157,464 +526,248 @@ LEGACY_FINANCE_CARD_TOOLS: frozenset[str] = frozenset(
         "show_stock_preview",
     }
 )
+# Suppressed under STATE_NATIVE_VISUAL_CHAT so Root One relies on deterministic
+# Morphy-One A2UI auto-projection instead of duplicate legacy show_* cards.
 _STATE_NATIVE_VISUAL_CHAT = "temp:one_native_visual_chat"
 
-# Canonical deduplicated root tool inventory grouped by authority boundary.
-CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
-    "progressive_skills": ("list_skills", "load_skill", "load_skill_resource"),
-    "navigation_and_actions": (
-        "open_screen",
-        "resolve_onboarding_goal",
-        "run_app_action",
-        "report_no_app_action",
-        "propose_app_action",
-        "start_app_goal",
-        "continue_app_goal",
-        "list_app_actions",
-        "propose_goal_plan",
-        "review_saved_goal_workspace",
-        "propose_pod_schedule",
-        "review_pod_schedule_control",
-    ),
-    "specialists_and_search": (
-        "google_search",
-        "finance",
-        "wallet",
-        "ask_email_agent",
-        "ask_documents_agent",
-        "ask_location_agent",
-        "ask_memory_agent",
-        "ask_consent_agent",
-        "ask_connected_systems_agent",
-    ),
-    "calendar": tuple(
-        sorted(
-            CALENDAR_LEAF_TOOLS
-            | {
-                "calendar_shared_free_slots",
-                "calendar_opening_detail",
-                "calendar_meeting_notes",
-                "calendar_evidence_check",
-            }
-        )
-    ),
-    "gmail": (
-        "gmail_search_mail",
-        "gmail_scan_receipts",
-        "gmail_read_thread",
-        "gmail_read_attachment",
-        "gmail_list_needs_reply",
-        "gmail_mailbox_insights",
-        "gmail_manage_labels",
-        "gmail_manage_drafts",
-        "gmail_manage_settings",
-        "open_gmail_email_draft",
-        "open_gmail_information_request_reply",
-        "open_gmail_reply_draft",
-        "open_gmail_forward_draft",
-        "propose_gmail_mailbox_change",
-        "propose_gmail_todo",
-    ),
-    "drive_and_files": tuple(
-        sorted(
-            DRIVE_LEAF_TOOLS
-            | {
-                "discover_workspace_tools",
-                "read_workspace_tool",
-                "discover_google_drive_tools",
-                "read_google_drive",
-                "files",
-                "propose_file_schedule",
-            }
-        )
-    ),
-    "chat_management": (
-        "list_chats",
-        "search_chats",
-        "inspect_chat",
-        "rename_chat",
-        "switch_chat",
-        "start_new_chat",
-        "propose_clear_or_delete_chat",
-    ),
-    "tasks_and_feed": (
-        "list_tasks",
-        "create_task",
-        "complete_task",
-        "propose_remove_task",
-        "list_feed_activity",
-        "dismiss_feed_item",
-    ),
-    "core_files": (
-        "read_core_file",
-        "propose_core_file_edit",
-    ),
-    "consent_and_connections": (
-        "discover_person_information",
-        "propose_information_request",
-        "propose_request_counter_offer",
-        "propose_request_revocation",
-        "list_my_connections",
-        "list_pending_connection_requests",
-        "list_pending_information_requests",
-        "list_my_outgoing_information_requests",
-        "list_information_shared_with_me",
-        "list_active_grants",
-        "search_my_contacts",
-    ),
-    "location": tuple(sorted(LOCATION_LEAF_TOOLS | {"get_my_location", "propose_location_action"})),
-    "finance_and_memory": (
-        "show_stock_preview",
-        "show_portfolio_card",
-        "show_portfolio_upload",
-        "show_market_gainers",
-        "get_market_quotes",
-        "get_ticker_news",
-        "get_cached_stock_verdict",
-        "add_to_pkm",
-        "read_my_pkm_domain_summary",
-        "read_my_profile_status",
-        "load_memory",
-        "search_wiki",
-        "read_wiki_page",
-        "trace_claim",
-        "optimize_personal_memory",
-    ),
-    "connectors_and_preferences": (
-        "inspect_private_connectors",
-        "manage_connector",
-        "probe_private_connector",
-        "list_available_models",
-        "set_preferred_model",
-        "propose_style_settings",
-        "set_theme",
-        "set_accent_color",
-        "set_agent_name",
-        "set_reasoning_trace",
-        "check_or_enable_notifications",
-        "get_current_time",
-        "suggest_follow_ups",
-        "react_to_message",
-    ),
-}
-_PRIVATE_FILES_EXPLICIT_HINTS: tuple[str, ...] = (
-    "/one/files",
-    "files library",
-    "uploaded file",
-    "uploaded files",
-    "my uploaded",
-    "recovery key",
-)
 
-_PACK_KEYWORDS: tuple[tuple[str, frozenset[str], tuple[str, ...]], ...] = (
-    (
-        "calendar",
-        CALENDAR_LEAF_TOOLS,
-        (),
-    ),
-    (
-        "location",
-        LOCATION_LEAF_TOOLS,
-        (
-            "location",
-            "circle",
-            "where is",
-            "where are",
-            "sharing my location",
-            "live map",
-            "nearby",
-            "eta",
-            "/one/location",
-        ),
-    ),
-    (
-        "drive_files",
-        DRIVE_LEAF_TOOLS,
-        (
-            "drive",
-            "document",
-            "file",
-            "folder",
-            "pdf",
-            "sheet",
-            "spreadsheet",
-            "csv",
-            "statement",
-            "tax",
-            "packet",
-            "doc",
-            "upload",
-            "recording",
-            "/files",
-        ),
-    ),
-    (
-        "sharing_consent",
-        SHARING_LIST_LEAF_TOOLS,
-        (
-            "share",
-            "shared",
-            "sharing",
-            "consent",
-            "grant",
-            "request",
-            "waiting on me",
-            "pending",
-            "ask ",
-            "asking",
-            "access",
-            "connection",
-            "connect",
-            "revoke",
-            "stop sharing",
-            "approve",
-            "allow ",
-            "deny",
-            "decline",
-            "person",
-            "preference",
-            "who has",
-            "who can see",
-            "tariff",
-            "sharing price",
-            "/one/consent",
-            "/people",
-        ),
-    ),
-    (
-        "mail",
-        MAIL_LEAF_TOOLS,
-        (
-            "mail",
-            "email",
-            "gmail",
-            "inbox",
-            "unread",
-            "archive",
-            "label",
-            "draft",
-            "write to ",
-            "reply",
-            "send ",
-            "@",
-            "/email",
-            "/gmail",
-        ),
-    ),
-    (
-        "style_model",
-        STYLE_MODEL_LEAF_TOOLS,
-        (
-            "style",
-            "tone",
-            "how you write",
-            "how one writes",
-            "be shorter",
-            "briefer",
-            "bullet",
-            "formal",
-            "casual",
-            "direct",
-            "call me",
-            "nickname",
-            "my name",
-            "preferred name",
-            "model",
-            "gemini",
-            "claude",
-            "gpt",
-            "azure",
-            "switch to",
-            "concise",
-            "verbose",
-        ),
-    ),
-    (
-        "onboarding_goals",
-        ONBOARDING_GOAL_LEAF_TOOLS,
-        (
-            "setup",
-            "onboard",
-            "welcome",
-            "claim",
-            "get started",
-            "begin",
-            "next step",
-            "goal",
-            "plan",
-            "milestone",
-            "/one/setup",
-            "/login",
-        ),
-    ),
-    (
-        "receipts",
-        RECEIPT_CLIENT_LEAF_TOOLS,
-        (
-            "receipt",
-            "spend",
-            "spent",
-            "spending",
-            "purchase",
-            "invoice",
-            "merchant",
-            "bought",
-            "order",
-            "expense",
-            "how much did i",
-        ),
-    ),
-)
+def tool_family(name: str) -> str | None:
+    """Family of a declared tool; ``None`` means core (always declared)."""
+    family = _FAMILY_BY_TOOL.get(name)
+    if family is not None:
+        return family
+    for prefix, generated_family in _GENERATED_NAME_FAMILIES:
+        if name.startswith(prefix):
+            return generated_family
+    # Unregistered static names stay visible rather than unreachable; the
+    # roster classification test keeps this set empty for shipped tools.
+    return None
 
 
-def activate_capability_pack(packs: list[str], tool_context: Any = None) -> dict[str, Any]:
-    """Unlock one or more indexed capability tool packs (`calendar`, `location`, `drive_files`, `sharing_consent`, `mail`, `style_model`, `onboarding_goals`, `receipts`) for immediate use in this turn."""
-    requested = [
-        str(p or "").strip().lower()
-        for p in (packs or [])
-        if str(p or "").strip().lower() in CAPABILITY_PACKS_BY_ID
-    ]
-    if not requested:
-        requested = list(CAPABILITY_PACKS_BY_ID.keys())
-    state = getattr(tool_context, "state", None)
-    if state is not None and hasattr(state, "__setitem__"):
-        existing = list(state.get("active_tool_packs") or []) if hasattr(state, "get") else []
-        merged = list(dict.fromkeys([*existing, *requested]))
-        state["active_tool_packs"] = merged
-    unlocked_tools = sorted(
-        {tool_name for pack_id in requested for tool_name in CAPABILITY_PACKS_BY_ID[pack_id]}
-    )
-    return {
-        "status": "ok",
-        "activatedPacks": requested,
-        "unlockedTools": unlocked_tools,
-        "nextStep": "Call the unlocked tool directly now to fulfill the person's request.",
-    }
+def _clean_families(raw: Any) -> list[str]:
+    if not isinstance(raw, (list, tuple)):
+        return []
+    cleaned = (str(item or "").strip().lower() for item in raw)
+    return list(dict.fromkeys(item for item in cleaned if item in TOOL_FAMILIES))
 
 
-def _build_activate_pack_tool() -> tuple[Any, genai_types.FunctionDeclaration]:
-    from google.adk.tools.function_tool import FunctionTool
-
-    fn_tool = FunctionTool(activate_capability_pack)
-    decl = genai_types.FunctionDeclaration(
-        name=ACTIVATE_PACK_TOOL_NAME,
-        description=(
-            "Unlock indexed domain tool packs for this turn when needed. "
-            "Valid pack IDs: calendar, location, drive_files, sharing_consent, "
-            "mail, style_model, onboarding_goals, receipts."
-        ),
-        parameters=genai_types.Schema(
-            type=genai_types.Type.OBJECT,
-            properties={
-                "packs": genai_types.Schema(
-                    type=genai_types.Type.ARRAY,
-                    items=genai_types.Schema(type=genai_types.Type.STRING),
-                    description="Pack IDs to unlock immediately.",
-                )
-            },
-            required=["packs"],
-        ),
-    )
-    return fn_tool, decl
-
-
-def _recent_intent_text(contents: list[Any]) -> str:
-    """Extract lowercase text from the last 2 user/context contents."""
-    user_texts: list[str] = []
-    for content in contents:
-        if getattr(content, "role", None) != "user":
-            continue
-        parts = getattr(content, "parts", None) or []
-        if any(getattr(part, "function_response", None) is not None for part in parts):
-            continue
-        chunk = " ".join(str(getattr(part, "text", "") or "") for part in parts).strip()
-        if chunk:
-            user_texts.append(chunk)
-    return " ".join(user_texts[-2:]).lower()
-
-
-def _history_referenced_tools_and_packs(contents: list[Any]) -> tuple[set[str], set[str]]:
-    """Return every tool name and activated pack ID already present in call/response history."""
-    used_tools: set[str] = set()
-    used_packs: set[str] = set()
+def _history_families(contents: Iterable[Any]) -> list[str]:
+    """Families of tools already called in this conversation, in first-use order."""
+    used: list[str] = []
     for content in contents:
         for part in getattr(content, "parts", None) or []:
             call = getattr(part, "function_call", None)
-            if call is not None and getattr(call, "name", None):
-                call_name = str(call.name)
-                used_tools.add(call_name)
-                if call_name == ACTIVATE_PACK_TOOL_NAME:
-                    args = getattr(call, "args", None) or {}
-                    raw_packs = args.get("packs") if isinstance(args, dict) else None
-                    if isinstance(raw_packs, list):
-                        for p in raw_packs:
-                            clean = str(p or "").strip().lower()
-                            if clean in CAPABILITY_PACKS_BY_ID:
-                                used_packs.add(clean)
-                    else:
-                        used_packs.update(CAPABILITY_PACKS_BY_ID.keys())
             response = getattr(part, "function_response", None)
-            if response is not None and getattr(response, "name", None):
-                resp_name = str(response.name)
-                used_tools.add(resp_name)
-                if resp_name == ACTIVATE_PACK_TOOL_NAME:
-                    resp_body = getattr(response, "response", None) or {}
-                    if isinstance(resp_body, dict):
-                        for p in resp_body.get("activatedPacks") or []:
-                            clean = str(p or "").strip().lower()
-                            if clean in CAPABILITY_PACKS_BY_ID:
-                                used_packs.add(clean)
-    return used_tools, used_packs
+            call_name = getattr(call, "name", None) if call is not None else None
+            args = getattr(call, "args", None) if call is not None else None
+            if call_name == LOAD_TOOLS_TOOL_NAME:
+                if isinstance(args, Mapping):
+                    used.extend(_clean_families(args.get("families")))
+                continue
+            if call_name == _LOAD_SKILL_TOOL_NAME:
+                if isinstance(args, Mapping):
+                    skill = str(args.get("skill_name") or "").strip()
+                    used.extend(SKILL_TOOL_FAMILIES.get(skill, ()))
+                continue
+            for name in (call_name, getattr(response, "name", None) if response else None):
+                family = tool_family(name) if isinstance(name, str) else None
+                if family is not None:
+                    used.append(family)
+    return list(dict.fromkeys(used))
 
 
-def _is_private_files_without_drive_intent(intent_text: str) -> bool:
-    if "drive" in intent_text:
-        return False
-    return any(hint in intent_text for hint in _PRIVATE_FILES_EXPLICIT_HINTS)
+def _continuation_family(state: Any) -> list[str]:
+    families: list[str] = []
+    marker = state.get(_STATE_CONNECTOR_CONTINUATION) if state is not None else None
+    if isinstance(marker, Mapping):
+        provider = str(marker.get("provider") or "").strip().lower()
+        family = CONNECTOR_PROVIDER_FAMILIES.get(provider)
+        if family:
+            families.append(family)
+    prepared_mail = state.get("hussh:mail_prepared_draft_proposals") if state is not None else None
+    if isinstance(prepared_mail, Mapping) and prepared_mail:
+        families.append("mail_write")
+    return families
 
 
-def _active_leaf_tools(
-    intent_text: str,
-    history_tools: set[str],
-    explicit_packs: set[str] | None = None,
-) -> tuple[set[str], list[str]]:
-    active: set[str] = set(history_tools)
-    pruned_pack_ids: list[str] = []
-    forced_packs = explicit_packs or set()
-    private_files_only = _is_private_files_without_drive_intent(intent_text)
-    for pack_id, pack, keywords in _PACK_KEYWORDS:
-        keyword_match = any(keyword in intent_text for keyword in keywords)
-        if pack_id == "drive_files" and private_files_only:
-            keyword_match = False
-        if pack_id in forced_packs or keyword_match or (pack & history_tools):
-            active.update(pack)
+def active_tool_families(state: Any, contents: Iterable[Any] = ()) -> list[str]:
+    """Grow-only, join-ordered family list from session state and call history."""
+    stored = _clean_families(state.get(STATE_ACTIVE_TOOL_FAMILIES) if state is not None else None)
+    joined = [*stored, *_history_families(contents), *_continuation_family(state)]
+    return list(dict.fromkeys(joined))
+
+
+def _record_families(state: Any, families: list[str]) -> None:
+    if state is None or not hasattr(state, "__setitem__"):
+        return
+    if _clean_families(state.get(STATE_ACTIVE_TOOL_FAMILIES)) != families:
+        state[STATE_ACTIVE_TOOL_FAMILIES] = list(families)
+
+
+def join_tool_families(state: Any, families: Iterable[str]) -> None:
+    """Declare these families from the next model step, as if One had loaded them."""
+    added = _clean_families(list(families))
+    _record_families(state, list(dict.fromkeys([*active_tool_families(state), *added])))
+
+
+def blocked_tool_families() -> frozenset[str]:
+    """Families this deployment's policy refuses, so One is never told it has them.
+
+    Google Contacts runs only in the owner's own cloud. A connector that is merely
+    not connected yet is still offered: the owner can connect it here.
+    """
+    from hushh_mcp.runtime_settings import pod_mode
+    from hushh_mcp.services.pod_owner_cloud import owner_cloud_agent
+
+    return frozenset() if not pod_mode() or owner_cloud_agent() else frozenset({"contacts"})
+
+
+def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
+    """Placeholder docstring; replaced below from TOOL_FAMILIES (one source)."""
+    state = getattr(tool_context, "state", None)
+    requested = [str(item or "").strip().lower() for item in families or []]
+    blocked = blocked_tool_families()
+    unavailable = [item for item in _clean_families(requested) if item in blocked]
+    loaded = [item for item in _clean_families(requested) if item not in blocked]
+    unknown = [item for item in dict.fromkeys(requested) if item and item not in TOOL_FAMILIES]
+    join_tool_families(state, loaded)
+    tools = {family: sorted(TOOL_FAMILIES[family][1]) for family in loaded}
+    return {
+        "status": "ok" if loaded else "unavailable_here" if unavailable else "unknown_family",
+        "loaded": loaded,
+        "unknown": unknown,
+        **({"unavailable_here": unavailable} if unavailable else {}),
+        "available": sorted(set(TOOL_FAMILIES) - blocked),
+        "tools": tools,
+        "note": (
+            "Loaded tools are available on your next step in this turn. A connector "
+            "family shows no tools until that connector is connected; check it with "
+            "manage_connector."
+        ),
+    }
+
+
+def _load_tools_doc(blocked: frozenset[str] = frozenset()) -> str:
+    return (
+        "Load a family of tools before using it. Core tools are always loaded; call this "
+        "first whenever the request needs a family below, then call the loaded tool in "
+        "the same turn (loading a domain skill with load_skill loads its families too). "
+        "Loading is safe, does nothing visible, and stays loaded for the rest of the "
+        "conversation. Families:\n"
+        + "\n".join(
+            f"- {family}: {summary}"
+            for family, (summary, _) in TOOL_FAMILIES.items()
+            if family not in blocked
+        )
+        + '\n\nArgs:\n  families: Family ids to load, for example ["calendar_read"].'
+    )
+
+
+load_tools.__doc__ = _load_tools_doc()
+
+
+def build_load_tools() -> Any:
+    """``load_tools`` whose catalog lists only what this deployment allows."""
+    blocked = blocked_tool_families()
+    if not blocked:
+        return load_tools
+
+    @functools.wraps(load_tools)
+    def scoped(families: list[str], tool_context: Any = None) -> dict[str, Any]:
+        return load_tools(families, tool_context)
+
+    scoped.__doc__ = _load_tools_doc(blocked)
+    return scoped
+
+
+def _ordered_scoped_declarations(
+    declarations: list[Any], families: list[str], front_doors: frozenset[str] = frozenset()
+) -> tuple[list[Any], set[str]]:
+    """Core and front doors sorted by name, then each active family's tools, in join order."""
+    family_rank = {family: index for index, family in enumerate(families)}
+    kept: list[tuple[int, str, Any]] = []
+    removed: set[str] = set()
+    for declaration in declarations:
+        name = str(getattr(declaration, "name", "") or "")
+        family = tool_family(name)
+        if family is None or name in front_doors:
+            kept.append((-1, name, declaration))
+        elif family in family_rank:
+            kept.append((family_rank[family], name, declaration))
         else:
-            pruned_pack_ids.append(pack_id)
-    return active, pruned_pack_ids
+            removed.add(name)
+    kept.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in kept], removed
 
 
-def _is_gemini_model_name(model: Any) -> bool:
-    name = str(model or "").strip().lower()
-    if "/" in name:
-        name = name.rsplit("/", maxsplit=1)[-1]
-    return name.startswith("gemini-")
+# Connectors whose toolsets declare tools only while connected, so a declared
+# tool is the connection state (workspace_toolsets.py gates them upstream).
+CONNECTION_GATED_PROVIDERS: tuple[str, ...] = ("gmail", "calendar", "drive", "contacts")
+
+# Front door: while a gated connector is connected, the one entry tool the root
+# kernel routes that connector's requests to stays declared with the core set.
+# Its family still joins only by use or load_tools.
+CONNECTOR_FRONT_DOORS: dict[str, str] = {
+    "gmail": "open_gmail_email_draft",
+    "calendar": "calendar_events",
+    "drive": "discover_workspace_tools",
+    "contacts": "search_my_contacts",
+}
 
 
-def _is_tool_scoping_enabled(model: Any = None) -> bool:
-    del model
-    if os.getenv("HUSHH_ONE_TOOL_SCOPING_DISABLED", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-    }:
-        return False
-    explicit = os.getenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", "").strip().lower()
-    if explicit in {"1", "true", "yes"}:
-        return True
-    # Keep tool declarations static by default across all models (Gemini, Azure,
-    # BYOK) so prefix caches remain warm and multilingual/natural prompts retain
-    # full capability parity without English keyword stripping.
-    return False
+def connected_connector_families(declarations: Iterable[Any]) -> dict[str, tuple[str, ...]]:
+    """Connected gated connectors -> their families, read from this turn's declarations."""
+    present = {tool_family(str(getattr(item, "name", "") or "")) for item in declarations}
+    return {
+        provider: CONNECTOR_FAMILIES[provider]
+        for provider in CONNECTION_GATED_PROVIDERS
+        if present.intersection(CONNECTOR_FAMILIES[provider])
+    }
+
+
+def scope_declarations(declarations: list[Any], families: list[str]) -> list[Any]:
+    """The declarations one model step sends: core, connected front doors, families."""
+    connected = connected_connector_families(declarations)
+    front_doors = frozenset(CONNECTOR_FRONT_DOORS[provider] for provider in connected)
+    ordered, _removed = _ordered_scoped_declarations(declarations, families, front_doors)
+    return ordered
+
+
+def scope_tools_on_use_before_model(callback_context: Any, llm_request: Any) -> None:
+    """Before-model callback: declare core tools plus families in use, grow-only."""
+    suppress_legacy_finance_cards_before_model(callback_context, llm_request)
+    config = getattr(llm_request, "config", None)
+    existing_tools = list(getattr(config, "tools", None) or [])
+    if config is None or not existing_tools:
+        return
+    state = getattr(callback_context, "state", None)
+    if state is not None and not hasattr(state, "get"):
+        state = None
+    families = active_tool_families(state, getattr(llm_request, "contents", None) or [])
+    _record_families(state, families)
+
+    declarations: list[Any] = []
+    others: list[Any] = []
+    for tool in existing_tools:
+        tool_declarations = getattr(tool, "function_declarations", None)
+        if not tool_declarations:
+            others.append(tool)
+            continue
+        declarations.extend(tool_declarations)
+        remainder = tool.model_dump(exclude={"function_declarations"}, exclude_none=True)
+        if remainder:
+            others.append(tool.model_copy(update={"function_declarations": None}))
+    ordered = scope_declarations(declarations, families)
+    scoped: list[Any] = list(others)
+    if ordered:
+        scoped.append(genai_types.Tool(function_declarations=ordered))
+    # tools_dict stays complete on purpose: see the module docstring.
+    config.tools = scoped
+
+
+def scope_live_tools_before_model(callback_context: Any, llm_request: Any) -> None:
+    """Live audio callback: tools are fixed at connect time, so only drop legacy cards."""
+    suppress_legacy_finance_cards_before_model(callback_context, llm_request)
 
 
 def suppress_legacy_finance_cards_before_model(callback_context: Any, llm_request: Any) -> bool:
@@ -623,10 +776,6 @@ def suppress_legacy_finance_cards_before_model(callback_context: Any, llm_reques
     Preserves the exact relative declaration order of every remaining tool so Gemini's
     implicit prefix cache remains byte-stable across turns.
     """
-    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
-
-    if not one_finance_chat_semantic_brain_enabled():
-        return False
     state = getattr(callback_context, "state", None)
     if (
         state is None
@@ -676,103 +825,6 @@ def suppress_legacy_finance_cards_before_model(callback_context: Any, llm_reques
     return True
 
 
-def scope_leaf_tools_before_model(callback_context: Any, llm_request: Any) -> None:
-    """Before-model callback: legacy Finance card suppression + optional two-tier pack index."""
-    suppress_legacy_finance_cards_before_model(callback_context, llm_request)
-    if not _is_tool_scoping_enabled(getattr(llm_request, "model", None)):
-        return
-    config = getattr(llm_request, "config", None)
-    existing_tools = list(getattr(config, "tools", None) or [])
-    if config is None or not existing_tools:
-        return
-    total_decls = sum(
-        len(getattr(tool, "function_declarations", None) or []) for tool in existing_tools
-    )
-    if total_decls < _MIN_DECLARATIONS_TO_SCOPE:
-        return
-
-    contents = list(getattr(llm_request, "contents", None) or [])
-    state = getattr(callback_context, "state", None)
-    screen_hint = ""
-    state_packs: set[str] = set()
-    if state is not None and hasattr(state, "get"):
-        vc = state.get("hussh:voice_context")
-        if isinstance(vc, dict):
-            screen_hint = str(vc.get("screen") or "").lower()
-        for p in state.get("active_tool_packs") or []:
-            clean = str(p or "").strip().lower()
-            if clean in CAPABILITY_PACKS_BY_ID:
-                state_packs.add(clean)
-
-    intent_text = f"{_recent_intent_text(contents)} {screen_hint}".strip()
-    history_tools, history_packs = _history_referenced_tools_and_packs(contents)
-    active_leaves, pruned_pack_ids = _active_leaf_tools(
-        intent_text,
-        history_tools,
-        explicit_packs=state_packs | history_packs,
-    )
-    # Monotonic session-sticky pack latch: once a capability pack activates in a
-    # live session, keep it latched in state so later follow-up turns never evict
-    # tool declarations and invalidate implicit prefix caches.
-    if state is not None and hasattr(state, "__setitem__"):
-        active_pack_ids = sorted(set(CAPABILITY_PACKS_BY_ID) - set(pruned_pack_ids))
-        if active_pack_ids and set(active_pack_ids) != state_packs:
-            state["active_tool_packs"] = active_pack_ids
-    excluded_leaves = ALL_SCOPED_LEAF_TOOLS - active_leaves
-    if not excluded_leaves:
-        return
-
-    filtered_tools: list[genai_types.Tool] = []
-    removed_names: set[str] = set()
-    for tool in existing_tools:
-        declarations = getattr(tool, "function_declarations", None)
-        if not declarations:
-            filtered_tools.append(tool)
-            continue
-        kept_decls = []
-        for decl in declarations:
-            name = str(getattr(decl, "name", "") or "")
-            if name in excluded_leaves:
-                removed_names.add(name)
-            else:
-                kept_decls.append(decl)
-        if kept_decls:
-            filtered_tools.append(tool.model_copy(update={"function_declarations": kept_decls}))
-        else:
-            dumped = tool.model_dump(exclude={"function_declarations"}, exclude_none=True)
-            if dumped:
-                filtered_tools.append(tool.model_copy(update={"function_declarations": None}))
-
-    if not removed_names:
-        return
-
-    tools_dict = getattr(llm_request, "tools_dict", None)
-    updated_tools_dict = (
-        {name: tool for name, tool in tools_dict.items() if name not in removed_names}
-        if isinstance(tools_dict, dict)
-        else None
-    )
-
-    # On live ADK turns (`callback_context is not None`), expose the compact Tier-2
-    # `activate_capability_pack` fallback so oblique prompts with zero keyword hits
-    # can still dynamically unlock any pruned leaf pack within the same turn.
-    if callback_context is not None and pruned_pack_ids and filtered_tools:
-        activate_fn_tool, activate_decl = _build_activate_pack_tool()
-        for idx, ftool in enumerate(filtered_tools):
-            decls = list(getattr(ftool, "function_declarations", None) or [])
-            if decls and all(getattr(d, "name", "") != ACTIVATE_PACK_TOOL_NAME for d in decls):
-                filtered_tools[idx] = ftool.model_copy(
-                    update={"function_declarations": [*decls, activate_decl]}
-                )
-                break
-        if updated_tools_dict is not None:
-            updated_tools_dict[ACTIVATE_PACK_TOOL_NAME] = activate_fn_tool
-
-    config.tools = filtered_tools
-    if updated_tools_dict is not None:
-        llm_request.tools_dict = updated_tools_dict
-
-
 def _roster_entry_name(tool: Any) -> str:
     agent = getattr(tool, "agent", None)
     if agent is not None and getattr(agent, "name", None):
@@ -810,6 +862,7 @@ def deduplicate_root_roster_tools(tools: list[Any]) -> list[Any]:
             "CoreFilesToolset",
             "TasksAndFeedToolset",
             "PreferencesToolset",
+            "MessagesAndCircleToolset",
         }:
             provider = str(
                 getattr(tool, "provider", None) or getattr(tool, "name", None) or cls_name

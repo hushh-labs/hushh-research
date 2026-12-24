@@ -5,7 +5,7 @@ import { WalletCardService } from "@/lib/services/wallet-card-service";
 import { copyWalletCardLink } from "@/components/wallet-card/wallet-card-share";
 import { createWalletCardImageFile } from "@/lib/wallet/wallet-card-image";
 import { shareFile } from "@/lib/share/share-file";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import type { ReferralSummary } from "@/lib/services/referral-service";
 
 vi.mock("@/components/wallet-card/wallet-card-share", () => ({
@@ -57,8 +57,8 @@ describe("Wallet referral card details", () => {
   it("shares a card image using the current referral URL and requests the referral pass variant", async () => {
     const addPass = vi.spyOn(WalletCardService, "addToAppleWallet").mockResolvedValue({ state: "opened", url: "https://example.com/pass" });
     render(<WalletReferralCardDetails summary={summary} shareToken="test-wallet-token" profile={profile} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Share card" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Share card" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Share card image", exact: true })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Share card image", exact: true }));
     await waitFor(() => expect(shareFile).toHaveBeenCalledWith(expect.objectContaining({ file: expect.any(File) })));
     expect(createWalletCardImageFile).toHaveBeenCalledWith(expect.objectContaining({ kind: "referral", profile: expect.objectContaining({ referralUrl: summary.link }) }));
     fireEvent.click(screen.getByRole("button", { name: "Copy link" }));

@@ -11,7 +11,7 @@ import { consentInformationLabel } from "@/lib/consent/consent-owner-copy";
 import {
   createPointerVelocityTracker,
   sampleClosedFormSpring,
-} from "@/lib/motion/closed-form-spring";
+} from "@hushh/morphy/physics/closed-form-spring";
 import { isPublicEditorialOrLegalRoute } from "@/lib/navigation/routes";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
 

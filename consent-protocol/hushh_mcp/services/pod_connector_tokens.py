@@ -153,9 +153,15 @@ class PodGoogleTokenSource:
         ]:
             del self._cache[key]
 
-    def _held(self, service: str, account_id: str = "") -> store.ConnectorCredential:
+    def _held(
+        self, service: str, account_id: str = "", *, local_only: bool = False
+    ) -> store.ConnectorCredential:
         try:
-            credential = store.active_connector_credential(service, account_id=account_id)
+            credential = (
+                store.active_connector_account(service, account_id)
+                if local_only
+                else store.active_connector_credential(service, account_id=account_id)
+            )
         except store.ConnectorCredentialsUnavailable:
             raise ConnectorTokenError(CREDENTIALS_UNAVAILABLE) from None
         if credential is None:
@@ -183,11 +189,15 @@ class PodGoogleTokenSource:
     ) -> bool:
         return await _advance_or_false(self._log, credential, service, **changes)
 
-    async def access_token(self, service: str, level: str = "read", *, account_id: str = "") -> str:
+    async def access_token(
+        self, service: str, level: str = "read", *, account_id: str = "", local_only: bool = False
+    ) -> str:
         slot = credential_key(service, account_id)
         lock = self._locks.setdefault(slot, asyncio.Lock())
         async with lock:
-            credential = self._held(service, account_id)
+            credential = await store.read_login(
+                self._held, service, account_id, local_only=local_only
+            )
             scopes = required_scopes(service, level, credential.granted_scopes)
             cached = self._cache.get((slot, scopes))
             now = self._clock()
@@ -207,7 +217,9 @@ class PodGoogleTokenSource:
         async with self._locks.setdefault(
             credential_key(service, credential.account_id), asyncio.Lock()
         ):
-            current = store.active_connector_credential(service, account_id=credential.account_id)
+            current = await store.read_login(
+                store.active_connector_credential, service, account_id=credential.account_id
+            )
             if (
                 current is None
                 or current.status != store.STATUS_CONNECTED
@@ -221,10 +233,13 @@ class PodGoogleTokenSource:
                 await self._refresh(credential, service, scopes, self._clock(), post=post)
             except ConnectorTokenError as exc:
                 if exc.code == NEEDS_REAUTH:
-                    current = store.active_connector_credential(
-                        service, account_id=credential.account_id
+                    current = await store.read_login(
+                        store.active_connector_credential, service, account_id=credential.account_id
                     )
-                    if current is not None and current.status == store.STATUS_CONNECTED:
+                    if (
+                        current is not None
+                        and store.effective_credential_status(current) == store.STATUS_CONNECTED
+                    ):
                         if current.credential_id != credential.credential_id:
                             return  # The refusal was for the old login only.
                         raise ConnectorTokenError(CREDENTIALS_UNAVAILABLE) from None
@@ -257,11 +272,22 @@ class PodGoogleTokenSource:
             return token_val
 
         try:
+            client_secret = self._client_secret(credential)
+        except ConnectorTokenError as exc:
+            if exc.code == NEEDS_REAUTH:
+                self.forget(service, account_id=credential.account_id)
+                logger.info(
+                    "pod_connector_tokens.needs_reauth connector=%s reason=client_mismatch",
+                    service,
+                )
+            raise
+
+        try:
             grant = await google.refresh(
                 client_id=credential.client_id,
                 refresh_token=credential.refresh_token,
                 scopes=scopes,
-                client_secret=self._client_secret(credential),
+                client_secret=client_secret,
                 post=google.hosted_web_oauth_exchange
                 if credential.client_profile in {"hussh_web", "hussh_uat_mail_web"}
                 else (post if post is not None else self._post),
@@ -282,7 +308,7 @@ class PodGoogleTokenSource:
                 raise ConnectorTokenError(CREDENTIALS_UNAVAILABLE)
             logger.info("pod_connector_tokens.rotated connector=%s", service)
             generation += 1
-        current = self._held(service, credential.account_id)
+        current = await store.read_login(self._held, service, credential.account_id)
         if current.credential_id != credential.credential_id or current.generation != generation:
             # The response belongs to a disconnected/replaced generation. Neither
             # its access token nor its rotation may escape into the new login.

@@ -1,8 +1,8 @@
 import React, { StrictMode } from "react";
 import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { WalletLiveCardCapture } from "@/components/wallet/wallet-live-card-capture";
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+import { CAMERA_FIRST_FRAME_TIMEOUT_MS, WalletLiveCardCapture } from "@/components/wallet/wallet-live-card-capture";
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 it("stops a late StrictMode stream and the current stream on cancel", async () => {
   const resolve: ((value: MediaStream) => void)[] = [];
   const getUserMedia = vi.fn(() => new Promise<MediaStream>(done => resolve.push(done)));
@@ -32,6 +32,22 @@ it("waits for a frame and offers a photo fallback after capture failure", async 
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => { throw new Error("Synthetic capture failure"); });
   fireEvent.click(capture);
   expect(screen.getByRole("status")).toHaveTextContent("Camera unavailable");
+  expect(container.querySelector("video")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Choose from photos", exact: true }));
   expect(stop).toHaveBeenCalledOnce(); expect(choose).toHaveBeenCalledOnce(); expect(onPhoto).not.toHaveBeenCalled();
+});
+
+it("stops a started stream that never produces a frame and offers another way to add a card", async () => {
+  vi.useFakeTimers();
+  const stop = vi.fn();
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop }] }) } });
+  const { container } = render(<WalletLiveCardCapture onPhoto={vi.fn()} onCancel={vi.fn()} onChoosePhoto={vi.fn()} />);
+  await act(async () => {});
+  fireEvent.canPlay(container.querySelector("video")!);
+  expect(screen.getByRole("button", { name: "Take photo" })).toBeDisabled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(CAMERA_FIRST_FRAME_TIMEOUT_MS); });
+  expect(stop).toHaveBeenCalledOnce();
+  expect(screen.getByRole("status")).toHaveTextContent("Camera unavailable");
+  expect(container.querySelector("video")).toBeNull();
+  expect(screen.getByRole("button", { name: "Choose from photos" })).toBeEnabled();
 });

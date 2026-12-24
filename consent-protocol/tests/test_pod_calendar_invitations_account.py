@@ -153,3 +153,107 @@ async def test_a_login_that_needs_reauth_never_names_an_account():
 
     assert status["connected"] is False
     assert not status.get("google_email")
+
+
+def test_private_invitations_keep_default_and_named_google_accounts_separate(monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    from api.routes.one import pod_calendar_invitations
+    from tests import pod_connector_harness as h
+    from tests.test_pod_calendar_schedule import DAY, LIST_SCOPE, SECOND, _event, _post, _serve
+
+    scopes = (*h.SCOPES["calendar"], LIST_SCOPE)
+    secondary_email = "secondary@example.test"
+    default = replace(h.credential("calendar", scopes), account_email=EMAIL)
+    secondary = replace(
+        h.credential(
+            "calendar",
+            scopes,
+            credential_id="secondary-fixture",
+            account_id=SECOND,
+            subject="secondary-google-subject",
+        ),
+        account_email=secondary_email,
+    )
+    served = _serve(
+        monkeypatch, tmp_path, scopes, {"calendar": default, f"calendar:{SECOND}": secondary}
+    )
+    served.client.app.include_router(pod_calendar_invitations.router)
+    path = f"{h.CALENDAR}/calendars/primary/events"
+    served.google.on(
+        "GET",
+        path,
+        {
+            "items": [
+                {
+                    **_event("primary-only"),
+                    "summary": "Primary invitation",
+                    "attendees": [{"email": EMAIL, "responseStatus": "needsAction"}],
+                },
+                {
+                    **_event("secondary-only"),
+                    "summary": "Secondary invitation",
+                    "attendees": [{"email": secondary_email, "responseStatus": "needsAction"}],
+                },
+            ]
+        },
+    )
+    params = {
+        "time_zone": "UTC",
+        "start_at": f"{DAY}T00:00:00Z",
+        "end_at": f"{DAY}T23:59:59Z",
+    }
+    try:
+        with served.client:
+            route = "/api/one/pod/calendar/invitations"
+            first = _post(served, route, params)
+            second = _post(served, route, {**params, "account_id": SECOND})
+            unknown = _post(served, route, {**params, "account_id": "ff" * 16})
+        assert first.status_code == second.status_code == 200, (first.text, second.text)
+        assert unknown.status_code == 409
+        assert first.json()["account_email"] == EMAIL
+        assert second.json()["account_email"] == secondary_email
+        assert [event["title"] for event in first.json()["events"]] == ["Primary invitation"]
+        assert [event["title"] for event in second.json()["events"]] == ["Secondary invitation"]
+        assert SECOND in served.tokens.account_asks
+        assert all(
+            request.url.params.get("showHiddenInvitations") == "true"
+            for request in served.google.calls("GET", path)
+        )
+    finally:
+        h.uninstall()
+
+
+@pytest.mark.parametrize("matching", [True, False])
+async def test_meeting_drive_uses_its_own_slot_and_preserves_calendar_login(matching):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services.google_calendar_meeting_grant import CalendarGrantIdentity
+    from tests.pod_connector_harness import credential
+
+    calendar = credential("calendar", (SCOPE,), account_id="second")
+    drive = replace(
+        calendar,
+        credential_id="drive-login",
+        connector_id="drive",
+        account_id="drive-slot",
+        account_subject=calendar.account_subject if matching else "other",
+        granted_scopes=("https://www.googleapis.com/auth/drive.readonly",),
+    )
+    store.set_active_connector_credentials({"calendar:second": calendar, "drive:drive-slot": drive})
+    token_source = SimpleNamespace(access_token=AsyncMock(return_value="matched"))
+    connections = PodGoogleConnections(
+        token_source=token_source, owner_user_id=OWNER, account_id="second", local_only=True
+    )
+    connections.require_current()
+    grant = CalendarGrantIdentity(OWNER, "second", calendar.account_subject, ("selected",))
+    result = await connections.meeting_drive_token(user_id=OWNER, grant=grant)
+    assert result == ("matched" if matching else None)
+    if matching:
+        token_source.access_token.assert_awaited_once_with(
+            "drive", "read", account_id="drive-slot", local_only=True
+        )
+    else:
+        token_source.access_token.assert_not_awaited()
+    assert connections.require_current().credential_id == calendar.credential_id

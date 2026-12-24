@@ -4,7 +4,7 @@ Use this reference when changing repo-scoped custom agents or the orchestration 
 
 The shared truth-first reasoning contract lives at `.agents/skills/skill-authoring/references/truth-first-operating-kernel.md`. Delegation uses that kernel for claim labels, evidence order, domain probes, and child handoff shape.
 
-Product-agent delegation (One delegating to Kai/Nav/KYC/email/location specialists at runtime) is governed by the Project-Wide Agent Architecture Doctrine in `.agents/instructions.md` (loaded by `AGENTS.md`). `One` chat executes exclusively inside the owner's Private Pod (`Confidential Sandbox` or `Deploy to Your Own Cloud`) with owner-isolated encrypted recovery and explicit recall, while any control-plane or stateless task endpoint supplies context strictly from owner-scoped turn state, A2A task payloads, and scoped encrypted exports. Delegation wraps the existing dispatch contract without breaking it. The doctrine specifies ADK modes within a runtime, official A2A Tasks across process or deployment boundaries, MCP for consented tools and resources, subsystem-owned shared state behind replaceable seams, and one routing authority per surface. This file governs ENGINEERING delegation lanes (coding-agent subagents); do not conflate them with product agents.
+Product-agent delegation (One delegating to Kai/Nav/KYC/email/location specialists at runtime) is governed by the Project-Wide Agent Architecture Doctrine in `.agents/instructions.md` (loaded by `AGENTS.md`). `One` chat executes exclusively inside the owner's Private Pod (`Private Sandbox` or `Deploy to Your Own Cloud`) with owner-isolated encrypted recovery and explicit recall, while any control-plane or stateless task endpoint supplies context strictly from owner-scoped turn state, A2A task payloads, and scoped encrypted exports. Delegation wraps the existing dispatch contract without breaking it. The doctrine specifies ADK modes within a runtime, official A2A Tasks across process or deployment boundaries, MCP for consented tools and resources, subsystem-owned shared state behind replaceable seams, and one routing authority per surface. This file governs ENGINEERING delegation lanes (coding-agent subagents); do not conflate them with product agents.
 
 ## Baseline policy
 
@@ -14,6 +14,7 @@ Product-agent delegation (One delegating to Kai/Nav/KYC/email/location specialis
 4. Subagent use is explicit at the repo-policy level. Do not add unbounded fan-out, but repo workflows inherit a global read-only evidence-lane policy so the parent does not need to ask again for obvious specialist review.
 5. The sweet spot is a small fleet of broad evidence lanes. Do not create one agent per skill; add an agent only when a recurring high-risk family crosses multiple skills and cannot be reliably covered by the current baseline.
 6. Premise verification happens before delegation and before synthesis. Agents exist to gather evidence against concrete claims, not to reinforce the prompt's assumption.
+7. Coordinate disjoint claims across hosts. On verified handoff, refill free slots immediately with authorized verification, adversarial review or implementation. Apply the [shared host gate](../../../instructions.md#project-wide-local-resource-and-process-lifecycle-gate) separately to local tests and builds.
 
 ## Shared Root Inheritance
 

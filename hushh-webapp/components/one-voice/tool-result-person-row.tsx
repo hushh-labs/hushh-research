@@ -1,6 +1,6 @@
 "use client";
 
-import { AvatarBubble } from "@/lib/morphy-ux/ui/surface-primitives";
+import { AvatarBubble } from "@hushh/morphy/ui/surface-primitives";
 import { initialsFor } from "./entity-card";
 
 export function PersonRow({

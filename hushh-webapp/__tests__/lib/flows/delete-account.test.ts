@@ -30,11 +30,12 @@ import {
   AccountDeletionOutcomeUncertainError,
   AccountDeletionPendingError,
   AccountDeletionInProgressError,
-  AccountErasureBanksNotDisconnectedError,
+  BANK_REVOCATION_BEFORE_ERASURE_DEADLINE_MS,
   DELETE_ACCOUNT_OUTCOME_UNCERTAIN_MESSAGE,
   accountDeletionErrorMessage,
   executeVerifiedAccountDeletion,
   isHandledAccountDeletionOutcome,
+  revokeVaultBanksBeforeErasure,
 } from "@/lib/flows/delete-account";
 import { ApiError } from "@/lib/services/api-client";
 import { isAccountDeletionActive } from "@/lib/auth/account-deletion-activity";
@@ -730,31 +731,71 @@ describe("@feature_account_deletion @trace_loop banks sealed in the vault are re
     );
   });
 
-  it("deletes nothing when a connection could not be revoked", async () => {
+  it("still deletes when a connection could not be revoked", async () => {
     mockRevokeAllVaultPlaid.mockResolvedValue({ revoked: 1, failed: 1 });
-    const action = executeVerifiedAccountDeletion({
+    await executeVerifiedAccountDeletion({
       userId: "user_123",
       vaultOwnerToken: "vault-owner-token",
       sessionUser: makeSessionUser(),
       vaultKey: "vault-key",
     });
 
-    await expect(action).rejects.toBeInstanceOf(AccountErasureBanksNotDisconnectedError);
-    expect(mockDeleteAccount).not.toHaveBeenCalled();
-    expect(accountDeletionErrorMessage(await action.catch((e: unknown) => e))).toMatch(/nothing was deleted/);
+    expect(mockDeleteAccount).toHaveBeenCalledTimes(1);
   });
 
-  it("deletes nothing when the vault cannot be read", async () => {
+  it("still deletes when the financial vault cannot be read", async () => {
     mockRevokeAllVaultPlaid.mockRejectedValue(new Error("network"));
+    await executeVerifiedAccountDeletion({
+      userId: "user_123",
+      vaultOwnerToken: "vault-owner-token",
+      sessionUser: makeSessionUser(),
+      vaultKey: "vault-key",
+    });
+
+    expect(mockDeleteAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it("still cancels before submission if the owner changes during Plaid cleanup", async () => {
+    let current = true;
+    mockRevokeAllVaultPlaid.mockImplementationOnce(async () => {
+      current = false;
+      throw new Error("Account deletion cancelled before submission.");
+    });
+
     await expect(
-      executeVerifiedAccountDeletion({
+      revokeVaultBanksBeforeErasure({
         userId: "user_123",
-        vaultOwnerToken: "vault-owner-token",
-        sessionUser: makeSessionUser(),
         vaultKey: "vault-key",
+        vaultOwnerToken: "vault-owner-token",
+        isCurrent: () => current,
       }),
-    ).rejects.toBeInstanceOf(AccountErasureBanksNotDisconnectedError);
-    expect(mockDeleteAccount).not.toHaveBeenCalled();
+    ).rejects.toThrow("cancelled before submission");
+  });
+
+  it("bounds Plaid cleanup and fences late worker writes after deadline expiry", async () => {
+    vi.useFakeTimers();
+    try {
+      let workerIsCurrent: (() => boolean) | undefined;
+      mockRevokeAllVaultPlaid.mockImplementationOnce(({ isCurrent }) => {
+        workerIsCurrent = isCurrent;
+        return new Promise(() => undefined);
+      });
+      const pending = revokeVaultBanksBeforeErasure({
+        userId: "user_123",
+        vaultKey: "vault-key",
+        vaultOwnerToken: "vault-owner-token",
+        isCurrent: () => true,
+      });
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(workerIsCurrent?.()).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(BANK_REVOCATION_BEFORE_ERASURE_DEADLINE_MS + 1);
+      await expect(pending).resolves.toMatchObject({ skipped: true, reason: "timeout" });
+      expect(workerIsCurrent?.()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("skips the step when the vault is not open on this device", async () => {
@@ -786,9 +827,6 @@ describe("@feature_account_deletion @trace_loop banks sealed in the vault are re
         }),
       ),
     ).toBe(true);
-    expect(isHandledAccountDeletionOutcome(new AccountErasureBanksNotDisconnectedError(1))).toBe(
-      true,
-    );
     expect(isHandledAccountDeletionOutcome(new Error("unexpected"))).toBe(false);
   });
 

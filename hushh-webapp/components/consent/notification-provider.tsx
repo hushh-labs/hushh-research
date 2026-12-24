@@ -41,6 +41,7 @@ import { Capacitor } from "@capacitor/core";
 import { useVault } from "@/lib/vault/vault-context";
 import { type PendingConsent } from "@/lib/consent";
 import { consentInformationLabel } from "@/lib/consent/consent-owner-copy";
+import { buildConsentRequestSheetHref } from "@/lib/consent/consent-decision-contract";
 import {
   IncomingConsentChatBanner,
   type IncomingConsentBannerItem,
@@ -1008,6 +1009,17 @@ export function ConsentNotificationProvider({
           // Ending access never acknowledges a recipient's emergency alarm.
           dismissOneLocationShareNotification(grantId);
         }
+        const replacedGrant =
+          msgType === "location_share_revoked" &&
+          (String(data.reason || "").trim().toLowerCase() === "replaced" ||
+            Boolean(String(data.replaced_by_grant_id || "").trim()));
+        if (replacedGrant) {
+          // A same-lane replacement creates a fresh share notice for the new
+          // grant. Clean up only the superseded grant id silently so reversed
+          // delivery never leaves a false stop alert on top.
+          publishStateMutation();
+          return true;
+        }
       }
       if (msgType === "location_access_approved" && grantId) {
         toast.dismiss(`one-location-share:${grantId}`);
@@ -1184,9 +1196,16 @@ export function ConsentNotificationProvider({
   // Important: use the authenticated user object from our auth context.
   // This app can sign into a dedicated Firebase auth app, so `getAuth().currentUser`
   // may be null even while `useAuth()` is correctly authenticated.
+  const manualPushRetryRef = useRef(false);
+  const manualPushRetryInFlightRef = useRef(false);
+
   const retryPushRegistration = useCallback(() => {
     if (!user || !applicationOwnerId) return;
+    if (manualPushRetryInFlightRef.current) return;
+    manualPushRetryInFlightRef.current = true;
+    manualPushRetryRef.current = true;
     clearPersistedDeliveryState(applicationOwnerId);
+    disabledSseUser.current = null;
     requestPushPermissionRef.current = true;
     pushRetryAttemptRef.current = 0;
     setIsRetryingPushRegistration(true);
@@ -1216,6 +1235,8 @@ export function ConsentNotificationProvider({
       acknowledgedNotificationOpenIdsRef.current = new Set<string>();
       notificationOpenAcksInFlightRef.current = new Set<string>();
       reviewedIdsRef.current = new Set<string>();
+      manualPushRetryRef.current = false;
+      manualPushRetryInFlightRef.current = false;
       setFcmInitStatus(null);
       setFcmInitGeneration(0);
       setDeliveryMode("inbox_only");
@@ -1227,6 +1248,14 @@ export function ConsentNotificationProvider({
 
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const isManualRetry = manualPushRetryRef.current;
+    manualPushRetryRef.current = false;
+    const retryWatchdog = setTimeout(() => {
+      if (!cancelled) {
+        manualPushRetryInFlightRef.current = false;
+        setIsRetryingPushRegistration(false);
+      }
+    }, 20_000);
     if (lastAuthenticatedUidRef.current !== applicationOwnerId) {
       pushRetryAttemptRef.current = 0;
       ingestedMessageIdsRef.current = new Set<string>();
@@ -1286,6 +1315,17 @@ export function ConsentNotificationProvider({
         setDeliveryMode(deliveryModeFromInitStatus(result.status));
         if (result.status === "push_failed") scheduleRegistrationRetry();
         else pushRetryAttemptRef.current = 0;
+        if (isManualRetry) {
+          if (result.status === "push_active") {
+            toast.success("Notifications reconnected.");
+          } else if (result.status === "push_blocked") {
+            toast.error("Notifications are blocked in browser settings.");
+          } else if (result.status === "unsupported") {
+            toast.error("Notifications are not supported in this browser.");
+          } else if (result.status === "push_failed") {
+            toast.error("Could not reconnect notifications. Try again later.");
+          }
+        }
         console.info("[NotificationProvider] Delivery init:", result);
       } catch (err) {
         if (cancelled) return;
@@ -1299,9 +1339,13 @@ export function ConsentNotificationProvider({
         setFcmInitStatus("push_failed");
         setDeliveryMode("push_failed_fallback_active");
         setDeliveryDetail(detail);
+        if (isManualRetry) {
+          toast.error("Could not reconnect notifications. Try again later.");
+        }
         scheduleRegistrationRetry();
       } finally {
         if (!cancelled) {
+          manualPushRetryInFlightRef.current = false;
           setIsRetryingPushRegistration(false);
         }
       }
@@ -1312,6 +1356,7 @@ export function ConsentNotificationProvider({
     return () => {
       cancelled = true;
       clearTimeout(retryTimer);
+      clearTimeout(retryWatchdog);
     };
   }, [fcmInitGeneration, user, applicationOwnerId]);
 
@@ -2732,10 +2777,18 @@ export function ConsentNotificationProvider({
     >
       <IncomingConsentChatBanner
         item={chatShortcutBanner}
-        onReviewInChat={(banner) => {
+        onReview={(banner) => {
           setChatShortcutBanner(null);
+          const from =
+            pathname && !isConsentWorkspaceRoute(pathname)
+              ? pathname
+              : undefined;
           router.push(
-            `${ROUTES.HOME}?focusConsentRequest=${encodeURIComponent(banner.requestId)}`,
+            buildConsentRequestSheetHref({
+              requestId: banner.requestId,
+              bundleId: banner.bundleId,
+              from,
+            }),
           );
         }}
         onDismiss={() => setChatShortcutBanner(null)}

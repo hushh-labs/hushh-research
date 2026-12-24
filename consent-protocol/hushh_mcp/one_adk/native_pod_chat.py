@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import aclosing
+from contextlib import AbstractContextManager, aclosing, nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -14,6 +15,11 @@ from google.adk.runners import Runner
 from google.genai import types
 
 from hushh_mcp.one_adk import queued_input
+from hushh_mcp.one_adk.agui_turn_timing import TurnTiming, native_turn_timing
+from hushh_mcp.one_adk.encrypted_session_service import (
+    CLIENT_RUN_ID_KEY,
+    EncryptedAdkSessionService,
+)
 from hushh_mcp.one_adk.location_chat_proposal import STATE_LOCATION_CHAT_REVIEW
 from hushh_mcp.one_adk.mcp_call_approval import STATE_MCP_APPROVAL, supersede_unanswered_reviews
 from hushh_mcp.one_adk.mcp_pending_call import current_pending_handle, pending_resume_scope
@@ -30,14 +36,17 @@ from hushh_mcp.one_adk.native_chat_output import STATE_NATIVE_VISUAL_CHAT
 from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
 from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.pod_mcp_restore import resolve_pending_mcp_reviews
+from hushh_mcp.one_adk.workspace_toolsets import prefetch_pod_workspace_providers
 from hushh_mcp.services.action_directive_ledger import ActionDirectiveAuthorityError
 from hushh_mcp.services.pod_upgrade_admission import ADMISSION, PodUpgradeAdmission
+from hushh_mcp.services.sandbox_timing import pod_phase
 
 if TYPE_CHECKING:
     from google.adk.memory.base_memory_service import BaseMemoryService
 
     from hushh_mcp.one_adk.native_plaid_context import NativePlaidContext
     from hushh_mcp.one_adk.native_portfolio_context import NativePortfolioContext
+    from hushh_mcp.one_adk.native_receipt_context import NativeReceiptContext
     from hushh_mcp.one_adk.pod_agui_context import PodChatContext
 
 
@@ -56,6 +65,33 @@ class AdmittedNativePodTurn:
     decision: NativeMcpDecision | None = None
     portfolio_read: NativePortfolioContext | None = None
     plaid_read: NativePlaidContext | None = None
+    receipt_read: NativeReceiptContext | None = None
+
+
+def native_turn_run_config(turn: AdmittedNativePodTurn) -> RunConfig:
+    """Stamp a message turn's events with the request ``runId``.
+
+    The app resends a turn with the same request after a pod restart, and the
+    session store keeps the user message the first pod saved (see
+    ``CLIENT_RUN_ID_KEY``). A connector decision is never matched this way.
+    """
+    metadata = {CLIENT_RUN_ID_KEY: turn.run_id} if turn.decision is None else None
+    return RunConfig(streaming_mode=StreamingMode.SSE, custom_metadata=metadata)
+
+
+def native_turn_reads(
+    owner: PodChatContext, app: App, turn: AdmittedNativePodTurn
+) -> AbstractContextManager[None]:
+    """Read a message turn's conversation once before the model runs.
+
+    Memory preparation, the existence check and ADK's runner each read it; the
+    first read serves the others until the owner message is saved. A connector
+    decision resumes a paused invocation and always reads current history.
+    """
+    sessions = owner.sessions
+    if turn.decision is not None or not isinstance(sessions, EncryptedAdkSessionService):
+        return nullcontext()
+    return sessions.turn_reads(app_name=app.name, user_id=owner.owner, session_id=turn.thread_id)
 
 
 async def run_native_pod_chat(
@@ -76,6 +112,12 @@ async def run_native_pod_chat(
     memory: BaseMemoryService | None = None
 
     async def open_source() -> AsyncGenerator[Event, None]:
+        with native_turn_timing(turn.run_id) as timing:
+            async with aclosing(open_turn(timing)) as events:
+                async for event in events:
+                    yield event
+
+    async def open_turn(timing: TurnTiming) -> AsyncGenerator[Event, None]:
         nonlocal memory
         has_attachments = bool(turn.state.get(STATE_CHAT_ATTACHMENTS))
         has_user_input = bool((turn.text or "").strip()) or has_attachments
@@ -90,14 +132,25 @@ async def run_native_pod_chat(
         approval = turn.state.get(STATE_MCP_APPROVAL)
         if bool(approval) != (turn.decision is not None and turn.decision.confirmed):
             raise ActionDirectiveAuthorityError("Connector approval does not match this turn.")
-        app, memory, prepare_memory = await prepare()
-        turn.state[STATE_NATIVE_VISUAL_CHAT] = True
+        # Taken before any storage read: a slow load must not expire them.
         configurations = consume_turn_configurations(
             turn.state, owner_id=owner.owner, conversation_id=turn.thread_id
         )
+        # First-turn setup is timed phase by phase (#9744 rule 3). Each line carries only a
+        # phase name and elapsed milliseconds, correlated by the edge request number.
+        started = time.monotonic()
+        app, memory, prepare_memory = await prepare()
+        pod_phase("native_app_setup", started)
+        turn.state[STATE_NATIVE_VISUAL_CHAT] = True
         invocation_id = None
         expected_handle = None
-        with owner.runtime_scope():
+        with (
+            owner.runtime_scope(),
+            native_turn_reads(owner, app, turn),
+            # Overlaps the connected-apps check with session setup (workspace_toolsets.py).
+            prefetch_pod_workspace_providers(turn.state),
+        ):
+            started = time.monotonic()
             resources = await private_chat_mcp_resources(
                 turn.thread_id,
                 owner_id=owner.owner,
@@ -105,10 +158,16 @@ async def run_native_pod_chat(
                 require_access=owner.require_access,
                 owner_admission=owner._mcp_owner_admission,
             )
+            pod_phase("native_connector_setup", started)
             try:
                 if turn.decision is None:
+                    started = time.monotonic()
                     await supersede_unanswered_reviews(owner.owner, turn.thread_id)
+                    pod_phase("native_review_settle", started)
+                    started = time.monotonic()
                     await prepare_memory(turn)
+                    pod_phase("native_memory_setup", started)
+                    started = time.monotonic()
                     if (
                         await owner.sessions.get_session(
                             app_name=app.name, user_id=owner.owner, session_id=turn.thread_id
@@ -118,19 +177,25 @@ async def run_native_pod_chat(
                         await owner.sessions.create_session(
                             app_name=app.name, user_id=owner.owner, session_id=turn.thread_id
                         )
+                    pod_phase("native_session_check", started)
                     prompt_text = (turn.text or "").strip() or attachment_turn_summary_line(
                         list(turn.state.get(STATE_CHAT_ATTACHMENTS) or [])
                     )
                     message = types.Content(role="user", parts=[types.Part(text=prompt_text)])
                 else:
+                    started = time.monotonic()
                     (review,) = await resolve_pending_mcp_reviews(
                         owner, turn.thread_id, [turn.decision.interrupt_id], use_native_ids=True
                     )
                     invocation_id = review.invocation_id
                     expected_handle = review.reference["pendingHandle"]
                     message = review.confirmation_message(confirmed=turn.decision.confirmed)
+                    pod_phase("native_review_resolve", started)
+                    started = time.monotonic()
                     await prepare_memory(turn)
+                    pod_phase("native_memory_setup", started)
                 artifact_service = PodEncryptedArtifactService(owner_id=owner.owner)
+                closing: float | None = None
                 async with (
                     pending_resume_scope(approval),
                     queued_input.run_scope(
@@ -161,18 +226,25 @@ async def run_native_pod_chat(
                                     invocation_id=invocation_id,
                                     new_message=message,
                                     state_delta=turn.state,
-                                    run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+                                    run_config=native_turn_run_config(turn),
                                 )
                             ) as events:
                                 async for event in events:
+                                    timing.observe_native(event)
                                     yield event
+                                # Duration of normal iterator and runner scope teardown.
+                                closing = time.monotonic()
                     finally:
                         queued_input.settle(queued)
+                if closing is not None:
+                    pod_phase("native_runner_close", closing)
             finally:
                 if turn.portfolio_read is not None:
                     turn.portfolio_read.finish()
                 if turn.plaid_read is not None:
                     turn.plaid_read.finish()
+                if turn.receipt_read is not None:
+                    turn.receipt_read.finish()
                 await resources.close()
 
     async def settle_owner_session() -> None:
@@ -192,6 +264,8 @@ async def run_native_pod_chat(
             location_chat_review=turn.state.get(STATE_LOCATION_CHAT_REVIEW) is True,
             portfolio_offer=turn.portfolio_read.offer if turn.portfolio_read else None,
             plaid_offer=turn.plaid_read.offer if turn.plaid_read else None,
+            receipt_offer=turn.receipt_read.offer if turn.receipt_read else None,
+            subject_id=owner.subject_id,
         )
     ) as frames:
         async for frame in frames:

@@ -44,13 +44,14 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  formatMarketQuoteCurrencyValue,
   humanizeA2uiCellValue,
   humanizeA2uiCopy,
   humanizeA2uiKeyLabel,
   humanizeA2uiStatusLabel,
 } from "@/lib/a2ui/humanize-a2ui";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { SurfaceDataTableShell } from "@/components/app-ui/surfaces";
 import { RowDescription, RowLabel } from "@/components/app-ui/typography";
 import { CheckIcon, ExternalLink, FileText, Globe } from "@/components/icons";
@@ -346,8 +347,12 @@ function SurfaceTable({
   });
   return (
     <div className="min-w-0 space-y-2" data-slot="a2ui-data-table">
-      <SurfaceDataTableShell className="rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-transparent shadow-none">
-        <Table id={tableId} aria-label={label} className="w-full min-w-0 table-auto">
+      <SurfaceDataTableShell className="max-w-full overflow-x-auto rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-transparent shadow-none">
+        <Table
+          id={tableId}
+          aria-label={label}
+          className="w-full min-w-0 table-auto"
+        >
           <TableHeader>
             <TableRow className="bg-foreground/[0.025] dark:bg-white/[0.03]">
               {columns.map((column, index) => (
@@ -390,7 +395,15 @@ function SurfaceTable({
                           <ExternalLink aria-hidden="true" className="size-3" />
                         </a>
                       ) : (
-                        humanizeA2uiCellValue(cell)
+                        (() => {
+                          const displayCell = humanizeA2uiCellValue(cell);
+                          const isMarketQuotesSurface =
+                            surface?.dataModel?.surfaceKind === "market_quotes";
+                          if (isMarketQuotesSurface && columnIndex > 0 && typeof row[0] === "string") {
+                            return formatMarketQuoteCurrencyValue(row[0], displayCell);
+                          }
+                          return displayCell;
+                        })()
                       )}
                     </TableCell>
                   );
@@ -784,9 +797,20 @@ export function renderA2uiDisplayPrimitive(
           className={cn("grid gap-3", gridColsClass)}
         >
           {node.items.map((item, idx) => {
-            const val = humanizeA2uiCellValue(readA2uiString(surface, item.value) ?? "");
+            const rawVal = humanizeA2uiCellValue(readA2uiString(surface, item.value) ?? "");
+            const val =
+              surface.dataModel?.surfaceKind === "market_quotes"
+                ? formatMarketQuoteCurrencyValue(item.label, rawVal)
+                : rawVal;
             const delta = humanizeA2uiCopy(readA2uiString(surface, item.delta));
-            const role = item.semanticRole ? resolveSemanticRoleClasses(item.semanticRole) : null;
+            const inferredRole =
+              item.semanticRole ??
+              (delta && /^\+/.test(delta.trim())
+                ? "success"
+                : delta && /^[-−]/.test(delta.trim()) && !/^--/.test(delta.trim())
+                  ? "danger"
+                  : undefined);
+            const role = inferredRole ? resolveSemanticRoleClasses(inferredRole) : null;
             return (
               <div
                 key={`${item.label}-${idx}`}
@@ -795,7 +819,15 @@ export function renderA2uiDisplayPrimitive(
                 <p className="text-[12px] font-normal leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]">
                   {humanizeA2uiKeyLabel(item.label)}
                 </p>
-                <div className="mt-1.5 text-[20px] font-semibold leading-[1.2] tracking-[-0.025em] text-foreground tabular-nums [overflow-wrap:anywhere]">
+                <div
+                  className={cn(
+                    "mt-1.5 font-semibold leading-[1.2] tracking-[-0.025em] text-foreground tabular-nums",
+                    val.trim().length <= 10 &&
+                      /^[$€£¥₹+\-−]?[\d,]+(?:\.\d+)?[%kKmMbB]?$/.test(val.trim())
+                      ? "whitespace-nowrap text-[17px] sm:text-[19px]"
+                      : "break-words text-[18px] sm:text-[20px]",
+                  )}
+                >
                   {val}
                 </div>
                 {delta ? (

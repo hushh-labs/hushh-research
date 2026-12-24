@@ -421,7 +421,7 @@ export function liveMirrorPreviewRows(facts: readonly LiveMirrorFact[]): LiveMir
  */
 const SOURCE_ROUTES: Readonly<Record<LiveMirrorKind, LiveMirrorSourceRoute>> = {
   profile: { href: buildProfileRoute({ panel: "account" }), label: "Edit profile" },
-  consent: { href: ROUTES.CONSENTS, label: "Open consents" },
+  consent: { href: ROUTES.CONSENTS, label: "Access" },
   connection: { href: ROUTES.CONNECT, label: "Open connections" },
   curated_oauth_connector: { href: buildProfileRoute({ panel: "connectors" }), label: "Open connectors" },
   document_earning: { href: buildProfileRoute({ panel: "payouts" }), label: "Open payouts" },

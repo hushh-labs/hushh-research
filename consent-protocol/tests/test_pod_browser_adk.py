@@ -59,7 +59,7 @@ async def test_native_adk_task_keeps_authored_instruction_png_and_finish_output(
         return await execute(action, scope=scope)
 
     monkeypatch.setattr(driver, "execute", record)
-    model_name = "gemini-4-hydrogen" if first_tool == "open_web_browser" else "gemini-3.8-flash"
+    model_name = "gemini-4-hydrogen" if first_tool == "open_web_browser" else "gemini-helium"
     runtime = control(
         ready=readiness(model_name=model_name), auth=Authority(approved=True), driver=driver
     )
@@ -1039,8 +1039,8 @@ async def test_browser_screenshot_window_plugin_trims_outgoing_only_and_app_wire
     monkeypatch.setenv("HUSHH_ADK_CONTEXT_CACHE_FORCE_TEST", "1")
     monkeypatch.delenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", raising=False)
     monkeypatch.delenv("POD_SENTINEL_MODEL_ENABLED", raising=False)
-    runtime = control(ready=readiness(model_name="gemini-3.8-flash"), driver=Executor())
-    agent = LlmAgent(name="computer_use", model=Gemini(model="gemini-3.8-flash"))
+    runtime = control(ready=readiness(model_name="gemini-helium"), driver=Executor())
+    agent = LlmAgent(name="computer_use", model=Gemini(model="gemini-helium"))
     app = build_browser_adk_app(agent, control=runtime, is_gemini=True)
     assert app.name == "pod_browser"
     assert app.resumability_config is None

@@ -42,7 +42,8 @@ import {
   SettingsGroup,
   SettingsRow,
 } from "@/components/app-ui/settings-ui";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
+import { Button as ActionButton } from "@/components/ui/button";
 import {
   buildPkmAccessConnections,
   formatPkmTimestamp as formatTimestamp,
@@ -761,7 +762,7 @@ export function PkmAccessConnectionDetailPanel({
   onRevokeAccess,
 }: {
   connection: PkmAccessConnectionPresentation;
-  onRevokeAccess: (scope: string) => Promise<void>;
+  onRevokeAccess: (scope: string, requestId?: string | null) => Promise<void>;
 }) {
   return (
     <SurfaceCard>
@@ -813,15 +814,9 @@ export function PkmAccessConnectionDetailPanel({
                 Expires {formatTimestamp(grant.expiresAt)}
               </p>
             </div>
-            <Button
-              type="button"
-              variant="none"
-              effect="fade"
-              size="sm"
-              onClick={() => void onRevokeAccess(grant.scope)}
-            >
-              Revoke
-            </Button>
+            <ActionButton type="button" variant="danger" size="action" onClick={() => void onRevokeAccess(grant.scope, grant.requestId)}>
+              Stop sharing
+            </ActionButton>
           </div>
         ))}
       </SurfaceCardContent>

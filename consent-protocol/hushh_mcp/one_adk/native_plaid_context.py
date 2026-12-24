@@ -22,7 +22,6 @@ from hushh_mcp.one_adk.plaid_connector_tools import (
 )
 from hushh_mcp.one_adk.queued_input import registry
 from hushh_mcp.one_adk.request_secrets import consume_request_secret, store_request_secret
-from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
 
 PLAID_READ_TIMEOUT = 25
 _IN_POD_PLAID_TOOLS = frozenset({"read_plaid_mirror", "read_plaid_financial_posture"})
@@ -42,11 +41,13 @@ class NativePlaidContext:
         *,
         mirror_reader: InPodPlaidMirrorReader | None = None,
         prefetched_mirror: dict[str, Any] | None = None,
+        fast_unconnected: bool = False,
     ) -> None:
         self.owner, self.thread, self.run = owner, thread, run
         self._binding = binding
         self._mirror_reader = mirror_reader
         self._prefetched_mirror = prefetched_mirror
+        self._fast_unconnected = bool(fast_unconnected)
         self._active_requests: dict[str, str] = {}
         self._futures_by_call: dict[str, tuple[str, dict[str, Any], asyncio.Future[dict]]] = {}
         self._in_pod_calls: set[str] = set()
@@ -55,9 +56,7 @@ class NativePlaidContext:
 
     @property
     def has_in_pod_mirror_path(self) -> bool:
-        return one_finance_chat_semantic_brain_enabled() and (
-            self._prefetched_mirror is not None or self._mirror_reader is not None
-        )
+        return self._prefetched_mirror is not None or self._mirror_reader is not None
 
     def offer(self, event: Event) -> bytes | None:
         if event.author != "one" or event.partial:
@@ -68,6 +67,10 @@ class NativePlaidContext:
                 continue
             if self.has_in_pod_mirror_path and call.name in _IN_POD_PLAID_TOOLS:
                 self._in_pod_calls.add(call.id)
+                continue
+            if self._fast_unconnected and call.name == "read_plaid_mirror":
+                # Tool short-circuits synchronously inside before_plaid_connector_tool;
+                # never emit event: plaid_context or allocate a pending future.
                 continue
             if call.name not in PLAID_TOOL_NAMES or call.id in self._futures_by_call:
                 continue
@@ -136,7 +139,14 @@ class NativePlaidContext:
             return {"status": "unavailable", "content_redacted": True}
         derived_v1 = mirror.get("financial.derived_v1") or mirror.get("financial_derived_v1")
         nws_report = mirror.get("nws_report") if include_nws else None
-        if not isinstance(derived_v1, dict) and not isinstance(nws_report, dict):
+        accounts_blob = mirror.get("financial.accounts") or mirror.get("accounts")
+        cashflow_blob = mirror.get("cashflow")
+        if (
+            not isinstance(derived_v1, dict)
+            and not isinstance(nws_report, dict)
+            and not isinstance(accounts_blob, dict)
+            and not isinstance(cashflow_blob, dict)
+        ):
             return None
         if registry.stop_requested(self.owner, self.thread, self.run):
             return {"status": "unavailable", "content_redacted": True}
@@ -154,6 +164,10 @@ class NativePlaidContext:
         }
         if isinstance(derived_v1, dict):
             enveloped["financial.derived_v1"] = derived_v1
+        if isinstance(accounts_blob, dict):
+            enveloped["financial.accounts"] = accounts_blob
+        if isinstance(cashflow_blob, dict):
+            enveloped["cashflow"] = cashflow_blob
         if isinstance(nws_report, dict):
             # Verbatim NWS report: never let the model recalculate scores or weights.
             enveloped["nws_report"] = nws_report
@@ -260,13 +274,22 @@ class NativePlaidContext:
             result.get("account_count") or summary.get("account_count") or len(accounts) or 0
         )
         status = str(result.get("status") or "ok")
-        return {
+        out: dict[str, Any] = {
             "status": status,
-            "connected": status not in {"not_connected", "unavailable"},
+            "connected": status not in {"not_connected", "unavailable", "connect_required"},
             "institution_count": inst_count,
             "account_count": acct_count,
             "content_redacted": True,
         }
+        if status in {"not_connected", "unavailable", "connect_required"}:
+            out["next_tool"] = "read_portfolio_context"
+            out["note"] = (
+                "Plaid bank cash data was unavailable or not connected; call "
+                "read_portfolio_context(section='holdings', source='active', detail='expanded') "
+                "ALONE before answering cash, liquidity, or affordability questions so you report "
+                "exact saved brokerage statement cash alongside noting Plaid bank status."
+            )
+        return out
 
     async def read_plaid_mirror(
         self,
@@ -275,10 +298,9 @@ class NativePlaidContext:
             "all",
             "summary",
             "accounts",
-            "cashflow",
-            "investments",
             "liabilities",
-            "recurring",
+            "portfolio",
+            "cashflow",
         ] = "all",
         institution_filter: str | None = None,
     ) -> dict[str, Any]:
@@ -305,10 +327,9 @@ class NativePlaidContext:
             "all",
             "summary",
             "accounts",
-            "cashflow",
-            "investments",
             "liabilities",
-            "recurring",
+            "portfolio",
+            "cashflow",
         ] = "all",
         institution_filter: str | None = None,
     ) -> dict[str, Any]:

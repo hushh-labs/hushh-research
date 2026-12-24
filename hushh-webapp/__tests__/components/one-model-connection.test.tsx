@@ -80,6 +80,29 @@ describe("OneModelConnection", () => {
         connection={{
           user_id: "owner",
           selected_model: null,
+          effective_model: "gemini-helium",
+          source: "owner_pod",
+          choices: [],
+          effective_provider: "gemini",
+          verification: "previously_verified",
+        }}
+      />,
+    );
+    expect(screen.getByTestId("agent-chat-model-label-full")).toHaveTextContent(
+      "Gemini Helium",
+    );
+    expect(screen.getByTestId("agent-chat-model-label-compact")).toHaveTextContent(
+      "Gemini · He",
+    );
+    expect(
+      screen.getByRole("group", { name: "One's AI: Gemini Helium" }),
+    ).toBeVisible();
+
+    rerender(
+      <OneModelConnection
+        connection={{
+          user_id: "owner",
+          selected_model: null,
           effective_model: "model",
           source: "owner_pod",
           choices: [],

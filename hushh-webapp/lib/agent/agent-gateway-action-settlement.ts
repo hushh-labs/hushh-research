@@ -3,9 +3,9 @@ import { waitForVoiceActionSettlement } from "@/lib/voice/voice-action-settlemen
 import {
   getVoiceSurfaceMetadata,
   type VoiceSurfaceMetadata,
-} from "@/lib/kai/actions/voice-surface-metadata";
-import { deriveVoiceRouteScreen } from "@/lib/kai/actions/route-screen-derivation";
-import type { AppRuntimeState } from "@/lib/kai/actions/voice-types";
+} from "@/lib/finance/actions/voice-surface-metadata";
+import { deriveVoiceRouteScreen } from "@/lib/finance/actions/route-screen-derivation";
+import type { AppRuntimeState } from "@/lib/finance/actions/voice-types";
 import { settleProductDispatch } from "@/lib/observability/product-activity-client";
 
 type GatewaySettlementOptions = {

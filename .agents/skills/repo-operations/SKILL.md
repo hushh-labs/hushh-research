@@ -56,6 +56,8 @@ Non-owned surfaces:
 
 For concurrent changes and repeated CI runs, use the [parallel checkpoint checklist](references/parallel-checkpoints.md) before combining work or requesting another run.
 
+When GitHub Linux runners are short or down, use the [Cloud Build compute mirror](../../../docs/operations/ci/cloud-build-compute-mirror.md), run with ./bin/hushh ci cloudbuild; GitHub Actions stays the only verdict issuer.
+
 ## Workflow
 
 Follow [Main-owned release control](../../../docs/operations/releases/ci.md#main-owned-release-control), [the Dev pod runbook](../../../docs/operations/hosting/dev-pod-first-light-runbook.md), [release and pod authority](references/release-and-pod-authority.md), and [safe infra and credential change preflight](references/safe-infra-change-preflight.md) for live-team review, CI timing, WIF provenance, queue owner-merge, additive IAM/secret ordering, and private pod hosting.

@@ -1,6 +1,6 @@
 /** Negotiate new client tools without breaking an owner's older installed pod. */
 import { WIKI_TOOL_NAMES } from "@/lib/files/wiki/recall-client-tools";
-import { PLAID_TOOL_NAMES } from "@/lib/kai/plaid-vault/plaid-chat-client-contract";
+import { PLAID_TOOL_NAMES } from "@/lib/finance/plaid-vault/plaid-chat-client-contract";
 import { RECEIPT_TOOL_DECLARATIONS, RECEIPT_FUNCTIONS } from "@/lib/mail/receipt-analysis";
 import { canonicalJson } from "./owner-pod-crypto";
 

@@ -52,7 +52,7 @@ test.beforeAll(async () => {
         "@/lib/firebase/config",
         "@/lib/flows/delete-account",
       ].map(find => ({ find, replacement: boundaries })),
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {
@@ -179,8 +179,8 @@ for (const scenario of scenarios) {
     const create = page.locator("[data-vault-create-cta]");
     await expect(surface).toBeVisible();
     await expect(page.getByRole("button", { name: "Account actions" })).toBeVisible();
-    await expect(heading).toHaveText("Set a lock");
-    await expect(heading).toHaveCSS("font-family", /Plus Jakarta Sans/);
+    await expect(heading).toHaveText("Create your vault");
+    await expect(heading).toHaveCSS("font-family", /Google Sans Flex/);
     await expect(password).toHaveCSS("font-size", "16px");
     const identity = page.getByRole("img", { name: scenario.brand, exact: true });
     await expect(identity).toBeVisible();

@@ -11,7 +11,7 @@ import {
 import { CheckIcon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 
-/** The two Private Pod places an agent can live: Confidential Sandbox or Bring Your Own Cloud. */
+/** The two Private Pod places an agent can live: Private Sandbox or Bring Your Own Cloud. */
 export type HostingChoice = "own" | "hosted";
 
 export type HostingChoiceOption = {

@@ -3,7 +3,7 @@
 import { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -83,7 +83,7 @@ export function LocationChatCircles({ token, ownerId, suggestedCircleName, sugge
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [editSource, setEditSource] = useState<OneLocationCircleOverview | null>(null);
   const [name, setName] = useState("");
-  const [kind, setKind] = useState<OneLocationCircleKind>("family");
+  const [kind, setKind] = useState<OneLocationCircleKind>("other");
   const [customType, setCustomType] = useState("");
   const [code, setCode] = useState("");
   const [preview, setPreview] = useState<OneLocationCircleInvitePreview | null>(null);

@@ -262,3 +262,108 @@ def test_azure_sdk_transient_status_is_safe_capacity_or_unavailable(status):
     assert transient_model_run_error(run_error(f"Error code: {status} - private body")) == expected
     assert "private body" not in expected.message
     assert transient_model_run_error(run_error("Error code: 401 - private body")) is None
+
+
+async def _native_terminal(source, *, settle=None) -> bytes:
+    """The last frame the private agent's native stream sends for one turn."""
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
+    from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
+
+    frames = [
+        frame
+        async for frame in native_chat_frames(
+            source,
+            owner_id="owner",
+            conversation_id="native-errors",
+            require_access=AsyncMock(),
+            settle=settle or AsyncMock(),
+            admission=PodUpgradeAdmission(log_resolver=lambda: None),
+            incarnation="native-errors",
+        )
+    ]
+    return frames[-1]
+
+
+def _error_frame(code: str) -> bytes:
+    return f'event: error\ndata: {{"code":"{code}"}}\n\n'.encode()
+
+
+@pytest.mark.parametrize(
+    ("error_code", "error_message", "public"),
+    [
+        (
+            "RESOURCE_EXHAUSTED",
+            "429 RESOURCE_EXHAUSTED. {'private': 'prompt'}",
+            "RESOURCE_EXHAUSTED",
+        ),
+        ("UNAVAILABLE", "503 UNAVAILABLE. {'private': 'prompt'}", "MODEL_UNAVAILABLE"),
+        ("SAFETY", None, "TEXT_CONTENT_FILTERED"),
+        ("PROHIBITED_CONTENT", "private provider detail", "TEXT_CONTENT_FILTERED"),
+        ("MODEL_ARMOR", None, "TEXT_CONTENT_FILTERED"),
+        ("MODEL_RETURNED_NO_CONTENT", None, "AGENT_RUNTIME_EMPTY_RESPONSE"),
+        # Nothing recognisable keeps the generic code and never the provider's text.
+        ("ValueError", "private prompt fragment", "AGENT_ERROR"),
+        ("INVALID_ARGUMENT", "400 INVALID_ARGUMENT. {'private': 'prompt'}", "AGENT_ERROR"),
+        ("MALFORMED_FUNCTION_CALL", "private call", "AGENT_ERROR"),
+    ],
+)
+async def test_native_chat_names_the_failure_without_its_text(
+    caplog, error_code, error_message, public
+):
+    from google.adk.events import Event
+
+    async def source():
+        yield Event(author="one", error_code=error_code, error_message=error_message)
+
+    caplog.set_level(logging.INFO)
+    assert await _native_terminal(source) == _error_frame(public)
+    assert "private" not in caplog.text
+    assert f"one.native_chat_failed code={public.lower().replace('_', '.')}" in caplog.text
+
+
+@pytest.mark.parametrize("finish", ["SAFETY", "BLOCKLIST", "SPII"])
+async def test_native_chat_reads_the_sdk_finish_reason_type(finish):
+    from google.adk.events import Event
+    from google.genai.types import FinishReason
+
+    async def source():
+        yield Event(author="one", error_code=FinishReason(finish))
+
+    assert await _native_terminal(source) == _error_frame("TEXT_CONTENT_FILTERED")
+
+
+async def test_native_chat_tells_an_empty_answer_from_unfinished_work():
+    from google.adk.events import Event
+    from google.genai.types import Content, Part
+
+    async def empty():
+        yield Event(author="one", content=Content(role="model", parts=[]))
+
+    async def unfinished():
+        yield Event(author="one", content=Content(role="model", parts=[Part(text="Working")]))
+        yield Event(author="one", long_running_tool_ids={"pending"})
+
+    async def unfinished_and_silent():
+        yield Event(author="one", long_running_tool_ids={"pending"})
+
+    assert await _native_terminal(empty) == _error_frame("AGENT_RUNTIME_EMPTY_RESPONSE")
+    # Work that may already have happened is never reported as a plain empty answer.
+    for source in (unfinished, unfinished_and_silent):
+        assert await _native_terminal(source) == _error_frame("AGENT_RUNTIME_UNFINISHED_WORK")
+
+
+async def test_native_chat_maps_an_escaped_exception_and_keeps_unknown_ones_generic():
+    from google.genai.errors import ServerError
+
+    async def provider_down():
+        raise ServerError(503, {"error": {"code": 503, "status": "UNAVAILABLE"}})
+        yield  # pragma: no cover
+
+    async def unknown():
+        raise PermissionError("private refusal detail")
+        yield  # pragma: no cover
+
+    assert await _native_terminal(provider_down) == _error_frame("MODEL_UNAVAILABLE")
+    assert await _native_terminal(unknown) == _error_frame("AGENT_ERROR")

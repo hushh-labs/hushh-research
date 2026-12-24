@@ -37,7 +37,7 @@ vi.mock("@/lib/agent/agent-pkm-memory", () => ({
 }));
 vi.mock("@/lib/pkm/use-pkm-domain-change-revision", () => ({ usePkmDomainChangeRevision: () => mocks.revision }));
 vi.mock("@/lib/navigation/back-layers", () => ({ useBackLayer: (_route: string, depth: number, callback: () => boolean) => { mocks.back = depth ? callback : null; } }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: mocks.toast,
   Button: ({ children, variant: _variant, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string }) => <button {...props}>{children}</button>,
 }));

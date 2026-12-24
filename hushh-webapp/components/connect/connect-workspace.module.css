@@ -15,19 +15,25 @@
   --type-section-label-size: 14px;
   --type-section-label-weight: 600;
   --type-section-label-line: 22px;
-  --type-form-label-size: 15px;
+  --type-form-label-size: 14px;
   --type-form-label-weight: 550;
-  --type-form-label-line: 22px;
+  --type-form-label-line: 21px;
   --type-input-value-size: 14px;
   --type-input-value-line: 22px;
-  --foundation-title1-size: 28px;
+  --foundation-title1-size: 16px;
   --foundation-title1-weight: 600;
-  --foundation-title1-line: 36px;
+  --foundation-title1-line: 22px;
   font-family: var(--font-app-body), system-ui, sans-serif;
 }
 .workspace {
   max-width: var(--app-shell-reading, 47.5rem);
-  padding-bottom: calc(var(--app-bottom-content-clearance, 132px) + 32px);
+  padding-bottom: calc(
+    max(
+      var(--app-bottom-content-clearance, 148px),
+      var(--app-bottom-shell-height, 148px),
+      148px
+    ) + 36px
+  );
 }
 .circleCreateDescription {
   font-family: var(--font-app-body), system-ui, sans-serif;
@@ -71,12 +77,7 @@
 .workspace :global([data-row-layout="person-compact"]::after) {
   left: 0;
 }
-.workspace
-  :global([data-row-layout="person-compact"] > div:first-child > button),
-.workspace
-  :global(
-    [data-row-layout="person-compact"] > div:first-child > div:first-child
-  ) {
+.workspace :global([data-row-layout="person-compact"] > [data-slot="person-row-identity"]) {
   grid-template-columns: 36px minmax(0, 1fr);
   column-gap: 13px;
   min-height: 70px;
@@ -95,7 +96,7 @@
   min-height: 44px;
   height: 44px;
   border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
-  border-radius: 9999px;
+  border-radius: 14px;
   background: var(--app-card-surface-default-solid);
   font-size: 14px;
   font-weight: 400;
@@ -122,9 +123,9 @@
 }
 .connectionViews {
   gap: 9px;
-  --type-form-label-size: 15px;
+  --type-form-label-size: 14px;
   --type-form-label-weight: 550;
-  --type-form-label-line: 22px;
+  --type-form-label-line: 21px;
 }
 .viewTabs {
   width: 100%;
@@ -136,23 +137,24 @@
   padding: 0 4px;
   min-width: 20px;
   color: var(--app-secondary-label);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   line-height: 18px;
   text-align: center;
 }
 .listMeta {
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
   color: var(--app-secondary-label);
 }
 .utilityAction {
-  --type-compact-button-label-size: 13px;
+  --type-compact-button-label-size: 12px;
   --type-compact-button-label-weight: 550;
-  --type-compact-button-label-line: 21px;
+  --type-compact-button-label-line: 18px;
+  min-height: 44px;
   gap: 7px;
   padding-inline: 0;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 550;
   color: var(--app-accent);
 }
@@ -172,8 +174,13 @@
   color: var(--app-secondary-label);
 }
 .circleSearch {
-  position: relative;
+  position: sticky;
+  top: var(--connect-sticky-header-height, 0px);
+  z-index: 10;
   display: block;
+  background: var(--background);
+  padding-block: 4px;
+  scroll-margin-top: calc(var(--connect-sticky-header-height, 84px) + 12px);
 }
 .circleSearch input {
   width: 100%;
@@ -198,14 +205,14 @@
   line-height: 22px;
 }
 .circleHeading h3 {
-  --foundation-title3-size: 13px;
-  --foundation-title3-weight: 550;
-  --foundation-headline-size: 13px;
+  --foundation-title3-size: 14px;
+  --foundation-title3-weight: 600;
+  --foundation-headline-size: 14px;
   --foundation-headline-line: 22px;
-  --foundation-headline-weight: 550;
+  --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;
-  font-size: 13px;
-  font-weight: 550;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--app-secondary-label);
 }
 .circleRow {
@@ -271,7 +278,7 @@
   text-align: left;
 }
 .optional {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--app-secondary-label);
 }
@@ -302,25 +309,23 @@
   margin-top: 3px;
 }
 .workspace :global([data-testid="one-location-circle-detail-flow"] h1) {
-  font-size: 28px;
+  font-size: 16px;
   font-weight: 600;
-  line-height: 36px;
+  line-height: 22px;
 }
 @media (max-width: 620px) {
   .workspace {
-    --page-inline-gutter-standard: 20px;
-    --type-input-value-size: 16px;
+    --page-inline-gutter-standard: 16px;
+  }
+  .workspace,
+  .circleCreateDetails {
+    --type-input-value-size: var(--one-type-input-mobile-floor);
   }
   .workspace :global([data-row-layout="person-compact"]) {
     min-height: 70px;
     column-gap: 7px;
   }
-  .workspace
-    :global([data-row-layout="person-compact"] > div:first-child > button),
-  .workspace
-    :global(
-      [data-row-layout="person-compact"] > div:first-child > div:first-child
-    ) {
+  .workspace :global([data-row-layout="person-compact"] > [data-slot="person-row-identity"]) {
     column-gap: 11px;
     padding-block: 8px;
   }
@@ -334,46 +339,12 @@
   .workspace {
     --page-inline-gutter-standard: 16px;
   }
-}
-
-.workspace
-  :global(
-    [data-row-layout="person-compact"]
-      > div:first-child
-      > div:last-child:not(:first-child)
-  ) {
-  padding-left: 49px;
-}
-@media (max-width: 620px) {
-  .workspace
-    :global(
-      [data-row-layout="person-compact"]
-        > div:first-child
-        > div:last-child:not(:first-child)
-    ) {
-    padding-left: 47px;
-  }
-}
-@media (max-width: 350px) {
-  .workspace
-    :global([data-row-layout="person-compact"] > div:first-child > button),
-  .workspace
-    :global(
-      [data-row-layout="person-compact"] > div:first-child > div:first-child
-    ) {
+  .workspace :global([data-row-layout="person-compact"] > [data-slot="person-row-identity"]) {
     grid-template-columns: 32px minmax(0, 1fr);
     column-gap: 8px;
   }
   .workspace :global([data-row-layout="person-compact"] [data-slot="settings-row-leading"]) {
     width: 32px;
-  }
-  .workspace
-    :global(
-      [data-row-layout="person-compact"]
-        > div:first-child
-        > div:last-child:not(:first-child)
-    ) {
-    padding-left: 40px;
   }
 }
 .workspace :global([data-slot="settings-group-toolbar"]) {
@@ -449,6 +420,7 @@
 /* TopBarRouteExtensionHost mounts Connect tabs + search directly inside AppTopShell's
    edge-to-edge progressive mask, so no column-width upward shadow curtain is needed. */
 .workspace :global([data-testid="connect-sticky-header"]) {
+  background: var(--background);
   box-shadow: none;
 }
 
@@ -512,15 +484,15 @@
 }
 
 .utilityLabel {
-  --type-section-label-size: 13px;
+  --type-section-label-size: 12px;
   --type-section-label-weight: 550;
-  --type-section-label-line: 21px;
-  --type-compact-button-label-size: 13px;
+  --type-section-label-line: 18px;
+  --type-compact-button-label-size: 12px;
   --type-compact-button-label-weight: 550;
-  --type-compact-button-label-line: 21px;
-  font-size: 13px;
+  --type-compact-button-label-line: 18px;
+  font-size: 12px;
   font-weight: 550;
-  line-height: 21px;
+  line-height: 18px;
 }
 .workspace
   :global(

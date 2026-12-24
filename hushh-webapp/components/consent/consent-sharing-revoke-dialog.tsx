@@ -1,40 +1,76 @@
 "use client";
 
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
-/** Existing consent revocation confirmation, including paid calendar-time consequences. */
-export function ConsentSharingRevokeDialog({ open, onOpenChange, counterpartLabel, onConfirm }: {
-  open: boolean; onOpenChange: (open: boolean) => void; counterpartLabel: string; onConfirm: () => void;
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
+
+/**
+ * The one stop-sharing confirmation for every path (Active row, grant detail,
+ * History, Profile). It says who loses access, what they lose, when it stops and that past use stays in History. Refund and processing-cost
+ * details appear only for paid access.
+ */
+export function ConsentSharingRevokeDialog({
+  open,
+  onOpenChange,
+  counterpartLabel,
+  informationLabel = null,
+  isPaid = false,
+  isPaidCalendar = false,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  counterpartLabel: string;
+  /** What they lose, in plain words ("Everything in your memory"). */
+  informationLabel?: string | null;
+  isPaid?: boolean;
+  isPaidCalendar?: boolean;
+  onConfirm: () => void;
 }) {
   return (
           <AlertDialog
             open={open}
             onOpenChange={onOpenChange}
           >
-            <AlertDialogContent size="sm" className="consent-presentation-surface">
+            <TaskAlertDialogContent taskSize="confirm" className="consent-presentation-surface">
               <AlertDialogHeader>
                 <AlertDialogTitle>
                   Stop sharing with {counterpartLabel}?
                 </AlertDialogTitle>
                 <AlertDialogDescription>
-                  They lose this access right away. The change stays visible in
-                  History. For paid access, unused calendar time is refunded.
-                  You bear processing costs that are not returned; a refund can
-                  reduce your earnings below zero. Revocation remains available
-                  while settlement is being reconciled.
+                  {informationLabel?.trim()
+                    ? `${informationLabel.trim()} will stop being shared after 5 seconds. You can undo during that time. Past use stays in History.`
+                    : "You have 5 seconds to undo before their access ends. Past use stays in History."}
+                  {isPaid && isPaidCalendar ? (
+                    <>
+                      {" "}
+                      For paid calendar bookings, unused calendar time is
+                      refunded. You bear processing costs that are not
+                      returned; a refund can reduce your earnings below zero.
+                      Revocation remains available while settlement is being
+                      reconciled.
+                    </>
+                  ) : isPaid ? (
+                    <>
+                      {" "}
+                      Processing costs are not returned. Revocation remains
+                      available while settlement is being reconciled.
+                    </>
+                  ) : null}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel>Keep sharing</AlertDialogCancel>
+                <AlertDialogCancel size="action">Keep sharing</AlertDialogCancel>
                 <AlertDialogAction
                   variant="destructive"
                   onClick={onConfirm}
-                  className="h-11 w-full sm:w-auto"
+                  size="flow"
                 >
                   Stop sharing
                 </AlertDialogAction>
               </AlertDialogFooter>
-            </AlertDialogContent>
+            </TaskAlertDialogContent>
           </AlertDialog>
   );
 }
+

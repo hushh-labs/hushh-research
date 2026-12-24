@@ -763,7 +763,8 @@ def sms_schema(db):
         CREATE TABLE connection_requests(requester_user_id TEXT,addressee_user_id TEXT,status TEXT,responded_at TIMESTAMPTZ,updated_at TIMESTAMPTZ,metadata JSONB);
         INSERT INTO connections(user_a_id,user_b_id,status,source) VALUES('owner','other','active','request');
         CREATE TABLE one_location_share_grants(id UUID PRIMARY KEY DEFAULT gen_random_uuid(), owner_user_id TEXT,
-            recipient_user_id TEXT, status TEXT, updated_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ);
+            recipient_user_id TEXT, status TEXT, updated_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ,
+            duration_mode TEXT NOT NULL DEFAULT 'timed', duration_hours NUMERIC(6,2), expires_at TIMESTAMPTZ);
         CREATE TABLE one_location_events(id UUID DEFAULT gen_random_uuid(),owner_user_id TEXT,actor_user_id TEXT,
             recipient_user_id TEXT,event_type TEXT,metadata JSONB);
     """)

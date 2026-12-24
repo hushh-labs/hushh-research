@@ -24,7 +24,7 @@ import { nativeShellOverlayBlocked, useNativeShellOverlayBlocked } from "@/lib/c
 import { nativeDocumentId, nativePrivacyCanInteract, subscribeNativeSessionPrivacy } from "@/lib/capacitor/session-privacy";
 import { isCurrentNativeControlAppearance, NATIVE_CONTROL_CONTRACT_VERSION, useNativeControlAppearance } from "@/lib/capacitor/native-control-appearance";
 import { isSessionChromeSuppressed, useSessionChromeSuppressed } from "@/lib/auth/use-session-chrome-suppression";
-import { getVoiceSurfaceMetadata, useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { getVoiceSurfaceMetadata, useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const rehearsalFailureCodes = new Set([
   "NATIVE_CHROME_ACK_UNCERTAIN", "NATIVE_CHROME_PREPARE_REFUSED",
@@ -793,7 +793,7 @@ export function NativeHistoryOpener({ owner, context, eligible, open, pendingAtt
       title={label} aria-expanded={open} className="relative z-[540] size-11 !border-0 !bg-transparent !shadow-none text-foreground">
       <span
         aria-hidden="true"
-        className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] shadow-[var(--app-glass-shadow)] transition-[background-color,border-color] duration-150 dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)]"
+        className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] shadow-[var(--app-glass-shadow)] transition-[background-color,border-color] dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)]"
       >
         <AnimatedMenuCrossIcon isOpen={open} />
       </span>
@@ -833,7 +833,7 @@ export function NativeHistoryClose({ onClose }: {
       }} className="size-11 !border-0 !bg-transparent !shadow-none text-foreground">
       <span
         aria-hidden="true"
-        className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--profile-pane-surface-soft,var(--app-glass-surface))] transition-[background-color,border-color] duration-150"
+        className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--profile-pane-surface-soft,var(--app-glass-surface))] transition-[background-color,border-color]"
       >
         <AnimatedMenuCrossIcon isOpen />
       </span>

@@ -35,7 +35,7 @@ from fastapi.responses import StreamingResponse
 
 from api.middleware import require_firebase_auth
 from api.middlewares.rate_limit import RateLimits, limiter
-from api.routes.kai._streaming import CanonicalSSEStream
+from api.routes.finance._streaming import CanonicalSSEStream
 
 logger = logging.getLogger(__name__)
 

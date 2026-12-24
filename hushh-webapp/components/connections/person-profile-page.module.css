@@ -93,6 +93,7 @@
 .identityTop { position: relative; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
 .avatar { width: 76px; height: 76px; margin-top: -30px; align-self: flex-start; border: 5px solid var(--app-card-surface-default-solid); }
 .avatar .avatarFallback { background: var(--muted); color: var(--foreground); font-size: 24px !important; font-weight: 600 !important; line-height: 1; }
+.connectionMenu { min-height: 44px; }
 .identityStatus { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .status { --type-helper-text-size: 11px; --type-helper-text-line: 17px; padding: 4px 9px; }
 .status svg { width: 12px; height: 12px; }
@@ -110,7 +111,7 @@
 .primaryActions button { padding: 10px 18px; }
 .primaryActions button > span:first-child { gap: 8px; }
 .primaryActions svg { width: 16px; height: 16px; }
-.share { border: 1px solid var(--border); color: var(--foreground); background: var(--muted); }
+.share { min-height: 44px; border: 1px solid var(--border); color: var(--foreground); background: var(--muted); }
 .primaryActions[data-share-only="true"] .share { width: 100%; }
 .actionCards {
   --type-button-label-size: 12px;
@@ -125,11 +126,8 @@
 .actionCards > button { justify-content: flex-start; min-height: 60px; height: auto; min-width: 0; max-width: 100%; padding: 12px 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--app-card-surface-default-solid); color: var(--foreground); text-align: start; }
 .actionCards > button > span:first-child { width: 100%; min-width: 0; }
 .actionCardContent { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; }
-.actionIconWell { display: grid; place-items: center; width: 30px; height: 32px; flex-shrink: 0; border-radius: 9px; color: var(--app-accent); background: var(--app-accent-tint); }
+.actionIconWell { display: grid; place-items: center; width: 44px; height: 44px; flex-shrink: 0; border-radius: 10px; color: var(--app-accent); background: var(--app-accent-tint); }
 .actionIconWell .actionIcon { width: 17px; height: 17px; }
-.actionCardContent[data-tone="pink"] .actionIconWell { color: var(--profile-file-question); background: color-mix(in oklab, var(--profile-file-question) 12%, transparent); }
-.actionCardContent[data-tone="lilac"] .actionIconWell { color: var(--app-purple); background: color-mix(in oklab, var(--app-purple) 12%, transparent); }
-.actionCardContent[data-tone="amber"] .actionIconWell { color: var(--app-warning); background: color-mix(in oklab, var(--app-warning) 12%, transparent); }
 /* Task-row labels may wrap; primary text-button labels retain the shared grammar. */
 .actionLabel { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .actionCardContent .actionArrow { width: 12px; height: 12px; margin-inline-start: auto; flex-shrink: 0; color: var(--muted-foreground); }
@@ -186,7 +184,6 @@
   .actionCards { --type-button-label-size: 12px; --type-compact-button-label-size: 12px; gap: 8px; }
   .actionCards > button { padding: 10px; }
   .actionCardContent { gap: 8px; }
-  .actionIconWell { width: 28px; height: 30px; }
   .actionCardContent .actionArrow { display: none; }
   .section { gap: 10px; }
   .empty { --type-helper-text-size: 12px; min-height: 62px; padding: 13px; }

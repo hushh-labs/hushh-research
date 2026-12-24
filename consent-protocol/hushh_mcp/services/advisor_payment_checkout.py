@@ -50,9 +50,7 @@ def verify_session(session, request_id, payment):
 
 def create_checkout(provider, key, request_id, payment):
     metadata = binding(request_id, payment)
-    return_url = (
-        f"{_app_origin()}/one/kai/portfolio/analysis?advisorReview={request_id}&advisorSection=plan"
-    )
+    return_url = f"{_app_origin()}/one/finance/portfolio/analysis?advisorReview={request_id}&advisorSection=plan"
     session = _stripe_dict(
         provider.checkout.Session.create(
             api_key=key,

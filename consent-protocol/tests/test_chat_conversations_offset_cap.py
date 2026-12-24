@@ -1,6 +1,6 @@
 # tests/test_chat_conversations_offset_cap.py
 """
-PR attach point: GET /chat/conversations/{user_id}  (api/routes/kai/chat.py)
+PR attach point: GET /chat/conversations/{user_id}  (api/routes/finance/chat.py)
 
 Verifies:
 1. offset > 10_000 is rejected with 422 (unbounded offset is a DB-scan DOS vector)
@@ -16,9 +16,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.middleware import require_vault_owner_token
-from api.routes.kai import kai_router
+from api.routes.finance import kai_router
 
 _UID = "test-uid"
+
+# The hub content guard admits a live Confidential Sandbox owner so bounds are reached.
+pytestmark = pytest.mark.usefixtures("shared_hub_owner")
 _TOKEN = {"user_id": _UID, "token": "fake-token", "scope": "vault.owner"}
 
 
@@ -34,7 +37,7 @@ def client():
     mock_service.chat_db.list_conversations = AsyncMock(return_value=[])
 
     with patch(
-        "api.routes.kai.chat.get_kai_chat_service",
+        "api.routes.finance.chat.get_kai_chat_service",
         return_value=mock_service,
     ):
         yield TestClient(app, raise_server_exceptions=False)

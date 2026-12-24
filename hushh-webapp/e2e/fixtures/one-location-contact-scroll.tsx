@@ -2,7 +2,7 @@ import React, { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ContactRow } from "../../components/one-location/redesign/contact-picker/atoms";
 import { VirtualContactList } from "../../components/one-location/redesign/contact-picker/virtual-list";
-import { usePageEnterAnimation } from "../../lib/morphy-ux/hooks/use-page-enter";
+import { usePageEnterAnimation } from "../../packages/morphy/src/ui/hooks/use-page-enter";
 
 const people = Array.from({ length: 120 }, (_, index) => ({
   id: String(index),

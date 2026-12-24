@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hushh
-"""FedRAMP-ready pooled MicroVM sandbox services (#9744)."""
+"""FedRAMP-ready pooled sandbox services (#9744)."""
 
 from hushh_mcp.services.agent_sandbox.edge_gateway_app import (
     SANDBOX_INTERNAL_PATH_FORBIDDEN,

@@ -245,7 +245,7 @@ def test_browser_plan_skips_only_known_no_browser_selection() -> None:
         assert values == {"selection_known": "true", "browser_required": required}, values
         assert calls == []
     code, values, calls, output = _browser_plan(
-        "hushh-webapp/components/kai/finance-flow.tsx\nhushh-webapp/e2e/fixtures/finance-interactions.tsx\nconsent-protocol/tests/test_finance.py",
+        "hushh-webapp/components/finance/finance-flow.tsx\nhushh-webapp/e2e/fixtures/finance-interactions.tsx\nconsent-protocol/tests/test_finance.py",
         CI_VALIDATION_LEVEL="focused")
     assert code == 0, output[-2000:]
     assert values == {"selection_known": "true", "browser_required": "true"}, output

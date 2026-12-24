@@ -1,3 +1,11 @@
+.eyebrow {
+  color: var(--app-accent-deep);
+  font-family: var(--font-app-body);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
 /* Native-only geometry: keep the browser/UAT composition unchanged. Explicit
    module rules also survive the native partial export's utility extraction. */
 @media (max-width: 639px) {

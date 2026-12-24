@@ -1169,8 +1169,11 @@ async def test_wire_completion_excludes_consumer_hold_and_child_has_parent_span(
 @pytest.mark.parametrize("kind", ["csv", "pdf"])
 async def test_incremental_portfolio_genes_decode_sparse_output_through_real_adk(kind):
     from hushh_mcp.agents.portfolio_import.runtime import _EXTRACTION_SCHEMA, load_portfolio_gene
+    from hushh_mcp.finance_import.incremental_contracts import (
+        CSV_LAYOUT_SCHEMA,
+        page_extraction_schema,
+    )
     from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
-    from hushh_mcp.kai_import.incremental_contracts import CSV_LAYOUT_SCHEMA, page_extraction_schema
 
     if kind == "csv":
         payload = {

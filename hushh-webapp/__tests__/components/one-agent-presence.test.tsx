@@ -1,9 +1,11 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { WAKE_LINE_FIRST, WAKE_LINE_ROTATE_MS } from "@/lib/agent/use-rotating-wake-line";
+import { AGENT_WAKE_MESSAGES } from "@/lib/boot/boot-sequence";
 import { ApiService } from "@/lib/services/api-service";
 import { __resetProactiveWakeForTests } from "@/lib/feed/use-proactive-agent-wake";
-import { OneAgentPresence } from "@/components/dashboard/one-agent-presence";
+import { OneAgentPresence, OneAgentPresenceForOwner } from "@/components/dashboard/one-agent-presence";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
 // The status read moved from a bare `apiJson` to a service method, because
@@ -55,7 +57,7 @@ it.each([undefined, false, true])("promises installation only for an offerable u
 beforeEach(() => {
   publishValidatedAuthSessionOwner("presence-owner");
   __resetProactiveWakeForTests();
-  vi.mocked(ApiService.wakePod).mockResolvedValue({ state: "awake", etaMs: 0 });
+  vi.mocked(ApiService.wakePod).mockReset().mockResolvedValue({ state: "awake", etaMs: 0 });
 });
 
 afterEach(() => {
@@ -86,6 +88,27 @@ describe("OneAgentPresence", () => {
     expect(await screen.findByText("Online")).toBeTruthy();
   });
 
+  // Founder rule: presence is carried by the highlighted edge, as on the One
+  // pill in chat. No status dot is drawn, in a ready state or any other.
+  it.each([false, true])("carries Online on the edge, never a dot (compact %s)", async (compact) => {
+    mockStatus.mockResolvedValue({ state: "active", health: "healthy" });
+    render(<OneAgentPresence compact={compact} />);
+    expect(await screen.findByText("Online")).toBeTruthy();
+    const chip = screen.getByTestId("one-agent-presence");
+    expect(chip).toHaveAttribute("data-agent-state", "online");
+    expect(chip.querySelector(":scope > [data-agent-edge]")).not.toBeNull();
+    expect(chip.querySelector("[class*='rounded-full'][class*='h-2']")).toBeNull();
+    expect(chip.innerHTML).not.toMatch(/bg-emerald-500/);
+  });
+
+  it("shows a fault on the edge and in words", async () => {
+    mockStatus.mockResolvedValue({ state: "active", health: "healthy" });
+    vi.mocked(ApiService.wakePod).mockResolvedValue({ state: "gone", etaMs: 0 });
+    render(<OneAgentPresence compact />);
+    expect(await screen.findByText("Not responding")).toBeTruthy();
+    expect(screen.getByTestId("one-agent-presence")).toHaveAttribute("data-agent-state", "error");
+  });
+
   // Founder directive 2026-09-02: an indicator, not a card. The explanatory
   // sentences ("Asleep to save you money", "Live and yours, isolated to you
   // alone") were true and are now said once during setup, not on every visit.
@@ -111,12 +134,17 @@ describe("OneAgentPresence", () => {
   // through them told the person their agent was idle while it was mid-flight.
   it.each([
     ["provisioning", "Setting up"],
-    ["connecting", "Connecting"],
+    ["connecting", WAKE_LINE_FIRST],
     ["failed", "Not ready"],
   ])("renders the '%s' state as '%s'", async (state, badge) => {
     mockStatus.mockResolvedValue({ state });
     render(<OneAgentPresence />);
     expect(await screen.findByText(badge)).toBeTruthy();
+    if (state !== "provisioning") {
+      expect(screen.getByTestId("one-agent-presence")).toHaveAttribute(
+        "data-agent-state", state === "failed" ? "error" : "starting",
+      );
+    }
     // Never claims a live pod while one is still being stood up.
     expect(screen.queryByText("Online")).toBeNull();
   });
@@ -135,6 +163,7 @@ describe("OneAgentPresence", () => {
       mockStatus.mockResolvedValue({ state: "active", health });
       render(<OneAgentPresence />);
       expect(await screen.findByText("Not responding")).toBeTruthy();
+      expect(screen.getByTestId("one-agent-presence")).toHaveAttribute("data-agent-state", "starting");
       expect(screen.queryByText("Online")).toBeNull();
     },
   );
@@ -150,14 +179,67 @@ describe("OneAgentPresence", () => {
     expect(screen.queryByText("Not responding")).toBeNull();
   });
 
-  it("keeps saying 'Online' when the backend sent no health verdict at all", async () => {
-    // Absent means absent. Treating a missing verdict as unhealthy would invent
-    // the same claim in the opposite direction.
+  it("reports an inconclusive probe as reconnecting on amber without claiming readiness or fatal failure", async () => {
     mockStatus.mockResolvedValue({ state: "active" });
-    vi.mocked(ApiService.wakePod).mockRejectedValue(new Error("offline"));
+    vi.mocked(ApiService.wakePod).mockRejectedValueOnce(new Error("offline"));
     render(<OneAgentPresence />);
-    expect(await screen.findByText("Ready")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…"));
+    expect(screen.getByTestId("one-agent-presence")).toHaveAttribute("data-agent-state", "starting");
     expect(screen.queryByText("Not responding")).toBeNull();
+  });
+
+  it("rotates the shared amber lineup after a timeout even while work is pending", async () => {
+    vi.useFakeTimers();
+    try {
+      mockStatus.mockResolvedValue({ state: "active", health: "healthy" });
+      vi.mocked(ApiService.wakePod).mockRejectedValueOnce(new Error("timeout"));
+      await act(async () => {
+        render(<OneAgentPresenceForOwner userId="presence-owner" compact working />);
+      });
+      const status = screen.getByRole("status");
+      expect(status).toHaveTextContent("Reconnecting…");
+      await act(async () => { await vi.advanceTimersByTimeAsync(WAKE_LINE_ROTATE_MS); });
+      expect(AGENT_WAKE_MESSAGES.slice(1)).toContain(status.textContent);
+      expect(screen.getByTestId("one-agent-presence")).toHaveAttribute("data-agent-state", "starting");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a failed foreground check on amber reconnecting and recovers promptly on foreground return", async () => {
+    const clock = vi.spyOn(Date, "now");
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const entry = async (state: DocumentVisibilityState) => {
+      visibility.mockReturnValue(state);
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    };
+    try {
+      visibility.mockReturnValue("visible");
+      mockStatus.mockResolvedValue({ state: "active", health: "healthy" });
+      render(<OneAgentPresence compact />);
+      await waitFor(() => expect(ApiService.wakePod).toHaveBeenCalledTimes(1));
+      expect(screen.getByRole("status")).toHaveTextContent("Online");
+      await entry("hidden");
+      clock.mockReturnValue(Date.now() + 46_000);
+      vi.mocked(ApiService.wakePod).mockRejectedValueOnce(new Error("offline"));
+      await entry("visible");
+      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+      const chip = screen.getByTestId("one-agent-presence");
+      expect(chip).toHaveAttribute("data-agent-state", "starting");
+      await entry("hidden");
+      await entry("visible");
+      expect(ApiService.wakePod).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+      await entry("hidden");
+      clock.mockReturnValue(Date.now() + 2_000);
+      await entry("visible");
+      expect(screen.getByRole("status")).toHaveTextContent("Online");
+      expect(chip).toHaveAttribute("data-agent-state", "online");
+      expect(ApiService.wakePod).toHaveBeenCalledTimes(3);
+    } finally {
+      clock.mockRestore();
+      visibility.mockRestore();
+    }
   });
 
   // Every one of these is "we do not know", and none of them is evidence of a

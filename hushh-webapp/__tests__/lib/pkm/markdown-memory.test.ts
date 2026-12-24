@@ -26,6 +26,10 @@ vi.mock("@/lib/services/pkm-write-coordinator", () => ({
   PkmWriteCoordinator: { savePreparedDomain },
 }));
 
+// This file covers the classic document that Private Pod owners keep.
+// Hussh Shared (paged) behaviour: markdown-memory-paged.test.ts.
+vi.mock("@/lib/pkm/memory-format", () => ({ resolveMemoryFormat: async () => "v1" }));
+
 import {
   MARKDOWN_MEMORY_DOMAIN,
   MAX_MARKDOWN_MEMORY_CHARS,
@@ -1177,7 +1181,7 @@ it("persists chat deletions and clears their tombstones when explicitly supplied
   let cloud: Record<string, unknown> = { schema_version: "soul_markdown.v1", markdown: "- Sex: female\n- Legal name: Synthetic Ava\n" };
   getStaleFirst.mockImplementation(async () => ({ data: cloud, key: { contentRevision: 7 }, provenance: "network" }));
   savePreparedDomain.mockImplementation(async ({ build }) => {
-    cloud = build({ currentDomainData: cloud }).domainData;
+    cloud = (await build({ currentDomainData: cloud })).domainData;
     return { success: true, dataVersion: 8 };
   });
   await loadMarkdownMemory(syncParams);

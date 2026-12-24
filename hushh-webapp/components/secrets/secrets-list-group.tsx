@@ -33,9 +33,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import {
   buildOneVaultRoute,
   ROUTES,
@@ -64,6 +64,11 @@ export interface SecretsListGroupProps {
   model?: SecretsListModel;
   syncWithUrl?: boolean;
   useTopBarExtension?: boolean;
+  /**
+   * Shows every section as one searchable list, without the section tabs. For
+   * hosts that already have their own tab strip.
+   */
+  singleList?: boolean;
 }
 
 /** The Vault & Secrets surface supports both URL-backed `/one/vault` and standalone tests. */
@@ -72,6 +77,7 @@ export function SecretsListGroup({
   model,
   syncWithUrl = false,
   useTopBarExtension = false,
+  singleList = false,
 }: SecretsListGroupProps) {
   if (syncWithUrl) {
     return (
@@ -87,6 +93,7 @@ export function SecretsListGroup({
       onUnlock={onUnlock}
       model={model}
       useTopBarExtension={useTopBarExtension}
+      singleList={singleList}
     />
   );
 }
@@ -95,10 +102,12 @@ function LocalSecretsListGroup({
   onUnlock,
   model,
   useTopBarExtension,
+  singleList,
 }: {
   onUnlock?: () => void;
   model?: SecretsListModel;
   useTopBarExtension: boolean;
+  singleList: boolean;
 }) {
   const [section, setSection] = useState<SecretsSectionTab>("all");
   return model ? (
@@ -108,6 +117,7 @@ function LocalSecretsListGroup({
       section={section}
       onSectionChange={setSection}
       useTopBarExtension={useTopBarExtension}
+      singleList={singleList}
     />
   ) : (
     <OwnedSecretsList
@@ -115,6 +125,7 @@ function LocalSecretsListGroup({
       section={section}
       onSectionChange={setSection}
       useTopBarExtension={useTopBarExtension}
+      singleList={singleList}
     />
   );
 }
@@ -180,11 +191,13 @@ function OwnedSecretsList({
   section,
   onSectionChange,
   useTopBarExtension,
+  singleList = false,
 }: {
   onUnlock?: () => void;
   section: SecretsSectionTab;
   onSectionChange: (next: SecretsSectionTab) => void;
   useTopBarExtension: boolean;
+  singleList?: boolean;
 }) {
   const model = useSecretsListModel({
     active: true,
@@ -198,6 +211,7 @@ function OwnedSecretsList({
       section={section}
       onSectionChange={onSectionChange}
       useTopBarExtension={useTopBarExtension}
+      singleList={singleList}
     />
   );
 }
@@ -208,12 +222,14 @@ function SecretsListBody({
   section,
   onSectionChange,
   useTopBarExtension,
+  singleList = false,
 }: {
   onUnlock?: () => void;
   model: SecretsListModel;
   section: SecretsSectionTab;
   onSectionChange: (next: SecretsSectionTab) => void;
   useTopBarExtension: boolean;
+  singleList?: boolean;
 }) {
   const router = useRouter();
   const { userId } = useAuth();
@@ -371,6 +387,8 @@ function SecretsListBody({
     onSectionChange(next);
   };
 
+  const hasFilingAction = Boolean(model.filing && model.filing.state !== "filed");
+  const addKeyIsPrimary = section === "cards" || (section === "keys" && !hasFilingAction);
   const searchAndAddRow = (
     <div className="flex items-center gap-2">
       <label className="relative flex min-w-0 flex-1 items-center">
@@ -385,14 +403,16 @@ function SecretsListBody({
           placeholder="Search logins, cards, keys, or notes…"
           aria-label="Search Vault items"
           data-testid="vault-search-input"
-          className="h-9 w-full rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-base sm:text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+          className="h-11 w-full rounded-[14px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-base sm:text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
         />
       </label>
       <Button
         type="button"
-        size="compact"
+        variant={addKeyIsPrimary ? "default" : "secondary"}
+        size="action"
         onClick={openAddSecret}
         data-testid="vault-add-secret-button"
+        data-ui-primary={addKeyIsPrimary ? "" : undefined}
         aria-label="Add key or note to Vault"
       >
         <Plus className="size-3.5" aria-hidden="true" />
@@ -504,10 +524,20 @@ function SecretsListBody({
     </div>
   );
 
+  const allSections = (
+    <div className="space-y-4" data-testid="vault-tab-panel-all">
+      <WebsiteLoginsWorkspace searchQuery={searchQuery} secondaryAddAction={hasFilingAction} />
+      <VaultWalletCardsSection searchQuery={searchQuery} onCountChange={setWalletCount} />
+      {renderKeysSection(section === "all")}
+    </div>
+  );
+
   return (
     <div className="space-y-4" aria-label="Secrets vault" data-testid="unified-pkm-vault">
-      {useTopBarExtension ? (
-        <TopBarRouteExtension width="reading">
+      {singleList ? (
+        searchAndAddRow
+      ) : useTopBarExtension ? (
+        <TopBarRouteExtension width="agent">
           <div
             data-testid="vault-section-switcher"
             data-top-chrome-collapse-consumer=""
@@ -551,36 +581,31 @@ function SecretsListBody({
         </>
       )}
 
-      <SwipeViews
-        options={tabOptions}
-        tabSetId="vault"
-        activeValue={section}
-        onSelectionChange={(next) => handleTabChange(next as SecretsSectionTab)}
-        viewportMinHeight="0px"
-        heightMode="active"
-        holdHeightDuringTransition={false}
-      >
-        <div className="space-y-4" data-testid="vault-tab-panel-all">
-          <WebsiteLoginsWorkspace searchQuery={searchQuery} />
-          <VaultWalletCardsSection
-            searchQuery={searchQuery}
-            onCountChange={setWalletCount}
-          />
-          {renderKeysSection(section === "all")}
-        </div>
-        <div className="space-y-4" data-testid="vault-tab-panel-logins">
-          <WebsiteLoginsWorkspace searchQuery={searchQuery} />
-        </div>
-        <div className="space-y-4" data-testid="vault-tab-panel-cards">
-          <VaultWalletCardsSection
-            searchQuery={searchQuery}
-            onCountChange={setWalletCount}
-          />
-        </div>
-        <div className="space-y-4" data-testid="vault-tab-panel-keys">
-          {renderKeysSection(section === "keys")}
-        </div>
-      </SwipeViews>
+      {singleList ? allSections : (
+        <SwipeViews
+          options={tabOptions}
+          tabSetId="vault"
+          activeValue={section}
+          onSelectionChange={(next) => handleTabChange(next as SecretsSectionTab)}
+          viewportMinHeight="0px"
+          heightMode="active"
+          holdHeightDuringTransition={false}
+        >
+          {allSections}
+          <div className="space-y-4" data-testid="vault-tab-panel-logins">
+            <WebsiteLoginsWorkspace searchQuery={searchQuery} />
+          </div>
+          <div className="space-y-4" data-testid="vault-tab-panel-cards">
+            <VaultWalletCardsSection
+              searchQuery={searchQuery}
+              onCountChange={setWalletCount}
+            />
+          </div>
+          <div className="space-y-4" data-testid="vault-tab-panel-keys">
+            {renderKeysSection(section === "keys")}
+          </div>
+        </SwipeViews>
+      )}
 
       <VaultManualSecretDialog
         open={editorOpen}

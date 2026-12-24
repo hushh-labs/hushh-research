@@ -167,3 +167,34 @@ def test_a_shared_open_lists_attachments_by_name_and_size_and_drops_anything_els
         {"name": "Bad.txt", "size": None},
     ]
     assert _file_details(None) == []
+
+
+def test_portrait_requires_the_expected_mailbox_and_returns_an_owner_only_no_store_response(
+    app, monkeypatch
+):
+    from api.routes.one import mail_overview as routes
+
+    client, _ = app
+    portrait = AsyncMock(
+        return_value={
+            "account": "acct",
+            "address": "receiver@example.test",
+            "name": None,
+            "photo_url": None,
+        }
+    )
+    monkeypatch.setattr(routes, "get_mailbox_portrait", portrait)
+    endpoint = "/api/one/mail/overview/mailbox-portrait"
+
+    assert client.post(endpoint, json={}).status_code == 422
+    assert (
+        client.post(endpoint, json={"expected_account": "acct", "user_id": "someone"}).status_code
+        == 422
+    )
+    portrait.assert_not_awaited()
+
+    response = client.post(endpoint, json={"expected_account": "acct"})
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.json() == portrait.return_value
+    assert portrait.await_args.kwargs == {"user_id": USER, "expected_account": "acct"}

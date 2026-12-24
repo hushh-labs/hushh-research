@@ -1,3 +1,5 @@
+import { OneLocationStateResource } from "../../lib/one-location/one-location-state-resource";
+import type { OneLocationState } from "../../lib/one-location/types";
 // Synthetic service port only. Render the production page, CSS and lifecycle.
 import { dispatchDirectMessagesUpdated } from "../../lib/direct-messages/direct-message-events";
 import { appInteractionCoordinator } from "../../lib/interaction/interaction-intent-coordinator";
@@ -8,6 +10,7 @@ export class DirectMessagesServiceRequestError extends Error { status = 503; }
 const rows = new Map<string, DirectMessage[]>();
 const overflowingInbox = new URLSearchParams(location.search).has("overflowInbox");
 const paginatedInbox = new URLSearchParams(location.search).has("paginatedInbox");
+const emptyInbox = new URLSearchParams(location.search).has("emptyInbox");
 const inboxPages: (string | null)[] = [];
 const attachments = new Map<string, Blob>();
 const pendingPhotos = new Map<string, { wait: Promise<void>; release: () => void; started: boolean }>();
@@ -63,6 +66,13 @@ let delayRouteMint = false;
 let settleRouteMint: (() => void) | null = null;
 let routeResolutions = 0;
 const fixture = {
+  locationPreview(status: "active" | "revoked") {
+    const id = "11111111-2222-4333-8444-555555555555";
+    OneLocationStateResource.write("fixture-owner", { ownerGrants: [{ id, status, expiresAt: null }], receivedGrants: [] } as OneLocationState);
+    Object.assign(rows.get("maya")!.at(-1)!, { content: `[location-share:${id}]`, senderIsViewer: true });
+    dispatchDirectMessagesUpdated({ userId: "fixture-owner", conversationId: "maya", messageId: "location-preview", source: "sse" });
+  },
+
   sends, reads, deliveries, inboxPages,
   routeRequests,
   routeResolutions: () => routeResolutions,
@@ -161,6 +171,7 @@ export class DirectMessagesService {
   static async listConversations(input?: { cursor?: string }) {
     inboxPages.push(input?.cursor ?? null);
     if (delayInbox) await new Promise<void>((resolve) => { settleInbox = resolve; });
+    if (emptyInbox) return { items: [], unreadCount: 0, nextCursor: null };
     if (paginatedInbox) {
       const entries = Array.from({ length: 101 }, (_, index) => ({ ...conversation("arjun"),
         id: `paginated-${index}`, peerDisplayName: index === 100 ? "Oldest unread connection" : `Paged connection ${index + 1}`,

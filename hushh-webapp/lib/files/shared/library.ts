@@ -33,12 +33,49 @@ export function publicEntry(entry: StoredEntry): FileEntry {
   } = entry;
   return publicValue;
 }
+/**
+ * Shared hosting keeps ciphertext on the hub and the key only here. A purge
+ * replaces the entry with a tombstone that drops the content key and name,
+ * so every chunk becomes unreadable at once. The hub has no delete permit for
+ * leased writes yet, so the unreadable ciphertext stays until account erasure.
+ */
+const PURGED = "purged" as FileEntry["state"];
+export type PurgeReceipt = {
+  operation: "purge";
+  files: number;
+  folders: number;
+  alreadyComplete?: boolean;
+  physicalDeletion: "pending_account_erasure";
+};
+function tombstone(entry: StoredEntry): StoredEntry {
+  return {
+    id: entry.id,
+    kind: entry.kind,
+    parent: entry.parent,
+    initialParent: entry.initialParent,
+    name: "",
+    originalName: "",
+    state: PURGED,
+    size: 0,
+    received: 0,
+    chunks: 0,
+    receivedHash: "0".repeat(64),
+    contentKey: "0".repeat(64),
+    history: [],
+    revision: entry.revision + 1,
+  } as StoredEntry;
+}
 export class SharedFilesLibrary {
   readonly store: SharedFilesStore;
   constructor(readonly access: SharedFilesAccess, store?: SharedFilesStore) {
     this.store = store ?? new SharedFilesStore(access);
   }
   async entry(id: string, signal?: AbortSignal) {
+    const found = await this.storedEntry(id, signal);
+    if (found.entry.state === PURGED) throw new Error("FILES_NOT_FOUND");
+    return found;
+  }
+  private async storedEntry(id: string, signal?: AbortSignal) {
     const snapshot = await this.store.read<StoredEntry>(
       "entries",
       identifier(id),
@@ -49,7 +86,7 @@ export class SharedFilesLibrary {
     if (
       entry.id !== id ||
       !["file", "folder"].includes(entry.kind) ||
-      !["uploading", "ready", "trashed"].includes(entry.state) ||
+      !["uploading", "ready", "trashed", PURGED].includes(entry.state) ||
       !Number.isSafeInteger(entry.revision) ||
       entry.revision < 1 ||
       !Number.isSafeInteger(entry.size) ||
@@ -309,6 +346,55 @@ export class SharedFilesLibrary {
     entry.revision++;
     await this.store.writeHeld("entries", entry.id, entry, generation, signal);
     return publicEntry(entry);
+  }
+  async purge(
+    input: { file_id: string; revision: number; confirmed?: boolean },
+    signal?: AbortSignal,
+  ): Promise<PurgeReceipt> {
+    if (!input.confirmed) throw new Error("FILES_CONFIRMATION_REQUIRED");
+    return this.store.serialize(async () => {
+      const tally = { files: 0, folders: 0 };
+      const { entry, generation } = await this.storedEntry(input.file_id, signal).catch(
+        (error: unknown) => {
+          if (error instanceof Error && error.message === "FILES_NOT_FOUND")
+            return { entry: null, generation: "" };
+          throw error;
+        },
+      );
+      if (!entry || entry.state === PURGED)
+        return { operation: "purge", ...tally, alreadyComplete: true, physicalDeletion: "pending_account_erasure" };
+      if (entry.revision !== input.revision)
+        throw new Error("FILES_REVISION_CONFLICT");
+      if (entry.state !== "trashed") throw new Error("FILES_NOT_TRASHED");
+      await this.shred(entry, generation, tally, 0, signal);
+      return { operation: "purge", ...tally, physicalDeletion: "pending_account_erasure" };
+    });
+  }
+  private async shred(
+    entry: StoredEntry,
+    generation: string,
+    tally: { files: number; folders: number },
+    depth: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (depth > 256) throw new Error("FILES_FOLDER_DEPTH_LIMIT");
+    // Tombstone first: from here the folder hides everything below it.
+    await this.store.writeHeld("entries", entry.id, tombstone(entry), generation, signal);
+    tally[entry.kind === "folder" ? "folders" : "files"] += 1;
+    if (entry.kind !== "folder") return;
+    let cursor = "";
+    do {
+      const page = await this.store.page(`folder:${entry.id}`, cursor, signal);
+      for (const hint of page.values) {
+        const id = (hint as { id?: string }).id;
+        if (!id) continue;
+        const child = await this.storedEntry(id, signal).catch(() => null);
+        if (!child || child.entry.parent !== entry.id || child.entry.state === PURGED)
+          continue;
+        await this.shred(child.entry, child.generation, tally, depth + 1, signal);
+      }
+      cursor = page.cursor;
+    } while (cursor);
   }
   async chunk(
     id: string,

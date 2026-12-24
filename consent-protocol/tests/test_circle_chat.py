@@ -1087,6 +1087,46 @@ def test_reaction_route_rejects_unsupported_emoji_before_database_access():
     assert "no-store" in response.headers["cache-control"]
 
 
+def test_revision_uses_for_share_while_writers_keep_for_update():
+    from contextlib import contextmanager
+
+    executed_sql: list[str] = []
+
+    class _FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def mappings(self):
+            return iter(self._rows)
+
+        def all(self):
+            return self._rows
+
+    class _FakeConn:
+        def execute(self, statement, _params=None):
+            sql = str(statement)
+            executed_sql.append(sql)
+            if "one_location_circles" in sql:
+                return _FakeResult([{"name": "Team", "joined_at": "2026-01-01T00:00:00Z"}])
+            return _FakeResult([{"latest": 42}])
+
+    class _FakeEngine:
+        @contextmanager
+        def begin(self):
+            yield _FakeConn()
+
+    service = CircleChatService(SimpleNamespace(engine=_FakeEngine()))
+    result = service.revision("alice", str(uuid.uuid4()))
+    assert result == {"latestSequence": 42}
+    circle_lock_sql = next(sql for sql in executed_sql if "one_location_circles" in sql)
+    assert "FOR SHARE OF c" in circle_lock_sql
+    assert "FOR UPDATE OF c" not in circle_lock_sql
+
+    executed_sql.clear()
+    service._circle(_FakeConn(), "alice", str(uuid.uuid4()))
+    assert "FOR UPDATE OF c" in executed_sql[0]
+
+
 def test_large_reconnect_gap_is_ordered_unique_and_independent_of_doorbell_delivery(
     chat_db, monkeypatch
 ):
@@ -2177,3 +2217,43 @@ def test_initial_owner_join_is_hidden_but_real_membership_events_remain(chat_db)
     assert (
         sum(e["subjectName"] == "Alice" for e in service.messages("alice", circle)["events"]) == 1
     )
+
+
+def test_inbox_projects_only_current_membership_visible_messages_and_unread(chat_db):
+    service = CircleChatService(chat_db)
+    circle = _seed(chat_db)
+    first = service.send("alice", circle, _payload(service, circle))
+    latest = service.send("alice", circle, _payload(service, circle))
+    rows = service.inbox("bob", [circle])["items"]
+    assert len(rows) == 1 and rows[0]["circleId"] == circle
+    assert rows[0]["latest"]["id"] == latest["id"]
+    assert rows[0]["unreadCount"] == 2
+    assert rows[0]["latest"]["envelope"] == service.messages("bob", circle)["items"][-1]["envelope"]
+    assert service.inbox("outsider", [circle])["items"] == []
+    service.read("bob", circle, first["sequence"])
+    assert service.inbox("bob", [circle])["items"][0]["unreadCount"] == 1
+    service.mutate("bob", circle, latest["id"], {}, scope="me")
+    row = service.inbox("bob", [circle])["items"][0]
+    assert row["latest"]["id"] == first["id"] and row["unreadCount"] == 0
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE one_location_circle_memberships SET joined_at=clock_timestamp() WHERE circle_id=CAST(:circle AS uuid) AND user_id='bob'"
+            ),
+            {"circle": circle},
+        )
+    assert service.inbox("bob", [circle])["items"] == []
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE one_location_circles SET status='deleted' WHERE id=CAST(:circle AS uuid)"),
+            {"circle": circle},
+        )
+    assert service.inbox("alice", [circle])["items"] == []
+
+
+def test_inbox_rejects_unbounded_batches_before_database_access():
+    service = CircleChatService(SimpleNamespace())
+    for ids in [[], [str(uuid.uuid4()) for _ in range(51)]]:
+        with pytest.raises(CircleChatError) as error:
+            service.inbox("alice", ids)
+        assert error.value.status == 422

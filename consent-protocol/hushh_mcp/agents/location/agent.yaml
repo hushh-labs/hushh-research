@@ -191,6 +191,14 @@ tools:
     description: Require explicit confirmation for an irreversible action.
     py_func: hushh_mcp.agents.location.tools.request_confirmation
     required_scope: cap.location.live.share
+  - name: search_places
+    description: Search places by name or address (names and place ids only, coordinate-free).
+    py_func: hushh_mcp.agents.location.tools.search_places
+    required_scope: cap.location.live.view
+  - name: open_map
+    description: Open the Location map screen for the user.
+    py_func: hushh_mcp.agents.location.tools.open_map
+    required_scope: cap.location.live.view
 subagents:
   - id: agent_location_transcriber
     name: Location Transcriber

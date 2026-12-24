@@ -1,4 +1,4 @@
-import type { KaiActionDefinition } from "@/lib/kai/actions/kai-action-gateway";
+import type { KaiActionDefinition } from "@/lib/finance/actions/finance-action-gateway";
 
 /**
  * Whether a confirmation must be settled by an actual tap, never by a

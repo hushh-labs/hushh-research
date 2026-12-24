@@ -195,7 +195,7 @@ test("Circle heading actions fit beside their labels on phone and tablet widths"
         for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
       }
     } }],
-    resolve: { alias: { "@": root } },
+    resolve: { alias: { "@hushh/morphy": root + "/packages/morphy/src", "@": root } },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: { outDir, copyPublicDir: false, emptyOutDir: false, lib: {
       entry: path.join(root, "e2e/fixtures/circle-discovery.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js",
@@ -224,7 +224,7 @@ test("Circle heading actions fit beside their labels on phone and tablet widths"
       expect(geometry.left).toBeGreaterThanOrEqual(0);
       expect(geometry.right).toBeLessThanOrEqual(width);
       expect(geometry.overflow).toBeLessThanOrEqual(1);
-      expect(geometry.font).toContain("Plus Jakarta Sans");
+      expect(geometry.font).toContain("Google Sans Flex");
     }
     await page.getByTestId("connect-circle-create").click();
     await expect(page.getByRole("status")).toHaveText("Custom circle");
@@ -248,16 +248,16 @@ test("Circle heading actions fit beside their labels on phone and tablet widths"
  * standing -- and a fixture that skipped it would be measuring a class list the
  * app never renders, in whatever order Tailwind happened to emit.
  */
-const circleActionClass = (className: string, size: "sm" | "default") =>
+const circleActionClass = (className: string, size: "sm" | "flow") =>
   cn(buttonVariants({ variant: "default", size, className }));
 
-/** The Save button exactly as it shipped: `Button`'s `default` size under an
+/** The Save button exactly as it shipped: the 50px size (now `flow`) under an
  *  `h-11` that could never reach its `min-h-[50px]`. */
 const CIRCLE_ACTION_BEFORE = "h-11 shrink-0 rounded-xl px-4 font-semibold";
 
 const CIRCLE_CANDIDATES = [
   ...circleActionClass(CIRCLE_NAME_ACTION_CLASSNAME, "sm").split(/\s+/),
-  ...circleActionClass(CIRCLE_ACTION_BEFORE, "default").split(/\s+/),
+  ...circleActionClass(CIRCLE_ACTION_BEFORE, "flow").split(/\s+/),
   ...CIRCLE_NAME_INPUT_CLASSNAME.split(/\s+/),
   ...CIRCLE_NAME_ROW_CLASSNAME.split(/\s+/),
 ];
@@ -265,7 +265,7 @@ const CIRCLE_CANDIDATES = [
 function circleRowBody(
   state: "save" | "edit",
   className: string = CIRCLE_NAME_ACTION_CLASSNAME,
-  size: "sm" | "default" = "sm",
+  size: "sm" | "flow" = "sm",
 ): string {
   const cls = circleActionClass(className, size);
   const action =
@@ -356,14 +356,14 @@ test.describe("Circle name row", () => {
     // Mutation check. Without this, the assertions above could be passing on a
     // rule that was never capable of failing.
     //
-    // `h-11` on `Button`'s `default` size erases `h-[50px]` and leaves
+    // `h-11` on `Button`'s 50px size (now `flow`) erases `h-[50px]` and leaves
     // `min-h-[50px]` untouched -- `h-` and `min-h-` are separate tailwind-merge
     // groups -- so the button resolved to a 50px minimum against a 44px field.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(
       await buildFixture(
         "circle-name-row-before",
-        circleRowBody("save", CIRCLE_ACTION_BEFORE, "default"),
+        circleRowBody("save", CIRCLE_ACTION_BEFORE, "flow"),
         CIRCLE_CANDIDATES,
       ),
     );

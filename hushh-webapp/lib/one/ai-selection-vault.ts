@@ -25,7 +25,7 @@ export const AI_SELECTED_MODEL_REF = "pkm:runtime_secrets.llm.selected_model";
 export const AI_BYOK_CONFIGS_REF = "pkm:runtime_secrets.llm.byok_configurations";
 export const AI_ACTIVE_CONFIG_ID_REF = "pkm:runtime_secrets.llm.active_configuration_id";
 
-export type SupportedByokProvider = "gemini" | "openai";
+export type SupportedByokProvider = "gemini" | "openai" | "anthropic";
 
 export type SavedAiConfiguration = {
   id: string;
@@ -54,6 +54,7 @@ export function defaultAiConfigurationLabel(
   transport?: GeminiRuntimeTransport | null,
 ): string {
   if (provider === "openai") return "OpenAI";
+  if (provider === "anthropic") return "Claude";
   return transport === "vertex_api_key" ? "Gemini (Vertex)" : "Gemini";
 }
 
@@ -61,7 +62,12 @@ function normalizeSavedConfiguration(raw: unknown): SavedAiConfiguration | null 
   if (!raw || typeof raw !== "object") return null;
   const item = raw as Record<string, unknown>;
   const provider = item.provider;
-  if (provider !== "gemini" && provider !== "openai") return null;
+  if (
+    provider !== "gemini" &&
+    provider !== "openai" &&
+    provider !== "anthropic"
+  )
+    return null;
   const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : "";
   const apiKey = typeof item.apiKey === "string" && item.apiKey.trim() ? item.apiKey.trim() : "";
   if (!id || !apiKey) return null;
@@ -203,7 +209,7 @@ export async function recordOpenAiSelection(
 /** `model` null means the agent's default model; the stored value is cleared. */
 export async function recordSelectedAiProvider(
   vault: AiSelectionVault,
-  provider: "openai" | "gemini" | "azure_openai",
+  provider: "openai" | "gemini" | "anthropic" | "azure_openai",
   model: string | null = null,
   isCurrent: () => boolean = () => true,
 ): Promise<void> {
@@ -477,6 +483,9 @@ async function mirrorLegacyProviderRefs(
     }
     return;
   }
+  if (config.provider === "anthropic") {
+    return;
+  }
   assertOwnerCurrent(isCurrent);
   assertStored(
     await PersonalKnowledgeModelService.storeRuntimeSecret({
@@ -510,6 +519,9 @@ async function clearLegacyProviderRefs(
         }),
       );
     }
+    return;
+  }
+  if (provider === "anthropic") {
     return;
   }
   assertOwnerCurrent(isCurrent);
@@ -599,7 +611,11 @@ export async function loadSavedAiConfigurations(
   if (mode === "byok") {
     if (storedActiveId && configurations.some((entry) => entry.id === storedActiveId)) {
       activeConfigId = storedActiveId;
-    } else if (savedProvider === "gemini" || savedProvider === "openai") {
+    } else if (
+      savedProvider === "gemini" ||
+      savedProvider === "openai" ||
+      savedProvider === "anthropic"
+    ) {
       activeConfigId = configurations.find((entry) => entry.provider === savedProvider)?.id ?? null;
     } else if (!savedProvider) {
       activeConfigId = configurations.find((entry) => entry.provider === "gemini")?.id ?? null;
@@ -791,4 +807,49 @@ export async function deleteSavedAiConfiguration(
   }
 
   return { configurations: next, wasActive };
+}
+
+export async function hasSavedAnthropicKey(
+  vault: AiSelectionVault,
+): Promise<boolean> {
+  const raw = await readRef(vault, AI_BYOK_CONFIGS_REF);
+  return parseSavedAiConfigurations(raw).some(
+    (entry) => entry.provider === "anthropic",
+  );
+}
+
+export async function recordAnthropicSelection(
+  vault: AiSelectionVault & { apiKey: string; model: string | null },
+): Promise<void> {
+  const { apiKey, model, ...access } = vault;
+  const loaded = await loadSavedAiConfigurations(access);
+  const existing = loaded.configurations.find(
+    (entry) => entry.provider === "anthropic",
+  );
+  await saveAiConfiguration(
+    access,
+    {
+      id: existing?.id,
+      provider: "anthropic",
+      label: existing?.label ?? "Claude",
+      apiKey,
+      model,
+      transport: null,
+      vertexProject: null,
+      vertexLocation: null,
+    },
+    { activate: true },
+  );
+}
+
+export async function removeAnthropicSelection(
+  vault: AiSelectionVault,
+): Promise<void> {
+  const loaded = await loadSavedAiConfigurations(vault);
+  const targets = loaded.configurations.filter(
+    (entry) => entry.provider === "anthropic",
+  );
+  for (const target of targets) {
+    await deleteSavedAiConfiguration(vault, target.id);
+  }
 }

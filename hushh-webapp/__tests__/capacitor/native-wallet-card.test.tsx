@@ -7,7 +7,7 @@ import { EMPTY_WALLET_CARD_DRAFT } from "@/components/wallet-card/wallet-card-fi
 import { nativeChromeSizeAllowed } from "@/lib/capacitor/native-chrome-controls";
 import { retainNativeFeedbackSink, withNativeFeedbackScope, nativeSinkFeedbackOptions, reconcileNativeSinkFeedback, isNativeSinkFeedback } from "@/lib/capacitor/native-feedback-sink";
 import { retainNativeFeedbackConsumer } from "@/lib/capacitor/native-feedback";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { toast } from "sonner";
 import type { ToastT } from "sonner";
 

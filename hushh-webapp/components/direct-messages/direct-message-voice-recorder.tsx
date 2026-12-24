@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, Send, X } from "@/components/icons";
+import { ArrowDown, Mic, Play, StopSquare } from "@/components/icons";
 import { CommandCapture } from "@/lib/voice/command-capture";
 import { appInteractionCoordinator, type VoiceSessionLease } from "@/lib/interaction/interaction-intent-coordinator";
-import { inspectVoiceMessage, formatVoiceDuration } from "@/lib/direct-messages/voice-message";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { appendVoiceMessage, formatVoiceDuration, MAX_VOICE_MESSAGE_MS } from "@/lib/direct-messages/voice-message";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import styles from "./direct-messages-page.module.css";
 
 const STARTUP_TIMEOUT_MS = 8_000;
@@ -15,7 +15,7 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
   onRecorded: (file: File) => void;
   onRecordingChange: (recording: boolean) => void;
 }) {
-  const [phase, setPhase] = useState<"idle" | "starting" | "recording" | "finishing">("idle");
+  const [phase, setPhase] = useState<"idle" | "starting" | "recording" | "pausing" | "paused" | "finishing">("idle");
   const [elapsed, setElapsed] = useState(0);
   const active = useRef(true);
   const generation = useRef(0);
@@ -25,6 +25,9 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
   const busy = useRef(false);
   const finishing = useRef(false);
   const startedAt = useRef(0);
+  const recorded = useRef<Uint8Array | null>(null);
+  const recordedDuration = useRef(0);
+  const remainingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startup = useRef<{
     timer: ReturnType<typeof setTimeout>;
     cancel: () => void;
@@ -42,6 +45,10 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
     }
     busy.current = false;
     finishing.current = false;
+    if (remainingTimer.current) clearTimeout(remainingTimer.current);
+    remainingTimer.current = null;
+    recorded.current = null;
+    recordedDuration.current = 0;
     void capture.current?.cancel();
     capture.current = null;
     lease.current?.release("recording_cancelled");
@@ -64,34 +71,108 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
   useEffect(() => { if (disabled) cancel(); }, [disabled, cancel]);
   useEffect(() => {
     if (phase !== "recording") return;
-    const timer = setInterval(() => setElapsed(Date.now() - startedAt.current), 1000);
+    const timer = setInterval(() => setElapsed(Math.min(MAX_VOICE_MESSAGE_MS,
+      recordedDuration.current + Date.now() - startedAt.current)), 1000);
     return () => clearInterval(timer);
   }, [phase]);
 
+  const remember = (audioBase64: string) => {
+    const bytes = Uint8Array.from(atob(audioBase64), char => char.charCodeAt(0));
+    const combined = appendVoiceMessage(recorded.current, bytes);
+    recorded.current = combined.bytes;
+    recordedDuration.current = combined.durationMs;
+    return combined.bytes;
+  };
+
+  const fail = (error: unknown, current: number) => {
+    if (!active.current || current !== generation.current) return;
+    const recorder = capture.current;
+    const message = error instanceof Error ? error.message : "The voice message could not be recorded.";
+    if (recorded.current) {
+      // A failed resumed segment must not erase audio already captured before a pause.
+      generation.current += 1;
+      if (remainingTimer.current) clearTimeout(remainingTimer.current);
+      remainingTimer.current = null;
+      void recorder?.cancel();
+      capture.current = null;
+      finishing.current = false;
+      setElapsed(recordedDuration.current);
+      setPhase("paused");
+    } else cancel();
+    if (message.includes("Microphone permission updated")) {
+      reusableCapture.current = recorder;
+      morphyToast.error(recorded.current
+        ? "Microphone enabled. Tap resume to continue recording."
+        : "Microphone enabled. Tap the mic again to record.");
+    } else morphyToast.error(message);
+  };
+
   const finish = async () => {
-    if (!capture.current || !lease.current?.isCurrent() || phase !== "recording" || finishing.current) return;
+    if (!lease.current?.isCurrent() || finishing.current
+      || (phase !== "recording" && phase !== "paused")
+      || (phase === "recording" && !capture.current)
+      || (phase === "paused" && capture.current)) return;
     finishing.current = true;
     const current = generation.current;
+    const recorder = capture.current;
+    if (remainingTimer.current) clearTimeout(remainingTimer.current);
+    remainingTimer.current = null;
     setPhase("finishing");
     try {
-      const recording = await capture.current.finish();
+      const recording = recorder ? await recorder.finish() : null;
       if (!active.current || current !== generation.current || !lease.current?.isCurrent()) return;
-      const bytes = Uint8Array.from(atob(recording.audioBase64), char => char.charCodeAt(0));
-      inspectVoiceMessage(bytes);
-      const file = new File([bytes], "Voice message.wav", { type: "audio/wav" });
+      const bytes = recording ? remember(recording.audioBase64) : recorded.current;
+      if (!bytes) throw new Error("No audio was captured. Please record again.");
+      const file = new File([new Uint8Array(bytes)], "Voice message.wav", { type: "audio/wav" });
       cancel();
       onRecorded(file);
     } catch (error) {
-      if (active.current && current === generation.current) {
-        cancel();
-        morphyToast.error(error instanceof Error ? error.message : "The voice message could not be recorded.");
-      }
+      fail(error, current);
     }
   };
   useEffect(() => { onLimit.current = () => void finish(); });
+  useEffect(() => {
+    if (phase !== "recording" || !recorded.current) return;
+    const current = generation.current;
+    // Register after the recording render has installed its finish handler.
+    const remaining = MAX_VOICE_MESSAGE_MS - recordedDuration.current - (Date.now() - startedAt.current);
+    const timer = setTimeout(() => {
+      if (active.current && current === generation.current) onLimit.current();
+    }, Math.max(0, remaining));
+    remainingTimer.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (remainingTimer.current === timer) remainingTimer.current = null;
+    };
+  }, [phase]);
 
-  const start = async () => {
-    if (disabled || busy.current) return;
+  const pause = async () => {
+    if (phase !== "recording" || !capture.current || !lease.current?.isCurrent() || finishing.current) return;
+    finishing.current = true;
+    const current = generation.current;
+    const recorder = capture.current;
+    if (remainingTimer.current) clearTimeout(remainingTimer.current);
+    remainingTimer.current = null;
+    setPhase("pausing");
+    try {
+      const recording = await recorder.finish();
+      if (!active.current || current !== generation.current || !lease.current?.isCurrent()) return;
+      remember(recording.audioBase64);
+      generation.current += 1; // Retired segment callbacks cannot affect a resumed recording.
+      capture.current = null;
+      finishing.current = false;
+      setElapsed(recordedDuration.current);
+      setPhase("paused");
+    } catch (error) {
+      fail(error, current);
+    }
+  };
+
+  const start = async (resuming = false) => {
+    if (disabled || finishing.current || (resuming
+      ? phase !== "paused" || capture.current || recordedDuration.current >= MAX_VOICE_MESSAGE_MS
+      : busy.current)) return;
+    if (resuming && !lease.current?.isCurrent()) return;
     busy.current = true;
     const current = ++generation.current;
     // Keep granted web permission across retries on browsers without the
@@ -99,7 +180,7 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
     const recorder = reusableCapture.current ?? new CommandCapture();
     reusableCapture.current = null;
     capture.current = recorder;
-    lease.current = appInteractionCoordinator.acquireVoiceLease({ owner: "direct-message-recording", onRevoked: cancel });
+    if (!resuming) lease.current = appInteractionCoordinator.acquireVoiceLease({ owner: "direct-message-recording", onRevoked: cancel });
     onRecordingChange(true); setPhase("starting");
     let settleStartup!: (error: Error) => void;
     const deadline = new Promise<Error>(resolve => { settleStartup = resolve; });
@@ -126,15 +207,9 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
         return; // Cancellation already fenced this session; never cancel a newer retry.
       }
       reusableCapture.current = recorder;
-      startedAt.current = Date.now(); setElapsed(0); setPhase("recording");
+      startedAt.current = Date.now(); setElapsed(recordedDuration.current); setPhase("recording");
     } catch (error) {
-      if (active.current && current === generation.current) {
-        cancel();
-        const message = error instanceof Error ? error.message : "The microphone could not be opened.";
-        if (message.includes("Microphone permission updated")) reusableCapture.current = recorder;
-        morphyToast.error(message.includes("Microphone permission updated")
-          ? "Microphone enabled. Tap the mic again to record." : message);
-      }
+      fail(error, current);
     } finally {
       clearTimeout(pendingStartup.timer);
       if (startup.current === pendingStartup) startup.current = null;
@@ -145,8 +220,13 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
     disabled={disabled} aria-label="Record voice message" onClick={() => void start()}>
     <Mic className="h-5 w-5" aria-hidden="true" />
   </button> : <div className={styles.recordingControls} role="group" aria-label="Voice recording">
-    <span role="status">{phase === "starting" ? "Starting…" : phase === "finishing" ? "Finishing…" : formatVoiceDuration(elapsed)}</span>
-    <button type="button" className={styles.voiceButton} aria-label="Cancel recording" onClick={cancel}><X className="h-5 w-5" aria-hidden="true" /></button>
-    <button type="button" className={styles.sendButton} aria-label="Send voice message" disabled={phase !== "recording"} onClick={() => void finish()}><Send className="h-5 w-5" aria-hidden="true" /></button>
+    <span role="status">{phase === "starting" ? "Starting…" : phase === "finishing" ? "Finishing…" : phase === "pausing" ? "Pausing…" : `${formatVoiceDuration(elapsed)}${phase === "paused" ? " · Paused" : ""}`}</span>
+    {phase !== "recording" && <button type="button" className={styles.recordingDiscardButton} aria-label="Cancel recording" onClick={cancel}>{phase === "starting" ? "Cancel" : "Discard"}</button>}
+    <button type="button" className={`${styles.voiceButton} ${styles.recordingPauseButton}`} aria-label={phase === "paused" ? "Resume recording" : "Pause recording"}
+      disabled={phase !== "recording" && phase !== "paused" || phase === "paused" && elapsed >= MAX_VOICE_MESSAGE_MS}
+      onClick={() => { if (phase === "paused") void start(true); else void pause(); }}>
+      {phase === "paused" ? <Play className="h-5 w-5" aria-hidden="true" /> : <StopSquare className={styles.recordingStopIcon} aria-hidden="true" />}
+    </button>
+    <button type="button" className={styles.sendButton} aria-label="Send voice message" disabled={phase !== "recording" && phase !== "paused"} onClick={() => void finish()}><ArrowDown className={styles.recordingSendIcon} aria-hidden="true" /></button>
   </div>;
 }

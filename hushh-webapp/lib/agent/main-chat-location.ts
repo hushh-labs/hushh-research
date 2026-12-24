@@ -1,9 +1,9 @@
 import { apiJson } from "@/lib/services/api-client";
 import { OneLocationService } from "@/lib/one-location/service";
-import { isForeignSmsSystemCircle } from "@/lib/one-location/system-circles";
+import { isShareableLocationCircle } from "@/lib/one-location/system-circles";
 import { settleMainLocationBatch } from "./main-chat-location-batch";
 import type {
-  OneLocationAccessRequest, OneLocationCircleSummary, OneLocationEncryptedEnvelope, OneLocationGrant, OneLocationState,
+  OneLocationAccessRequest, OneLocationCircleSummary, OneLocationEncryptedEnvelope, OneLocationGrant, OneLocationPublicInvite, OneLocationState,
 } from "@/lib/one-location/types";
 
 import type { LocationRecoveryAction, LocationSafetyAction, LocationWorkspaceAction, MainLocationAction, MainLocationProposal } from "./main-chat-location-contract";
@@ -18,6 +18,10 @@ export type MainLocationTarget = {
   grantId?: string;
   requestId?: string;
   circleId?: string;
+  isTrustedCircle?: boolean;
+  memberCount?: number;
+  publicInviteId?: string;
+  nearbyCheckInId?: string;
   grant?: OneLocationGrant;
   request?: OneLocationAccessRequest;
 };
@@ -28,6 +32,8 @@ export type MainLocationChoice = {
   /** True only when a complete directory search found exactly one matching full label. */
   exactMatch?: boolean;
   unavailableReason?: string;
+  promptQuestion?: string;
+  emptyCircle?: { id: string; name: string };
 };
 export type MainLocationPlan = {
   planId: string;
@@ -112,7 +118,92 @@ export function inspectMainLocationPlan(token: string, planId: string) {
   return request<MainLocationPlan>(token, `${PATH}/${encodeURIComponent(planId)}`);
 }
 
-const normalize = (name: string) => name.normalize("NFKC").trim().toLocaleLowerCase().replace(/\s+/g, " ");
+const normalize = (name: string) =>
+  name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLocaleLowerCase()
+    .replace(/[^a-z0-9\s]+/g, " ")
+    .replace(/\s+/g, " ");
+
+function damerauLevenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  if (Math.abs(m - n) > 2) return 3;
+  const dp: number[][] = Array.from({ length: m + 1 }, () =>
+    Array<number>(n + 1).fill(0),
+  );
+  for (let i = 0; i <= m; i += 1) dp[i]![0] = i;
+  for (let j = 0; j <= n; j += 1) dp[0]![j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let best = Math.min(
+        dp[i - 1]![j]! + 1,
+        dp[i]![j - 1]! + 1,
+        dp[i - 1]![j - 1]! + cost,
+      );
+      if (
+        i > 1 &&
+        j > 1 &&
+        a[i - 1] === b[j - 2] &&
+        a[i - 2] === b[j - 1]
+      ) {
+        best = Math.min(best, dp[i - 2]![j - 2]! + cost);
+      }
+      dp[i]![j] = best;
+    }
+  }
+  return dp[m]![n]!;
+}
+
+function isFuzzyTokenMatch(queryToken: string, candidateToken: string): boolean {
+  if (!queryToken || !candidateToken) return false;
+  if (queryToken === candidateToken) return true;
+  if (queryToken.length >= 3 && candidateToken.startsWith(queryToken)) return true;
+  const maxDist = queryToken.length >= 6 || candidateToken.length >= 6 ? 2 : queryToken.length >= 3 ? 1 : 0;
+  if (maxDist === 0) return false;
+  return damerauLevenshtein(queryToken, candidateToken) <= maxDist;
+}
+
+export function fuzzyMatching<T extends { label: string }>(targets: T[], query: string): T[] {
+  const term = normalize(query);
+  if (!term || term.length < 3) return [];
+  const queryTokens = term.split(" ").filter(Boolean);
+  const scored: Array<{ target: T; score: number }> = [];
+  for (const target of targets) {
+    const label = normalize(target.label);
+    if (!label) continue;
+    const labelTokens = label.split(" ").filter(Boolean);
+    const fullDist = damerauLevenshtein(term, label);
+    const maxFullDist = term.length >= 6 || label.length >= 6 ? 2 : 1;
+    if (fullDist <= maxFullDist) {
+      scored.push({ target, score: fullDist });
+      continue;
+    }
+    if (queryTokens.length === 1) {
+      const q = queryTokens[0]!;
+      let bestTokenScore = Number.POSITIVE_INFINITY;
+      for (const tok of labelTokens) {
+        if (isFuzzyTokenMatch(q, tok)) {
+          bestTokenScore = Math.min(bestTokenScore, damerauLevenshtein(q, tok));
+        }
+      }
+      if (Number.isFinite(bestTokenScore)) {
+        scored.push({ target, score: bestTokenScore + 0.5 });
+      }
+    } else if (
+      queryTokens.every((qt) => labelTokens.some((lt) => isFuzzyTokenMatch(qt, lt)))
+    ) {
+      scored.push({ target, score: 1.5 });
+    }
+  }
+  scored.sort((a, b) => a.score - b.score);
+  return scored.map((item) => item.target);
+}
 
 function matching<T extends { label: string }>(targets: T[], query: string): T[] {
   const term = normalize(query);
@@ -127,10 +218,26 @@ function audienceChoice(
   targets: MainLocationTarget[],
   complete: boolean,
 ): MainLocationChoice {
-  const matches = [
+  const exactMatches = [
     ...matching(targets.filter((target) => target.personUserId), name),
     ...matching(targets.filter((target) => target.circleId), name),
   ];
+  if (!exactMatches.length) {
+    const fuzzyMatches = [
+      ...fuzzyMatching(targets.filter((target) => target.personUserId), name),
+      ...fuzzyMatching(targets.filter((target) => target.circleId), name),
+    ];
+    if (fuzzyMatches.length) {
+      // Typo/fuzzy matches ALWAYS require explicit 1-tap owner confirmation.
+      return {
+        label: name,
+        targets: fuzzyMatches,
+        requiresSelection: true,
+        exactMatch: false,
+      };
+    }
+  }
+  const matches = exactMatches;
   const only = matches.length === 1 ? matches[0] : undefined;
   // A single given name is enough to offer the full connection name for final
   // confirmation. A surname, partial Circle name or incomplete page stays a choice.
@@ -200,22 +307,94 @@ function isPending(request: OneLocationAccessRequest) {
 }
 
 function grantTargets(grants: OneLocationGrant[], incoming: boolean): MainLocationTarget[] {
-  return grants.filter(active).map((grant) => ({
-    label: (incoming ? grant.ownerDisplayName : grant.recipientDisplayName) || "Location share",
-    detail: grant.expiresAt ? `Until ${new Date(grant.expiresAt).toLocaleString()}` : "Until stopped",
-    grantId: grant.id, grant,
-    personUserId: incoming ? grant.ownerUserId : grant.recipientUserId,
-    circleId: grant.sourceCircleId ?? undefined,
-  }));
+  return grants.filter(active).map((grant) => {
+    const windowDetail = grant.expiresAt ? `Until ${new Date(grant.expiresAt).toLocaleString()}` : "Until stopped";
+    const detail =
+      grant.shareKind === "check_in"
+        ? `Check-in · ${windowDetail}`
+        : grant.shareKind === "sos"
+          ? `Save My Soul alert · ${windowDetail}`
+          : windowDetail;
+    return {
+      label: (incoming ? grant.ownerDisplayName : grant.recipientDisplayName) || "Location share",
+      detail,
+      grantId: grant.id, grant,
+      personUserId: incoming ? grant.ownerUserId : grant.recipientUserId,
+      circleId: grant.sourceCircleId ?? undefined,
+    };
+  });
+}
+
+function publicLinkTargets(invites: OneLocationPublicInvite[], ownerId: string): MainLocationTarget[] {
+  const nowMs = Date.now();
+  return invites
+    .filter(
+      (invite) =>
+        invite.ownerUserId === ownerId &&
+        invite.status === "active" &&
+        (!invite.expiresAt || Date.parse(invite.expiresAt) > nowMs),
+    )
+    .map((invite) => ({
+      label: "Temporary public link",
+      detail: invite.expiresAt
+        ? `Anyone with link · Until ${new Date(invite.expiresAt).toLocaleString()}`
+        : "Anyone with link · Active",
+      publicInviteId: invite.id,
+    }));
+}
+
+export function formatRequestStatusLabel(status: string): string {
+  switch (status.trim().toLowerCase()) {
+    case "pending":
+      return "Pending";
+    case "approved":
+      return "Approved";
+    case "denied":
+      return "Declined";
+    case "cancelled":
+    case "withdrawn":
+      return "Withdrawn";
+    case "expired":
+      return "Expired";
+    default:
+      return status.trim()
+        ? `${status.trim()[0]!.toUpperCase()}${status.trim().slice(1)}`
+        : "Pending";
+  }
 }
 
 function requestTargets(requests: OneLocationAccessRequest[], ownerId: string, filterPending: boolean) {
-  return requests.filter((row) => !filterPending || isPending(row)).map((row) => {
+  const sorted = [...requests]
+    .filter((row) => !filterPending || isPending(row))
+    .sort((a, b) => {
+      const aPending = isPending(a) ? 0 : 1;
+      const bPending = isPending(b) ? 0 : 1;
+      if (aPending !== bPending) return aPending - bPending;
+      const aTime = a.requestedAt ? Date.parse(a.requestedAt) : 0;
+      const bTime = b.requestedAt ? Date.parse(b.requestedAt) : 0;
+      return (Number.isFinite(bTime) ? bTime : 0) - (Number.isFinite(aTime) ? aTime : 0);
+    });
+  return sorted.map((row) => {
     const incoming = row.ownerUserId === ownerId;
+    const directionLabel = incoming ? "Incoming" : "Outgoing";
+    const baseDetail = row.isExtension ? "Extra time requested" : "Location requested";
+    const sentStamp =
+      row.requestedAt && Number.isFinite(Date.parse(row.requestedAt))
+        ? `Sent ${new Date(row.requestedAt).toLocaleString()}`
+        : null;
+    const expiryStamp =
+      isPending(row) && row.expiresAt && Number.isFinite(Date.parse(row.expiresAt))
+        ? `Expires ${new Date(row.expiresAt).toLocaleString()}`
+        : null;
+    const detail = filterPending
+      ? [directionLabel, baseDetail, sentStamp, expiryStamp].filter(Boolean).join(" · ")
+      : [formatRequestStatusLabel(row.status), directionLabel, baseDetail, sentStamp, expiryStamp]
+          .filter(Boolean)
+          .join(" · ");
     return {
       label: (incoming ? row.requesterDisplayName : row.ownerDisplayName) || "Location request",
       personUserId: incoming ? row.requesterUserId : row.ownerUserId,
-      detail: row.isExtension ? "Extra time requested" : "Location requested",
+      detail,
       requestId: row.id, request: row,
     } satisfies MainLocationTarget;
   });
@@ -234,26 +413,125 @@ export async function resolveMainLocationChoices(params: {
       Promise.all(queries.map((query) =>
         OneLocationService.listRecipientsPage({ vaultOwnerToken: token, page: 1, limit: 50, query }))),
     ]);
-    const circleTargets: MainLocationTarget[] = allCircles.filter((circle) => !isForeignSmsSystemCircle(circle))
-      .map((circle) => ({ label: circle.name, circleId: circle.id, detail: "Circle" }));
-    const choices = pages.map((page, index) => {
-      const query = queries[index];
-      const people = page.items.filter((item) => item.userId !== ownerId).map((item) => ({
-        label: item.displayName, personUserId: item.userId,
-        detail: item.maskedPhone ? `Connection · ${item.maskedPhone}` : "Connection",
+    const allShareableCircles = allCircles.filter((circle) => isShareableLocationCircle(circle));
+    const circleTargets: MainLocationTarget[] = allShareableCircles
+      .filter((circle) => !(typeof circle.memberCount === "number" && circle.memberCount <= 1))
+      .map((circle) => ({
+        label: circle.name,
+        circleId: circle.id,
+        ...(circle.systemKind === "trusted" ? { isTrustedCircle: true } : {}),
+        memberCount: circle.memberCount,
+        detail: "Circle",
       }));
-      const targets = [...people, ...circleTargets];
-      if (!query) return { label: "Who would you like to choose?", targets, requiresSelection: true };
-      // Bare names from Chat can name either a connection or a Circle.
-      const choice = audienceChoice(query, targets, !page.hasMore);
-      if (!choice.targets.length) choice.targets = people;
-      return choice;
-    });
+    const emptyCircleMatch = (rawName: string) => {
+      const stripped = normalize(rawName.replace(/\s+circle$/i, ""));
+      return allShareableCircles.find(
+        (circle) =>
+          typeof circle.memberCount === "number" &&
+          circle.memberCount <= 1 &&
+          (normalize(circle.name) === normalize(rawName) ||
+            normalize(circle.name.replace(/\s+circle$/i, "")) === stripped),
+      );
+    };
+    let fallbackAllPeoplePromise: Promise<MainLocationTarget[]> | null = null;
+    const loadFallbackAllPeople = () => {
+      if (!fallbackAllPeoplePromise) {
+        fallbackAllPeoplePromise = OneLocationService.listRecipientsPage({
+          vaultOwnerToken: token,
+          page: 1,
+          limit: 50,
+        })
+          .then((fallbackPage) =>
+            fallbackPage.items
+              .filter((item) => item.userId !== ownerId)
+              .map((item) => ({
+                label: item.displayName,
+                personUserId: item.userId,
+                detail: item.maskedPhone ? `Connection · ${item.maskedPhone}` : "Connection",
+              })),
+          )
+          .catch(() => []);
+      }
+      return fallbackAllPeoplePromise;
+    };
+    const choices = await Promise.all(
+      pages.map(async (page, index) => {
+        const query = queries[index];
+        const people = page.items.filter((item) => item.userId !== ownerId).map((item) => ({
+          label: item.displayName, personUserId: item.userId,
+          detail: item.maskedPhone ? `Connection · ${item.maskedPhone}` : "Connection",
+        }));
+        const targets = [...people, ...circleTargets];
+        if (!query) return { label: "Who would you like to choose?", targets, requiresSelection: true };
+        const emptyHit = emptyCircleMatch(query);
+        if (emptyHit && !people.length && !matching(circleTargets, query).length) {
+          return {
+            label: emptyHit.name,
+            targets: [],
+            requiresSelection: true,
+            exactMatch: false,
+            emptyCircle: { id: emptyHit.id, name: emptyHit.name },
+            unavailableReason: `${emptyHit.name} doesn’t have any other members yet. Add members to ${emptyHit.name} in Circles, or pick from your connections below.`,
+          };
+        }
+        // Bare names from Chat can name either a connection or a Circle.
+        const choice = audienceChoice(query, targets, !page.hasMore);
+        if (!choice.targets.length && !choice.unavailableReason && /\bcircle$/i.test(query.trim())) {
+          const cleanCircle = query.trim().replace(/\s+circle$/i, "");
+          return {
+            label: cleanCircle,
+            targets: [],
+            requiresSelection: true,
+            exactMatch: false,
+            unavailableReason: `You don’t have a Circle named ${cleanCircle}. Nothing was sent. Pick one of your existing Circles or someone from your Connections instead.`,
+          };
+        }
+        if (!choice.targets.length && !people.length) {
+          // Backend SQL ILIKE rejects typos (e.g. "Nelsh" for "Neelesh"): fall back
+          // to bounded fuzzy matching across top connections with explicit confirmation.
+          const allPeople = await loadFallbackAllPeople();
+          const fuzzyPeople = fuzzyMatching(allPeople, query);
+          if (fuzzyPeople.length) {
+            return {
+              label: query,
+              targets: fuzzyPeople,
+              requiresSelection: true,
+              exactMatch: false,
+            };
+          }
+        }
+        if (!choice.targets.length) choice.targets = people;
+        return choice;
+      }),
+    );
     for (const name of circles) {
-      const qualified = name.replace(/\s+circle$/i, "");
+      const qualified = name.replace(/\s+circle$/i, "").trim();
+      const emptyHit = emptyCircleMatch(name);
+      if (emptyHit) {
+        choices.push({
+          label: emptyHit.name,
+          targets: [],
+          requiresSelection: true,
+          exactMatch: false,
+          emptyCircle: { id: emptyHit.id, name: emptyHit.name },
+          unavailableReason: `${emptyHit.name} doesn’t have any other members yet. Add members to ${emptyHit.name} in Circles, or pick from your connections below.`,
+        });
+        continue;
+      }
       const exact = circleTargets.filter(target => normalize(target.label) === normalize(name) || normalize(target.label) === normalize(qualified));
       if (exact.length > 1) choices.push({ label: name, targets: exact, requiresSelection: true, exactMatch: false });
-      else choices.push({ ...audienceChoice(exact[0]?.label || qualified, circleTargets, true), label: name });
+      else {
+        const resolved = audienceChoice(exact[0]?.label || qualified, circleTargets, true);
+        if (!resolved.targets.length && !resolved.unavailableReason) {
+          choices.push({
+            ...resolved,
+            label: qualified || name,
+            unavailableReason: `You don’t have a Circle named ${qualified || name}. Nothing was sent. Pick one of your existing Circles or someone from your Connections instead.`,
+          });
+        } else {
+          choices.push({ ...resolved, label: name });
+        }
+      }
     }
     return distinguishDuplicateCircles(choices, allCircles, token, ownerId);
   }
@@ -274,10 +552,38 @@ export async function resolveMainLocationChoices(params: {
       targets = outgoing.filter((item) => item.grant?.shareKind !== "pin" &&
         (proposal.action !== "extend" || Boolean(item.grant?.expiresAt)));
       break;
-    case "list_shares":
-      targets = proposal.direction === "incoming" ? incoming
-        : proposal.direction === "outgoing" ? outgoing : [...outgoing, ...incoming];
+    case "list_shares": {
+      const publicLinks = proposal.direction === "incoming" ? [] : publicLinkTargets(state.publicInvites ?? [], ownerId);
+      let checkIns: MainLocationTarget[] = [];
+      if (proposal.direction !== "incoming" && typeof OneLocationService.getNearbyPresence === "function") {
+        const nearby = await Promise.resolve(
+          OneLocationService.getNearbyPresence({ vaultOwnerToken: token }),
+        ).catch(() => null);
+        const presence = nearby?.presence;
+        if (
+          presence &&
+          presence.status === "active" &&
+          (!presence.expiresAt || Date.parse(presence.expiresAt) > Date.now())
+        ) {
+          const place = presence.placeLabel?.trim();
+          checkIns = [
+            {
+              label: place ? `Nearby check-in (${place})` : "Nearby check-in",
+              detail: presence.expiresAt
+                ? `Visible nearby · Until ${new Date(presence.expiresAt).toLocaleString()}`
+                : "Visible nearby · Active",
+              nearbyCheckInId: presence.id || `nearby:${presence.checkedInAt}`,
+            },
+          ];
+        }
+      }
+      targets = proposal.direction === "incoming"
+        ? incoming
+        : proposal.direction === "outgoing"
+          ? [...outgoing, ...publicLinks, ...checkIns]
+          : [...outgoing, ...publicLinks, ...checkIns, ...incoming];
       break;
+    }
     case "approve":
     case "decline":
       targets = requestTargets(requestRows.filter((row) => row.ownerUserId === ownerId), ownerId, true);
@@ -290,20 +596,158 @@ export async function resolveMainLocationChoices(params: {
       targets = outgoing;
   }
   if (proposal.action === "list_shares" || proposal.action === "list_requests") {
-    return [{ label: "Location", targets: names.length ? targets.filter((target) => names.some((name) => matching([target], name).length)) : targets }];
+    return [{
+      label: "Location",
+      targets: names.length
+        ? targets.filter((target) =>
+            names.some(
+              (name) =>
+                matching([target], name).length || fuzzyMatching([target], name).length,
+            ),
+          )
+        : targets,
+    }];
   }
-  if (!names.length && !circles.length) return [{ label: "Choose the Location activity", targets, requiresSelection: true }];
+  if (!names.length && !circles.length) {
+    const emptyReasonByAction: Partial<Record<MainLocationAction, string>> = {
+      stop: "You’re not actively sharing your location with anyone right now.",
+      extend: "You don’t have any active timed location shares right now.",
+      set_duration: "You don’t have any active timed location shares right now.",
+      view: "No one is currently sharing their location with you.",
+      ask_extension: "No one is currently sharing a timed live location with you.",
+      approve: "You have no pending incoming location requests right now.",
+      decline: "You have no pending incoming location requests right now.",
+    };
+    const promptByAction: Partial<Record<MainLocationAction, string>> = {
+      stop: "Which location share would you like to stop? Reply with the number.",
+      extend: "Which location share would you like to extend? Reply with the number.",
+      set_duration: "Which location share would you like to update? Reply with the number.",
+      view: "Whose shared location would you like to view? Reply with the number.",
+      ask_extension: "Which incoming location share would you like to extend? Reply with the number.",
+      approve: "Which location request would you like to approve? Reply with the number.",
+      decline: "Which location request would you like to decline? Reply with the number.",
+    };
+    const fallbackLabel =
+      proposal.action === "approve" || proposal.action === "decline"
+        ? "location request"
+        : proposal.action === "view" || proposal.action === "ask_extension"
+          ? "shared location"
+          : "location share";
+    if (!targets.length) {
+      return [{
+        label: fallbackLabel,
+        targets: [],
+        unavailableReason: emptyReasonByAction[proposal.action] ?? "No matching active location activity found right now.",
+      }];
+    }
+    if (targets.length === 1) {
+      return [{ label: targets[0]!.label, targets, requiresSelection: false }];
+    }
+    return [{
+      label: fallbackLabel,
+      targets,
+      requiresSelection: true,
+      promptQuestion: promptByAction[proposal.action],
+    }];
+  }
+  const activeNamesNote = (activeTargets: MainLocationTarget[]): string => {
+    const labels = [...new Set(activeTargets.map((item) => item.label.trim()).filter(Boolean))];
+    if (!labels.length) return "You have no active location shares right now.";
+    return labels.length === 1
+      ? `Your active share is with ${labels[0]}.`
+      : `Your active shares are with ${labels.slice(0, 3).join(", ")}.`;
+  };
+  const missingActivityReason = (
+    action: MainLocationAction,
+    targetLabel: string,
+    activeTargets: MainLocationTarget[],
+  ): string | undefined => {
+    switch (action) {
+      case "stop":
+        return `You’re not currently sharing your location with ${targetLabel}. ${activeNamesNote(activeTargets)}`;
+      case "extend":
+      case "set_duration":
+        return `You don’t have an active timed location share with ${targetLabel} right now.`;
+      case "ask_extension":
+        return `${targetLabel} isn’t currently sharing a timed live location with you.`;
+      case "approve":
+      case "decline":
+        return `There’s no pending location request from ${targetLabel} right now.`;
+      default:
+        return undefined;
+    }
+  };
   const namedCircle = circles[0];
   if (namedCircle) {
-    const circleMatches = matching((state.circles ?? []).map((circle) => ({ label: circle.name, circleId: circle.id })), namedCircle);
-    const circle = circleMatches.length === 1 ? circleMatches[0] : undefined;
-    if (circle) return [{
-      label: circle.label,
-      targets: targets.filter((target) => target.circleId === circle.circleId),
-    }];
-    if (!names.length) return [{ label: namedCircle, targets: [] }];
+    const circleList = (state.circles ?? []).map((circle) => ({ label: circle.name, circleId: circle.id }));
+    const circleMatches = matching(circleList, namedCircle);
+    const resolvedCircles = circleMatches.length ? circleMatches : fuzzyMatching(circleList, namedCircle);
+    const circle = resolvedCircles.length === 1 ? resolvedCircles[0] : undefined;
+    if (circle) {
+      const circleTargets = targets.filter((target) => target.circleId === circle.circleId);
+      if (!circleTargets.length) {
+        const reason = missingActivityReason(proposal.action, `the ${circle.label} circle`, targets);
+        return [{
+          label: circle.label,
+          targets: [],
+          ...(reason ? { unavailableReason: reason } : {}),
+        }];
+      }
+      return [{
+        label: circle.label,
+        targets: circleTargets,
+        ...(circleMatches.length ? {} : { requiresSelection: true, exactMatch: false }),
+      }];
+    }
+    if (!names.length) {
+      const reason = missingActivityReason(proposal.action, namedCircle, targets);
+      return [{ label: namedCircle, targets: [], ...(reason ? { unavailableReason: reason } : {}) }];
+    }
   }
-  return names.map((name) => ({ label: name, targets: matching(targets, name) }));
+  const recipientTargets: MainLocationTarget[] = (state.recipients ?? []).map((recipient) => ({
+    label: recipient.displayName,
+    personUserId: recipient.userId,
+  }));
+  const resolveRecipientDisplay = async (rawName: string): Promise<string> => {
+    const direct = matching(recipientTargets, rawName);
+    if (direct.length === 1) return direct[0]!.label;
+    const fuzzy = fuzzyMatching(recipientTargets, rawName);
+    if (fuzzy.length === 1) return fuzzy[0]!.label;
+    if (!recipientTargets.length && typeof OneLocationService.listRecipientsPage === "function") {
+      const page = await OneLocationService.listRecipientsPage({
+        vaultOwnerToken: token,
+        page: 1,
+        limit: 20,
+        query: rawName,
+      }).catch(() => null);
+      const pagedTargets: MainLocationTarget[] = (page?.items ?? []).map((item) => ({
+        label: item.displayName,
+        personUserId: item.userId,
+      }));
+      const pagedDirect = matching(pagedTargets, rawName);
+      if (pagedDirect.length === 1) return pagedDirect[0]!.label;
+      const pagedFuzzy = fuzzyMatching(pagedTargets, rawName);
+      if (pagedFuzzy.length === 1) return pagedFuzzy[0]!.label;
+    }
+    return rawName;
+  };
+  return Promise.all(
+    names.map(async (name): Promise<MainLocationChoice> => {
+      const exact = matching(targets, name);
+      if (exact.length) return { label: name, targets: exact };
+      const fuzzy = fuzzyMatching(targets, name);
+      if (fuzzy.length) {
+        return { label: name, targets: fuzzy, requiresSelection: true, exactMatch: false };
+      }
+      const resolvedLabel = await resolveRecipientDisplay(name);
+      const reason = missingActivityReason(proposal.action, resolvedLabel, targets);
+      return {
+        label: resolvedLabel,
+        targets: [],
+        ...(reason ? { unavailableReason: reason } : {}),
+      };
+    }),
+  );
 }
 
 export async function expandMainLocationTarget(token: string, ownerId: string, target: MainLocationTarget) {
@@ -312,7 +756,11 @@ export async function expandMainLocationTarget(token: string, ownerId: string, t
   for (let page = 1; page <= 3; page += 1) {
     const members = await OneLocationService.listCircleMembersPage({ vaultOwnerToken: token, circleId: target.circleId, page, limit: 50 });
     result.push(...members.items.filter((item) => item.userId !== ownerId).map((item) => ({
-      label: item.displayName, personUserId: item.userId, circleId: target.circleId,
+      label: item.displayName,
+      personUserId: item.userId,
+      // Trusted circle members authorize via their direct active connection so backend
+      // preserves `system_kind IS DISTINCT FROM 'trusted'` Circle isolation.
+      ...(target.isTrustedCircle ? {} : { circleId: target.circleId }),
     })));
     if (!members.hasMore) return result;
   }

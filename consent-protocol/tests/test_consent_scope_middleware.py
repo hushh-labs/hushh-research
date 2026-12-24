@@ -34,6 +34,10 @@ SCOPE = ConsentScope.BROKERAGE_TRANSFER_WRITE
 USER_ID = "user_scope_test"
 AGENT_ID = "agent_plaid"
 
+# Hub token admission checks the owner lifecycle before consent revocation;
+# the shared fixture supplies a live owner so the scope and revocation paths run.
+pytestmark = pytest.mark.usefixtures("active_account_lifecycle")
+
 
 @pytest.fixture(autouse=True)
 def _clear_revocation_registry():

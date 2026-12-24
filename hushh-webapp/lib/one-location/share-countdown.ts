@@ -92,8 +92,12 @@ export function formatShareEndsAt(endsAtMs: number): string {
   }).format(new Date(endsAtMs));
 }
 
+const OFFSET_LESS_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+
 export function parseTimestamp(value: string | null | undefined): number | null {
   if (!value) return null;
-  const time = new Date(value).getTime();
+  const trimmed = value.trim();
+  const normalized = OFFSET_LESS_ISO_RE.test(trimmed) ? `${trimmed}Z` : trimmed;
+  const time = new Date(normalized).getTime();
   return Number.isFinite(time) ? time : null;
 }

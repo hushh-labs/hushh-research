@@ -4,7 +4,7 @@ import { PkmSharingPriceReview } from "@/components/profile/pkm-sharing-price-re
 import { resolveLocalOnboardingHandler, type LocalOnboardingActionResult } from "@/lib/agent/local-onboarding-actions";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { resolveNavigationJourney } from "@/lib/kai/actions/navigation-journey";
+import { resolveNavigationJourney } from "@/lib/finance/actions/navigation-journey";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 
 const mocks = vi.hoisted(() => ({

@@ -241,11 +241,11 @@ export class FeedService {
   }
 
   static async activityDetail(options: {
-    idToken: string; itemId: string; beforeId?: string; isEffectCurrent?: () => boolean;
+    idToken: string; itemId: string; beforeId?: string; isEffectCurrent?: () => boolean; signal?: AbortSignal;
   }): Promise<FeedActivityDetail> {
     if (!/^[1-9][0-9]{0,18}$/.test(options.itemId)) throw new Error("Invalid activity");
     const response = await ApiService.apiFetch(`/api/one/feed/${encodeURIComponent(options.itemId)}/activity${options.beforeId ? `?before_id=${encodeURIComponent(options.beforeId)}` : ""}`, {
-      method: "GET", cache: "no-store", isEffectCurrent: options.isEffectCurrent,
+      method: "GET", cache: "no-store", isEffectCurrent: options.isEffectCurrent, signal: options.signal,
       headers: await authHeader(options.idToken),
     });
     const payload = await response.json();

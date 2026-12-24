@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { render, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { balancedMoverCount, OneMarketMovers } from "@/components/kai/views/kai-market-preview-view";
+import { balancedMoverCount, OneMarketMovers } from "@/components/finance/views/finance-market-preview-view";
 
 const row = (symbol: string, changePct: number) => ({
   symbol, companyName: `${symbol} Limited`, price: 100, changePct, volume: 1, sparkline: null, degraded: false, asOf: "2026-11-12T10:01:00Z",

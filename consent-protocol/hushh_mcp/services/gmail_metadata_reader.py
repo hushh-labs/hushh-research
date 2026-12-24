@@ -17,9 +17,12 @@ import binascii
 import hashlib
 import json
 import re
+import ssl
+from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from email.utils import getaddresses
+from itertools import zip_longest
 from typing import Any, Literal
 from urllib.parse import quote
 from weakref import WeakKeyDictionary
@@ -85,6 +88,12 @@ _ERROR_BUDGET = 16 * 1024
 _RETRY_DELAY_SECONDS = 1.0
 _MIN_RETRY_REQUEST_SECONDS = 2.0
 _RETRYABLE_GET_STATUSES = frozenset({429, 500, 502, 503, 504})
+# Below the agent's outgoing proxy, which ends a tunnel after 30 quiet seconds. An
+# HTTP/2 client does not notice that close, so its next read would fail.
+_KEEPALIVE_EXPIRY_SECONDS = 20.0
+# HTTPX maps a TLS failure while connecting but not while reading, so the raw
+# ``SSLError`` has to be named here.
+_BROKEN_CONNECTION_ERRORS = (httpx.NetworkError, httpx.RemoteProtocolError, ssl.SSLError)
 _RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 _NUDGE_QUERY = "in:inbox category:primary newer_than:30d -in:spam -in:trash"
 # Per-message reads for one listing page run concurrently, bounded so a page
@@ -92,6 +101,9 @@ _NUDGE_QUERY = "in:inbox category:primary newer_than:30d -in:spam -in:trash"
 _FETCH_CONCURRENCY = 8
 _HYBRID_FETCH_CONCURRENCY = 16
 _MAX_HYBRID_QUERIES = 3
+# One hybrid search returns at most this many rows. The chat tool advertises
+# 1 to 50 (a weekly summary asks for 50); the reader must admit the same range.
+MAX_HYBRID_LIMIT = 50
 _SHARED_HTTP_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
     WeakKeyDictionary()
 )
@@ -109,15 +121,20 @@ def _shared_http_client() -> httpx.AsyncClient:
             limits=httpx.Limits(
                 max_connections=64,
                 max_keepalive_connections=32,
-                keepalive_expiry=60.0,
+                keepalive_expiry=_KEEPALIVE_EXPIRY_SECONDS,
             ),
         )
         _SHARED_HTTP_CLIENTS[loop] = client
     return client
 
 
+_PLAIN_WORDS = re.compile(r"[\w'()\s]+")
+# "from:target.com" or "after:123", and the OR between them: what is left are words to look for.
+_OPERATOR = re.compile(r"""-?\b(?!subject:)\w+:(?:"[^"]*"|\([^)]*\)|\S+)|\b(?:OR|AND)\b""")
+_ORDINARY_MAIL = "-category:promotions -category:social"
 _BODY_OPERATIONS = frozenset({"read_message", "read_thread", "read_message_by_id", "analyze_mail"})
 MAX_BODY_MESSAGES = 5
+MAX_ALSO_FIND = 3
 # Analysis examines actual text across a smart 7-day Primary & Important sweep.
 MAX_ANALYSIS_MESSAGES = 45
 # A thread answer reads its newest messages; older ones are reported as omitted.
@@ -141,8 +158,8 @@ MailOperation = Literal[
 _OPERATIONS: dict[str, frozenset[str]] = {
     "list_needs_reply": frozenset({"limit", "mailbox", "min_age_days"}),
     "list_recent": frozenset({"limit", "mailbox"}),
-    "search_inbox": frozenset({"limit", "query", "mailbox"}),
-    "read_message": frozenset({"limit", "query", "mailbox"}),
+    "search_inbox": frozenset({"limit", "query", "mailbox", "also_find"}),
+    "read_message": frozenset({"limit", "query", "mailbox", "also_find"}),
     "read_thread": frozenset({"query", "mailbox"}),
     # Reads exactly the messages named, with no listing and so no search. The
     # ids come from an offer this server minted, never from a model.
@@ -314,6 +331,24 @@ def _arguments(operation: str, arguments: dict[str, Any]) -> tuple[int, str, str
     return limit, query.strip(), mailbox, message_ids
 
 
+def _also_find(arguments: dict[str, Any]) -> tuple[str, ...]:
+    """Further searches answered by the same read, checked like the first one."""
+    queries = arguments.get("also_find", ())
+    if (
+        not isinstance(queries, list | tuple)
+        or len(queries) > MAX_ALSO_FIND
+        or any(
+            not isinstance(query, str)
+            or not query.strip()
+            or len(query.encode("utf-8")) > 512
+            or any(ord(char) < 32 for char in query)
+            for query in queries
+        )
+    ):
+        raise GmailMetadataError("invalid_argument")
+    return tuple(query.strip() for query in queries)
+
+
 def _recipient_label(value: str) -> str:
     """First recipient's display name or address, plus how many others."""
     recipients = [name or address for name, address in getaddresses([value]) if name or address]
@@ -424,6 +459,18 @@ async def _forbidden_code(response: httpx.Response) -> str:
     return "permission_denied"
 
 
+def _share_body_budget(items: list[dict[str, Any]], budget: int) -> bool:
+    """Share remaining bytes equally after satisfying shorter messages first."""
+    shortened = False
+    for index, item in enumerate(sorted(items, key=lambda row: len(row["body"].encode()))):
+        allowance = budget // (len(items) - index)
+        body, cut = cap_utf8(item["body"], allowance)
+        item.update(body=body, body_truncated=cut)
+        shortened |= cut
+        budget -= len(body.encode())
+    return shortened
+
+
 class GmailMetadataReader:
     """One owner, one observed Gmail grant, one bounded read per instance."""
 
@@ -507,9 +554,12 @@ class GmailMetadataReader:
 
     async def read(self, operation: MailOperation, arguments: dict[str, Any]) -> dict[str, Any]:
         limit, query, mailbox, message_ids = _arguments(operation, arguments)
+        also_find = _also_find(arguments)
 
         async def body(client: httpx.AsyncClient, token: str) -> dict[str, Any]:
-            return await self._read(client, token, operation, limit, query, mailbox, message_ids)
+            return await self._read(
+                client, token, operation, limit, query, mailbox, message_ids, also_find
+            )
 
         return await self._session(body, reads_bodies=operation in _BODY_OPERATIONS)
 
@@ -552,11 +602,11 @@ class GmailMetadataReader:
         """Pure-REST multi-query recall + in-RAM semantic re-rank + top-K body hydration."""
         if mailbox not in _MAILBOX_LABELS:
             raise GmailMetadataError("invalid_argument")
-        if type(limit) is not int or not 1 <= limit <= 25:
+        if type(limit) is not int or not 1 <= limit <= MAX_HYBRID_LIMIT:
             raise GmailMetadataError("invalid_argument")
         if type(read_top_bodies) is not int or not 0 <= read_top_bodies <= MAX_BODY_MESSAGES:
             raise GmailMetadataError("invalid_argument")
-        if type(max_candidates) is not int or not 1 <= max_candidates <= 30:
+        if type(max_candidates) is not int or not 1 <= max_candidates <= MAX_HYBRID_LIMIT:
             raise GmailMetadataError("invalid_argument")
         if not isinstance(intent, str) or len(intent.encode("utf-8")) > 512:
             raise GmailMetadataError("invalid_argument")
@@ -593,6 +643,55 @@ class GmailMetadataReader:
             )
 
         return await self._session(body, reads_bodies=effective_bodies > 0)
+
+    async def folder_counts(self, *, inbox_after: int) -> dict[str, int | None]:
+        """Unread Inbox messages within Mail history and all drafts. Never hydrate mail."""
+        if type(inbox_after) is not int or inbox_after <= 0:
+            raise GmailMetadataError("invalid_argument")
+
+        async def unread(client: httpx.AsyncClient, token: str) -> int | None:
+            params: dict[str, Any] = {
+                "labelIds": ["INBOX", "UNREAD"],
+                "q": f"after:{inbox_after}",
+                "maxResults": 500,
+                "includeSpamTrash": "false",
+                "fields": "messages(id),nextPageToken",
+            }
+            ids: set[str] = set()
+            pages: set[str] = set()
+            for _ in range(4):
+                page = await self._get(client, token, "/messages", params, recheck=bool(pages))
+                entries = page.get("messages", [])
+                if not isinstance(entries, list) or len(entries) > params["maxResults"]:
+                    return None
+                for entry in entries:
+                    mid = entry.get("id") if isinstance(entry, dict) else None
+                    if not isinstance(mid, str) or not _ID.fullmatch(mid):
+                        return None
+                    ids.add(mid)
+                if "nextPageToken" not in page:
+                    return len(ids)
+                cursor = page["nextPageToken"]
+                if not isinstance(cursor, str) or not cursor or cursor in pages:
+                    return None
+                pages.add(cursor)
+                params["pageToken"] = cursor
+            # A capped listing is not a total. Gmail's resultSizeEstimate is not exact.
+            return None
+
+        async def body(client: httpx.AsyncClient, token: str) -> dict[str, int | None]:
+            inbox, drafts = await asyncio.gather(
+                unread(client, token),
+                self._get(
+                    client, token, "/labels/DRAFT", {"fields": "messagesTotal"}, recheck=False
+                ),
+            )
+            total = drafts.get("messagesTotal")
+            if type(total) is not int or total < 0:
+                raise GmailMetadataError("retryable")
+            return {"inbox": inbox, "drafts": total, "inbox_after": inbox_after}
+
+        return await self._session(body, reads_bodies=False)
 
     async def mailbox_counts(self) -> dict[str, Any]:
         """Exact unread counts (total, inbox, and today in the owner's timezone)."""
@@ -1452,51 +1551,80 @@ class GmailMetadataReader:
                 await self.require_current()
             retry_allowed = False
             retry_delay = _RETRY_DELAY_SECONDS * (attempt + 1)
-            async with client.stream(
-                "GET",
-                _BASE + path,
-                params=params,
-                headers={"Authorization": f"Bearer {token}", "Accept-Encoding": "identity"},
-            ) as response:
-                if response.status_code == 401:
-                    # CAS against the exact grant. A stale rejection never disables
-                    # an account connected while this request was in flight.
-                    await asyncio.to_thread(
-                        self._gmail._mark_connection_needs_reauth,
-                        user_id=self._user_id,
-                        message="Reconnect Mail to continue.",
-                        observed=self._observation,
-                    )
-                    raise GmailMetadataError("reconnect_required")
-                if response.status_code == 403:
-                    code = await _forbidden_code(response)
-                    retry_allowed = code == "retryable"
-                elif response.status_code == 404:
-                    raise GmailMetadataError("source_changed")
-                elif response.status_code != 200:
-                    code = "retryable"
-                    retry_allowed = response.status_code in _RETRYABLE_GET_STATUSES
-                else:
-                    if response.headers.get("content-encoding", "identity").lower() != "identity":
-                        raise GmailMetadataError("invalid_response")
-                    content = bytearray()
-                    async for chunk in response.aiter_raw():
-                        self._remaining -= len(chunk)
-                        if self._remaining < 0:
-                            raise GmailMetadataError("response_too_large")
-                        content.extend(chunk)
-                    break
-                # A provider wait longer than this turn's deadline is returned
-                # as retryable rather than silently ignored or slept through.
-                retry_after = response.headers.get("retry-after", "")
-                if retry_after:
-                    retry_delay = (
-                        max(retry_delay, float(retry_after))
-                        if len(retry_after) <= 3
-                        and retry_after.isascii()
-                        and retry_after.isdecimal()
-                        else _DEADLINE
-                    )
+            try:
+                async with client.stream(
+                    "GET",
+                    _BASE + path,
+                    params=params,
+                    headers={"Authorization": f"Bearer {token}", "Accept-Encoding": "identity"},
+                ) as response:
+                    if response.status_code == 401:
+                        # CAS against the exact grant. A stale rejection never disables
+                        # an account connected while this request was in flight.
+                        await asyncio.to_thread(
+                            self._gmail._mark_connection_needs_reauth,
+                            user_id=self._user_id,
+                            message="Reconnect Mail to continue.",
+                            observed=self._observation,
+                        )
+                        raise GmailMetadataError("reconnect_required")
+                    if response.status_code == 403:
+                        code = await _forbidden_code(response)
+                        retry_allowed = code == "retryable"
+                    elif response.status_code == 404:
+                        raise GmailMetadataError("source_changed")
+                    elif response.status_code == 400 and params.get("pageToken"):
+                        # Only an explicit rejection of this parameter permits a page replay.
+                        data = bytearray()
+                        async for chunk in response.aiter_raw():
+                            if len(data) + len(chunk) > _ERROR_BUDGET:
+                                raise GmailMetadataError("retryable")
+                            data.extend(chunk)
+                        try:
+                            error = json.loads(data).get("error", {})
+                            rejected = any(
+                                item.get("reason") == "invalidPageToken"
+                                or item.get("location") == "pageToken"
+                                for item in error.get("errors", [])
+                            ) or str(error.get("message", "")).lower().rstrip(".") in {
+                                "invalid page token",
+                                "invalid pagetoken",
+                                "page token expired",
+                            }
+                        except (ValueError, TypeError, AttributeError):
+                            rejected = False
+                        raise GmailMetadataError("page_token_expired" if rejected else "retryable")
+                    elif response.status_code != 200:
+                        code = "retryable"
+                        retry_allowed = response.status_code in _RETRYABLE_GET_STATUSES
+                    else:
+                        if (
+                            response.headers.get("content-encoding", "identity").lower()
+                            != "identity"
+                        ):
+                            raise GmailMetadataError("invalid_response")
+                        content = bytearray()
+                        async for chunk in response.aiter_raw():
+                            self._remaining -= len(chunk)
+                            if self._remaining < 0:
+                                raise GmailMetadataError("response_too_large")
+                            content.extend(chunk)
+                        break
+                    # A provider wait longer than this turn's deadline is returned
+                    # as retryable rather than silently ignored or slept through.
+                    retry_after = response.headers.get("retry-after", "")
+                    if retry_after:
+                        retry_delay = (
+                            max(retry_delay, float(retry_after))
+                            if len(retry_after) <= 3
+                            and retry_after.isascii()
+                            and retry_after.isdecimal()
+                            else _DEADLINE
+                        )
+            except _BROKEN_CONNECTION_ERRORS:
+                # The connection died, not the request. A GET is safe to repeat, and the
+                # pool opens a new connection for it at once.
+                code, retry_allowed, retry_delay = "retryable", True, 0.0
             deadline_at = self._deadline_at
             can_retry = (
                 attempt + 1 < attempts
@@ -1524,6 +1652,8 @@ class GmailMetadataReader:
         limit: int,
         query: str,
         mailbox: str,
+        *,
+        recheck: bool = True,
     ) -> tuple[list[str], dict[str, Any]]:
         """One page of ids, newest first, deduplicated. No content."""
         is_threads = operation in {"list_needs_reply", "read_thread"}
@@ -1543,7 +1673,7 @@ class GmailMetadataReader:
             params["q"] = f"{_NUDGE_QUERY} {query}".strip() if query else _NUDGE_QUERY
         elif operation != "list_recent" and query:
             params["q"] = query
-        listing = await self._get(client, token, "/messages", params)
+        listing = await self._get(client, token, "/messages", params, recheck=recheck)
         entries = listing.get("messages", [])
         if not isinstance(entries, list) or len(entries) > maximum:
             raise GmailMetadataError("invalid_response")
@@ -1583,6 +1713,7 @@ class GmailMetadataReader:
         query: str,
         mailbox: str = "inbox",
         message_ids: tuple[str, ...] = (),
+        also_find: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         is_threads = operation in {"list_needs_reply", "read_thread"}
         reads_bodies = operation in _BODY_OPERATIONS
@@ -1593,7 +1724,55 @@ class GmailMetadataReader:
             # these ids were offered. That is the point of the operation.
             ids = list(message_ids)
         else:
-            ids, listing = await self._listing(client, token, operation, limit, query, mailbox)
+            # Newest first, a few promotions that share its words would fill the page
+            # and push out the one email the person is looking for. "The latest from Target"
+            # names no words, so there the newest is the right one, promotion or not.
+
+            async def search(words: str) -> tuple[list[str], dict[str, Any]]:
+                page = (client, token, operation, limit)
+                if (
+                    operation != "read_message"
+                    or "category:" in words
+                    or not re.search(r"\w", _OPERATOR.sub("", words))
+                ):
+                    return await self._listing(*page, words, mailbox)
+                found, more = await self._listing(*page, f"({words}) {_ORDINARY_MAIL}", mailbox)
+                if len(found) < limit:
+                    every, more = await self._listing(*page, words, mailbox)
+                    found = list(dict.fromkeys([*found, *every]))[:limit]
+                if not found and _PLAIN_WORDS.fullmatch(words):
+                    # Gmail wants every word, and people use words an email may not. Ask
+                    # for each word alone: the email that matches the most words wins,
+                    # not the newest one that happens to share a single word.
+                    some = dict.fromkeys(re.findall(r"[\w']+", _OPERATOR.sub("", words)))
+                    pages = await asyncio.gather(
+                        *(
+                            self._listing(client, token, operation, 50, w, mailbox, recheck=False)
+                            for w in list(some)[:6]
+                            if len(some) > 1
+                        )
+                    )
+                    hits = Counter(
+                        i for rank in zip_longest(*(p[0] for p in pages)) for i in rank if i
+                    )
+                    found = [i for i, _ in hits.most_common(limit)]
+                return found, more
+
+            ids, listing = await search(query)
+            if also_find:
+                # Best of each search first, so no search crowds out another.
+                pages = [ids]
+                for other in also_find:
+                    more_ids, more_listing = await search(other)
+                    pages.append(more_ids)
+                    listing = {
+                        "nextPageToken": listing.get("nextPageToken")
+                        or more_listing.get("nextPageToken")
+                    }
+                ranked = dict.fromkeys(i for rank in zip_longest(*pages) for i in rank if i)
+                ids = list(ranked)[: MAX_BODY_MESSAGES if reads_bodies else 25]
+                if len(ids) < len(ranked):
+                    listing["nextPageToken"] = listing["nextPageToken"] or "dropped"
         if not is_threads:
             self._message_ids = ids
 
@@ -1691,12 +1870,14 @@ class GmailMetadataReader:
             text_budget = (
                 _ANALYSIS_BODY_TEXT_BUDGET if operation == "analyze_mail" else _BODY_TEXT_BUDGET
             )
-            min_allowance = 1200 if operation == "analyze_mail" else 800
-            max_allowance = 6000 if operation == "analyze_mail" else 12000
+            if operation == "analyze_mail":
+                content_shortened |= _share_body_budget(raw_items, text_budget)
+            min_allowance = 800
+            max_allowance = 12000
             allowance = max(
                 min_allowance, min(max_allowance, text_budget // max(1, len(raw_items)))
             )
-            for item in raw_items:
+            for item in raw_items if operation != "analyze_mail" else ():
                 item["body"], cut_body = cap_utf8(item["body"], allowance)
                 item["body_truncated"] = cut_body
                 content_shortened = content_shortened or cut_body
@@ -2344,7 +2525,7 @@ class GmailMetadataReader:
             or not re.fullmatch(r"[^\s@<>,]+@[^\s@<>,]+", account)
         ):
             return None
-        return f"https://mail.google.com/mail/u/{quote(account, safe='')}/#all/{thread_id}"
+        return f"https://mail.google.com/mail/?authuser={quote(account, safe='')}#all/{thread_id}"
 
     def _message_item(
         self,

@@ -73,6 +73,22 @@ const goalDomain = (items: Goal[] = [goal], tasks: TodoItem[] = [task]) => ({
 describe("Goals sharing the encrypted task domain", () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
+  it("refuses a stale rename or delayed commit after its owner review is no longer current", async () => {
+    let current = true;
+    await TodoListPkmService.update({ ...persistence, taskId: task.id, update: { title: "Reviewed name" },
+      expectedRevision: 0, isCurrent: () => current });
+    const write = vi.mocked(PkmWriteCoordinator.saveMergedDomain).mock.lastCall![0];
+    const saved = await write.build({ ...coordinatorContext, currentDomainData: goalDomain() });
+    expect(readTodoListState(saved.domainData).tasks[0].title).toBe("Reviewed name");
+    for (const tasks of [[], [{ ...task, revision: 1 }], [{ ...task, status: "deleted" as const }]]) {
+      expect(() => write.build({ ...coordinatorContext, currentDomainData: goalDomain([goal], tasks) })).toThrow("This task changed");
+    }
+    expect(write.beforeEffect).toBeTypeOf("function");
+    current = false;
+    await expect(write.beforeEffect!()).rejects.toThrow("Session changed");
+    expect(write.mayPublish!()).toBe(false);
+  });
+
   it("fences reviewed task completion on each merge attempt", async () => {
     const automatic = { ...task, type: "automatic" as const };
     await TodoListPkmService.setStatus({ ...persistence, task: automatic, status: "done", expectedRevision: 0 });
@@ -991,4 +1007,68 @@ describe("the owner's decisions about Mail Overview items", () => {
     expect(other).toBeDefined();
     expect(other?.mailReminder).toBeUndefined();
   });
+});
+
+it("persists Mail promotion, handoffs, snooze, moves, splits and dismissals through encrypted task snapshots", async () => {
+  const { mailboxTasks } = await import("@/lib/mail/mail-followup-model");
+  const save = mockSuccessfulWrite();
+  const box = { account: "mail-x", connection: "slot-x", address: "owner@example.test" };
+  const source = (id: string) => "ms1." + id.repeat(32);
+  const first = {
+    key: "a".repeat(64), source_kind: "mail_thread" as const, account: box.account,
+    connection: box.connection, thread: source("t"), source: source("x"),
+    title: "Get the reference", participant: "Vendor", debtor: "vendor@example.test",
+    waiting_on: "participant" as const, fulfilment: "Reference", quote: "I'll send the reference.",
+    document: null, promised_wording: null,
+  };
+  let domain: Record<string, unknown> = {};
+  async function reload(write: Promise<unknown>) {
+    await write;
+    const plan = await save.mock.calls.at(-1)![0].build({ ...coordinatorContext, currentDomainData: domain });
+    domain = JSON.parse(JSON.stringify(plan.domainData));
+    return readTodoListState(domain).tasks;
+  }
+  const guards = [() => true, async () => {}] as const;
+  const promote = () => reload(TodoListPkmService.promoteMail(persistence, box, [first, first], ...guards));
+  // A decision made while the pod was reopening the exact source wins at merge time.
+  domain = { _private: { tasks: [{ ...task, sourceAgent: "gmail", status: "deleted", mailReminder: {
+    account: box.account, connection: box.connection, subject: "attention", item: "first",
+    state: "dismissed", source: first.source, stamp: first.source,
+  } }] } };
+  const origin = new Map([[first.key, { id: "first", stamp: first.source }]]);
+  const held = await reload(TodoListPkmService.promoteMail(persistence, box, [first], ...guards, origin));
+  expect(held).toHaveLength(1);
+  expect(held[0].mailFollowup).toBeUndefined();
+  domain = {};
+  const [initial] = await promote();
+  expect(initial.mailFollowup).toMatchObject({ automatic: true, watching: true });
+  expect(await promote()).toEqual([initial]);
+  const next = { waiting_on: "owner" as const, title: "Provide PO", quote: "Please send your PO first.", source: source("y") };
+  const [needed] = await reload(TodoListPkmService.applyMailReply(persistence, initial, { next, asks: [] }, ...guards));
+  expect(mailboxTasks([needed], [box])[0]).toMatchObject({ column: "To Do", item: { source: next.source } });
+  await expect(reload(TodoListPkmService.moveMail(persistence, initial, "In Progress", guards[0]))).rejects.toThrow("changed");
+  const [moved] = await reload(TodoListPkmService.moveMail(persistence, needed, "In Progress", guards[0]));
+  expect(mailboxTasks([moved], [box])[0].column).toBe("In Progress");
+  const due = new Date(Date.now() + 3600000).toISOString();
+  const [snoozed] = await reload(TodoListPkmService.setPersonalReminder(persistence, moved, due, guards[0], true));
+  expect(mailboxTasks([snoozed], [box])).toEqual([]);
+  const renewed = { waiting_on: "participant" as const, source: source("z"), title: "Get reference", quote: "I will send it on Friday." };
+  const [waiting] = await reload(TodoListPkmService.applyMailReply(persistence, snoozed, { next: renewed, asks: [] }, ...guards));
+  expect(mailboxTasks([waiting], [box])[0]).toMatchObject({ column: "In Progress", item: { quote: renewed.quote } });
+  const received = { source: source("r"), filename: null };
+  const ask = { ...first, source: received.source, key: "b".repeat(64), waiting_on: "owner" as const,
+    title: "Confirm the address", quote: "Can you confirm the address?" };
+  await expect(reload(TodoListPkmService.applyMailReply(persistence, waiting,
+    { received, asks: [{ ...ask, connection: "wrong" }] }, ...guards))).rejects.toThrow("not current");
+  const split = await reload(TodoListPkmService.applyMailReply(persistence, waiting, { received, asks: [ask, ask] }, ...guards));
+  expect(split).toHaveLength(2);
+  const closed = split.find(row => row.id === initial.id)!;
+  expect(closed).toMatchObject({ status: "done", mailFollowup: { received }, personalReminder: { state: "cancelled" } });
+  const open = split.find(row => row.id !== initial.id)!;
+  expect(mailboxTasks([open], [box])[0]).toMatchObject({ column: "To Do", item: { source: received.source } });
+  await reload(TodoListPkmService.remove({ ...persistence, task: open }));
+  const again = await reload(TodoListPkmService.promoteMail(persistence, box, [first, ask], ...guards));
+  expect(mailboxTasks(again, [box])).toMatchObject([{ column: "Done" }]);
+  const reopened = await reload(TodoListPkmService.moveMail(persistence, closed, "To Do", guards[0]));
+  expect(mailboxTasks(reopened, [box])).toMatchObject([{ column: "To Do" }]);
 });

@@ -108,8 +108,8 @@ export function titleCase(value: string | null | undefined): string {
 export function FactRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex min-h-[44px] items-center justify-between gap-4 border-t border-[color:var(--border)] px-4 py-2.5 first:border-t-0">
-      <span className="text-[13px] text-muted-foreground">{label}</span>
-      <span className="text-right text-[15px] font-medium">{value}</span>
+      <span className="text-one-caption text-muted-foreground">{label}</span>
+      <span className="text-right text-one-label font-medium">{value}</span>
     </div>
   );
 }
@@ -271,7 +271,7 @@ export function RiaSecRecordSection({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-[13px] text-muted-foreground">From your SEC record.</p>
+        <p className="text-one-caption text-muted-foreground">From your SEC record.</p>
         {headerAccessory ?? null}
       </div>
       <div className="overflow-hidden rounded-[22px] border border-[color:var(--border)] bg-[color:var(--card)] shadow-[0_8px_24px_rgba(62,48,30,0.05)]">
@@ -287,7 +287,7 @@ export function RiaSecRecordSection({
               href={link.href}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[color:var(--app-accent)]"
+              className="inline-flex items-center gap-1.5 text-one-action font-medium text-[color:var(--app-accent)]"
             >
               {link.label}
               <ExternalLink className="h-3.5 w-3.5" />

@@ -19,6 +19,8 @@ from hushh_mcp.services.calendar_account_board_service import _window_intersecti
 from hushh_mcp.services.calendar_opening_selection import instant, opening_options
 from tests.agents.test_calendar_request_scope import CalendarModel, calendar_port, call
 
+pytestmark = pytest.mark.usefixtures("calendar_participants")
+
 READ = call(
     "calendar_events", start_at="2030-11-06T00:00:00+05:30", end_at="2030-11-07T00:00:00+05:30"
 )
@@ -26,7 +28,12 @@ ACTIONS = [
     (
         "create",
         "propose_calendar_event",
-        {"title": "Planning", "start_at": "2030-11-06T09:00:00Z", "end_at": "2030-11-06T09:30:00Z"},
+        {
+            "title": "Planning",
+            "start_at": "2030-11-06T09:00:00Z",
+            "end_at": "2030-11-06T09:30:00Z",
+            "attendees": ["guest@example.test"],
+        },
     ),
     (
         "reschedule",

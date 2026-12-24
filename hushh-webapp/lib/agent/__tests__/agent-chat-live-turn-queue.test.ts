@@ -8,6 +8,8 @@ import { AgentQueuedStack } from "@/components/agent/agent-queued-stack";
 import { AgentChatSessionEpoch } from "@/lib/agent/agent-chat-session-epoch";
 import {
   combineQueuedPromptText,
+  composerSendRoute,
+  offerQueuedPromptsInOrder,
   takeJoinableRun,
   type QueuedAgentPrompt,
 } from "@/lib/agent/agent-chat-prompt-queue";
@@ -287,11 +289,12 @@ describe("live turn queue", () => {
     expect(combineQueuedPromptText(together)).toBe("First update\n\nSecond update\n\nDraft third");
   });
 
-  it("surfaces Send now in the queued stack only while delivery is confirmed", () => {
+  it("offers Send now on every waiting row, never on one One already holds", () => {
     const onSendNow = vi.fn();
     const prompts: QueuedAgentPrompt[] = [
-      { id: "q1", text: "Refine budget", createdAtMs: 1, joinable: true, placement: "waiting" },
+      { id: "q1", text: "Refine budget", createdAtMs: 1, joinable: true, placement: "joining" },
       { id: "q2", text: "Add chart", createdAtMs: 2, joinable: true, placement: "waiting" },
+      { id: "q3", text: "Then email it", createdAtMs: 3, joinable: true, placement: "waiting" },
     ];
     const baseProps = {
       prompts,
@@ -307,17 +310,93 @@ describe("live turn queue", () => {
     };
     const { rerender } = render(createElement(AgentQueuedStack, baseProps));
 
-    const sendNowButton = screen.getByTestId("agent-chat-queue-send-now");
-    expect(sendNowButton).toHaveTextContent("Send now");
-    fireEvent.click(sendNowButton);
-    expect(onSendNow).toHaveBeenCalledTimes(1);
+    // The held row already reached One; each waiting row can be sent now.
+    expect(screen.queryByLabelText("Send queued message 1 now")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Send queued message 3 now"));
+    expect(onSendNow).toHaveBeenCalledExactlyOnceWith("q3");
+    expect(screen.getAllByTestId("agent-chat-queued-send-now")).toHaveLength(2);
 
     rerender(createElement(AgentQueuedStack, { ...baseProps, sendingImmediately: true }));
-    expect(screen.queryByTestId("agent-chat-queue-send-now")).toBeNull();
+    expect(screen.queryByTestId("agent-chat-queued-send-now")).toBeNull();
     expect(screen.getByTestId("agent-chat-prompt-queue-header")).toHaveTextContent("Sending together now…");
 
     // Negative control: unconfirmed settlement blocks Send now until verified.
     rerender(createElement(AgentQueuedStack, { ...baseProps, deliveryUnconfirmed: true }));
-    expect(screen.queryByTestId("agent-chat-queue-send-now")).toBeNull();
+    expect(screen.queryByTestId("agent-chat-queued-send-now")).toBeNull();
+  });
+});
+
+describe("send while One is replying", () => {
+  const prompt = (id: string, extra: Partial<QueuedAgentPrompt> = {}): QueuedAgentPrompt => ({
+    id, text: `Message ${id}`, createdAtMs: 1, joinable: true, placement: "waiting", ...extra,
+  });
+
+  it("sends right away by default and queues only when the owner turned queueing on", () => {
+    expect(composerSendRoute({ replyRunning: true, queueWhileReplying: false })).toBe("send-now");
+    // Negative control: the setting keeps the old queue.
+    expect(composerSendRoute({ replyRunning: true, queueWhileReplying: true })).toBe("queue");
+    // Nothing to interrupt: an ordinary send, either way.
+    expect(composerSendRoute({ replyRunning: false, queueWhileReplying: false })).toBe("queue");
+  });
+
+  it("joins the running reply in order, one request at a time, and each id once", async () => {
+    const server = fakeServer();
+    const queue = new LiveTurnQueue(server.ports);
+    queue.begin("conversation");
+    const order: string[] = [];
+    let inFlight = 0;
+    const result = await offerQueuedPromptsInOrder([prompt("a"), prompt("b")], async (item) => {
+      inFlight += 1;
+      expect(inFlight).toBe(1);
+      order.push(item.id);
+      const placement = await queue.offer(item.id, item.text);
+      inFlight -= 1;
+      return placement;
+    });
+    expect(result).toEqual({ joining: ["a", "b"], allJoined: true });
+    expect(order).toEqual(["a", "b"]);
+    expect(server.ports.enqueue).toHaveBeenCalledTimes(2);
+    expect(server.drain()).toEqual(["a", "b"]);
+    // Running the pass again offers nothing twice.
+    const again = await offerQueuedPromptsInOrder([prompt("a", { placement: "joining" }), prompt("b", { placement: "joining" })], async (item) => queue.offer(item.id, item.text));
+    expect(again).toEqual({ joining: [], allJoined: true });
+    expect(server.ports.enqueue).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops at the first message that cannot join, so nothing overtakes it", async () => {
+    const offer = vi.fn(async () => "joining" as const);
+    const withFile = prompt("b", { driveSearchSelection: { id: "f", name: "Plan" } as never });
+    expect(await offerQueuedPromptsInOrder([prompt("a"), withFile, prompt("c")], offer)).toEqual({ joining: ["a"], allJoined: false });
+    expect(offer).toHaveBeenCalledTimes(1);
+
+    // A refused offer (the reply is writing its last words) also ends the pass.
+    const refuse = vi.fn(async (item: QueuedAgentPrompt) => (item.id === "a" ? "waiting" as const : "joining" as const));
+    expect(await offerQueuedPromptsInOrder([prompt("a"), prompt("b")], refuse)).toEqual({ joining: [], allJoined: false });
+    expect(refuse).toHaveBeenCalledTimes(1);
+
+    // Work that is not a message (a confirmed action) keeps its place too.
+    expect(await offerQueuedPromptsInOrder([undefined, prompt("a")], offer)).toEqual({ joining: [], allJoined: false });
+
+    // A chat switch mid-pass offers nothing more.
+    let current = true;
+    const switching = vi.fn(async () => { current = false; return "joining" as const; });
+    expect(await offerQueuedPromptsInOrder([prompt("a"), prompt("b")], switching, () => current)).toEqual({ joining: [], allJoined: false });
+    expect(switching).toHaveBeenCalledTimes(1);
+
+    expect(await offerQueuedPromptsInOrder([], offer)).toEqual({ joining: [], allJoined: false });
+  });
+
+  it("falls back to stop then send without losing or repeating a held message", async () => {
+    const server = fakeServer();
+    const queue = new LiveTurnQueue(server.ports);
+    queue.begin("conversation");
+    const offer = (item: QueuedAgentPrompt) => queue.offer(item.id, item.text);
+    const withFile = prompt("b", { driveSearchSelection: { id: "f", name: "Plan" } as never });
+    const pass = await offerQueuedPromptsInOrder([prompt("a"), withFile], offer);
+    expect(pass).toEqual({ joining: ["a"], allJoined: false });
+    // Stop returns what the reply held; the queue sends a then b, in order, once each.
+    expect(await queue.stop()).toEqual({ stopped: true, waiting: ["a"] });
+    expect(await queue.settle()).toEqual({ joined: [], waiting: [] });
+    expect(server.ports.enqueue).toHaveBeenCalledTimes(1);
   });
 });

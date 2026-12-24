@@ -7,7 +7,13 @@ import {
 } from "@/lib/agent/agent-welcome-prompts";
 
 describe("agent welcome prompts", () => {
-  it("chooses a bounded curated set and never repeats the immediately prior set", () => {
+  it("leads Set 0 with the first-run curiosity + everyday mix and rotates without immediate repeats", () => {
+    expect(getWelcomePrompts(0)).toEqual([
+      "What can you help me with today?",
+      "Which bills are due soon?",
+      "Who has access to my information right now?",
+    ]);
+
     const first = getWelcomePromptSetIndex(null, 0.5);
     const next = getWelcomePromptSetIndex(first, 0.5);
 
@@ -15,17 +21,17 @@ describe("agent welcome prompts", () => {
     expect(next).not.toBe(first);
   });
 
-  it("offers only starters a One chat tool answers end to end", () => {
+  it("offers grounded curiosity and everyday prompts across the deck", () => {
     expect(ALL_WELCOME_PROMPTS).toEqual([
+      "What can you help me with today?",
+      "Which bills are due soon?",
+      "Who has access to my information right now?",
       "What's on my calendar this week?",
       "Which emails need a reply?",
-      "Who has access to my information?",
       "Find 30 free minutes tomorrow afternoon",
-      "Draft a thank-you email",
       "What do you remember about me?",
+      "Draft a thank-you email",
       "Brief me on my mail",
-      "What did I spend last month?",
-      "Any overdue invoices?",
       "How are US markets moving today?",
       "Check live quotes for AAPL, MSFT, and NVDA",
       "What's the latest news moving NVDA?",
@@ -35,12 +41,11 @@ describe("agent welcome prompts", () => {
     ]);
   });
 
-  it("never advertises a capability with no working chat tool", () => {
-    // Drive reads show never-connected copy before setup, and direct outbound
-    // sharing without an explicit recipient stays outside first-turn starters.
+  it("never advertises an ungrounded capability or uses em/en dashes", () => {
     const text = ALL_WELCOME_PROMPTS.join("\n").toLowerCase();
-    for (const unsupported of ["drive", "bank", "share my"]) {
+    for (const unsupported of ["drive", "bank", "share my", "pchp", "puppy one"]) {
       expect(text).not.toContain(unsupported);
     }
+    expect(ALL_WELCOME_PROMPTS.join("\n")).not.toMatch(/[—–]/);
   });
 });

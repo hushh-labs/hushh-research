@@ -10,6 +10,7 @@ import type {
 } from "@/components/agent/email-delivery-history-card";
 import {
   parseEmailDraftToolResult,
+  type ClearedEmailDraftField,
   type EmailDraftPrimaryAction,
   type GmailSendReadiness,
 } from "@/lib/agent/email-draft-tool-result";
@@ -45,6 +46,7 @@ import type { QueuedAgentPrompt } from "@/lib/agent/agent-chat-prompt-queue";
 import type { AgentMessageReaction } from "@/lib/agent/agent-message-reaction";
 import type { McpReviewActivityOutcome } from "@/components/agent/mcp-call-review-card";
 import type { PendingConsent } from "@/lib/consent/use-consent-actions";
+import { formatConsentDeclineUndoMessage } from "@/lib/consent/consent-decision-contract";
 import { ConsentCenterService, type PendingConsentLookupItem } from "@/lib/services/consent-center-service";
 import { trackEvent } from "@/lib/observability/client";
 import { getAgentThoughtSummary } from "@/lib/agent/agent-thought-summary-store";
@@ -80,6 +82,7 @@ export type AgentMessage = {
   // Live transcript only. Never serialize draft controls or proposals to chat history.
   planningActivity?: { ownerId: string; epoch: number; outcomes: ChatPlanningOutcome[]; goalDraft?: GoalPlanProposal };
   locationChatProposal?: MainLocationProposal;
+  locationChatProposals?: MainLocationProposal[];
   locationChatText?: string;
   locationTextScope?: LocationConversationScope;
   locationReplyFor?: string;
@@ -475,6 +478,11 @@ export type AgentRunTurnOptions = {
    * its own bubble; the first one's id identifies the turn's message.
    */
   queuedPrompts?: QueuedAgentPrompt[];
+  /**
+   * The queued prompt already shown as the person's sent bubble; the turn
+   * writes its user row under that bubble's id and retires the bubble.
+   */
+  outgoingPromptId?: string;
 };
 
 export type ConsentRequiredDirectivePayload = {
@@ -581,19 +589,60 @@ export function getGmailEmailDraftPayload(
   scheduledSendAt?: string | null;
   scheduledSendDisplay?: string | null;
   credentialWarning?: boolean;
+  cleared?: ClearedEmailDraftField[];
 } | null {
-  if (!event || event.raw.toolName !== "open_gmail_email_draft") return null;
+  if (
+    !event ||
+    (event.raw.toolName !== "open_gmail_email_draft" &&
+      event.raw.toolName !== "open_gmail_forward_draft")
+  ) return null;
   // A refusal opens no card; an event without a result (an older server) still does.
   const result = parseEmailDraftToolResult(event.raw.result);
   if (result && result.status !== "draft_opened") return null;
-  const instruction = typeof event.slots.request === "string" ? event.slots.request.trim() : "";
-  const driveFileId = typeof event.slots.drive_file_id === "string" ? event.slots.drive_file_id.trim() : "";
+  let rawResultRecord: Record<string, unknown> | null = null;
+  if (typeof event.raw.result === "string") {
+    try {
+      const parsed = JSON.parse(event.raw.result) as unknown;
+      rawResultRecord =
+        parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? (parsed as Record<string, unknown>)
+          : null;
+    } catch {
+      rawResultRecord = null;
+    }
+  } else if (
+    event.raw.result &&
+    typeof event.raw.result === "object" &&
+    !Array.isArray(event.raw.result)
+  ) {
+    rawResultRecord = event.raw.result as Record<string, unknown>;
+  }
+  const rawDraftRecord =
+    rawResultRecord?.draft &&
+    typeof rawResultRecord.draft === "object" &&
+    !Array.isArray(rawResultRecord.draft)
+      ? (rawResultRecord.draft as Record<string, unknown>)
+      : null;
+  const instruction =
+    (typeof event.slots.request === "string" && event.slots.request.trim()) ||
+    (typeof rawDraftRecord?.instruction === "string" && rawDraftRecord.instruction.trim()) ||
+    "";
+  const driveFileId =
+    (typeof event.slots.drive_file_id === "string" && event.slots.drive_file_id.trim()) ||
+    (typeof rawDraftRecord?.drive_file_id === "string" && rawDraftRecord.drive_file_id.trim()) ||
+    "";
   const draftField = (name: "to" | "cc" | "bcc" | "subject" | "body", limit: number) => {
     // Recipients the server resolved win over the model's arguments.
-    const value = result?.envelope && name !== "subject" && name !== "body" ? result.envelope[name] : event.slots[name];
+    const value =
+      result?.envelope && name !== "subject" && name !== "body"
+        ? result.envelope[name]
+        : typeof event.slots[name] === "string" && event.slots[name].trim()
+          ? event.slots[name]
+          : rawDraftRecord?.[name];
     return typeof value === "string" && value.trim().length <= limit ? value.trim() : "";
   };
   const body = draftField("body", 12_000);
+  const proposalId = mailProposalId(rawDraftRecord?.proposalId);
   const initialDraft = {
     to: draftField("to", 2_048),
     cc: draftField("cc", 2_048),
@@ -605,14 +654,117 @@ export function getGmailEmailDraftPayload(
     ? {
         instruction,
         driveFileId: driveFileId && driveFileId.length <= 256 ? driveFileId : null,
-        initialDraft: Object.values(initialDraft).some(Boolean) ? initialDraft : null,
+        initialDraft: Object.values(initialDraft).some(Boolean)
+          ? { ...initialDraft, ...(proposalId ? { proposalId } : {}) }
+          : null,
         gmailSend: result?.gmailSend ?? null,
         ...(result?.primaryAction ? { primaryAction: result.primaryAction } : {}),
         ...(result?.scheduledSendAt ? { scheduledSendAt: result.scheduledSendAt } : {}),
         ...(result?.scheduledSendDisplay ? { scheduledSendDisplay: result.scheduledSendDisplay } : {}),
         ...(result?.credentialWarning ? { credentialWarning: true } : {}),
+        ...(result?.cleared ? { cleared: result.cleared } : {}),
       }
     : null;
+}
+
+function mailProposalId(value: unknown): string | null {
+  return typeof value === "string" && /^gmod_[A-Za-z0-9_-]{16,64}$/.test(value) ? value : null;
+}
+
+/** What typing did to the draft on the card: sent it, may have sent it, or saved it in Gmail. */
+export function getTypedEmailSendOutcome(
+  event: AgentChatToolEvent | null,
+): { proposalId: string; status: "sent" | "outcome_unknown" | "saved" } | null {
+  if (event?.raw?.toolName !== "gmail_manage_drafts") return null;
+  let result: unknown = event.raw.result;
+  if (typeof result === "string") {
+    try {
+      result = JSON.parse(result);
+    } catch {
+      return null;
+    }
+  }
+  const { status, proposal_id } = (result ?? {}) as Record<string, unknown>;
+  const proposalId = mailProposalId(proposal_id);
+  if (!proposalId) return null;
+  if (status === "sent" || status === "already_sent") return { proposalId, status: "sent" };
+  if (status === "draft_saved") return { proposalId, status: "saved" };
+  return status === "outcome_unknown" ? { proposalId, status } : null;
+}
+
+/**
+ * Merge a follow-up draft directive into the currently open editable draft card.
+ * Preserves live user-typed edits when a partial follow-up omits unchanged fields,
+ * while avoiding stale cc/bcc/subject/driveFileId bleed when starting a brand-new
+ * email to a different recipient with a fresh body. Only a field named in
+ * `cleared` is emptied; any other empty field was not mentioned.
+ */
+export function mergeOpenEmailDraft(
+  currentOpenDraft: EmailDraft | null,
+  incomingDraft: EmailDraft | null,
+  incomingDriveFileId: string | null,
+  cleared: readonly ClearedEmailDraftField[] = [],
+): EmailDraft | null {
+  const hasCurrent = Boolean(
+    currentOpenDraft &&
+      !currentOpenDraft.sourceMailRef &&
+      !currentOpenDraft.sourceWorkflowId &&
+      (currentOpenDraft.to.trim() ||
+        currentOpenDraft.cc.trim() ||
+        currentOpenDraft.bcc.trim() ||
+        currentOpenDraft.subject.trim() ||
+        currentOpenDraft.body.trim() ||
+        currentOpenDraft.driveFileId?.trim()),
+  );
+  if (!hasCurrent || !currentOpenDraft) {
+    if (!incomingDraft && !incomingDriveFileId) return null;
+    return {
+      to: incomingDraft?.to ?? "",
+      cc: incomingDraft?.cc ?? "",
+      bcc: incomingDraft?.bcc ?? "",
+      subject: incomingDraft?.subject ?? "",
+      body: incomingDraft?.body ?? "",
+      ...(incomingDriveFileId ? { driveFileId: incomingDriveFileId } : {}),
+      ...(incomingDraft?.proposalId ? { proposalId: incomingDraft.proposalId } : {}),
+    };
+  }
+  const incomingTo = incomingDraft?.to?.trim() ?? "";
+  const incomingBody = incomingDraft?.body?.trim() ?? "";
+  const currentTo = currentOpenDraft.to.trim();
+  const isDifferentRecipientNewEmail =
+    Boolean(incomingTo) &&
+    Boolean(currentTo) &&
+    incomingTo.toLowerCase() !== currentTo.toLowerCase() &&
+    Boolean(incomingBody);
+
+  if (isDifferentRecipientNewEmail) {
+    return {
+      to: incomingDraft?.to ?? "",
+      cc: incomingDraft?.cc ?? "",
+      bcc: incomingDraft?.bcc ?? "",
+      subject: incomingDraft?.subject ?? "",
+      body: incomingDraft?.body ?? "",
+      ...(incomingDriveFileId ? { driveFileId: incomingDriveFileId } : {}),
+      ...(incomingDraft?.proposalId ? { proposalId: incomingDraft.proposalId } : {}),
+    };
+  }
+
+  const pick = (incoming: string | undefined, current: string) =>
+    incoming?.trim() ? incoming : current;
+  const mergedDriveFileId =
+    incomingDriveFileId?.trim() ||
+    (cleared.includes("drive_file_id") ? "" : currentOpenDraft.driveFileId?.trim()) ||
+    "";
+  const proposalId = incomingDraft?.proposalId ?? currentOpenDraft.proposalId;
+  return {
+    to: pick(incomingDraft?.to, currentOpenDraft.to),
+    cc: pick(incomingDraft?.cc, cleared.includes("cc") ? "" : currentOpenDraft.cc),
+    bcc: pick(incomingDraft?.bcc, cleared.includes("bcc") ? "" : currentOpenDraft.bcc),
+    subject: pick(incomingDraft?.subject, currentOpenDraft.subject),
+    body: pick(incomingDraft?.body, currentOpenDraft.body),
+    ...(mergedDriveFileId ? { driveFileId: mergedDriveFileId } : {}),
+    ...(proposalId ? { proposalId } : {}),
+  };
 }
 
 /**
@@ -1280,9 +1432,11 @@ export function mergePendingConsentMessages(
 }
 
 /** The Undo toast's line for a decline from the chat card, as the Consent Center words it. */
-export function declinedChatRequestMessage(requesterLabel: string): string {
-  const first = requesterLabel.trim().split(/\s+/)[0];
-  return first ? `Declined ${first}'s request.` : "Declined the request.";
+export function declinedChatRequestMessage(
+  requesterLabel: string,
+  isPerson = true,
+): string {
+  return formatConsentDeclineUndoMessage(requesterLabel, isPerson);
 }
 
 export function markPendingConsentRequestDirectiveStatus(
@@ -1580,6 +1734,9 @@ export function storedMessageToAgentMessage(
     role: message.role,
     text: normalizedDisplayText,
     ...(message.metadata?.locationChatProposal ? { locationChatProposal: message.metadata.locationChatProposal } : {}),
+    ...(message.metadata?.locationChatProposals?.length
+      ? { locationChatProposals: message.metadata.locationChatProposals }
+      : {}),
     ...(message.metadata?.locationReplyFor ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
     ...(message.metadata?.locationConversationText ? { locationChatText: displayText } : {}),
     ...(restoredThinkingSummary ? { thinkingSummary: restoredThinkingSummary } : {}),
@@ -1703,6 +1860,20 @@ function toStoredSafeStructuredExperiences(
           },
         });
         break;
+      case "one.native_finance_receipt.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: { type: exp.type, label: exp.label },
+        });
+        break;
+      case "one.turn_location_permission.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: exp,
+        });
+        break;
       case "one.a2ui_surface.v1": {
         const safeComponents = [...exp.surface.components.values()].map((node) =>
           node.component === "OtpField" || node.component === "PasswordField"
@@ -1805,6 +1976,9 @@ export function agentMessagesToStoredMessages(
               }
             : {}),
           ...(message.locationChatProposal ? { locationChatProposal: message.locationChatProposal } : {}),
+          ...(message.locationChatProposals?.length
+            ? { locationChatProposals: message.locationChatProposals }
+            : {}),
           ...(message.locationChatText ? { locationConversationText: true } : {}),
           ...(message.locationReplyFor ? { locationReplyFor: message.locationReplyFor } : {}),
           ...(message.kind === "selection" ? { kind: "selection", display: message.text } : {}),

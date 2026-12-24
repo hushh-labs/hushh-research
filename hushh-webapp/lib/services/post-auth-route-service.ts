@@ -20,10 +20,10 @@ import {
 import { shouldRequirePhoneMandate } from "@/lib/services/phone-mandate-service";
 import type { PreVaultOnboardingAnswers } from "@/lib/services/pre-vault-onboarding-service";
 
-// Unresolved onboarding begins with verified hosting. The same wizard then
-// records AI access; neither the login handoff nor the setup hub adds another
-// AI-choice step. Explicit invitation continuations still use the setup hub.
-const PRE_VAULT_ROUTE = ROUTES.ONE_SETUP_CLOUD;
+// Unresolved onboarding opens One's value-first conversational A2UI setup at
+// `/one/setup` (silently provisioning the default private workspace while
+// keeping `/one/setup/cloud` reachable via Hosting settings).
+const PRE_VAULT_ROUTE = ROUTES.ONE_SETUP;
 // The canonical post-auth landing is the root Chat workspace. `/one` remains
 // an explicit dashboard destination; it must not win over an organic login.
 const DEFAULT_HOME_ROUTE = ROUTES.HOME;
@@ -187,7 +187,10 @@ export class PostAuthRouteService {
       if (remoteState.setupCompleted === false && !setupResolved) {
         if (
           hasExplicitRedirect &&
-          (isSetupHubRedirect || fallbackPathname === PRE_VAULT_ROUTE || fallbackPathname === ROUTES.ONE_SETUP_CONNECTIONS)
+          (isSetupHubRedirect ||
+            fallbackPathname === PRE_VAULT_ROUTE ||
+            fallbackPathname === ROUTES.ONE_SETUP_CLOUD ||
+            fallbackPathname === ROUTES.ONE_SETUP_CONNECTIONS)
         )
           return fallbackRoute;
         return hasExplicitRedirect && fallbackRoute !== PRE_VAULT_ROUTE

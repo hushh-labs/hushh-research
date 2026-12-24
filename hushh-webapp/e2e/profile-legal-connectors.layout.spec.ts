@@ -1,6 +1,8 @@
 import { registerProfileConnectorNavigation } from "./helpers/profile-connectors-navigation";
 import { expectProfileHeaderControl } from "./helpers/header-control-geometry";
 import { assertReaderGeometry, readerGeometry } from "./helpers/legal-reader-geometry";
+import { expectProfilePaneClosed } from "./helpers/profile-pane-state";
+import { touchHeight } from "./helpers/touch-target";
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
@@ -73,12 +75,12 @@ test.beforeAll(async () => {
           "@/lib/services/gmail-receipts-service",
           "@/lib/calendar/use-calendar-connection-status",
           "@/lib/pkm/pkm-domain-resource",
-          "@/lib/kai/plaid-vault/vault-sync",
+          "@/lib/finance/plaid-vault/vault-sync",
           "@/lib/connections/custom-connector-configuration",
           "@/components/profile/profile-workspace-page",
           "next/navigation",
         ].map((find) => ({ find: exact(find), replacement: boundary })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {
@@ -144,7 +146,7 @@ async function mount(
   await page.route(/^http:\/\/localhost\/(?!api\/|icons\/)/, (route) =>
     route.fulfill({
       contentType: "text/html",
-      body: `<!doctype html><html class="${theme === "dark" ? "dark" : ""} ${nativeIos ? "native-ios" : ""} ${regions ? "native-reserved-chrome" : ""} ${regions?.fullWindow ? "native-full-window-overlays" : ""}" style="${nativeIos ? "--app-native-safe-area-top:59px;" : ""}${regions ? `--native-overlay-top:${regions.fullWindow ? 0 : regions.top}px;--native-overlay-bottom:${regions.fullWindow ? 0 : regions.bottom}px` : ""}" ${regions?.fullWindow ? "data-native-full-window-covered" : ""}><head><title>Profile Legal and Connectors</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`,
+      body: `<!doctype html><html data-private-connectors="true" class="${theme === "dark" ? "dark" : ""} ${nativeIos ? "native-ios" : ""} ${regions ? "native-reserved-chrome" : ""} ${regions?.fullWindow ? "native-full-window-overlays" : ""}" style="${nativeIos ? "--app-native-safe-area-top:59px;" : ""}${regions ? `--native-overlay-top:${regions.fullWindow ? 0 : regions.top}px;--native-overlay-bottom:${regions.fullWindow ? 0 : regions.bottom}px` : ""}" ${regions?.fullWindow ? "data-native-full-window-covered" : ""}><head><title>Profile Legal and Connectors</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`,
     }),
   );
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
@@ -193,8 +195,14 @@ test("Plaid Link receives exit dialog clicks above the open Profile pane", async
   const open = dialog.getByRole("button", { name: "Ask to exit" });
   const stay = dialog.getByRole("button", { name: "No, go back" });
   const exit = dialog.getByRole("button", { name: "Yes, exit" });
-  await expect(page.locator("body")).toHaveCSS("pointer-events", "none");
+  // The open pane shares the page with Plaid Link rather than blocking the
+  // body, so the point over the pane itself must belong to Plaid.
+  await expect(pane(page)).toHaveAttribute("data-state", "open");
   await expect(frame).toHaveCSS("pointer-events", "auto", { timeout: 3_000 });
+  expect(await pane(page).evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.id;
+  })).toBe("plaid-link-iframe-fixture");
   await open.click();
   await stay.click();
   await expect(exit).toBeHidden();
@@ -236,13 +244,13 @@ for (const theme of ["light", "dark"] as const) for (const width of [390, 1440])
 }
 
 test("Profile header, Preferences and body follow one whole-panel pull without replaying entrance", async ({ page }) => {
-  await mount(page, { at: "/one?profile_pane=1&profile_panel=preferences" });
+  const errors = await mount(page, { at: "/one?profile_pane=1&profile_panel=preferences" });
   const preferences = pane(page).locator("[data-profile-appearance-preferences]");
   await expect(preferences.getByText("Appearance", { exact: true })).toBeVisible();
   await expect(preferences.getByRole("radiogroup", { name: "Theme", exact: true })).toBeVisible();
   const controlEdges = await preferences.evaluate(node => {
     const appearance = node.querySelector('[role="radiogroup"]')!.getBoundingClientRect();
-    const accent = node.querySelector('select[aria-label="App accent color"]')!.getBoundingClientRect();
+    const accent = node.querySelector('[role="combobox"][aria-label="App accent color"]')!.getBoundingClientRect();
     return { appearance: appearance.right, accent: accent.right };
   });
   expect(Math.abs(controlEdges.appearance - controlEdges.accent)).toBeLessThanOrEqual(1);
@@ -252,27 +260,35 @@ test("Profile header, Preferences and body follow one whole-panel pull without r
     const transform = getComputedStyle(frame).transform;
     return transform === "none" ? 0 : new DOMMatrixReadOnly(transform).m41;
   })).toBeCloseTo(0, 0);
-  const measured = await page.evaluate(() => {
+  const measured = await page.evaluate(async () => {
     const frame = document.querySelector<HTMLElement>('[data-testid="profile-pane"]')!;
     const body = frame.querySelector<HTMLElement>('[data-profile-pane-scroll-root]')!;
     const title = frame.querySelector("h2")!;
     const controls = frame.querySelector("[data-profile-appearance-preferences]")!;
     const settledRight = frame.getBoundingClientRect().right;
-    const before = [title.getBoundingClientRect().x, controls.getBoundingClientRect().x, body.getBoundingClientRect().x];
+    const read = () => [title.getBoundingClientRect().x, controls.getBoundingClientRect().x, body.getBoundingClientRect().x];
+    const before = read();
     const dispatch = (type: string, x: number, time: number) => {
       const point = { identifier: 1, clientX: x, clientY: 320 };
       const event = new Event(type, { bubbles: true });
       Object.defineProperties(event, { touches: { value: [point] }, changedTouches: { value: [point] }, timeStamp: { value: time } });
       body.dispatchEvent(event);
     };
-    dispatch("touchstart", 120, 100); dispatch("touchmove", 170, 220);
-    const after = [title.getBoundingClientRect().x, controls.getBoundingClientRect().x, body.getBoundingClientRect().x];
-    dispatch("touchcancel", 170, 240);
-    return { before, after, settledRight, hasDuplicatedAppearance: frame.querySelectorAll('[data-profile-appearance-preferences]').length };
+    // A move is drawn on the next frame, never later.
+    const drawn = () => new Promise(requestAnimationFrame);
+    dispatch("touchstart", 120, 100); dispatch("touchmove", 140, 160); await drawn();
+    const caught = read();
+    dispatch("touchmove", 190, 220); await drawn();
+    const after = read();
+    dispatch("touchcancel", 190, 240);
+    return { before, caught, after, settledRight, hasDuplicatedAppearance: frame.querySelectorAll('[data-profile-appearance-preferences]').length };
   });
-  expect(measured.after[0]! - measured.before[0]!).toBeCloseTo(50, 0);
-  expect(measured.after[1]! - measured.before[1]!).toBeCloseTo(50, 0);
-  expect(measured.after[2]! - measured.before[2]!).toBeCloseTo(50, 0);
+  for (const part of [0, 1, 2]) {
+    // The 10px that identify the pull are not replayed as a jump; from there
+    // the whole panel moves exactly as far as the finger.
+    expect(measured.caught[part]! - measured.before[part]!).toBeCloseTo(20 - 10, 0);
+    expect(measured.after[part]! - measured.caught[part]!).toBeCloseTo(50, 0);
+  }
   expect(measured.after[1]! - measured.after[2]!).toBeCloseTo(measured.before[1]! - measured.before[2]!, 0);
   expect(measured.hasDuplicatedAppearance).toBe(1);
   await expect(pane(page)).toBeVisible(); // Cancellation never commits dismissal.
@@ -295,9 +311,36 @@ test("Profile header, Preferences and body follow one whole-panel pull without r
   await page.getByRole("button", { name: "Back in Profile", exact: true }).click();
   await expect.poll(() => query(page).get("profile_detail")).toBeNull();
   await expect(preferences).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
-for (const width of [320, 393, 1440]) for (const theme of ["light", "dark"] as const) {
+for (const reducedMotion of ["reduce", "no-preference"] as const) {
+  test(`A swipe closes Profile with motion set to ${reducedMotion}`, async ({ page }) => {
+    const errors = await mount(page, { at: "/one?profile_pane=1&profile_panel=preferences" });
+    await page.emulateMedia({ reducedMotion });
+    await expect(pane(page).locator("[data-profile-appearance-preferences]")).toBeVisible();
+    await page.evaluate(async () => {
+      const body = document.querySelector<HTMLElement>('[data-testid="profile-pane"] [data-profile-pane-scroll-root]')!;
+      const dispatch = (type: string, x: number, time: number) => {
+        const point = { identifier: 1, clientX: x, clientY: 320 };
+        const event = new Event(type, { bubbles: true });
+        Object.defineProperties(event, { touches: { value: type === "touchend" ? [] : [point] }, changedTouches: { value: [point] }, timeStamp: { value: time } });
+        body.dispatchEvent(event);
+      };
+      dispatch("touchstart", 120, 100); dispatch("touchmove", 150, 130);
+      await new Promise(requestAnimationFrame);
+      dispatch("touchmove", 300, 200);
+      await new Promise(requestAnimationFrame);
+      dispatch("touchend", 300, 210);
+    });
+    await expect.poll(() => query(page).get("profile_pane")).toBeNull();
+    await expectProfilePaneClosed(page);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const width of [320, 393, 1440]) for (const theme of ["light", "dark"] as const) test.describe(() => {
+  test.use({ hasTouch: width < 1024 });
   test(`Profile Appearance keeps its label and controls aligned at ${width}px ${theme}`, async ({ page }) => {
     const errors = await mount(page, { width, theme, at: "/one?profile_pane=1&profile_panel=preferences" });
     const preferences = pane(page).locator("[data-profile-appearance-preferences]");
@@ -307,13 +350,14 @@ for (const width of [320, 393, 1440]) for (const theme of ["light", "dark"] as c
       const group = node.querySelector('[role="radiogroup"]')!;
       const wrapper = group.closest('[data-theme-control]')!;
       const row = wrapper.parentElement!.parentElement!;
-      const title = row.children[1]!.children[0]!;
+      const heading = row.firstElementChild!;
+      const title = [...heading.querySelectorAll("span")].find(node => node.textContent === "Appearance" && !node.childElementCount)!;
       const rect = (element: Element) => {
         const box = element.getBoundingClientRect();
         return { x: box.x, y: box.y, right: box.right, bottom: box.bottom, width: box.width, height: box.height };
       };
       return {
-        root: rect(node), title: rect(title), group: rect(group), wrapper: rect(wrapper),
+        root: rect(node), row: rect(row), heading: rect(heading), title: rect(title), group: rect(group), wrapper: rect(wrapper),
         lineHeight: parseFloat(getComputedStyle(title).lineHeight),
         wrapperBorder: getComputedStyle(wrapper).borderTopWidth,
         options: [...group.querySelectorAll('[role="radio"]')].map(rect),
@@ -325,15 +369,20 @@ for (const width of [320, 393, 1440]) for (const theme of ["light", "dark"] as c
     expect(geometry.wrapperBorder).toBe("0px");
     expect(geometry.overflow).toBe(false);
     for (const option of geometry.options) {
-      expect(option.height).toBeGreaterThanOrEqual(44);
       expect(option.width).toBeGreaterThanOrEqual(44);
       expect(Math.abs(option.width - geometry.options[0]!.width)).toBeLessThanOrEqual(1);
       expect(option.right).toBeLessThanOrEqual(geometry.root.right);
     }
-    if (geometry.root.width <= 440) {
-      expect(Math.abs(geometry.group.x - geometry.title.x)).toBeLessThanOrEqual(1);
-      expect(geometry.group.y - geometry.title.bottom).toBeGreaterThanOrEqual(8);
-    }
+    // The control reaches 44px to a finger although it is drawn smaller.
+    for (const option of await control.getByRole("radio").all())
+      expect(await touchHeight(option)).toBeGreaterThanOrEqual(width < 1024 ? 44 : 30);
+    // One full-width control under its heading: equal margins, System centered.
+    expect(geometry.root.width).toBeLessThanOrEqual(440);
+    expect(Math.abs(geometry.group.x - geometry.heading.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs((geometry.group.x - geometry.row.x) - (geometry.row.right - geometry.group.right))).toBeLessThanOrEqual(1);
+    expect(geometry.group.y - geometry.heading.bottom).toBeGreaterThanOrEqual(8);
+    const system = geometry.options[1]!;
+    expect(Math.abs((system.x + system.right) - (geometry.group.x + geometry.group.right)) / 2).toBeLessThanOrEqual(1);
     await preferences.screenshot({ path: test.info().outputPath("profile-appearance-alignment.png") });
     for (const label of ["Light", "Dark", "System"]) {
       const option = control.getByRole("radio", { name: label, exact: true });
@@ -342,13 +391,18 @@ for (const width of [320, 393, 1440]) for (const theme of ["light", "dark"] as c
       await expect(option).toHaveAttribute("aria-checked", "true");
       expect(await page.evaluate(() => localStorage.getItem("theme"))).toBe(label.toLowerCase());
     }
-    await control.getByRole("radio", { name: "System" }).press("ArrowLeft");
+    // System sits between Light and Dark, so each arrow reaches its neighbor.
+    await control.getByRole("radio", { name: "System" }).press("ArrowRight");
     await expect(control.getByRole("radio", { name: "Dark" })).toBeFocused();
     await expect(control.getByRole("radio", { name: "Dark" })).toHaveAttribute("aria-checked", "true");
+    await control.getByRole("radio", { name: "Dark" }).press("ArrowLeft");
+    await expect(control.getByRole("radio", { name: "System" })).toBeFocused();
     expect(errors).toEqual([]);
   });
-}
+});
 
+test.describe("Profile route controls", () => {
+test.use({ hasTouch: true });
 test("Profile route controls share one accessible track and retain the selected accent", async ({ page }) => {
   await mount(page, { at: "/one?profile_pane=1&profile_panel=preferences&renderer=controls" });
   const preferences = pane(page).locator("[data-profile-stack-active='true']");
@@ -360,15 +414,20 @@ test("Profile route controls share one accessible track and retain the selected 
     const accent = node.querySelector('[role="combobox"]')!.getBoundingClientRect();
     return { appearance: appearance.right, accent: accent.right,
       appearanceWidth: appearance.width, accentWidth: accent.width,
-      appearanceTargetHeight: appearance.height, accentTargetHeight: accent.height,
-      appearanceTrackHeight: theme.firstElementChild!.getBoundingClientRect().height,
+      appearanceTrackHeight: appearance.height,
       accentTrackHeight: node.querySelector('[data-slot="accent-control-surface"]')!.getBoundingClientRect().height };
   });
   expect(Math.abs(controlEdges.appearance - controlEdges.accent)).toBeLessThanOrEqual(1);
   expect(controlEdges.accentWidth).toBe(138);
   expect(controlEdges.accentWidth).toBe(controlEdges.appearanceWidth);
-  expect(controlEdges.accentTargetHeight).toBeGreaterThanOrEqual(44);
-  expect(controlEdges.accentTargetHeight).toBe(controlEdges.appearanceTargetHeight);
+  const accentTarget = await touchHeight(preferences.getByRole("combobox", { name: "App accent color" }));
+  expect(accentTarget).toBeGreaterThanOrEqual(44);
+  for (const option of await preferences.getByRole("radiogroup", { name: "Theme" }).getByRole("radio").all()) {
+    const optionTarget = await touchHeight(option);
+    expect(optionTarget).toBeGreaterThanOrEqual(44);
+    // Half a pixel is the probe's own step.
+    expect(Math.abs(optionTarget - accentTarget)).toBeLessThanOrEqual(0.5);
+  }
   expect(controlEdges.accentTrackHeight).toBe(36);
   expect(controlEdges.accentTrackHeight).toBe(controlEdges.appearanceTrackHeight);
   const accentChoice = preferences.getByRole("combobox", { name: "App accent color" });
@@ -383,6 +442,7 @@ test("Profile route controls share one accessible track and retain the selected 
   await page.getByRole("option", { name: "Blue", exact: true }).click();
   await expect(accentChoice).toContainText("Blue");
   await preferences.screenshot({ path: test.info().outputPath("profile-appearance-controls.png") });
+});
 });
 
 test("Accent stays coherent through repeated selection and Profile close/reopen", async ({ page }) => {
@@ -471,16 +531,13 @@ test("Profile root and nested screens share one gutter", async ({ page }) => {
     { width: 393, regions: { top: 120, bottom: 280 } },
     { width: 393, regions: { top: 120, bottom: 280, fullWindow: true } }]) {
     const { width, regions } = options;
-    const fullWindow = regions?.fullWindow || !regions && width < 640;
-    const rightInset = fullWindow ? 0 : width < 640 ? 12 : 18;
     await mount(page, { ...options, at: "/one?profile_pane=1" });
     // A visible sheet can still be travelling in from the right. Measure
     // only its settled grid, not the opening animation's translated frame.
-    // Phones are edge-to-edge unless a bounded native reservation is active;
-    // desktop and bounded native panes retain their independent outer gutter.
+    // The pane is flush with the right edge at every width.
     await expect.poll(async () => {
       const frame = await pane(page).boundingBox();
-      return frame ? Math.abs(frame.x + frame.width - (width - rightInset)) : Number.POSITIVE_INFINITY;
+      return frame ? Math.abs(frame.x + frame.width - width) : Number.POSITIVE_INFINITY;
     }).toBeLessThanOrEqual(0.5);
     if (regions) {
       const html = page.locator("html");
@@ -491,11 +548,11 @@ test("Profile root and nested screens share one gutter", async ({ page }) => {
         (node as HTMLElement).style.getPropertyValue("--native-overlay-top"),
         (node as HTMLElement).style.getPropertyValue("--native-overlay-bottom"),
       ])).toEqual(regions.fullWindow ? ["0px", "0px"] : ["120px", "280px"]);
-      // Full-window native overlays use the entire phone viewport; bounded
-      // presentations keep their own gutter rather than native reservations.
+      // Full-window native overlays use the entire phone viewport; otherwise
+      // the pane sits exactly between the native bars, like every side pane.
       const expected = regions.fullWindow
         ? { top: 0, height: 852, bottom: 852 }
-        : { top: 16, height: 820, bottom: 836 };
+        : { top: 120, height: 452, bottom: 572 };
       await expect.poll(async () => {
         const box = await pane(page).boundingBox();
         return box ? Math.max(
@@ -525,7 +582,8 @@ test("Profile root and nested screens share one gutter", async ({ page }) => {
   }
 });
 
-for (const width of [320, 390, 768, 1440])
+for (const width of [320, 390, 768, 1440]) test.describe(() => {
+  test.use({ hasTouch: width < 1024 });
   test(`Mail reconnect receipt preserves draft and returns focus at ${width}px`, async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -534,11 +592,12 @@ for (const width of [320, 390, 768, 1440])
     await draft.fill("Keep this draft and conversation");
     const original = await draft.elementHandle();
     const receipt = page.getByRole("region", { name: "Mail read details" });
-    await expect(receipt).toHaveText(/Reconnect Mail to continue/);
+    await expect(receipt).toHaveText(/Reconnect Gmail to continue/);
     // The receipt names the connector and what the person will do there.
     const button = receipt.getByRole("button", { name: "Review Gmail access" });
     const bounds = (await button.boundingBox())!;
-    expect(bounds.height + 0.0001).toBeGreaterThanOrEqual(44);
+    // Full touch size on phones and tablets; the compact 32px pill for a mouse.
+    expect(bounds.height + 0.0001).toBeGreaterThanOrEqual(width < 1024 ? 44 : 32);
     expect(bounds.x).toBeGreaterThanOrEqual(0);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
     await button.click();
@@ -553,6 +612,7 @@ for (const width of [320, 390, 768, 1440])
     expect(errors).toEqual([]);
     await testInfo.attach("Mail reconnect receipt", { body: await page.screenshot({ path: testInfo.outputPath("mail-receipt.png") }), contentType: "image/png" });
   });
+});
 
 test("Legal opens in place in the Profile pane and Back returns to Profile", async ({ page }) => {
   const errors = await mount(page, { at: "/one" });
@@ -599,18 +659,18 @@ test("Connector pane text uses the Profile account scale", async ({ page }) => {
   const size = (selector: string) =>
     pane(page).locator(selector).first().evaluate((element) => getComputedStyle(element).fontSize);
 
-  await expect(pane(page).getByTestId("profile-connector-row-calendar")).toBeVisible();
-  expect(await size('[data-testid="profile-connectors-available"] [data-slot="settings-group-heading"]')).toBe("10px");
-  expect(await size('[data-testid="profile-connector-row-calendar"] [data-slot="settings-row-title"]')).toBe("13px");
-  expect(await size('[data-testid="profile-connector-row-calendar"] [data-slot="settings-row-description"]')).toBe("12px");
+  await expect(pane(page).getByTestId("private-connector-row-calendar")).toBeVisible();
+  expect(await size('[data-testid="private-google-connectors"] [data-slot="settings-group-heading"]')).toBe("11px");
+  expect(await size('[data-testid="private-connector-row-calendar"] [data-slot="settings-row-title"]')).toBe("14px");
+  expect(await size('[data-testid="private-connector-row-calendar"] [data-slot="settings-row-description"]')).toBe("12px");
 
   await mount(page, {
     at: "/?profile_pane=1&profile_panel=connectors&profile_detail=connector:calendar",
   });
   const detail = pane(page).locator('[data-connector-detail="calendar"]');
   await expect(detail).toBeVisible();
-  expect(await size('[data-connector-detail="calendar"] h3')).toBe("13px");
-  expect(await size('[data-connector-detail="calendar"] p.text-muted-foreground')).toBe("12px");
+  expect(await size('[data-connector-detail="calendar"] [data-slot="settings-row-title"]')).toBe("14px");
+  expect(await size('[data-connector-detail="calendar"] [data-slot="settings-row-description"]')).toBe("12px");
 });
 
 for (const regions of [undefined, { top: 120, bottom: 149, fullWindow: true }, { top: 120, bottom: 149 }]) {
@@ -635,7 +695,7 @@ test("Back from Connectors opened in chat returns to the chat", async ({ page })
   await page.getByTestId("chat-open-connectors").click();
   await expect(paneTitle(page)).toHaveText("Connectors");
   await page.getByRole("button", { name: "Back in Profile" }).click();
-  await expect(pane(page)).toHaveCount(0);
+  await expectProfilePaneClosed(page);
   expect(query(page).get("profile_pane")).toBeNull();
   await expect(page.getByTestId("host-screen")).toBeVisible();
 });
@@ -644,7 +704,8 @@ for (const at of ["/?profile_pane=1&profile_panel=connectors", "/one?profile_pan
   test(`a connector sign-in return (${at.split("?")[0]}) lands on Connectors in the pane`, async ({ page }) => {
     await mount(page, { at });
     await expect(paneTitle(page)).toHaveText("Connectors");
-    await expect(pane(page).locator("[data-surface='profile']")).toBeVisible();
+    await expect(pane(page).getByTestId("private-connector-row-drive")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Close connectors" })).toHaveCount(0);
   });
 }
 
@@ -679,7 +740,7 @@ for (const width of [320, 393, 1440]) {
       expect(typography.headings.every(size => size === "13px")).toBe(true);
       expect(typography.weights.every(weight => weight === "600")).toBe(true);
       expect(typography.metadata).toBe("12px");
-      expect(typography.publicBody).toBe("17px");
+      expect(typography.publicBody).toBe("14px");
       // Public section headings retain the larger responsive foundation role.
       expect(parseFloat(typography.publicHeading)).toBeGreaterThanOrEqual(22);
       // CI's Linux faces set wider than a Mac. Widen on purpose.

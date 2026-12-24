@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test } from "@playwright/test";
 import { registerConsentPresentationCases } from "./fixtures/consent-presentation-cases";
 import type { DriveRequestQuote } from "../lib/services/drive-request-pricing-service";
@@ -10,7 +11,7 @@ import {
   productFontStyle,
   stripAppFontFaces,
 } from "./fixtures/product-font";
-let script: string;
+let script: BrowserFixtureModule;
 let css: string;
 let outDir: string;
 test.beforeEach(async ({ page }) => {
@@ -100,7 +101,7 @@ test.beforeAll(async () => {
             "e2e/fixtures/document-share-boundaries.tsx",
           ),
         })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {
@@ -113,12 +114,12 @@ test.beforeAll(async () => {
       lib: {
         entry: path.join(root, "e2e/fixtures/document-share-review.tsx"),
         name: "Fixture",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  script = readBrowserFixtureModule(outDir);
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs
@@ -178,7 +179,7 @@ test("relative standup request asks for exact dates before sending", async ({ pa
     });
   });
   await page.goto("http://localhost/document-request-fixture");
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await page.getByRole("button", { name: "Request files", exact: true }).click();
   const panel = page.locator('[data-request-dialog="files"]');
   await expect(panel).toHaveAccessibleName("Request files");
@@ -238,7 +239,7 @@ for (const width of [320, 390, 768, 1440])
       },
     );
     await page.goto("http://localhost/document-request-fixture");
-    await page.addScriptTag({ content: script });
+    await mountBrowserFixtureModule(page, script);
     expect(errors).toEqual([]);
     await awaitProductFont(page);
     const draft = page.getByRole("textbox", { name: "Chat draft" });
@@ -365,7 +366,7 @@ for (const [width, height] of [
       }),
     );
     await page.goto("http://localhost/document-request-fixture");
-    await page.addScriptTag({ content: script });
+    await mountBrowserFixtureModule(page, script);
     await page
       .getByRole("button", { name: "Request files", exact: true })
       .click();
@@ -487,7 +488,7 @@ for (const width of [320, 390, 768, 1440])
         }),
     );
     await page.goto("http://localhost/document-request-fixture");
-    await page.addScriptTag({ content: script });
+    await mountBrowserFixtureModule(page, script);
     await awaitProductFont(page);
     const draft = page.getByRole("textbox", { name: "Chat draft" });
     await draft.fill("Keep this chat draft");
@@ -632,7 +633,7 @@ for (const width of [320, 390, 768, 1440])
       },
     );
     await page.goto("http://localhost/document-review-fixture");
-    await page.addScriptTag({ content: script });
+    await mountBrowserFixtureModule(page, script);
     await awaitProductFont(page);
     const draft = page.getByRole("textbox", { name: "Chat draft" });
     await draft.fill("Preserve this unsent draft");
@@ -804,7 +805,7 @@ for (const autoSetup of [false, true]) {
           mimeType: "application/vnd.google-apps.document", modifiedTime: null,
           openUrl: null })), nextCursor: null }) }));
     await page.goto("http://localhost/document-review-fixture");
-    await page.addScriptTag({ content: script });
+    await mountBrowserFixtureModule(page, script);
     await awaitProductFont(page);
     await page.getByRole("button", { name: "Review document request" }).click();
     if (autoSetup) {
@@ -885,7 +886,7 @@ test("partial sharing outcomes and safe retry fit the sheet at 390px", async ({ 
     await route.fulfill({ contentType: "application/json", headers: { "Cache-Control": "no-store" }, body: JSON.stringify(result) });
   });
   await page.goto("http://localhost/document-outcome-fixture");
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   const draft = page.getByRole("textbox", { name: "Chat draft" });
   await draft.fill("Keep this draft while sharing finishes");
@@ -970,7 +971,7 @@ for (const colorScheme of ["light", "dark"] as const)
     await page.goto("http://localhost/document-review-fixture");
     if (colorScheme === "dark")
       await page.evaluate(() => document.documentElement.classList.add("dark"));
-    await page.addScriptTag({ content: script });
+    await mountBrowserFixtureModule(page, script);
     await awaitProductFont(page);
     await page.getByRole("button", { name: "Review document request" }).click();
     const panel = page.getByRole("dialog", { name: "Document request" });
@@ -1079,7 +1080,7 @@ test("a streamed preparation needs no fallback request", async ({ page }) => {
     },
   );
   await page.goto("http://localhost/document-review-fixture");
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await page.getByRole("button", { name: "Review document request" }).click();
   const panel = page.getByRole("dialog", { name: "Document request" });
   await expect(
@@ -1135,7 +1136,7 @@ for (const colorScheme of ["light", "dark"] as const)
     await page.goto("http://localhost/document-review-fixture");
     if (colorScheme === "dark")
       await page.evaluate(() => document.documentElement.classList.add("dark"));
-    await page.addScriptTag({ content: script });
+    await mountBrowserFixtureModule(page, script);
     await awaitProductFont(page);
     await page.getByRole("button", { name: "Show sent request" }).click();
     const card = page.getByRole("region", { name: "Sent request card" });

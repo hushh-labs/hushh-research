@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 
-from hushh_mcp.kai_import.quality_v2 import (
+from hushh_mcp.finance_import.quality_v2 import (
     _coerce_optional_number,
     _to_num,
     build_holdings_quality_report_v2,

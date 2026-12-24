@@ -16,6 +16,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from api.middleware import require_firebase_auth
+from hushh_mcp.runtime_providers.owner_anthropic import OWNER_ANTHROPIC_DEFAULT_MODEL
 from hushh_mcp.runtime_providers.owner_openai import OWNER_OPENAI_DEFAULT_MODEL
 
 router = APIRouter(prefix="/api/one/runtime", tags=["One runtime configuration"])
@@ -43,7 +44,14 @@ def provider_catalog() -> dict[str, Any]:
                 "agentCapability": "openai",
                 "defaultModel": OWNER_OPENAI_DEFAULT_MODEL,
             },
-            {"id": "anthropic", "name": "Claude", "availability": "coming_soon", "methods": []},
+            {
+                "id": "anthropic",
+                "name": "Claude",
+                "availability": "available",
+                "methods": ["own_key"],
+                "agentCapability": "anthropic",
+                "defaultModel": OWNER_ANTHROPIC_DEFAULT_MODEL,
+            },
             {"id": "grok", "name": "Grok", "availability": "coming_soon", "methods": []},
         ],
     }

@@ -16,6 +16,7 @@ from langsmith.run_helpers import tracing_context
 from .history import sanitize_email_history
 from .prompts import build_email_instruction
 from .protocol import _AccessMiddleware, _await, _text
+from .tools import READ_NAMES
 
 logger = logging.getLogger("hushh_mcp.services.email_oss.runtime")
 
@@ -45,6 +46,45 @@ class _Turn:
     code: str | None = None
     final: Any = None
     execution: Any = None
+
+
+def _mark_truncated(read_receipt: dict, reason: str) -> None:
+    read_receipt["truncated"] = True
+    reasons = read_receipt.setdefault("truncation_reasons", [])
+    if reason not in reasons:
+        reasons.append(reason)
+
+
+def _reading_window(runtime, turn) -> float:
+    """Seconds left for Gmail reads before the answer reserve begins."""
+    elapsed = time.monotonic() - turn.started
+    return float(runtime.deadline_seconds - runtime.answer_reserve_seconds - elapsed)
+
+
+_DEADLINE_NOTHING_READ = (
+    "I ran out of time before I could read your mail. Please try again in a moment."
+)
+
+
+def _deadline_closing(turn) -> str | None:
+    """Plain coverage words for a deadline that stopped a turn after some work.
+
+    Streamed text stays the answer and gains one closing line; reads with no
+    written answer say how much was read. None means nothing was read.
+    """
+    if turn.public_text:
+        return (
+            "\n\nI ran out of time before finishing, so this covers only part of your mail. "
+            "Ask me to continue and I will pick up from here."
+        )
+    count = len(turn.read_receipt["sources"])
+    if count:
+        noun = "email" if count == 1 else "emails"
+        return (
+            f"I read {count} {noun} but ran out of time before writing the answer. "
+            "Ask me to continue and I will finish it."
+        )
+    return None
 
 
 async def _prepare_graph(
@@ -100,7 +140,15 @@ async def _prepare_graph(
         system_prompt=instruction,
         middleware=[
             ModelCallLimitMiddleware(run_limit=runtime.max_model_calls, exit_behavior="error"),
-            _AccessMiddleware(turn.context, turn.counts, runtime.max_tool_calls),
+            _AccessMiddleware(
+                turn.context,
+                turn.counts,
+                runtime.max_tool_calls,
+                on_budget_spent=lambda: _mark_truncated(turn.read_receipt, "source_limit"),
+                max_model_calls=runtime.max_model_calls,
+                reading_window=lambda: _reading_window(runtime, turn),
+                windowed_tools=frozenset(READ_NAMES),
+            ),
         ],
         name="email",
     )
@@ -191,9 +239,11 @@ def _finish_turn(runtime, turn):
     result = {
         "conversationId": turn.context.conversation_id,
         "response": "".join(turn.public_text) or _text(turn.final.content)
-        if turn.status == "ok" and turn.final is not None
+        if turn.status == "ok" and (turn.public_text or turn.final is not None)
         else "An attempted Gmail change has an unknown outcome. Check Gmail before trying it again."
         if turn.uncertain_effects
+        else _DEADLINE_NOTHING_READ
+        if turn.code == "email_deadline_exceeded"
         else "I couldn't complete this Email request.",
         "isComplete": True,
         "stateChanged": bool(turn.effects),
@@ -234,6 +284,7 @@ async def run_turn(
     runtime, context, message, history, current_memory_md, pending_email_draft, page_context
 ):
     turn = _Turn(context)
+    closing = None
     try:
         async with asyncio.timeout(runtime.deadline_seconds):
             await context.require_access()
@@ -258,9 +309,18 @@ async def run_turn(
             "unavailable",
             "email_effect_outcome_unknown" if turn.uncertain_effects else "email_deadline_exceeded",
         )
+        # A deadline after reading keeps what was done and says what was not.
+        # Unknown effects and pending reviews keep their failure contract.
+        if not turn.uncertain_effects and not turn.directives:
+            closing = _deadline_closing(turn)
     except Exception:
         turn.status, turn.code = (
             "unavailable",
             "email_effect_outcome_unknown" if turn.uncertain_effects else "email_runtime_failed",
         )
+    if closing is not None:
+        turn.status = "ok"
+        _mark_truncated(turn.read_receipt, "source_limit")
+        turn.public_text.append(closing)
+        yield {"type": "text", "text": closing}
     yield {"type": "result", "result": _finish_turn(runtime, turn)}

@@ -114,20 +114,20 @@ async def list_public_links() -> dict[str, Any]:
 async def propose_public_link(duration_hours: float) -> dict[str, Any]:
     """Propose creating an owner-confirmed public link. Does NOT create it (the
     browser captures the snapshot and creates it after explicit confirmation).
-    duration_hours must be between 0.25 and 2. Coordinate-free."""
+    duration_hours must be between 0.25 and 3. Coordinate-free."""
     _ctx()
     try:
         hours = float(duration_hours)
     except (TypeError, ValueError) as exc:
-        raise ValueError("duration_hours must be a number between 0.25 and 2") from exc
+        raise ValueError("duration_hours must be a number between 0.25 and 3") from exc
     # 24 was the PRIVATE share ceiling, copied. A public link is readable by
-    # anyone holding it, and both the route field (le=2) and the service
-    # (PUBLIC_INVITE_MAX_DURATION_HOURS) stop at two hours -- so this tool could
+    # anyone holding it, and both the route field (le=3) and the service
+    # (PUBLIC_INVITE_MAX_DURATION_HOURS) stop at three hours -- so this tool could
     # propose a duration that was guaranteed to 422 the moment the person
     # confirmed it. The floor is the shared minimum share length; below it
     # normalize_duration_hours rejects the request.
-    if not (0.25 <= hours <= 2):
-        raise ValueError("duration_hours must be between 0.25 and 2 for a public link")
+    if not (0.25 <= hours <= 3):
+        raise ValueError("duration_hours must be between 0.25 and 3 for a public link")
     return {"proposed": "create_public_link", "durationHours": hours}
 
 
@@ -249,6 +249,39 @@ async def request_confirmation(summary: str, destructive: bool = True) -> dict[s
 # owner's approval flow. Sharing, requesting, revoking, approving, denying,
 # circles, SOS, and check-in all now run directly from One's own generated
 # actions before this agent is ever reached, so they have no tool here.
+@hushh_tool(scope=ConsentScope.CAP_LOCATION_LIVE_VIEW, name="search_places")
+async def search_places(query: str) -> dict[str, Any]:
+    """Search for places by name or address (e.g., 'Blue Bottle Coffee San Francisco',
+    'coffee in Koramangala Bengaluru'). Coordinate-free: returns place names and IDs."""
+    _ctx()
+    cleaned = str(query or "").strip()
+    if not cleaned:
+        return {"places": [], "error": "Please provide a place name or query."}
+    from hushh_mcp.services.google_maps_service import GoogleMapsError, GoogleMapsService
+
+    try:
+        results = await GoogleMapsService().autocomplete(cleaned, nearby_only=False)
+        return {
+            "places": [
+                {"placeId": item.get("placeId"), "name": item.get("text")} for item in results[:8]
+            ]
+        }
+    except GoogleMapsError as exc:
+        return {"places": [], "error": str(exc)}
+
+
+@hushh_tool(scope=ConsentScope.CAP_LOCATION_LIVE_VIEW, name="open_map")
+async def open_map() -> dict[str, Any]:
+    """Navigate the user to the Location map screen (/one/location/map)."""
+    _ctx()
+    return {
+        "clientAction": {
+            "type": "route",
+            "path": "/one/location/map",
+        }
+    }
+
+
 V2_LOCATION_TOOLS = [
     list_incoming_location_shares,
     list_public_links,
@@ -259,4 +292,6 @@ V2_LOCATION_TOOLS = [
     refer_location_recipient,
     request_incoming_choice,
     request_confirmation,
+    search_places,
+    open_map,
 ]

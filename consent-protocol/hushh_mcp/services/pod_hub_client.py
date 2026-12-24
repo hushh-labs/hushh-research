@@ -359,6 +359,24 @@ class PodHubClient:
         except Exception as exc:  # noqa: BLE001
             raise PodHubUnavailable(f"hub unreachable: {type(exc).__name__}") from exc
 
+    def market_screening(self, symbol: str) -> dict[str, Any] | None:
+        """One ticker's public screening view (``GET /api/one/pod/market/screening``).
+
+        The screening list lives in the hub database, which an agent cannot reach.
+        Returns None when the hub has no view for the symbol; raises
+        ``PodHubUnavailable`` when the hub cannot answer.
+        """
+        response = self.get("/api/one/pod/market/screening", params={"symbol": symbol})
+        status = getattr(response, "status_code", 502)
+        if status != 200:
+            raise PodHubUnavailable(f"hub refused market screening status={status}")
+        try:
+            body = response.json()
+        except Exception as exc:  # noqa: BLE001
+            raise PodHubUnavailable("hub returned a non-JSON screening body") from exc
+        view = body.get("screening") if isinstance(body, dict) else None
+        return view if isinstance(view, dict) else None
+
     def read_specialist(
         self,
         name: str,

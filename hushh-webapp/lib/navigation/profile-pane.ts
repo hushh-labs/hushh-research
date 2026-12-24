@@ -17,7 +17,8 @@ export const PROFILE_PANE_PREVIEW_EVENT = "hushh:profile-pane-preview";
 export function requestProfilePanePrewarm(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(PROFILE_PANE_PREWARM_EVENT));
 }
-export type ProfilePanePreview = { phase: "drag" | "cancel" | "commit"; distance: number };
+/** `distance` is leftward finger travel; `velocity` (px/s along x, release only) seeds the settle spring. */
+export type ProfilePanePreview = { phase: "drag" | "cancel" | "commit"; distance: number; velocity?: number };
 export function previewProfilePane(detail: ProfilePanePreview) {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(PROFILE_PANE_PREVIEW_EVENT, { detail }));
 }

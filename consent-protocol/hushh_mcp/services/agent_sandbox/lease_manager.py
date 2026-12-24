@@ -141,7 +141,7 @@ class WeeklySandboxQuotaLedger:
         if self.require_invite and clean_owner not in self._invited_owners:
             raise SandboxAdmissionError(
                 SANDBOX_INVITE_REQUIRED,
-                "Hosted microVM access currently requires an active invite, BYOC, or Puppy.",
+                "Hosted sandbox access currently requires an active invite, BYOC, or Puppy.",
                 status=403,
             )
         start_s, used = self._window_for(clean_owner, now_s)

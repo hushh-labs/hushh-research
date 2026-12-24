@@ -41,6 +41,8 @@ import {
   OpenEndedAskA2uiView,
   OpenEndedOwnerFulfillmentCard,
   buildCompactActivityReceiptRecord,
+  buildOpenEndedBrowserPrompt,
+  buildOpenEndedOnePrompt,
   resolveReceiptEyebrow,
 } from "@/components/agent/open-ended-fulfillment-card";
 import { AnswerRequestCard } from "@/components/consent/answer-request-card";
@@ -921,8 +923,9 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
       expect(launchPromptSpy).toHaveBeenCalledTimes(1);
     });
     const sentPrompt = String(launchPromptSpy.mock.calls[0]?.[0] ?? "");
+    expect(sentPrompt).toContain("Memory");
     expect(sentPrompt).toContain("Private Files");
-    expect(sentPrompt).toContain("browser task");
+    expect(sentPrompt).not.toMatch(/start a browser task|browser task/i);
     expect(sentPrompt).toContain("Berkshire Hathaway 2025 shareholder letter PDF");
 
     // Dispatching hussh:pod-files-updated re-runs local Private Files inspection cleanly
@@ -1383,8 +1386,11 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     const checkBtn = view.getByRole("button", { name: "Check with One" });
     const offerRow = view.getByTestId("owner-offer-status-row");
 
-    // Duplicate bounty_badge from arrivalSurface is stripped; single Offer row owns price display.
+    // Duplicate bounty_badge and redundant Private tag/prefix from arrivalSurface are stripped.
     expect(view.queryByText("$5.00 offered")).toBeNull();
+    expect(view.queryByText("Private")).toBeNull();
+    expect(view.queryByText(/Private request/i)).toBeNull();
+    expect(view.getByText("Check with One or reply directly.")).toBeTruthy();
     expect(view.getByTestId("owner-counter-offer-note").textContent).toContain(
       "Happy to adjust if it takes extra lookup.",
     );
@@ -1452,6 +1458,145 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
       expect(view.queryByText("Hide status")).toBeNull();
       expect(view.queryByText("Waiting")).toBeNull();
     });
+    view.unmount();
+  });
+
+  it("never instructs One to start a browser task on personal-info Ask One prompts", async () => {
+    const promptMissing = buildOpenEndedOnePrompt(
+      "Jhumma",
+      "What is the best way to contact you?",
+      "",
+      { missingInVault: true },
+    );
+    expect(promptMissing).toContain("Memory");
+    expect(promptMissing).toContain("Private Files");
+    expect(promptMissing).toMatch(/file names and contents/i);
+    expect(promptMissing).toMatch(/draft a concise reply|direct reply choices/i);
+    expect(promptMissing).not.toMatch(/Start a browser task|browser task|Not in Private Files yet/i);
+
+    const browserPrompt = buildOpenEndedBrowserPrompt(
+      "Jhumma",
+      "Latest invoice",
+      "Check example.com",
+    );
+    expect(browserPrompt).not.toMatch(/Start a browser task/i);
+
+    const launchPromptSpy = vi.fn();
+    const view = render(
+      <OpenEndedOwnerFulfillmentCard
+        request={{
+          requestId: "99999999-5555-4555-8555-555555555555",
+          requesterUserId: "jhumma_uid",
+          requesterDisplayName: "Jhumma",
+          question: "What is the best way to contact you?",
+          status: "awaiting_owner",
+          engagementMode: "owner_deferred",
+          formatPreference: "either",
+          offeredAmountCents: 0,
+          remindMonthly: false,
+          periodStart: null,
+          periodEnd: null,
+          resolutionMode: null,
+          resolutionSkippedReason: null,
+          proposedScopes: [],
+        }}
+        onLaunchBrowserPrompt={launchPromptSpy}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(view.getByTestId("owner-steered-check-btn")).toBeTruthy();
+    });
+    expect(view.queryByRole("button", { name: "Check in Browser" })).toBeNull();
+
+    fireEvent.click(view.getByTestId("owner-steered-check-btn"));
+    expect(launchPromptSpy).toHaveBeenCalledTimes(1);
+    const prompt = String(launchPromptSpy.mock.calls[0]?.[0] ?? "");
+    expect(prompt).toContain("What is the best way to contact you?");
+    expect(prompt).toContain("Memory");
+    expect(prompt).toContain("Private Files");
+    expect(prompt).not.toMatch(/Start a browser task|browser task/i);
+    view.unmount();
+  });
+
+  it("treats Counter offer and Write reply as mutually exclusive modes, keeps labels stable, and preserves in-progress drafts", async () => {
+    const view = render(
+      <OpenEndedOwnerFulfillmentCard
+        request={{
+          requestId: "99999999-6666-4666-8666-666666666666",
+          requesterUserId: "jhumma_uid",
+          requesterDisplayName: "Jhumma",
+          question: "What is the best way to contact you?",
+          status: "awaiting_owner_engagement",
+          engagementMode: "owner_deferred",
+          formatPreference: "either",
+          offeredAmountCents: 1000,
+          remindMonthly: false,
+          periodStart: null,
+          periodEnd: null,
+          resolutionMode: null,
+          resolutionSkippedReason: null,
+          proposedScopes: [],
+        }}
+      />,
+    );
+
+    const counterBtn = view.getByTestId("owner-toggle-counter-btn");
+    const replyBtn = view.getByTestId("owner-toggle-reply-note-btn");
+
+    // Redundant Private badge is absent from fallback arrival card too.
+    expect(view.queryByText("Private")).toBeNull();
+    expect(counterBtn.textContent).toBe("Counter offer");
+    expect(replyBtn.textContent).toBe("Write reply");
+    expect(view.queryByTestId("owner-counter-offer-form")).toBeNull();
+    expect(view.queryByTestId("owner-unified-reply-composer")).toBeNull();
+
+    // Open Counter offer -> labels stay clear (never morph into Close / Close note).
+    fireEvent.click(counterBtn);
+    expect(view.getByTestId("owner-counter-offer-form")).toBeTruthy();
+    expect(view.queryByTestId("owner-unified-reply-composer")).toBeNull();
+    expect(counterBtn.textContent).toBe("Counter offer");
+    expect(replyBtn.textContent).toBe("Write reply");
+    expect(counterBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(replyBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(view.queryByRole("button", { name: "Close" })).toBeNull();
+    expect(view.queryByRole("button", { name: "Close note" })).toBeNull();
+
+    fireEvent.change(view.getByLabelText("Counter price in USD"), { target: { value: "15" } });
+    fireEvent.change(view.getByPlaceholderText("Optional note..."), {
+      target: { value: "Includes direct phone and email" },
+    });
+
+    // Switch to Write reply -> closes Counter offer, opens clean reply composer.
+    fireEvent.click(replyBtn);
+    expect(view.queryByTestId("owner-counter-offer-form")).toBeNull();
+    expect(view.getByTestId("owner-unified-reply-composer")).toBeTruthy();
+    expect(counterBtn.textContent).toBe("Counter offer");
+    expect(replyBtn.textContent).toBe("Write reply");
+    expect(counterBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(replyBtn.getAttribute("aria-pressed")).toBe("true");
+
+    const replyInput = view.getByPlaceholderText("Write a reply...") as HTMLTextAreaElement;
+    expect(view.queryByPlaceholderText("Write a private reply...")).toBeNull();
+    fireEvent.change(replyInput, { target: { value: "Email me at owner@hussh.si" } });
+
+    // Switch back to Counter offer -> closes reply composer, preserves counter draft.
+    fireEvent.click(counterBtn);
+    expect(view.getByTestId("owner-counter-offer-form")).toBeTruthy();
+    expect(view.queryByTestId("owner-unified-reply-composer")).toBeNull();
+    expect((view.getByLabelText("Counter price in USD") as HTMLInputElement).value).toBe("15");
+    expect((view.getByPlaceholderText("Optional note...") as HTMLInputElement).value).toBe(
+      "Includes direct phone and email",
+    );
+
+    // Switch back to Write reply -> preserves reply draft, then toggle closed.
+    fireEvent.click(replyBtn);
+    expect((view.getByPlaceholderText("Write a reply...") as HTMLTextAreaElement).value).toBe(
+      "Email me at owner@hussh.si",
+    );
+    fireEvent.click(replyBtn);
+    expect(view.queryByTestId("owner-unified-reply-composer")).toBeNull();
+    expect(view.queryByTestId("owner-counter-offer-form")).toBeNull();
     view.unmount();
   });
 });

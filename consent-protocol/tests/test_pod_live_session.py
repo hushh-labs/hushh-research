@@ -10,6 +10,7 @@ from google.genai import types
 
 from api.routes.one import pod_live_session as module
 from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME, STATE_DATA_DOOR_GRANTS, STATE_USER_ID
+from hushh_mcp.services import pod_memory_document
 
 
 @pytest.fixture
@@ -20,6 +21,7 @@ def private(monkeypatch):
     monkeypatch.setattr(
         module, "_validate_consent", AsyncMock(return_value={"user_id": "firebase-owner"})
     )
+    monkeypatch.setattr(pod_memory_document, "read_memory_document", AsyncMock(return_value=None))
     return module.PodLiveSession(
         "firebase-owner",
         "pod-owner",
@@ -66,6 +68,17 @@ async def test_final_transcripts_reach_existing_memory_once_with_pod_identity(pr
     assert original.events[0].content is None
     assert len(original.events) == 4
     assert "synthetic-secret" not in repr(private)
+
+
+@pytest.mark.asyncio
+async def test_single_memory_owner_keeps_voice_out_of_the_pods_old_memory(private, monkeypatch):
+    document = pod_memory_document.MemoryDocument(markdown="# memory.md", updated_at="")
+    monkeypatch.setattr(
+        pod_memory_document, "read_memory_document", AsyncMock(return_value=document)
+    )
+    runner = SimpleNamespace(session_service=AsyncMock(), memory_service=AsyncMock())
+    assert await module.persist_live_session(runner, private)
+    runner.memory_service.add_session_to_memory.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -391,3 +404,37 @@ async def test_private_live_runner_omits_unbound_frontend_tools(monkeypatch):
         )
     finally:
         await runner.close()
+
+
+@pytest.mark.asyncio
+async def test_private_voice_is_grounded_in_the_one_memory_copy(private, monkeypatch):
+    from api.routes.one import adk_live
+    from hushh_mcp.one_adk.agent_tree import STATE_PKM_CONTEXT
+
+    class StopBeforeProvider(RuntimeError):
+        pass
+
+    document = pod_memory_document.MemoryDocument(markdown="- Prefers window seats", updated_at="")
+    monkeypatch.setattr(
+        pod_memory_document, "read_memory_document", AsyncMock(return_value=document)
+    )
+    create = AsyncMock(side_effect=StopBeforeProvider())
+    factory = Mock(
+        return_value=SimpleNamespace(session_service=SimpleNamespace(create_session=create))
+    )
+    monkeypatch.setattr(adk_live, "build_one_live_runner", factory)
+    monkeypatch.setattr(
+        adk_live,
+        "_receive_runtime_bootstrap",
+        AsyncMock(return_value=("managed", None, "developer_api", None, None, None, None)),
+    )
+    with pytest.raises(StopBeforeProvider):
+        await adk_live.run_one_live_session(
+            AsyncMock(),
+            uid=private.user_id,
+            persona_tier="signed_locked",
+            directive_store=object(),
+            pod_session=private,
+        )
+    assert factory.call_args.kwargs["single_memory"] is True
+    assert create.call_args.kwargs["state"][STATE_PKM_CONTEXT] == "- Prefers window seats"

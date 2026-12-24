@@ -1,3 +1,4 @@
+import { settledReceipt } from "../../__tests__/fixtures/receipt-proof";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -59,6 +60,9 @@ const receipts: ReceiptListItem[] = [
   preview: `Stored email preview for ${orderId}`,
   event_type: "purchase" as const,
   status: receiptStatuses[Number(id) - 1],
+  ...(receiptStatuses[Number(id) - 1] === "paid" || receiptStatuses[Number(id) - 1] === "refunded"
+    ? settledReceipt(typeof amount === "number" ? String(amount) : null, receiptStatuses[Number(id) - 1])
+    : {}),
   attention_state:
     receiptStatuses[Number(id) - 1] === "overdue" ||
     receiptStatuses[Number(id) - 1] === "payment_failed"

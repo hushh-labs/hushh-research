@@ -159,7 +159,7 @@ describe("private product observation lifecycle", () => {
     const f = await fixture();
     const { settleChatLocationNavigation } = await import("@/lib/agent/agent-gateway-action-settlement");
     const { clearVoiceSurfaceMetadata, publishVoiceSurfaceMetadata } =
-      await import("@/lib/kai/actions/voice-surface-metadata");
+      await import("@/lib/finance/actions/voice-surface-metadata");
     const originalUrl = window.location.href;
     const actionId = "route.one_location";
     const destination = "/one/location";

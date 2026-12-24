@@ -152,7 +152,7 @@ fi
 # Resolve the existing broad layout pack once. It already includes the agent
 # surface spec in both required browser engines; do not invoke that spec twice.
 layout_contracts_required=0
-if has_match '^hushh-webapp/(e2e/(.*\.layout\.spec\.ts|fixtures/one-location-people-rows\.html|fixtures/one-location-contact-scroll\.tsx|fixtures/guest-preview\.tsx|fixtures/direct-chat|fixtures/answer-profile-photo)|lib/morphy-ux/ui/task-surfaces\.(tsx|module\.css)|lib/(morphy-ux/hooks/use-page-enter|one-location/contact-picker-controls|answers/answer-profile-photo|one-marketplace/encryption|services/answer-request-service|vault/session-epoch|pkm/identity-memory-facts)\.ts|scripts/testing/capture-one-location-people-fixture\.mjs|playwright\.config\.ts|app/globals\.css|components/onboarding/(guest-preview|IntroStep)|components/app-ui/|components/one-location/|components/feed/|components/connect/|components/direct-messages/|components/secrets/|components/consent/answer-request-card\.tsx|components/ui/avatar\.tsx|components/agent/agent-markdown\.tsx)'; then
+if has_match '^hushh-webapp/(e2e/(.*\.layout\.spec\.ts|fixtures/one-location-people-rows\.html|fixtures/one-location-contact-scroll\.tsx|fixtures/guest-preview\.tsx|fixtures/direct-chat|fixtures/answer-profile-photo)|packages/morphy/src/ui/task-surfaces\.(tsx|module\.css)|packages/morphy/src/ui/hooks/use-page-enter\.ts|lib/(one-location/contact-picker-controls|answers/answer-profile-photo|one-marketplace/encryption|services/answer-request-service|vault/session-epoch|pkm/identity-memory-facts)\.ts|scripts/testing/capture-one-location-people-fixture\.mjs|playwright\.config\.ts|app/globals\.css|components/onboarding/(guest-preview|IntroStep)|components/app-ui/|components/one-location/|components/feed/|components/connect/|components/direct-messages/|components/secrets/|components/consent/answer-request-card\.tsx|components/ui/avatar\.tsx|components/agent/agent-markdown\.tsx)'; then
   layout_contracts_required=1
 fi
 
@@ -179,12 +179,12 @@ if [ "${CI_VALIDATION_LEVEL:-diagnostic}" != diagnostic ]; then
   layout_owner '^hushh-webapp/(e2e/(fixtures/connect-page(-boundaries)?\.tsx|helpers/mutual-list-layout\.ts)|lib/connections/person-profile-preview\.ts)$' e2e/connect-page-grid.layout.spec.ts
   layout_owner '^hushh-webapp/(components/feed/|e2e/feed-needs-you)' e2e/feed-needs-you-row.layout.spec.ts
   layout_owner '^hushh-webapp/(components/secrets/|e2e/secrets-card)' e2e/secrets-card.layout.spec.ts
-  layout_owner '^hushh-webapp/(components/kai/|lib/(kai|finance-sharing|portfolio-share|advisor-review)/|lib/utils/portfolio-normalize\.ts|e2e/(finance-interactions|fixtures/(finance-|advisor-review)))' e2e/finance-interactions.layout.spec.ts
+  layout_owner '^hushh-webapp/(components/(finance|kai)/|lib/(finance|kai|finance-sharing|portfolio-share|advisor-review)/|lib/utils/portfolio-normalize\.ts|e2e/(finance-interactions|fixtures/(finance-|advisor-review)))' e2e/finance-interactions.layout.spec.ts
   location_specs="$(node -e 'const body=require(process.argv[1]).scripts["test:layout-contracts"]; console.log([...new Set(body.match(/e2e\/(?:one-location-[\w-]+|save-location-sheet|active-share-actions|location-[\w-]+)\.layout\.spec\.ts/g)||[])].join(" "))' "$WEB_DIR/package.json")"
   # Word splitting expands only the checked-in, whitespace-free spec paths.
   # shellcheck disable=SC2086
   layout_owner '^hushh-webapp/(components/one-location/|e2e/one-location-)' $location_specs
-  layout_owner '^hushh-webapp/(components/app-ui/|app/globals\.css|lib/morphy-ux/)' e2e/app-shell-bottom-clearance.layout.spec.ts e2e/mobile-overlay-safe-area.layout.spec.ts
+  layout_owner '^hushh-webapp/(components/app-ui/|app/globals\.css|packages/morphy/)' e2e/app-shell-bottom-clearance.layout.spec.ts e2e/mobile-overlay-safe-area.layout.spec.ts
   if [ "${CI_VALIDATION_LEVEL}" = release ]; then
     WEB_TARGETED_LAYOUT_SPECS+=" e2e/setup-v10-vault.layout.spec.ts e2e/lost-vault-delete.layout.spec.ts e2e/requester-consent-card.layout.spec.ts e2e/direct-chat.layout.spec.ts"
     layout_contracts_required=1
@@ -267,7 +267,7 @@ if [ "${CI_VALIDATION_LEVEL:-diagnostic}" = release ] || has_match '^hushh-webap
   ran=1
 fi
 
-if has_match '^hushh-webapp/(lib/connections/(google-connect-in-place|person-profile-preview)\.ts|components/agent/(agent-connections-drawer|connectors-panel|agent-chat-workspace|agent-history-sidebar|connector-read-receipt|agent-structured-experience|agent-turn-stream-panel)\.tsx|components/agent/__tests__/agent-(chat-selection|turn-stream-panel)\.test\.tsx|lib/(profile/drive-oauth-popup|agent/(connector-read-receipt|agui-structured-experiences)|services/(external-connector-service|google-drive-picker-service|agent-chat-client))\.ts|app/one/(one-auth-gate\.tsx|profile/connectors/)|components/(app-ui/illustrated-request-dialog\.(tsx|module\.css)|consent/((document-file-request|document-request-button|request-scope-button|drive-packet-catalog)\.tsx|packets/)|wallet/request-cards-button\.tsx|connections/person-profile-(page\.tsx|page\.module\.css|hero\.tsx|packets\.tsx)|profile/profile-workspace-page\.tsx|ui/(alert-dialog|sheet)\.tsx|icons/ui/shortcut-(action-icons\.tsx|icon-motion\.module\.css))|lib/(navigation/(web-history-back|profile-pane)\.ts|morphy-ux/hooks/use-shortcut-icon-motion\.ts)|app/globals\.css|e2e/(helpers/drawer-geometry\.ts|connections-drawer\.layout\.spec\.ts|person-profile-(actions|preview)\.layout\.spec\.ts|financial-packets\.layout\.spec\.ts|profile-confirmation-back\.spec\.ts|shortcut-icons\.motion\.spec\.ts|fixtures/(connections-|person-profile(-requests|-request-ports|-preview|-preview-ports)?\.tsx|person-profile-browser\.ts|profile-confirmation-back\.tsx|shortcut-icon-motion\.tsx))|__tests__/.*(connections-panel|one-auth-gate|drive-popup|drive-oauth|google-drive-picker|connector-read-receipt|agent-chat-client))'; then
+if has_match '^hushh-webapp/(lib/connections/(google-connect-in-place|person-profile-preview)\.ts|components/agent/(agent-connections-drawer|connectors-panel|agent-chat-workspace|agent-history-sidebar|connector-read-receipt|agent-structured-experience|agent-turn-stream-panel)\.tsx|components/agent/__tests__/agent-(chat-selection|turn-stream-panel)\.test\.tsx|lib/(profile/drive-oauth-popup|agent/(connector-read-receipt|agui-structured-experiences)|services/(external-connector-service|google-drive-picker-service|agent-chat-client))\.ts|app/one/(one-auth-gate\.tsx|profile/connectors/)|components/(app-ui/illustrated-request-dialog\.(tsx|module\.css)|consent/((document-file-request|document-request-button|request-scope-button|drive-packet-catalog)\.tsx|packets/)|wallet/request-cards-button\.tsx|connections/person-profile-(page\.tsx|page\.module\.css|hero\.tsx|packets\.tsx)|profile/profile-workspace-page\.tsx|ui/(alert-dialog|sheet)\.tsx|icons/ui/shortcut-(action-icons\.tsx|icon-motion\.module\.css))|lib/navigation/(web-history-back|profile-pane)\.ts|packages/morphy/src/ui/hooks/use-shortcut-icon-motion\.ts|app/globals\.css|e2e/(helpers/drawer-geometry\.ts|connections-drawer\.layout\.spec\.ts|person-profile-(actions|preview)\.layout\.spec\.ts|financial-packets\.layout\.spec\.ts|profile-confirmation-back\.spec\.ts|shortcut-icons\.motion\.spec\.ts|fixtures/(connections-|person-profile(-requests|-request-ports|-preview|-preview-ports)?\.tsx|person-profile-browser\.ts|profile-confirmation-back\.tsx|shortcut-icon-motion\.tsx))|__tests__/.*(connections-panel|one-auth-gate|drive-popup|drive-oauth|google-drive-picker|connector-read-receipt|agent-chat-client))'; then
   run_full_suite_check "Connections web boundary" npm run test:connections-web
   # Drive runs the full first-connect spec without a grep filter in both browser
   # projects. Its selected cases therefore include Connections' filtered cases.
@@ -316,7 +316,7 @@ fi
 # sitting over the on-device transcript. Kept separate from the voice-gateway
 # lane above: that one is the Kai action-gateway generator check, and folding
 # them together would hide which contract failed.
-if has_match '^hushh-webapp/(components/agent/|lib/hermes/|lib/services/(puppy-one-service|puppy-pod-stream|pod-app-access)\.ts|lib/agent/(puppy-|use-puppy-|use-pod-memory-consent-word)|lib/agent/agent-voice-settings\.ts|lib/morphy-ux/ui/segmented-control\.tsx|app/api/hermes/|app/one/puppy/|__tests__/agent/)'; then
+if has_match '^hushh-webapp/(components/agent/|lib/hermes/|lib/services/(puppy-one-service|puppy-pod-stream|pod-app-access)\.ts|lib/agent/(puppy-|use-puppy-|use-pod-memory-consent-word)|lib/agent/agent-voice-settings\.ts|packages/morphy/src/ui/segmented-control\.tsx|app/api/hermes/|app/one/puppy/|__tests__/agent/)'; then
   run_full_suite_check "agent surface" npm run verify:agent-surface
   # And the same question asked of a real browser. JSDOM cannot report that a
   # cloud model picker is SITTING on the on-device screen, or that the mode
@@ -516,18 +516,30 @@ if has_match '^hushh-webapp/(lib/theme/|__tests__/lib/theme-accent)'; then
   ran=1
 fi
 
-# The shared bottom-sheet primitive.
-#
-# `components/ui/sheet.tsx` is imported by ten surfaces and matched NO pack at
-# all, so a change to the one component that decides whether a phone sheet can
-# be dragged away -- and whether its close button is reachable underneath the
-# drag handle -- ran zero tests on a pull request. Both of those have been real
-# defects.
-#
-# `shared-sheet-consumers.contract.test.tsx` is reachable from the One Location
-# pack too, but only when a file under components/one-location/ changes. A
-# change confined to the primitive itself reaches it only through here.
-if has_match '^hushh-webapp/(components/ui/sheet\.tsx|__tests__/components/(bottom-sheet-drag-dismiss|shared-sheet-consumers))'; then
+# The contract discovers consumers by import, including brand-new surfaces.
+# Check only changed sources, on both sides so removing the last import counts.
+# Do not classify otherwise unknown files as browser-safe in the browser plan.
+shared_sheet_consumer_changed() {
+  [ "$WEB_TARGETED_PLAN_ONLY" = 0 ] && [ "$WEB_TARGETED_PART" != browser ] || return 1
+  local path revision pattern="[\"']@/components/ui/sheet[\"']"
+  local -a sources=()
+  while IFS= read -r path; do
+    case "$path" in
+      hushh-webapp/*.[jt]s|hushh-webapp/*.[jt]sx|hushh-webapp/*.[cm][jt]s) sources+=("$path") ;;
+    esac
+  done <<<"$CHANGED_FILE_LIST"
+  [ "${#sources[@]}" -gt 0 ] || return 1
+
+  # Only a definite no-match (exit 1) may skip the pack. Treat paths like
+  # [slug] literally, and include new local files before they are staged.
+  for revision in --untracked "${WEB_TARGETED_BASE_SHA:-HEAD}"; do
+    git -C "$REPO_ROOT" --literal-pathspecs grep -q -E -e "$pattern" "$revision" -- "${sources[@]}" && return 0
+    [ "$?" -eq 1 ] || return 0
+  done
+  return 1
+}
+
+if has_match '^hushh-webapp/(components/ui/sheet|__tests__/components/(bottom-sheet-drag-dismiss|shared-sheet-consumers))' || shared_sheet_consumer_changed; then
   run_full_suite_check "bottom sheet" npm run verify:bottom-sheet
   ran=1
 fi

@@ -64,7 +64,7 @@ describe("Consent Center history event labels", () => {
     );
     expect(
       formatLifecycleEventLabel({ action: null, status: "approved" } as never),
-    ).toBe("Approved");
+    ).toBe("Allowed");
     expect(formatLifecycleEventLabel({} as never)).toBe("Consent event");
   });
 });

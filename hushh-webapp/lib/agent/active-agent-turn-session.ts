@@ -23,6 +23,7 @@ export type ActiveAgentTurnSession<TMessage = unknown> = {
 const sessionsByOwner = new Map<string, ActiveAgentTurnSession<unknown>>();
 const listenersByOwner = new Map<string, Set<() => void>>();
 let sessionListenersRegistered = false;
+let renewingVaultSession: { ownerId: string; previousEpoch: number } | null = null;
 
 function ensureSessionListeners(): void {
   if (sessionListenersRegistered || typeof window === "undefined") return;
@@ -36,6 +37,15 @@ function ensureSessionListeners(): void {
       typeof vaultEpochModule.subscribeVaultSessionEpoch === "function"
     ) {
       vaultEpochModule.subscribeVaultSessionEpoch(() => {
+        if (renewingVaultSession) {
+          const { ownerId, previousEpoch } = renewingVaultSession;
+          for (const [id, entry] of [...sessionsByOwner.entries()]) {
+            if (id !== ownerId || entry.vaultEpoch !== previousEpoch) {
+              clearActiveAgentTurnSession(id, { reason: "vault_epoch_changed" });
+            }
+          }
+          return;
+        }
         clearActiveAgentTurnSession(undefined, { reason: "vault_epoch_changed" });
       });
     }
@@ -156,6 +166,42 @@ export function subscribeActiveAgentTurnSession(
       listenersByOwner.delete(ownerId);
     }
   };
+}
+
+export function beginVaultTokenRenewalForActiveTurn(
+  ownerId: string,
+  previousEpoch: number,
+): () => void {
+  renewingVaultSession = { ownerId, previousEpoch };
+  return () => {
+    if (
+      renewingVaultSession &&
+      renewingVaultSession.ownerId === ownerId &&
+      renewingVaultSession.previousEpoch === previousEpoch
+    ) {
+      renewingVaultSession = null;
+    }
+  };
+}
+
+export function renewActiveAgentTurnSession(input: {
+  userId: string;
+  previousEpoch: number;
+}): void {
+  const entry = sessionsByOwner.get(input.userId);
+  if (!entry || entry.ownerId !== input.userId || entry.vaultEpoch !== input.previousEpoch) {
+    return;
+  }
+  const nextEpoch =
+    typeof vaultEpochModule.snapshotVaultSessionEpoch === "function"
+      ? vaultEpochModule.snapshotVaultSessionEpoch()
+      : input.previousEpoch;
+  if (nextEpoch === entry.vaultEpoch) return;
+  sessionsByOwner.set(input.userId, {
+    ...entry,
+    vaultEpoch: nextEpoch,
+  });
+  notify(input.userId);
 }
 
 export function clearActiveAgentTurnSession(

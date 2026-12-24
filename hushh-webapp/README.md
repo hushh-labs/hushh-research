@@ -43,7 +43,7 @@ The container and web CI baseline use Node 24; report tooling requires Node 22.1
 | `/one` | Agent directory and owner workspace |
 | `/one/setup` | Hosting, one provider-aware AI step and account setup |
 | `/one/files` | Files explorer; capabilities follow placement and installed support |
-| `/one/kai` | Finance workspace; query tabs select market, portfolio or analysis |
+| `/one/finance` | Finance workspace; query tabs select market, portfolio or analysis |
 
 The [route contracts](../docs/development/contracts/route-contracts.md) own the
 complete inventory, Back hierarchy and compatibility redirects. Do not create a

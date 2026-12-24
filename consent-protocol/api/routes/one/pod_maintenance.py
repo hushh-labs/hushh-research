@@ -132,12 +132,12 @@ async def gmail_notification_job(
     try:
         bell: _GmailNotificationWork = doorbell if doorbell is not None else pod_gmail_doorbell()
         watch = await bell.renew_if_due()
-        if watch.get("status") not in {"watching", "watch_current"}:
+        if watch.get("status") not in {"watching", "watch_current", "watch_partial"}:
             return watch
         catch_up_all = getattr(bell, "catch_up_all", None)
         if callable(catch_up_all):
             result: dict[str, Any] = await catch_up_all()
-            return result
+            return watch if watch.get("status") == "watch_partial" else result
         return await bell.catch_up()
     except Exception as exc:  # noqa: BLE001 - failed work remains durable for bounded retry
         logger.info("pod_maintenance.gmail_deferred reason=%s", type(exc).__name__)

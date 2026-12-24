@@ -236,11 +236,12 @@ def test_source_projection_cannot_impersonate_other_authorizations(receipt_field
         ),
     ],
 )
+@pytest.mark.parametrize("operation", ["update", "merge"])
 def test_unlocked_task_receipt_is_limited_to_its_own_existing_private_collection(
-    mode, writer, expected_error
+    mode, writer, expected_error, operation
 ):
     payload = _plan(
-        operation="update",
+        operation=operation,
         proposed_domain="one_todos",
         writer_id=writer,
         source_scope_handle="s_abcdefabcdef",

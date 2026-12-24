@@ -73,13 +73,13 @@ vi.mock("@/lib/pkm/pkm-domain-resource", () => ({
     refresh: async () => ({ data: plaidState.financialData }),
   }),
 }));
-vi.mock("@/lib/kai/plaid-vault/vault-sync", () => ({
+vi.mock("@/lib/finance/plaid-vault/vault-sync", () => ({
   connectVaultPlaid: plaidState.connect,
   refreshVaultConnections: plaidState.refresh,
   vaultConnections: (financial: Record<string, unknown> | null | undefined) =>
     ((financial?.connections_v1 as Record<string, unknown> | undefined) ?? {}),
 }));
-vi.mock("@/lib/kai/plaid-vault/wiki-posture-sync", () => ({
+vi.mock("@/lib/finance/plaid-vault/wiki-posture-sync", () => ({
   syncPlaidPostureToPersonalWikiBestEffort: plaidState.wikiSync,
 }));
 

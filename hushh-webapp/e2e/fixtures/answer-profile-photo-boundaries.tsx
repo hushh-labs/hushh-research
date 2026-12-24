@@ -3,6 +3,10 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
+export { isMarketInsightsEmptyError, MarketNewsSnapshotChangedError } from "@/lib/services/market-errors";
+
+export const VaultContext = createContext<ReturnType<typeof useVault> | null>(null);
+
 export const PHOTO_REQUESTER = "synthetic-photo-requester";
 let token = PHOTO_REQUESTER;
 type Session = { uid: string; unlocked: boolean; generation: number };

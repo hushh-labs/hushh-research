@@ -25,7 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useOwnerPresentationState } from "@/hooks/use-owner-presentation-state";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES, normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { useProfilePanePresentation } from "@/lib/navigation/use-profile-pane-presentation";
@@ -47,7 +47,13 @@ function summarizeOrigins(origins: string[]): string {
   return `${primary} +${origins.length - 1} more`;
 }
 
-export function WebsiteLoginsWorkspace({ searchQuery = "" }: { searchQuery?: string } = {}) {
+export function WebsiteLoginsWorkspace({
+  searchQuery = "",
+  secondaryAddAction = false,
+}: {
+  searchQuery?: string;
+  secondaryAddAction?: boolean;
+} = {}) {
   const model = useWebsiteLogins();
   const { userId } = useAuth();
   const { vaultKey, vaultOwnerToken } = useVault();
@@ -190,7 +196,8 @@ export function WebsiteLoginsWorkspace({ searchQuery = "" }: { searchQuery?: str
           <div className="flex items-center gap-1.5">
             <Button
               type="button"
-              size="compact"
+              variant={secondaryAddAction ? "secondary" : "default"}
+              size={secondaryAddAction ? "action" : "flow"}
               disabled={actionsDisabled}
               onClick={() => setEditor({ item: null, input: null })}
               data-voice-control-id="website-login-add"

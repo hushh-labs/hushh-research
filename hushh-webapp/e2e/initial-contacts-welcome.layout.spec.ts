@@ -36,7 +36,7 @@ test.beforeAll(async () => {
     oxc: { jsx: { runtime: "automatic", development: false } },
     resolve: { alias: [
       ...["@/lib/firebase/auth-context", "@/lib/vault/vault-context", "@/components/vault/vault-lock-guard", "@/components/app-ui/native-test-beacon", "@/lib/capacitor/native-navigation", "@/lib/navigation/back-layers", "@/lib/auth/session-owner", "@/lib/agent/one-conversation-session", "@/lib/services/initial-contacts-onboarding-service", "./initial-contacts-bridge", "@/components/connect/circles/connect-circle-actions", "@/lib/one-location/service", "@/lib/services/referral-service", "@/lib/connect/invite-to-one", "@/lib/share/share-link", "@/lib/contacts/use-contact-invitations", "@/components/connections/contact-invitation-sheet", "@/components/one-location/redesign/circles/circle-grow-actions", "next/navigation"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/initial-contacts-welcome-boundaries.tsx") })),
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
@@ -98,7 +98,7 @@ for (const width of [320, 393, 1440]) {
     await expect(page.getByRole('heading', { name: 'Welcome to One, Aarav.' })).toBeVisible();
     await expect(page.getByLabel('Verified advisor')).toHaveCount(1);
     const font = await page.locator('.oc-root').evaluate((el) => getComputedStyle(el).fontFamily);
-    expect(font).toContain('Plus Jakarta Sans');
+    expect(font).toContain('Google Sans Flex');
     const poster = page.locator('.oc-art-mascot');
     await expect.poll(() => poster.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     const proceed = page.getByRole('button', { name: 'Continue to One', exact: true });
@@ -131,8 +131,19 @@ for (const width of [320, 393, 1440]) {
     await page.getByRole('button', { name: 'Trusted, Choose' }).click();
     const trusted = page.getByRole('dialog', { name: 'Your trusted people' });
     await expect(trusted).toBeVisible();
-    await trusted.getByRole('button', { name: 'Choose trusted people' }).click();
-    await expect(page.getByRole('button', { name: 'Close people picker' })).toBeVisible();
+    const choose = trusted.getByRole('button', { name: 'Choose trusted people' });
+    const picker = page.getByRole('button', { name: 'Close people picker' });
+    await page.evaluate(() => { (window as Window & { __trustedFails?: boolean }).__trustedFails = true; });
+    await choose.click();
+    await expect(page.getByText('Could not open Trusted. Try again.')).toBeVisible();
+    await expect(picker).toHaveCount(0);
+    await page.evaluate(() => { (window as Window & { __trustedFails?: boolean }).__trustedFails = false; });
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 10_000 });
+    await choose.click();
+    await expect(picker).toBeVisible();
+    // A toast mounts a moment after the picker, so an instant check can miss it.
+    await page.waitForTimeout(500);
+    expect(await page.locator('[data-sonner-toast]').count()).toBe(0);
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:back', { detail: 3 })));
     await expect(page.getByRole('button', { name: 'Close people picker' })).toHaveCount(0);
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:back', { detail: 2 })));
@@ -141,7 +152,7 @@ for (const width of [320, 393, 1440]) {
     await page.getByRole('button', { name: 'Invite someone, Invite' }).click();
     const invite = page.getByRole('dialog', { name: 'Invite someone' });
     await expect(invite.getByText('ABCD2345', { exact: true })).toBeVisible();
-    await expect(invite.getByRole('button', { name: 'Share circle link' })).toBeDisabled();
+    await expect(invite.getByRole('button', { name: 'Share Contacts link' })).toBeDisabled();
     await expect(invite.locator('.oc-invite-card').first().getByRole('button', { name: 'Invite' })).toBeEnabled();
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:back', { detail: 2 })));
     await proceed.click();

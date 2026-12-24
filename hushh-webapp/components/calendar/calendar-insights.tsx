@@ -8,8 +8,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Bar, BarChart, XAxis } from "recharts";
 import { ChevronLeft, ChevronRight, FileText, CameraIcon as Video, ExternalLink, Search } from "@/components/icons";
-import { SectionCard } from "@/lib/morphy-ux/ui/surface-primitives";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SectionCard } from "@hushh/morphy/ui/surface-primitives";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CHART_TOOLTIP_TRIGGER, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
@@ -18,7 +18,6 @@ import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vau
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { CalendarInsightsRequestError, CalendarInsightsService, safeMeetingProviderUrl, type CalendarInsights as Overview, type MeetingLibrary, type MeetingDetail, type Meeting, type MeetingArtifact, type MeetingSource, type MeetingRequestOutcome, type VerifiedMeetingSelection } from "@/lib/services/calendar-insights-service";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
-import { Skeleton } from "@/components/ui/skeleton";
 import { CalendarDateNavigation } from "./calendar-date-navigation";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { CalendarFollowups } from "./calendar-followups";
@@ -63,8 +62,8 @@ export function Artifact({ item, onOpen, onDownload }: { item: MeetingArtifact; 
   </div>;
 }
 
-export function CalendarInsights({ userId, account, today, zone, connectionRevision, refreshRevision = 0, refreshControl = "inline", initialLibrary, getIdToken, getVaultOwnerToken = noVaultToken, onAllowMeetingFiles, onFollowupMailConnect, onReviewFollowupMeeting, followupRequestId, onFollowupIntentHandled }: {
-  userId: string; account: GoogleCalendarAccount; today: string; zone: string;
+export function CalendarInsights({ userId, account, today, zone, connectionRevision, refreshRevision = 0, refreshControl = "inline", webOnly = false, privateOwner = false, initialLibrary, getIdToken, getVaultOwnerToken = noVaultToken, onAllowMeetingFiles, onFollowupMailConnect, onReviewFollowupMeeting, followupRequestId, onFollowupIntentHandled, embedded, showFollowups, onClose }: {
+  userId: string; account: GoogleCalendarAccount; today: string; zone: string; webOnly?: boolean; privateOwner?: boolean;
   connectionRevision?: number; refreshRevision?: number; refreshControl?: "inline" | "external"; initialLibrary?: CalendarMeetingReturnContext | null;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null; recoverVaultOwnerToken?: () => Promise<string | null>;
   onAllowMeetingFiles?: (accountId: string, context: CalendarMeetingReturnContext) => void;
@@ -72,10 +71,14 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
   onReviewFollowupMeeting?: (request: FollowupRequest, startAt: string, endAt: string, timeZone: string) => void;
   followupRequestId?: string | null;
   onFollowupIntentHandled?: () => void;
+  embedded?: boolean;
+  showFollowups?: boolean;
+  onClose?: () => void;
 }) {
-  const nativeEnabled = useNativeCalendarEnabled();
+  const nativeLayerEnabled = useNativeCalendarEnabled();
+  const nativeEnabled = nativeLayerEnabled && !webOnly;
   const [nativePage, setNativePage] = useState({ key: "", page: 0 });
-  const [view, setView] = useState<"overview" | "followups" | "library" | "meeting">(initialLibrary ? "library" : "overview");
+  const [view, setView] = useState<"overview" | "followups" | "library" | "meeting">(embedded && (followupRequestId || showFollowups) ? "followups" : initialLibrary || embedded ? "library" : "overview");
   const [day, setDay] = useState(initialLibrary?.day || today);
   const previousToday = useRef(today);
   useEffect(() => {
@@ -197,12 +200,14 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
     if (view === "meeting") {
       setView("library"); setSelected(null);
       requestAnimationFrame(() => rowRefs.current.get(lastSelectedId.current || "")?.focus());
+    } else if (embedded) {
+      onClose?.();
     } else {
       setView("overview");
       if (view === "library") requestAnimationFrame(() => entryRef.current?.focus());
     }
     return true;
-  }, [view]);
+  }, [view, embedded, onClose]);
   useBackLayer("/one/calendar", view === "meeting" ? 2 : view === "library" || view === "followups" ? 1 : 0, back);
 
   useEffect(() => {
@@ -219,8 +224,8 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
         if (!valid()) return;
         if (view === "overview") {
           const value = await coalescedInsightsRead(overviewKey, controller.signal, signal =>
-            CalendarInsightsService.read<Overview>("insights",
-              { date: day, time_zone: zone, account_id: account.account_id }, idToken, signal));
+            privateOwner ? CalendarInsightsService.privateOverview({ date: day, time_zone: zone, account_id: account.account_id }, signal)
+              : CalendarInsightsService.read<Overview>("insights", { date: day, time_zone: zone, account_id: account.account_id }, idToken, signal));
           if (valid()) {
             setOverviewState({ key: overviewKey, value });
             storeInsightsSnapshot(overviewKey, value);
@@ -341,7 +346,7 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
     };
     void load();
     return () => controller.abort();
-  }, [requestKey, canRefresh, view, selected, day, zone, account.account_id, cursor, query, filter, epoch, libraryKey, overviewKey, getVaultOwnerToken, setDetail, setOutcomes, userId]);
+  }, [requestKey, canRefresh, view, selected, day, zone, account.account_id, cursor, query, filter, epoch, libraryKey, overviewKey, getVaultOwnerToken, setDetail, setOutcomes, userId, privateOwner]);
 
   const changeDay = (next: string) => {
     setDay(next); setSelected(null); setDetail(null); setCursor(null);
@@ -470,7 +475,7 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
   const errorCard = error ? <SectionCard><p role="alert" className={styles.muted}>{error}</p><CalendarCompactAction onClick={refresh}>Try again</CalendarCompactAction></SectionCard> : null;
 
   const renderPresentation = (followups: ReactNode, followupSection?: CalendarNativeSection, followupCovered = false) => {
-  const content = <div className={styles.insights} data-connect-type-scale="page" data-view={view} aria-busy={loading}>
+  const content = <div className={styles.insights} data-one-type-scale="16-14-12" data-connect-type-scale="page" data-view={view} aria-busy={loading}>
     {refreshControl === "inline" ? <div className="flex justify-end"><Button variant="ghost" size="compact" className={presentationStyles.utility}
       disabled={loading || !canRefresh} onClick={() => { refreshBudget.current = 5; autoAdvance.current = 0; refresh(); }}>Refresh</Button></div> : null}
     {!canRefresh ? <p role="status" className={styles.muted}>Updates paused while this page is hidden or offline.</p> : null}
@@ -481,15 +486,16 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
     {view === "overview" ? <>
       {loading && !overview ? <p role="status" className={styles.muted}>Checking Insights…</p> : null}
       {errorCard}
+      {webOnly ? <h2 className={styles.heading}>{account.google_email}</h2> : null}
       <SectionCard title="Executive snapshot" description="This week · scheduled time, not attendance statistics">
-        {overview ? <><div className={styles.metrics}><div><strong>{overview.meeting_count}</strong><span>Scheduled events</span></div><div><strong>{hours(overview.meeting_minutes)}</strong><span>Scheduled time</span></div><div><strong>{hours(overview.recurring.reduce((sum, row) => sum + row.minutes, 0))}</strong><span>Recurring time</span></div></div>{!overview.complete ? <p className={styles.muted}>Partial calendar coverage. Totals include only loaded events.</p> : null}</> : error ? <p className={styles.muted}>Snapshot unavailable.</p> : <Skeleton aria-label="Snapshot loading" className="h-16 w-full" />}
+        {overview ? <><div className={styles.metrics}><div><strong>{overview.meeting_count}</strong><span>Scheduled events</span></div><div><strong>{hours(overview.meeting_minutes)}</strong><span>Scheduled time</span></div><div><strong>{hours(overview.recurring.reduce((sum, row) => sum + row.minutes, 0))}</strong><span>Recurring time</span></div></div>{!overview.complete ? <p className={styles.muted}>Partial calendar coverage. Totals include only loaded events.</p> : null}</> : null}
       </SectionCard>
-      <SectionCard title="Your week at a glance">
-        {overview ? <ChartContainer className={`${styles.chart} h-40 w-full`} config={{ minutes: { label: "Scheduled minutes", color: "var(--app-accent)" } }}><BarChart accessibilityLayer data={overview.days}><XAxis dataKey="date" tickFormatter={value => new Date(String(value) + "T12:00:00").toLocaleDateString(undefined, { weekday: "short" })} tickLine={false} axisLine={false} /><ChartTooltip trigger={CHART_TOOLTIP_TRIGGER} content={<ChartTooltipContent className={styles.chartTooltip} labelClassName={styles.rowTitle} />} /><Bar dataKey="minutes" fill="var(--color-minutes)" radius={[4, 4, 0, 0]} isAnimationActive={false} /></BarChart></ChartContainer> : error ? <p className={styles.muted}>Weekly chart unavailable.</p> : <Skeleton className="h-40 w-full" />}
-      </SectionCard>
+      {overview ? <SectionCard title="Your week at a glance">
+        {overview ? <ChartContainer className={`${styles.chart} h-40 w-full`} config={{ minutes: { label: "Scheduled minutes", color: "var(--app-accent)" } }}><BarChart accessibilityLayer data={overview.days}><XAxis dataKey="date" tickFormatter={value => new Date(String(value) + "T12:00:00").toLocaleDateString(undefined, { weekday: "short" })} tickLine={false} axisLine={false} /><ChartTooltip trigger={CHART_TOOLTIP_TRIGGER} content={<ChartTooltipContent className={styles.chartTooltip} labelClassName={styles.rowTitle} />} /><Bar dataKey="minutes" fill="var(--color-minutes)" radius={[4, 4, 0, 0]} isAnimationActive={false} /></BarChart></ChartContainer> : null}
+      </SectionCard> : null}
       <SectionCard title="Schedule risks"><p>{overview ? String(overview.overlaps) + " overlapping pairs · " + String(overview.back_to_back) + " back-to-back pairs" : "Schedule risks have not been checked."}</p><p className={styles.muted}>Based on scheduled, timed events in calendars you can read.</p></SectionCard>
       <SectionCard title="Recurring commitments">{overview?.recurring.length ? overview.recurring.map((row, index) => <div className={styles.row} key={index}><span className={`${styles.copy} ${styles.rowTitle}`}>{row.title}</span><span className={styles.muted}>{hours(row.minutes)}/week</span></div>) : <p className={styles.muted}>No recurring commitments in the loaded events.</p>}</SectionCard>
-      <button ref={entryRef} type="button" className={styles.entry} onClick={() => { autoAdvance.current = 0; setCursor(null); setView("library"); }}><span className={styles.icon}><Video className="size-5" /></span><span className={styles.copy}><strong>Recordings &amp; Notes</strong><span className={styles.muted}>Find recordings and notes by meeting day</span></span><ChevronRight className="size-4" /></button>
+      {!privateOwner ? <button ref={entryRef} type="button" className={styles.entry} onClick={() => { autoAdvance.current = 0; setCursor(null); setView("library"); }}><span className={styles.icon}><Video className="size-5" /></span><span className={styles.copy}><strong>Recordings &amp; Notes</strong><span className={styles.muted}>Find recordings and notes by meeting day</span></span><ChevronRight className="size-4" /></button> : null}
     </> : view === "followups" ? null : view === "library" ? <>
       <div><h2 className={styles.heading}>Recordings &amp; Notes</h2><p className={styles.muted}>Every timed meeting on this day, with file access checked separately.</p></div>
       <CalendarDateNavigation date={day} today={today} onChange={changeDay} label="Recording and notes date" />
@@ -585,7 +591,7 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
       days: overview?.days.map(day => ({ date: day.date, minutes: day.minutes, meetings: day.meetings, label: new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" }) })) ?? [] } : undefined}
     webChild={view === "meeting" || view === "followups" || followupCovered} fallback={content} />;
   };
-  if (view !== "overview" && view !== "followups") return renderPresentation(null);
+  if (privateOwner || view !== "overview" && view !== "followups") return renderPresentation(null);
   const followups = <CalendarFollowups
     key={`${userId}:${account.account_id}:${connectionRevision}:${account.grant_generation}:${account.provider_subject_sha256}`}
     userId={userId} accountId={account.account_id} accountEmail={account.google_email || "this account"}

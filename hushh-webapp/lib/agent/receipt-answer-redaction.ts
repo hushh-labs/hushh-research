@@ -6,6 +6,8 @@ export const RECEIPT_ANSWER_UNFINISHED_TEXT = "Receipt analysis ended before it 
 const PORTFOLIO_ANSWER_REDACTED_TEXT = "A private portfolio answer was shown for that turn. Ask again to read the portfolio.";
 const PORTFOLIO_ANSWER_UNFINISHED_TEXT = "The portfolio read ended before it finished. Ask again.";
 export const TURN_STOPPED_TEXT = "Stopped.";
+/** A step that had already started cannot be pulled back, so Stop never claims it did nothing. */
+export const TURN_STOPPED_STEP_UNCERTAIN_TEXT = "Stopped. The step that was running may have finished.";
 export const TURN_DETACHED_STOPPED_TEXT = "Stopped before replying. Try again.";
 /** Active unlocked session visibility window for private portfolio/receipt turns. */
 export const RECEIPT_PRIVATE_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -43,9 +45,17 @@ export function isReceiptPrivateVisible(
 }
 const STOPPED_TEXTS = new Set([
   TURN_STOPPED_TEXT,
+  TURN_STOPPED_STEP_UNCERTAIN_TEXT,
   TURN_DETACHED_STOPPED_TEXT,
   "Agent turn canceled.",
 ]);
+/** What a stopped reply says: its partial text, and whether the running step may have finished. */
+export function stoppedReplyText(text: string, stepMayHaveFinished?: boolean): string {
+  if (!stepMayHaveFinished) return text || TURN_STOPPED_TEXT;
+  return text && !STOPPED_TEXTS.has(text)
+    ? `${text}\n\n${TURN_STOPPED_STEP_UNCERTAIN_TEXT}`
+    : TURN_STOPPED_STEP_UNCERTAIN_TEXT;
+}
 const RECEIPT_SETUP_ID = ":receipt-setup";
 
 type Entry = { id: string; experience: unknown };
@@ -86,6 +96,23 @@ export function redactReceiptAnswer<T extends ReceiptTurnMessage>(message: T): T
   const unavailable = cards.some(entry => setupState(entry) === "sync_required" || setupState(entry) === null);
   const portfolio = message.receiptPrivate?.kind === "portfolio";
   const account = message.receiptPrivate?.kind === "account";
+  // Owner-encrypted Private Pod portfolio answers stay readable across reload and
+  // chat switches once finished (raw tool payloads remain redacted server-side).
+  if (
+    portfolio &&
+    message.status === "done" &&
+    !unavailable &&
+    !STOPPED_TEXTS.has(message.text) &&
+    Boolean(message.text?.trim())
+  ) {
+    return {
+      ...message,
+      receiptRedacted: false,
+      errorNotice: undefined,
+      structuredExperiences: withoutSyncingReceiptCard(message.structuredExperiences),
+      streamEvents: [],
+    };
+  }
   const completedText = account ? "A private account answer was shown for that turn. Ask again to read your account." : portfolio ? PORTFOLIO_ANSWER_REDACTED_TEXT : RECEIPT_ANSWER_REDACTED_TEXT;
   const unfinishedText = account ? "The account read ended before it finished. Ask again." : portfolio ? PORTFOLIO_ANSWER_UNFINISHED_TEXT : RECEIPT_ANSWER_UNFINISHED_TEXT;
   const text = message.status === "error" ? message.errorNotice ?? (account || portfolio ? unfinishedText : message.text)

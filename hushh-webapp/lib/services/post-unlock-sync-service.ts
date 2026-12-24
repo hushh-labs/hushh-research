@@ -1,6 +1,6 @@
 "use client";
 
-import { KaiProfileSyncService } from "@/lib/services/kai-profile-sync-service";
+import { KaiProfileSyncService } from "@/lib/services/finance-profile-sync-service";
 
 /**
  * Syncs pre-vault onboarding data to the encrypted PKM after vault unlock.

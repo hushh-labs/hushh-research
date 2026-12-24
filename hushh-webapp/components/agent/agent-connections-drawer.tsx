@@ -40,14 +40,30 @@ import { useNativePanelPresentation } from "@/lib/capacitor/native-panel-present
 const selector =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-// A drawer with Connectors returns to that control. Keep the chat-only
-// fallback separate so DOM order cannot focus Search ahead of Connectors.
+function isEditableFocusTarget(element: Element | null): boolean {
+  if (!(element instanceof HTMLElement)) return false;
+  return (
+    element.tagName === "INPUT" ||
+    element.tagName === "TEXTAREA" ||
+    element.isContentEditable
+  );
+}
+
+// A drawer with Connectors returns to that control. Keep each fallback in its
+// own querySelector call and never auto-focus an editable input/textarea on
+// drawer open so mobile browsers do not pop the software keyboard before the
+// user taps Search.
 function focusHistoryControl(panel: HTMLElement | null) {
-  const target = panel?.querySelector<HTMLElement>("[data-chat-connectors-button]:enabled")
-    ?? panel?.querySelector<HTMLElement>(
-      '[data-chat-new-button]:enabled, input[type="search"]:enabled, [data-agent-history-controls] > button:enabled',
-    );
-  target?.focus({ preventScroll: true });
+  if (!panel) return;
+  const target =
+    panel.querySelector<HTMLElement>("[data-chat-connectors-button]:enabled") ??
+    panel.querySelector<HTMLElement>("[data-chat-new-button]:enabled") ??
+    panel.querySelector<HTMLElement>("[data-agent-history-close]:enabled") ??
+    panel.querySelector<HTMLElement>("[data-agent-history-close] button:enabled") ??
+    panel.querySelector<HTMLElement>("[data-agent-history-controls] > button:enabled") ??
+    panel.querySelector<HTMLElement>("[data-agent-history-controls] button:enabled") ??
+    panel;
+  target.focus({ preventScroll: true });
 }
 
 export type ConnectionsDrawerMode = "chats" | "connections";
@@ -181,7 +197,10 @@ export function AgentConnectionsDrawer({
     // commit. Transfer focus before paint, not after a later animation frame,
     // so a second Escape cannot be delivered to the retired child.
     if (active instanceof HTMLElement && active.closest("[hidden], [inert]")) {
-      focused()[0]?.focus({ preventScroll: true });
+      const target =
+        focused().find((element) => !isEditableFocusTarget(element)) ??
+        drawer.current;
+      target?.focus({ preventScroll: true });
     }
   }, [historyDisplayed, mode, externalModalOpen]);
   useEffect(() => {
@@ -219,16 +238,30 @@ export function AgentConnectionsDrawer({
   useEffect(() => {
     if (!historyOpen) return;
     const escape = (event: globalThis.KeyboardEvent) => {
+      if (!historyActive.current || event.defaultPrevented || modalActive.current) return;
+      const target = event.target;
+      if (event.key === "Escape") {
+        // Yield to higher-layer Radix portals and to the drawer's own React
+        // onKeyDown handler (e.g., clearing a non-empty search query first).
+        if (
+          target instanceof Element &&
+          (target.closest(
+            '[data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="alert-dialog-content"], [data-radix-popper-content-wrapper], [role="menu"], [role="listbox"]',
+          ) ||
+            drawer.current?.contains(target))
+        ) {
+          return;
+        }
+        event.preventDefault();
+        onOpenChange(false);
+        return;
+      }
       // Recover only the brief focus gap while entering/switching views. Some
       // engines retain the authored trigger until the body's entry completes.
-      // An Escape originating in a provider/Radix portal must not also close
-      // this drawer when that portal disposes itself during the same event.
-      if (!historyActive.current || event.defaultPrevented || modalActive.current) return;
-      const inFocusGap = event.target === document.body ||
-        event.target === document.documentElement ||
-        event.target === triggerRef.current || event.target === returnFocus.current;
+      const inFocusGap = target === document.body ||
+        target === document.documentElement ||
+        target === triggerRef.current || target === returnFocus.current;
       if (!inFocusGap) return;
-      if (event.key === "Escape") onOpenChange(false);
       if (event.key === "Tab") {
         event.preventDefault();
         const elements = focused();
@@ -256,7 +289,7 @@ export function AgentConnectionsDrawer({
       event.preventDefault();
       return;
     }
-    if (event.shiftKey && document.activeElement === first) {
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === drawer.current)) {
       event.preventDefault();
       last?.focus();
     } else if (!event.shiftKey && document.activeElement === last) {
@@ -383,6 +416,7 @@ export function AgentConnectionsDrawer({
           <div
             ref={attachNativePanel}
             role="dialog"
+            tabIndex={-1}
             data-agent-history-drawer
             data-native-panel-group="history"
             data-state={historyDisplayed ? "open" : "closed"}
@@ -396,7 +430,7 @@ export function AgentConnectionsDrawer({
             className={cn(
               // Shares the exact mirrored Left/Right side-pane geometry and GPU
               // compositor curve with ProfilePane via side-pane-surface.ts.
-              "fixed z-(--z-sheet)",
+              "fixed z-(--z-sheet) focus:outline-none",
               sidePaneRetainedClassName("left", historyDisplayed),
             )}
           >

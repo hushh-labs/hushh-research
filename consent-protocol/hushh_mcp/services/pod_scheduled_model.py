@@ -86,6 +86,10 @@ def _selected(selection: AiSelection, default_model: str, floor: int) -> Schedul
         from hushh_mcp.runtime_providers.owner_openai import OPENAI_API_BASE_URL
 
         destination = {"endpoint": OPENAI_API_BASE_URL, "transport": "api_key"}
+    elif provider == "anthropic":
+        from hushh_mcp.runtime_providers.owner_anthropic import ANTHROPIC_API_BASE_URL
+
+        destination = {"endpoint": ANTHROPIC_API_BASE_URL, "transport": "api_key"}
     elif provider == "gemini":
         destination = {"transport": transport}
         if transport == "vertex_api_key":
@@ -194,6 +198,28 @@ def _default(default_provider: str, default_model: str, floor: int) -> Scheduled
     )
 
 
+def _followed_model(
+    provider: str, default_model: str, expected: ScheduledModelBinding | None
+) -> str:
+    """The model work runs on when no sealed selection names one.
+
+    New work takes the owner's current choice. Approved work keeps the exact model it
+    was approved on while that model is still offered, so a new default or a different
+    chat choice neither stops it nor moves it to a model the owner did not approve.
+    """
+    from hushh_mcp.runtime_providers.model_catalog import is_selectable_text_model
+    from hushh_mcp.services.pod_text_model import owner_text_model
+
+    if (
+        provider == "gemini"
+        and expected is not None
+        and expected.provider == "gemini"
+        and is_selectable_text_model(expected.model)
+    ):
+        return str(expected.model)
+    return str(owner_text_model(provider, default_model))
+
+
 async def resolve_scheduled_model(
     log,
     *,
@@ -226,6 +252,7 @@ async def resolve_scheduled_model(
         default_model = str(manifest.model.name or "").strip()
         if not default_model:
             raise ScheduleRefused("SCHEDULE_MODEL_UNAVAILABLE")
+        default_model = _followed_model(default_provider, default_model, expected)
         result = (
             _selected(selection, default_model, floor)
             if selection

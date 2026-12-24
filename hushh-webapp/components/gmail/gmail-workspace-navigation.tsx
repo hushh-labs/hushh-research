@@ -3,27 +3,28 @@
 import type { ReactNode } from "react";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { ROUTES } from "@/lib/navigation/routes";
 
+import styles from "./mail-workspace.module.css";
+
 /**
- * Overview, Follow-ups and Receipts are the three Mail tabs. `kyc` is not one of
+ * Overview and Follow-ups are the two Mail tabs. `kyc` is not one of
  * them: it names the KYC request-and-review screen, which is its own route and
  * is never offered here.
  */
 export type GmailWorkspace = "overview" | "followups" | "receipts" | "kyc";
-export type GmailWorkspaceTab = Exclude<GmailWorkspace, "kyc">;
+export type GmailWorkspaceTab = Exclude<GmailWorkspace, "receipts" | "kyc">;
 
 const OPTIONS = [
   { value: "overview", label: "Overview", href: ROUTES.GMAIL },
   { value: "followups", label: "Follow-ups", href: ROUTES.GMAIL },
-  { value: "receipts", label: "Receipts", href: ROUTES.GMAIL },
 ] as const;
 const TAB_SET_ID = "gmail-workspace";
 
-/** The Mail tab a value selects; `kyc` is not a tab, so it falls back to Overview. */
+/** The Mail tab a value selects. `kyc` is not a tab and `receipts` is an old link, so both open the Overview. */
 export function gmailWorkspaceTab(workspace: GmailWorkspace): GmailWorkspaceTab {
-  return workspace === "kyc" ? "overview" : workspace;
+  return workspace === "followups" ? "followups" : "overview";
 }
 
 export function GmailWorkspaceNavigation({
@@ -35,7 +36,7 @@ export function GmailWorkspaceNavigation({
 }) {
   return (
     <TopBarRouteExtension width="agent">
-      <div data-top-chrome-collapse-consumer="">
+      <div className={styles.navigation} data-top-chrome-collapse-consumer="">
         <TopShellTabs
           ariaLabel="Gmail workspace"
           tabSet={{
@@ -70,6 +71,7 @@ export function GmailWorkspacePanels({
   return (
     <SwipeViews
       disabled
+      instantSelection
       options={OPTIONS}
       tabSetId={TAB_SET_ID}
       activeValue={gmailWorkspaceTab(value)}
@@ -77,11 +79,12 @@ export function GmailWorkspacePanels({
       panelInset="none"
       viewportMinHeight="fill"
       heightMode="active"
+      className={styles.workspacePanels}
     >
       {OPTIONS.map((option) => (
         // Tabs sit side by side in the pager. Each one is cut off at its own edge, so the soft shadow of a
         // card that reaches the edge never shows as a grey strip inside the tab next to it.
-        <div key={option.value} className="space-y-4 overflow-x-clip">
+        <div key={option.value} className={`space-y-4 overflow-x-clip ${styles.workspacePanel}`}>
           {panels[option.value]}
         </div>
       ))}

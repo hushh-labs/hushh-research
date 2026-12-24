@@ -49,6 +49,37 @@ async def test_a_drive_read_uses_the_agents_own_read_token(agent):
     assert {r.url.host for r in google.requests} == {"www.googleapis.com"}
 
 
+async def test_connected_pod_finds_link_with_offered_tools_and_one_metadata_request(agent):
+    from hushh_mcp.one_adk import agent_tree
+    from hushh_mcp.one_adk.workspace_toolsets import DriveToolset
+
+    _, tokens, google = agent
+    link = "https://drive.google.com/open?id=notes"
+    item = {"id": "notes", "name": "Travel notes", "mimeType": "text/plain", "webViewLink": link}
+    google.on("GET", FILES, {"files": [item]})
+    ctx = h.tool_context()
+    (drive,) = [t for t in agent_tree._one_roster_tools() if isinstance(t, DriveToolset)]
+    tools = {tool.name: tool for tool in await drive.get_tools(ctx)}
+    available = await tools["discover_workspace_tools"].run_async(
+        args={"provider": "drive"}, tool_context=ctx
+    )
+    assert available["status"] == "ok"
+    schema = next(t for t in available["tools"] if t["name"] == "search_files")
+    assert "text" in schema["inputSchema"]["properties"]
+    assert not google.requests
+    result = await tools["read_google_drive"].run_async(
+        args={"tool_name": schema["name"], "arguments": {"text": "Travel notes"}},
+        tool_context=ctx,
+    )
+    assert result["status"] == "ok"
+    (match,) = result["result"]["files"]
+    assert (match["id"], match["title"], match["viewUrl"]) == ("notes", "Travel notes", link)
+    (request,) = google.requests
+    assert request.method == "GET" and request.url.path == "/drive/v3/files"
+    assert "Travel notes" in request.url.params["q"] and "alt" not in request.url.params
+    assert tokens.asks and set(tokens.asks) == {("drive", "read")}
+
+
 async def test_a_reconnect_during_a_read_is_never_published(agent, monkeypatch):
     transport = PodDriveRestTransport(h.OWNER_UID)
     real = transport._list_recent_files

@@ -1,7 +1,12 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { resolveMainLocationChoices } from "../main-chat-location";
 
-const directory = vi.hoisted(() => ({ listRecipientsPage: vi.fn(), listCircles: vi.fn(), listCircleMembersPage: vi.fn() }));
+const directory = vi.hoisted(() => ({
+  listRecipientsPage: vi.fn(),
+  listCircles: vi.fn(),
+  listCircleMembersPage: vi.fn(),
+  getNearbyPresence: vi.fn(),
+}));
 vi.mock("@/lib/one-location/service", () => ({ OneLocationService: directory }));
 
 function resolve(people: string[], circles: string[] = []) {
@@ -66,4 +71,84 @@ it("uses recognizable members for identically named Circles and withholds option
   directory.listCircleMembersPage.mockResolvedValue(page("Maya"));
   expect((await resolve([], ["NM"]))[0]).toMatchObject({ requiresSelection: true, exactMatch: false,
     targets: [], unavailableReason: expect.stringContaining("Which connection or differently named Circle") });
+});
+
+it("F33: list_shares includes active live shares, unexpired temporary public links, and active nearby check-in", async () => {
+  const future = new Date(Date.now() + 3_600_000).toISOString();
+  const past = new Date(Date.now() - 3_600_000).toISOString();
+  directory.getNearbyPresence.mockResolvedValueOnce({
+    presence: {
+      id: "presence-1",
+      status: "active",
+      audience: "all_opted_in",
+      radiusMeters: 250,
+      allowConnectionRequests: true,
+      consentVersion: "v1",
+      checkedInAt: new Date().toISOString(),
+      expiresAt: future,
+      placeLabel: "Blue Bottle Coffee",
+    },
+    attendees: [],
+  });
+  const loadState = vi.fn(async () => ({
+    recipients: [],
+    ownerGrants: [
+      {
+        id: "grant-live",
+        ownerUserId: "me",
+        recipientUserId: "priya",
+        recipientDisplayName: "Priya",
+        recipientKeyId: "k1",
+        status: "active",
+        consentScope: "location",
+        capabilityScopes: [],
+        durationHours: 1,
+        expiresAt: future,
+      },
+    ],
+    receivedGrants: [],
+    requests: [],
+    referrals: [],
+    publicInvites: [
+      {
+        id: "pub-active",
+        ownerUserId: "me",
+        status: "active",
+        durationHours: 1,
+        expiresAt: future,
+      },
+      {
+        id: "pub-expired",
+        ownerUserId: "me",
+        status: "active",
+        durationHours: 1,
+        expiresAt: past,
+      },
+      {
+        id: "pub-revoked",
+        ownerUserId: "me",
+        status: "revoked",
+        durationHours: 1,
+        expiresAt: future,
+      },
+    ],
+    publicInviteSubmissions: [],
+    capabilityScopes: [],
+  }));
+  const [choice] = await resolveMainLocationChoices({
+    ownerId: "me",
+    token: "token",
+    loadState,
+    proposal: { id: "who-can-see", action: "list_shares", direction: "outgoing" },
+  });
+  expect(choice?.targets).toHaveLength(3);
+  expect(choice?.targets[0]).toMatchObject({ label: "Priya", grantId: "grant-live" });
+  expect(choice?.targets[1]).toMatchObject({
+    label: "Temporary public link",
+    publicInviteId: "pub-active",
+  });
+  expect(choice?.targets[2]).toMatchObject({
+    label: "Nearby check-in (Blue Bottle Coffee)",
+    nearbyCheckInId: "presence-1",
+  });
 });

@@ -390,6 +390,18 @@ it("keeps a due reminder pending on a mail read failure and retries on resume", 
   expect(screen.queryByTestId("reminder-prompt")).toBeNull();
 });
 
+it("retains the owner's chosen tone when a planned draft becomes due", async () => {
+  const draftPlan = { dueAt: "2020-06-01T08:00:00Z", tone: "Firm", instruction: "Get the signed report" };
+  const watched = { ...task, mailFollowup: { ...promise, watching: false, draftPlan } };
+  mocks.load.mockResolvedValue({ tasks: [watched] });
+  mocks.check.mockResolvedValue({ source: null });
+  mocks.draft.mockResolvedValue({ to: promise.debtor, subject: "Re: Report", body: "Could you send the signed report?" });
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.draft).toHaveBeenCalledWith(box, promise.source, promise.title, expect.anything(), {
+    writing: { tone: "Firm", note: draftPlan.instruction, purpose: "follow_up" },
+  }));
+});
+
 it.each(["open", "fulfilled", "future", "revoked"] as const)(
   "prepares only a due, outstanding draft on its authorized mailbox (%s)", async state => {
     const draftPlan = { dueAt: state === "future" ? "2099-06-01T08:00:00Z" : "2020-06-01T08:00:00Z", instruction: "Ask for the signed copy" };

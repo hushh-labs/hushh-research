@@ -28,9 +28,10 @@ _MESSAGES = {
     OWNER_AI_QUOTA_EXCEEDED: "Your AI provider says this key is out of quota for now.",
 }
 _BRIDGE_ERROR_CODES = frozenset({"BACKGROUND_EXECUTION_ERROR", "EXECUTION_ERROR"})
-_OPENAI_STATUS = re.compile(r"^Error code: (\d{3})\b")
+_OPENAI_STATUS = re.compile(r"(?m)^Error code: (\d{3})\b")
 _GENAI_STATUS = re.compile(r"(?m)^(\d{3}) [A-Z_]+\.")
 _INVALID_KEY_MARKERS = ("api_key_invalid", "api key not valid")
+_QUOTA_MARKERS = ("credit balance is too low",)
 
 
 def _selection_provider() -> Optional[str]:
@@ -67,10 +68,14 @@ def _bridge_refusal(message: str) -> Optional[str]:
     head = message[:1024]
     match = _OPENAI_STATUS.search(head) or _GENAI_STATUS.search(head)
     status = int(match.group(1)) if match else None
-    invalid_key = any(marker in head.lower() for marker in _INVALID_KEY_MARKERS)
+    lowered = head.lower()
+    invalid_key = any(marker in lowered for marker in _INVALID_KEY_MARKERS)
+    quota_exhausted = any(marker in lowered for marker in _QUOTA_MARKERS)
     if status in {401, 403} or (status == 400 and invalid_key):
         return "KEY_REFUSED"
-    return "QUOTA_EXCEEDED" if status == 429 else None
+    if status == 429 or (status == 400 and quota_exhausted):
+        return "QUOTA_EXCEEDED"
+    return None
 
 
 def owner_ai_bridge_error(event: BaseEvent) -> Optional[RunErrorEvent]:

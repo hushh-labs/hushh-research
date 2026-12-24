@@ -4,7 +4,7 @@ export type { PortfolioReportContext } from "@/lib/portfolio-share/report-summar
 
 import { Capacitor } from "@capacitor/core";
 
-import type { DashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
+import type { DashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 import { openExternalUrl } from "@/lib/utils/browser-navigation";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import {

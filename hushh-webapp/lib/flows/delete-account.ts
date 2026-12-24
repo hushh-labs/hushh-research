@@ -36,15 +36,11 @@ import {
   isReportedAccountDeletionFailure,
   isLostVaultPrecommitError,
 } from "./delete-account-outcomes";
-import {
-  ACCOUNT_ERASURE_BANKS_NOT_DISCONNECTED_MESSAGE,
-  AccountErasureBanksNotDisconnectedError,
-  revokeVaultBanksBeforeErasure,
-} from "./delete-account-bank-preflight";
+import { revokeVaultBanksBeforeErasure } from "./delete-account-bank-preflight";
 export {
-  ACCOUNT_ERASURE_BANKS_NOT_DISCONNECTED_MESSAGE,
-  AccountErasureBanksNotDisconnectedError,
+  BANK_REVOCATION_BEFORE_ERASURE_DEADLINE_MS,
   revokeVaultBanksBeforeErasure,
+  type BankRevocationBeforeErasureResult,
 } from "./delete-account-bank-preflight";
 
 export {
@@ -66,9 +62,10 @@ export type DeleteAccountAuthResolution =
  * whether its entry point is Profile or the onboarding shell. Keep the copy
  * and confirmed mutation here so route-local affordances cannot drift.
  */
-export const DELETE_ACCOUNT_DIALOG_TITLE = "Delete account?";
+export const DELETE_ACCOUNT_DIALOG_TITLE = "Delete your account?";
+/** Two lines in total: the title asks, this line says it is permanent and includes memory. */
 export const DELETE_ACCOUNT_DIALOG_DESCRIPTION =
-  "Deletes your account, vault, memory, chats, and connections.";
+  "Everything will be gone forever, including your memory.";
 
 type AccountDeletionSessionUser = Pick<User, "uid" | "getIdToken">;
 export type AccountDeletionOwner = NonNullable<ReturnType<typeof snapshotValidatedAuthSessionPrincipal>>;
@@ -118,7 +115,7 @@ export class AccountDeletionOutcomeUncertainError extends Error {
 export class AccountDeletionPendingError extends Error {
   readonly code = "ACCOUNT_DELETION_PENDING";
   constructor() {
-    super("Cleaning up your account. This continues if you close the app.");
+    super("Deleting your account…");
     this.name = "AccountDeletionPendingError";
   }
 }
@@ -141,7 +138,6 @@ export function isHandledAccountDeletionOutcome(error: unknown): boolean {
     error instanceof AccountDeletionPendingError ||
     error instanceof AccountDeletionInProgressError ||
     error instanceof AccountDeletionNotCompletedError ||
-    error instanceof AccountErasureBanksNotDisconnectedError ||
     isRecoverableAccountDeletionPrecondition(error)
   );
 }
@@ -156,9 +152,6 @@ export function accountDeletionErrorMessage(error: unknown): string {
   }
   if (isRecoverableAccountDeletionPrecondition(error)) {
     return ACCOUNT_DELETION_EXTERNAL_RESOURCES_REQUIRE_DEPROVISIONING_MESSAGE;
-  }
-  if (error instanceof AccountErasureBanksNotDisconnectedError) {
-    return ACCOUNT_ERASURE_BANKS_NOT_DISCONNECTED_MESSAGE;
   }
   return "Failed to delete account. Please try again.";
 }
@@ -302,7 +295,7 @@ export async function executeVerifiedAccountDeletion(params: {
   userId: string;
   vaultOwnerToken: string;
   sessionUser: AccountDeletionSessionUser;
-  /** When the vault is open, its bank connections are revoked at Plaid first. */
+  /** When the vault is open, bank connections are revoked at Plaid on a best-effort basis first. */
   vaultKey?: string | null;
   owner?: AccountDeletionOwner;
   isCurrent?: () => boolean;

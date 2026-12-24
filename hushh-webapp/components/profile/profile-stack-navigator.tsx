@@ -2,13 +2,18 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+import { presentationMotionDuration } from "@/components/app-ui/drawer-motion";
 import { SettingsPresentationProvider } from "@/components/app-ui/settings-ui";
 import { PageHeader } from "@/components/app-ui/page-sections";
-import { useVoiceSurfaceActive } from "@/lib/kai/actions/voice-surface-activity";
+import { useVoiceSurfaceActive } from "@/lib/finance/actions/voice-surface-activity";
 import { cn } from "@/lib/utils";
 
-// Synced with `--motion-stack-duration` in app/globals.css (unified physics).
-const STACK_TRANSITION_MS = 220;
+// The same springs that move a full route, so a drill-in inside Profile and one
+// outside it travel alike.
+const STACK_MOTION_CLASS = {
+  push: "motion-safe:[transition:transform_var(--morphy-spring-route-push-duration)_var(--morphy-spring-route-push-ease),opacity_var(--morphy-spring-route-push-duration)_var(--morphy-spring-route-push-ease)]",
+  pop: "motion-safe:[transition:transform_var(--morphy-spring-route-pop-duration)_var(--morphy-spring-route-pop-ease),opacity_var(--morphy-spring-route-pop-duration)_var(--morphy-spring-route-pop-ease)]",
+} as const;
 
 export type ProfileStackEntry = {
   key: string;
@@ -64,8 +69,10 @@ export function ProfileStackNavigator({
   const wasSurfaceActiveRef = useRef(surfaceActive);
   const [activeIndex, setActiveIndex] = useState(entries.length);
   const [renderedEntries, setRenderedEntries] = useState(entries);
+  const [motion, setMotion] = useState<keyof typeof STACK_MOTION_CLASS>("push");
+  // A pushed screen mounts off to the side first, then this index slides it in.
+  const [enteringIndex, setEnteringIndex] = useState<number | null>(null);
   const pruneTimerRef = useRef<number | null>(null);
-  const entryFrameRef = useRef<number | null>(null);
   const generationRef = useRef(0);
   const requestedEntriesRef = useRef(entries);
   const previousActiveKeyRef = useRef("root");
@@ -75,44 +82,32 @@ export function ProfileStackNavigator({
   useEffect(() => {
     return () => {
       generationRef.current += 1;
-      if (entryFrameRef.current !== null) cancelAnimationFrame(entryFrameRef.current);
       if (pruneTimerRef.current !== null) {
         window.clearTimeout(pruneTimerRef.current);
       }
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const wasActive = wasSurfaceActiveRef.current;
     wasSurfaceActiveRef.current = surfaceActive;
     // Our own retained-screen update is not a new navigation request.
     if (screensMatch(requestedEntriesRef.current, entries)) return;
     requestedEntriesRef.current = entries;
     const generation = ++generationRef.current;
-    if (entryFrameRef.current !== null) {
-      cancelAnimationFrame(entryFrameRef.current);
-      entryFrameRef.current = null;
-    }
+    setEnteringIndex(null);
     if (pruneTimerRef.current !== null) {
       window.clearTimeout(pruneTimerRef.current);
       pruneTimerRef.current = null;
     }
     // Snap immediately when the hosting Profile pane is hidden (post-exit root
     // reset) or transitioning from hidden -> visible on reopen so an inner
-    // 220ms horizontal slide never fights the outer drawer entrance.
+    // horizontal slide never fights the outer drawer entrance.
     if (!surfaceActive || !wasActive) {
       setRenderedEntries(entries);
       setActiveIndex(entries.length);
       return;
     }
-    const enter = (index: number) => {
-      entryFrameRef.current = requestAnimationFrame(() => {
-        if (generationRef.current !== generation) return;
-        entryFrameRef.current = null;
-        setActiveIndex(index);
-      });
-    };
-
     if (screensMatch(renderedEntries, entries)) {
       setActiveIndex(entries.length);
       return;
@@ -121,20 +116,14 @@ export function ProfileStackNavigator({
     const currentLength = renderedEntries.length;
     const nextLength = entries.length;
 
-    if (currentLength === 0 && nextLength > 0) {
-      setRenderedEntries(entries);
-      setActiveIndex(0);
-      enter(nextLength);
-      return;
-    }
-
     if (
       stackPrefixMatches(renderedEntries, entries) &&
       nextLength > currentLength
     ) {
       setRenderedEntries(entries);
+      setMotion("push");
       setActiveIndex(currentLength);
-      enter(nextLength);
+      setEnteringIndex(nextLength);
       return;
     }
 
@@ -142,17 +131,29 @@ export function ProfileStackNavigator({
       stackPrefixMatches(renderedEntries, entries) &&
       nextLength < currentLength
     ) {
+      setMotion("pop");
       setActiveIndex(nextLength);
       pruneTimerRef.current = window.setTimeout(() => {
         pruneTimerRef.current = null;
         if (generationRef.current === generation) setRenderedEntries(entries);
-      }, STACK_TRANSITION_MS);
+      }, presentationMotionDuration("--morphy-spring-route-pop-duration", 270) + 20);
       return;
     }
 
     setRenderedEntries(entries);
     setActiveIndex(nextLength);
   }, [entries, renderedEntries, surfaceActive]);
+
+  // Runs after the pushed screen is in the DOM and before the browser paints.
+  // Reading layout commits its starting position, so the slide begins on the
+  // first frame instead of one frame later, and needs no frame to finish in a
+  // background tab.
+  useLayoutEffect(() => {
+    if (enteringIndex === null) return;
+    presentationRef.current?.getBoundingClientRect();
+    setEnteringIndex(null);
+    setActiveIndex(enteringIndex);
+  }, [enteringIndex]);
 
   const activeKey = activeIndex === 0
     ? "root"
@@ -240,12 +241,13 @@ export function ProfileStackNavigator({
             <section
               key={entry.key}
               className={cn(
-                "w-full min-w-0 [grid-area:stack] transform-gpu [backface-visibility:hidden] transition-[transform,opacity] duration-[var(--motion-stack-duration,220ms)] ease-[var(--motion-stack-ease,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
+                "w-full min-w-0 [grid-area:stack] transform-gpu [backface-visibility:hidden] motion-reduce:transition-none",
+                STACK_MOTION_CLASS[motion],
                 isActive
                   ? "relative z-10 opacity-100"
                   : "pointer-events-none absolute top-0 inset-x-0 overflow-hidden opacity-0",
               )}
-              style={{ transform: `translateX(${offset * 100}%)` }}
+              style={{ transform: `translate3d(${offset * 100}%, 0, 0)` }}
               aria-hidden={isActive ? undefined : true}
               inert={!isActive}
               data-profile-stack-screen={entry.key}

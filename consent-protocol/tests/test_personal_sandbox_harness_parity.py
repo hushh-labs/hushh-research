@@ -250,9 +250,34 @@ async def test_edge_gateway_active_http_count_blocks_mid_stream_idle_reap() -> N
             chunks: list[bytes] = []
 
             async def consume_sse() -> None:
+                import base64
+                import json
+                import time
+
+                claims = {
+                    "sid": "pss_sse_test",
+                    "hushh_id": "ha1_owner_test",
+                    "user_id": "uid_owner_test",
+                    "subject_id": "tdv_1",
+                    "role": "app",
+                    "scopes": ["pkm.read"],
+                    "version": 1,
+                    "epoch": 1,
+                    "iat": int(time.time()),
+                    "exp": int(time.time()) + 3600,
+                }
+                body = (
+                    base64.urlsafe_b64encode(
+                        json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                    )
+                    .decode("ascii")
+                    .rstrip("=")
+                )
+                mac = base64.urlsafe_b64encode(b"\xaa" * 32).decode("ascii").rstrip("=")
                 async with client.stream(
                     "POST",
                     f"http://127.0.0.1:{gw_port}/u/ha1_owner_test/api/one/pod/agent-chat",
+                    headers={"Authorization": f"Bearer pst1.{body}.{mac}"},
                     content=b"{}",
                 ) as resp:
                     assert resp.status_code == 200
@@ -580,10 +605,10 @@ async def test_list_granted_shares_batches_request_statuses_once_per_subject() -
     assert single_calls == []
 
 
-def test_all_59_root_adk_tools_verified_across_tier1_stems_and_tier2_dynamic_unlock(
+def test_every_root_tool_is_core_or_reachable_through_load_tools(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify 100% of `_one_roster_tools()` remain reachable across Tier-1 and Tier-2 scoping."""
+    """Every `_one_roster_tools()` name is declared up front or one `load_tools` away."""
     from types import SimpleNamespace
 
     from google.adk.models.llm_request import LlmRequest
@@ -592,87 +617,64 @@ def test_all_59_root_adk_tools_verified_across_tier1_stems_and_tier2_dynamic_unl
 
     from hushh_mcp.one_adk.agent_tree import _one_roster_tools
     from hushh_mcp.one_adk.tool_scoping import (
-        ACTIVATE_PACK_TOOL_NAME,
-        ALL_SCOPED_LEAF_TOOLS,
-        CAPABILITY_PACKS_BY_ID,
-        activate_capability_pack,
-        scope_leaf_tools_before_model,
+        CONNECTOR_FRONT_DOORS,
+        CORE_TOOLS,
+        LOAD_TOOLS_TOOL_NAME,
+        TOOL_FAMILIES,
+        load_tools,
+        scope_tools_on_use_before_model,
+        tool_family,
     )
     from hushh_mcp.one_adk.workspace_toolsets import expand_declared_tool_names
 
-    monkeypatch.setenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", "1")
     roster = _one_roster_tools(allow_receipt_tools=True)
-    roster_names = sorted(expand_declared_tool_names(roster))
+    # Toolsets without static names (device AG-UI, private MCP) report a class name.
+    roster_names = sorted(
+        name for name in expand_declared_tool_names(roster) if not name.endswith("Toolset")
+    )
     assert len(roster_names) >= 59
-    always_on_names = {n for n in roster_names if n not in ALL_SCOPED_LEAF_TOOLS}
-    assert len(always_on_names) >= 23
+    assert LOAD_TOOLS_TOOL_NAME in roster_names
 
     class _StubTool(BaseTool):
         def __init__(self, tool_name: str) -> None:
             super().__init__(name=tool_name, description=tool_name)
 
-    def _build_req(prompt: str, extra_contents: list[Any] | None = None) -> LlmRequest:
+    def _build_req(prompt: str) -> LlmRequest:
         decls = [
             genai_types.FunctionDeclaration(name=name, description=name) for name in roster_names
         ]
-        contents = [
-            genai_types.Content(role="user", parts=[genai_types.Part.from_text(text=prompt)]),
-            *(extra_contents or []),
-        ]
         return LlmRequest(
             model="gemini-4-hydrogen",
-            contents=contents,
+            contents=[
+                genai_types.Content(role="user", parts=[genai_types.Part.from_text(text=prompt)])
+            ],
             config=genai_types.GenerateContentConfig(
                 tools=[genai_types.Tool(function_declarations=decls)]
             ),
             tools_dict={name: _StubTool(name) for name in roster_names},
         )
 
-    # 1. Verify every single pack unlocks via Tier-1 colloquial phrasing (1 LLM call).
-    colloquial_prompts_by_pack = {
-        "calendar": "can we push back my 3pm on thursday?",
-        "location": "where is everyone in my family circle right now?",
-        "drive_files": "ask Kushal for his 2026 Schwab pdf statement",
-        "sharing_consent": "is anything waiting on me to allow?",
-        "mail": "write to alex@example.com with a quick update",
-        "style_model": "please be briefer and more direct with me",
-        "onboarding_goals": "help me set up my next milestone plan",
-        "receipts": "how much did i spend at merchants last month?",
-    }
-    covered_tools: set[str] = set()
-    for pack_id, prompt in colloquial_prompts_by_pack.items():
+    fresh = _build_req("adjust verbosity posture")
+    scope_tools_on_use_before_model(SimpleNamespace(state={}), fresh)
+    fresh_names = {d.name for d in fresh.config.tools[0].function_declarations}
+    # Core, plus one front-door entry tool per connected gated connector.
+    front_doors = set(fresh_names) - CORE_TOOLS
+    assert front_doors <= set(CONNECTOR_FRONT_DOORS.values())
+    assert fresh_names - front_doors == {n for n in roster_names if tool_family(n) is None}
+    # Declarations are scoped; the callable table is never narrowed.
+    assert set(fresh.tools_dict) == set(roster_names)
+
+    covered = set(fresh_names)
+    for family_id in TOOL_FAMILIES:
         ctx = SimpleNamespace(state={})
-        req = _build_req(prompt)
-        scope_leaf_tools_before_model(ctx, req)
+        assert load_tools([family_id], tool_context=ctx)["loaded"] == [family_id]
+        req = _build_req("adjust verbosity posture")
+        scope_tools_on_use_before_model(ctx, req)
         present = {d.name for d in req.config.tools[0].function_declarations}
-        assert always_on_names.issubset(present)
-        expected_pack = CAPABILITY_PACKS_BY_ID[pack_id] & set(roster_names)
-        assert expected_pack.issubset(present), f"Pack {pack_id} missing tools on prompt {prompt!r}"
-        covered_tools.update(present - {ACTIVATE_PACK_TOOL_NAME})
-
-    # Every single tool in the full 59+ roster was unlocked and verified!
-    assert set(roster_names).issubset(covered_tools)
-
-    # 2. Verify Tier-2 zero-keyword oblique prompt exposes `activate_capability_pack`,
-    #    and calling it unlocks the requested pack immediately in the same turn!
-    oblique_ctx = SimpleNamespace(state={})
-    step1_req = _build_req("adjust verbosity posture")  # zero keyword overlap on purpose
-    scope_leaf_tools_before_model(oblique_ctx, step1_req)
-    step1_names = {d.name for d in step1_req.config.tools[0].function_declarations}
-    assert ACTIVATE_PACK_TOOL_NAME in step1_names
-    assert ACTIVATE_PACK_TOOL_NAME in step1_req.tools_dict
-    assert "propose_style_settings" not in step1_names
-
-    unlock_res = activate_capability_pack(["style_model"], tool_context=oblique_ctx)
-    assert unlock_res["status"] == "ok"
-    assert "propose_style_settings" in unlock_res["unlockedTools"]
-
-    step2_req = _build_req("adjust verbosity posture")
-    scope_leaf_tools_before_model(oblique_ctx, step2_req)
-    step2_names = {d.name for d in step2_req.config.tools[0].function_declarations}
-    assert "propose_style_settings" in step2_names
-    assert "set_preferred_model" in step2_names
-    assert "list_available_models" in step2_names
+        assert fresh_names <= present
+        assert {n for n in roster_names if tool_family(n) == family_id} <= present
+        covered |= present
+    assert set(roster_names) <= covered
 
 
 @pytest.mark.asyncio
@@ -811,9 +813,21 @@ async def test_pod_mode_consent_and_connection_read_tools_route_via_owner_feed(
     assert pending["status"] == "ok"
     assert pending["stagedConsentDecision"] == {"requestIds": ["req_kt_01"], "expiryHours": 72}
 
+    async def pod_location(owner: str) -> dict[str, Any]:
+        assert owner == "owner_kushal"
+        return {"ownerGrants": [{"status": "active", "recipientDisplayName": "Dev"}]}
+
+    async def pod_location_summary(owner: str) -> dict[str, Any]:
+        assert owner == "owner_kushal"
+        return {"publicLinks": {"links": [{"status": "active"}]}}
+
+    monkeypatch.setattr(action_tools, "_pod_location_state", pod_location)
+    monkeypatch.setattr(action_tools, "_pod_location_summary_state", pod_location_summary)
     grants = await action_tools.list_active_grants(tc)
     assert grants["status"] == "ok"
     assert grants["count"] == 1
+    assert [share["sharedWith"] for share in grants["locationShares"]] == ["Dev"]
+    assert grants["publicLocationLinks"] == 1
 
     conns = await action_tools.list_my_connections(tc)
     assert conns["status"] == "ok"
@@ -877,29 +891,29 @@ def test_silent_rolling_horizon_preserves_prefix_cache_and_tool_pairs() -> None:
     compact_horizon_before_model(SimpleNamespace(state={}), short_req)
     assert len(short_req.contents) == len(short_contents)
 
-    # 2. 25 and 26 user turns -> both snap to the same 4-turn quantized horizon anchor (cut_turn=4)
+    # 2. 29 and 30 user turns -> both snap to the same 8-turn block anchor (cut_turn=8)
     #    so Gemini prefix cache hits across consecutive turns, and tool pairs are never split!
-    c25 = [c for i in range(25) for c in _make_turn(i)]
-    c26 = [c for i in range(26) for c in _make_turn(i)]
-    req25 = SimpleNamespace(contents=list(c25))
-    req26 = SimpleNamespace(contents=list(c26))
-    state = {ROLLING_THREAD_DIGEST_STATE_KEY: "Earlier summary: turns 0..3 covered onboarding."}
-    compact_horizon_before_model(SimpleNamespace(state=state), req25)
-    compact_horizon_before_model(SimpleNamespace(state=state), req26)
+    c29 = [c for i in range(29) for c in _make_turn(i)]
+    c30 = [c for i in range(30) for c in _make_turn(i)]
+    req29 = SimpleNamespace(contents=list(c29))
+    req30 = SimpleNamespace(contents=list(c30))
+    state = {ROLLING_THREAD_DIGEST_STATE_KEY: "Earlier summary: turns 0..7 covered onboarding."}
+    compact_horizon_before_model(SimpleNamespace(state=state), req29)
+    compact_horizon_before_model(SimpleNamespace(state=state), req30)
 
-    assert "User question 4" in req25.contents[0].parts[1].text
-    assert "User question 4" in req26.contents[0].parts[1].text
-    assert "Earlier summary" in req25.contents[0].parts[0].text
+    assert "User question 8" in req29.contents[0].parts[1].text
+    assert "User question 8" in req30.contents[0].parts[1].text
+    assert "Earlier summary" in req29.contents[0].parts[0].text
     # Ensure every function_call in kept contents still has its matching function_response
     fc_ids = {
         p.function_call.id
-        for c in req26.contents
+        for c in req30.contents
         for p in (c.parts or [])
         if p.function_call is not None
     }
     fr_ids = {
         p.function_response.id
-        for c in req26.contents
+        for c in req30.contents
         for p in (c.parts or [])
         if p.function_response is not None
     }
@@ -917,12 +931,13 @@ def test_silent_rolling_horizon_preserves_prefix_cache_and_tool_pairs() -> None:
                 parts=[genai_types.Part.from_text(text=f"Secret {i}" if i == 1 else f"Topic {i}")],
             ),
         )
-        for i in range(26)
+        for i in range(27)
     ]
+    # 27 finished turns: the next request holds 28, so one 8-turn block leaves.
     digest, older_cnt = compile_rolling_thread_digest(
         fake_events, {f"{CONSENT_INVOCATIONS_PREFIX}bundle_1": ["inv_1"]}
     )
-    assert older_cnt == 4
+    assert older_cnt == 8
     assert "Secret 1" not in digest
     assert "Topic 0" in digest
 

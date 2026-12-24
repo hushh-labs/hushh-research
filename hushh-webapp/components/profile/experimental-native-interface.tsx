@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { applySavedNativeInterface } from "@/lib/capacitor/apply-native-interface";
 import { customNativePresentationEnabled, liveInterfaceSwitchAvailable, nativeInterfacePreferenceAvailable } from "@/lib/capacitor/native-presentation-policy";
 import { useSettings } from "@/lib/services/settings-service";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { PROFILE_ICONS } from "@/components/icons/profile-icons";
 import { Switch } from "@/components/ui/switch";
 import { SettingsGroup, SettingsRow } from "./settings-ui";

@@ -7,7 +7,7 @@ import { measureNativeNavigationColumn } from "@/lib/capacitor/native-navigation
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { nativeDrawerIsolation, subscribeNativeDrawerIsolation, type NativeDrawerIsolation } from "@/lib/capacitor/native-drawers";
 import { NativeNavigationScrollDelivery } from "@/lib/capacitor/native-navigation-scroll";
-import { onScroll, resetKaiBottomChromeVisibility } from "@/lib/navigation/kai-bottom-chrome-visibility";
+import { onScroll, resetKaiBottomChromeVisibility } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import { completeNativeSessionPrivacyValidation } from "@/lib/capacitor/session-privacy";
 vi.mock("@/lib/capacitor/native-presentation-policy", () => ({ customNativePresentationEnabled: vi.fn(() => true) }));
 

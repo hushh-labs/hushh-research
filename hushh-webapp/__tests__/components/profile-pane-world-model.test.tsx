@@ -254,6 +254,7 @@ describe("Profile pane: Personal World Model", () => {
       new_users_only: true, slug: "synthetic-invite", link: "https://example.test/r/synthetic-invite", referrals: [] });
     const view = render(<StepProgressProvider><ProfilePage presentation="pane"
       paneLocation={{ panel: null, detail: null }} /></StepProgressProvider>);
+    fireEvent.click(within(activeScreen()!).getByRole("button", { name: /More settings/i }));
     fireEvent.click(within(activeScreen()!).getByRole("button", { name: "Invite friends" }));
     expect(window.location.pathname).toBe("/one");
     expect(new URLSearchParams(window.location.search).get("profile_pane")).toBe("1");
@@ -406,7 +407,9 @@ describe("Profile pane: Personal World Model", () => {
       <ProfilePage presentation="pane" paneLocation={{ panel: null, detail: null }} />,
     );
     await act(async () => {});
-    const row = await within(activeScreen()!).findByText("Personal World Model");
+    const menu = within(activeScreen()!);
+    const row = await menu.findByText("Personal research");
+    expect(menu.queryByText("Personal World Model")).toBeNull();
     await act(async () => {
       row.click();
     });

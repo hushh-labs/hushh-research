@@ -105,7 +105,7 @@ export function HandshakeTimeline({
           className,
         )}
       >
-        <span data-consent-role="status">{error}</span>
+        <span data-consent-role="status" data-one-type-role="caption">{error}</span>
       </div>
     );
   }

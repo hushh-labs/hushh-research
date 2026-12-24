@@ -120,19 +120,25 @@ const briefOf = (items: AttentionItem[] = [], updates: UpdateItem[] = [], messag
 function props(over: Partial<MailBriefSectionsProps> = {}): MailBriefSectionsProps {
   return {
     brief: part(briefOf([attention("a")])),
-    receiptUpdates: [],
-    ownerInitial: "N",
     draftBusy: null,
     draftFailure: null,
     onWhy: vi.fn(),
     onDraft: vi.fn(),
-    onOpenReceipt: vi.fn(),
     onOpenFollowups: vi.fn(),
     onRetry: vi.fn(),
     onReconnect: vi.fn(),
     onUnlock: vi.fn(),
     ...over,
   };
+}
+
+function openDetail(card = screen.getByTestId("attention-card")) {
+  fireEvent.click(within(card).getByTestId("attention-open"));
+  return within(screen.getByTestId("attention-detail"));
+}
+
+function closeDetail() {
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /close/i }));
 }
 
 describe("Needs your attention", () => {
@@ -165,18 +171,18 @@ describe("Needs your attention", () => {
     expect(cards).toHaveLength(3);
     expect(within(cards[0]!).getByText("IIT KGP · Follow-up")).toBeVisible();
     expect(within(cards[0]!).getByRole("heading", { name: "Get the signed document" })).toBeVisible();
-    expect(within(cards[0]!).getByTestId("attention-due")).toHaveTextContent("Promised 20 November");
+    expect(within(cards[0]!).getByTestId("attention-meta")).toHaveTextContent("Promised 20 November");
     expect(within(cards[0]!).getByRole("button", { name: "Draft follow-up" })).toBeVisible();
     // Without a stated context the label is the person.
     expect(within(cards[1]!).getByText("Maya Rao")).toBeVisible();
-    expect(within(cards[2]!).getByTestId("attention-term")).toHaveTextContent("30 to 45 days");
+    expect(within(cards[2]!).getByTestId("attention-meta")).toHaveTextContent("30 to 45 days");
     expect(within(cards[2]!).getByRole("button", { name: "Draft reply" })).toBeVisible();
-    // Only the first card is the primary action.
+    // Overview exposes one filled primary across all visible cards.
     const classes = cards.map((card) => within(card).getByTestId("attention-action").className);
     expect(classes.map((value) => value.includes("pillPrimary"))).toEqual([true, false, false]);
   });
 
-  it("shows at most four, two rows of two, and links to Follow-ups with the real count", () => {
+  it("shows at most four and links to Follow-ups with the real count", () => {
     const onOpenFollowups = vi.fn();
     const items = ["a", "b", "c", "d", "e", "f"].map((name) => attention(name));
     render(<MailBriefSections {...props({ brief: part(briefOf(items)), onOpenFollowups })} />);
@@ -191,7 +197,9 @@ describe("Needs your attention", () => {
     const onDraft = vi.fn();
     const items = ["a", "b", "c", "d", "e"].map(name => attention(name));
     render(<MailBriefSections {...props({inlineSuggestions: true, brief: part(briefOf(items)), onWhy, onDraft})} />);
-    fireEvent.click(screen.getByRole("button", {name: "Open email: Task b"}));
+    fireEvent.click(screen.getByRole("button", { name: "View details: Task b" }));
+    expect(onWhy).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByTestId("attention-detail")).getByRole("button", { name: "View email" }));
     expect(onWhy).toHaveBeenCalledWith({title: "Task b", evidence: items[1]!.evidence, openFirst: true});
     expect(onDraft).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", {name: "Show all 5"}));
@@ -211,6 +219,7 @@ describe("Needs your attention", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Draft follow-up" }));
     expect(onDraft).toHaveBeenCalledWith({ key: "att_a", sourceId: sid("a"), draft: "Could you send it?" });
+    expect(screen.queryByTestId("attention-detail")).toBeNull();
   });
 
   it("says it is preparing while a draft is being made, and why when it could not be", () => {
@@ -247,7 +256,9 @@ describe("one card for a conversation with several requests", () => {
     render(<MailBriefSections {...props({ brief: part(briefOf([severalRequests()])) })} />);
     const cards = screen.getAllByTestId("attention-card");
     expect(cards).toHaveLength(1);
-    const rows = within(cards[0]!).getAllByTestId("attention-obligation");
+    expect(within(cards[0]!).queryByTestId("attention-obligations")).toBeNull();
+    expect(within(cards[0]!).getByTestId("attention-meta")).toHaveTextContent("2 tasks");
+    const rows = openDetail().getAllByTestId("attention-obligation");
     expect(rows.map((row) => row.getAttribute("data-status"))).toEqual(["open", "open", "resolved"]);
     expect(rows[0]).toHaveTextContent("Confirm the Birch quote");
     expect(rows[1]).toHaveTextContent("Needed by 6 December");
@@ -259,7 +270,7 @@ describe("one card for a conversation with several requests", () => {
     const item = severalRequests();
     item.obligations[2] = { ...item.obligations[2]!, closedBy: { outcome: "cancelled" } };
     render(<MailBriefSections {...props({ brief: part(briefOf([item])) })} />);
-    const rows = screen.getAllByTestId("attention-obligation");
+    const rows = openDetail().getAllByTestId("attention-obligation");
     expect(rows[2]).toHaveTextContent("Withdrawn");
     expect(rows[2]).not.toHaveTextContent("Done");
     expect(screen.getByRole("button", { name: "Withdrawn: Send the signed NDA. Why this?" })).toBeVisible();
@@ -268,7 +279,7 @@ describe("one card for a conversation with several requests", () => {
   it("opens the proof of one request, including what settled it, without opening the others", () => {
     const onWhy = vi.fn();
     render(<MailBriefSections {...props({ brief: part(briefOf([severalRequests()])), onWhy })} />);
-    fireEvent.click(screen.getByRole("button", { name: /Done: Send the signed NDA/ }));
+    fireEvent.click(openDetail().getByRole("button", { name: /Done: Send the signed NDA/ }));
     const target = onWhy.mock.calls[0]![0];
     expect(target.title).toBe("Send the signed NDA");
     expect(target.evidence.map((row: { quote: string }) => row.quote)).toEqual([
@@ -290,8 +301,9 @@ describe("one card for a conversation with several requests", () => {
 
   it("keeps a card with one request exactly as it was, with no list", () => {
     render(<MailBriefSections {...props({ brief: part(briefOf([attention("solo", { due: { date: "2026-11-21", role: "promised", label: "Promised 21 November" } })])) })} />);
-    expect(screen.queryByTestId("attention-obligations")).toBeNull();
-    expect(screen.getByTestId("attention-due")).toHaveTextContent("Promised 21 November");
+    const detail = openDetail();
+    expect(detail.queryByTestId("attention-obligations")).toBeNull();
+    expect(detail.getByTestId("attention-due")).toHaveTextContent("Promised 21 November");
   });
 });
 
@@ -454,30 +466,6 @@ describe("Recent updates", () => {
     fireEvent.click(screen.getByRole("button", { name: "View email" }));
     expect(onWhy).toHaveBeenCalledWith({ title: "Proposal approved", reason: quiet.line, evidence: [quiet.evidence[0]], openFirst: true });
   });
-
-  it("shows a saved price rise and opens its exact Receipts finding", () => {
-    const onOpenReceipt = vi.fn();
-    render(
-      <MailBriefSections
-        {...props({
-          brief: part(briefOf()),
-          receiptUpdates: [
-            {
-              findingId: "f_price_1",
-              title: "Netflix renewal increases by ₹600",
-              line: "You paid ₹1,200. The 26 Nov renewal is ₹1,800.",
-            },
-          ],
-          onOpenReceipt,
-        })}
-      />,
-    );
-
-    expect(screen.queryByText("No changes to report.")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Netflix renewal increases by ₹600" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /Open in Receipts/ }));
-    expect(onOpenReceipt).toHaveBeenCalledWith("f_price_1");
-  });
 });
 
 describe("what matters most", () => {
@@ -488,11 +476,15 @@ describe("what matters most", () => {
     const plain = attention("p");
     render(<MailBriefSections {...props({ brief: part(briefOf([urgent, routine, plain])), onWhy })} />);
 
-    const marks = screen.getAllByTestId("attention-badge");
+    expect(screen.queryByTestId("attention-badge")).toBeNull();
+    const first = screen.getAllByTestId("attention-card")[0]!;
+    const marks = openDetail(first).getAllByTestId("attention-badge");
     expect(marks).toHaveLength(1);
     expect(marks[0]).toHaveTextContent("Urgent");
     expect(marks[0]).toHaveAttribute("data-badge", "urgent");
-    fireEvent.click(within(screen.getAllByTestId("attention-card")[0]!).getByRole("button", { name: "Why this?" }));
+    closeDetail();
+    fireEvent.click(within(first).getByRole("button", { name: "Why this?" }));
+    expect(screen.queryByTestId("attention-detail")).toBeNull();
     expect(onWhy.mock.calls[0]![0].reason).toContain("Urgent: A payment is due tomorrow.");
   });
 
@@ -501,8 +493,9 @@ describe("what matters most", () => {
     const once = attention("once");
     render(<MailBriefSections {...props({ brief: part(briefOf([repeated, once])) })} />);
     const cards = screen.getAllByTestId("attention-card");
-    expect(within(cards[0]!).getByTestId("attention-repeat")).toHaveTextContent("Repeated 3 times");
-    expect(within(cards[1]!).queryByTestId("attention-repeat")).toBeNull();
+    expect(openDetail(cards[0]!).getByTestId("attention-repeat")).toHaveTextContent("Repeated 3 times");
+    closeDetail();
+    expect(openDetail(cards[1]!).queryByTestId("attention-repeat")).toBeNull();
   });
 
   describe("one badge per card", () => {
@@ -513,9 +506,11 @@ describe("what matters most", () => {
     function badges(item: AttentionItem) {
       const { unmount } = render(<MailBriefSections {...props({ brief: part(briefOf([item])) })} />);
       const card = screen.getByTestId("attention-card");
-      const found = within(card).queryAllByTestId("attention-badge");
-      const text = card.textContent ?? "";
-      return { card, found, text, unmount };
+      expect(within(card).queryByTestId("attention-badge")).toBeNull();
+      const detail = openDetail(card);
+      const found = detail.queryAllByTestId("attention-badge");
+      const text = screen.getByTestId("attention-detail").textContent ?? "";
+      return { found, text, unmount };
     }
 
     it("shows Important once when the product and Gmail both say so, with or without a star and a reaction", () => {
@@ -555,14 +550,8 @@ describe("what matters most", () => {
       }
     });
 
-    it("keeps the badge out of the middle of the card and shows nothing when there is nothing to say", () => {
-      const { card, found } = badges(attention("m", { priority: important, signals: { starred: true } }));
-      const facts = card.querySelector("[data-testid='attention-due']")?.parentElement ?? card.querySelector("[class*='facts']");
-      expect(facts?.textContent ?? "").not.toMatch(/Important|Starred/);
-      expect(found[0]?.closest("[class*='cardTop']")).not.toBeNull();
-      cleanup();
-      render(<MailBriefSections {...props({ brief: part(briefOf([attention("none", { priority: routine })])) })} />);
-      expect(screen.queryByTestId("attention-badge")).toBeNull();
+    it("shows no badge in the detail for a routine card without signals", () => {
+      expect(badges(attention("none", { priority: routine })).found).toHaveLength(0);
     });
 
     it("opens Why this? from the badge, and Why this? names every fact the badge did not need", () => {
@@ -572,7 +561,7 @@ describe("what matters most", () => {
           {...props({ brief: part(briefOf([attention("w", { priority: important, signals: { important: true, starred: true, reaction } })])), onWhy })}
         />,
       );
-      fireEvent.click(screen.getByTestId("attention-badge"));
+      fireEvent.click(openDetail().getByTestId("attention-badge"));
       const reason = onWhy.mock.calls[0]![0].reason as string;
       expect(reason).toContain("Important: The renewal is due this week.");
       expect(reason).toContain("You starred this conversation.");
@@ -590,7 +579,7 @@ describe("what matters most", () => {
       render(<MailBriefSections {...props({ brief: part(briefOf([], [notice])) })} />);
       expect(screen.getByTestId("update-row")).toBeVisible();
       expect(screen.queryByTestId("update-badge")).toBeNull();
-      expect(screen.queryByRole("button", { name: /draft/i })).toBeNull();
+      expect(within(screen.getByTestId("update-row")).queryByRole("button", { name: /draft/i })).toBeNull();
     });
 
     it("shows one pill on an important update and none on a routine one", () => {
@@ -647,15 +636,16 @@ describe("what matters most", () => {
   describe("an attention card is finished", () => {
     afterEach(() => vi.useRealTimers());
 
-    it("shows its one-line summary under the title", () => {
+    it("shows the complete summary and amount in the detail", () => {
       const item = attention("s", { summary: "Asked by Acme Billing · Rs. 8,400 · Due 15 December" });
       render(<MailBriefSections {...props({ brief: part(briefOf([item])) })} />);
-      expect(screen.getByTestId("attention-summary")).toHaveTextContent("Asked by Acme Billing · Rs. 8,400 · Due 15 December");
+      expect(screen.queryByTestId("attention-summary")).toBeNull();
+      expect(openDetail().getByTestId("attention-summary")).toHaveTextContent("Asked by Acme Billing · Rs. 8,400 · Due 15 December");
     });
 
     it("draws nothing for a card whose finding was saved before summaries existed", () => {
       render(<MailBriefSections {...props({ brief: part(briefOf([attention("old")])) })} />);
-      expect(screen.queryByTestId("attention-summary")).toBeNull();
+      expect(openDetail().queryByTestId("attention-summary")).toBeNull();
     });
 
     it("opens Why this? with who asked whom, what is owed, and the date counted from today", () => {

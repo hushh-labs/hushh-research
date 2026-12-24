@@ -46,7 +46,8 @@ async def fixture_contract(self, *, manifest, prompt, execution_trace=None, **_k
             }
         )
     if "segmentation" in agent_id:
-        message = json.loads(prompt)["message"]
+        # Prompts are worked examples, then "Request: <json>" (13d8405edf).
+        message = json.loads(prompt.rsplit("Request: ", 1)[-1])["message"]
         text = "Fixture Advisor" if "Fixture Advisor" in message else "Works at Fixture Research"
         if text not in message:
             raise ValueError("Unsupported recorded profile fixture")

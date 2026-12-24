@@ -22,17 +22,17 @@ const nativeRuntime = vi.hoisted(() => ({
 
 export { client, coordinator, domainResource, linkLoader, pendingSeal, linkPlatform, nativeRuntime };
 
-vi.mock("@/lib/kai/plaid-vault/vault-client", () => client);
+vi.mock("@/lib/finance/plaid-vault/vault-client", () => client);
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: (...args: unknown[]) => nativeRuntime.isNativePlatform(...args) } }));
 vi.mock("@capacitor/preferences", () => ({ Preferences: { get: (...args: unknown[]) => nativeRuntime.get(...args) } }));
 vi.mock("@/lib/services/pkm-write-coordinator", () => ({ PkmWriteCoordinator: coordinator }));
 vi.mock("@/lib/capacitor/plaid-link", () => ({ resolvePlaidLinkPlatform: async () => linkPlatform.value }));
-vi.mock("@/lib/kai/brokerage/plaid-redirect-uri", async (importActual) => ({
-  ...(await importActual<typeof import("@/lib/kai/brokerage/plaid-redirect-uri")>()),
+vi.mock("@/lib/finance/brokerage/plaid-redirect-uri", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/finance/brokerage/plaid-redirect-uri")>()),
   resolvePlaidRedirectUri: () => "https://uat.one.hushh.ai/one/kai/plaid/oauth/return",
 }));
-vi.mock("@/lib/kai/brokerage/plaid-link-loader", () => linkLoader);
-vi.mock("@/lib/kai/plaid-vault/pending-seal", () => pendingSeal);
+vi.mock("@/lib/finance/brokerage/plaid-link-loader", () => linkLoader);
+vi.mock("@/lib/finance/plaid-vault/pending-seal", () => pendingSeal);
 vi.mock("@/lib/pkm/pkm-domain-resource", () => ({ PkmDomainResourceService: domainResource }));
 
 export const ACCESS_TOKEN = "access-sandbox-0000aaaa-1111-2222-3333-444455556666";

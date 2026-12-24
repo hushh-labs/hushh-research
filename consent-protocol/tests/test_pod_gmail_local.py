@@ -81,7 +81,10 @@ async def test_a_metadata_read_issues_an_observation_that_revalidates_locally(ag
     assert page["metadata_only"] is True
     assert len(page["untrusted_external_content"]) == 2
     first = page["untrusted_external_content"][0]
-    assert first["gmail_web_link"] == "https://mail.google.com/mail/u/owner%40example.com/#all/t-m1"
+    assert (
+        first["gmail_web_link"]
+        == "https://mail.google.com/mail/?authuser=owner%40example.com#all/t-m1"
+    )
     assert first["thread_ref"] == "thread:1"
     assert "body" not in first
 
@@ -432,3 +435,95 @@ async def test_pod_gmail_modify_grant_enables_send_grant_identity(agent):
         await conn.get_compose_access_token(user_id=h.OWNER_UID)
     assert compose_err.value.code == "GMAIL_COMPOSE_PERMISSION_REQUIRED"
     assert len(tokens.asks) == asks_before
+
+
+async def test_draft_edit_uses_listed_revision_and_original_mime(agent, monkeypatch):
+    import base64
+    from email import policy
+    from email.message import EmailMessage
+    from email.parser import BytesParser
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    from hushh_mcp.agents.email import workspace_tools
+    from hushh_mcp.services.gmail_labels_drafts_settings_service import (
+        GmailLabelsDraftsSettingsService,
+    )
+    from hushh_mcp.services.gmail_receipts_service import GmailApiError
+
+    _, tokens, google = agent
+    store.set_active_connector_credentials(
+        {"gmail": h.credential("gmail", h.SCOPES["gmail_manage"])}
+    )
+    service = GmailLabelsDraftsSettingsService(
+        gmail=PodGmailConnection(h.OWNER_UID, token_source=tokens)
+    )
+    monkeypatch.setattr(workspace_tools, "_owner_id", AsyncMock(return_value=h.OWNER_UID))
+    monkeypatch.setattr(
+        workspace_tools, "get_gmail_labels_drafts_settings_service", lambda: service
+    )
+    message = EmailMessage()
+    message["To"] = "pat@example.test"
+    message["Cc"] = "keep@example.test"
+    message["Bcc"] = "remove@example.test"
+    message["In-Reply-To"] = "<previous@example.test>"
+    message["References"] = "<original@example.test> <previous@example.test>"
+    message.set_content("परीक्षा " * 1500 + "important ending")
+    message.add_alternative("<p><strong>Important</strong></p>", subtype="html")
+    message.add_attachment(
+        b"file content", maintype="application", subtype="pdf", filename="document.pdf"
+    )
+    url = f"{h.GMAIL}/drafts"
+    google.on("GET", url, {"drafts": [{"id": "d1"}]})
+    google.on(
+        "GET",
+        url + "/d1",
+        {
+            "id": "d1",
+            "message": {
+                "id": "v1",
+                "threadId": "thread1",
+                "raw": base64.urlsafe_b64encode(message.as_bytes()).decode(),
+            },
+        },
+    )
+    google.on("PUT", url + "/d1", {"id": "d1"})
+    context = SimpleNamespace(state={})
+    await workspace_tools.gmail_manage_drafts(context, action="list")
+    result = await workspace_tools.gmail_manage_drafts(
+        context, action="update", ordinal=1, bcc="", subject="Changed"
+    )
+    assert result["status"] == "draft_saved" and not result["sent"]
+    assert "proposal_id" not in result and "_prepared" not in result
+    (request,) = google.calls("PUT", url + "/d1")
+    payload = h.body(request)["message"]
+    assert payload["threadId"] == "thread1"
+    updated = BytesParser(policy=policy.default).parsebytes(
+        base64.urlsafe_b64decode(payload["raw"])
+    )
+    assert (
+        updated["Subject"] == "Changed" and updated["Cc"] == message["Cc"] and "Bcc" not in updated
+    )
+    for name in ("In-Reply-To", "References"):
+        assert updated[name] == message[name]
+    for part in ("plain", "html"):
+        assert (
+            updated.get_body((part,)).get_content().strip()
+            == message.get_body((part,)).get_content().strip()
+        )
+    assert next(updated.iter_attachments()).get_content() == b"file content"
+    for version in ("v1", "v2"):
+        with pytest.raises(GmailApiError) as refused:
+            await service.update_draft(
+                user_id=h.OWNER_UID, draft_id="d1", version=version, body="loses rich parts"
+            )
+        assert refused.value.code == (
+            "GMAIL_DRAFT_UNSUPPORTED" if version == "v1" else "GMAIL_DRAFT_CHANGED"
+        )
+    assert len(google.calls("PUT", url + "/d1")) == 1
+    google.routes[("DELETE", url + "/d1")] = lambda _: httpx.Response(403)
+    with pytest.raises(GmailApiError) as denied:
+        await service.delete_draft(user_id=h.OWNER_UID, draft_id="d1")
+    assert denied.value.status_code == 403

@@ -41,6 +41,7 @@ from __future__ import annotations
 
 # ruff: noqa: S106 -- `consent_token="t"` is a test fixture for an argument that is
 # genuinely named consent_token; no real credential appears in this file.
+import asyncio
 import re
 import sys
 from pathlib import Path
@@ -1878,6 +1879,7 @@ def test_the_memory_doors_are_on_the_app_surface_and_the_wall_no_longer_covers_t
         "/api/one/pod/memory/rewrite",
         "/api/one/pod/memory/revoke",
         "/api/one/pod/memory/provider-consent",
+        "/api/one/pod/memory/document",
     }
     for path in ("/api/one/pod/conversation/abc/close", *memory_doors):
         assert is_app_surface(path), path
@@ -1896,3 +1898,41 @@ def test_the_memory_doors_are_on_the_app_surface_and_the_wall_no_longer_covers_t
     assert len(declared) == 3, declared
     for path, headers in declared.items():
         assert headers == {"x-consent-token", "authorization"}, path
+
+
+async def test_revoking_a_device_ends_the_review_its_close_started(
+    local_authority, no_hub, tmp_path
+):
+    authority = local_authority["authority"]
+    _, claims = await local_authority["admit"]("tdv_web_1", "web")
+    service = _service(tmp_path)
+    held = await service.remember("a fact")
+    entered, go_on = asyncio.Event(), asyncio.Event()
+
+    async def review(*, memory_service, **_kwargs):
+        entered.set()
+        await go_on.wait()
+        await memory_service.revoke([held])
+        return SimpleNamespace(
+            outcome="ok", records=1, written=0, pkm_proposals=[], as_dict=dict, directives=list
+        )
+
+    closing = asyncio.create_task(
+        pod_memory.run_conversation_close(
+            conversation_id="c1",
+            payload=pod_memory.PodConversationCloseRequest(runtime_credential="k"),
+            memory_service=service,
+            review_fn=review,
+            model_builder=lambda **_kwargs: object(),
+            **_local(authority, claims),
+        )
+    )
+    await asyncio.wait_for(entered.wait(), 5)
+    await authority.revoke_subject("tdv_web_1")
+    await asyncio.sleep(0)
+    go_on.set()
+    with pytest.raises(HTTPException) as refused:
+        await asyncio.wait_for(closing, 5)
+    assert refused.value.status_code == 403
+    status = await service.memory_status()
+    assert (status["facts"], status["tombstones"]) == (1, 0)

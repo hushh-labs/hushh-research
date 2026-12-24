@@ -6,7 +6,7 @@
 .switch button { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: 0 .1rem; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--app-secondary-label); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 600; }
 .switch button[aria-pressed="true"] { color: var(--app-accent); border-bottom-color: var(--app-accent); }
 .switch svg { width: 1rem; height: 1rem; flex: none; }
-.heading { --foundation-headline-size: 20px; --foundation-headline-line: 28px; --foundation-headline-weight: 600; margin: 0; color: var(--app-accent); font-size: 20px; font-weight: 600; line-height: 28px; }
+.heading { --foundation-headline-size: var(--one-type-title-size); --foundation-headline-line: 24px; --foundation-headline-weight: 600; margin: 0; color: var(--app-accent); font-size: var(--one-type-title-size); font-weight: 600; line-height: 24px; }
 /* About three dates fit; the strip scrolls sideways inside itself, snapping, and never wraps. */
 .strip { position: relative; display: flex; gap: .5rem; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
 .strip::-webkit-scrollbar { display: none; }
@@ -48,8 +48,8 @@
 /* The selected occurrence's recording, in Google's own player. */
 .player { display: grid; gap: .6rem; margin: 0; }
 .player figcaption { display: grid; gap: .1rem; }
-.player figcaption strong { font-size: 17px; font-weight: 600; line-height: 24px; }
-.player figcaption small { color: var(--app-secondary-label); font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); }
+.player figcaption strong { font-size: var(--one-type-label-size); font-weight: 600; line-height: 21px; }
+.player figcaption small { color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); }
 .playerFrame { display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 14px; background: #0b1a33; color: #cfd8e8; font-size: var(--profile-type-label-size, 14px); }
 .openRecording { display: inline-flex; align-items: center; gap: .35rem; justify-self: start; min-height: 44px; padding: 0 .1rem; border: 0; background: transparent; color: var(--app-accent); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 600; cursor: pointer; }
 .openRecording svg { width: 1rem; height: 1rem; }

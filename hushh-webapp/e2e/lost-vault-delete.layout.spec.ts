@@ -73,7 +73,7 @@ test.beforeAll(async () => {
           "@/lib/agent/one-conversation-session",
           "next/navigation",
           "@/lib/agent/local-onboarding-actions",
-          "@/lib/kai/actions/voice-surface-metadata",
+          "@/lib/finance/actions/voice-surface-metadata",
           "@/lib/capacitor",
           "@/lib/services/vault-service",
           "@/lib/observability/client",
@@ -87,7 +87,7 @@ test.beforeAll(async () => {
             "e2e/fixtures/lost-vault-delete-boundaries.tsx",
           ),
         })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {
@@ -251,7 +251,7 @@ for (const viewport of [
           : outcome === "deleted"
             ? "start fresh"
             : outcome === "pending"
-              ? "Deletion requested. Cleanup continues"
+              ? "Deleting your account…"
             : "Account removal still needs attention",
       );
       await expect(page).toHaveURL("https://lost-vault.test/login"); // login consumes its typed notice.

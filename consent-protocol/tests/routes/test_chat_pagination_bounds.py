@@ -2,18 +2,23 @@
 
 All tests run without DB, network, or LLM.
 Covers that out-of-range limit/offset values are rejected with 422 before any
-auth or service call is made.
+service call is made.
 """
 
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.middleware import require_vault_owner_token
-from api.routes.kai.chat import router
+from api.routes.finance.chat import router
+
+# Hub content admission (account lifecycle + placement) is the real guard; the
+# shared fixture admits a live Confidential Sandbox owner so bounds are reached.
+pytestmark = pytest.mark.usefixtures("shared_hub_owner")
 
 # App fixture with auth override
 
@@ -38,14 +43,14 @@ def _patch_history_service(messages=None):
     conv.user_id = "user_abc"
     db.get_conversation = AsyncMock(return_value=conv)
     svc.chat_db = db
-    return patch("api.routes.kai.chat.get_kai_chat_service", return_value=svc)
+    return patch("api.routes.finance.chat.get_kai_chat_service", return_value=svc)
 
 
 def _patch_conv_service(conversations=None):
     svc = MagicMock()
     svc.chat_db = MagicMock()
     svc.chat_db.list_conversations = AsyncMock(return_value=conversations or [])
-    return patch("api.routes.kai.chat.get_kai_chat_service", return_value=svc)
+    return patch("api.routes.finance.chat.get_kai_chat_service", return_value=svc)
 
 
 # /chat/history/{conversation_id} - limit bounds

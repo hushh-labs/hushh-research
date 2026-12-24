@@ -55,7 +55,7 @@ import { trackReviewHandoffOpened } from "@/lib/observability/location-events";
 import type { OneLocationPlaceRating } from "@/lib/one-location/types";
 import { isNative } from "@/lib/capacitor/platform";
 import { cn } from "@/lib/utils";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 /** One row: the server's rating, with the vault's note folded in where there
  *  is one to fold. */
@@ -203,8 +203,8 @@ export function PlacesVisitedFlow() {
   return (
     <div className="space-y-4" data-testid="one-location-places-visited">
       <TaskFlowHeader
-        eyebrow="Location"
-        title="Places you've been"
+        eyebrow="Settings"
+        title="Place ratings"
         description="Everywhere you rated after checking out. Only you can see this."
       />
 

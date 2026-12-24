@@ -14,10 +14,10 @@ import {
   type FinanceFeedRecord,
 } from "@/lib/feed/finance-records";
 import { historicalFundingTerms, loadHistoricalFunding } from "@/lib/feed/historical-funding";
-import { vaultConnections } from "@/lib/kai/plaid-vault/vault-sync";
+import { vaultConnections } from "@/lib/finance/plaid-vault/vault-sync";
 import { feedInstitutionHref, historicalFundingFeedHref } from "@/lib/feed/source-routes";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
-import { KaiHistoryService } from "@/lib/services/kai-history-service";
+import { KaiHistoryService } from "@/lib/services/finance-history-service";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 
 const RECORD_ICON = {
@@ -44,6 +44,10 @@ type FinanceSearchOptions = {
 
 export function FeedFinanceSearch(options: FinanceSearchOptions = {}) {
   const { capture, ready, session } = useFinanceShareContext();
+  const { onResultCount } = options;
+  useEffect(() => {
+    if (!ready) onResultCount?.(0);
+  }, [ready, onResultCount]);
   return ready ? <UnlockedFinanceSearch key={session} capture={capture} {...options} /> : null;
 }
 
@@ -84,7 +88,7 @@ function UnlockedFinanceSearch({ capture, initialRecords, onRecords, scope, quer
         .map(([id, item]) => {
           const connectionName = item.institution_name || "Linked institution";
           const status = item.status === "active" ? "Active" :
-            item.status === "needs_relink" ? "Sign-in needed" : "Check connection";
+            item.status === "needs_relink" ? "Reconnect needed" : "Check connection";
           return {
             kind: "institution" as const,
             href: feedInstitutionHref(id),

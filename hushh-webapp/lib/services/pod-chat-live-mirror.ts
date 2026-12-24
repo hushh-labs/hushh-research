@@ -43,6 +43,7 @@ export type PodChatMirrorHandlers = {
   onThinkingSummary?: (chunk: string) => void;
   onNativeOutput?: (output: NativeAdkTurnOutput) => void;
   onLocationProposal?: (proposal: MainLocationProposal) => void;
+  onFollowUpSuggestions?: (suggestions: string[]) => void;
   onComplete?: () => void;
   onError?: (code?: string) => void;
 };
@@ -206,9 +207,11 @@ async function consumeMirroredAgUiStream(input: {
   const decoder = new TextDecoder("utf-8", { fatal: false });
   let remainder = "";
   let text = "";
+  let textSettled = false;
   let started = false;
   let completed = false;
   const toolNamesByCallId = new Map<string, string>();
+  const activeToolCallIds = new Set<string>();
 
   try {
     while (!signal.aborted && isCurrent()) {
@@ -232,15 +235,19 @@ async function consumeMirroredAgUiStream(input: {
           handlers.onStart?.();
         }
         if (type === "TEXT_MESSAGE_CONTENT" && typeof ev.delta === "string" && ev.delta.length > 0) {
+          textSettled = false;
           text += ev.delta;
           handlers.onText(text);
         } else if (type === "TEXT_MESSAGE_END") {
+          if (text.trim().length > 0) textSettled = true;
           handlers.onTextEnd?.();
         } else if (
           type === "TOOL_CALL_START" &&
           typeof ev.toolCallId === "string" &&
           typeof ev.toolCallName === "string"
         ) {
+          activeToolCallIds.add(ev.toolCallId);
+          textSettled = false;
           toolNamesByCallId.set(ev.toolCallId, ev.toolCallName);
           const toolEvent = buildNativeAdkToolEvent("start", {
             callId: ev.toolCallId,
@@ -249,6 +256,7 @@ async function consumeMirroredAgUiStream(input: {
           });
           if (toolEvent) handlers.onToolStart?.(toolEvent);
         } else if (type === "TOOL_CALL_RESULT" && typeof ev.toolCallId === "string") {
+          activeToolCallIds.delete(ev.toolCallId);
           const toolName = toolNamesByCallId.get(ev.toolCallId);
           if (toolName) {
             const toolEvent = buildNativeAdkToolEvent("result", {
@@ -274,6 +282,10 @@ async function consumeMirroredAgUiStream(input: {
           return true;
         }
       }
+    }
+    if (!completed && !signal.aborted && isCurrent() && textSettled && text.trim().length > 0 && activeToolCallIds.size === 0) {
+      completed = true;
+      handlers.onComplete?.();
     }
     return completed;
   } finally {
@@ -338,6 +350,7 @@ export async function attachPodChatLiveStream(input: {
 
   let visualResponse = response;
   let activityObserver: Promise<void> | null = null;
+  let activityReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   let started = false;
 
   if (typeof response.body.tee === "function") {
@@ -347,8 +360,9 @@ export async function attachPodChatLiveStream(input: {
       statusText: response.statusText,
       headers: response.headers,
     });
+    const reader = activityBody.pipeThrough(boundedAgentEvents()).getReader();
+    activityReader = reader;
     activityObserver = (async () => {
-      const reader = activityBody.pipeThrough(boundedAgentEvents()).getReader();
       const decoder = new TextDecoder("utf-8", { fatal: false });
       let remainder = "";
       try {
@@ -410,6 +424,7 @@ export async function attachPodChatLiveStream(input: {
   }
 
   let lastLocationProposalId: string | undefined;
+  let lastFollowUpsKey = "";
   try {
     const result = await readNativeAdkTurn(
       visualResponse,
@@ -426,6 +441,13 @@ export async function attachPodChatLiveStream(input: {
           lastLocationProposalId = output.locationChatProposal.id;
           handlers.onLocationProposal?.(output.locationChatProposal);
         }
+        if (output.followUps?.length) {
+          const nextKey = JSON.stringify(output.followUps);
+          if (nextKey !== lastFollowUpsKey) {
+            lastFollowUpsKey = nextKey;
+            handlers.onFollowUpSuggestions?.(output.followUps);
+          }
+        }
         handlers.onNativeOutput?.(output);
         const nextText = output.settledText + output.partialText;
         if (nextText && !handlers.onNativeOutput) handlers.onText(nextText);
@@ -433,6 +455,7 @@ export async function attachPodChatLiveStream(input: {
       undefined,
       Boolean(input.locationChatReview),
     );
+    void activityReader?.cancel().catch(() => undefined);
     await activityObserver?.catch(() => undefined);
     if (!active()) return { attached: true, completed: false };
     if (result.status === "error") {
@@ -442,6 +465,7 @@ export async function attachPodChatLiveStream(input: {
     }
     return { attached: true, completed: true };
   } catch {
+    void activityReader?.cancel().catch(() => undefined);
     await activityObserver?.catch(() => undefined);
     return { attached: true, completed: false };
   }

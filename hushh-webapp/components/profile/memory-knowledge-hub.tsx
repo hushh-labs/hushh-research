@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useReducer, useState } from "react";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { useAuth } from "@/hooks/use-auth";
@@ -12,16 +12,22 @@ import { FilesService, type WikiOverview } from "@/lib/files/service";
 import { useFilesConnection } from "@/lib/files/use-files-connection";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
-  CORE_AGENT_MARKDOWN_IDS,
   CORE_AGENT_MARKDOWN_META,
+  coreAgentMarkdownIds,
   peekCoreAgentMarkdownFile,
+  subscribeCoreAgentMarkdownFiles,
 } from "@/lib/pkm/agent-core-markdown-files";
+import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
+import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
 import { useVault } from "@/lib/vault/vault-context";
 
 export function MemoryKnowledgeHub({
   onNavigate,
+  showCoreFiles = true,
 }: {
   onNavigate?: (href: string) => void;
+  /** The Files home lists the core files inside its memory folder instead. */
+  showCoreFiles?: boolean;
 } = {}) {
   const appRouter = useContext(AppRouterContext);
   const navigateTo = (href: string) => {
@@ -41,10 +47,20 @@ export function MemoryKnowledgeHub({
   const { vaultKey, vaultOwnerToken } = useVault();
   const { hosting } = useFilesConnection(userId ?? undefined, vaultKey, vaultOwnerToken);
   const filesAvailable = Boolean(userId && vaultKey && vaultOwnerToken && hosting);
+  const memoryFormat = useMemoryFormat(userId, Boolean(vaultKey && vaultOwnerToken));
+  const { pages: memoryPages } = useMemoryPages({
+    userId, vaultKey, vaultOwnerToken, enabled: memoryFormat === "v2",
+  });
 
   const [wikiOverview, setWikiOverview] = useState<WikiOverview | null>(() =>
     userId ? peekFilesWikiOverviewCache(userId) : null,
   );
+  // Core files live in the Personal wiki folder; re-read their saved state on change.
+  const [, refreshCoreFiles] = useReducer((tick: number) => tick + 1, 0);
+  useEffect(() => {
+    if (!userId) return;
+    return subscribeCoreAgentMarkdownFiles(userId, refreshCoreFiles);
+  }, [userId]);
 
   useEffect(() => {
     if (!userId || !vaultKey) {
@@ -73,7 +89,7 @@ export function MemoryKnowledgeHub({
   }, [userId, vaultKey]);
 
   useEffect(() => {
-    if (!filesAvailable) {
+    if (!filesAvailable || memoryFormat !== "v1") {
       return;
     }
     if (userId) {
@@ -89,20 +105,26 @@ export function MemoryKnowledgeHub({
         // Keep cached summary when background refresh fails.
       });
     return () => controller.abort();
-  }, [filesAvailable, userId]);
+  }, [filesAvailable, memoryFormat, userId]);
 
-  const pageCount = wikiOverview?.pages.length ?? 0;
-  const pendingCount = wikiOverview?.candidateReceipts.length ?? 0;
-  const wikiDescription = !filesAvailable
+  const classic = memoryFormat === "v1";
+  const pageCount = classic ? (wikiOverview?.pages.length ?? 0) : memoryPages.length;
+  const pendingCount = classic ? (wikiOverview?.candidateReceipts.length ?? 0) : 0;
+  const savedCoreCount = coreAgentMarkdownIds(memoryFormat).filter((docId) => {
+    const doc = peekCoreAgentMarkdownFile(userId, docId);
+    return Boolean(doc?.persisted && !doc.isDefaultTemplate && doc.markdown.trim());
+  }).length;
+  const wikiSummary = [
+    pageCount > 0 ? `${pageCount} ${pageCount === 1 ? "page" : "pages"}` : null,
+    savedCoreCount > 0 ? `${savedCoreCount} ${savedCoreCount === 1 ? "core file" : "core files"}` : null,
+    pendingCount > 0 ? `${pendingCount} to review` : null,
+  ].filter(Boolean);
+  // The folder always holds the core files below, so it is never described as empty.
+  const wikiDescription = classic && !filesAvailable
     ? "Open your Personal wiki folder in Files."
-    : pageCount > 0 || pendingCount > 0
-      ? [
-          pageCount > 0 ? `${pageCount} ${pageCount === 1 ? "page" : "pages"}` : null,
-          pendingCount > 0 ? `${pendingCount} to review` : null,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : "No saved pages yet · Open Personal wiki in Files";
+    : wikiSummary.length > 0
+      ? wikiSummary.join(" · ")
+      : "Your core files are below · Open Personal wiki in Files";
 
   return (
     <div className="space-y-4">
@@ -117,8 +139,8 @@ export function MemoryKnowledgeHub({
         />
       </SettingsGroup>
 
-      <SettingsGroup title="Core files" separatorInset testId="memory-knowledge-files">
-        {CORE_AGENT_MARKDOWN_IDS.map((docId) => {
+      {showCoreFiles ? <SettingsGroup title="Core files" separatorInset testId="memory-knowledge-files">
+        {coreAgentMarkdownIds(memoryFormat).map((docId) => {
           const meta = CORE_AGENT_MARKDOWN_META[docId];
           const warm = peekCoreAgentMarkdownFile(userId, docId);
           const testIdSuffix = docId.replace(".md", "");
@@ -138,7 +160,7 @@ export function MemoryKnowledgeHub({
             />
           );
         })}
-      </SettingsGroup>
+      </SettingsGroup> : null}
     </div>
   );
 }

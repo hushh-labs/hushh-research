@@ -22,6 +22,7 @@
   "required_reads": [
     ".agents/skills/reviewer-app-testing/references/byok-reviewer-browser-contract.md",
     ".agents/skills/reviewer-app-testing/references/reviewer-rehearsal-preflight.md",
+    ".agents/skills/reviewer-app-testing/references/test-surface-identity.md",
     "hushh-webapp/scripts/testing/reviewer-test-identity.mjs",
     "hushh-webapp/lib/testing/native-test.ts",
     "hushh-webapp/components/app-ui/native-test-bootstrap.tsx",

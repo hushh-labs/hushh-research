@@ -1,0 +1,182 @@
+"use client";
+
+import { useState } from "react";
+import { Input } from "@/components/ui/input";
+import { Check, ClipboardCheck, Plus } from "@/components/icons";
+import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
+import { SurfaceCard } from "@/components/app-ui/surfaces";
+import { HelperText, SectionLabel } from "@/components/app-ui/typography";
+import { Button } from "@hushh/morphy/ui/button";
+import { Button as ActionButton } from "@/components/ui/button";
+import type { Goal } from "@/lib/goals/goal-model";
+import type { TodoItem } from "@/lib/todos/todo-list-model";
+import { useBackLayer } from "@/lib/navigation/back-layers";
+import { ROUTES } from "@/lib/navigation/routes";
+import { cn } from "@/lib/utils";
+
+export function goalProgress(goal: Goal, tasks: ReadonlyMap<string, TodoItem>): string {
+  if (goal.status === "completed") return "Completed";
+  if (!goal.taskIds.length) return "No steps yet. Add your first step.";
+  return `${goal.taskIds.filter(id => tasks.get(id)?.status === "done").length} of ${goal.taskIds.length} steps done`;
+}
+
+export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, onRename, onAdd, onRemoveUnavailable }: {
+  goal: Goal; tasks: ReadonlyMap<string, TodoItem>; saving: boolean; showSummary?: boolean;
+  onToggle: (task: TodoItem) => Promise<boolean>;
+  onRename: (task: TodoItem, title: string) => Promise<boolean>;
+  onAdd: (title: string) => Promise<boolean>;
+  onRemoveUnavailable: (id: string) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const next = goal.taskIds.map(id => tasks.get(id)).find(task => task && task.status !== "done");
+  const close = () => { setEditing(null); setName(""); };
+  useBackLayer(ROUTES.ONE_GOALS, editing ? 3 : 0, () => {
+    if (!editing) return false;
+    if (!saving) close();
+    return true;
+  });
+
+  return (
+    <section aria-label="Steps" className="space-y-2">
+      <div className="flex items-center justify-between gap-2 px-1">
+        <SectionLabel as="h3" compact>
+          {goal.taskIds.length ? `Steps · ${goal.taskIds.length}` : "Steps"}
+        </SectionLabel>
+      </div>
+      {showSummary ? <p role="status" className="px-1 text-sm text-muted-foreground">{goalProgress(goal, tasks)}</p> : null}
+      {showSummary && goal.status === "active" && next ? (
+        <p className="px-1 text-sm">
+          <span className="text-muted-foreground">Next step: </span>
+          {next.title}
+        </p>
+      ) : null}
+      <SurfaceCard className="overflow-hidden p-0">
+        {goal.taskIds.length ? (
+          <ul className="divide-y divide-border/70">
+            {goal.taskIds.map(id => {
+              const task = tasks.get(id);
+              const done = task?.status === "done";
+              return (
+                <li key={id} className="flex min-h-[52px] items-center gap-2 px-3 py-1.5 sm:px-4">
+                  {task ? (
+                    <>
+                      <ShellActionSurface
+                        role="checkbox"
+                        aria-label={`Complete ${task.title}`}
+                        aria-checked={done}
+                        className="group/step-check size-10 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent"
+                        disabled={saving || goal.status !== "active"}
+                        onClick={() => void onToggle(task)}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "inline-flex size-[22px] items-center justify-center rounded-full border-[1.75px] transition-colors",
+                            done
+                              ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)]"
+                              : "border-foreground/25 text-transparent group-hover/step-check:border-[color:var(--app-accent)] dark:border-white/30",
+                          )}
+                        >
+                          {done ? <Check className="size-3.5" aria-hidden="true" /> : null}
+                        </span>
+                      </ShellActionSurface>
+                      {editing === id ? (
+                        <form
+                          className="flex min-w-0 flex-1 flex-wrap items-center gap-2 py-1"
+                          onSubmit={event => {
+                            event.preventDefault();
+                            if (name.trim() && !saving) void onRename(task, name.trim()).then(saved => { if (saved) close(); });
+                          }}
+                        >
+                          <Input
+                            autoFocus
+                            aria-label="Step name"
+                            maxLength={240}
+                            value={name}
+                            disabled={saving}
+                            className="min-w-[140px] flex-1"
+                            onChange={event => setName(event.target.value)}
+                          />
+                          <ActionButton type="submit" size="compact" disabled={saving || !name.trim()}>Save</ActionButton>
+                          <ActionButton type="button" variant="secondary" size="compact" disabled={saving} onClick={close}>Cancel</ActionButton>
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          className={cn(
+                            "min-h-11 min-w-0 flex-1 whitespace-normal break-words py-2 text-left text-[15px] font-medium leading-5 transition-colors hover:text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-60",
+                            done ? "text-muted-foreground line-through" : "text-foreground",
+                          )}
+                          disabled={saving || goal.status !== "active"}
+                          aria-label={`Rename ${task.title}`}
+                          onClick={() => { setEditing(id); setName(task.title); }}
+                        >
+                          {task.title}
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <HelperText className="flex-1 px-1">This step is no longer available.</HelperText>
+                      <Button variant="none" disabled={saving} onClick={() => void onRemoveUnavailable(id)}>Remove step</Button>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <div className="flex items-center gap-3.5 px-4 py-4 sm:px-5">
+            <span
+              aria-hidden="true"
+              className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-[color:var(--app-neutral-fill)] text-[color:var(--app-secondary-label)]"
+            >
+              <ClipboardCheck className="size-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[15px] font-semibold leading-5 text-foreground">Add your first step</p>
+              <HelperText as="p" className="mt-0.5">Break this goal into small steps you can check off.</HelperText>
+            </div>
+          </div>
+        )}
+        {goal.status === "active" ? (
+          <div className="border-t border-border/70 bg-[color:var(--app-neutral-fill)]/35 px-4 py-2.5 sm:px-5">
+            {editing === "new" ? (
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={event => {
+                  event.preventDefault();
+                  if (name.trim() && !saving) void onAdd(name.trim()).then(saved => { if (saved) close(); });
+                }}
+              >
+                <Input
+                  autoFocus
+                  aria-label="Write the step"
+                  placeholder="Write the step"
+                  value={name}
+                  maxLength={240}
+                  disabled={saving}
+                  className="min-w-[160px] flex-1 bg-[color:var(--app-card-surface-default-solid)]"
+                  onChange={event => setName(event.target.value)}
+                />
+                <ActionButton type="submit" size="compact" disabled={saving || !name.trim()}>Add</ActionButton>
+                <ActionButton type="button" variant="secondary" size="compact" disabled={saving} onClick={close}>Cancel</ActionButton>
+              </form>
+            ) : (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => { setEditing("new"); setName(""); }}
+                className="inline-flex min-h-10 w-full items-center gap-2 text-left text-[14px] font-semibold text-[color:var(--app-accent-deep)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-50 dark:text-[color:var(--app-accent)]"
+              >
+                <Plus className="size-4 shrink-0" aria-hidden="true" />
+                Add step
+              </button>
+            )}
+          </div>
+        ) : null}
+      </SurfaceCard>
+    </section>
+  );
+}

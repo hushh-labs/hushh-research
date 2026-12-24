@@ -19,7 +19,7 @@ vi.mock("@/components/theme-toggle", () => ({ ThemeToggleLean: () => null }));
 vi.mock("@/components/app-ui/native-accent-choice", () => ({ NativeAccentChoice: () => null }));
 vi.mock("@/lib/services/settings-service", () => ({ useSettings: () => [null, vi.fn()] }));
 vi.mock("@/lib/capacitor/app-haptics", () => ({ usesNativeHapticPreference: () => false, appHaptic: vi.fn() }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { promise: vi.fn() } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { promise: vi.fn() } }));
 
 afterEach(cleanup);
 

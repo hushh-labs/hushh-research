@@ -17,6 +17,7 @@ from hushh_mcp.one_adk.voice_domain_policy import (
     is_voice_entirely_disabled,
     resolve_voice_domain_for_specialist,
 )
+from hushh_mcp.runtime_settings import one_location_enabled, one_mail_enabled
 from hushh_mcp.services.route_orchestration_index import is_one_delegate_admitted
 
 SpecialistAvailabilityState = Literal[
@@ -106,6 +107,11 @@ def resolve_specialist_availability(
 
     if agent_id not in _SPECIALIST_LABELS:
         return result("unavailable", "specialist_unknown")
+
+    if agent_id == "agent_email" and not one_mail_enabled():
+        return result("unavailable", "connector_disabled")
+    if agent_id == "agent_location" and not one_location_enabled():
+        return result("unavailable", "connector_disabled")
 
     # Checked before every other state, deployment facts included: this is
     # the person's own explicit choice, and it is more relevant and more

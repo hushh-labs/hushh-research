@@ -12,8 +12,8 @@
 import { useEffect, useRef } from "react";
 import { Hand, Navigation } from "@/components/icons";
 
-import { StatusPill } from "@/lib/morphy-ux/ui/surface-primitives";
-import { MUTED_TEXT, SUBCARD_SURFACE } from "@/lib/morphy-ux/tokens/surfaces";
+import { StatusPill } from "@hushh/morphy/ui/surface-primitives";
+import { MUTED_TEXT, SUBCARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { cn } from "@/lib/utils";
 

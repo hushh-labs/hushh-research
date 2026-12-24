@@ -1,10 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
-const mocks = vi.hoisted(() => ({ privateAgent: vi.fn(), selection: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  privateAgent: vi.fn(),
+  selection: vi.fn(),
+  writeTextModel: vi.fn(),
+}));
 vi.mock("@/lib/services/pod-app-access", () => ({ usesOwnerPod: mocks.privateAgent }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { getPersonalAgentStatus: vi.fn() } }));
-vi.mock("@/lib/one/ai-selection-agent", () => ({ readAgentAiSelection: mocks.selection }));
+vi.mock("@/lib/one/ai-selection-agent", () => ({
+  readAgentAiSelection: mocks.selection,
+  writeAgentTextModel: mocks.writeTextModel,
+}));
 import { ModelPreferenceService } from "@/lib/services/model-preference-service";
 
 const shared = { user_id: "owner-a", selected_model: null, effective_model: "shared-model",
@@ -53,8 +60,67 @@ describe("model preference follows chat placement", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("refuses private writes and unavailable placement without a hub fallback", async () => {
+  it("reads and updates private pod text model choices via POST /config without hub fallback", async () => {
     mocks.privateAgent.mockResolvedValue(true);
+    const choices = [
+      { model_id: "gemini-helium", label: "Gemini Helium", is_default: true, is_active: true },
+      { model_id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", is_default: false, is_active: false },
+    ];
+    mocks.selection.mockResolvedValueOnce({
+      configured: true,
+      provider: "gemini",
+      model: "gemini-helium",
+      selectedTextModel: null,
+      textModelChoices: choices,
+      lastFailure: null,
+      effectiveConnection: {
+        provider: "gemini",
+        model: "gemini-helium",
+        source: "cloud_default",
+        state: "configured",
+        verification: "previously_verified",
+        checkedAtMs: null,
+      },
+    });
+    expect(await ModelPreferenceService.get("id-token")).toMatchObject({
+      source: "owner_pod",
+      effective_model: "gemini-helium",
+      effective_provider: "gemini",
+      selected_model: null,
+      choices,
+    });
+
+    mocks.writeTextModel.mockResolvedValueOnce(undefined);
+    mocks.selection.mockResolvedValueOnce({
+      configured: true,
+      provider: "gemini",
+      model: "gemini-4-hydrogen",
+      selectedTextModel: "gemini-4-hydrogen",
+      textModelChoices: choices.map((c) => ({
+        ...c,
+        is_active: c.model_id === "gemini-4-hydrogen",
+      })),
+      lastFailure: null,
+      effectiveConnection: {
+        provider: "gemini",
+        model: "gemini-4-hydrogen",
+        source: "cloud_default",
+        state: "configured",
+        verification: "previously_verified",
+        checkedAtMs: null,
+      },
+    });
+    const updated = await ModelPreferenceService.set("id-token", "gemini-4-hydrogen");
+    expect(mocks.writeTextModel).toHaveBeenCalledWith("gemini-4-hydrogen", expect.any(Function));
+    expect(updated.effective_model).toBe("gemini-4-hydrogen");
+    expect(updated.selected_model).toBe("gemini-4-hydrogen");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("refuses private writes when pod selection is unavailable without a hub fallback", async () => {
+    mocks.privateAgent.mockResolvedValue(true);
+    mocks.writeTextModel.mockResolvedValueOnce(undefined);
+    mocks.selection.mockResolvedValueOnce(null);
     await expect(ModelPreferenceService.set("id-token", "shared-model")).rejects.toThrow("OWNER_POD_MODEL_SELECTION_SETTINGS");
     mocks.privateAgent.mockRejectedValue(new Error("AGENT_PRIVATE_RUNTIME_REQUIRED"));
     await expect(ModelPreferenceService.get("id-token")).rejects.toThrow("AGENT_PRIVATE_RUNTIME_REQUIRED");

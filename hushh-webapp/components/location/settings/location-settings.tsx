@@ -43,9 +43,9 @@ import {
   LOCATION_VOICE_SCREEN_IDS,
   hrefForLocationAction,
 } from "@/lib/location/screen-ids";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
-import { TaskFlowHeader } from "@/lib/morphy-ux/ui/surface-primitives";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
+import { TaskFlowHeader } from "@hushh/morphy/ui/surface-primitives";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useOneLocationMapPreferences } from "@/lib/one-location/use-one-location-map-preferences";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
@@ -54,7 +54,7 @@ import type {
   AutoApproveScope,
   OneLocationCircleSummary,
 } from "@/lib/one-location/types";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { useVault } from "@/lib/vault/vault-context";
 
 const GROUP_SHELL = "[--settings-group-radius:16px] shadow-none";
@@ -371,8 +371,8 @@ export function LocationSettings() {
             title="Precision"
             description={
               precision === "approximate"
-                ? "People see an approximate area (~1 km). Save My Soul is always precise."
-                : "People see your precise position. Save My Soul is always precise."
+                ? "People see an approximate area (~1 km). SMS is always precise."
+                : "People see your precise position. SMS is always precise."
             }
             trailing={
               <div className="w-full min-w-[220px] sm:w-[240px]">
@@ -558,7 +558,7 @@ export function LocationSettings() {
         <SettingsGroup embedded separatorInset shellClassName={GROUP_SHELL}>
           <SettingsRow
             title="Emergency contacts"
-            description="Who Save My Soul alerts."
+            description="Who SMS alerts."
             trailing={
               <TrailingValue as="span">
                 {workspace.state

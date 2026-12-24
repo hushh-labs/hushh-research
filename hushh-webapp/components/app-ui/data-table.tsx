@@ -47,7 +47,7 @@ import {
   PaginationPrevious,
 } from "@/components/ui/pagination";
 import { Search } from "@/components/icons";
-import { surfaceDataTableShellClassName } from "@/lib/morphy-ux/surfaces";
+import { surfaceDataTableShellClassName } from "@hushh/morphy/ui/surfaces";
 import { cn } from "@/lib/utils";
 import { SearchClearButton } from "@/components/app-ui/search-clear-button";
 
@@ -297,7 +297,7 @@ export function DataTable<TData, TValue>({
                 placeholder={searchPlaceholder}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="cursor-text pl-9 pr-11"
+                className="cursor-text pl-9 pr-11 [&::-webkit-search-cancel-button]:appearance-none"
                 aria-label="Search table"
               />
               <SearchClearButton

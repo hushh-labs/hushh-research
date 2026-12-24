@@ -33,10 +33,10 @@ vi.mock("@/lib/persona/persona-context", () => ({
 vi.mock("@/lib/cache/use-stale-resource", () => ({
   useStaleResource: mocks.useStaleResource,
 }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: mocks.publishVoiceSurface,
 }));
-vi.mock("@/lib/kai/ticker-universe-cache", () => ({
+vi.mock("@/lib/finance/ticker-universe-cache", () => ({
   preloadTickerUniverse: () => Promise.resolve([]),
   searchTickerUniverseRemote: () => Promise.resolve([]),
 }));

@@ -61,7 +61,7 @@ _DEFAULT_STORE_FACTORY: Callable[[], Any] | None = None
 _DEFAULT_REGISTRY_FACTORY: Callable[[], Any] | None = None
 _STORE_CACHE_LOCK = threading.Lock()
 _CACHED_GCS_STORE: tuple[tuple[str, str], GcsObjectStore] | None = None
-_READ_ADMISSION_TTL_S = 5.0
+_READ_ADMISSION_TTL_S = 0.0
 _READ_ADMISSION_CACHE: dict[tuple[str, str, int], float] = {}
 
 
@@ -152,7 +152,7 @@ async def _authorize_gateway_request(
 
     cache_key = (owner_id, hushh_id, token_epoch)
     now_mono = time.monotonic()
-    if allow_cached_admission and _DEFAULT_REGISTRY_FACTORY is None:
+    if allow_cached_admission and _READ_ADMISSION_TTL_S > 0.0 and _DEFAULT_REGISTRY_FACTORY is None:
         cached_until = _READ_ADMISSION_CACHE.get(cache_key, 0.0)
         if cached_until > now_mono:
             return clean_path, claims
@@ -179,7 +179,7 @@ async def _authorize_gateway_request(
         _READ_ADMISSION_CACHE.pop(cache_key, None)
         return Response(status_code=403, content=b"stale placement epoch")
 
-    if _DEFAULT_REGISTRY_FACTORY is None:
+    if _READ_ADMISSION_TTL_S > 0.0 and _DEFAULT_REGISTRY_FACTORY is None:
         if len(_READ_ADMISSION_CACHE) > 2048:
             _READ_ADMISSION_CACHE.clear()
         _READ_ADMISSION_CACHE[cache_key] = now_mono + _READ_ADMISSION_TTL_S
@@ -437,37 +437,40 @@ async def gateway_post_batch(
         seen_rel.add(normalized_rel)
         ordered_pairs.append((normalized_rel, full_key))
 
-    sem = asyncio.Semaphore(_BATCH_GET_CONCURRENCY)
-
-    async def _fetch_one(full_key: str) -> tuple[bytes | None, ObjectVersion]:
-        async with sem:
-            data, version = await store.get_with_generation(full_key)
-            return data, version
-
-    try:
-        fetched = await asyncio.gather(*(_fetch_one(full_key) for _, full_key in ordered_pairs))
-    except (RuntimeError, OSError) as exc:
-        logger.warning(
-            "pod_storage_gateway.store_error op=batch_get hushh_id=%s error=%s",
-            claims.get("hushh_id"),
-            type(exc).__name__,
-        )
-        return Response(status_code=503, content=b"storage gateway unavailable")
-
     items: dict[str, str] = {}
     missing: list[str] = []
     total_bytes = 0
-    for (rel_key, _), (data, version) in zip(ordered_pairs, fetched, strict=True):
-        if data is None or version == ABSENT:
-            missing.append(rel_key)
-            continue
-        size = len(data)
-        if items and total_bytes + size > _MAX_BATCH_RESPONSE_BYTES:
-            continue
-        if size > _MAX_OBJECT_BYTES:
-            continue
-        items[rel_key] = base64.b64encode(data).decode("ascii")
-        total_bytes += size
+    full = False
+    # Read in small groups and stop once the reply is full. Reading every key first
+    # would fetch up to 100 large objects and then discard most of them. The caller
+    # asks again for any key named in neither list.
+    for start in range(0, len(ordered_pairs), _BATCH_GET_CONCURRENCY):
+        group = ordered_pairs[start : start + _BATCH_GET_CONCURRENCY]
+        try:
+            fetched = await asyncio.gather(
+                *(store.get_with_generation(full_key) for _, full_key in group)
+            )
+        except (RuntimeError, OSError) as exc:
+            logger.warning(
+                "pod_storage_gateway.store_error op=batch_get hushh_id=%s error=%s",
+                claims.get("hushh_id"),
+                type(exc).__name__,
+            )
+            return Response(status_code=503, content=b"storage gateway unavailable")
+        for (rel_key, _), (data, version) in zip(group, fetched, strict=True):
+            if data is None or version == ABSENT:
+                missing.append(rel_key)
+                continue
+            size = len(data)
+            if size > _MAX_OBJECT_BYTES:
+                continue
+            if items and total_bytes + size > _MAX_BATCH_RESPONSE_BYTES:
+                full = True
+                continue
+            items[rel_key] = base64.b64encode(data).decode("ascii")
+            total_bytes += size
+        if full:
+            break
 
     return Response(
         content=json.dumps({"items": items, "missing": missing}).encode("utf-8"),

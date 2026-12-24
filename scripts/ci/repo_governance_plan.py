@@ -169,6 +169,7 @@ RiskSnapshot.load(str(manifest))
     _check("architecture-fitness-baseline", "python3", ".agents/skills/repo-context/scripts/architecture_fitness.py", "--baseline", "docs/development/quality/architecture-fitness-baseline.json", "--limit", "20", diagnostic=True),
     _check("pr-governance-sections", "python3", "scripts/ci/verify-pr-governance-sections.py", groups=("operations",)),
     _check("pr-inbox", "python3", "scripts/ci/test_pr_inbox.py", groups=("operations",)),
+    _check("ci-compute-mirror", "python3", "scripts/ci/test_ci_compute_backend.py", groups=("operations",)),
     _check("governance-plan-selection", "python3", "scripts/ci/test_repo_governance_plan.py", groups=("operations",)),
     _check("protected-pipeline-edits", "python3", "scripts/ci/verify-protected-pipeline-edits.py", groups=("operations",)),
     _check("protected-pipeline-selftest", "python3", "scripts/ci/verify-protected-pipeline-edits.py", "--self-test", groups=("operations",)),
@@ -256,6 +257,10 @@ RiskSnapshot.load(str(manifest))
     _check("uat-verification-plan", "python3", "scripts/ci/test_resolve_uat_verification_plan.py"),
     _check("change-aware-verification-wiring", "python3", "scripts/ci/test_change_aware_verification_wiring.py"),
     _check("main-sync", "python3", "scripts/ci/test_check_main_sync.py"),
+    _check("sync-base-regenerate", "python3", "scripts/ci/test_sync_base_regenerate.py"),
+    _check("database-lane-selection", "python3", "scripts/ci/test_database_lane_selection.py"),
+    _check("owner-route-selection", "python3", "scripts/ci/test_owner_route_selection.py"),
+    _check("backend-test-selection", "python3", "scripts/ci/test_backend_test_selection.py"),
     _check("ui-contract-gate", "python3", "scripts/ci/test_ui_contract_gate.py"),
     _check("web-lane-partition", "python3", "scripts/ci/test_web_ci_lane_partition.py"),
     _check("local-dependency-reuse", "node", "--test", "scripts/ci/test_reuse_local_node_modules.mjs", groups=("controller",)),
@@ -410,12 +415,14 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
     if root not in KNOWN_ROOTS and path not in KNOWN_ROOT_FILES:
         return frozenset(), f"unrecognized changed path: {path}"
     if path in {
+        "scripts/ci/account-deletion-fence-decision.py",
         "scripts/ci/verify_stranded_recovery.py",
         "scripts/ci/reconcile_stranded_recovery.py",
         "scripts/ci/review_dark_lifecycle.py",
         "scripts/ci/verify_dark_schema.py",
         "scripts/ci/verify_dark_inventory.py",
         "scripts/ci/qualify_dark_lifecycle.py",
+        "scripts/ops/dark_stage_schema.py",
         "consent-protocol/tests/helpers/drive_worker_gcloud.py",
         "consent-protocol/config/email-auth/disposable-domains.txt",
         "consent-protocol/config/email-auth/risk-manifest.json",
@@ -509,6 +516,19 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ci/test_pr_inbox.py",
             "scripts/ci/watch_ci_window.py",
             "scripts/ci/test_watch_ci_window.py",
+            "scripts/git/sync_base_regenerate.py",
+            "scripts/ci/test_sync_base_regenerate.py",
+            "scripts/ci/database_lane_selection.py",
+            "scripts/ci/test_database_lane_selection.py",
+            "scripts/ci/owner_route_selection.py",
+            "scripts/ci/test_owner_route_selection.py",
+            "scripts/ci/backend_test_selection.py",
+            "scripts/ci/test_backend_test_selection.py",
+            "scripts/ci/ci_compute_backend.py",
+            "scripts/ci/cloudbuild_lane_runner.py",
+            "scripts/ci/cloudbuild-lane-bootstrap.sh",
+            "scripts/ci/gha_workflow.py",
+            "scripts/ci/test_ci_compute_backend.py",
         }:
             return frozenset({"controller"}), None
         if path in {

@@ -6,7 +6,7 @@ import { ArrowUpRight, ConsentAgentIcon, ExternalLink, ShieldCheck, ShieldOff, W
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { humanizeConsentDescription } from "@/lib/consent/consent-display";
 import { REQUEST_DURATION_OPTIONS } from "@/lib/agent/action-directive-summary";
 import { AuthService } from "@/lib/services/auth-service";
@@ -471,6 +471,7 @@ import {
   formatDecideBy,
   requesterShortName,
 } from "@/lib/consent/consent-owner-copy";
+import { CONSENT_DECISION_LABELS } from "@/lib/consent/consent-decision-contract";
 import { useArmedAction } from "@/lib/ui/use-armed-action";
 
 export type PendingConsentCardStatus =
@@ -566,9 +567,10 @@ function pendingConsentLabels(item: SpecialistPendingConsentRequestItem): string
 
 /**
  * The owner's own pending request in chat, worded and laid out like the Feed's
- * "Needs you" row: who wants what and why, then Details, Don't allow and Allow.
+ * "Needs you" row: who wants what and why, then Details, Decline and Allow.
  * The buttons call back into the chat workspace, which decides through the
- * same shared approve path as the Feed and the Consent Center.
+ * same shared approve path and five-second Undo decline path as the Feed and
+ * the Consent Center.
  */
 export function SpecialistPendingConsentRequestCard({
   item,
@@ -679,18 +681,9 @@ export function SpecialistPendingConsentRequestCard({
       (option) => String(option.hours) === selectedOptionValue,
     );
 
-  // Don't allow is irreversible, so it takes a confirming second tap: the
-  // first tap arms the button ("Sure?") and it disarms on its own a few
-  // seconds later, so a stray tap cannot turn someone down. One
-  // implementation, shared with the feed's actionable row.
-  const denyTap = useArmedAction();
-  const { armed: denyArmed, disarm: disarmDeny } = denyTap;
-
-  // Allow locks the row; a Don't allow left armed underneath it must not fire
-  // once the row unlocks.
-  useEffect(() => {
-    if (busy || resolved) disarmDeny();
-  }, [busy, resolved, disarmDeny]);
+  // Decline uses the shared five-second Undo window (deferred-consent-decline.ts)
+  // rather than a second confirming tap, matching the Consent request sheet,
+  // Consent request row, and Feed row.
 
   const requester = item.requesterLabel || "Someone";
   const labels = pendingConsentLabels(item);
@@ -870,7 +863,7 @@ export function SpecialistPendingConsentRequestCard({
             disabled={busy}
             onClick={() => onDetails(overrideHours !== null && !fundedDurationLocked ? { ...item, expiryHours: overrideHours } : item)}
           >
-            Details
+            {CONSENT_DECISION_LABELS.details}
           </Button>
         </div>
         {resolved ? null : (
@@ -878,17 +871,15 @@ export function SpecialistPendingConsentRequestCard({
             <Button
               data-testid="specialist-pending-consent-deny"
               size="sm"
-              variant={denyArmed ? "destructive" : "subdued"}
+              variant="subdued"
               className="h-9 min-h-9 w-full justify-center px-3.5"
               disabled={busy}
-              aria-label={denyTap.ariaLabel("Don't allow")}
-              data-armed={denyArmed ? "true" : undefined}
               onClick={() => {
                 if (busy) return;
-                denyTap.activate(() => onDeny(item));
+                onDeny(item);
               }}
             >
-              {denyTap.label("Don't allow")}
+              {CONSENT_DECISION_LABELS.decline}
             </Button>
             <Button
               data-testid="specialist-pending-consent-approve"
@@ -912,7 +903,9 @@ export function SpecialistPendingConsentRequestCard({
                 }
               }}
             >
-              {isCommercial && displayCoins > 0 ? "Allow & Share" : "Allow"}
+              {isCommercial && displayCoins > 0
+                ? CONSENT_DECISION_LABELS.allowPaid
+                : CONSENT_DECISION_LABELS.allow}
             </Button>
           </div>
         )}

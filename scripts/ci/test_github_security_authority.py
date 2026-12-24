@@ -609,6 +609,122 @@ class ExplicitOperationTeamTest(unittest.TestCase):
             sleep.assert_called_once_with(1)
 
 
+class QueueAdmissionHandoffTest(unittest.TestCase):
+    def setUp(self):
+        import github_team_authority as team
+        import github_security_receipt as transport
+
+        self.team = team
+        repo = team.REPOSITORY
+        self.env = {
+            "GITHUB_REPOSITORY": repo, "GITHUB_EVENT_NAME": "merge_group",
+            "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": HEAD,
+            "RUNNER_TEMP": self.enterContext(tempfile.TemporaryDirectory()),
+        }
+        request = {"kind": "queue", "phase": "admission", "id": 42, "run_attempt": 1, "head_sha": HEAD}
+        self.source = self.enterContext(patch.object(
+            team, "source_identity", return_value={**request, "event": "merge_group", "status": "in_progress"}
+        ))
+        response = team.subprocess.CompletedProcess([], 0, json.dumps({
+            "workflow_run_id": 7, "html_url": f"https://github.com/{repo}/actions/runs/7",
+        }), "")
+        self.dispatch = self.enterContext(patch.object(team.subprocess, "run", return_value=response))
+        self.receipt = {
+            "schema_version": 1, "request": request,
+            "producer": {"repository": repo, "run_id": 7, "attempt": 1,
+                         "workflow_path": team.WORKFLOW, "workflow_sha": "b" * 40},
+            "recorded_at": "2026-11-08T01:00:30Z", "decision": {"head": HEAD},
+        }
+        self.enterContext(patch.object(transport, "archive_read", return_value=b"zip"))
+        self.enterContext(patch.object(transport, "unpack", return_value=self.receipt))
+        prefix = f"repos/{repo}"
+        self.responses = {
+            f"{prefix}/actions/runs/7": {
+                "id": 7, "run_attempt": 1, "path": team.WORKFLOW, "head_branch": "main",
+                "event": "workflow_dispatch", "repository": {"full_name": repo}, "head_sha": "b" * 40,
+                "status": "completed", "conclusion": "success",
+                "run_started_at": "2026-11-08T01:00:00Z", "updated_at": "2026-11-08T01:01:00Z",
+            },
+            f"{prefix}/compare/{'b' * 40}...main?per_page=1&page=2": {
+                "status": "identical", "merge_base_commit": {"sha": "b" * 40},
+            },
+            f"{prefix}/actions/runs/7/artifacts?per_page=100": {
+                "total_count": 1, "artifacts": [{
+                    "id": 8, "name": "deployment-security-7-1", "expired": False,
+                    "workflow_run": {"id": 7}, "size_in_bytes": 3, "digest": "sha256:" + "b" * 64,
+                }],
+            },
+        }
+
+    def test_dispatch_releases_runner_and_fresh_consumer_proves_the_exact_publication(self):
+        run_id = self.team.dispatch_queue_admission(self.env, read=self.fail)
+        self.assertEqual(run_id, 7)
+        self.assertTrue(self.source.called)
+        self.assertEqual(self.dispatch.call_count, 1)
+        command = self.dispatch.call_args.args[0]
+        self.assertIn("ref=main", command)
+        payload = next(arg for arg in command if arg.startswith("inputs[source_request]="))
+        self.assertEqual(json.loads(payload.split("=", 1)[1]), self.receipt["request"])
+        self.source.reset_mock()
+        self.dispatch.reset_mock()
+        with tempfile.TemporaryDirectory() as folder:
+            env = dict(self.env, RUNNER_TEMP=folder, QUEUE_ADMISSION_RUN_ID=str(run_id))
+            decision = self.team.request_queue_authority(env, "admission", read=self.responses.__getitem__)
+            self.assertEqual(decision, self.receipt["decision"])
+            self.assertGreaterEqual(self.source.call_count, 2)
+        self.dispatch.assert_not_called()
+
+    def test_bad_handoff_does_not_start_another_permission_run(self):
+        for value in ("", "0", "07", "-7", "+7", "7.0", " 7", "7\n", "7/attempts/1", "7" * 21):
+            with self.subTest(value=value), self.assertRaises(self.team.Refused):
+                env = dict(self.env, QUEUE_ADMISSION_RUN_ID=value)
+                self.team.request_queue_authority(env, "admission", read=self.fail)
+        self.dispatch.assert_not_called()
+
+    def test_handoff_refuses_mismatched_receipt_or_producer_without_replacement(self):
+        env = dict(self.env, QUEUE_ADMISSION_RUN_ID="7")
+        for field, change in (("request", {"phase": "finish"}), ("request", {"run_attempt": 2}),
+                              ("producer", {"run_id": 8}), ("producer", {"workflow_sha": HEAD})):
+            with self.subTest(change=change), patch.dict(self.receipt[field], change):
+                with self.assertRaises(self.team.Refused):
+                    self.team.request_queue_authority(env, "admission", read=self.responses.__getitem__)
+        self.dispatch.assert_not_called()
+
+    def test_legacy_admission_rerun_and_finish_dispatch_their_own_request(self):
+        for phase, attempt, extra in (("admission", 1, {}), ("admission", 2, {"QUEUE_ADMISSION_RUN_ID": "9"}),
+                                      ("finish", 1, {"QUEUE_ADMISSION_RUN_ID": "9"})):
+            with self.subTest(phase=phase, attempt=attempt), tempfile.TemporaryDirectory() as folder:
+                env = dict(self.env, RUNNER_TEMP=folder, GITHUB_RUN_ATTEMPT=str(attempt), **extra)
+                self.receipt["request"].update(phase=phase, run_attempt=attempt)
+                self.source.return_value.update(run_attempt=attempt)
+                self.dispatch.reset_mock()
+                self.team.request_queue_authority(env, phase, read=self.responses.__getitem__)
+                self.dispatch.assert_called_once()
+
+    def test_dispatch_only_for_current_running_canonical_first_attempt(self):
+        for change in ({"GITHUB_REPOSITORY": "example/repo"}, {"GITHUB_EVENT_NAME": "pull_request"},
+                       {"GITHUB_RUN_ATTEMPT": "2"}):
+            with self.subTest(change=change), self.assertRaises(self.team.Refused):
+                self.team.dispatch_queue_admission({**self.env, **change}, read=self.fail)
+        for change in ({"event": "pull_request"}, {"status": "completed"}):
+            with self.subTest(change=change), patch.dict(self.source.return_value, change):
+                with self.assertRaises(self.team.Refused):
+                    self.team.dispatch_queue_admission(self.env, read=self.fail)
+        self.dispatch.assert_not_called()
+
+    def test_dispatch_refuses_unproved_source_and_never_reposts_uncertain_intent(self):
+        self.source.side_effect = self.team.Refused("stale source")
+        with self.assertRaises(self.team.Refused):
+            self.team.dispatch_queue_admission(self.env, read=self.fail)
+        self.dispatch.assert_not_called()
+        self.source.side_effect = None
+        self.dispatch.return_value = self.team.subprocess.CompletedProcess([], 1, "", "lost response")
+        for _ in range(2):
+            with self.assertRaises(self.team.Refused):
+                self.team.dispatch_queue_admission(self.env, read=self.fail)
+        self.dispatch.assert_called_once()
+
+
 class LiveTeamPolicyTest(unittest.TestCase):
 
     def test_dev_uat_protected_edits_use_pinned_main_policy_without_candidate_grants(self):

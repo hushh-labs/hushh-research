@@ -29,7 +29,7 @@ def test_transition_target_admits_web_ios_and_android_for_confidential_sandbox_a
 
 
 def test_gmail_route_maps_google_private_custody_refusal_to_http_409_never_500():
-    from api.routes.kai.gmail import _to_http_exception
+    from api.routes.finance.gmail import _to_http_exception
     from hushh_mcp.services.google_connection_service import GoogleConnectionError
     from hushh_mcp.services.google_connector_transition_store import (
         PRIVATE_AGENT_REQUIRED_REASON,

@@ -1,17 +1,20 @@
 "use client";
 
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 
 import { useEffect, useRef, useState } from "react";
 
 import { OneLocationAgentPage } from "@/app/one/location/page";
+import { PausedCapabilityRedirect } from "@/components/onboarding/paused-capability-redirect";
 import {
   SetupCapabilityLoading,
   useSetupCapabilityCoordinator,
 } from "@/components/onboarding/setup/setup-capability-coordinator";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
+import { ROUTES } from "@/lib/navigation/routes";
+import { isOneCapabilityEnabled } from "@/lib/onboarding/one-capabilities";
 import { useOptionalOneLocationInteractionSurface } from "@/components/one-location/onboarding/location-onboarding-interaction-surface";
 import { finishVerifiedLocationSetup } from "@/lib/one-location/legacy-setup-finish";
 
@@ -27,6 +30,18 @@ function LocationSetupReturn({ onReturn }: { onReturn: () => void }) {
 }
 
 export function LocationOnboardingSetupClient() {
+  if (!isOneCapabilityEnabled("location")) {
+    return (
+      <PausedCapabilityRedirect
+        href={ROUTES.ONE_SETUP}
+        label="Opening setup…"
+      />
+    );
+  }
+  return <EnabledLocationOnboardingSetup />;
+}
+
+function EnabledLocationOnboardingSetup() {
   const auth = useAuth();
   const interaction = useOptionalOneLocationInteractionSurface();
   const sessionRef = useRef({ mounted: true, userId: auth.userId });

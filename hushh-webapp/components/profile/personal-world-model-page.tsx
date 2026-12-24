@@ -1,5 +1,7 @@
 "use client";
 
+import { PROFILE_LABELS } from "./profile-menu-model";
+
 import type { NativeTestDataState } from "@/components/app-ui/native-test-beacon";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
 
@@ -54,7 +56,7 @@ import {
   SettingsPresentationProvider,
   SettingsRow,
 } from "@/components/profile/settings-ui";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { publicProfileUrls } from "@/lib/world-model/public-profile-urls";
 import { recordLiveActivity } from "@/lib/pkm/live-activity/live-activity-journal";
 import { useAuth } from "@/lib/firebase/auth-context";
@@ -1228,7 +1230,7 @@ function WorldModelPageView({ model, embedded = false, onManageDetails, onOpenAc
     >
       <AppPageHeaderRegion>
         <PageHeader
-          title="Personal World Model"
+          title={PROFILE_LABELS.worldModel}
           description="What public pages say about you. You confirm what’s saved."
         />
       </AppPageHeaderRegion>

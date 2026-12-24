@@ -93,6 +93,18 @@ export function organizerFirstName(organizer: { email?: string; displayName?: st
   return local || "the organizer";
 }
 
+/**
+ * A person as a short line reads them: their display name, or the part of their address before the "@" with
+ * its first segment capitalised ("jhumma@hushh.ai" is "Jhumma"). A raw address is never shown. `first` keeps only
+ * the first word, for a list of names.
+ */
+export function friendlyName(email: string | null | undefined, displayName?: string | null, first = false): string {
+  const name = displayName?.trim();
+  if (name && !name.includes("@")) return first ? name.split(/\s+/)[0] || name : name;
+  const local = String(email ?? "").split("@")[0]?.split(/[._+-]/)[0]?.replace(/\d+$/, "") ?? "";
+  return local ? `${local.charAt(0).toUpperCase()}${local.slice(1)}` : "";
+}
+
 /** The range as the artifact writes it: "10–10:30 am", or "11:45 am–12:15 pm" across noon. */
 export function compactRange(interval: ScheduleInterval, zone: string): string {
   return rangeLabel(interval.start, interval.end, zone);

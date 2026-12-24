@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Play, Pause } from "@/components/icons";
 import { appInteractionCoordinator, type VoiceSessionLease } from "@/lib/interaction/interaction-intent-coordinator";
 import { inspectVoiceMessage, formatVoiceDuration } from "@/lib/direct-messages/voice-message";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import styles from "./direct-messages-page.module.css";
 
 export function DirectMessageVoicePlayer({ durationMs, loadAudio }: {

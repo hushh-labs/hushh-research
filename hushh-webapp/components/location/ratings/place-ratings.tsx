@@ -23,16 +23,16 @@ import {
 } from "@/components/one-location/nearby-check-in/star-rating-input";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   CARD_SURFACE,
   MUTED_TEXT,
   SUBCARD_SURFACE,
-} from "@/lib/morphy-ux/tokens/surfaces";
+} from "@hushh/morphy/tokens/surfaces";
 import {
   EmptyState,
   TaskFlowHeader,
-} from "@/lib/morphy-ux/ui/surface-primitives";
+} from "@hushh/morphy/ui/surface-primitives";
 import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-check-in-availability";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import {
@@ -52,7 +52,7 @@ import { apiErrorCode } from "@/lib/services/api-client";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
 import { deriveLocationVoiceActions } from "@/lib/voice/location-voice-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const SCREEN_ID = "one_location_ratings";
 const VOICE_ACTIONS = deriveLocationVoiceActions(SCREEN_ID);
@@ -136,6 +136,7 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
   const [visits, setVisits] = useState<OneLocationRateableVisit[]>([]);
   const [draft, setDraft] = useState<Record<string, StarRatingValue>>({});
   const [busyPlaceId, setBusyPlaceId] = useState<string | null>(null);
+  const [confirmDeletePlaceId, setConfirmDeletePlaceId] = useState<string | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -423,15 +424,39 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
                     </span>
                   </div>
                 </div>
-                <Button
-                  size="icon-lg"
-                  variant="ghost"
-                  aria-label={`Remove your rating for ${rating.placeLabel}`}
-                  disabled={busyPlaceId === rating.placeId}
-                  onClick={() => void remove(rating)}
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden />
-                </Button>
+                {confirmDeletePlaceId === rating.placeId ? (
+                  <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label={`Confirm removing rating for ${rating.placeLabel}`}>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      disabled={busyPlaceId === rating.placeId}
+                      onClick={() => {
+                        setConfirmDeletePlaceId(null);
+                        void remove(rating);
+                      }}
+                    >
+                      Remove
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busyPlaceId === rating.placeId}
+                      onClick={() => setConfirmDeletePlaceId(null)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    size="icon-lg"
+                    variant="ghost"
+                    aria-label={`Remove your rating for ${rating.placeLabel}`}
+                    disabled={busyPlaceId === rating.placeId}
+                    onClick={() => setConfirmDeletePlaceId(rating.placeId)}
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden />
+                  </Button>
+                )}
               </li>
             );
           })}

@@ -13,7 +13,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { applyWithSavedResume } from "@/lib/career/apply";
 import { observeCareerOperation } from "@/lib/observability/one-owner-operation";
 import { isEmptyResume, normalizeResume, resumeToText, type Resume } from "@/lib/career/resume";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { ROUTES } from "@/lib/navigation/routes";
 import { CareerPkmService, type CareerApplicationReceipt } from "@/lib/services/career-pkm-service";
 import { CareerService, type CareerRole } from "@/lib/services/career-service";
@@ -146,7 +146,7 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
   const content = (
     <AppPageShell ref={nativeFrame}
       as="main"
-      width="reading"
+      width="agent"
       headerContentSpacing="compact"
       className="pb-8"
       nativeTest={{

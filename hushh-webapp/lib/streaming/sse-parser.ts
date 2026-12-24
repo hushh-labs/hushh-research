@@ -1,4 +1,4 @@
-import type { ParsedSSEFrame } from "./kai-stream-types";
+import type { ParsedSSEFrame } from "./finance-stream-types";
 
 export interface ParseSSEBlocksResult {
   events: ParsedSSEFrame[];

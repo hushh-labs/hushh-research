@@ -48,7 +48,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
   }),
 }));
 
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: ({ children, ...props }: Record<string, unknown>) => (
     <button {...(props as object)}>{children as never}</button>
   ),
@@ -157,6 +157,35 @@ describe("FeedPushPrompt", () => {
     await waitFor(() => expect(state.openSettings).toHaveBeenCalledOnce());
   });
 
+  it("keeps notification settings available after a native bridge failure", async () => {
+    state.native = true;
+    state.deliveryMode = "push_blocked";
+    state.openSettings.mockRejectedValueOnce(new Error("bridge detail"))
+      .mockResolvedValueOnce({ opened: false }).mockResolvedValueOnce({ opened: true });
+    render(<FeedPushPrompt />);
+    const open = () => screen.getByRole("button", { name: "Open settings" });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      fireEvent.click(open());
+      expect(await screen.findByText("Couldn’t open notification settings. Try again.")).toBeVisible();
+      expect(open()).toBeEnabled();
+    }
+    fireEvent.click(open());
+    expect(await screen.findByText("Notifications are off in device settings.")).toBeVisible();
+    expect(state.retry).not.toHaveBeenCalled();
+  });
+
+  it("keeps the alarm prompt available when the device request rejects", async () => {
+    state.native = true;
+    state.deliveryMode = "push_active";
+    state.deliveryDetail = "native_emergency_alarm_not_authorized";
+    state.requestAlarm.mockRejectedValueOnce(new Error("bridge detail"));
+    render(<FeedPushPrompt />);
+    fireEvent.click(screen.getByRole("button", { name: "Allow alarms" }));
+    expect(await screen.findByText("Couldn’t request alarm permission. Try again.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Allow alarms" })).toBeEnabled();
+    expect(state.retry).not.toHaveBeenCalled();
+  });
+
   it("does not hide quiet OS settings behind a successfully registered token", async () => {
     state.native = true;
     state.deliveryMode = "push_active";
@@ -196,6 +225,18 @@ describe("FeedPushPrompt", () => {
       expect(state.retry).not.toHaveBeenCalled();
     },
   );
+
+  it("allows dismissing chat push prompts and persists dismissal for the user", async () => {
+    setPermission("granted");
+    const { rerender } = render(<FeedPushPrompt context="chat" dismissible />);
+    expect(await screen.findByText("Notifications need to reconnect.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification prompt" }));
+    expect(screen.queryByText("Notifications need to reconnect.")).toBeNull();
+
+    rerender(<FeedPushPrompt context="chat" dismissible />);
+    expect(screen.queryByText("Notifications need to reconnect.")).toBeNull();
+  });
 });
 
 describe("OneAppNotificationBanner", () => {
@@ -220,36 +261,53 @@ describe("OneAppNotificationBanner", () => {
     resetOneAppNotificationBannerDismissal();
   });
 
-  it("renders compactly on eligible One routes, exposes Location voice recovery on /one/location, and syncs session dismissal", async () => {
+  it("sits in the same column as the page under it", async () => {
+    setPermission("granted");
+    const { rerender } = render(<OneAppNotificationBanner pathname="/one/gmail" />);
+    const column = async (pathname: string) => {
+      rerender(<OneAppNotificationBanner pathname={pathname} />);
+      return (await screen.findByTestId("one-app-notification-banner")).className;
+    };
+    // Agent-column pages: Mail, Calendar, Wallet, Files and Feed (Location suppresses the banner).
+    for (const pathname of ["/one/gmail", "/one/calendar", "/one/wallet", "/one/files", "/one/feed"]) {
+      const className = await column(pathname);
+      expect(className, pathname).toContain("max-w-[var(--app-shell-agent)]");
+      expect(className, pathname).not.toContain("max-w-[var(--app-shell-reading)]");
+    }
+  });
+
+  it("renders compactly on eligible One routes, stays suppressed on /one/location, and persists dismissal", async () => {
     setPermission("default");
     const { rerender } = render(<OneAppNotificationBanner pathname="/one/feed" />);
     expect(await screen.findByTestId("one-app-notification-banner")).toBeTruthy();
     expect(screen.getByText("Notifications are off.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Turn on" }).getAttribute("data-voice-control-id")).toBeNull();
 
+    // Location suppresses the global banner from its main card flow (Fix 7 / I1).
     rerender(<OneAppNotificationBanner pathname="/one/location" />);
-    expect(screen.getByRole("button", { name: "Turn on" }).getAttribute("data-voice-control-id")).toBe(
-      "one-location-notification-recovery",
-    );
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
 
+    rerender(<OneAppNotificationBanner pathname="/one/feed" />);
     const dismissButton = screen.getByRole("button", { name: "Dismiss notification prompt" });
     fireEvent.click(dismissButton);
     expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
 
+    // Dismissal persists across route navigation and even if permission state shifts to denied.
+    setPermission("denied");
     rerender(<OneAppNotificationBanner pathname="/one/messages" />);
     expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
   });
 
-  it("stays hidden on Chat, /one home, and Connect routes", () => {
+  it("stays hidden on Chat, /one home, Location, and Connect routes", () => {
     setPermission("default");
-    for (const suppressedPath of ["/", "/agent", "/one", "/one/connect", "/one/connect/settings", "/connect"]) {
+    for (const suppressedPath of ["/", "/agent", "/one", "/one/location", "/one/location/map", "/one/connect", "/one/connect/settings", "/connect"]) {
       expect(isOneNotificationBannerSuppressedRoute(suppressedPath)).toBe(true);
       const { unmount } = render(<OneAppNotificationBanner pathname={suppressedPath} />);
       expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
       unmount();
     }
 
-    for (const allowedPath of ["/one/feed", "/one/location", "/one/messages", "/one/calendar"]) {
+    for (const allowedPath of ["/one/feed", "/one/messages", "/one/calendar"]) {
       expect(isOneNotificationBannerSuppressedRoute(allowedPath)).toBe(false);
     }
   });
@@ -374,5 +432,30 @@ describe("OneAppNotificationBanner", () => {
     rerender(<OneAppNotificationBanner pathname="/one/files" />);
     expect(screen.getByTestId("one-app-notification-banner")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+
+  it("enforces 12px banner typography, 44px tap targets, and ignores duplicate clicks while busy", async () => {
+    setPermission("granted");
+    const { rerender } = render(<OneAppNotificationBanner pathname="/one/files" />);
+    const retryButton = await screen.findByRole("button", { name: "Retry" });
+    expect(retryButton.className).toContain("h-11");
+    expect(screen.getByRole("button", { name: "Dismiss notification prompt" }).className).toContain("size-11");
+    expect(screen.getByText("Notifications need to reconnect.").className).toContain("text-[12px]");
+
+    fireEvent.click(retryButton);
+    expect(state.retry).toHaveBeenCalledTimes(1);
+
+    state.isRetryingPushRegistration = true;
+    rerender(<OneAppNotificationBanner pathname="/one/files" />);
+    const busyButton = screen.getByRole("button", { name: "Retrying…" });
+    expect(busyButton).toBeDisabled();
+    fireEvent.click(busyButton);
+    expect(state.retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("suppresses the reconnect banner on /people/[id] routes", () => {
+    setPermission("granted");
+    render(<OneAppNotificationBanner pathname="/people/person-123" />);
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
   });
 });

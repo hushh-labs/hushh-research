@@ -42,13 +42,13 @@ async def test_native_handback_retains_session_without_repeating_goal_or_pending
     consent = _BrowserConsent()
     driver = Executor()
     runtime = control(
-        ready=readiness(model_name="gemini-3.8-flash"), auth=Authority(approved=True), driver=driver
+        ready=readiness(model_name="gemini-helium"), auth=Authority(approved=True), driver=driver
     )
     process = BrowserModelProcessing(
         BrowserInformation(SimpleNamespace(), consent),
         runtime.binding,
         (),
-        "gemini-3.8-flash",
+        "gemini-helium",
         readiness().model_transport,
         ("https://example.com",),
         "Original synthetic research goal.",

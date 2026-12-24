@@ -24,9 +24,15 @@ import {
   ConnectionsService,
   type ConnectionSummaryEntry,
 } from "@/lib/services/connections-service";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import type { EmailDraftPrimaryAction, GmailSendReadiness } from "@/lib/agent/email-draft-tool-result";
+import {
+  snapshotValidatedAuthSessionOwner,
+  snapshotValidatedAuthSessionPrincipal,
+} from "@/lib/auth/session-owner";
+import { knownConnectorCustody, ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
+import { PrivateGoogleUnsupportedError } from "@/lib/services/private-google-connections";
 import { deliveryFailure, recipientProblem } from "@/components/agent/email-draft-delivery";
 import { EmailDraftGmailNotice, useGmailSendGap, type GmailSendGap } from "@/components/agent/email-draft-gmail-readiness";
 
@@ -217,6 +223,34 @@ function EmailDraftCardView({
   }, [busy, onDraftingChange]);
   const [savedToGmail, setSavedToGmail] = useState(false);
   const saveStartedRef = useRef(false);
+  const [privateConnectorCustody, setPrivateConnectorCustody] = useState<boolean>(() => {
+    const ownerId =
+      snapshotValidatedAuthSessionPrincipal()?.ownerId ??
+      snapshotValidatedAuthSessionOwner()?.userId;
+    return ownerId ? knownConnectorCustody(ownerId) === true : false;
+  });
+  useEffect(() => {
+    const ownerId =
+      snapshotValidatedAuthSessionPrincipal()?.ownerId ??
+      snapshotValidatedAuthSessionOwner()?.userId;
+    const known = ownerId ? knownConnectorCustody(ownerId) : undefined;
+    if (known !== undefined) {
+      setPrivateConnectorCustody(known);
+      return;
+    }
+    if (!ownerId) return;
+    let active = true;
+    void ownerUsesPrivateConnectorCustody(ownerId)
+      .then((isPrivate) => {
+        if (active) setPrivateConnectorCustody(isPrivate);
+      })
+      .catch(() => {
+        // Custody check failure leaves schedule state unchanged until click-time validation.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [showSchedulePicker, setShowSchedulePicker] = useState(
     () => primaryAction === "schedule" || Boolean(initialScheduledSendAt),
   );
@@ -422,6 +456,7 @@ function EmailDraftCardView({
         body: normalizeRichEmailText(next.body),
         htmlBody: richEmailHtmlFromMarkdown(normalizeRichEmailText(next.body)),
         driveFileId: draft.driveFileId,
+        ...(draft.proposalId ? { proposalId: draft.proposalId } : {}),
       };
       reviewChangedRef.current = true;
       onDraftEdit?.(nextDraft);
@@ -442,7 +477,7 @@ function EmailDraftCardView({
     } finally {
       setBusy(null);
     }
-  }, [autoDraft, draft.body, draft.driveFileId, initialDraft, initialInstruction, onDraftEdit, withAuth]);
+  }, [autoDraft, draft.body, draft.driveFileId, draft.proposalId, initialDraft, initialInstruction, onDraftEdit, withAuth]);
 
   useEffect(() => {
     if (!autoDraft || autoDraftStartedRef.current) return;
@@ -601,7 +636,15 @@ function EmailDraftCardView({
   };
 
   const canSaveToGmailDrafts = !draft.driveFileId && (!sourceBoundReply || Boolean(draft.sourceMailRef));
-  const canScheduleSend = !draft.driveFileId && !reviewedSend && (!sourceBoundReply || Boolean(draft.sourceMailRef));
+  const canScheduleSend =
+    !privateConnectorCustody &&
+    !draft.driveFileId &&
+    !reviewedSend &&
+    (!sourceBoundReply || Boolean(draft.sourceMailRef));
+  // A time was asked for that this card cannot keep, so Send must not look like it will.
+  const cannotKeepTime =
+    !canScheduleSend && !scheduledSummary && (primaryAction === "schedule" || Boolean(initialScheduledSendAt));
+  const primary = cannotKeepTime ? (canSaveToGmailDrafts ? "save_draft" : "none") : primaryAction;
   const hasCredentialWarning = Boolean(
     credentialWarning || OUTBOUND_CREDENTIAL_PATTERN.test(`${draft.subject}\n${draft.body}`),
   );
@@ -672,11 +715,23 @@ function EmailDraftCardView({
       setScheduledSummary(result);
       setScheduledStatus("scheduled");
     } catch (cause) {
-      setError(
-        cause instanceof EmailDeliveryError
-          ? cause
-          : new EmailDeliveryError("Could not schedule this email. Please try again.", 500),
-      );
+      if (cause instanceof PrivateGoogleUnsupportedError) {
+        setPrivateConnectorCustody(true);
+        setShowSchedulePicker(false);
+        setError(
+          new EmailDeliveryError(
+            "Scheduled send is not available on your private agent yet. Send now or save a draft instead.",
+            422,
+            "SCHEDULE_SEND_UNAVAILABLE_ON_PRIVATE_AGENT",
+          ),
+        );
+      } else {
+        setError(
+          cause instanceof EmailDeliveryError
+            ? cause
+            : new EmailDeliveryError("Could not schedule this email. Please try again.", 500),
+        );
+      }
     } finally {
       setBusy(null);
     }
@@ -699,11 +754,22 @@ function EmailDraftCardView({
         setScheduledStatus("sent");
       }
     } catch (cause) {
-      setError(
-        cause instanceof EmailDeliveryError
-          ? cause
-          : new EmailDeliveryError("Could not cancel this scheduled email right now.", 500),
-      );
+      if (cause instanceof PrivateGoogleUnsupportedError) {
+        setPrivateConnectorCustody(true);
+        setError(
+          new EmailDeliveryError(
+            "Scheduled send is not available on your private agent yet.",
+            422,
+            "SCHEDULE_SEND_UNAVAILABLE_ON_PRIVATE_AGENT",
+          ),
+        );
+      } else {
+        setError(
+          cause instanceof EmailDeliveryError
+            ? cause
+            : new EmailDeliveryError("Could not cancel this scheduled email right now.", 500),
+        );
+      }
     } finally {
       setBusy(null);
     }
@@ -732,7 +798,9 @@ function EmailDraftCardView({
         : new EmailDeliveryError(
             "Gmail may have saved this draft. Check Gmail Drafts before trying again.", 502,
           );
-      if (failure.code === "GMAIL_COMPOSE_PERMISSION_REQUIRED" || failure.status === 400) {
+      // Each of these is a refusal before Gmail was asked to save, so Save stays usable.
+      if (failure.code === "GMAIL_COMPOSE_PERMISSION_REQUIRED" || failure.code === "PRIVATE_EMAIL_REVIEW_REQUIRED" ||
+          failure.status === 400 || failure.status === 422) {
         saveStartedRef.current = false;
       } else {
         outcome = "outcome_unknown";
@@ -1024,6 +1092,21 @@ function EmailDraftCardView({
               </Button>
             </div>
           ) : null}
+          {cannotKeepTime ? (
+            <div
+              className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm text-foreground ${warning.tile} ${warning.border}`}
+              data-testid="one-email-draft-schedule-unavailable"
+              role="status"
+            >
+              <Clock className={`mt-0.5 h-4 w-4 shrink-0 ${warning.glyph}`} aria-hidden="true" />
+              <span>
+                {privateConnectorCustody
+                  ? "Your private agent can't schedule email yet."
+                  : "This email can't be scheduled."}{" "}
+                Send now sends it right away{initialScheduledSendDisplay ? `, not at the time you asked for (${initialScheduledSendDisplay})` : ""}.
+              </span>
+            </div>
+          ) : null}
           {missingDetails.length > 0 ? (
             <div
               className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm font-medium text-foreground ${warning.tile} ${warning.border}`}
@@ -1063,11 +1146,11 @@ function EmailDraftCardView({
                       data-testid="one-email-draft-reconnect-gmail"
                       onClick={(event) => onOpenConnections("gmail", event.currentTarget)}
                     >
-                      Reconnect Mail
+                      Reconnect Gmail
                     </button>
                   ) : (
                     <Link className="font-medium underline" href="/one/gmail">
-                      Reconnect Mail
+                      Reconnect Gmail
                     </Link>
                   )
                 ) : null}
@@ -1079,10 +1162,10 @@ function EmailDraftCardView({
                       data-testid="one-email-draft-reconnect-gmail"
                       onClick={(event) => onOpenConnections("gmail", event.currentTarget)}
                     >
-                      Reconnect Mail
+                      Reconnect Gmail
                     </button>
                   ) : (
-                    <Link className="font-medium underline" href="/one/gmail">Reconnect Mail</Link>
+                    <Link className="font-medium underline" href="/one/gmail">Reconnect Gmail</Link>
                   )
                 ) : null}
                 {error.needsGmailComposePermission ? (
@@ -1178,7 +1261,7 @@ function EmailDraftCardView({
           {canSaveToGmailDrafts && !scheduledSummary && (
             <Button
               type="button"
-              variant={primaryAction === "save_draft" ? "default" : "outline"}
+              variant={primary === "save_draft" ? "default" : "outline"}
               size="standard"
               onClick={() => void saveToGmailDrafts()}
               disabled={disabled || needsGeneratedDraft || saveStartedRef.current}
@@ -1190,7 +1273,7 @@ function EmailDraftCardView({
           {!scheduledSummary ? (
           <Button
           type="button"
-          variant={primaryAction === "send" ? "default" : "outline"}
+          variant={primary === "send" ? "default" : "outline"}
           size="standard"
           className="sm:min-w-32"
           onClick={() => void send()}
@@ -1200,7 +1283,9 @@ function EmailDraftCardView({
           data-testid="one-email-draft-send"
         >
           <Send className="h-3.5 w-3.5" />
-          {sourceBoundReply
+          {cannotKeepTime && !(draft.driveFileId && !attachmentReview)
+            ? "Send now"
+            : sourceBoundReply
             ? "Send reply"
             : draft.driveFileId && !attachmentReview
               ? "Review attachment"

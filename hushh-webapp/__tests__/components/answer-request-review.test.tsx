@@ -49,6 +49,7 @@ it("failed resolution cannot expose the catalog or permit pricing", () => {
   render(<AnswerRequestReview request={base} requesterLabel="Peer" />);
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   expect(screen.queryByText("Food preferences")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Checking the connected model/i)).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Set a price" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Retry matching" })).toBeEnabled();
 });
@@ -59,6 +60,7 @@ it("successful empty resolution never falls back to every scope", () => {
       requesterLabel="Peer"
     />,
   );
+  expect(screen.queryByText(/Checking the connected model/i)).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Set a price" })).toBeDisabled();
   expect(
     screen.queryByRole("checkbox", { name: "Food preferences" }),

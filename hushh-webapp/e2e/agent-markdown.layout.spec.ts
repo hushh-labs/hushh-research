@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
@@ -26,7 +27,7 @@ import {
  */
 
 let css: string;
-let script: string;
+let script: BrowserFixtureModule;
 let outDir: string;
 
 test.beforeAll(async () => {
@@ -53,7 +54,7 @@ test.beforeAll(async () => {
     resolve: {
       alias: [
         ...[
-          /^@\/lib\/firebase$/,
+          /^@\/lib\/firebase(?:\/(?:auth-context|config))?$/,
           /^@\/lib\/services\/auth-service$/,
           /^@\/lib\/services\/api-service$/,
           /^@\/lib\/hermes\/use-puppy-link$/,
@@ -69,7 +70,7 @@ test.beforeAll(async () => {
           find: /^next\/navigation$/,
           replacement: path.join(root, "e2e/fixtures/agent-markdown-boundaries.ts"),
         },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {
@@ -82,12 +83,12 @@ test.beforeAll(async () => {
       lib: {
         entry: path.join(root, "e2e/fixtures/agent-markdown.tsx"),
         name: "Fixture",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  script = readBrowserFixtureModule(outDir);
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs
@@ -123,7 +124,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
         weight: style.fontWeight, tracking: style.letterSpacing };
     };
     const openingCopy = await opening.locator("p").first().evaluate(typeMetrics);
-    expect(openingCopy.family).toContain("Plus Jakarta Sans");
+    expect(openingCopy.family).toContain("Google Sans Flex");
     expect(openingCopy.size).toBe(width < 640 ? "16px" : "17px");
     expect(openingCopy.line).toBe("28px");
     expect(await puppy.getByText("A local model on your trusted machine.", { exact: false }).evaluate(typeMetrics)).toEqual(openingCopy);
@@ -142,7 +143,8 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     const composer = puppy.getByRole("textbox", { name: "Message Puppy One" });
     await expect(composer).toBeEnabled();
     expect(await composer.evaluate(typeMetrics)).toEqual(await opening.getByRole("textbox").evaluate(typeMetrics));
-    expect((await composer.evaluate(typeMetrics)).size).toBe("16px");
+    // The shared composer is 0.9375rem on desktop, 16px on phones to prevent focus zoom.
+    expect((await composer.evaluate(typeMetrics)).size).toBe(width < 640 ? "16px" : "15px");
     await composer.fill("Compare the chat spacing.");
     await composer.press("Enter");
     await expect(puppy.getByRole("button", { name: "Copy answer" })).toBeVisible();
@@ -158,7 +160,10 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     expect(await assistant.evaluate(insets)).toEqual(await page.getByTestId("opening-assistant").evaluate(insets));
     const assistantFill = await assistant.evaluate(element => getComputedStyle(element).backgroundColor);
     expect(assistantFill).toBe(await page.getByTestId("opening-assistant").evaluate(element => getComputedStyle(element).backgroundColor));
-    expect(assistantFill).not.toBe("rgba(0, 0, 0, 0)");
+    // Both assistants use the shared, unboxed document canvas.
+    expect(assistantFill).toBe("rgba(0, 0, 0, 0)");
+    await expect(assistant).toHaveCSS("background-image", "none");
+    await expect(assistant).toHaveCSS("box-shadow", "none");
     expect(await user.locator("..").locator("..").evaluate(element => getComputedStyle(element).rowGap)).toBe("20px");
     const paragraphs = (element: Element) => Array.from(element.querySelectorAll("p,li"), child => {
       const style = getComputedStyle(child);
@@ -175,7 +180,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
 async function mount(
   page: Page,
   width: number,
-  { theme = "light", accent = "blue", soul = false, activity = false, puppy = false }: { theme?: Theme; accent?: "blue" | "gold"; soul?: boolean; activity?: boolean; puppy?: boolean } = {},
+  { theme = "light", accent = "blue", soul = false, activity = false, puppy = false, showcase = false, secondary = false }: { theme?: Theme; accent?: "blue" | "gold"; soul?: boolean; activity?: boolean; puppy?: boolean; showcase?: boolean; secondary?: boolean } = {},
 ) {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -191,8 +196,8 @@ async function mount(
   page.on("request", (request) => {
     if (!request.url().startsWith("http://localhost/")) remoteRequests.push(request.url());
   });
-  await page.goto(`http://localhost/agent-markdown${soul ? "?document=soul" : activity ? "?document=activity" : puppy ? "?document=puppy" : ""}`);
-  await page.addScriptTag({ content: script });
+  await page.goto(`http://localhost/agent-markdown${soul ? "?document=soul" : activity ? "?document=activity" : puppy ? "?document=puppy" : showcase ? "?document=showcase" : secondary ? "?document=secondary" : ""}`);
+  await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   await expect(page.getByTestId("transcript"), JSON.stringify(errors)).toBeVisible();
   return { errors, remoteRequests };
@@ -215,10 +220,10 @@ for (const width of [375, 1440]) {
           bodyInk: style.color, bulletGap: parseFloat(bullet.marginBottom),
           scrollWidth: window.document.documentElement.scrollWidth };
       });
-      expect(metrics.font).toContain("Plus Jakarta Sans");
-      expect(metrics.bodySize).toBe(17);
+      expect(metrics.font).toContain("Google Sans Flex");
+      expect(metrics.bodySize).toBe(14);
       expect(metrics.lineHeight).toBe(22);
-      expect(metrics.headingSize).toBe(17);
+      expect(metrics.headingSize).toBe(metrics.bodySize);
       expect(metrics.headingWeight).toBe("600");
       expect(metrics.titleWeight).toBe("600");
       expect(metrics.headingInk).toBe(metrics.bodyInk);
@@ -239,7 +244,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
   test(`Activity stays plain through live and completed turns at ${width}px in ${theme}`, async ({ page }, info) => {
     const { errors } = await mount(page, width, { theme, activity: true });
     const region = page.getByRole("region", { name: "One activity" });
-    const activity = () => region.getByRole("button", { name: /^Activity 1$/ });
+    const activity = () => region.getByRole("button", { name: /^Activity\b/ });
     const section = () => activity().locator("..");
     await expect(section()).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(section()).toHaveCSS("background-image", "none");
@@ -254,7 +259,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     for (const dimension of ["x", "y", "width", "height"] as const) {
       expect(rippleBox[dimension]).toBeCloseTo(controlBox[dimension], 1);
     }
-    expect((await activity().boundingBox())!.height + 0.001).toBeGreaterThanOrEqual(44);
+    expect((await activity().boundingBox())!.height + 0.001).toBeGreaterThanOrEqual(28);
     await expect(activity()).toHaveAttribute("aria-expanded", "false");
     await page.keyboard.press("Tab");
     await activity().focus();
@@ -265,9 +270,12 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     await activity().click();
     await expect(region.getByRole("list", { name: "Activity events" })).toBeVisible();
     await expect(region.getByText("Calendar checked.")).toBeVisible();
+    await activity().click();
+    await expect(activity()).toHaveAttribute("aria-expanded", "false");
     await page.getByRole("button", { name: "Start stream", exact: true }).click();
-    await expect(activity()).toHaveAttribute("aria-expanded", "true");
-    await expect(region.getByText("Reading calendar events.")).toBeVisible();
+    // Single running tool uses compact single-line focus rather than echoing an expanded list.
+    await expect(activity()).toHaveAttribute("aria-expanded", "false");
+    await expect(activity().getByText("Reading calendar events.")).toBeVisible();
     await expect(section()).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await page.getByRole("button", { name: "Finish stream", exact: true }).click();
     await expect(activity()).toHaveAttribute("aria-expanded", "false");
@@ -357,6 +365,27 @@ for (const width of [320, 393]) {
   }
 }
 
+for (const theme of ["light", "dark"] as const) {
+  test("Location and Marketplace contain rich replies at 390px in " + theme, async ({ page }) => {
+    const { errors, remoteRequests } = await mount(page, 390, { theme, secondary: true });
+    for (const name of ["location-chat-log", "marketplace-chat-log"]) {
+      const chat = page.getByTestId(name);
+      for (const selector of ["[data-agent-table-scroll]", "[data-agent-code-scroll]"]) {
+        const box = chat.locator(selector).first();
+        await expect(box).toBeVisible();
+        expect(await box.evaluate((el) => el.scrollWidth > el.clientWidth), name + selector).toBe(true);
+      }
+      expect(await chat.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
+        await chat.evaluate((el) => el.clientWidth),
+      );
+      await expect(chat.locator('a[href^="javascript:"], img[src*="tracker.example.com"]')).toHaveCount(0);
+    }
+    expect((await measure(page)).pageScrollWidth).toBeLessThanOrEqual(390);
+    expect(remoteRequests).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
 test("unsafe links stay inert and images never load", async ({ page }) => {
   await mount(page, 393);
   const edges = page.getByTestId("message-edges");
@@ -401,17 +430,20 @@ test("footnote citations link to the source list of their own answer", async ({ 
   await expect(flights.locator(`[id="${target!.slice(1)}"]`)).toHaveCount(1);
 });
 
-/** Composite a CSS colour onto an opaque background, as the screen does. */
+/** Composite a CSS colour onto the actual opaque surface behind the bubble. */
 async function contrastOfLinkOnBubble(page: Page): Promise<number> {
   return page.evaluate(() => {
     const link = document.querySelector<HTMLElement>("[data-testid=message-contact] a[href^='http']")!;
     const bubble = link.closest<HTMLElement>(".agent-markdown")!.parentElement!;
+    const surface = bubble.closest<HTMLElement>("[data-one-chat-surface]") ?? document.body;
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 1;
     const context = canvas.getContext("2d")!;
     const rgb = (color: string) => {
       context.clearRect(0, 0, 1, 1);
-      context.fillStyle = "#fff";
+      context.fillStyle = document.documentElement.classList.contains("dark") ? "#000" : "#fff";
+      context.fillRect(0, 0, 1, 1);
+      context.fillStyle = getComputedStyle(surface).backgroundColor;
       context.fillRect(0, 0, 1, 1);
       context.fillStyle = getComputedStyle(bubble).backgroundColor;
       context.fillRect(0, 0, 1, 1);
@@ -634,6 +666,117 @@ for (const width of [320, 393, 1440]) {
     expect(report.citationCentres.length).toBe(2);
     for (const citation of report.citationCentres) {
       expect(Math.abs(citation.delta), `citation ${citation.citation} centred on the x-height`).toBeLessThanOrEqual(1);
+    }
+  });
+}
+
+const SHOWCASE_RENDERS_DIR = process.env.SHOWCASE_RENDERS_DIR;
+
+for (const [label, width, theme] of [
+  ["desktop", 1280, "light"],
+  ["desktop", 1280, "dark"],
+  ["mobile", 390, "light"],
+  ["mobile", 390, "dark"],
+] as const) {
+  test(`rich markdown showcase renders all GFM and extended blocks cleanly on ${label} (${width}px) in ${theme}`, async ({
+    page,
+    browserName,
+  }) => {
+    const { errors, remoteRequests } = await mount(page, width, { theme, showcase: true });
+    const full = page.getByTestId("message-showcase-full");
+    const streamingInline = page.getByTestId("message-showcase-streaming-inline");
+    const streaming = page.getByTestId("message-showcase-streaming");
+
+    // Wait for lazy KaTeX MathML and Mermaid SVG to render locally.
+    await expect(full.locator('[data-agent-math-rendered="block"] math')).toBeVisible({ timeout: 10000 });
+    await expect(full.locator('[data-agent-mermaid-canvas] svg')).toBeVisible({ timeout: 10000 });
+
+    // The first six levels introduce a title, prose, lists and a scrollable table.
+    const headings = await full.evaluate((el) =>
+      [1, 2, 3, 4, 5, 6].map((level) => {
+        const node = el.querySelector<HTMLElement>(`[data-md-heading-level="${level}"]`)!;
+        const style = getComputedStyle(node);
+        const box = node.getBoundingClientRect();
+        const next = node.nextElementSibling!.getBoundingClientRect();
+        return {
+          size: parseFloat(style.fontSize),
+          leading: parseFloat(style.lineHeight),
+          top: parseFloat(style.marginTop),
+          rule: parseFloat(style.borderBottomWidth),
+          gap: next.top - box.bottom,
+          height: box.height,
+        };
+      }),
+    );
+    expect(headings.map((h) => h.size)).toEqual([18, 16, 15, 14, 13, 12]);
+    expect(headings.map((h) => h.leading)).toEqual([24, 24, 24, 20, 20, 16]);
+    expect(headings.map((h) => h.top)).toEqual([0, 24, 16, 16, 12, 12]);
+    expect(headings.map((h) => h.rule)).toEqual([1, 1, 0, 0, 0, 0]);
+    expect(headings.map((h) => h.gap)).toEqual([24, 12, 12, 12, 12, 12]);
+    expect(headings[1]!.height).toBe(29); // One 24px line, 4px padding and a hairline.
+    expect(headings[2]!.height).toBe(24);
+    await expect(full.locator("[data-md-heading-accent]")).toHaveCount(0);
+
+    const wrappedHeading = full.getByRole("heading", { name: /Multi-Account Rebalancing Strategy/ });
+    const wrapped = await wrappedHeading.evaluate((heading) => ({
+      height: heading.getBoundingClientRect().height,
+      overflow: heading.scrollWidth - heading.clientWidth,
+    }));
+    expect(wrapped.overflow).toBeLessThanOrEqual(0);
+    if (width === 390) expect(wrapped.height).toBeGreaterThanOrEqual(53);
+
+    await expect(full.getByRole("checkbox", { checked: true })).toHaveCount(2);
+    await expect(full.getByRole("checkbox", { checked: false })).toHaveCount(1);
+    await expect(full.locator("blockquote").first()).toHaveCSS("border-left-width", "3px");
+    await expect(full.getByRole("separator")).toHaveCSS("height", "1px");
+
+    // Explicit GFM table column alignment (`:---`, `:---:`, `---:`, `---:`).
+    const cellAlignments = await full.locator("tbody tr").first().locator("td").evaluateAll((cells) =>
+      cells.map((cell) => getComputedStyle(cell).textAlign),
+    );
+    expect(cellAlignments).toEqual(["left", "center", "right", "right"]);
+
+    // Callouts, collapsibles, syntax tokens, inline/display math, currency safety, soft line break.
+    await expect(full.locator('[data-agent-callout="note"]')).toBeVisible();
+    await expect(full.locator('[data-agent-callout="tip"]')).toBeVisible();
+    await expect(full.locator('[data-agent-callout="warning"]')).toBeVisible();
+    await expect(full.locator("details[data-agent-details]")).toHaveCount(2);
+    await expect(full.locator("p br")).toHaveCount(1);
+    await expect(full.locator("del")).toHaveText("legacy sweeps");
+    expect(await full.locator(".agent-md-tok-keyword").count()).toBeGreaterThan(2);
+    expect(await full.locator('[data-agent-math-rendered="inline"] math').count()).toBe(3);
+    await expect(full).toContainText("$842.60");
+    await expect(full).toContainText("$796.10");
+
+    // Collapsible toggles open smoothly.
+    const firstDetails = full.locator("details[data-agent-details]").first();
+    await expect(firstDetails).not.toHaveAttribute("open", "");
+    await firstDetails.locator("summary").click();
+    await expect(firstDetails).toHaveAttribute("open", "");
+    await expect(firstDetails).toContainText("sha256:9f84a2c1");
+
+    // Streaming partial inline formatting closes nested bold + inline code cleanly without raw markers.
+    await expect(streamingInline.locator("strong")).toBeVisible();
+    await expect(streamingInline.locator("code")).toHaveText("inline_code");
+    await expect(streamingInline).not.toContainText("**");
+
+    // Streaming partial turn keeps open Mermaid in calm placeholder (no broken SVG) & balances table.
+    await expect(streaming.locator('[data-agent-mermaid-state="streaming"]')).toBeVisible();
+    await expect(streaming.locator("[data-agent-mermaid-placeholder]")).toBeVisible();
+    await expect(streaming.locator("[data-agent-table-scroll]")).toBeVisible();
+
+    // Zero horizontal overflow, zero page errors, zero remote requests.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(errors).toEqual([]);
+    expect(remoteRequests).toEqual([]);
+
+    if (SHOWCASE_RENDERS_DIR && browserName === "chromium") {
+      fs.mkdirSync(SHOWCASE_RENDERS_DIR, { recursive: true });
+      await page.screenshot({
+        path: path.join(SHOWCASE_RENDERS_DIR, `showcase-${label}-${theme}.png`),
+        fullPage: true,
+        animations: "disabled",
+      });
     }
   });
 }

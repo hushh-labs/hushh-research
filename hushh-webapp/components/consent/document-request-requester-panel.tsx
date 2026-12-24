@@ -11,7 +11,7 @@ import { formatDocumentRequestPrice } from "@/lib/consent/document-request-price
 import { periodConflictNote } from "@/lib/consent/document-request-flow";
 import type { RequesterPriceView } from "@/lib/consent/document-request-payment-view";
 import { presentRequesterRecovery } from "@/lib/consent/document-request-requester-view";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { DriveRequestRequesterService } from "@/lib/services/drive-request-requester-service";
 import {
   DriveSharingError,

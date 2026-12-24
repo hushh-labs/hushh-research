@@ -6,9 +6,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   RetainedPrimaryTabDeck,
+  resolveRetainedDeckAdmission,
   resolveRetainedPrimaryTabSlot,
 } from "@/components/app-ui/retained-primary-tab-deck";
-import { runCompositorTransformSpring } from "@/lib/motion/closed-form-spring";
+import { requestInfinityScrollScan } from "@hushh/morphy/ui/infinity-scroll-edge";
+import { runCompositorTransformSpring } from "@hushh/morphy/physics/closed-form-spring";
+import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 
 const mountCounts = vi.hoisted(() => ({
@@ -18,6 +21,7 @@ const mountCounts = vi.hoisted(() => ({
   connectMounts: 0,
   feedMounts: 0,
   throwFeed: false,
+  pendingConnect: null as Promise<void> | null,
 }));
 
 vi.mock("@/lib/referral/use-redeem-referral-attribution", () => ({
@@ -39,7 +43,15 @@ vi.mock("@/components/connections/hussh-pods-cloud-card", () => ({
   SandboxCutoverStatusPill: () => null,
 }));
 vi.mock("@/components/feed/feed-push-prompt", () => ({
-  OneAppNotificationBanner: () => null,
+  OneAppNotificationBanner: ({
+    enabled,
+    dialogEnabled,
+  }: {
+    enabled: boolean;
+    dialogEnabled: boolean;
+  }) => enabled || dialogEnabled ? (
+    <span data-testid="notification" data-banner={String(enabled)} />
+  ) : null,
 }));
 vi.mock("@/components/observability/location-funnel-observer", () => ({
   LocationFunnelObserver: () => null,
@@ -81,6 +93,7 @@ vi.mock("@/app/one/page", () => ({
 
 vi.mock("@/app/connect/page-client", () => ({
   default: () => {
+    if (mountCounts.pendingConnect) throw mountCounts.pendingConnect;
     mountCounts.connectMounts += 1;
     return <div data-testid="retained-connect-surface">Connect Workspace</div>;
   },
@@ -96,7 +109,121 @@ vi.mock("@/components/feed/feed-funding-detail", () => ({
   },
 }));
 
+vi.mock("@hushh/morphy/ui/infinity-scroll-edge", () => ({
+  requestInfinityScrollScan: vi.fn(),
+}));
+
 describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
+  it("keeps the active shell switchable while a cold workspace suspends", async () => {
+    const deck = (activeSlot: "connect" | "chat") => (
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot={activeSlot}
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />
+    );
+    let release!: () => void;
+    mountCounts.pendingConnect = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      const view = render(deck("connect"));
+      expect(screen.getByText("Loading Connect…")).toBeVisible();
+      expect(view.container.querySelector('[data-app-scroll-root="true"]'))
+        .toHaveAttribute("data-app-scroll-mode", "standard");
+      view.rerender(deck("chat"));
+      expect(await screen.findByTestId("retained-chat-surface")).toBeVisible();
+      expect(screen.queryByTestId("retained-connect-surface")).toBeNull();
+      view.rerender(deck("connect"));
+      expect(screen.getByText("Loading Connect…")).toBeVisible();
+      vi.mocked(requestInfinityScrollScan).mockClear();
+      await waitFor(() => expect(requestInfinityScrollScan).toHaveBeenCalled());
+      vi.mocked(requestInfinityScrollScan).mockClear();
+      await act(async () => {
+        mountCounts.pendingConnect = null;
+        release();
+      });
+      expect(await screen.findByTestId("retained-connect-surface")).toBeVisible();
+      expect(screen.queryByText("Loading Connect…")).toBeNull();
+      await waitFor(() => expect(requestInfinityScrollScan).toHaveBeenCalled());
+    } finally {
+      mountCounts.pendingConnect = null;
+      release();
+    }
+  });
+
+  it("stacks inert peers without collapsing them and yields the viewport to other routes", async () => {
+    const deck = (activeSlot: "chat" | "feed" | null) => (
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot={activeSlot}
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />
+    );
+    const view = render(deck("chat"));
+    const chat = (await screen.findByTestId("retained-chat-surface")).closest("[data-retained-tab-pane]");
+    view.rerender(deck("feed"));
+    const feed = (await screen.findByTestId("retained-feed-surface")).closest("[data-retained-tab-pane]");
+    expect(chat).toHaveStyle({
+      position: "absolute",
+      display: "flex",
+      visibility: "hidden",
+      contentVisibility: "hidden",
+      pointerEvents: "none",
+      contain: "strict",
+    });
+    for (const attr of ["hidden", "inert", "aria-hidden"]) {
+      expect(chat).toHaveAttribute(attr);
+      expect(feed).not.toHaveAttribute(attr);
+    }
+    expect(chat).toHaveAttribute("aria-hidden", "true");
+    expect(feed).toHaveStyle({
+      display: "flex",
+      visibility: "visible",
+      contentVisibility: "visible",
+      pointerEvents: "auto",
+      contain: "layout style",
+    });
+    expect(screen.queryByRole("button", { name: "Mutate draft" })).toBeNull();
+    view.rerender(deck(null));
+    expect(view.container.querySelector("[data-app-scroll-root]")).toBeNull();
+    expect(feed?.parentElement).toHaveStyle({ flexGrow: "0" });
+    view.rerender(deck("chat"));
+    expect(chat?.parentElement).toHaveStyle({ flexGrow: "1" });
+    expect(screen.getByRole("button", { name: "Mutate draft" })).toBeVisible();
+  });
+
+  it("updates only the active prompt without re-rendering warmed workspaces on Android", async () => {
+    const deck = (activeSlot: "dashboard" | "feed", prompts = true) => (
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot={activeSlot}
+        showFeedNotificationBanner={prompts}
+        showNotificationPermissionDialog={prompts}
+      />
+    );
+    document.documentElement.classList.add("native-android");
+    try {
+      const view = render(deck("dashboard"));
+      await screen.findByTestId("retained-one-surface");
+      const dashboardRenders = mountCounts.oneMounts;
+      expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "false");
+      view.rerender(deck("feed"));
+      expect(view.container.querySelector("[data-retained-tab-glide]")).toBeNull();
+      await screen.findByTestId("retained-feed-surface");
+      expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "true");
+      const feedRenders = mountCounts.feedMounts;
+      view.rerender(deck("dashboard"));
+      expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "false");
+      view.rerender(deck("feed", false));
+      expect(screen.queryByTestId("notification")).toBeNull();
+      expect(mountCounts.oneMounts).toBe(dashboardRenders);
+      expect(mountCounts.feedMounts).toBe(feedRenders);
+    } finally {
+      document.documentElement.classList.remove("native-android");
+    }
+  });
+
   it("preserves workspace state across primary tab switches and tears down immediately on vault lock (negative security control)", async () => {
     mountCounts.chatMounts = 0;
     mountCounts.chatUnmounts = 0;
@@ -313,5 +440,229 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       mountCounts.throwFeed = false;
       errorSpy.mockRestore();
     }
+  });
+
+  it("resumes background tab prewarming once an in-flight navigation settles", async () => {
+    vi.useFakeTimers();
+    let activeIntentId: string | null = null;
+    try {
+      appInteractionCoordinator.requestNavigation({
+        target: "/one/connect",
+        source: "tap",
+        transitionMode: "contextual",
+        start: (intent) => {
+          activeIntentId = intent.id;
+          appInteractionCoordinator.markNavigationCommitting(intent.id);
+          return () => undefined;
+        },
+      });
+
+      const view = render(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="chat"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+
+      // Initial quiet delay fires while navigation is in flight: prewarm defers.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1200);
+        await vi.dynamicImportSettled();
+      });
+      expect(screen.queryByTestId("retained-one-surface")).toBeNull();
+
+      // Settling the navigation resumes prewarming automatically.
+      act(() => {
+        if (activeIntentId) {
+          appInteractionCoordinator.settleNavigation(activeIntentId, "test_settled");
+          activeIntentId = null;
+        }
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1200);
+        await vi.dynamicImportSettled();
+      });
+      expect(screen.getByTestId("retained-one-surface")).toBeInTheDocument();
+
+      view.unmount();
+    } finally {
+      if (activeIntentId) {
+        appInteractionCoordinator.cancelNavigation(activeIntentId, "test_cleanup");
+      }
+      vi.useRealTimers();
+    }
+  });
+
+  it("applies subtle directional peer-tab glide on retained tab swaps and disables it under prefers-reduced-motion", async () => {
+    const originalMatchMedia = window.matchMedia;
+    let reduced = false;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)" ? reduced : false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      const view = render(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="chat"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+
+      // Forward swap: chat (0) -> connect (2)
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="connect"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+      const connectContent = view.container.querySelector<HTMLElement>(
+        '[data-retained-tab-pane="connect"] [data-app-shell-content="true"]',
+      );
+      expect(connectContent?.dataset.retainedTabGlide).toBe("forward");
+
+      // Backward swap: connect (2) -> dashboard (1)
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="dashboard"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+      const dashboardContent = view.container.querySelector<HTMLElement>(
+        '[data-retained-tab-pane="dashboard"] [data-app-shell-content="true"]',
+      );
+      expect(dashboardContent?.dataset.retainedTabGlide).toBe("back");
+
+      // Reduced motion: instant 0ms swap with zero glide attribute.
+      reduced = true;
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="feed"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+      const feedContent = view.container.querySelector<HTMLElement>(
+        '[data-retained-tab-pane="feed"] [data-app-shell-content="true"]',
+      );
+      expect(feedContent?.dataset.retainedTabGlide).toBeUndefined();
+
+      view.unmount();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it("resets warmed peer slots after vault lock so re-unlock mounts only the active tab first", async () => {
+    mountCounts.chatMounts = 0;
+    mountCounts.oneMounts = 0;
+    mountCounts.connectMounts = 0;
+    mountCounts.feedMounts = 0;
+
+    const view = render(
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot="chat"
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+    await screen.findByTestId("retained-chat-surface");
+
+    // Visit Dashboard, Connect, and Feed so all four slots are warmed.
+    for (const slot of ["dashboard", "connect", "feed", "chat"] as const) {
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot={slot}
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+      await screen.findByTestId(`retained-${slot === "dashboard" ? "one" : slot}-surface`);
+    }
+    expect(screen.getByTestId("retained-one-surface")).toBeInTheDocument();
+    expect(screen.getByTestId("retained-connect-surface")).toBeInTheDocument();
+    expect(screen.getByTestId("retained-feed-surface")).toBeInTheDocument();
+
+    // Actual vault lock tears down the admitted inner deck.
+    view.rerender(
+      <RetainedPrimaryTabDeck
+        enabled={false}
+        activeSlot={null}
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+
+    // Re-unlock on Chat: ONLY Chat may mount on the first unlocked render
+    // (zero four-tab simultaneous recreation storm).
+    view.rerender(
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot="chat"
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+    expect(screen.getByTestId("retained-chat-surface")).toBeInTheDocument();
+    expect(screen.queryByTestId("retained-one-surface")).toBeNull();
+    expect(screen.queryByTestId("retained-connect-surface")).toBeNull();
+    expect(screen.queryByTestId("retained-feed-surface")).toBeNull();
+    view.unmount();
+  });
+});
+
+describe("retained deck admission across a session recheck", () => {
+  const settled = {
+    featureEnabled: true,
+    nativePresentation: false,
+    isVaultUnlocked: true,
+    userId: "owner-a",
+    isAuthenticated: true,
+    authLoading: false,
+    sessionVerificationRequired: false,
+    admittedOwner: null,
+  };
+
+  it("admits a settled, unlocked owner", () => {
+    expect(resolveRetainedDeckAdmission(settled)).toEqual({ enabled: true, admittedOwner: "owner-a" });
+  });
+
+  it("keeps the deck mounted while the same owner's session is rechecked", () => {
+    const admitted = resolveRetainedDeckAdmission(settled).admittedOwner;
+    expect(resolveRetainedDeckAdmission({ ...settled, authLoading: true, admittedOwner: admitted }).enabled).toBe(true);
+    expect(
+      resolveRetainedDeckAdmission({ ...settled, sessionVerificationRequired: true, admittedOwner: admitted }).enabled,
+    ).toBe(true);
+  });
+
+  it("never admits during a recheck that no settled session preceded", () => {
+    expect(resolveRetainedDeckAdmission({ ...settled, authLoading: true })).toEqual({ enabled: false, admittedOwner: null });
+  });
+
+  it("tears down on vault lock, sign-out, another owner, or native presentation", () => {
+    const base = { ...settled, admittedOwner: "owner-a" };
+    expect(resolveRetainedDeckAdmission({ ...base, isVaultUnlocked: false, authLoading: true }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, isAuthenticated: false }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, userId: "owner-b", authLoading: true }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, userId: null, authLoading: true }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, nativePresentation: true }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, featureEnabled: false }).enabled).toBe(false);
   });
 });

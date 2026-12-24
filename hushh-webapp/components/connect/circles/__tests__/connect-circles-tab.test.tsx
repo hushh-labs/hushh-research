@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConnectionPage } from "@/lib/services/connections-service";
 import * as observability from "@/lib/observability/client";
 
 afterEach(() => vi.restoreAllMocks());
@@ -18,20 +19,30 @@ const mocks = vi.hoisted(() => ({
   routerPush: vi.fn(),
   routerReplace: vi.fn(),
   createNamedCircle: vi.fn(),
+  listDraftConnections: vi.fn(async (): Promise<ConnectionPage> => ({ items: [], page: 1, hasMore: false, totalCount: 0, audience: "all" })),
   getCircle: vi.fn(),
   listCircleMembersPage: vi.fn(),
   toastError: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastWarning: vi.fn(),
   deleteCircle: vi.fn(),
   leaveCircle: vi.fn(),
   searchParams: new URLSearchParams("tab=circles"),
   vaultOwnerToken: "vault-token" as string | null,
 }));
 
-vi.mock("sonner", () => ({
-  toast: { error: mocks.toastError, success: vi.fn() },
+vi.mock("@/lib/services/auth-service", () => ({
+  AuthService: { getIdTokenWithRetry: vi.fn(async () => "reviewer-id-token") },
+}));
+vi.mock("@/lib/services/connections-service", () => ({
+  ConnectionsService: { listConnectionsPage: mocks.listDraftConnections },
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { promise: vi.fn() } }));
+vi.mock("sonner", () => ({
+  toast: { error: mocks.toastError, success: mocks.toastSuccess, warning: mocks.toastWarning },
+}));
+
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { promise: vi.fn() } }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -69,7 +80,7 @@ vi.mock("@/lib/one-location/service", () => ({
       hasMore: false,
       totalCount: 0,
     })),
-    createNamedCircleMemberInvites: vi.fn(),
+    addNamedCircleMembers: vi.fn(),
     cancelNamedCircleMemberInvite: vi.fn(),
     removeNamedCircleMember: vi.fn(),
     leaveNamedCircle: mocks.leaveCircle,
@@ -95,6 +106,8 @@ import { VaultContext } from "@/lib/vault/vault-context";
 
 const VaultContextRef = { current: VaultContext as unknown };
 
+import { createConnectCircleActions } from "@/components/connect/circles/connect-circle-actions";
+import { OneLocationService } from "@/lib/one-location/service";
 import {
   ConnectCirclesTab,
   circleRowDescription,
@@ -182,7 +195,8 @@ describe("circleRowDescription", () => {
     // this row now agrees with it instead of disagreeing by exactly one.
     expect(circleRowDescription(circle("c", "K Family", 4))).toBe("4 people");
     expect(circleRowDescription(circle("c", "K Family", 2))).toBe("2 people");
-    expect(circleRowDescription(circle("c", "K Family", 1))).toBe(
+    expect(circleRowDescription(circle("c", "K Family", 1))).toBe("Only you — tap to add people");
+    expect(circleRowDescription(circle("c", "K Family", 0))).toBe(
       "No members yet",
     );
   });
@@ -196,7 +210,7 @@ describe("circleRowDescription", () => {
       "People you add yourself · 8 people",
     );
     expect(circleRowDescription(circle("s", "SMS Circle", 4, "sms"))).toBe(
-      "Gets your SMS · 4 people",
+      "Gets your SMS · 3 people",
     );
   });
 
@@ -228,7 +242,7 @@ describe("circleRowDescription", () => {
 
   it("still recognises an SMS Circle from a server that predates systemKind", () => {
     const legacy = { ...circle("s", "SMS Circle", 3, "sms"), systemKind: null };
-    expect(circleRowDescription(legacy)).toBe("Gets your SMS · 3 people");
+    expect(circleRowDescription(legacy)).toBe("Gets your SMS · 2 people");
   });
 });
 
@@ -421,7 +435,7 @@ describe("ConnectCirclesTab", () => {
     render(<ConnectCirclesTab />);
 
     expect(await screen.findByText("Finish setting up One")).toBeTruthy();
-    expect(screen.queryByText("Unlock One to see your circles")).toBeNull();
+    expect(screen.queryByText("Unlock your vault to see your circles")).toBeNull();
     expect(mocks.listCircles).not.toHaveBeenCalled();
     expect(mocks.ensureTrusted).not.toHaveBeenCalled();
     // And no controls that cannot work without a vault.
@@ -648,9 +662,11 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
       } else {
         fireEvent.click(await within(dialog).findByRole("radio", { name: typeLabel, exact: true }));
       }
-      fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Create circle" }));
+      const create = await within(dialog).findByRole("button", { name: "Create without people" });
+      expect(saved).toHaveLength(name === "US" ? 1 : 2);
+      fireEvent.click(create);
       await waitFor(() => expect(mocks.createNamedCircle).toHaveBeenLastCalledWith({ vaultOwnerToken: "vault-token", name, kind: "other", customTypeLabel: typeLabel }));
-      fireEvent.click(await within(dialog).findByRole("button", { name: "Add people later" }));
       await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
       view.unmount();
       const list = render(<ConnectCirclesTab currentUserId="owner-user" />);
@@ -675,12 +691,13 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
     expect(mocks.routerPush).not.toHaveBeenCalled();
     fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Roommates" } });
     fireEvent.click(within(dialog).getByRole("radio", { name: "Friends" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
-    await waitFor(() => expect(mocks.createNamedCircle).toHaveBeenCalledWith({ vaultOwnerToken: "vault-token", name: "Roommates", kind: "friends" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create circle" }));
+    expect(mocks.createNamedCircle).not.toHaveBeenCalled();
     await within(dialog).findByRole("heading", { name: "Add people" });
     expect(onOpenChange).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add people later" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create without people" }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(mocks.createNamedCircle).toHaveBeenCalledWith({ vaultOwnerToken: "vault-token", name: "Roommates", kind: "friends" });
     expect(String(mocks.routerPush.mock.calls[0][0])).toContain("circleId=new-circle");
     expect(new URL(String(mocks.routerPush.mock.calls[0][0]), "http://localhost").searchParams.get("circleSetup")).toBeNull();
     expect(event.mock.calls.filter(([name]) => name === "one_location_circle_created")).toEqual([
@@ -708,18 +725,17 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
   });
 
   it("clears the creation picker when the vault session changes and ignores its late roster", async () => {
-    const { OneLocationService } = await import("@/lib/one-location/service");
-    let resolvePeople!: (value: unknown) => void;
-    vi.mocked(OneLocationService.listNamedCircleEligibleConnectionsPage).mockImplementationOnce(() => new Promise((resolve) => { resolvePeople = resolve; }));
+    let resolvePeople!: (value: ConnectionPage) => void;
+    mocks.listDraftConnections.mockImplementationOnce(() => new Promise((resolve) => { resolvePeople = resolve; }));
     const { rerender } = render(<ConnectCirclesTab createDialogOpen currentUserId="owner" />);
     fireEvent.change(await screen.findByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await screen.findByRole("heading", { name: "Add people" });
     await waitFor(() => expect(resolvePeople).toBeTypeOf("function"));
     mocks.vaultOwnerToken = "next-vault-session";
     rerender(<ConnectCirclesTab createDialogOpen currentUserId="owner" />);
     expect(screen.getByRole("textbox", { name: "Circle name" })).toHaveValue("");
-    await act(async () => resolvePeople({ eligibleConnections: [{ connectionId: "old", userId: "old-person", displayName: "Previous owner contact", isRia: false }], pendingInvites: [], remainingCapacity: 99, page: 1, hasMore: false, totalCount: 1 }));
+    await act(async () => resolvePeople({ items: [{ connectionId: "old", userId: "old-person", displayName: "Previous owner contact", photoUrl: null, createdAt: null }], page: 1, hasMore: false, totalCount: 1, audience: "all" }));
     expect(screen.queryByText("Previous owner contact")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Add people" })).not.toBeInTheDocument();
   });
@@ -728,14 +744,14 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
     const onOpenChange = vi.fn();
     render(<ConnectCirclesTab createDialogOpen onCreateDialogOpenChange={onOpenChange} />);
     fireEvent.change(await screen.findByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     const heading = await screen.findByRole("heading", { name: "Add people" });
     fireEvent.keyDown(heading, { key: "Escape", code: "Escape" });
     expect(screen.getByRole("textbox", { name: "Circle name" })).toHaveValue("Roommates");
     expect(onOpenChange).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await screen.findByRole("heading", { name: "Add people" });
-    expect(mocks.createNamedCircle).toHaveBeenCalledTimes(1);
+    expect(mocks.createNamedCircle).not.toHaveBeenCalled();
   });
 
   it("renders Create a circle in place when ?action=create-circle", async () => {
@@ -757,10 +773,10 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
     mocks.searchParams = new URLSearchParams("tab=circles&action=create-circle");
     render(<ConnectCirclesTab />);
     fireEvent.change(await screen.findByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await screen.findByRole("heading", { name: "Add people" });
     expect(mocks.routerReplace).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Add people later" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create without people" }));
     await waitFor(() => expect(mocks.routerReplace).toHaveBeenCalled());
     const params = new URL(String(mocks.routerReplace.mock.calls[0][0]), "http://localhost").searchParams;
     expect(params.get("circleId")).toBe("new-circle");
@@ -1136,5 +1152,37 @@ describe("Connect circle list confirmation", () => {
     mocks.getCircle.mockResolvedValue(mine);
     fireEvent.click(confirm);
     await waitFor(() => expect(mocks.deleteCircle).toHaveBeenCalledExactlyOnceWith({ vaultOwnerToken: "vault-token", circleId: "mine" }));
+  });
+
+  it("reports partial additions in connect-circle actions only when notify is enabled", async () => {
+    const actions = createConnectCircleActions({ vaultOwnerToken: "vault-token" });
+    vi.mocked(OneLocationService.addNamedCircleMembers).mockResolvedValue({
+      added: ["user-1"],
+      invited: ["user-2"],
+      skipped: [],
+      skippedReasons: {},
+    });
+
+    const added = await actions.inviteConnections("mine", ["user-1", "user-2"]);
+    expect(added).toEqual(["user-1"]);
+    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Added 1 of 2 people.", expect.any(Object));
+
+    mocks.toastSuccess.mockClear();
+    mocks.toastWarning.mockClear();
+    await actions.inviteConnections("mine", ["user-1", "user-2"], false);
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.toastWarning).not.toHaveBeenCalled();
+
+    vi.mocked(OneLocationService.addNamedCircleMembers).mockResolvedValue({
+      added: [],
+      invited: [],
+      skipped: ["user-1"],
+      skippedReasons: { "user-1": "invite_cooldown" },
+    });
+    const zeroAdded = await actions.inviteConnections("mine", ["user-1"]);
+    expect(zeroAdded).toEqual([]);
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.toastWarning).toHaveBeenCalledWith("No people were added.", expect.any(Object));
   });
 });

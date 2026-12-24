@@ -104,6 +104,7 @@ tests/services/test_google_calendar_oauth_scopes.py
 tests/services/test_google_connection_account_binding.py
 tests/test_google_connection_routes.py
 tests/services/test_calendar_native_optional_scope.py
+tests/services/test_calendar_working_hours.py
 tests/services/test_google_calendar_guest_photo_token.py
 tests/services/test_google_calendar_event_type.py
 tests/services/test_google_calendar_profile_photos.py
@@ -114,6 +115,7 @@ tests/services/test_oauth_redirect_policy.py
 tests/agents/test_calendar_changes_tool.py
 tests/agents/test_calendar_evidence_tools.py
 tests/agents/test_calendar_agent_tools.py
+tests/agents/test_calendar_attendee_follow_up.py
 tests/agents/test_calendar_insights_tool.py
 # Calendar current-turn authority and existing Follow-ups producer/read contracts.
 tests/test_calendar_routes.py
@@ -121,6 +123,11 @@ tests/agents/test_calendar_shared_opening_tools.py
 tests/agents/test_calendar_request_scope.py
 tests/agents/test_calendar_contract_matrix.py
 tests/agents/test_calendar_guest_clarification.py
+tests/agents/test_calendar_guest_adversarial.py
+tests/agents/test_calendar_guest_review.py
+tests/agents/test_calendar_participants.py
+tests/agents/test_calendar_owner_evidence.py
+tests/agents/test_calendar_review_boundary.py
 tests/agents/test_calendar_conversation_compatibility.py
 tests/agents/test_calendar_slot_matrix.py
 tests/services/test_calendar_email_followup_boundaries.py
@@ -218,7 +225,9 @@ tests/services/test_drive_live_query_lifecycle.py
 tests/services/test_connector_feature_admission.py
 tests/test_external_connector_oauth_routes.py
 tests/services/test_gmail_metadata_reader.py
+tests/services/test_mail_found_answer.py
 tests/services/test_gmail_chat_tools.py
+tests/test_gmail_skill_follow_up.py
 tests/services/test_email_delegated_read.py
 tests/services/test_receipt_memory_read.py
 tests/test_email_agent_a2a.py
@@ -227,10 +236,15 @@ tests/test_one_external_read_boundary.py
 tests/test_one_external_read_projection.py
 # Mail routing has one owner per request kind; named recipients resolve only from active connections.
 tests/test_one_mail_instruction.py
+tests/test_pod_workspace_providers_settled.py
+tests/test_finance_chat_live_prices.py
+tests/test_pod_first_reads_off_event_loop.py
 tests/test_one_email_draft_recipients.py
 tests/test_one_email_draft_readiness.py
 # Receipt functions use the native client continuation, owner binding and ephemeral history projection.
 tests/test_receipt_client_tools.py
+tests/test_native_receipt_context.py
+tests/test_private_chat_reads_receipts.py
 tests/test_receipt_continuation_replay.py
 tests/test_receipt_result_contract.py
 # Queued messages join a live turn only at a step boundary, exactly once, owner-bound.
@@ -270,6 +284,7 @@ tests/test_marketplace_earnings_accrual.py
 tests/test_encrypted_blob_bounds.py
 tests/test_gmail_receipt_cache_cutover.py
 tests/services/test_gmail_receipt_live_service.py
+tests/services/test_gmail_receipt_parse_off_loop.py
 tests/services/test_gmail_receipt_unverified_page.py
 tests/services/test_gmail_receipt_amounts.py
 tests/test_gmail_receipt_live_routes.py
@@ -305,10 +320,10 @@ tests/test_mcp_commerce_projection.py
 tests/test_mcp_protocol_negotiation_v030.py
 tests/test_campaign_context_tool.py
 tests/test_careers_chat_actions.py
-tests/quality/test_kai_route_auth_compliance.py
-tests/test_kai_auth_matrix.py
-tests/test_kai_consent_grant_dynamic_scopes.py
-tests/test_kai_analyze_run_store.py
+tests/quality/test_finance_route_auth_compliance.py
+tests/test_finance_auth_matrix.py
+tests/test_finance_consent_grant_dynamic_scopes.py
+tests/test_finance_analyze_run_store.py
 tests/test_kai_analyze_durable_run_store_deploy_parity.py
 tests/services/test_pkm_service_store_domain_data.py
 tests/test_pkm_served_route_bounds.py
@@ -322,6 +337,8 @@ tests/test_initial_contacts_migration.py
 tests/services/test_initial_contacts_circle_postgres.py
 tests/test_onboarding_contract.py
 tests/test_one_location_routes.py
+# Location chat QA fixes (UAT-26, #11252): one share per person, carried duration, no 'card below'.
+tests/test_location_chat_agent_e2e_fixes.py
 tests/services/test_one_location_agent_service.py
 tests/services/test_connect_directory_postgres.py
 tests/services/test_calendar_directory_postgres.py
@@ -356,10 +373,11 @@ tests/test_ria_iam_service_architecture.py
 # refuses everyone else (403) before any service runs.
 tests/test_ria_verification_hardening.py
 tests/test_ria_picks_routes.py
-tests/test_kai_optimize_realtime_contract.py
+tests/test_finance_optimize_realtime_contract.py
 tests/test_portfolio_stream_quality_rules.py
 tests/test_portfolio_import_gene_runtime.py
 tests/test_portfolio_import_incremental.py
+tests/test_portfolio_import_log_fields.py
 tests/test_stream_path_query_bounds_cwe400.py
 tests/performance/test_market_cache_instrumentation.py
 tests/test_llm_operon_stream_error_leak.py
@@ -402,6 +420,8 @@ tests/test_ria_brochure_profile.py
 # id, no JS origins, no Capacitor gate. It would read as a simplification in
 # review. This is what makes it a failing test instead of a judgement call.
 tests/test_contacts_never_reach_the_server.py
+tests/test_connector_failure_honesty.py
+tests/test_one_connector_boundary.py
 
 # Release-gate classification. These guard the rule that a third-party outage
 # must not block a healthy release, and that a candidate defect still must.
@@ -439,6 +459,7 @@ tests/services/test_connection_graph_service.py
 # and circles/milestones (team contest selection, event-time contribution
 # snapshots, lifetime entitlements, fulfillment foundation, migration 272).
 # Absent from this manifest means collect-only, not run.
+tests/test_one_referral_attribution.py
 tests/services/test_one_referral_service_bind_attribution.py
 tests/services/test_one_referral_service_qualification.py
 tests/services/test_one_referral_program_settings_service.py
@@ -485,6 +506,7 @@ tests/test_places_directory.py
 tests/services/test_one_location_extra_time_requests.py
 tests/services/test_one_location_circle_service.py
 tests/services/test_people_search_sql.py
+tests/test_contact_sync_paged_read_contract.py
 tests/test_one_location_system_circle_migration.py
 tests/test_one_location_system_circle_kinds_migration.py
 tests/test_migrations_are_replay_safe.py
@@ -605,10 +627,12 @@ tests/services/test_one_location_nearby_presence_service.py
 tests/test_one_location_nearby_point_contract_migration.py
 tests/test_one_location_nearby_check_in_preferences_migration.py
 
-# Existing retrieval adapter: deterministic tests do not download a model.
+# Action retrieval: hosted query embedding; deterministic tests never call a provider.
 tests/services/test_action_retrieval.py
-# Image-baked catalog vectors: used on an exact match, live embedding otherwise.
+# Checked-in hosted catalog vectors: used when they cover the catalog, keywords otherwise.
 tests/services/test_action_catalog_vectors.py
+# No chat path imports Torch or sentence-transformers (fresh interpreter).
+tests/services/test_chat_path_no_local_model.py
 
 # Migration locking, checksum authority and failure recovery.
 tests/test_migration_authority.py
@@ -661,17 +685,24 @@ tests/test_location_workflow_compatibility.py
 tests/services/test_location_command_postgres.py
 tests/services/test_location_command_finalize_postgres.py
 tests/services/test_location_command_continuation_postgres.py
-tests/test_kai_local_runtime.py
+tests/test_finance_local_runtime.py
 
 tests/test_location_command_reads.py
 tests/test_location_audience_authority.py
 tests/services/test_location_public_link_command_postgres.py
 tests/services/test_location_circle_command_postgres.py
 tests/services/test_location_nearby_visit_command_postgres.py
+tests/services/test_location_chat_plans_postgres.py
 
 # Agent Chat measurement instruments: AG-UI turn timing, the first-tool harness
 # and latency driver (offline math only), ADK EvalSet shape, conformance replay.
 tests/test_agui_turn_timing.py
+tests/test_premodel_session_writes.py
+tests/test_workspace_settle_prefetch.py
+tests/test_market_calendar_prewarm.py
+tests/test_portfolio_read_route_reason.py
+tests/test_boot_log_key_rewarm.py
+tests/test_portfolio_repeat_read.py
 tests/test_pod_agui_lifetime.py
 # Startup warmup: a worker's first chat turn imports nothing before its model call.
 tests/test_one_turn_warmup.py
@@ -680,13 +711,27 @@ tests/test_one_follow_up_suggestions.py
 # Shutdown drain: a stream cut by SIGTERM still ends with a terminal RUN_ERROR.
 tests/test_agent_chat_drain.py
 tests/test_encrypted_adk_session_service.py
+tests/test_chat_list_decode_off_loop.py
+# A sealed pod config naming a retired model resolves to the lane default.
+tests/test_retired_model_normalization.py
+# The owner's model choice lives in the agent's own record and decides every turn.
+tests/test_pod_text_model.py
 tests/test_chat_memory_manager.py
+tests/test_pod_memory_document.py
+tests/test_pod_memory_document_languages.py
 tests/test_conversation_titles.py
 tests/scripts/test_eval_one_first_tool.py
 tests/scripts/test_eval_one_first_tool_context.py
+tests/test_pod_first_tool_replay.py
+tests/one_adk/test_uat_replay_cases.py
+tests/one_adk/test_uat_replay_isolation.py
+tests/one_adk/test_uat_replay_model.py
+tests/one_adk/test_uat_replay_request.py
+tests/scripts/test_score_one_uat_replay.py
+tests/test_one_drive_tools.py
 tests/scripts/test_eval_pkm_structure_agent.py
 tests/scripts/test_eval_pkm_latency.py
-tests/scripts/test_eval_kai_adk_synthetic.py
+tests/scripts/test_eval_finance_adk_synthetic.py
 tests/scripts/test_measure_agent_chat_latency.py
 tests/scripts/test_reviewer_chat_acceptance.py
 tests/test_evalsets_are_valid.py
@@ -743,6 +788,7 @@ tests/test_one_people_request_history.py
 tests/services/test_information_request_service.py
 tests/services/test_consent_export_read_dedupe.py
 tests/test_consent_handshake.py
+tests/test_consent_history_clear.py
 tests/test_consent_db_revocation_worker.py
 tests/scripts/test_eval_specialist_turns.py
 tests/test_consent_refresh_bootstrap.py
@@ -752,13 +798,18 @@ tests/test_agent_runtime_declarations.py
 tests/test_one_manifest_subagent_prompts.py
 tests/test_nav_a2a_agent.py
 tests/test_one_adk_agent_tree.py
+# Typed-chat schedule review truthfulness (QA #10928): never point at a card that is not there.
+tests/test_one_adk_harness_perf.py
+# One runs owner-requested navigation and chat changes; outside text keeps the card.
+tests/test_one_acts_when_asked.py
 # Finance market tools: providers receive the ticker only, never owner identity.
 tests/test_one_finance_market_tools.py
+tests/test_pod_market_screening_route.py
 
 # Market price sessions, cache reopening and owner validation before runtime ports.
 tests/test_market_refresh_policy.py
 tests/test_market_runtime_port.py
-tests/test_kai_market_session_cache.py
+tests/test_finance_market_session_cache.py
 tests/test_a2a_delegation_scopes.py
 tests/test_connections_a2a.py
 tests/test_specialist_availability.py
@@ -828,11 +879,13 @@ tests/test_hosting_mode_resolution.py
 tests/test_pod_binding_service.py
 tests/test_pod_browser_boundary.py
 tests/test_pod_browser_startup.py
+tests/test_pod_browser_standby.py
 tests/test_pod_browser_interactive_review.py
 tests/test_pod_browser_delivery.py
 tests/test_pod_browser_downloads.py
 tests/test_pod_browser_capability.py
 tests/test_pod_browser_update_offer.py
+tests/test_pod_browser_findings.py
 tests/test_pod_browser_routes.py
 tests/test_pod_browser_connected_transport.py
 tests/test_pod_browser_inpod_launcher.py
@@ -850,6 +903,10 @@ tests/test_pod_session_authority.py
 tests/test_pod_turn_route.py
 tests/test_pod_turn_memory_authority.py
 tests/test_pod_files_library.py
+tests/test_pod_files_purge.py
+tests/test_pod_files_edit_text.py
+tests/test_pod_files_owner_search.py
+tests/test_floci_files_purge_wire.py
 tests/test_pod_files_routes.py
 tests/test_pod_files_jobs.py
 # Managed Files updates must stay owner-fenced and never infer cleanup from a cancelled task.
@@ -872,6 +929,8 @@ tests/test_puppy_activation.py
 tests/test_pod_command_routes.py
 tests/test_personal_agent_renewal_authority.py
 tests/test_pod_session_routes.py
+tests/test_private_chat_always_starts.py
+tests/test_private_chat_turn_timing.py
 tests/test_pod_puppy_relay_route.py
 tests/test_puppy_envelope.py
 tests/test_puppy_broker.py
@@ -917,6 +976,7 @@ tests/test_pod_publication.py
 # connector calls pause for exact-call review without leaking arguments or results.
 tests/services/test_consent_db_request_statuses.py
 tests/test_one_output_privacy.py
+tests/test_one_unfinished_turn.py
 # A long paste travels as its own text/plain document part: the model reads it as a
 # named, delimited document and history restores it as a chip, not message text.
 tests/test_one_text_attachments.py
@@ -970,6 +1030,10 @@ tests/test_chat_history_rollout.py
 tests/test_one_agent_chat_ingress.py
 
 tests/test_pod_server.py
+tests/test_pod_chat_goals_read.py
+tests/test_pod_chat_inspection.py
+tests/test_pod_chat_tasks.py
+tests/test_chat_task_sources.py
 tests/test_pod_startup_order.py
 
 # Execute the real deploy shell with immutable-artifact fixtures.
@@ -997,7 +1061,7 @@ tests/test_feed_metadata_allowlist.py
 # Useful Feed outcomes: real source transitions, audience/privacy/dedupe and
 # canonical Kai terminal delivery/cleanup. PostgreSQL runs in the serial lane.
 tests/test_feed_agent_outcomes_postgres.py
-tests/test_kai_feed_outcomes.py
+tests/test_finance_feed_outcomes.py
 # Wave 2 consent (CONTRACT-2, 2026-09-28). One sensitivity authority, deny by
 # default, on the catalog, request progress and the shared card (C7). A
 # sensitive value never reaches the model on the continuation path: the real
@@ -1117,6 +1181,7 @@ tests/test_pod_recovery_projection.py
 tests/test_pod_capability_wiring_is_closed_loop.py
 tests/test_pod_cold_resume_state.py
 tests/test_pod_commit_log.py
+tests/test_pod_history_checkpoint.py
 tests/test_pod_completion_judge.py
 tests/test_pod_config.py
 tests/test_pod_connector_keypair_service.py
@@ -1142,6 +1207,8 @@ tests/test_pod_lifecycle_log.py
 tests/test_pod_live_courier.py
 tests/test_pod_live_relay.py
 tests/test_pod_live_session.py
+tests/test_pod_loop_stall.py
+tests/test_pod_login_read_off_loop.py
 tests/test_pod_live_transport.py
 tests/test_pod_liveness_adapters.py
 tests/test_pod_liveness_attach.py
@@ -1279,6 +1346,7 @@ tests/test_azure_upgrade_admission.py
 # owner-access erasure through a typed capability, heal through the backend, and
 # read-only recovery of a crashed owner Azure upgrade.
 tests/test_pod_crypto_erase.py
+tests/test_pod_log_key_cache.py
 tests/test_owner_access_erasure.py
 tests/test_owner_access_erasure_migration.py
 tests/test_azure_upgrade_recovery.py
@@ -1380,15 +1448,19 @@ tests/test_owner_direct_widen_postgres.py
 tests/test_personal_agent_direct_ingress_route.py
 tests/test_phone_verify_resume_runs_in_background.py
 tests/test_pod_action_proposals.py
+tests/test_calendar_insights_memory_fold.py
+tests/test_calendar_pod_booking_fold.py
 tests/test_pod_actions.py
 tests/test_pod_agent_chat_connectors.py
 tests/test_pod_agent_chat_runs.py
+tests/test_pod_chat_reattach.py
 tests/test_core_files_wiki_memory_harness.py
 tests/test_native_adk_lean_core_and_a2ui.py
 tests/test_morphy_a2ui_catalog.py
 tests/test_finance_pr1c_in_pod_mirrors.py
 tests/test_finance_turnaround_10747.py
 tests/services/test_sandbox_request_timing.py
+tests/services/test_muse_mail_draft_and_send.py
 tests/test_pod_command_proposals.py
 tests/test_pod_connector_advert.py
 tests/test_pod_connector_credential_seal.py
@@ -1410,8 +1482,11 @@ tests/test_pod_local_consent.py
 tests/test_pod_owner_feed.py
 tests/test_pod_todo_sources.py
 tests/test_pod_calendar_schedule.py
+tests/test_pod_calendar_meetings.py
+tests/test_pod_calendar_booking.py
 tests/test_pod_calendar_sync.py
 tests/test_pod_calendar_invitations.py
+tests/test_pod_calendar_invitations_account.py
 tests/test_pod_calendar_invitation_offers.py
 tests/services/test_pod_calendar_holds.py
 tests/services/test_calendar_invitation_decision.py
@@ -1436,6 +1511,11 @@ tests/test_feed_migration.py
 tests/test_feed_search_postgres.py
 tests/test_feed_location_postgres.py
 tests/test_feed_attention_policy.py
+tests/test_feed_attention_lifecycle.py
+tests/test_feed_attention_preferences.py
+tests/test_feed_attention_intelligence.py
+tests/test_configure_feed_attention_uat.py
+tests/test_feed_search_relevance.py
 tests/test_one_location_recipient_feed_clear_migration.py
 tests/services/test_direct_messages_service.py
 tests/routes/test_direct_messages_route.py
@@ -1616,6 +1696,7 @@ tests/test_world_model_lifecycle.py
 tests/test_workos_enterprise_sso_flow.py
 
 tests/services/test_calendar_schedule_service.py
+tests/services/test_calendar_past_openings.py
 tests/services/test_calendar_schedule_boundaries.py
 tests/services/test_calendar_attendance_service.py
 tests/services/test_calendar_holds.py
@@ -1791,6 +1872,7 @@ tests/test_pod_prefix_storage_gateway.py
 tests/test_pod_capability_broker.py
 tests/test_pod_activation_and_upgrade_clearance.py
 tests/services/test_pod_workspace_9511.py
+tests/services/test_pod_workspace_jobs_wave2.py
 tests/test_pooled_sandbox_cutover.py
 
 # Wave 17 Dev Horizontal Umbrella Cell scale-out and 14-day two-key source-pod retirement policy.
@@ -1856,3 +1938,44 @@ tests/services/test_one_email_collection_templates.py
 tests/services/test_subagent_discovery_email_service.py
 tests/services/test_one_lifecycle_reminder_service.py
 tests/services/test_one_lifecycle_reminder_postgres.py
+tests/test_consent_revoke_targets_one_person.py
+
+# One reports a Feed dismissal truthfully and never asks to dismiss twice.
+tests/test_feed_dismiss_tool_outcomes.py
+
+# At the chat limit One names it and offers the way on.
+tests/test_chat_limit_reached.py
+
+# An empty first model step is asked once more; nothing that ran repeats.
+tests/test_empty_reply_retry.py
+
+# Booking link tools describe links in plain words.
+tests/test_booking_tool_plain_words.py
+# Regression proofs for defects found outside the manifest on 2026-12-19:
+# provider refusals must not read as "no FINRA/SEC match", investor input
+# list bounds and UTC stamps, the payment-submit refusal in the browser skill,
+# and the progressive-disclosure size budgets for skills.
+tests/test_ria_verification_intelligence.py
+tests/test_investors_tickers_marketplace_bounds_cwe400.py
+tests/test_utc_aware_datetimes.py
+tests/test_plane_c_wallet_checkout_broker_and_autowriter.py
+tests/test_harness_model_agnostic_kernel.py
+tests/test_wave2b_adk_skill_toolset_and_prefix_cache.py
+tests/test_pod_mail_compose.py
+tests/test_history_replay_yields.py
+tests/test_finance_200x_logos_filters_parity.py
+
+# Typed chat reliability: person statuses, task facts and the 27 journeys on both models.
+tests/test_person_lookup.py
+tests/test_chat_task_state.py
+tests/test_chat_reliability_journeys.py
+
+# December QA contracts for chat history, finance and location.
+tests/agents/test_location_agent_tools.py
+tests/test_finance_qa_21dec_regressions.py
+tests/test_finance_wave2_alphaagents_and_commit.py
+tests/test_one_chat_continuous_history_and_wave0.py
+tests/test_one_chat_fuzzy_intelligence_and_location_wave2.py
+tests/services/test_mail_rules.py
+tests/test_private_mail_group.py
+tests/test_private_mail_one_request.py

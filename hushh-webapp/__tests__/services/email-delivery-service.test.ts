@@ -17,6 +17,7 @@ import {
   rememberPendingEmailSendAction,
 } from "@/lib/services/email-delivery-service";
 import { ApiService } from "@/lib/services/api-service";
+import { mailReviewHash } from "@/lib/mail/mail-attachments";
 
 const AUTH = { firebaseIdToken: "firebase-token", vaultOwnerToken: "vault-owner-token" };
 const SOURCE_MAIL_REF = "rs1.nX4-qL9_c2VhbGVkLXJlcGx5LXNvdXJjZQ";
@@ -41,11 +42,81 @@ function requestBody(call: number): Record<string, unknown> {
 describe("EmailDeliveryService", () => {
   beforeEach(() => { vi.clearAllMocks(); placement.mockResolvedValue(false); sessionStorage.clear(); });
 
+  it("routes EmailDeliveryService.draft through the owner's private pod in private custody mode", async () => {
+    placement.mockResolvedValue(true);
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          to: ["pat@example.com"],
+          cc: ["priya@example.com"],
+          bcc: [],
+          subject: "Launch update",
+          body: "Hi Pat,\n\nSharing the launch update.",
+          missing_details: [],
+        }),
+        { status: 200 },
+      ),
+    );
+    await expect(
+      EmailDeliveryService.draft({ ...AUTH, instruction: "Email Pat the launch update" }),
+    ).resolves.toEqual({
+      to: "pat@example.com",
+      cc: "priya@example.com",
+      bcc: "",
+      subject: "Launch update",
+      body: "Hi Pat,\n\nSharing the launch update.",
+      missingDetails: [],
+    });
+    expect(ApiService.ownerPodRequest).toHaveBeenCalledWith("gmail/draft", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ instruction: "Email Pat the launch update" }),
+      cache: "no-store",
+    });
+    expect(ApiService.apiFetch).not.toHaveBeenCalled();
+
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: { code: "DRAFT_INVALID" } }), { status: 502 }),
+    );
+    await expect(
+      EmailDeliveryService.draft({ ...AUTH, instruction: "Email Pat" }),
+    ).rejects.toMatchObject({ code: "DRAFT_INVALID", status: 502 });
+  });
+
   it("refuses source-bound replies in private mode before any proposal can drop the binding", async () => {
     placement.mockResolvedValue(true);
     await expect(EmailDeliveryService.prepare({ ...AUTH, draft: replyDraft(), idempotencyKey: "reply-review" }))
       .rejects.toThrow("source-bound Gmail replies");
     expect(ApiService.ownerPodRequest).not.toHaveBeenCalled();
+    expect(ApiService.apiFetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the selected sender and sealed source through private confirmation", async () => {
+    placement.mockResolvedValue(true);
+    const senderMailbox = { account: "b".repeat(32), address: "b@example.test", connection: "11111111-1111-4111-8111-111111111111" };
+    const draft = { ...replyDraft(), to: "pat@example.test", subject: "Re: Meeting", senderMailbox };
+    const reviewHash = await mailReviewHash({
+      owner: "owner", box: senderMailbox, source: SOURCE_MAIL_REF, to: [draft.to],
+      subject: draft.subject, body: draft.body, htmlBody: draft.htmlBody,
+    });
+    const proposal = "gmod_abcd_sealed_mailbox";
+    const mailbox = { ...senderMailbox, owner: "owner" };
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(Response.json({
+      status: "confirmation_required", action: "send_email", proposal_id: proposal,
+      expires_at: new Date(Date.now() + 60000).toISOString(), review_hash: reviewHash, mailbox,
+      preview: { to: [draft.to], cc: [], bcc: [], subject: draft.subject, body: draft.body, html_body: draft.htmlBody },
+    }));
+    const prepared = await EmailDeliveryService.prepare({ ...AUTH, draft, idempotencyKey: "review" });
+    expect(prepared.senderLabel).toBe(senderMailbox.address);
+    expect(JSON.parse(String(vi.mocked(ApiService.ownerPodRequest).mock.calls[0]?.[1]?.body)))
+      .toMatchObject({ source_mail_ref: SOURCE_MAIL_REF, mailbox });
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(Response.json({
+      proposalId: proposal, kind: "gmail_mailbox", result: { status: "sent", action: "send_email", message_id: "receipt" },
+    }));
+    await EmailDeliveryService.send({ ...AUTH, actionId: prepared.actionId, draft });
+    expect(ApiService.ownerPodRequest).toHaveBeenLastCalledWith(`actions/${proposal}/confirm`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ review_hash: reviewHash }),
+    });
     expect(ApiService.apiFetch).not.toHaveBeenCalled();
   });
 
@@ -62,6 +133,59 @@ describe("EmailDeliveryService", () => {
     expect(ApiService.ownerPodRequest).toHaveBeenLastCalledWith(`actions/${proposal}/confirm`, { method: 'POST' });
     await expect(EmailDeliveryService.send({ firebaseIdToken: 'token', vaultOwnerToken: 'owner-token', actionId: prepared.actionId, draft })).rejects.toMatchObject({ code: 'PRIVATE_EMAIL_REVIEW_REQUIRED' });
     expect(ApiService.apiFetch).not.toHaveBeenCalled();
+  });
+
+  describe("the private agent's cleaned HTML", () => {
+    const P = "margin:0 0 16px;line-height:1.6";
+    const edited = `<p style="${P}">I'm <b>free</b></p><div>See you</div>`;
+    const delivered = `<p style="${P}">I&#x27;m <strong>free</strong></p><p>See you</p>`;
+    const reviewed = { to: "pat@example.test, ", cc: "", bcc: "", subject: "Hello", body: edited, htmlBody: edited };
+    /** Answers as the agent does: it returns the draft it was given, unless told to change it. */
+    const agentPrepares = (action: string, change: Record<string, unknown> = {}) =>
+      vi.mocked(ApiService.ownerPodRequest).mockImplementationOnce(async (_path, init) => {
+        const { draft } = JSON.parse(String(init?.body));
+        return Response.json({
+          status: "confirmation_required", action, proposal_id: "gmod_abcdefghijklmnop",
+          expires_at: new Date(Date.now() + 60000).toISOString(),
+          preview: { ...draft, to: ["pat@example.test"], cc: [], bcc: [], ...change },
+        });
+      });
+    beforeEach(() => placement.mockResolvedValue(true));
+
+    it("sends an edited draft with an apostrophe, and words in the plain part", async () => {
+      agentPrepares("send_email");
+      const prepared = await EmailDeliveryService.prepare({ ...AUTH, draft: reviewed, idempotencyKey: "k" });
+      const sent = JSON.parse(String(vi.mocked(ApiService.ownerPodRequest).mock.calls[0]?.[1]?.body)).draft;
+      expect(sent.html_body).toBe(delivered);
+      expect(sent.body).toBe("I'm free\n\nSee you");
+      vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(Response.json({
+        proposalId: prepared.actionId, kind: "gmail_mailbox",
+        result: { status: "sent", action: "send_email", message_id: "receipt" },
+      }));
+      await expect(EmailDeliveryService.send({ ...AUTH, actionId: prepared.actionId, draft: reviewed }))
+        .resolves.toMatchObject({ messageId: "receipt" });
+    });
+
+    it("saves the same draft to Gmail", async () => {
+      agentPrepares("save_draft");
+      vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(Response.json({
+        proposalId: "gmod_abcdefghijklmnop", kind: "gmail_mailbox",
+        result: { status: "saved", action: "save_draft", draft_id: "d1" },
+      }));
+      await expect(EmailDeliveryService.saveGmailDraft({ ...AUTH, draft: reviewed })).resolves.toBeUndefined();
+    });
+
+    it.each([
+      { html_body: delivered.replace("free", "busy") },
+      { html_body: `${delivered}<p><a href="https://evil.example">x</a></p>` },
+      { body: "Something else" },
+      { to: ["someone@example.test"] },
+    ])("still refuses a changed message %#", async (change) => {
+      agentPrepares("save_draft", change);
+      await expect(EmailDeliveryService.saveGmailDraft({ ...AUTH, draft: reviewed }))
+        .rejects.toMatchObject({ code: "PRIVATE_EMAIL_REVIEW_REQUIRED" });
+      expect(ApiService.ownerPodRequest).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("reconciles a send status through both owner credentials without provider or mail content", async () => {
@@ -278,7 +402,7 @@ describe("EmailDeliveryService", () => {
 
   it("maps reply-binding failures to local copy without echoing the server's detail", async () => {
     const cases = [
-      ["REPLY_SOURCE_CHANGED", "The original email or your Mail connection changed. Ask One to prepare the reply again."],
+      ["REPLY_SOURCE_CHANGED", "The original email or your Gmail connection changed. Ask One to prepare the reply again."],
       ["REPLY_SOURCE_REF_EXPIRED", "This reply expired. Ask One to prepare it again."],
     ] as const;
     for (const [code, message] of cases) {
@@ -308,7 +432,7 @@ describe("EmailDeliveryService", () => {
       }),
     ).rejects.toMatchObject<Partial<EmailDeliveryError>>({
       code: "GMAIL_SEND_PERMISSION_REQUIRED",
-      message: "Reconnect Mail to grant mail sending permission.",
+      message: "Reconnect Gmail to grant mail sending permission.",
     });
   });
 
@@ -328,7 +452,7 @@ describe("EmailDeliveryService", () => {
       }),
     ).rejects.toMatchObject<Partial<EmailDeliveryError>>({
       code: "GMAIL_SEND_DISABLED",
-      message: "Reconnect Mail to continue. Your draft is still here.",
+      message: "Reconnect Gmail to continue. Your draft is still here.",
       needsGmailReconnect: false,
       needsGmailSendingEnabled: true,
     });
@@ -374,7 +498,7 @@ describe("EmailDeliveryService", () => {
       expect((error as EmailDeliveryError).message).not.toContain("private provider detail");
       expect((error as EmailDeliveryError).message).toBe(
         reconnect
-          ? "Reconnect Mail to continue."
+          ? "Reconnect Gmail to continue."
           : status === 503
             ? "Mail could not be completed. Please review the draft and try again."
             : "Unlock your vault and try again.",

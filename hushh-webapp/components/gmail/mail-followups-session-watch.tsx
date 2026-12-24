@@ -126,6 +126,22 @@ export async function checkMailFollowup(
   ensureCurrent();
   const found = await client.check(box, item, signal);
   ensureCurrent();
+  if ((found.next || found.asks?.length) && (item.watching || item.draftPlan)) {
+    if (!found.source && !found.asks?.length && found.next?.source === item.lastReplySource) return false;
+    await ensureGrant();
+    if (found.source || found.next?.waiting_on === "owner") {
+      await cancelScheduledSend(session, task, scheduler, signal, ensureCurrent, ensureGrant);
+    }
+    const result = await tasks.applyMailReply(session, task, {
+      next: found.next, asks: found.asks ?? [],
+      ...(found.source && { received: {
+        source: found.source, filename: found.filename, review: found.review, outcome: found.outcome,
+      } }),
+    }, current, ensureGrant);
+    ensureCurrent();
+    if (!result.success) throw new Error("The task changed. Reopen Follow-ups.");
+    return Boolean(found.source);
+  }
   if (!found.source && found.due) {
     // A later email moved the date. The task keeps its place and takes the new day; nothing is made twice.
     if (item.watching || item.draftPlan) {
@@ -264,7 +280,13 @@ async function prepareDueDraft(
   const current = () => !signal.aborted && isVaultSessionEpochCurrent(epoch);
   const verify = () => requireCurrentGrant(box, signal);
   await verify();
-  const draft = await mail.draft(box, item.source, item.draftPlan.instruction, signal);
+  const source = item.next?.source ?? item.source;
+  const { tone, instruction } = item.draftPlan;
+  const draft = tone
+    ? await mail.draft(box, source, item.next?.title ?? item.title, signal, {
+        writing: { tone, note: instruction, purpose: (item.next?.waiting_on ?? item.waiting_on) === "owner" ? "reply" : "follow_up" },
+      })
+    : await mail.draft(box, source, instruction, signal);
   if (current()) await tasks.updateMail(session, task, { draft }, current, verify);
 }
 

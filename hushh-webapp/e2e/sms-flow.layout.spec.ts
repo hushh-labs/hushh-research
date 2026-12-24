@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { chromium, expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,7 +12,7 @@ import {
 // The shipped SMS panel and product CSS, with local action callbacks. Fan-out,
 // identity readiness and notification delivery contracts have separate tests.
 let css: string;
-let script: string;
+let script: BrowserFixtureModule;
 let soundScript: string;
 let fixtureOutputDirectory: string | null = null;
 test.beforeAll(async () => {
@@ -40,7 +41,7 @@ test.beforeAll(async () => {
       },
     ],
     oxc: { jsx: { runtime: "automatic" } },
-    resolve: { alias: { "@": root } },
+    resolve: { alias: { "@hushh/morphy": root + "/packages/morphy/src", "@": root } },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
       "process.env": "{}",
@@ -51,12 +52,12 @@ test.beforeAll(async () => {
       lib: {
         entry: path.join(root, "e2e/fixtures/sms-flow.tsx"),
         name: "Fixture",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  script = readBrowserFixtureModule(outDir);
   await build({
     configFile: false, publicDir: false, logLevel: "error",
     build: {
@@ -179,7 +180,7 @@ test("Chrome autoplay blocking uses the system fallback, then a gesture primes l
 test("pending recipient metadata keeps the mobile SMS composer usable without diagnostic clutter", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 393, height: 852 });
   await page.setContent(`<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body data-readiness="mixed"><div id="root"></div></body></html>`);
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   await expect(page.getByText("8 contacts · Live location")).toBeVisible();
   await expect(page.locator("details")).toHaveCount(0);
@@ -204,7 +205,7 @@ for (const dark of [false, true]) {
     test(`scoped SOS empty-contact title and primary recovery at ${width}px ${dark ? "dark" : "light"}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 852 });
       await page.setContent(`<html class="${dark ? "dark" : ""}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body data-readiness="empty"><div id="root"></div></body></html>`);
-      await page.addScriptTag({ content: script });
+      await mountBrowserFixtureModule(page, script);
       await awaitProductFont(page);
       const title = page.getByRole("heading", { name: "Save My Soul", level: 1 });
       const add = page.getByRole("button", { name: "Add emergency contacts" });
@@ -223,7 +224,7 @@ for (const dark of [false, true]) {
       await expect(title).toBeVisible();
       await expect(add).toBeVisible();
       expect(measured.title).toMatchObject({ size: "28px", line: "36px", weight: "600" });
-      expect(measured.title.family).toContain("Plus Jakarta Sans");
+      expect(measured.title.family).toContain("Google Sans Flex");
       expect(measured.add).toMatchObject({ size: "12px", line: "18px", weight: "550" });
       expect(measured.addHeight).toBeGreaterThanOrEqual(52);
       expect(measured.overflow).toBeLessThanOrEqual(1);
@@ -253,7 +254,7 @@ for (const dark of [false, true]) {
     test(`scoped SOS active composer roles at ${width}px ${dark ? "dark" : "light"}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 852 });
       await page.setContent(`<html class="${dark ? "dark" : ""}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`);
-      await page.addScriptTag({ content: script });
+      await mountBrowserFixtureModule(page, script);
       await awaitProductFont(page);
       const measured = await page.evaluate(() => {
         const values = (element: Element) => {
@@ -272,8 +273,8 @@ for (const dark of [false, true]) {
       expect(measured.preset).toMatchObject({ size: "12px", line: "18px", weight: "550" });
       expect(measured.input).toMatchObject({ size: width <= 620 ? "16px" : "14px", line: "22px", weight: "400" });
       expect(measured.status).toMatchObject({ size: "13px", line: "18px", weight: "600" });
-      expect(measured.sms).toMatchObject({ size: "42px", line: "42px", weight: "600" });
-      for (const role of Object.values(measured)) expect(role.family).toContain("Plus Jakarta Sans");
+      expect(measured.sms).toMatchObject({ size: "28px", line: "36px", weight: "600" });
+      for (const role of Object.values(measured)) expect(role.family).toContain("Google Sans Flex");
     });
   }
 }
@@ -286,7 +287,7 @@ test("preset, edit, cancel, hold, live receipt and Stop work through real browse
   });
   await page.setViewportSize({ width: 393, height: 852 });
   await page.setContent(`<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`);
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   const message = page.getByRole("textbox", { name: "Or write your own" });
   const send = page.getByTestId("sos-send-custom-message");
@@ -354,7 +355,7 @@ test("preset, edit, cancel, hold, live receipt and Stop work through real browse
     return { family: style.fontFamily, size: style.fontSize, line: style.lineHeight, weight: style.fontWeight };
   });
   expect(stopTitle).toMatchObject({ size: "20px", line: "28px", weight: "600" });
-  expect(stopTitle.family).toContain("Plus Jakarta Sans");
+  expect(stopTitle.family).toContain("Google Sans Flex");
   await stopDialog.getByRole("button", { name: "Stop alert", exact: true }).click();
   await expect(message).toBeVisible();
   const sms = page.getByRole("button", { name: /press and hold for two seconds/i });

@@ -27,7 +27,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: navigation.push }),
 }));
 
-vi.mock("@/lib/morphy-ux/hooks/use-route-transition", () => ({
+vi.mock("@hushh/morphy/ui/hooks/use-route-transition", () => ({
   beginRouteTransition: navigation.begin,
 }));
 

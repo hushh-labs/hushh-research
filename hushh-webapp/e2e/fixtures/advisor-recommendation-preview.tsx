@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
-import { AdvisorRequestFlow } from "@/components/kai/advisor/advisor-request-flow";
+import { AdvisorRequestFlow } from "@/components/finance/advisor/advisor-request-flow";
 import { reviewFixtureContext } from "./advisor-review-boundaries";
-import finance from "@/components/kai/shared/finance-workspace.module.css";
+import finance from "@/components/finance/shared/finance-workspace.module.css";
 const context = reviewFixtureContext(false);
 function Preview() {
   const [open, setOpen] = useState(false);

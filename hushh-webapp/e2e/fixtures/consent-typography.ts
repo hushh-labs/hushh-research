@@ -14,5 +14,5 @@ export async function expectConsentTypography(
   expect(type[0]).toBe(size);
   expect(type[1]).toBe(line);
   if (weight) expect(type[2]).toBe(weight);
-  expect(type[3]).toContain("Plus Jakarta Sans");
+  expect(type[3]).toContain("Google Sans Flex");
 }

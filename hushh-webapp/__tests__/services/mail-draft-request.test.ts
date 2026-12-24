@@ -320,3 +320,28 @@ describe("recording a card's follow-up", () => {
     expect(JSON.parse(String(pod.mock.calls[0]![1]!.body))).not.toHaveProperty("known");
   });
 });
+
+describe("guided drafts", () => {
+  it("keeps tone, purpose and writing instructions distinct from the verified source", async () => {
+    const box = fresh(), source = sid("guided");
+    const writing = { tone: "Firm", purpose: "follow_up" } as const;
+    const directions = ["Get a date for the print proof", "Check what is blocking the print proof"];
+    pod.mockResolvedValueOnce(Response.json({ directions })).mockResolvedValueOnce(written("Thanks for the proof."));
+    await expect(MailFollowupsService.directions(box, source, "Print proof", writing, signal())).resolves.toEqual(directions);
+    expect(JSON.parse(String(pod.mock.calls[0]![1].body))).toMatchObject({
+      ...writing, account: box.account, connection: box.connection, source, guidance: true,
+    });
+    await MailFollowupsService.draft(box, source, "Print proof", signal(), { writing: { ...writing, note: directions[0] } });
+    expect(JSON.parse(String(pod.mock.calls[1]![1].body))).toMatchObject({ ...writing, source, owner_note: directions[0] });
+  });
+
+  it("refuses duplicate directions and never drops the owner's selected tone on an older pod", async () => {
+    const box = fresh(), source = sid("older");
+    const writing = { tone: "Brief", purpose: "reply" } as const;
+    pod.mockResolvedValueOnce(Response.json({ directions: ["Same proof", "same proof"] }))
+      .mockResolvedValueOnce(Response.json({ detail: { code: "INVALID_MAIL_REQUEST" } }, { status: 422 }));
+    await expect(MailFollowupsService.directions(box, source, "Proof", writing, signal())).rejects.toThrow();
+    await expect(MailFollowupsService.draft(box, source, "Proof", signal(), { writing })).rejects.toThrow();
+    expect(pod).toHaveBeenCalledTimes(2);
+  });
+});

@@ -72,7 +72,7 @@ export function AdaptiveWalletCardForm({ open, ownerId, onReturnFocus, onNativeF
     surfaceClassName={`${workspaceStyles.addPanel} ${presentationStyles.walletPortal} ${presentationStyles.walletDialog}`} bodyClassName={workspaceStyles.addBody}
     onCloseAutoFocus={event => { event.preventDefault(); onReturnFocus(); }} footer={<div ref={setFooter} className={workspaceStyles.addFooter} />}>
     {/* Keep the panel's exit and focus lifecycle, but retire protected fields as soon as it closes. */}
-    {open ? <SecureCardAddFormView {...props} active={open} owner={form} footerHost={footer} /> : null}
+    {open ? <div data-one-type-scale="16-14-12" className="contents"><SecureCardAddFormView {...props} active={open} owner={form} footerHost={footer} /></div> : null}
   </SettingsDetailPanel>;
 }
 

@@ -34,28 +34,28 @@ export type ConnectorConfirmCopy = {
 export function connectorConfirmCopy(target: string): ConnectorConfirmCopy {
   if (target === "mail")
     return {
-      title: "Disconnect Mail?",
-      description: "Drive stays connected.",
+      title: "Disconnect Gmail?",
+      description: "Your other connections are unchanged.",
       action: "Disconnect",
     };
   if (target === "drive")
     return {
       title: "Disconnect Google Drive?",
       description:
-        "This removes its selected files from One. Existing Google sharing stays active until you revoke it. Mail stays connected.",
+        "This removes its selected files from One. Existing Google sharing stays active until you revoke it.",
       action: "Disconnect",
     };
   if (target === "calendar")
     return {
-      title: "Disconnect Calendar?",
-      description: "Other connections stay active.",
+      title: "Disconnect Google Calendar?",
+      description: "Your other connections are unchanged.",
       action: "Disconnect",
     };
   if (target.startsWith("calendar:"))
     return {
       title: "Disconnect Google account?",
       description:
-        "Only this additional Google account is disconnected. Your primary account and other connections stay active.",
+        "Only this additional Google account is disconnected. Your primary account and other connections are unchanged.",
       action: "Disconnect",
     };
   if (target.startsWith("curated:"))
@@ -69,12 +69,6 @@ export function connectorConfirmCopy(target: string): ConnectorConfirmCopy {
       title: "Disconnect this bank?",
       description:
         "This removes its connected financial records from your vault. Other banks stay connected.",
-      action: "Disconnect",
-    };
-  if (target.startsWith("curated:"))
-    return {
-      title: "Disconnect this connector?",
-      description: "Your information in that service is unchanged.",
       action: "Disconnect",
     };
   return {

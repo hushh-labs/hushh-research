@@ -44,7 +44,7 @@ vi.mock("@/lib/capacitor/one-voice-invocation", () => ({
   },
 }));
 
-vi.mock("@/lib/navigation/kai-bottom-chrome-visibility", () => ({
+vi.mock("@/lib/navigation/finance-bottom-chrome-visibility", () => ({
   snapKaiBottomChromeVisible: vi.fn(),
 }));
 

@@ -3,6 +3,7 @@
 "use client";
 
 import { Capacitor } from "@capacitor/core";
+import { isAgentKnownAwake } from "@/lib/agent/agent-known-awake";
 import { sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
 import { openBytesInSystemViewer } from "@/lib/files/open-native-file-viewer";
 import { ApiService } from "@/lib/services/api-service";
@@ -35,6 +36,12 @@ export interface AgentMediaAttachment {
   promoted?: boolean;
   /** Session-only object URL for local image thumbnail previews; never sent over the wire. */
   previewUrl?: string;
+  /** Canonical in-app pointer URI (e.g. `hussh://core/memory.md` or `hussh://wiki/<pageId>`). */
+  referenceUri?: string;
+  /** Live in-app route for opening the referenced Core file or Personal Wiki page. */
+  referenceHref?: string;
+  /** Client-side Markdown snapshot used for local Puppy One turns and instant preview. */
+  inlineText?: string;
 }
 
 export interface PendingChatAttachment {
@@ -53,6 +60,111 @@ export interface PendingChatAttachment {
   promoted?: boolean;
   promoting?: boolean;
   file?: File;
+  referenceUri?: string;
+  referenceHref?: string;
+  inlineText?: string;
+}
+
+export function isHusshReferenceAttachment(
+  attachment: Pick<AgentMediaAttachment | PendingChatAttachment, "fileId" | "referenceUri">,
+): boolean {
+  const uri = attachment.referenceUri ?? attachment.fileId ?? "";
+  return uri.startsWith("hussh://core/") || uri.startsWith("hussh://wiki/");
+}
+
+export function resolveHusshReferenceHref(
+  attachment: Pick<
+    AgentMediaAttachment | PendingChatAttachment,
+    "fileId" | "referenceUri" | "referenceHref"
+  >,
+): string | null {
+  if (attachment.referenceHref && attachment.referenceHref.startsWith("/")) {
+    return attachment.referenceHref;
+  }
+  const uri = attachment.referenceUri ?? attachment.fileId ?? "";
+  if (uri.startsWith("hussh://core/")) {
+    const docId = uri.slice("hussh://core/".length).trim();
+    return docId ? `/one/files?folder=personal-wiki&doc=${encodeURIComponent(docId)}` : null;
+  }
+  if (uri.startsWith("hussh://wiki/")) {
+    const pageId = uri.slice("hussh://wiki/".length).trim();
+    return pageId ? `/one/files?folder=personal-wiki&page=${encodeURIComponent(pageId)}` : null;
+  }
+  return null;
+}
+
+export function formatInlineReferenceContext(
+  attachments: readonly Pick<
+    AgentMediaAttachment,
+    "fileId" | "name" | "referenceUri" | "inlineText"
+  >[],
+  maxTotalChars: number = 6000,
+): string {
+  const refs = attachments.filter(
+    (item) => isHusshReferenceAttachment(item) || Boolean(item.inlineText?.trim()),
+  );
+  if (refs.length === 0) return "";
+  const perRefBudget = Math.max(600, Math.floor(maxTotalChars / refs.length));
+  return refs
+    .map((item) => {
+      const uri = item.referenceUri ?? item.fileId;
+      const body = (item.inlineText ?? "").trim();
+      const clipped =
+        body.length > perRefBudget ? `${body.slice(0, perRefBudget)}\n...[truncated]` : body;
+      return clipped
+        ? `--- Referenced Personal Wiki: ${item.name} (${uri}) ---\n${clipped}`
+        : `--- Referenced Personal Wiki: ${item.name} (${uri}) ---`;
+    })
+    .join("\n\n");
+}
+
+export function buildPuppyTurnPromptWithAttachments(
+  message: string,
+  attachments: readonly Pick<
+    AgentMediaAttachment,
+    "fileId" | "name" | "referenceUri" | "inlineText"
+  >[] = [],
+): string {
+  const trimmed = message.trim();
+  const context = formatInlineReferenceContext(attachments);
+  if (!context) return trimmed;
+  if (!trimmed) {
+    return `Review the attached Personal Wiki reference:\n\n${context}`;
+  }
+  return `${trimmed}\n\n${context}`;
+}
+
+export function shouldDismissVirtualKeyboardOnSubmit(): boolean {
+  if (Capacitor.isNativePlatform()) return true;
+  if (typeof window === "undefined") return false;
+  if (window.innerWidth > 0 && window.innerWidth < 768) return true;
+  if (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function dismissVirtualKeyboardOnSubmit(field?: HTMLElement | null): void {
+  if (!shouldDismissVirtualKeyboardOnSubmit()) return;
+  field?.blur();
+  if (
+    typeof document !== "undefined" &&
+    document.activeElement instanceof HTMLElement &&
+    document.activeElement !== field &&
+    (document.activeElement.tagName === "TEXTAREA" ||
+      document.activeElement.tagName === "INPUT" ||
+      document.activeElement.isContentEditable)
+  ) {
+    document.activeElement.blur();
+  }
+  if (Capacitor.isNativePlatform()) {
+    void import("@capacitor/keyboard")
+      .then((mod) => mod.Keyboard.hide())
+      .catch(() => undefined);
+  }
 }
 
 const BLOCKED_EXTENSIONS = new Set([
@@ -347,10 +459,44 @@ export async function optimizeMobilePhotoIfNeeded(file: File): Promise<File> {
   }
 }
 
+export type WireAgentMediaAttachment = Omit<
+  AgentMediaAttachment,
+  "previewUrl" | "referenceHref" | "inlineText"
+> & {
+  inlineSnapshot?: string;
+};
+
 export function stripAttachmentPreviewUrls(
   attachments: readonly AgentMediaAttachment[],
-): Array<Omit<AgentMediaAttachment, "previewUrl">> {
-  return attachments.map(({ previewUrl: _preview, ...wire }) => wire);
+): WireAgentMediaAttachment[] {
+  return attachments.map(
+    ({
+      previewUrl: _preview,
+      referenceHref: _referenceHref,
+      inlineText,
+      referenceUri,
+      ...wire
+    }) => {
+      const isRef = isHusshReferenceAttachment({
+        fileId: wire.fileId,
+        referenceUri,
+      });
+      if (!isRef) {
+        return wire;
+      }
+      const resolvedUri = referenceUri ?? wire.fileId;
+      const cleanSnapshot =
+        typeof inlineText === "string" && inlineText.length > 0
+          ? inlineText.replace(/\0/g, "").slice(0, 64_000)
+          : undefined;
+      return {
+        ...wire,
+        fileId: resolvedUri,
+        referenceUri: resolvedUri,
+        ...(cleanSnapshot ? { inlineSnapshot: cleanSnapshot } : {}),
+      };
+    },
+  );
 }
 
 function podStagingRequest(
@@ -363,6 +509,7 @@ function podStagingRequest(
     {
       signal: init.signal,
       isOwnerAgent: async () => !(init.signal?.aborted ?? false),
+      isAlreadyAwake: () => isAgentKnownAwake(),
       onWaking: () => onWaking?.(),
     },
   );

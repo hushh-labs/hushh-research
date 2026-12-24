@@ -23,6 +23,11 @@ local check answers ``unavailable``: it fails closed, never open.
 
 The hub half (:func:`build_consent_revocation_list`) is delivered with the heartbeat
 response; the pod half (:func:`install_revocation_list`) runs on the beat.
+
+NOTE: Positive consent verification in ``pod_consent_client.verify_consent`` defaults to
+synchronous live hub checks so revoking a grant on the hub blocks the very next pod
+request without waiting for a heartbeat cycle; the installed list still powers immediate
+local denials, event summarization redaction, and explicit offline snapshot opt-in.
 """
 
 from __future__ import annotations

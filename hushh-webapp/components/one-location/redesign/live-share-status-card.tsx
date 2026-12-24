@@ -216,6 +216,9 @@ export function liveShareTimeSummary(status: LiveShareStatus): string | null {
 
 export function LiveShareStatusCard({
   status,
+  paused = false,
+  pausedUntil = null,
+  onResume,
   onManage,
   onStop,
   stopBusy,
@@ -224,6 +227,12 @@ export function LiveShareStatusCard({
   onEnded,
 }: {
   status: LiveShareStatus;
+  /** True when live updates are paused on this device or account. */
+  paused?: boolean;
+  /** Optional ISO timestamp when a timed pause expires. */
+  pausedUntil?: string | null;
+  /** Resumes live location updates when paused. */
+  onResume?: () => void;
   /** Opens the Active shares screen. */
   onManage: () => void;
   /** Ends the single live share. Omitted when more than one is running. */
@@ -322,6 +331,14 @@ export function LiveShareStatusCard({
       action?.(event.currentTarget);
     };
 
+  const isUpdatesPaused = paused && !status.singleGrantIsSms;
+  const pausedUntilMs = parseTimestamp(pausedUntil);
+  const statusHeading = isUpdatesPaused
+    ? pausedUntilMs !== null
+      ? `Updates paused until ${formatShareEndsAt(pausedUntilMs)}`
+      : "Updates paused"
+    : "Sharing now";
+
   return (
     <section
       aria-label="Your live location share"
@@ -334,14 +351,66 @@ export function LiveShareStatusCard({
         <span className="inline-flex min-w-0 items-center gap-2">
           <span
             aria-hidden="true"
-            className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse"
+            className={cn(
+              "h-2 w-2 shrink-0 rounded-full",
+              isUpdatesPaused
+                ? "bg-amber-500"
+                : "bg-emerald-500 motion-safe:animate-pulse",
+            )}
           />
-          <span data-location-type-role="status" className="text-[13px] font-semibold uppercase leading-[18px] tracking-[0.06em] text-emerald-700 dark:text-emerald-300">
-            Sharing now
+          <span
+            data-location-type-role="status"
+            className={cn(
+              "text-[13px] font-semibold uppercase leading-[18px] tracking-[0.06em]",
+              isUpdatesPaused
+                ? "text-amber-700 dark:text-amber-300"
+                : "text-emerald-700 dark:text-emerald-300",
+            )}
+          >
+            {statusHeading}
           </span>
         </span>
 
-        {singleGrant && onStop ? (
+        {isUpdatesPaused && onResume ? (
+          <div className="flex shrink-0 items-center gap-3">
+            <Button
+              variant="link"
+              disableHoverRipple
+              size="sm"
+              onClick={runChildAction(onResume)}
+              className={cn(
+                LIVE_SHARE_ACTION_CLASSNAME,
+                "text-[color:var(--app-accent)]",
+              )}
+              data-ui-contract="occlusion-sensitive"
+              data-ui-role="control"
+              data-ui-id="location-live-share-resume" data-location-type-role="compact-action"
+            >
+              Resume
+            </Button>
+            {singleGrant && onStop ? (
+              <Button
+                variant="link"
+                disableHoverRipple
+                size="sm"
+                onClick={runChildAction(onStop)}
+                disabled={stopBusy}
+                className={cn(
+                  LIVE_SHARE_ACTION_CLASSNAME,
+                  "text-[color:var(--app-destructive)] hover:text-[color:var(--app-destructive)]",
+                )}
+                data-ui-contract="occlusion-sensitive"
+                data-ui-role="control"
+                data-ui-id="location-live-share-stop" data-location-type-role="compact-action"
+              >
+                {stopBusy ? (
+                  <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+                ) : null}
+                {status.singleGrantIsSms ? "Stop SMS" : "Stop"}
+              </Button>
+            ) : null}
+          </div>
+        ) : singleGrant && onStop ? (
           <Button
             variant="link"
             disableHoverRipple
@@ -392,6 +461,11 @@ export function LiveShareStatusCard({
           >
             {title}
           </p>
+          {isUpdatesPaused ? (
+            <p className="mt-1 text-[13px] leading-[18px] text-amber-700 dark:text-amber-300">
+              Location updates are paused on this device. Resume to send fresh updates or stop this share.
+            </p>
+          ) : null}
 
           {showClock || footer ? <p className={LIVE_SHARE_CLOCK_ROW_CLASSNAME}>
             {showClock ? (

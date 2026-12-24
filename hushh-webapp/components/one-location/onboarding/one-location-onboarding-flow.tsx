@@ -24,7 +24,7 @@ import { OnboardingOptionSheet } from "./onboarding-option-sheet";
 import { SHELL_ICON_BUTTON_CLASSNAME } from "@/components/app-ui/shell-action-surface-base";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import { Button } from "@/components/ui/button";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import {
   LOCATION_CONNECT_ACTION_PILL_CLASSNAME,
   LOCATION_CONNECT_ACTION_TARGET_CLASSNAME,
@@ -43,6 +43,7 @@ import {
 } from "@/components/one-location/onboarding/ready-panel-layout";
 import { resolveOnboardingFinaleMapPoint } from "@/lib/one-location/onboarding-map-point";
 import { normalizeCircleCode } from "@/lib/one-location/pending-circle-join";
+import { isLocationPermissionDeniedError } from "@/lib/one-location/location-readiness";
 import { useCurrentLocation } from "@/lib/one-location/use-current-location";
 import locationOnboardingContract from "@/lib/onboarding/one-location-onboarding.contract.json";
 import { trackEvent } from "@/lib/observability/client";
@@ -715,13 +716,13 @@ function ReadyScreen({
           <h1 ref={headingRef} tabIndex={-1} data-location-type-role="overlay-title" className="min-w-0 flex-1 truncate text-[color:var(--app-label)] outline-none" data-one-ready-title>{LOCATION_ONBOARDING_CIRCLE_TITLE}</h1>
         </div>
       </header>
-      <OnboardingLiveMap point={mapPoint} emptyLabel={mapEmptyLabel} className={READY_MAP_CLASSNAME} />
 
       <div
         className={READY_PANEL_CLASSNAME}
         data-testid="one-location-onboarding-ready-panel"
       >
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-px py-1">
+          <OnboardingLiveMap point={mapPoint} emptyLabel={mapEmptyLabel} className={READY_MAP_CLASSNAME} />
           <div
             className="rounded-[20px] border border-[#e4e6e9] bg-[#f8f9fb] p-4 dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-primary-surface)]"
             data-testid="one-location-onboarding-invite-card"
@@ -816,10 +817,10 @@ function ReadyScreen({
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]">
                   <UserPlus className="h-4 w-4" aria-hidden />
                 </span>
-                <span data-location-type-role="utility-action" className="min-w-0 flex-1">Join with a code</span>
+                <span data-location-type-role="utility-action" className="min-w-0 flex-1">Join a circle with a code</span>
                 <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
               </button>
-              <OnboardingOptionSheet routeId={routeId} open={activeDisclosure === "join"} onClose={() => onCloseDisclosure("join")} title="Join with a code" busy={joinBusy} centered>
+              <OnboardingOptionSheet routeId={routeId} open={activeDisclosure === "join"} onClose={() => onCloseDisclosure("join")} title="Join a circle with a code" busy={joinBusy} centered>
                 <div
                   id="onboarding-join-circle-panel"
                   className="mt-3"
@@ -991,7 +992,7 @@ function ReadyScreen({
               outcome. Retrying the code lives inside the card above. */}
           <PrimaryButton
             voiceControlId={completeControlId}
-            className="mx-auto flex max-w-[244px]"
+            className="mx-auto flex max-w-[244px] rounded-[9px]"
             onClick={onContinue}
             busy={completing}
             disabled={leaving}
@@ -1129,6 +1130,7 @@ export function OneLocationOnboardingFlow({
   const autoLocationAttemptedRef = useRef(false);
   const lastLocationResumeRef = useRef(locationResumeAttempt);
   const [locationError, setLocationError] = useState<string | null>(null);
+  const [locationDenied, setLocationDenied] = useState(false);
   const [completionBusy, setCompletionBusy] = useState(false);
   const [settlementRetryCount, setSettlementRetryCount] = useState(0);
   const [activeReadyDisclosure, setActiveReadyDisclosure] = useState<
@@ -1458,6 +1460,7 @@ export function OneLocationOnboardingFlow({
     autoLocationAttemptedRef.current = true;
     locationPreparingRef.current = true;
     setLocationError(null);
+    setLocationDenied(false);
     setLocationPreparing(true);
     void (async () => {
       try {
@@ -1465,7 +1468,10 @@ export function OneLocationOnboardingFlow({
           setCaptureRevision((revision) => revision + 1);
           return;
         }
-      } catch {
+      } catch (error) {
+        if (isLocationPermissionDeniedError(error)) {
+          setLocationDenied(true);
+        }
         // The same recovery is available for a rejected acquisition.
       } finally {
         locationPreparingRef.current = false;
@@ -1549,6 +1555,7 @@ export function OneLocationOnboardingFlow({
           captureRevision={captureRevision}
           requestingLocation={locationPreparing}
           locationError={locationError}
+          locationAccessBlocked={Boolean(place?.locationAccessBlocked || locationDenied)}
           onboardingPlaceSaved={placeSaved}
           onContinue={() => setScreen("ready")}
           onSkip={() => setScreen("ready")}

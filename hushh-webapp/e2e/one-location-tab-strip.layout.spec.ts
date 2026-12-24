@@ -56,9 +56,6 @@ function locationTablistClass(): string {
     path.join(WEBAPP_ROOT, "components/app-ui/top-shell-tabs.tsx"),
     "utf8",
   );
-  // Wallet has a separate wide rail; Location takes the shared fallback arm.
-  const walletBranch = /tabSet\.id === "wallet"\s*\?\s*"[^"]*"\s*:\s*"([^"]*)"/.exec(source);
-  if (walletBranch) return walletBranch[1];
   // Anchored on the pill's own fill token, which is what makes this element the
   // Location segmented control and appears nowhere else in the file. Anchoring
   // on the width classes instead would make any edit to them throw "not found"

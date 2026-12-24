@@ -2,25 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { CHAT_MODEL_PICKER_CLASSNAME } from "@/components/agent/chat-message-styles";
 
-/**
- * The agent chat header's layout contract: the One | Puppy toggle can never
- * overlap a sibling, by construction rather than by a width that happens to
- * fit.
- *
- * Measured on localhost before this contract (reviewer session, 390px, both
- * themes, One and Puppy): the actions cluster was 281px because a fixed-width
- * slot was reserved for the model picker; the history button, brand tile and
- * title shared one unclipped group that flex squeezed to 65px against an 84px
- * minimum, so the brand tile painted under the toggle and the agent's name
- * collapsed to zero width. At 768px and 1440px the same slot left ~70px of
- * dead space beside the toggle, empty on the Puppy surface.
- *
- * jsdom has no layout engine, so this pins the structure that makes the
- * overlap impossible; the live widths are verified in a real browser.
- */
-
+// jsdom checks the structure that lets the identity yield to the header
+// controls. Browser tests measure overlap at each supported width.
 const root = process.cwd();
 const workspace = fs.readFileSync(
   path.join(root, "components/agent/agent-chat-workspace.tsx"),
@@ -59,52 +43,27 @@ describe("agent chat header layout", () => {
     );
   });
 
-  it("keeps the toggle in flow, anchored beside the profile button", () => {
+  it("keeps a single runtime picker in the actions row before Profile at all widths", () => {
     const header = headerBlock();
-    const picker = header.indexOf('data-testid="agent-chat-model-picker"');
-    const toggle = header.indexOf('ariaLabel="Where your agent runs"');
+    const actions = header.indexOf('data-agent-chat-header-region="actions"');
+    const picker = header.indexOf("<ModelRuntimeCombobox");
     const profile = header.indexOf('data-testid="profile-open-button"');
-    expect(picker).toBeGreaterThan(0);
-    expect(toggle).toBeGreaterThan(0);
-    // Order is the anti-jump guarantee: the One-only picker comes and goes on
-    // the far side of the toggle, so the toggle never moves under a thumb.
-    expect(picker).toBeLessThan(toggle);
-    expect(toggle).toBeLessThan(profile);
-    // No reserved fixed-width slot for the picker; its cap lives on the
-    // trigger itself so a long model name still truncates.
+    expect(actions).toBeGreaterThan(0);
+    expect(picker).toBeGreaterThan(actions);
+    expect(picker).toBeLessThan(profile);
+    expect(workspace.match(/<ModelRuntimeCombobox\b/g)).toHaveLength(1);
+    expect(header).not.toContain("hasInlineModelPicker");
+    expect(header).not.toContain("<SegmentedControl");
+    expect(header).not.toContain("surfaceControl=");
+    expect(header).not.toContain("modelControl=");
+    expect(header).not.toContain('data-testid="agent-chat-model-picker"');
+    // A fixed placeholder used to squeeze the name under the controls at 390px.
     expect(header).not.toMatch(/<span className="flex w-\[[\d.]+rem\] shrink-0/);
-    expect(openingTag(header, 'data-testid="agent-chat-model-picker"')).toContain("CHAT_MODEL_PICKER_CLASSNAME");
-    expect(CHAT_MODEL_PICKER_CLASSNAME).toContain("max-w-[7.5rem]");
-    expect(header.indexOf("data-puppy-inline-picker")).toBeGreaterThan(0);
-    expect(header.indexOf("data-puppy-inline-picker")).toBeLessThan(toggle);
-    // In flow: never absolutely or fixed positioned over the header.
-    const toggleTag = header.slice(
-      header.lastIndexOf("<SegmentedControl", toggle),
-      header.indexOf("/>", toggle),
-    );
-    expect(toggleTag).not.toMatch(/\b(absolute|fixed)\b/);
-    expect(toggleTag).toContain('size="sm"');
+    expect(header.slice(picker, header.indexOf("/>", picker))).not.toMatch(/\b(absolute|fixed)\b/);
   });
 
-  it("shows One and Puppy names with accessible runtime descriptions", () => {
+  it("keeps the brand tile visible at phone widths", () => {
     const header = headerBlock();
-    const toggle = header.indexOf('ariaLabel="Where your agent runs"');
-    const toggleTag = header.slice(
-      header.lastIndexOf("<SegmentedControl", toggle),
-      header.indexOf("/>", toggle),
-    );
-    expect(toggleTag).toContain('iconClassName="hidden"');
-    expect(toggleTag).toContain('labelClassName=""');
-    expect(toggleTag).toContain('label: "One"');
-    expect(toggleTag).toContain('label: "Puppy"');
-    expect(toggleTag).toContain("icon: Cloud");
-    expect(toggleTag).toContain("icon: Laptop");
-    expect(toggleTag.match(/accessibleLabel:/g)).toHaveLength(2);
-    expect(toggleTag).toContain('accessibleLabel: "One, your cloud agent"');
-    expect(toggleTag).toContain('accessibleLabel: "Puppy One, on your linked computer"');
-    expect(workspace).not.toContain("One: cloud · Puppy: your linked computer");
-    // Keep the mark visible at phone widths and allow the text slot to absorb
-    // pressure before it can overlap the trailing controls.
     expect(openingTag(header, "data-agent-chat-brand-tile")).toContain(
       "h-11 w-11 shrink-0 place-items-center",
     );
@@ -136,19 +95,39 @@ describe("agent chat header layout", () => {
     expect(history).toContain("eligible={isCanonicalChatRoute && hasChatAccess && isVaultUnlocked}");
   });
 
-  it("keeps the Character drawer open when toggling Cloud (One) and Local (Puppy) and eliminates floating composer banners", () => {
-    const header = headerBlock();
-    const drawerSurfaceStart = header.indexOf('data-testid="character-surface-control"');
-    expect(drawerSurfaceStart).toBeGreaterThan(0);
-    const drawerSurfaceEnd = header.indexOf("modelControl=", drawerSurfaceStart);
-    expect(drawerSurfaceEnd).toBeGreaterThan(drawerSurfaceStart);
-    const drawerSurfaceBlock = header.slice(drawerSurfaceStart, drawerSurfaceEnd);
-    expect(drawerSurfaceBlock).toContain("enterPuppySurface()");
-    expect(drawerSurfaceBlock).toContain("setAgentSurface(surface)");
-    expect(drawerSurfaceBlock).not.toContain("setIsOneProfileOpen(false)");
-
+  it("keeps floating composer banners out of chat", () => {
     expect(workspace).not.toContain('data-testid="browser-composer-review-bar"');
     expect(workspace).not.toContain('data-testid="agent-chat-voice-unavailable-banner"');
     expect(workspace).not.toContain('data-testid="agent-web-update-banner"');
+  });
+
+  it("gives the native compact header the same identity pill as the centered web header", () => {
+    // Native custom presentation omits data-one-centered-header, so a pill
+    // keyed only on it rendered on iOS as a 0-radius, 0-padding box with the
+    // transcript readable behind it and a rectangular online edge.
+    const css = fs.readFileSync(path.join(root, "app/globals.css"), "utf8");
+    const compactPill =
+      '.agent-chat-header[data-agent-header-layout="compact"] [data-agent-chat-header-region="identity"] > [data-agent-chat-identity-pill]';
+    const ruleFor = (selector: string): { selectors: string; body: string } => {
+      const at = css.indexOf(`${selector} {`) >= 0 ? css.indexOf(`${selector} {`) : css.indexOf(`${selector},`);
+      expect(at, `${selector} has a rule`).toBeGreaterThanOrEqual(0);
+      const open = css.indexOf("{", at);
+      const start = css.lastIndexOf("}", at) + 1;
+      return { selectors: css.slice(start, open), body: css.slice(open + 1, css.indexOf("}", open)) };
+    };
+
+    const light = ruleFor(compactPill);
+    expect(light.selectors).toContain('.agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child');
+    expect(light.body).toMatch(/border-radius:\s*999px;/);
+    expect(light.body).toMatch(/padding:\s*3px 13px;/);
+    expect(light.body).toMatch(/border:\s*1px solid/);
+    expect(light.body).toMatch(/color-mix\(\s*in srgb,\s*var\(--one-chat-canvas[^;]*\)\s*94%/);
+
+    const dark = ruleFor(`.dark ${compactPill}`);
+    expect(dark.selectors).toContain('.dark .agent-chat-header[data-one-centered-header="true"]');
+    expect(dark.body).toMatch(/88%/);
+
+    // The agent edge follows whatever radius the pill declares.
+    expect(ruleFor("[data-agent-edge]").body).toMatch(/border-radius:\s*inherit;/);
   });
 });

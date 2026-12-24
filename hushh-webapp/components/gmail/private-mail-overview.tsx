@@ -28,16 +28,23 @@ import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { AlertDialog, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
+import { EmailDeliveryError, EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import type { TodoItem } from "@/lib/services/todo-list-pkm-service";
+import { MailTrackDialog } from "./mail-track-dialog";
 import type { DraftRequest } from "./mail-brief";
-import { MailBriefPanel } from "./mail-brief-panel";
+import { MailBriefSections } from "./mail-brief";
 import { MailWhySheet, type WhyTarget } from "./mail-brief-why";
-import { MailScanWindowChoice } from "./mail-scan-window";
 import { MailMailboxStatus } from "./mail-mailbox-status";
 import type { CardActions } from "./mail-card-menu";
 import type { ReminderActions } from "./mail-reminders";
 
 /** What a draft needs: the message it is written on, and what the owner is asking for. */
 export type PrivateDraftRequest = {
+  writing?: import("@/lib/services/mail-followups-service").DraftWriting;
   /** The mailbox the message belongs to. In All Mail the screen moves to it before the draft opens. */
   account?: string;
   sourceId: string;
@@ -50,6 +57,7 @@ export type PrivateDraftRequest = {
 };
 
 type Mailbox = MailOrigin;
+type CardMessage = { box: Mailbox; evidence: BriefEvidence; title: string; scope: string };
 /** One mailbox as this screen shows it: its brief, and whether that is being refreshed or could not be read. */
 type Lane = { mailbox: PrivateMailAccount; box: Mailbox; brief?: MailBrief; updating: boolean; error: boolean };
 
@@ -116,14 +124,12 @@ export function PrivateMailOverview({
   mailbox,
   onDraft,
   onOpenFollowups,
-  onOpenReceipt,
   onReconnect,
   onUnlock,
 }: {
   mailbox: PrivateMailAccount;
   onDraft: (request: PrivateDraftRequest) => void;
   onOpenFollowups: () => void;
-  onOpenReceipt: (findingId: string) => void;
   onReconnect: () => void;
   onUnlock: () => void;
 }) {
@@ -214,6 +220,7 @@ export function PrivateMailOverview({
           read.map((lane) => ({ origin: lane.box, brief: lane.brief! })),
           cards ?? [],
           mergeUpdates(read.map((lane) => ({ origin: lane.box, items: lane.brief!.updates }))),
+          read.length !== lanes.length || lanes.some(lane => lane.error),
         )
       : null;
     const failed = lanes.length > 0 && lanes.every((lane) => lane.error);
@@ -226,6 +233,66 @@ export function PrivateMailOverview({
     };
   }, [session, viewAll, lanes, cards]);
   const retry = session?.retryBrief;
+  const scope = JSON.stringify([userId, box.account, box.connection, viewAll]);
+  const liveScope = useRef<string | null>(scope);
+  useEffect(() => {
+    liveScope.current = scope;
+    return () => { liveScope.current = null; };
+  }, [scope]);
+  const [trackTarget, setTrackTarget] = useState<CardMessage | null>(null);
+  const [savedTasks, setSavedTasks] = useState<readonly TodoItem[]>([]);
+  useEffect(() => {
+    let active = true;
+    setSavedTasks([]);
+    void session?.savedTasks?.then(
+      (value) => { if (active) setSavedTasks(value.tasks); },
+      () => undefined,
+    );
+    return () => { active = false; };
+  }, [session?.savedTasks]);
+  const [deleteTarget, setDeleteTarget] = useState<CardMessage | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const deleteFlight = useRef(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [trashBlocked, setTrashBlocked] = useState(new Set<string>());
+
+  const cardMessage = useCallback((card: AttentionItem): CardMessage | null => {
+    const origin = card.origin ?? (viewAll ? null : box);
+    const evidence = card.evidence.find((row) => row.sourceId === card.action.sourceId);
+    if (!origin || !evidence || !lanes.some((lane) => sameBox(lane.box, origin))) return null;
+    return { box: origin, evidence, title: card.title, scope };
+  }, [box, lanes, scope, viewAll]);
+
+  async function moveToTrash() {
+    const target = deleteTarget;
+    if (!target || !persistence || target.scope !== scope || deleteFlight.current) return;
+    const source = target.evidence.sourceId;
+    if (trashBlocked.has(source)) return;
+    const epoch = snapshotVaultSessionEpoch();
+    const current = () => liveScope.current === target.scope && isVaultSessionEpochCurrent(epoch);
+    deleteFlight.current = true;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      await EmailDeliveryService.trashOverviewMessage({
+        userId: persistence.userId, ...placeOf(target.box), source, isCurrent: current,
+      });
+      if (current()) {
+        setTrashBlocked(previous => new Set(previous).add(source));
+        setDeleteTarget(null);
+        retry?.();
+      }
+    } catch (failure) {
+      if (!current()) return;
+      if (failure instanceof EmailDeliveryError && failure.code === "GMAIL_MAILBOX_OUTCOME_UNKNOWN") {
+        setTrashBlocked(previous => new Set(previous).add(source));
+      }
+      setDeleteError(failure instanceof EmailDeliveryError ? failure.message : "Couldn’t review this message. Try again.");
+    } finally {
+      deleteFlight.current = false;
+      setDeleteBusy(false);
+    }
+  }
 
   // Every decision is one Task; saving it is the whole effect. None of them touches an email.
   const decide = useCallback(
@@ -324,12 +391,27 @@ export function PrivateMailOverview({
           remindAt: reminderInstant(when),
           status: "pending",
         }),
+      track: (card) => {
+        const message = cardMessage(card);
+        if (!message) return;
+        if (!persistence) { onUnlock(); return; }
+        setTrackTarget(message);
+      },
+      deleteEmail: (card) => {
+        const message = cardMessage(card);
+        if (!message) return;
+        if (!persistence) { onUnlock(); return; }
+        setDeleteError(trashBlocked.has(message.evidence.sourceId)
+          ? "Check Gmail for the result before trying this change again."
+          : "");
+        setDeleteTarget(message);
+      },
       openEmail: (card: AttentionItem) => {
         const source = card.evidence.find((row) => row.sourceId === card.action.sourceId);
         setWhy(source ? { title: card.title, evidence: [source], openFirst: true } : { title: card.title, evidence: card.evidence });
       },
     }),
-    [decide, metaOf],
+    [cardMessage, decide, metaOf, onUnlock, persistence, trashBlocked],
   );
 
   // A decision stays true to the mail: a snooze whose conversation moved on is lifted, and a reminder
@@ -339,7 +421,7 @@ export function PrivateMailOverview({
   const settled = useMemo(
     () =>
       lanes.flatMap((lane) =>
-        lane.brief && !lane.updating && !lane.error && !lane.brief.scanInProgress && !lane.brief.incomplete?.length && !lane.brief.window?.needed
+        lane.brief && !lane.updating && !lane.error && !lane.brief.scanInProgress && !lane.brief.incomplete?.length
           ? [{ box: lane.box, brief: lane.brief }]
           : [],
       ),
@@ -454,9 +536,9 @@ export function PrivateMailOverview({
   );
 
   const draftInfo = useMemo(() => {
-    const all = new Map<string, Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise }>>();
+    const all = new Map<string, Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise; purpose?: "reply" | "follow_up" }>>();
     for (const lane of lanes) {
-    const map = new Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise }>();
+    const map = new Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise; purpose?: "reply" | "follow_up" }>();
     all.set(`${lane.box.account}/${lane.box.connection}`, map);
     for (const item of lane.brief?.attention ?? []) {
       const open = item.obligations.filter((obligation) => obligation.status === "open");
@@ -465,6 +547,7 @@ export function PrivateMailOverview({
       const asked = lead.map((obligation) => obligation.title).join("; ");
       map.set(item.id, {
         title: item.title,
+        purpose: item.kind === "follow_up" ? "follow_up" : "reply",
         expectation: (
           lead.length > 1
             ? `Reply covering these open requests: ${asked}`
@@ -498,9 +581,6 @@ export function PrivateMailOverview({
   }, [lanes]);
 
   if (!session || !brief) return null;
-  const ownerInitial = (box.address || "").trim().charAt(0).toUpperCase() || "Y";
-  // A mailbox not yet read asks how far back to look, on its own, without holding the others back.
-  const asking = viewAll ? lanes.filter((lane) => lane.brief?.window?.needed) : [];
   return (
     <>
       {viewAll ? (
@@ -511,22 +591,28 @@ export function PrivateMailOverview({
             waiting: cards ? cards.filter((card) => card.origin && sameBox(card.origin, lane.box)).length : null,
             updating: lane.updating,
             failed: lane.error && !lane.brief,
-            window: Boolean(lane.brief?.window?.needed),
           }))}
           onOpen={session.choose}
           onRetry={() => retry?.()}
         />
       ) : null}
-      {asking.map((lane) => (
-        <MailScanWindowChoice
-          key={`${lane.box.account}/${lane.box.connection}`}
-          mailbox={lane.box.address}
-          busy={lane.updating}
-          onChoose={(days) => session.chooseScanWindow(days, { accountId: lane.mailbox.accountId, credentialId: lane.mailbox.credentialId })}
-        />
-      ))}
-      <MailBriefPanel
+      <MailBriefSections
         inlineSuggestions
+        banner={{
+          name: user?.displayName,
+          snapshot: session.overviewBanner,
+          extendHistory: session.extendHistory,
+          mailboxCount: viewAll ? lanes.length : 1,
+          checkingMailbox: lanes.some(lane => !lane.brief && lane.updating),
+          mailboxFailed: lanes.some(lane => lane.error),
+        }}
+        verifiedMailbox={box}
+        mailboxes={lanes.map(({ box, brief }) => ({
+          ...box,
+          windowDays: brief?.coverage?.windowDays,
+          historySince: brief?.coverage?.historySince,
+          lastSyncedAt: brief?.lastSyncedAt,
+        }))}
         brief={brief}
         attention={cards}
         updates={updates}
@@ -534,8 +620,7 @@ export function PrivateMailOverview({
         now={now}
         cardActions={cardActions}
         reminders={{ rows, actions: reminderActions, canWrite: persistence !== null }}
-        scanWindow={{ onChoose: session.chooseScanWindow, updating: session.briefUpdating }}
-        ownerInitial={ownerInitial}
+        mailboxAddress={box.address}
         draftBusy={null}
         draftFailure={null}
         onWhy={setWhy}
@@ -561,16 +646,26 @@ export function PrivateMailOverview({
         onDraft={(request: DraftRequest) => {
           const from = originOf(request.sourceId);
           const info = draftInfo.get(`${from.account}/${from.connection}`)?.get(request.key);
+          const base = info?.expectation ?? "Reply to this message.";
+          const instruction = request.instructions?.trim();
+          // Keep the owner's instruction whole. All open obligations travel separately.
+          const expectation = instruction && !request.tone
+            ? `${base.slice(0, 499 - instruction.length)} ${instruction}`
+            : base;
           onDraft({
             account: from.account,
             sourceId: request.sourceId,
             title: info?.title ?? "Follow up",
-            expectation: info?.expectation ?? "Reply to this message.",
+            ...(request.tone ? { writing: {
+              tone: request.tone,
+              purpose: info?.purpose ?? "reply",
+              ...(instruction ? { note: instruction } : {}),
+            } } : {}),
+            expectation,
             obligations: info?.obligations ?? [],
             ...(info?.known ? { known: info.known } : {}),
           });
         }}
-        onOpenReceipt={onOpenReceipt}
         onOpenFollowups={onOpenFollowups}
         onRetry={() => {
           retry?.();
@@ -578,6 +673,35 @@ export function PrivateMailOverview({
         onReconnect={onReconnect}
         onUnlock={onUnlock}
       />
+      {persistence && trackTarget?.scope === scope ? (
+        <MailTrackDialog open box={trackTarget.box} session={persistence}
+          initialMessage={{ source: trackTarget.evidence.sourceId, subject: trackTarget.title, sender: trackTarget.evidence.from }}
+          existing={savedTasks} onTracked={(state) => setSavedTasks(state.tasks)}
+          onClose={() => setTrackTarget(null)} />
+      ) : null}
+      <AlertDialog
+        open={Boolean(persistence && deleteTarget?.scope === scope)}
+        onOpenChange={(open) => { if (!open && !deleteFlight.current) setDeleteTarget(null); }}
+      >
+        <TaskAlertDialogContent taskSize="confirm" onEscapeKeyDown={(event) => {
+          if (deleteFlight.current) event.preventDefault();
+        }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete email?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Move “{deleteTarget?.title}” to Trash in {deleteTarget?.box.address || "this mailbox"}.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {deleteError ? <p role="alert">{deleteError}</p> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel size="action" disabled={deleteBusy}>Cancel</AlertDialogCancel>
+            <Button type="button" size="flow" variant="destructive" onClick={() => void moveToTrash()}
+              disabled={deleteBusy || !deleteTarget || trashBlocked.has(deleteTarget.evidence.sourceId)}>
+              {deleteBusy ? "Moving to Trash…" : "Move to Trash"}
+            </Button>
+          </AlertDialogFooter>
+        </TaskAlertDialogContent>
+      </AlertDialog>
       <MailWhySheet
         target={why}
         vaultOwnerToken={null}

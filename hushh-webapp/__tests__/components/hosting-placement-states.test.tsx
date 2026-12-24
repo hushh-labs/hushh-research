@@ -33,11 +33,11 @@ vi.mock("@/lib/services/owner-pod-endpoint", () => ({
   loadPinnedEndpoint: async () => null,
 }));
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/one/kai",
+  usePathname: () => "/one/finance",
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: () => undefined,
 }));
 vi.mock("@/lib/services/pre-vault-user-state-service", () => ({
@@ -120,14 +120,14 @@ describe("cloud step placement states", () => {
     vi.unstubAllEnvs();
   });
 
-  it("opens Confidential Sandbox Finance after the same Firebase owner's validation settles", async () => {
+  it("opens Private Sandbox Finance after the same Firebase owner's validation settles", async () => {
     given({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
     await import("@/lib/services/owner-pod-endpoint");
     await import("@/lib/services/pod-app-access");
     await import("@/lib/services/private-agent-specialist-chat");
     authState.ready = false;
     publishValidatedAuthSessionPrincipal(null);
-    const { KaiPrivateAgentGate } = await import("@/components/kai/kai-private-agent-gate");
+    const { KaiPrivateAgentGate } = await import("@/components/finance/finance-private-agent-gate");
     const view = render(<KaiPrivateAgentGate><div>kai workspace</div></KaiPrivateAgentGate>);
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     publishValidatedAuthSessionPrincipal({ firebaseUid: "owner", ownerId: "owner", accountGeneration: 0 });
@@ -136,16 +136,16 @@ describe("cloud step placement states", () => {
     expect(await screen.findByText("kai workspace")).toBeTruthy();
   });
 
-  it("opens Finance on Confidential Sandbox while keeping external BYOC off the hub", async () => {
+  it("opens Finance on Private Sandbox while keeping external BYOC off the hub", async () => {
     given({ hostingMode: "hussh_pods", state: "active" });
-    const { KaiPrivateAgentGate } = await import("@/components/kai/kai-private-agent-gate");
+    const { KaiPrivateAgentGate } = await import("@/components/finance/finance-private-agent-gate");
     const sandboxView = render(<KaiPrivateAgentGate><div>kai workspace</div></KaiPrivateAgentGate>);
     expect(await screen.findByText("kai workspace")).toBeTruthy();
     sandboxView.unmount();
 
     given({ hostingMode: "byoc", state: "active" });
     render(<KaiPrivateAgentGate><div>kai workspace</div></KaiPrivateAgentGate>);
-    expect(await screen.findByText("Kai will be available on your agent soon.")).toBeTruthy();
+    expect(await screen.findByText("Finance will be available on your agent soon.")).toBeTruthy();
     expect(screen.queryByText("kai workspace")).toBeNull();
     expect(ApiService.apiFetch).not.toHaveBeenCalled();
   });
@@ -185,7 +185,7 @@ describe("cloud step placement states", () => {
     );
   });
 
-  it("choosing Confidential Sandbox from a begun setup switches onto Sandbox", async () => {
+  it("choosing Private Sandbox from a begun setup switches onto Sandbox", async () => {
     given(
       { hostingMode: "pending", state: "none" },
       {
@@ -349,14 +349,14 @@ describe("cloud step placement states", () => {
     expect(await screen.findByTestId("hussh-pods-migration-route")).toBeInTheDocument();
   });
 
-  it("shows Google Cloud mark on active ACE Confidential Sandbox without false Azure claim", async () => {
+  it("shows Google Cloud mark on active ACE Private Sandbox without false Azure claim", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     given({ hostingMode: "hussh_pods", state: "active", deploymentTarget: "ace" });
     render(<ByocCloudSetupPage />);
     const card = await screen.findByTestId("hussh-pods-connected");
     expect(card).toHaveAttribute("data-provider", "ace");
-    expect(card).toHaveTextContent("Isolated Confidential Sandbox on Google Cloud");
-    expect(card).not.toHaveTextContent("Hussh Confidential Sandbox");
+    expect(card).toHaveTextContent("Private Sandbox on Google Cloud");
+    expect(card).not.toHaveTextContent("Hussh Private Sandbox");
     expect(card).not.toHaveTextContent("Microsoft Azure");
     expect(screen.getByTestId("hussh-pods-active-gcp-cloud")).toBeInTheDocument();
     expect(screen.queryByTestId("pooled-sandbox-switch-card")).toBeNull();
@@ -399,7 +399,7 @@ describe("cloud step placement states", () => {
       try {
         render(<ByocCloudSetupPage />);
         expect(await screen.findByTestId("pooled-sandbox-switch-card")).toHaveTextContent(
-          "Switch to Hussh Confidential Sandbox",
+          "Switch to Hussh Private Sandbox",
         );
         expect(screen.queryByTestId("hussh-pods-migration-route")).toBeNull();
         expect(screen.getByTestId("byoc-open-home-fallback")).toHaveTextContent("Open Home");
@@ -495,7 +495,7 @@ describe("cloud step placement states", () => {
       render(<ByocCloudSetupPage />);
       const card = await screen.findByTestId("pooled-sandbox-switch-card");
       expect(card).toHaveTextContent(
-        expectConfirm ? "Switch to Hussh Confidential Sandbox" : "Start in Hussh Confidential Sandbox",
+        expectConfirm ? "Switch to Hussh Private Sandbox" : "Start in Hussh Private Sandbox",
       );
       fireEvent.click(screen.getByTestId("pooled-sandbox-switch-trigger"));
       if (expectConfirm) {
@@ -597,10 +597,10 @@ describe("cloud step placement states", () => {
     expect(ApiService.getHostedSourceRetirementStatus).not.toHaveBeenCalled();
   });
 
-  it("hides legacy Prior cloud source-pod retirement on Dev Confidential Sandbox (ace) and fires a one-time modular toast instead of a lingering top pill", async () => {
+  it("hides legacy Prior cloud source-pod retirement on Dev Private Sandbox (ace) and fires a one-time modular toast instead of a lingering top pill", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
 
-    const { morphyToast } = await import("@/lib/morphy-ux/morphy");
+    const { morphyToast } = await import("@hushh/morphy/ui/morphy");
     const { __resetSandboxCutoverToastForTests } = await import(
       "@/lib/one/sandbox-cutover-toast"
     );
@@ -645,7 +645,7 @@ describe("cloud step placement states", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     given({ hostingMode: "unplaced", state: "none" }, NO_JOB);
     const { unmount } = render(<ByocCloudSetupPage />);
-    expect(await screen.findByRole("radio", { name: /Hussh Confidential Sandbox/i })).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: /Hussh Private Sandbox/i })).toBeInTheDocument();
     expect(screen.queryByText(/Hussh Shared/i)).toBeNull();
     expect(screen.queryByTestId("cloud-tier-shared-continue")).toBeNull();
     unmount();
@@ -671,12 +671,12 @@ describe("cloud step placement states", () => {
     expect(screen.getByTestId("hussh-pods-paused")).not.toHaveTextContent("Hussh Shared");
   });
 
-  it("keeps Bring your own cloud (GCP and Azure) selectable alongside active Confidential Sandbox on Dev", async () => {
+  it("keeps Bring your own cloud (GCP and Azure) selectable alongside active Private Sandbox on Dev", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     given({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" }, NO_JOB);
     render(<ByocCloudSetupPage />);
 
-    const sandboxRadio = await screen.findByRole("radio", { name: /Hussh Confidential Sandbox/i });
+    const sandboxRadio = await screen.findByRole("radio", { name: /Hussh Private Sandbox/i });
     const ownCloudRadio = screen.getByRole("radio", { name: /Bring your own cloud/i });
     expect(sandboxRadio).toHaveAttribute("aria-checked", "true");
     expect(ownCloudRadio).toHaveAttribute("aria-checked", "false");

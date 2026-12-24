@@ -7,6 +7,7 @@ import {
   type NativeTestAuthState,
   type NativeTestDataState,
 } from "@/components/app-ui/native-test-beacon";
+import { RetainedMainElement } from "@/components/app-ui/retained-tab-activity-context";
 import { cn } from "@/lib/utils";
 
 export type AppPageShellWidth =
@@ -24,8 +25,8 @@ export type AppPageHeaderContentSpacing = "standard" | "compact";
 
 // 2. Mapped directly to Tailwind classes instead of raw string values
 export const APP_SHELL_MAX_WIDTHS: Record<AppPageShellWidth, string> = {
-  reading: "max-w-[54rem]",
-  agent: "max-w-[880px]",
+  reading: "max-w-[var(--app-shell-reading)]",
+  agent: "max-w-[var(--app-shell-agent)]",
   narrow: "max-w-[720px]",
   profile: "max-w-[720px]",
   standard: "max-w-[90rem]",
@@ -89,7 +90,8 @@ export function AppPageShell<T extends ElementType = "main">({
   children,
   ...props
 }: AppPageShellProps<T>) {
-  const Component = as ?? "main";
+  const Component: ElementType =
+    !as || as === "main" ? RetainedMainElement : as;
 
   return (
     <Component

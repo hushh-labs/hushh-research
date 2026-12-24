@@ -101,7 +101,7 @@ vi.mock("@/lib/onboarding/one-capabilities", async (importOriginal) => ({
   getOneSetupCapability: () => null,
 }));
 
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: () => undefined,
 }));
 
@@ -188,7 +188,7 @@ type StubButtonProps = {
   type?: "button" | "submit" | "reset";
 } & Record<string, unknown>;
 
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: (props: StubButtonProps) => {
     const {
       children,
@@ -211,15 +211,21 @@ vi.mock("@/lib/morphy-ux/button", () => ({
 }));
 
 import { OneSetupHub } from "@/components/onboarding/setup/one-setup-hub";
+import {
+  clearPostSetupStarterPrompts,
+  clearValueFirstOnboardingDraft,
+} from "@/lib/onboarding/value-first-onboarding-state";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 
 const FLAG = "NEXT_PUBLIC_ONBOARDING_LOCAL_FIRST_ENABLED";
 
 async function finishSetup() {
+  expect(screen.getByText("Name your agent")).toBeTruthy();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Continue" })); });
+  expect(screen.getByText("What I can help with")).toBeTruthy();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Continue" })); });
+  expect(screen.getByText("Conversation style")).toBeTruthy();
   await act(async () => { fireEvent.click(screen.getByTestId("one-setup-master-ack")); });
-  // Continue now offers an optional import before the unchanged vault sequence.
-  expect(screen.getByRole("textbox", { name: "Bring the reply to One" })).toBeTruthy();
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Finish setup" })); });
 }
 const ORIGINAL_FLAG = process.env[FLAG];
 
@@ -232,6 +238,8 @@ function restoreFlag() {
 }
 
 beforeEach(() => {
+  clearValueFirstOnboardingDraft("local-first-user");
+  clearPostSetupStarterPrompts("local-first-user");
   vaultState = { vaultKey: null, vaultOwnerToken: null, isVaultUnlocked: false };
   vaultDialogOpenStates.length = 0;
   replace.mockReset();

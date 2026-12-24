@@ -23,6 +23,7 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 from typing import Any, Callable
 
 from sqlalchemy import text
@@ -177,6 +178,10 @@ _CIRCLE_ID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-"
     r"[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
 )
+
+
+class _DescriptionOmitted(Enum):
+    VALUE = "omitted"
 
 
 class OneLocationCircleError(RuntimeError):
@@ -663,6 +668,11 @@ class OneLocationCircleService:
             "id": str(row.get("id") or ""),
             "name": name,
             "photoUrl": row.get("photo_url") or None,
+            **(
+                {"description": row["description"]}
+                if isinstance(row.get("description"), str) and row["description"]
+                else {}
+            ),
             "kind": str(row.get("kind") or "other"),
             **(
                 {"customTypeLabel": row["custom_type_label"]}
@@ -731,12 +741,19 @@ class OneLocationCircleService:
         key_id = str(row.get("key_id") or "").strip()
         public_key_jwk = _json_object(row.get("public_key_jwk"))
         can_receive_location = bool(key_id and public_key_jwk)
+        raw_role = str(row.get("role") or "member")
+        membership_metadata = _json_object(row.get("membership_metadata") or row.get("metadata"))
+        effective_role = (
+            "admin"
+            if raw_role == "member" and bool((membership_metadata or {}).get("circle_admin"))
+            else raw_role
+        )
         return {
             "userId": str(row.get("user_id") or ""),
             "displayName": display_name or "Circle member",
             "publicPersonRef": str(row.get("public_person_ref") or "") or None,
             "photoUrl": str(row.get("custom_photo_url") or row.get("photo_url") or "") or None,
-            "role": str(row.get("role") or "member"),
+            "role": effective_role,
             "joinedAt": _iso(row.get("joined_at")),
             "phoneVerified": bool(row.get("phone_verified")),
             "secureLocationReady": can_receive_location,
@@ -792,10 +809,12 @@ class OneLocationCircleService:
         # email handle is a name about someone they chose. "Connection" was
         # the placeholder that hid it.
         display_name = label_from_identity_row(row, fallback="")
+        email = str(row.get("email") or "").strip() or None
         return {
             "connectionId": str(row.get("connection_id") or ""),
             "userId": str(row.get("user_id") or ""),
             "displayName": display_name or "Connection",
+            "email": email,
             "photoUrl": str(row.get("custom_photo_url") or row.get("photo_url") or "") or None,
             "connectedAt": _iso(row.get("connected_at")),
             "connectedFromContacts": bool(row.get("connected_from_contacts")),
@@ -809,6 +828,7 @@ class OneLocationCircleService:
         circle_id: str,
         user_id: str,
         inviter_user_id: str | None = None,
+        include_direct_origin: bool = True,
     ) -> None:
         """Connect a joiner to whoever invited them, and to nobody else.
 
@@ -858,10 +878,12 @@ class OneLocationCircleService:
         # Circle and can share through it, but there is no live pair to record.
         if not inviter_id or inviter_id == user_id or inviter_id not in active_member_ids:
             return
-        for kind, source_circle in (
-            ("circle_member", None),
-            ("named_circle", circle_id),
-        ):
+        origins = (
+            (("circle_member", None), ("named_circle", circle_id))
+            if include_direct_origin
+            else (("named_circle", circle_id),)
+        )
+        for kind, source_circle in origins:
             ensure_connection_origin(
                 conn,
                 user_a_id=user_id,
@@ -943,6 +965,7 @@ class OneLocationCircleService:
                 SELECT
                   c.id, c.name, c.kind, c.member_limit, c.is_system, c.photo_url,
                   c.metadata->>'customTypeLabel' AS custom_type_label,
+                  c.metadata->>'description' AS description,
                   c.system_kind,
                   c.created_at, c.updated_at,
                   c.owner_user_id, :user_id AS viewer_user_id, mine.role,
@@ -999,6 +1022,7 @@ class OneLocationCircleService:
                 SELECT
                   c.id, c.name, c.kind, c.member_limit, c.is_system, c.photo_url,
                   c.metadata->>'customTypeLabel' AS custom_type_label,
+                  c.metadata->>'description' AS description,
                   c.system_kind,
                   c.created_at, c.updated_at,
                   c.owner_user_id, :user_id AS viewer_user_id, mine.role,
@@ -1066,6 +1090,7 @@ class OneLocationCircleService:
                 f"""
                 SELECT
                   membership.user_id, membership.role, membership.joined_at,
+                  membership.metadata AS membership_metadata,
                   identity.display_name, identity.email, identity.photo_url,
                   identity.custom_photo_url, identity.phone_verified,
                   recipient_key.key_id, recipient_key.public_key_jwk,
@@ -1199,6 +1224,7 @@ class OneLocationCircleService:
                 SELECT
                   c.id, c.name, c.kind, c.member_limit, c.is_system, c.photo_url,
                   c.metadata->>'customTypeLabel' AS custom_type_label,
+                  c.metadata->>'description' AS description,
                   c.system_kind, c.created_at, c.updated_at,
                   c.owner_user_id, :user_id AS viewer_user_id, mine.role,
                   owner_identity.display_name AS owner_display_name,
@@ -1315,6 +1341,7 @@ class OneLocationCircleService:
                     AND {_TRUSTED_ROSTER_VIEWER_SQL.format(circle="circle", membership="viewer", viewer="viewer_user_id")}
                 ), candidates AS (
                   SELECT membership.user_id, membership.role, membership.joined_at,
+                         membership.metadata AS membership_metadata,
                          identity.display_name, identity.email, identity.photo_url,
                          identity.custom_photo_url, identity.phone_verified,
                          profile.public_person_ref,
@@ -2116,6 +2143,7 @@ class OneLocationCircleService:
         name: str | None,
         kind: str | None,
         custom_type_label: str | None = None,
+        description: str | None | _DescriptionOmitted = _DescriptionOmitted.VALUE,
     ) -> dict[str, Any]:
         if kind is not None and connection is not None:
             self._lock_user_circle_memberships(connection, user_id=owner_user_id)
@@ -2133,8 +2161,10 @@ class OneLocationCircleService:
                 UPDATE one_location_circles
                 SET name = COALESCE(:name, name),
                     kind = COALESCE(:kind, kind),
-                    metadata = CASE WHEN :kind IS NULL THEN metadata
-                      ELSE (COALESCE(metadata, '{}'::jsonb) - 'customTypeLabel') || CAST(:type_metadata AS JSONB) END,
+                    metadata = (
+                      CASE WHEN :kind IS NULL THEN COALESCE(metadata, '{}'::jsonb)
+                      ELSE (COALESCE(metadata, '{}'::jsonb) - 'customTypeLabel') || CAST(:type_metadata AS JSONB) END
+                    ) - CAST(:description_keys AS TEXT[]) || CAST(:description_metadata AS JSONB),
                     updated_at = NOW()
                 WHERE id = CAST(:circle_id AS UUID)
                   AND owner_user_id = :owner_user_id
@@ -2146,6 +2176,10 @@ class OneLocationCircleService:
             "owner_user_id": owner_user_id,
             "name": name,
             "kind": kind,
+            "description_keys": [] if description is _DescriptionOmitted.VALUE else ["description"],
+            "description_metadata": json.dumps(
+                {"description": description} if isinstance(description, str) else {}
+            ),
             "type_metadata": json.dumps(
                 {"customTypeLabel": custom_type_label} if custom_type_label else {}
             ),
@@ -2386,6 +2420,7 @@ class OneLocationCircleService:
         name: str | None = None,
         kind: str | None = None,
         custom_type_label: str | None = None,
+        description: str | None | _DescriptionOmitted = _DescriptionOmitted.VALUE,
         command_operation_id: str | None = None,
         command_binding: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -2393,7 +2428,21 @@ class OneLocationCircleService:
         cleaned_name = _clean_name(name) if name is not None else None
         cleaned_kind = _clean_kind(kind) if kind is not None else None
         cleaned_type = _clean_custom_type_label(custom_type_label, cleaned_kind or "")
-        if cleaned_name is None and cleaned_kind is None:
+        supplied_description = description is not _DescriptionOmitted.VALUE
+        cleaned_description = description
+        if supplied_description:
+            if description is not None and (
+                not isinstance(description, str) or len(description) > 500 or "\x00" in description
+            ):
+                raise OneLocationCircleError(
+                    "LOCATION_CIRCLE_DESCRIPTION_INVALID",
+                    "Use a description of 500 characters or fewer.",
+                    status_code=422,
+                )
+            cleaned_description = (
+                description.strip() or None if isinstance(description, str) else None
+            )
+        if cleaned_name is None and cleaned_kind is None and not supplied_description:
             raise OneLocationCircleError(
                 "LOCATION_CIRCLE_UPDATE_EMPTY",
                 "Change the Circle name or type before saving.",
@@ -2402,6 +2451,12 @@ class OneLocationCircleService:
         affected_user_ids: list[str] = []
         renamed_circle_name = cleaned_name or ""
         if command_operation_id is not None or command_binding is not None:
+            if supplied_description:
+                raise OneLocationCircleError(
+                    "LOCATION_CIRCLE_COMMAND_REVIEW_REQUIRED",
+                    "Save the description separately.",
+                    status_code=409,
+                )
             if kind is not None or custom_type_label is not None or cleaned_name is None:
                 raise OneLocationCircleError(
                     "LOCATION_CIRCLE_COMMAND_REVIEW_REQUIRED",
@@ -2459,6 +2514,7 @@ class OneLocationCircleService:
                     name=cleaned_name,
                     kind=cleaned_kind,
                     custom_type_label=cleaned_type,
+                    description=cleaned_description,
                 )
                 if cleaned_name is not None:
                     affected_user_ids = self._active_circle_user_ids(conn, cleaned_circle_id)
@@ -3118,9 +3174,10 @@ class OneLocationCircleService:
                     conn,
                     circle_id=circle_id,
                     user_id=user_id,
-                    # Whoever generated this code did the inviting, so they are
-                    # the one person the joiner becomes connected to.
+                    # Code join grants Circle scope only, not a 1:1 Connect edge
+                    # or profile email/phone exposure.
                     inviter_user_id=str(invite_row.get("created_by_user_id") or ""),
+                    include_direct_origin=False,
                 )
                 conn.execute(
                     text(
@@ -3363,6 +3420,35 @@ class OneLocationCircleService:
                       digest(BTRIM(circle.owner_user_id), 'sha256'), 'hex')
                   )
                   AND identity.user_id = ANY(CAST(:active_account_ids AS TEXT[]))
+                  AND identity.user_id <> :actor_user_id
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM actor_identity_cache viewer_identity
+                    WHERE viewer_identity.user_id = :actor_user_id
+                      AND (
+                        (
+                          viewer_identity.email_verified = TRUE
+                          AND identity.email_verified = TRUE
+                          AND NULLIF(LOWER(BTRIM(viewer_identity.email)), '') IS NOT NULL
+                          AND LOWER(BTRIM(viewer_identity.email)) = LOWER(BTRIM(identity.email))
+                        )
+                        OR (
+                          viewer_identity.phone_verified = TRUE
+                          AND identity.phone_verified = TRUE
+                          AND NULLIF(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g'), '') IS NOT NULL
+                          AND (
+                            REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g')
+                              = REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')
+                            OR (
+                              LENGTH(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                              AND LENGTH(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                              AND RIGHT(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                                = RIGHT(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                            )
+                          )
+                        )
+                      )
+                  )
                   AND NOT EXISTS (
                     SELECT 1 FROM public.account_deletion_tombstones tombstone
                     WHERE tombstone.user_id_hash = 'sha256:' || encode(digest(
@@ -3424,8 +3510,11 @@ class OneLocationCircleService:
     ) -> dict[str, Any]:
         """Bounded form of eligible connections; legacy complete reads stay intact.
 
-        Search mirrors `_eligible_connection_payload` (safe name/email handle),
-        so hidden email domains cannot be probed through an empty/non-empty page.
+        Search matches only what `_eligible_connection_payload` returns to the
+        viewer for people they are already connected to: the name and the email.
+        A phone number is read only to leave out the viewer's own second account.
+        It is never searchable or returned, so it cannot be probed through an
+        empty/non-empty page.
         """
 
         cleaned_circle_id = _clean_circle_id(circle_id)
@@ -3494,6 +3583,35 @@ class OneLocationCircleService:
                                                THEN connection.user_b_id
                                                ELSE connection.user_a_id END
                   WHERE identity.user_id = ANY(CAST(:active_account_ids AS TEXT[]))
+                    AND identity.user_id <> :actor_user_id
+                    AND NOT EXISTS (
+                      SELECT 1
+                      FROM actor_identity_cache viewer_identity
+                      WHERE viewer_identity.user_id = :actor_user_id
+                        AND (
+                          (
+                            viewer_identity.email_verified = TRUE
+                            AND identity.email_verified = TRUE
+                            AND NULLIF(LOWER(BTRIM(viewer_identity.email)), '') IS NOT NULL
+                            AND LOWER(BTRIM(viewer_identity.email)) = LOWER(BTRIM(identity.email))
+                          )
+                          OR (
+                            viewer_identity.phone_verified = TRUE
+                            AND identity.phone_verified = TRUE
+                            AND NULLIF(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g'), '') IS NOT NULL
+                            AND (
+                              REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g')
+                                = REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')
+                              OR (
+                                LENGTH(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                                AND LENGTH(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                                AND RIGHT(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                                  = RIGHT(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                              )
+                            )
+                          )
+                        )
+                    )
                     AND NOT EXISTS (
                     SELECT 1 FROM one_location_circle_memberships membership
                     WHERE membership.circle_id = circle.id
@@ -3530,7 +3648,11 @@ class OneLocationCircleService:
                       ELSE 2
                     END AS match_rank
                   FROM candidates
-                  WHERE (:query = '' OR POSITION(:query IN normalized_name) > 0)
+                  WHERE (
+                    :query = ''
+                    OR POSITION(:query IN normalized_name) > 0
+                    OR POSITION(:query IN LOWER(COALESCE(candidates.email, ''))) > 0
+                  )
                     AND NOT EXISTS (
                       SELECT 1 FROM public.account_deletion_tombstones tombstone
                       WHERE tombstone.user_id_hash = 'sha256:' || encode(digest(
@@ -4159,6 +4281,12 @@ class OneLocationCircleService:
                             "One or more selected connections are already in the Circle.",
                             status_code=409,
                         )
+                    if len(set(blocked_reasons.values())) > 1:
+                        raise OneLocationCircleError(
+                            "LOCATION_CIRCLE_MEMBER_LEFT_RECENTLY",
+                            "None of these people can be added right now.",
+                            status_code=429,
+                        )
                     # The longest wait among everyone blocked this way, so the
                     # toast never understates how long the cooldown actually
                     # runs when more than one person is affected at once.
@@ -4222,17 +4350,6 @@ class OneLocationCircleService:
                     )
                 )
                 direct_by_user_id = {str(row.get("user_id") or ""): row for row in connection_rows}
-                missing_connection = [
-                    user_id
-                    for user_id in cleaned_invitee_user_ids
-                    if user_id not in direct_by_user_id
-                ]
-                if missing_connection:
-                    raise OneLocationCircleError(
-                        "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
-                        "Every selected person must still be a connection.",
-                        status_code=409,
-                    )
                 connection_ids = [str(row.get("connection_id") or "") for row in connection_rows]
                 # Lock whatever provenance keeps each connection alive, of any
                 # kind, so a concurrent revoke or Circle-leave cannot slip
@@ -4257,13 +4374,23 @@ class OneLocationCircleService:
                 live_origin_connection_ids = {
                     str(row.get("connection_id") or "") for row in live_origin_rows
                 }
-                if any(
-                    connection_id not in live_origin_connection_ids
-                    for connection_id in connection_ids
-                ):
+                connected_user_ids = {
+                    user_id
+                    for user_id, row in direct_by_user_id.items()
+                    if str(row.get("connection_id") or "") in live_origin_connection_ids
+                }
+                for user_id in cleaned_invitee_user_ids:
+                    if user_id not in connected_user_ids:
+                        blocked_reasons[user_id] = "direct_connection_required"
+                cleaned_invitee_user_ids = [
+                    user_id for user_id in cleaned_invitee_user_ids if user_id in connected_user_ids
+                ]
+                if not cleaned_invitee_user_ids:
                     raise OneLocationCircleError(
                         "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
-                        "Every selected person must still be a connection.",
+                        "None of these people can be added right now."
+                        if len(set(blocked_reasons.values())) > 1
+                        else "Every selected person must still be a connection.",
                         status_code=409,
                     )
                 existing_rows = _all(
@@ -4327,9 +4454,6 @@ class OneLocationCircleService:
                 # that invitation would have produced -- so the invitation is
                 # retired below instead of standing in the way of itself.
                 pending_invite_ids = [str(row.get("id") or "") for row in pending_rows]
-                # Everyone named here is an active direct connection of the
-                # actor; the check above requires it. So everyone named here is
-                # added, and nobody is left waiting.
                 new_user_ids = list(cleaned_invitee_user_ids)
                 cooldown_invite_rows = [
                     row
@@ -4338,21 +4462,46 @@ class OneLocationCircleService:
                     and str(row.get("status") or "") in {"declined", "cancelled", "expired"}
                 ]
                 if cooldown_invite_rows:
-                    now = datetime.now(timezone.utc)
-                    responded_at_values = [
-                        value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+                    cooldown_user_ids = {
+                        str(row.get("invitee_user_id") or "")
                         for row in cooldown_invite_rows
-                        if isinstance(value := row.get("updated_at"), datetime)
+                        if row.get("invitee_user_id")
+                    }
+                    for user_id in cooldown_user_ids:
+                        blocked_reasons[user_id] = "invite_cooldown"
+                    new_user_ids = [
+                        user_id for user_id in new_user_ids if user_id not in cooldown_user_ids
                     ]
-                    cooldown_until = max(responded_at_values, default=now) + timedelta(
-                        hours=CIRCLE_MEMBER_REINVITE_COOLDOWN_HOURS
-                    )
-                    retry_in = _format_cooldown_remaining((cooldown_until - now).total_seconds())
-                    raise OneLocationCircleError(
-                        "LOCATION_CIRCLE_INVITE_COOLDOWN",
-                        f"This person recently responded to a Circle invitation. Try again {retry_in}.",
-                        status_code=429,
-                    )
+                    pending_rows = [
+                        row
+                        for row in pending_rows
+                        if str(row.get("invitee_user_id") or "") in new_user_ids
+                    ]
+                    pending_invite_ids = [str(row.get("id") or "") for row in pending_rows]
+                    if not new_user_ids:
+                        if len(set(blocked_reasons.values())) > 1:
+                            raise OneLocationCircleError(
+                                "LOCATION_CIRCLE_INVITE_COOLDOWN",
+                                "None of these people can be added right now.",
+                                status_code=429,
+                            )
+                        now = datetime.now(timezone.utc)
+                        responded_at_values = [
+                            value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+                            for row in cooldown_invite_rows
+                            if isinstance(value := row.get("updated_at"), datetime)
+                        ]
+                        cooldown_until = max(responded_at_values, default=now) + timedelta(
+                            hours=CIRCLE_MEMBER_REINVITE_COOLDOWN_HOURS
+                        )
+                        retry_in = _format_cooldown_remaining(
+                            (cooldown_until - now).total_seconds()
+                        )
+                        raise OneLocationCircleError(
+                            "LOCATION_CIRCLE_INVITE_COOLDOWN",
+                            f"This person recently responded to a Circle invitation. Try again {retry_in}.",
+                            status_code=429,
+                        )
                 capacity_row = _first(
                     conn.execute(
                         text(
@@ -4923,6 +5072,15 @@ class OneLocationCircleService:
                             raise
                         skipped_reasons.update(dict.fromkeys(chunk, "already_member"))
                         continue
+                    if any(
+                        str(reason) != "already_member"
+                        for reason in dict(written.get("skippedReasons") or {}).values()
+                    ):
+                        raise OneLocationCircleError(
+                            "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
+                            "Your connections changed. Check again before adding anyone.",
+                            status_code=409,
+                        )
                     added_user_ids.extend(str(item) for item in written.get("addedUserIds") or [])
                     skipped_reasons.update(
                         {
@@ -5686,8 +5844,8 @@ class OneLocationCircleService:
         it: the pair stays connected, the share the Circle authorized ends.
 
         A `direct_request` (or import/legacy invite) is independent: those two
-        people connected on their own terms, so their share survives losing a
-        Circle they happened to share.
+        people connected on their own terms. Timed shares over 24 hours still
+        require a Circle, so they must find another Circle below or be revoked.
         """
 
         params = {
@@ -5701,6 +5859,7 @@ class OneLocationCircleService:
                 SET source_circle_id = NULL, updated_at = NOW()
                 WHERE share_grant.source_circle_id = CAST(:circle_id AS UUID)
                   AND share_grant.status = 'active'
+                  AND (share_grant.duration_mode = 'until_stopped' OR share_grant.duration_hours <= 24)
                   AND (
                     CAST(:member_user_id AS TEXT) IS NULL
                     OR share_grant.owner_user_id = :member_user_id
@@ -5757,6 +5916,26 @@ class OneLocationCircleService:
                    AND origin.origin_kind = 'named_circle'
                    AND origin.source_circle_id IS NOT NULL
                    AND origin.source_circle_id <> CAST(:circle_id AS UUID)
+                  -- An origin can outlive membership or come from an SMS
+                  -- co-member backfill. Require the same live Circle authority
+                  -- as a new share before selecting a replacement.
+                  JOIN one_location_circle_memberships first_member
+                    ON first_member.circle_id = origin.source_circle_id
+                   AND first_member.user_id = share_grant.owner_user_id
+                   AND first_member.status = 'active'
+                  JOIN one_location_circle_memberships second_member
+                    ON second_member.circle_id = origin.source_circle_id
+                   AND second_member.user_id = share_grant.recipient_user_id
+                   AND second_member.status = 'active'
+                  JOIN one_location_circles circle
+                    ON circle.id = origin.source_circle_id
+                   AND circle.status = 'active'
+                   AND circle.system_kind IS DISTINCT FROM 'trusted'
+                   AND (
+                     (circle.system_kind IS NULL AND NOT circle.is_system)
+                     OR circle.owner_user_id = first_member.user_id
+                     OR circle.owner_user_id = second_member.user_id
+                   )
                   WHERE share_grant.source_circle_id = CAST(:circle_id AS UUID)
                     AND share_grant.status = 'active'
                     AND (
@@ -6234,6 +6413,101 @@ class OneLocationCircleService:
         )
         return result
 
+    def set_member_role(
+        self,
+        *,
+        owner_user_id: str,
+        circle_id: str,
+        member_user_id: str,
+        role: str,
+    ) -> dict[str, Any]:
+        """Promote or demote an active circle member between 'admin' and 'member'."""
+        cleaned_circle_id = _clean_circle_id(circle_id)
+        target_id = str(member_user_id or "").strip()
+        normalized_role = str(role or "").strip().lower()
+        if normalized_role not in {"admin", "member"}:
+            raise OneLocationCircleError(
+                "LOCATION_CIRCLE_ROLE_INVALID",
+                "Role must be admin or member.",
+                status_code=422,
+            )
+        if not target_id:
+            raise OneLocationCircleError(
+                "LOCATION_CIRCLE_MEMBER_REQUIRED",
+                "Select a member to update.",
+                status_code=422,
+            )
+        try:
+            circle_result = self._db.execute_raw(
+                """
+                SELECT id, owner_user_id
+                FROM one_location_circles
+                WHERE id = CAST(:circle_id AS UUID)
+                  AND status = 'active'
+                """,
+                {"circle_id": cleaned_circle_id},
+            )
+            circle_row = next(iter(circle_result.data or []), None)
+            if not circle_row:
+                raise OneLocationCircleError(
+                    "LOCATION_CIRCLE_NOT_FOUND",
+                    "Circle not found.",
+                    status_code=404,
+                )
+            if str(circle_row.get("owner_user_id") or "") != owner_user_id:
+                raise OneLocationCircleError(
+                    "LOCATION_CIRCLE_FORBIDDEN",
+                    "Only the circle owner can manage admins.",
+                    status_code=403,
+                )
+            if target_id == owner_user_id:
+                raise OneLocationCircleError(
+                    "LOCATION_CIRCLE_OWNER_IMMUTABLE",
+                    "The circle owner role cannot be changed.",
+                    status_code=422,
+                )
+            updated_result = self._db.execute_raw(
+                """
+                UPDATE one_location_circle_memberships
+                SET metadata = CASE
+                      WHEN :is_admin THEN jsonb_set(
+                        COALESCE(metadata, '{}'::jsonb),
+                        '{circle_admin}',
+                        'true'::jsonb,
+                        true
+                      )
+                      ELSE COALESCE(metadata, '{}'::jsonb) - 'circle_admin'
+                    END,
+                    updated_at = NOW()
+                WHERE circle_id = CAST(:circle_id AS UUID)
+                  AND user_id = :member_user_id
+                  AND status = 'active'
+                  AND role = 'member'
+                RETURNING user_id, role, metadata
+                """,
+                {
+                    "circle_id": cleaned_circle_id,
+                    "member_user_id": target_id,
+                    "is_admin": normalized_role == "admin",
+                },
+            )
+            updated = next(iter(updated_result.data or []), None)
+            if not updated:
+                raise OneLocationCircleError(
+                    "LOCATION_CIRCLE_MEMBER_NOT_FOUND",
+                    "Member was not found in this circle.",
+                    status_code=404,
+                )
+            return {
+                "circleId": cleaned_circle_id,
+                "memberUserId": target_id,
+                "role": normalized_role,
+            }
+        except OneLocationCircleError:
+            raise
+        except Exception as exc:
+            raise self._safe_db_failure("set_member_role", exc) from exc
+
     def remove_member(
         self,
         *,
@@ -6323,6 +6597,140 @@ class OneLocationCircleService:
                 status_code=409,
             )
 
+    @staticmethod
+    def _purge_erased_account_circle_rows(conn: Any, *, circle_id: str) -> None:
+        """Delete residual circle child rows owned by fully-erased accounts.
+
+        `account_retired_generation_update` (migration 419) blocks `UPDATE` on
+        any row whose identity column references a retired/erased account. When
+        an active owner deletes their Circle, purging residual erased-account
+        child rows via `DELETE` lets the soft-delete complete instead of failing
+        with `LOCATION_PEER_UNAVAILABLE`.
+        """
+        has_tombstones = conn.execute(
+            text(
+                """
+                SELECT EXISTS (
+                  SELECT 1
+                  FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'account_deletion_tombstones'
+                    AND column_name = 'erasure_phase'
+                )
+                """
+            )
+        ).scalar()
+        if not has_tombstones:
+            return
+        params = {"circle_id": circle_id}
+        conn.execute(
+            text(
+                """
+                DELETE FROM one_location_circle_memberships m
+                WHERE m.circle_id = CAST(:circle_id AS UUID)
+                  AND m.status = 'active'
+                  AND EXISTS (
+                    SELECT 1 FROM public.account_deletion_tombstones t
+                    WHERE t.cleanup_intent_kind = 'full_account'
+                      AND t.erasure_phase = 'erased'
+                      AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(m.user_id, 'UTF8')), 'hex')
+                  )
+                """
+            ),
+            params,
+        )
+        conn.execute(
+            text(
+                """
+                DELETE FROM one_location_circle_invite_codes c
+                WHERE c.circle_id = CAST(:circle_id AS UUID)
+                  AND c.status = 'active'
+                  AND EXISTS (
+                    SELECT 1 FROM public.account_deletion_tombstones t
+                    WHERE t.cleanup_intent_kind = 'full_account'
+                      AND t.erasure_phase = 'erased'
+                      AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(c.created_by_user_id, 'UTF8')), 'hex')
+                  )
+                """
+            ),
+            params,
+        )
+        conn.execute(
+            text(
+                """
+                DELETE FROM one_location_circle_member_invites i
+                WHERE i.circle_id = CAST(:circle_id AS UUID)
+                  AND i.status = 'pending'
+                  AND (
+                    EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(i.inviter_user_id, 'UTF8')), 'hex')
+                    )
+                    OR EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(i.invitee_user_id, 'UTF8')), 'hex')
+                    )
+                  )
+                """
+            ),
+            params,
+        )
+        conn.execute(
+            text(
+                """
+                DELETE FROM one_location_share_grants g
+                WHERE g.source_circle_id = CAST(:circle_id AS UUID)
+                  AND g.status = 'active'
+                  AND (
+                    EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(g.owner_user_id, 'UTF8')), 'hex')
+                    )
+                    OR EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(g.recipient_user_id, 'UTF8')), 'hex')
+                    )
+                  )
+                """
+            ),
+            params,
+        )
+        conn.execute(
+            text(
+                """
+                DELETE FROM connection_origins o
+                USING connections conn_row
+                WHERE o.connection_id = conn_row.id
+                  AND o.source_circle_id = CAST(:circle_id AS UUID)
+                  AND o.origin_kind = 'named_circle'
+                  AND o.status = 'active'
+                  AND (
+                    EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(conn_row.user_a_id, 'UTF8')), 'hex')
+                    )
+                    OR EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(conn_row.user_b_id, 'UTF8')), 'hex')
+                    )
+                  )
+                """
+            ),
+            params,
+        )
+
     def delete_circle(
         self,
         *,
@@ -6377,6 +6785,10 @@ class OneLocationCircleService:
                         "Only the Circle owner can delete it.",
                         status_code=403,
                     )
+                self._purge_erased_account_circle_rows(
+                    conn,
+                    circle_id=cleaned_circle_id,
+                )
                 member_rows = _all(
                     conn.execute(
                         text(

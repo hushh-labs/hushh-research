@@ -25,7 +25,7 @@ Non-owned surfaces:
 
 1. `hushh-webapp/lib/voice`
 2. `consent-protocol/hushh_mcp/agents`
-3. `hushh-webapp/lib/morphy-ux`
+3. `hushh-webapp/packages/morphy/src`
 
 ## Do Use
 

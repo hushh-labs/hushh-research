@@ -104,7 +104,7 @@ async def record_provisioning_feed_event_safe(
     costs a missing feed line and nothing else.
 
     ``FeedService.record_event`` is a blocking DB write, so it is offloaded to a
-    worker thread (mirroring ``api/routes/kai/run_manager.py``) rather than
+    worker thread (mirroring ``api/routes/finance/run_manager.py``) rather than
     stalling the event loop.
     """
     if not user_id or event_type not in _FEED_EVENT_TYPES or not personal_agent_enabled():

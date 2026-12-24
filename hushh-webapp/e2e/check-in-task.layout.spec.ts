@@ -1,10 +1,11 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
 const STUBBED = ["next/navigation", "@/lib/one-location/service", "@/lib/one-location/location-grant-memory", "@/lib/one-location/saved-locations", "@/lib/one-location/visit-notes", "@/lib/observability/location-events", "@/lib/agent/local-onboarding-actions"];
-let script: string;
+let script: BrowserFixtureModule;
 let css: string;
 
 test.beforeAll(async () => {
@@ -34,7 +35,7 @@ test.beforeAll(async () => {
     resolve: {
       alias: [
         ...STUBBED.map((find) => ({ find, replacement: boundaries })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {
@@ -54,12 +55,12 @@ test.beforeAll(async () => {
       lib: {
         entry: path.join(root, "e2e/fixtures/check-in-task.tsx"),
         name: "Fixture",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  script = readBrowserFixtureModule(outDir, "fixture.js");
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs
@@ -100,7 +101,7 @@ for (const width of [320, 393, 1024]) {
     await page.setViewportSize({ width, height: 844 });
     await page.setContent(`<html><head><style>${css}</style></head><body><div id="root"></div></body></html>`);
     await awaitProductFont(page);
-    await page.addScriptTag({ content: script });
+    await mountBrowserFixtureModule(page, script);
     const panel = page.getByTestId("one-location-nearby-check-in-sheet");
     await expect(panel.getByRole("heading", { name: "Check in nearby", exact: true })).toHaveCSS("font-size", "20px");
     await expect(panel.getByRole("heading", { name: "Check in nearby", exact: true })).toHaveCSS("line-height", "28px");
@@ -156,7 +157,7 @@ for (const scene of ["sheet", "dialog", "drawer"]) {
     await page.setViewportSize({ width: 1024, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setContent(`<html><head><style>${css}</style></head><body data-scene="${scene}"><div id="root"></div></body></html>`);
-    await page.addScriptTag({ content: script });
+    await mountBrowserFixtureModule(page, script);
     const close = page.getByRole("button", { name: "Close", exact: true });
     await expect(close).toBeVisible();
     await close.hover();
@@ -179,15 +180,16 @@ for (const width of [393, 1024]) {
   test(`Check-in duration uses a thin blue border at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.setContent(`<html><head><style>${css}</style></head><body data-scene="setup"><div id="root"></div></body></html>`);
-    await page.addScriptTag({ content: script });
+    await mountBrowserFixtureModule(page, script);
     const duration = page.getByRole("combobox", { name: "Visible for" });
     await expect(page.getByRole("radio", { name: /Riverside Cafe/ })).toBeVisible();
     await duration.focus();
     await expect(duration).toHaveCSS("border-width", "1px");
     await expect(duration).toHaveCSS("border-color", "rgb(0, 122, 255)");
     expect(await duration.evaluate(node => getComputedStyle(node).boxShadow)).not.toContain("3px");
-    await duration.selectOption("30");
-    await expect(duration).toHaveValue("30");
+    await duration.click();
+    await page.getByRole("option", { name: "30 min", exact: true }).click();
+    await expect(duration).toContainText("30 min");
     const credit = page.getByText("Google Maps", { exact: true });
     expect(await credit.evaluate(node => node.compareDocumentPosition(document.querySelector('[role="radiogroup"]')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     await page.screenshot({ path: test.info().outputPath(`check-in-setup-${width}.png`), animations: "disabled" });

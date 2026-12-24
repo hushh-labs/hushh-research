@@ -29,7 +29,7 @@ flowchart TB
   end
 
   subgraph primitives["Shared primitives"]
-    surfaces["SurfaceCard, SurfaceStack, SurfaceInset<br/>lib/morphy-ux/surfaces.tsx"]
+    surfaces["SurfaceCard, SurfaceStack, SurfaceInset<br/>packages/morphy/src/ui/surfaces.tsx"]
     control["ShellActionSurface + MaterialRipple<br/>components/app-ui/shell-action-surface.tsx"]
     headers["PageHeader, SectionHeader<br/>components/app-ui/page-sections.tsx"]
     settings["SettingsGroup, SettingsRow, AdaptiveDetailSurface<br/>components/app-ui/settings-ui.tsx"]
@@ -123,7 +123,7 @@ Rules:
 5. Route links from consumer notifications must point to consumer surfaces such as Profile, Personal information, Access Center, or the relevant workspace, not labs or raw explorer tools.
 6. Row-level saves, deletes, refreshes, and short-lived failures must use the shadcn Sonner notification stack. Do not add inline route banners for transient row actions because they shift page layout and create loading bounce.
 7. Destructive actions must use the shadcn AlertDialog confirmation pattern before mutation. Keep the in-flight state inside the dialog or the initiating row action, not as a page-level loader.
-8. Async actionables (deletes, resets, disconnects, sends, and any mutation that waits for a backend ack or status) must surface a single branded loading -> success/error lifecycle through `morphyToast.promise` from `@/lib/morphy-ux/morphy`, tied to the real action promise. The toast stays in its loading state while the promise is pending and morphs in place to success or error once the ack lands. Do not hand-roll a `loading` toast plus a separate `success`/`error` toast, and do not fire a success toast before the promise resolves. Pre-flight guards that are not failures of the action itself (for example a required vault unlock) stay outside the promise as an `info`/`error` toast. Use `variant: "destructive"` for destructive actionables so the toast accent matches the action.
+8. Async actionables (deletes, resets, disconnects, sends, and any mutation that waits for a backend ack or status) must surface a single branded loading -> success/error lifecycle through `morphyToast.promise` from `@hushh/morphy/ui/morphy`, tied to the real action promise. The toast stays in its loading state while the promise is pending and morphs in place to success or error once the ack lands. Do not hand-roll a `loading` toast plus a separate `success`/`error` toast, and do not fire a success toast before the promise resolves. Pre-flight guards that are not failures of the action itself (for example a required vault unlock) stay outside the promise as an `info`/`error` toast. Use `variant: "destructive"` for destructive actionables so the toast accent matches the action.
 9. Email Helper draft previews must not expose raw information structure terms such as `changes`, `entities`, hashes, provenance, parser metadata, or internal ids. Use readable sections, facts, and tables from the approved render model.
 10. Dense email tables, especially portfolios and holdings, should remain complete and readable on mobile through horizontal scrolling. Do not force all table columns to fit the viewport when that creates overlap.
 
@@ -237,18 +237,21 @@ scrolled fully above fixed chrome on compact viewports. 9. Decorative glass fade
 
 16. The canonical container tokens are:
 
-- `--app-shell-reading: 54rem`
+- `--app-shell-reading: 47.5rem`
 - `--app-shell-agent: 55rem`
 - `--app-shell-standard: 90rem`
 - `--app-shell-expanded: 96rem`
 
-17. Signed-in app routes default to `standard`; use `reading` for detail/settings
-    pages and the Location workspace, `agent` for other bounded agent roots, and
-    `expanded` for dashboard/table-heavy routes. Location's hub and task screens
-    share the header's 54rem reading measure and gutters; nested page containers
-    must not narrow the notification prompt, headings, or primary lists again.
+17. Signed-in app routes default to `standard`. Use `reading` for detail and
+    settings pages, `agent` for bounded agent roots, and `expanded` for
+    dashboard and table-heavy routes. Web workspaces with
+    `inlineMeasure: "bottom-chrome"` in the route layout contract align their
+    header, tabs, and content to the persistent dock's width and inline inset.
+    In unsplit desktop Chat, the header controls use the viewport gutters and
+    the account Profile drawer sits flush right. The transcript and composer
+    use the dock's measure.
 18. Route files must not add their own outer `max-w-* mx-auto px-*` shells when `AppPageShell` or `FullscreenFlowShell` already owns the page container.
-19. `top-app-bar` and fixed route-tab chrome must align to the owning page's shell measure and gutters, including Location's `reading` column.
+19. The top bar and fixed route-tab chrome align to the owning page's shell measure and gutters.
 20. Mobile uses page gutters, not a second outer card container. Surface padding belongs inside cards, lists, sheets, and insets.
 21. `SurfaceStack` overscan is allowed only as shared shell breathing on tablet/desktop; mobile defaults stay edge-aware and minimal.
 22. Signed-in nested routes must expose a back affordance through the shared top bar when they drill below a parent workspace route.
@@ -312,11 +315,9 @@ scrolled fully above fixed chrome on compact viewports. 9. Decorative glass fade
     Light mode is a neutral white canvas with a visible technical grain at
     ordinary display brightness; it is a shared canvas treatment, not an
     accent wash or route-local gradient.
-33. Finance is a single shared workspace at `/one/kai?tab=`. Its Market,
-    Portfolio, and Analysis content inherits the Profile reading measure and
-    one shared outer gutter. The top shell owns contextual tabs; each tab may
-    have one primary `PageHeader`, never another fixed header or wider
-    route-local dashboard shell.
+33. Finance is a shared workspace at `/one/finance?tab=`. Its Market, Portfolio,
+    and Analysis content uses the workspace shell measure. The top shell hosts
+    the contextual tabs, and each tab may have one primary `PageHeader`.
 34. A query-owned tab selection is a `contextual` interaction intent: it
     commits immediately, settles against `pathname + search`, and never plays
     the full screen route crossfade. Full pathname changes use the shared
@@ -727,7 +728,7 @@ Rules:
    action below it on phone and desktop: Confirm pin, then Skip for now; Save
    location, then Skip for now. The surface or pinned footer owns the bottom
    safe-area padding once; action groups do not add another inset.
-   The Agent Chat history drawer (`AgentConnectionsDrawer`) uses this same scrim. Its panel and scrim portal to the body above the chat header and fixed bottom bar; opening it must not move the transcript or navigation. Chats and Profile share the bounded side-pane geometry: a safe-area-aware 12–18px outer inset, 430px maximum width, 820px maximum height, and 25px corners. Chats mirrors Profile at the left edge; its close control uses the same 44px target and navigation-aligned 22px glyph. Header hamburger, back, and close actions use neutral foreground colour in both themes; Connectors, Profile, One profile, and Drive sharing use the same glyph sizing. Profile Back and Close retain 44px hit targets with 34.32px painted circles (22% smaller), with independently sized 22px glyphs. Their slots only position controls; they do not paint a second background or rotate on hover. Ripples clip to the smaller circular surface. Screen gaps remain covered by the modal scrim. Both frames share an opaque light/dark theme canvas and Profile's border, sheen, and row hover/focus feedback. The canvas stays opaque so the dimmed page cannot wash through it. Chats' inner controls and portaled actions menu use the same material tokens; reduced transparency and motion retain the shared accessibility fallbacks. Native Android keeps the same theme canvas and solid card tokens under its existing blur-free policy. Conversation selection uses the existing Profile ripple without changing its navigation owner. The mounted Chats frame clips decoration without becoming a focus-scroll container and retires rendering after its exit; its gesture owner temporarily exposes the frame during a pull.
+   The Agent Chat history drawer (`AgentConnectionsDrawer`) uses this same scrim. Its panel and scrim portal to the body above the chat header and fixed bottom bar; opening it must not move the transcript or navigation. Chats and Profile share the bounded side-pane geometry: a safe-area-aware 12–18px outer inset, 560px maximum width, 820px maximum height, and 25px corners. Chats mirrors Profile at the left edge; its close control uses the same 44px target and navigation-aligned 22px glyph. Header hamburger, back, and close actions use neutral foreground colour in both themes; Connectors, Profile, One profile, and Drive sharing use the same glyph sizing. Profile Back and Close retain 44px hit targets with 34.32px painted circles (22% smaller), with independently sized 22px glyphs. Their slots only position controls; they do not paint a second background or rotate on hover. Ripples clip to the smaller circular surface. Screen gaps remain covered by the modal scrim. Both frames share an opaque light/dark theme canvas and Profile's border, sheen, and row hover/focus feedback. The canvas stays opaque so the dimmed page cannot wash through it. Chats' inner controls and portaled actions menu use the same material tokens; reduced transparency and motion retain the shared accessibility fallbacks. Native Android keeps the same theme canvas and solid card tokens under its existing blur-free policy. Conversation selection uses the existing Profile ripple without changing its navigation owner. The mounted Chats frame clips decoration without becoming a focus-scroll container and retires rendering after its exit; its gesture owner temporarily exposes the frame during a pull.
    `AppChatHistoryEdgeGesture` owns both directions: pull right on the Chat
    body to open, or left on the drawer/list or backdrop to close. The panel
    transform and scrim opacity follow the finger; release settles through the
@@ -755,7 +756,7 @@ Rules:
 
 ### Task surface anatomy
 
-`lib/morphy-ux/ui/task-surfaces.tsx` composes the stock Sheet, Drawer, Dialog
+`packages/morphy/src/ui/task-surfaces.tsx` composes the stock Sheet, Drawer, Dialog
 and AlertDialog families. Those primitives retain focus, open state, gestures,
 Back handling, native isolation, motion and portal ownership. New task layouts
 use shared header, toolbar, scrolling body and footer regions; features supply
@@ -843,7 +844,7 @@ Rules:
 Rules:
 
 1. Shared app cards must originate from the `surface` card preset, not page-level radius/shadow recipes.
-2. The primitive source of truth lives in `lib/morphy-ux/surfaces.tsx`.
+2. The primitive source of truth lives in `packages/morphy/src/ui/surfaces.tsx`.
 3. App pages should consume `SurfaceCard`, `ChartSurfaceCard`, `FallbackSurfaceCard`, and `SurfaceInset` through `components/app-ui/surfaces.tsx`.
 4. `Card` remains the low-level primitive. App pages should not re-specify:
    - outer radius

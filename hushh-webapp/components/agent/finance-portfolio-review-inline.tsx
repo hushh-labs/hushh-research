@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
@@ -7,10 +8,10 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { ChevronDown, Search } from "@/components/icons";
-import { PortfolioAgentReview } from "@/components/kai/advisor/portfolio-agent-review";
-import styles from "@/components/kai/advisor/advisor-review.module.css";
-import type { DashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
-import { PortfolioAnalysis } from "@/components/kai/views/portfolio-briefing";
+import { PortfolioAgentReview } from "@/components/finance/advisor/portfolio-agent-review";
+import styles from "@/components/finance/advisor/advisor-review.module.css";
+import type { DashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
+import { PortfolioAnalysis } from "@/components/finance/views/portfolio-briefing";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { AdvisorReview } from "@/lib/advisor-review/contract";
@@ -20,10 +21,10 @@ import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-
 import { usePortfolioReview } from "@/lib/finance-sharing/use-portfolio-review";
 
 const AdvisorRequestFlow = dynamic(() =>
-  import("@/components/kai/advisor/advisor-request-flow").then(module => module.AdvisorRequestFlow),
+  import("@/components/finance/advisor/advisor-request-flow").then(module => module.AdvisorRequestFlow),
 );
 const AdvisorWorkspace = dynamic(() =>
-  import("@/components/kai/advisor/advisor-workspace").then(module => module.AdvisorWorkspace),
+  import("@/components/finance/advisor/advisor-workspace").then(module => module.AdvisorWorkspace),
 );
 
 const requestPaymentLabel = (payment: NonNullable<AdvisorReview["payment"]>) =>
@@ -125,7 +126,7 @@ export function FinancePortfolioReviewInline({
   };
 
   const requestStatus = !context ? (
-    <p className="ui-text-row-description" role="status">Unlock One to manage advisor requests.</p>
+    <p className="ui-text-row-description" role="status">{vaultUnlockPrompt("to manage advisor requests.")}</p>
   ) : error ? (
     <p className="ui-text-row-description" role="alert">{error}</p>
   ) : !items.length ? (
@@ -149,7 +150,7 @@ export function FinancePortfolioReviewInline({
           <SurfaceCard>
             <SurfaceCardContent className="p-4">
               <h2 className="ui-text-section-label">Portfolio review</h2>
-              <p className="ui-text-helper-text">Unlock One to view your portfolio review.</p>
+              <p className="ui-text-helper-text">{vaultUnlockPrompt("to view your portfolio review.")}</p>
             </SurfaceCardContent>
           </SurfaceCard>
           <PortfolioAnalysis />

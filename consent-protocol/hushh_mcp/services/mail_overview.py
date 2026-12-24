@@ -42,7 +42,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from hushh_mcp.operons.mail.receipt_jsonld import extract_jsonld_from_payload
 from hushh_mcp.runtime_settings import get_core_security_settings
+from hushh_mcp.services.calendar_email_followup_reader import automated_signals
 from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
 from hushh_mcp.services.gmail_delivery_service import GmailDeliveryError
 from hushh_mcp.services.gmail_message_text import (
@@ -62,6 +64,7 @@ from hushh_mcp.services.gmail_metadata_reader import (
     _extract_attachment_details,
     _label,
     _recipient_label,
+    _share_body_budget,
     _validate_message,
     in_listing_order,
 )
@@ -73,6 +76,7 @@ from hushh_mcp.services.gmail_reply_source_service import (
 )
 from hushh_mcp.services.gmail_semantic_ranker import clean_snippet
 from hushh_mcp.services.mail_reaction import reaction_in
+from hushh_mcp.services.mail_rules import machine_kind
 
 _PURPOSE = b"one-mail-overview-source-v1"
 _REF_PREFIX = "ms1."
@@ -92,12 +96,23 @@ _QUERY_BYTES = 512
 # content, so a row reports the field as missing instead of showing them.
 # The brief reads a short, recent window: what is current, not an archive.
 BRIEF_WINDOW_DAYS = 21
-# How far back the owner can choose to look, in days, and the longest of them.
+# How far back a newly connected mailbox is read, in days (the same as the private path's
+# `DEFAULT_WINDOW_DAYS`).
+BRIEF_FIRST_WINDOW_DAYS = 7
+# The windows a mailbox can hold, in days: the ones its owner picked while that choice existed. The
+# longest of them is as far back as the reader will go.
 BRIEF_WINDOW_CHOICES = (1, 7, 30, 90)
 BRIEF_WINDOW_MAX_DAYS = max(BRIEF_WINDOW_CHOICES)
 BRIEF_LIST_LIMIT = 30
 BRIEF_MAX_MESSAGES = 24
 BRIEF_TEXT_BYTES = 1400
+# The one place Gmail's own labels become the plain category the mail rules read.
+_CATEGORIES = {
+    "CATEGORY_PROMOTIONS": "promotions",
+    "CATEGORY_SOCIAL": "social",
+    "CATEGORY_FORUMS": "forums",
+    "CATEGORY_UPDATES": "updates",
+}
 # The newest message of a conversation is what most often carries the request or the answer, so it
 # is read further than the older ones around it.
 BRIEF_TEXT_BYTES_NEWEST = 3200
@@ -387,13 +402,16 @@ class OverviewMailReader(GmailMetadataReader):
         return await super()._get(*args, **kwargs)
 
     async def scan_page(
-        self, *, query: str, page_token: str | None, with_baseline: bool
+        self, *, query: str, page_token: str | None, with_baseline: bool, first: int | None = None
     ) -> dict[str, Any]:
         """One Gmail page of the mailbox, newest first, with the exact messages of each conversation.
 
         `with_baseline` first reads the mailbox's current `historyId`, before the listing, so
         changes that arrive while a long first scan runs are caught by the history read after it.
-        Read-only; no message body is fetched.
+        With `first`, a page of more than three times that many conversations is read in part: that
+        many now, the rest named in `later`. Inbox mail that is starred, or that Gmail marks
+        important, comes first. The marks choose what to read first and nothing else. Read-only; no
+        message body is fetched.
         """
         if (
             not isinstance(query, str)
@@ -403,7 +421,40 @@ class OverviewMailReader(GmailMetadataReader):
         ):
             raise GmailMetadataError("invalid_argument")
 
+        async def marked(client, token) -> set[str]:
+            if first is None:
+                return set()
+            try:
+                hint = await self._get(
+                    client,
+                    token,
+                    "/messages",
+                    {
+                        "maxResults": BRIEF_PAGE_SIZE,
+                        "includeSpamTrash": "false",
+                        "q": f"{query} in:inbox {{is:important is:starred}}",
+                        "fields": "messages(id,threadId)",
+                    },
+                )
+            except GmailMetadataError:
+                # Only a hint: without it the newest mail is read first.
+                return set()
+            rows = hint.get("messages")
+            return {
+                str(row.get("threadId") or row.get("id"))
+                for row in (rows if isinstance(rows, list) else [])
+                if isinstance(row, dict)
+            }
+
         async def body(client, token):
+            hint = asyncio.create_task(marked(client, token))
+            try:
+                return await page(client, token, hint)
+            finally:
+                hint.cancel()
+                await asyncio.gather(hint, return_exceptions=True)
+
+        async def page(client, token, hint):
             baseline = total = None
             if with_baseline:
                 profile = await self._get(
@@ -439,8 +490,13 @@ class OverviewMailReader(GmailMetadataReader):
             following = listing.get("nextPageToken")
             if following is not None and not _is_page_token(following):
                 raise GmailMetadataError("invalid_response")
+            likely = await hint
+            now = first if first is not None and len(order) > 3 * first else len(order)
+            # A stable sort: newest first within what is marked, then newest first for the rest.
+            order.sort(key=lambda thread: thread not in likely)
             return {
-                "threads": await self._thread_members(client, token, order),
+                "threads": await self._thread_members(client, token, order[:now]),
+                "later": order[now:],
                 "next": following or None,
                 "baseline": baseline,
                 "total": total,
@@ -639,7 +695,7 @@ class OverviewMailReader(GmailMetadataReader):
     async def brief_batch(
         self, ids: list[str], *, text_bytes: dict[str, int] | None = None
     ) -> list[dict[str, Any]]:
-        """Up to six messages with their readable text, each cut at its own byte budget.
+        """Up to six messages sharing a single readable-text budget.
 
         `text_bytes` names the budget of a message by id; any other message gets
         `BRIEF_TEXT_BYTES`. A cut message says so (`text_cut`), and the model is told.
@@ -672,12 +728,25 @@ class OverviewMailReader(GmailMetadataReader):
         await self.require_current()
         payloads = await in_listing_order(ids, fetch)
         await self.require_current()
-        return [
-            row
-            for payload in payloads
-            if (row := self._brief_row(payload, (budgets or {}).get(str(payload.get("id")))))
-            is not None
-        ]
+        # Reserve the original newest-message allowance first. Short messages
+        # lend unused bytes to longer ones without growing the model packet.
+        reserved = [(budgets or {}).get(identity, BRIEF_TEXT_BYTES) for identity in ids]
+        total = sum(reserved)
+        rows = [row for payload in payloads if (row := self._brief_row(payload, total))]
+        spare = total
+        tails = []
+        for row in rows:
+            text = row["text"]
+            allowance = (budgets or {}).get(row["message_id"], BRIEF_TEXT_BYTES)
+            head, _ = cap_utf8(text, allowance)
+            spare -= len(head.encode())
+            row["text"] = head
+            tails.append({"body": text[len(head) :]})
+        _share_body_budget(tails, spare)
+        for row, tail in zip(rows, tails, strict=True):
+            row["text"] += tail["body"]
+            row["text_cut"] |= tail["body_truncated"]
+        return rows
 
     def _brief_row(
         self, payload: dict[str, Any], text_bytes: int | None = None
@@ -705,6 +774,8 @@ class OverviewMailReader(GmailMetadataReader):
         to_addresses = _addresses(headers.get("to", ""))
         cc_addresses = _addresses(headers.get("cc", ""))
         me = (self._account_email or "").strip().lower()
+        category = next((_CATEGORIES[label] for label in labels if label in _CATEGORIES), None)
+        invitation = any(item.get("mime_type") == "text/calendar" for item in details)
         return {
             "message_id": str(payload["id"]),
             "thread_id": str(payload.get("threadId") or ""),
@@ -714,6 +785,22 @@ class OverviewMailReader(GmailMetadataReader):
             "to": _recipient_label(headers.get("to", "")) or None,
             # Who was copied, read from the Cc header and never guessed.
             "cc": _recipient_label(headers.get("cc", "")) if cc_addresses else None,
+            # Keep only the transport signal, never the list address or unsubscribe URL.
+            "automated": bool(
+                automated_signals(headers)
+                or category in ("promotions", "social", "forums")
+                or headers.get("x-github-reason")
+                or headers.get("x-auto-response-suppress")
+                or invitation
+            ),
+            # What the rules need to settle automated mail without the AI (see mail_rules). An
+            # invitation waits for an answer, so a rule never settles one.
+            "machine": None if invitation else machine_kind(headers, category, address),
+            "events": [
+                record["event"]
+                for record in extract_jsonld_from_payload(payload.get("payload"))
+                if record.get("event")
+            ],
             # The message is from the owner's own address, whatever Gmail labelled it (a send-as
             # alias, a copy sent to oneself that arrived in the Inbox).
             "sender_is_owner": bool(me and (address or "").strip().lower() == me),

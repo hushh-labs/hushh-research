@@ -1,0 +1,167 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const ownerPodRequest = vi.hoisted(() => vi.fn());
+const session = vi.hoisted(() => ({ owner: "owner", epoch: 0 }));
+vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest } }));
+vi.mock("@/lib/auth/session-owner", () => ({ snapshotValidatedAuthSessionPrincipal: () => ({ ownerId: session.owner }) }));
+vi.mock("@/lib/auth/firebase-session-owner", () => ({
+  isFirebaseSessionOwnerCurrent: (principal: { ownerId: string }) => principal.ownerId === session.owner }));
+vi.mock("@/lib/vault/session-epoch", () => ({
+  snapshotVaultSessionEpoch: () => session.epoch, isVaultSessionEpochCurrent: (epoch: number) => epoch === session.epoch }));
+
+import { syncMemoryDocumentToPod } from "@/lib/services/pod-memory-document-sync";
+
+const save = (markdown: string, updatedAt: string | null = "2026-12-19T10:00:00.000Z", userId = "owner") =>
+  syncMemoryDocumentToPod({ userId, markdown, updatedAt });
+const sent = () => ownerPodRequest.mock.calls.map(([route, init]) => [route, init.method, JSON.parse(init.body)]);
+const reply = (status: number) => new Response(status === 200 ? '{"stored":true}' : "{}", { status });
+
+beforeEach(() => {
+  ownerPodRequest.mockReset().mockImplementation(async () => reply(200));
+  Object.assign(session, { owner: "owner", epoch: session.epoch + 1 });
+});
+
+describe("the sandbox's copy of memory.md", () => {
+  it("sends each new text once and dates an unsaved memory before any save", async () => {
+    await save("one", null);
+    await save("one", null);
+    await save("two");
+    expect(sent()).toEqual([
+      ["memory/document", "PUT", { markdown: "one", updatedAt: "1970-01-01T00:00:00.000Z" }],
+      ["memory/document", "PUT", { markdown: "two", updatedAt: "2026-12-19T10:00:00.000Z" }],
+    ]);
+  });
+
+  it("sends one save once, though the save and its report both ask for it", async () => {
+    const answers = await Promise.all([save("one"), save("one"), save("one", "2026-12-19T09:59:59.000Z")]);
+    expect(answers).toEqual([true, true, true]);
+    expect(ownerPodRequest).toHaveBeenCalledOnce();
+  });
+
+  it("sends an old text again when a later save returns to it", async () => {
+    await save("one");
+    // Another device saved more since; this one then removed it.
+    expect(await save("one", "2026-12-19T11:00:00.000Z")).toBe(true);
+    expect(ownerPodRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("never confirms from an answer it could not read", async () => {
+    ownerPodRequest.mockImplementation(async () => new Response("<html>"));
+    expect(await save("one")).toBe(false);
+    expect(await save("one")).toBe(false);
+  });
+
+  it.each([[true, true], [false, false]])("confirms a cleared copy only when it was stored: %s", async (stored, confirmed) => {
+    ownerPodRequest.mockImplementationOnce(async () => reply(422))
+      .mockImplementationOnce(async () => new Response(JSON.stringify({ stored })));
+    expect(await save("looks like a key")).toBe(confirmed);
+  });
+
+  it("skips texts that were replaced while one was being sent", async () => {
+    let release!: () => void;
+    ownerPodRequest.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(reply(200)); }));
+    const first = save("one");
+    void save("two");
+    const last = save("three");
+    release();
+    await Promise.all([first, last]);
+    expect(sent().map(([, , body]) => body.markdown)).toEqual(["one", "three"]);
+  });
+
+  it("clears the copy when the sandbox refuses the text, so nothing removed lingers", async () => {
+    ownerPodRequest.mockImplementationOnce(async () => reply(422));
+    await save("looks like a key");
+    expect(sent().map(([, , body]) => body.markdown)).toEqual(["looks like a key", null]);
+  });
+
+  it("does not count a text as stored when the sandbox kept a newer copy", async () => {
+    ownerPodRequest.mockImplementationOnce(async () => new Response('{"stored":false}'));
+    await save("one");
+    await save("one");
+    expect(ownerPodRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([404, 503])("tries again at the next save or chat after a %i", async (status) => {
+    ownerPodRequest.mockImplementationOnce(async () => reply(status));
+    await save("one");
+    await save("one");
+    expect(ownerPodRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("never sends another owner's memory, or anything after a lock", async () => {
+    await save("one", null, "someone-else");
+    expect(ownerPodRequest).not.toHaveBeenCalled();
+    let release!: () => void;
+    ownerPodRequest.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(reply(200)); }));
+    const first = save("one");
+    void save("two");
+    session.epoch += 1;
+    release();
+    await first;
+    expect(ownerPodRequest).toHaveBeenCalledOnce();
+  });
+
+  it("retries transient 502/503/504 and network failures with exponential backoff until the restarted pod accepts the write", async () => {
+    vi.useFakeTimers();
+    try {
+      ownerPodRequest
+        .mockRejectedValueOnce(new Error("network reset"))
+        .mockResolvedValueOnce(reply(502))
+        .mockResolvedValueOnce(reply(504))
+        .mockResolvedValueOnce(reply(200));
+
+      const pending = save("after-delete");
+      await vi.runAllTimersAsync();
+      await pending;
+
+      expect(ownerPodRequest).toHaveBeenCalledTimes(4);
+      // Now stored: identical text does not resend.
+      await save("after-delete");
+      expect(ownerPodRequest).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-enqueues via deferred retry when a pod restart outlasts immediate attempts", async () => {
+    vi.useFakeTimers();
+    try {
+      ownerPodRequest
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(200));
+
+      const initial = save("durable-after-restart");
+      await vi.advanceTimersByTimeAsync(3_000);
+      await initial;
+      expect(ownerPodRequest).toHaveBeenCalledTimes(4);
+
+      // Deferred retry fires once pod finishes restarting and converges the write.
+      await vi.advanceTimersByTimeAsync(15_500);
+      expect(ownerPodRequest).toHaveBeenCalledTimes(5);
+      await save("durable-after-restart");
+      expect(ownerPodRequest).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("immediately wakes retry backoff when a newer delete or save supersedes an older failing copy", async () => {
+    vi.useFakeTimers();
+    try {
+      ownerPodRequest
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(200));
+
+      const first = save("old-fact");
+      await vi.waitFor(() => expect(ownerPodRequest).toHaveBeenCalledTimes(1));
+      const second = save("fact-deleted");
+      await Promise.all([first, second]);
+      expect(sent().map(([, , body]) => body.markdown)).toEqual(["old-fact", "fact-deleted"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

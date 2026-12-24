@@ -67,6 +67,8 @@ class RequestTraceMetadata:
     trace_id: str
     method: str
     route_template: str
+    # time.perf_counter() when this process received the request.
+    received_at: float
 
 
 _request_trace_ctx: ContextVar[RequestTraceMetadata | None] = ContextVar(
@@ -83,6 +85,9 @@ def is_read_only_request() -> bool:
 _SAFE_REQUEST_ID_REGEX = re.compile(r"^[a-zA-Z0-9_.:-]{8,128}$")
 
 _EXPECTED_STATUS_BY_ROUTE: dict[tuple[str, str], set[int]] = {
+    ("GET", "/api/finance/analyze/run/active"): {404},
+    ("POST", "/api/finance/analyze/run/start"): {409},
+    ("GET", "/api/finance/market/insights/{user_id}"): {401},
     ("GET", "/api/kai/analyze/run/active"): {404},
     ("POST", "/api/kai/analyze/run/start"): {409},
     ("GET", "/api/pkm/metadata/{user_id}"): {401, 404},
@@ -265,6 +270,7 @@ def _log_request_summary(
     metadata: RequestTraceMetadata, start: float, response, *, failed: bool
 ) -> None:
     from db.query_telemetry import query_telemetry_snapshot
+    from hushh_mcp.services.pod_resource_snapshot import current_memory_mb
 
     method, route_template = metadata.method, metadata.route_template
     status_code = int(response.status_code)
@@ -281,6 +287,9 @@ def _log_request_summary(
         "service": _service_name(),
         "env": _environment(),
         "stream": "text/event-stream" in str(response.headers.get("content-type") or ""),
+        # Whole-container charged memory (cgroup v2 memory.current, which includes
+        # page cache, not process RSS) after the request, in MiB; None off Linux.
+        "container_mem_mb": current_memory_mb(),
         **_query_budget_payload(method, route_template, query_telemetry_snapshot()),
     }
     # Exception messages/tracebacks may contain provider credentials or OTPs.
@@ -305,6 +314,7 @@ async def _observability_middleware(request: Request, call_next):
         trace_id=trace_id,
         method=request.method.upper(),
         route_template=sanitize_log_value(_route_template(request)),
+        received_at=start,
     )
     request.state.trace_metadata = metadata
     token = _request_trace_ctx.set(metadata)

@@ -1,7 +1,14 @@
 /** Keep phone ownership conflicts in-app; no speculative account email is sent. */
 export const PHONE_CONFLICT_COPY = {
   inApp: "That number is already on another Hussh account. Sign in to that account or use a different number.",
+  choose: "This number is linked to another account. Choose how to continue.",
+  verifiedElsewhere: "This phone number is verified for another account. Sign in to that account or use a different number.",
 } as const;
+
+/** True for messages that only repeat the conflict screen's own title. */
+export function repeatsPhoneConflictTitle(message: string): boolean {
+  return (Object.values(PHONE_CONFLICT_COPY) as string[]).includes(message);
+}
 
 export function isPhoneOwnershipConflict(error: unknown, backendCode: string | null = null): boolean {
   const code = String(backendCode ?? (error as { code?: unknown })?.code ?? "").replace(/^auth\//, "");
@@ -17,7 +24,7 @@ export function resolvePhoneFailureMessage(error: unknown, fallback: string, bac
     ((error instanceof TypeError && /fetch|network|load failed/i.test(error.message)) ||
       (error as { name?: unknown })?.name === "TimeoutError");
   const code = isTransportFailure ? "network-request-failed" : rawCode;
-  if (code === "PHONE_TRANSFER_CONFIRMATION_REQUIRED" || code === "PHONE_SESSION_ACCOUNT_CONFLICT") return "This number is linked to another account. Choose how to continue.";
+  if (code === "PHONE_TRANSFER_CONFIRMATION_REQUIRED" || code === "PHONE_SESSION_ACCOUNT_CONFLICT") return PHONE_CONFLICT_COPY.choose;
   if (code === "phone_verification_busy") return "Phone verification is finishing. Wait a moment and try again.";
   if (code === "phone-link-upgrade-required") return "Update the app to verify a phone number.";
   if (code === "AUTH_INDEPENDENT_SIGN_IN_REQUIRED") return "Sign in again with your existing email or sign-in provider, then retry phone verification.";
@@ -25,7 +32,7 @@ export function resolvePhoneFailureMessage(error: unknown, fallback: string, bac
   // Nonproduction lanes on the shared production sign-in can never move a number; recovery needs that account's sign-in.
   if (code === "PHONE_TRANSFER_SHARED_AUTH_UNAVAILABLE") return "Moving a number isn't available in this environment. Delete your previous account or use a different number.";
   if (code === "PHONE_TRANSFER_REAL_SMS_REQUIRED") return "A shared test code cannot transfer a number. Use fresh real SMS verification.";
-  if (code === "PHONE_ALREADY_VERIFIED" || code === "PHONE_TEST_NUMBER_IN_USE") return "This phone number is verified for another account. Sign in to that account or use a different number.";
+  if (code === "PHONE_ALREADY_VERIFIED" || code === "PHONE_TEST_NUMBER_IN_USE") return PHONE_CONFLICT_COPY.verifiedElsewhere;
   if (code === "PHONE_VERIFICATION_CHANGED" || code === "phone-verification-required") return "Request a new verification code before trying again.";
   if (["IDENTITY_PROVIDER_UNAVAILABLE", "PHONE_IDENTITY_SAVE_FAILED", "DATABASE_UNAVAILABLE", "PHONE_TEST_START_UNAVAILABLE"].includes(code)) return "Phone verification is temporarily unavailable. Wait a moment and retry.";
   if (["credential-already-in-use", "phone-number-already-exists"].includes(code)) return PHONE_CONFLICT_COPY.inApp;

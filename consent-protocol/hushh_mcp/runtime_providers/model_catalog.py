@@ -4,9 +4,10 @@ The deployment environment names a *default*, never the only possibility. Anythi
 needs to know which models exist asks here, so adding a generation is one registry row
 plus one line in ``FLEET_TEXT_MODEL_CHOICES`` -- not a redeploy of every lane.
 
-The provider registry supports two text releases. Owner decision 2026-11-14
-selects Gemini 4 Hydrogen across home Vertex projects on global. The catalog
-continues to offer one model, preserving the existing no-picker experience.
+The provider registry supports two text releases and the catalog offers both (owner
+decision 2026-12-20, replacing the single-model catalog of 2026-11-14). Each lane's
+default comes from its managed profile: Gemini Helium on local, Dev, and UAT, and
+Gemini 4 Hydrogen on Production until Helium is promoted there.
 """
 
 from __future__ import annotations
@@ -15,13 +16,14 @@ from dataclasses import dataclass
 
 from hushh_mcp.runtime_providers.registry import resolve_model_entry
 
-# One entry, no choice offered (founder decision 2026-09-27). A model belongs here only
+# The order a person sees. A model belongs here only
 # once the registry knows it AND at least one lane's Vertex allowed-models policy admits
 # it; the catalog reports availability per entry rather than hiding a model the lane
 # cannot serve.
-FLEET_TEXT_MODEL_CHOICES: tuple[str, ...] = ("gemini-4-hydrogen",)
+FLEET_TEXT_MODEL_CHOICES: tuple[str, ...] = ("gemini-helium", "gemini-4-hydrogen")
 
 _LABELS: dict[str, str] = {
+    "gemini-helium": "Gemini Helium",
     "gemini-4-hydrogen": "Gemini 4 Hydrogen",
 }
 
@@ -66,7 +68,7 @@ def is_selectable_text_model(model_id: str | None) -> bool:
 
 
 def selectable_text_models() -> tuple[TextModelChoice, ...]:
-    """Every model a person may choose, newest first, with the lane default marked.
+    """Every model a person may choose, in catalog order, with the lane default marked.
 
     The lane default always appears, even if a future environment pins something outside
     the Flash choices: a chooser that cannot show what is running would be lying.

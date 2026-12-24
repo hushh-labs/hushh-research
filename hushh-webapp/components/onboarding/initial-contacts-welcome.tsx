@@ -26,7 +26,7 @@ import { buildInviteToOneShare } from "@/lib/connect/invite-to-one";
 import { shareLink } from "@/lib/share/share-link";
 import { ROUTES, initialContactsWelcomeDestination } from "@/lib/navigation/routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import type { InvitationShare } from "@/lib/services/contact-invitations-service";
@@ -213,18 +213,14 @@ function WelcomeForOwner({ user, userId, vaultOwnerToken }: { user: User; userId
   async function chooseTrusted() {
     if (busy || !currentOwner()) return;
     setBusy(true);
-    const opening = OneLocationService.ensureTrustedSystemCircle({ vaultOwnerToken, summaryOnly: true });
-    morphyToast.promise(opening, {
-      loading: "Opening Trusted…", success: "Choose your trusted people.",
-      error: "Could not open Trusted. Try again.",
-    });
     try {
-      const circle = await opening;
+      const circle = await OneLocationService.ensureTrustedSystemCircle({ vaultOwnerToken, summaryOnly: true });
       if (!currentOwner()) return;
       setTrustedCircle(circle);
       setPicker({ id: circle.id, name: circle.name });
     } catch {
-      // The branded toast owns feedback; Continue remains available.
+      // Only a failure speaks: the picker opening is the confirmation, and a toast covers its title.
+      if (currentOwner()) toast.error("Could not open Trusted. Try again.");
     } finally { if (currentOwner()) setBusy(false); }
   }
 
@@ -334,8 +330,9 @@ function WelcomeForOwner({ user, userId, vaultOwnerToken }: { user: User; userId
       onLoadEligibleConnections={actions.loadEligibleConnections} onLoadEligibleConnectionsPage={actions.loadEligibleConnectionsPage}
       onInviteConnections={async (id, ids) => {
         if (!currentOwner()) throw new Error('session_changed');
-        await actions.inviteConnections(id, ids);
+        const addedIds = await actions.inviteConnections(id, ids, false);
         if (currentOwner()) setRefresh((value) => value + 1);
+        return addedIds;
       }}
       onCancelMemberInvite={actions.cancelMemberInvite} onInvited={() => {
         setPicker(null);

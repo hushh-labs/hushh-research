@@ -57,6 +57,25 @@ describe("opening the picker", () => {
     expect(todos.trackMail).not.toHaveBeenCalled();
   });
 
+  it("shows a conversation's subject once and still tracks the exact email chosen from it", async () => {
+    const mail = services();
+    const at = (day: number) => `2026-12-${day}T15:00:00+00:00`;
+    mail.recent.mockResolvedValue({ items: [
+      { ...row("newest", "Re: Head start", "Bryan"), received_at: at(18), thread_ref: "thread:1" },
+      // The same subject in another conversation stays separate.
+      { ...row("other", "Re: Head start", "Neha"), received_at: at(17), thread_ref: "thread:2" },
+      { ...row("older", "Head start", "Priya"), received_at: at(16), thread_ref: "thread:1" },
+    ] });
+    mount(mail);
+    const list = await screen.findByRole("list");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(list).getAllByText("Re: Head start")).toHaveLength(2);
+    expect(within(list).getAllByRole("button")).toHaveLength(3);
+    const thread = within(list).getByRole("group", { name: "Re: Head start" });
+    expect(within(list).getByText("2 emails")).toBeInTheDocument();
+    fireEvent.click(within(thread).getByRole("button", { name: /Priya.*16/ }));
+    await waitFor(() => expect(mail.track).toHaveBeenCalledWith(box, sid("older"), expect.anything(), expect.anything(), []));
+  });
 });
 
 describe("searching", () => {

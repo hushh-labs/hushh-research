@@ -41,7 +41,7 @@ test.beforeAll(async () => {
     ],
     resolve: {
       alias: [
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {

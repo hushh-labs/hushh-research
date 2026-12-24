@@ -2,22 +2,34 @@ import { useEffect } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { toast } from "sonner";
+import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { CircleMessagesPane } from "@/components/connect/circles/circle-messages-pane";
+import { MessagesCircleDescription } from "@/components/direct-messages/messages-circle-description";
 import { parseLastMessagesSelection, readLastMessagesSelection, writeLastMessagesSelection } from "@/lib/direct-messages/last-selection";
 import { dispatchCircleChatChanged } from "@/lib/circle-chat/events";
 import { ONE_LOCATION_STATE_CHANGED_EVENT } from "@/lib/one-location/one-location-state-events";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { MEMBER_ACTIONS_SHEET_QUERY } from "@/components/one-location/redesign/circles/circle-member-actions-menu";
 import type { OneLocationCircleDetail, OneLocationCircleSummary } from "@/lib/one-location/types";
 
-const mocks = vi.hoisted(() => ({ ownerId: "viewer", listCircles: vi.fn(), startChat: vi.fn(), stopChat: vi.fn(),
-  overview: vi.fn(), members: vi.fn(), create: vi.fn(), eligible: vi.fn(),
+const mocks = vi.hoisted(() => ({ ownerId: "viewer", inbox: vi.fn(), open: vi.fn(), listCircles: vi.fn(), startChat: vi.fn(), stopChat: vi.fn(),
+  overview: vi.fn(), members: vi.fn(), create: vi.fn(), eligible: vi.fn(), update: vi.fn(), add: vi.fn(),
   router: { push: vi.fn(), replace: vi.fn() },
 }));
 
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { uid: mocks.ownerId }, userId: mocks.ownerId }) }));
+vi.mock("@/lib/services/auth-service", () => ({
+  AuthService: { getIdTokenWithRetry: async () => "fixture-token" },
+}));
+vi.mock("@/lib/services/connections-service", () => ({
+  ConnectionsService: {
+    listConnectionsPage: async () => ({ items: [], page: 1, hasMore: false, totalCount: 0 }),
+  },
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => mocks.router,
   useSearchParams: () => new URLSearchParams(),
@@ -31,8 +43,15 @@ vi.mock("@/lib/one-location/service", () => ({ OneLocationService: {
   getCircleOverview: (...args: unknown[]) => mocks.overview(...args),
   listCircleMembersPage: (...args: unknown[]) => mocks.members(...args),
   createNamedCircle: (...args: unknown[]) => mocks.create(...args),
+  updateNamedCircle: (...args: unknown[]) => mocks.update(...args),
   listNamedCircleEligibleConnectionsPage: (...args: unknown[]) => mocks.eligible(...args),
+  addNamedCircleMembers: (...args: unknown[]) => mocks.add(...args),
 } }));
+vi.mock("@/lib/services/circle-chat-service", () => ({ CircleChatService: {
+  inbox: (...args: unknown[]) => mocks.inbox(...args),
+  preview: (...args: unknown[]) => mocks.open(...args),
+} }));
+beforeEach(() => { mocks.inbox.mockResolvedValue({ items: [] }); mocks.open.mockResolvedValue({ text: "A group update" }); });
 vi.mock("@/components/connect/circles/circle-chat", () => ({
   CircleChat: ({ session, active = true }: { session: { circleId: string }; active?: boolean }) => {
     useEffect(() => {
@@ -57,6 +76,39 @@ function detail(id: string): OneLocationCircleDetail {
 }
 
 describe("CircleMessagesPane saved selection", () => {
+  it("shows an opened preview, timestamp and unread count from one inbox batch", async () => {
+    mocks.inbox.mockResolvedValue({ items: [{ circleId: "family", unreadCount: 3, latest: { id: "message", createdAt: "2026-12-22T10:00:00Z" } }] });
+    mocks.listCircles.mockResolvedValue([circle("family")]);
+    render(<CircleMessagesPane />);
+    expect(await screen.findByText("A group update")).toBeVisible();
+    expect(screen.getByLabelText("3 unread messages")).toBeVisible();
+    expect(document.querySelector('time[datetime="2026-12-22T10:00:00Z"]')).not.toBeNull();
+    expect(mocks.inbox).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains unread metadata when this device cannot open a historical preview", async () => {
+    mocks.inbox.mockResolvedValue({ items: [{ circleId: "family", unreadCount: 2, latest: { id: "old-message", createdAt: "2026-12-22T10:00:00Z" } }] });
+    mocks.open.mockRejectedValueOnce(new Error("Historical key unavailable"));
+    mocks.listCircles.mockResolvedValue([circle("family")]);
+    render(<CircleMessagesPane />);
+    expect(await screen.findByText("Encrypted message")).toBeVisible();
+    expect(screen.getByLabelText("2 unread messages")).toBeVisible();
+    expect(mocks.inbox).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes the preview and unread badge after a message-change signal", async () => {
+    const latest = { id: "message", createdAt: "2026-12-22T10:00:00Z" };
+    mocks.inbox.mockResolvedValue({ items: [{ circleId: "family", unreadCount: 3, latest }] });
+    mocks.listCircles.mockResolvedValue([circle("family")]);
+    render(<CircleMessagesPane />);
+    await screen.findByLabelText("3 unread messages");
+    mocks.open.mockResolvedValue({ text: "New group message" });
+    mocks.inbox.mockResolvedValue({ items: [{ circleId: "family", unreadCount: 0, latest }] });
+    act(() => dispatchCircleChatChanged("viewer", "family", { messagesChanged: true }));
+    expect(await screen.findByText("New group message")).toBeVisible();
+    expect(screen.queryByLabelText("3 unread messages")).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
     mocks.ownerId = "viewer";
     publishValidatedAuthSessionOwner("viewer");
@@ -67,6 +119,9 @@ describe("CircleMessagesPane saved selection", () => {
     });
     mocks.members.mockReset().mockImplementation(async ({ circleId }: { circleId: string }) => ({ items: detail(circleId).members, page: 1, hasMore: false, totalCount: 2 }));
     mocks.create.mockReset().mockImplementation(async ({ name }: { name: string }) => ({ ...detail("created-circle"), name }));
+    mocks.update.mockReset().mockImplementation(async ({ circleId, description }: { circleId: string; description: string | null }) => ({
+      ...detail(circleId), description, updatedAt: "2026-12-15T12:00:00Z",
+    }));
     mocks.eligible.mockReset().mockResolvedValue({ eligibleConnections: [], pendingInvites: [], remainingCapacity: 18, page: 1, hasMore: false, totalCount: 0 });
     window.sessionStorage.clear();
     mocks.listCircles.mockReset();
@@ -74,6 +129,57 @@ describe("CircleMessagesPane saved selection", () => {
     mocks.stopChat.mockClear();
   });
   afterEach(() => act(() => publishValidatedAuthSessionOwner(null)));
+
+  it("saves a Circle description in Messages and keeps the chat mounted", async () => {
+    mocks.listCircles.mockResolvedValue([circle("room")]);
+    render(<CircleMessagesPane active initialCircleId="room" />);
+    await screen.findByTestId("circle-chat");
+    fireEvent.click(screen.getByRole("button", { name: "Circle details", exact: true }));
+    const dialog = await screen.findByRole("dialog", { name: "Circle members" });
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Add description" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Circle description" }), { target: { value: "  Plans for next week  " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save", exact: true }));
+    await within(dialog).findByText("Plans for next week", { exact: true });
+    expect(mocks.update).toHaveBeenCalledWith({ vaultOwnerToken: "vault-token", circleId: "room", description: "Plans for next week" });
+    expect(mocks.stopChat).not.toHaveBeenCalled();
+    expect(mocks.router.push).not.toHaveBeenCalled();
+  });
+
+  it("preserves a description draft through refresh and lets Back cancel only the editor", async () => {
+    const save = vi.fn(async () => undefined);
+    const initial = { ...detail("room"), description: "Published" };
+    const view = render(<MessagesCircleDescription circle={initial} busy={false} onSave={save} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit description" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Circle description" }), { target: { value: "Unsaved draft" } });
+    view.rerender(<MessagesCircleDescription circle={{ ...initial, description: "Updated elsewhere" }} busy={false} onSave={save} />);
+    expect(screen.getByRole("textbox", { name: "Circle description" })).toHaveValue("Unsaved draft");
+    act(() => { expect(unwindBackLayer(ROUTES.ONE_MESSAGES, new URLSearchParams())).toBe(true); });
+    expect(screen.queryByRole("textbox", { name: "Circle description" })).toBeNull();
+    expect(screen.getByText("Updated elsewhere")).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
+    view.rerender(<MessagesCircleDescription circle={{ ...initial, viewerCapabilities: { ...initial.viewerCapabilities!, canManageCircle: false } }}
+      busy={false} onSave={save} />);
+    expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();
+  });
+
+  it("retires a description write before it can publish into a new vault epoch", async () => {
+    mocks.listCircles.mockResolvedValue([circle("room")]);
+    let finish!: (value: OneLocationCircleDetail) => void;
+    mocks.update.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<CircleMessagesPane active initialCircleId="room" />);
+    await screen.findByTestId("circle-chat");
+    fireEvent.click(screen.getByRole("button", { name: "Circle details", exact: true }));
+    const dialog = await screen.findByRole("dialog", { name: "Circle members" });
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Add description" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Circle description" }), { target: { value: "Retired draft" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save", exact: true }));
+    await waitFor(() => expect(finish).toBeDefined());
+    act(() => { advanceVaultSessionEpoch(); });
+    await act(async () => finish({ ...detail("room"), description: "Retired draft" }));
+    expect(screen.queryByText("Retired draft", { exact: true })).toBeNull();
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+    expect(mocks.router.push).not.toHaveBeenCalled();
+  });
 
   it("reopens a saved Circle only when its membership is returned", async () => {
     writeLastMessagesSelection("viewer", { lane: "circles", circleId: "circle-owned" });
@@ -262,6 +368,27 @@ describe("CircleMessagesPane saved selection", () => {
     expect(mocks.stopChat).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [["friend"], "success", "Added 1 of 2 people."],
+    [[], "warning", "No people were added."],
+  ] as const)("reports who was added from Messages: %j", async (added, kind, message) => {
+    const notice = vi.spyOn(toast, kind);
+    const announce = vi.spyOn(CacheSyncService, "onOneLocationStateMutated");
+    mocks.listCircles.mockResolvedValue([circle("room")]);
+    mocks.eligible.mockResolvedValue({ pendingInvites: [], remainingCapacity: 18, page: 1, hasMore: false, totalCount: 2,
+      eligibleConnections: [{ userId: "friend", displayName: "Friend" }, { userId: "former", displayName: "Former" }] });
+    mocks.add.mockResolvedValue({ added, invited: [], skipped: [], skippedReasons: {} });
+    render(<CircleMessagesPane active initialCircleId="room" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open room circle details" }));
+    fireEvent.click(await screen.findByRole("button", { name: /add people/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Select Friend" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select Former" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Add 2/ }));
+    await waitFor(() => expect(notice).toHaveBeenCalledWith(message, expect.any(Object)));
+    expect(announce).toHaveBeenCalledTimes(added.length);
+    notice.mockRestore(); announce.mockRestore();
+  });
+
   it("returns a member profile fallback to Messages while retaining the Circle chat", async () => {
     const matchMedia = window.matchMedia;
     const media = matchMedia(MEMBER_ACTIONS_SHEET_QUERY);
@@ -312,8 +439,9 @@ describe("CircleMessagesPane saved selection", () => {
     const create = await screen.findByRole("dialog", { name: "Create circle", exact: true });
     fireEvent.change(within(create).getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
     mocks.listCircles.mockRejectedValue(new Error("synthetic directory failure"));
-    fireEvent.click(within(create).getByRole("button", { name: "Next", exact: true }));
-    fireEvent.click(await within(create).findByRole("button", { name: "Add people later" }));
+    fireEvent.click(within(create).getByRole("button", { name: "Create circle", exact: true }));
+    expect(mocks.create).not.toHaveBeenCalled();
+    fireEvent.click(await within(create).findByRole("button", { name: "Create without people" }));
     expect(await within(create).findByRole("alert")).toHaveTextContent("Your circle was saved");
     expect(mocks.create).toHaveBeenCalledExactlyOnceWith({ vaultOwnerToken: "vault-token", name: "Roommates", kind: "family" });
     expect(screen.queryByTestId("circle-chat")).not.toBeInTheDocument();
@@ -326,21 +454,21 @@ describe("CircleMessagesPane saved selection", () => {
     expect(mocks.router.push).not.toHaveBeenCalled();
   });
 
-  it("uses Messages Back for the create people step before dismissing the saved draft", async () => {
+  it("uses Messages Back for the create people step and dismisses the unsaved draft", async () => {
     mocks.listCircles.mockResolvedValue([circle("room")]);
     render(<CircleMessagesPane active />);
     await screen.findByRole("button", { name: "room 2 members" });
     fireEvent.click(screen.getByRole("button", { name: "Create circle", exact: true }));
     const create = await screen.findByRole("dialog", { name: "Create circle", exact: true });
     fireEvent.change(within(create).getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(within(create).getByRole("button", { name: "Next", exact: true }));
-    await within(create).findByRole("button", { name: "Add people later" });
+    fireEvent.click(within(create).getByRole("button", { name: "Create circle", exact: true }));
+    await within(create).findByRole("button", { name: "Create without people" });
     act(() => { expect(unwindBackLayer(ROUTES.ONE_MESSAGES, new URLSearchParams())).toBe(true); });
     expect(within(create).getByRole("textbox", { name: "Circle name" })).toHaveValue("Roommates");
-    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.create).not.toHaveBeenCalled();
     act(() => { expect(unwindBackLayer(ROUTES.ONE_MESSAGES, new URLSearchParams())).toBe(true); });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.router.push).not.toHaveBeenCalled();
   });
 
@@ -376,12 +504,14 @@ describe("CircleMessagesPane saved selection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create circle", exact: true }));
     const create = await screen.findByRole("dialog", { name: "Create circle", exact: true });
     fireEvent.change(within(create).getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(within(create).getByRole("button", { name: "Next", exact: true }));
-    await within(create).findByRole("button", { name: "Add people later" });
-    await waitFor(() => expect(mocks.listCircles).toHaveBeenCalledTimes(2));
+    fireEvent.click(within(create).getByRole("button", { name: "Create circle", exact: true }));
+    const save = await within(create).findByRole("button", { name: "Create without people" });
+    expect(mocks.create).not.toHaveBeenCalled();
     let finish!: (items: OneLocationCircleSummary[]) => void;
-    mocks.listCircles.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    fireEvent.click(within(create).getByRole("button", { name: "Add people later" }));
+    mocks.listCircles
+      .mockResolvedValueOnce([circle("room"), saved])
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(save);
     await waitFor(() => expect(finish).toBeDefined());
     if (change === "auth") act(() => publishValidatedAuthSessionOwner(null));
     else view.rerender(<CircleMessagesPane active={false} />);
@@ -476,15 +606,27 @@ describe("CircleMessagesPane saved selection", () => {
   });
 
 
-  it("offers an Unlock One CTA when vault credentials are locked", async () => {
+  it("offers an Unlock your vault CTA when vault credentials are locked", async () => {
     const { VaultContext } = await import("@/lib/vault/vault-context");
     render(
       <VaultContext.Provider value={{ vaultOwnerToken: null, vaultKey: null } as never}>
         <CircleMessagesPane active />
       </VaultContext.Provider>,
     );
-    expect(screen.getByText("Unlock One to view your circles.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Unlock One" })).toBeEnabled();
+    expect(screen.getByText("Unlock your vault to view your circles.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unlock your vault" })).toBeEnabled();
   });
+
+
+it("retains the selected Circle across lane changes without restarting its chat", async () => {
+  mocks.listCircles.mockResolvedValue([circle("room")]);
+  const view = render(<CircleMessagesPane active initialCircleId="room" />);
+  await screen.findByTestId("circle-chat");
+  view.rerender(<CircleMessagesPane active={false} initialCircleId="room" />);
+  view.rerender(<CircleMessagesPane active initialCircleId="room" />);
+  expect(await screen.findByTestId("circle-chat")).toHaveTextContent("room");
+  expect(mocks.startChat).toHaveBeenCalledOnce();
+  expect(mocks.stopChat).not.toHaveBeenCalled();
+});
 
 });

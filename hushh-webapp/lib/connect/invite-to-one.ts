@@ -1,3 +1,4 @@
+import { oneInvitationOrigin } from "@/lib/one/app-origin";
 import { resolveShareableAppOrigin } from "@/lib/share/app-origin";
 import { INVITE_TO_ONE_PATH } from "@/lib/navigation/routes";
 
@@ -49,7 +50,7 @@ export const INVITE_TO_ONE_SHARE_TITLE = "Join me on One";
  * never usable here.
  */
 export function buildInviteToOneUrl(): string | null {
-  const origin = resolveShareableAppOrigin();
+  const origin = oneInvitationOrigin(resolveShareableAppOrigin());
   return origin ? `${origin}${INVITE_TO_ONE_PATH}` : null;
 }
 

@@ -13,7 +13,7 @@ import {
 } from "@/lib/agent/local-onboarding-actions";
 import { buildKaiMarketRoute, ROUTES } from "@/lib/navigation/routes";
 import { locationReviewActionForLegacyDirective, locationReviewForLegacyAction } from "@/lib/agent/main-chat-location-contract";
-import { listKaiActions } from "@/lib/kai/actions/kai-action-gateway";
+import { listKaiActions } from "@/lib/finance/actions/finance-action-gateway";
 import { runtimeState } from "./agent-action-runtime-fixture";
 
 describe("executeAgentGatewayAction", () => {

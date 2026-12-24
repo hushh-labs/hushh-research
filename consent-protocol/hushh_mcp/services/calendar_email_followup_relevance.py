@@ -59,6 +59,57 @@ DROP_DUPLICATE = "duplicate"
 DROP_NO_EVIDENCE = "missing_evidence"
 DROP_UNDATED_EVENT = "undated_scheduled_event"
 DROP_UNSUPPORTED_REPLACEMENT = "unsupported_replacement"
+DROP_BULK_OR_SPAM = "bulk_or_promotional_email"
+
+_MEETING_NOTIFICATION_ALLOWLIST = frozenset(
+    {
+        "calendar-notification@google.com",
+        "gemini-notes@google.com",
+        "meetings-noreply@google.com",
+    }
+)
+_AUTOMATED_SENDER_LOCAL = re.compile(
+    r"^(?:no[-_.]?reply|donotreply|do[-_.]?not[-_.]?reply|mailer[-_.]?daemon|newsletter|newsletters|promotions?|marketing|notifications?|alerts?|billing|offers?|deals?|digest|updates?)$",
+    re.IGNORECASE,
+)
+_SPAM_OR_OTP_SUBJECT = re.compile(
+    r"\b(?:one[- ]time password|verification code|security alert|sign[- ]in alert|otp\b|transaction alert|bank alert|account statement|limited[- ]time offer|flash sale|\d+%\s*off|unsubscribe|weekly newsletter|daily digest|promotional)\b",
+    re.IGNORECASE,
+)
+
+
+def is_bulk_or_spam_message(
+    *,
+    sender: str = "",
+    subject: str = "",
+    headers: dict[str, str] | None = None,
+) -> bool:
+    """Deterministic zero-spam guard for Calendar follow-up ingestion.
+
+    Blocks newsletters, marketing promotions, OTPs, bank alerts, and generic automated
+    notifications while admitting genuine Google Calendar / Meet notes recaps and human mail.
+    """
+    normalized_headers = {
+        str(k).strip().lower(): str(v).strip() for k, v in (headers or {}).items()
+    }
+    addr_match = re.search(r"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})", sender or "")
+    email_addr = addr_match.group(1).lower() if addr_match else ""
+    if email_addr in _MEETING_NOTIFICATION_ALLOWLIST:
+        return False
+    if normalized_headers.get("list-unsubscribe") or normalized_headers.get("list-id"):
+        return True
+    if normalized_headers.get("precedence", "").lower() in {"bulk", "list", "junk"}:
+        return True
+    if normalized_headers.get("auto-submitted", "").lower() in {
+        "auto-generated",
+        "auto-replied",
+    }:
+        return True
+    if email_addr:
+        local_part = email_addr.split("@", 1)[0]
+        if _AUTOMATED_SENDER_LOCAL.match(local_part):
+            return True
+    return bool(subject and _SPAM_OR_OTP_SUBJECT.search(subject))
 
 
 def surfaceable(
@@ -68,6 +119,9 @@ def surfaceable(
     responsibility: str,
     evidence_reason: str | None,
     dated: bool = True,
+    sender: str = "",
+    subject: str = "",
+    headers: dict[str, str] | None = None,
 ) -> str | None:
     """Return the reason a candidate must be dropped, or None to keep it.
 
@@ -76,6 +130,10 @@ def surfaceable(
     someone else. ``uncertain`` is kept out of the owner's list on purpose: an
     unexplained guess is exactly how a security notice reached the card.
     """
+    if (sender or subject or headers) and is_bulk_or_spam_message(
+        sender=sender, subject=subject, headers=headers
+    ):
+        return DROP_BULK_OR_SPAM
     if relevance != "actionable" or category not in CALENDAR_CATEGORIES:
         return DROP_NOT_RELEVANT
     if not (evidence_reason or "").strip():

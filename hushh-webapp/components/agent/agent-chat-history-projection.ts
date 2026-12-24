@@ -135,6 +135,9 @@ export function storedMessageToAgentMessage(
     role: message.role,
     text: displayText,
     ...(message.metadata?.locationChatProposal ? { locationChatProposal: message.metadata.locationChatProposal } : {}),
+    ...(Array.isArray(message.metadata?.locationChatProposals) && message.metadata.locationChatProposals.length
+      ? { locationChatProposals: message.metadata.locationChatProposals }
+      : {}),
     ...(attachments.length ? { attachments } : {}),
     structuredExperience: connectorRead,
     timestamp:

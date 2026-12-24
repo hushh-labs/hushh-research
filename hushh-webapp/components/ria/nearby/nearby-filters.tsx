@@ -14,8 +14,8 @@
 
 import { useState } from "react";
 
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
-import { MUTED_TEXT } from "@/lib/morphy-ux/tokens/surfaces";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
+import { MUTED_TEXT } from "@hushh/morphy/tokens/surfaces";
 import {
   NEARBY_LANES,
   NEARBY_RADIUS_OPTIONS_KM,

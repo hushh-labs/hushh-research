@@ -501,7 +501,7 @@ source confidence is not proof that a fact belongs to this person.
 | Shared values | Compact radius+6; header/item side16/20sm; value rows min44/px14/py8; Copy44mobile/36sm. Values align across masked/loading/ready. |
 | Global layers | Sheet scrim711/content712; Dialog scrim800/content801; header/close local z inside them. Native scene coordinates/provider prompt geometry remain separate. |
 
-Sources: [task CSS](../../lib/morphy-ux/ui/task-surfaces.module.css),
+Sources: [task CSS](../../packages/morphy/src/ui/task-surfaces.module.css),
 [settings surface](../../components/app-ui/settings-ui.tsx),
 [section preview](../../components/profile/pkm-data-manager.tsx),
 [Secrets](../../components/secrets/secret-items-panel.tsx),

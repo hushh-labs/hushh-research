@@ -15,7 +15,12 @@ import { Button } from "@/components/ui/button";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
 import type { usePuppyConversations } from "@/lib/agent/puppy-conversations";
 import { SavedPuppyPanel } from "./saved-puppy-panel";
-import { AgentDockPortal } from "@/components/agent/agent-dock";
+import { AgentDockExtrasPortal, AgentDockPortal } from "@/components/agent/agent-dock";
+import {
+  AgentAttachmentDraftTray,
+  AgentAttachmentLeadingControls,
+} from "@/components/agent/agent-attachment-composer";
+import type { AgentMediaAttachment, PendingChatAttachment } from "@/lib/agent/chat-attachments";
 import { useAuth } from "@/lib/firebase";
 import { AuthService } from "@/lib/services/auth-service";
 import { ApiService } from "@/lib/services/api-service";
@@ -33,6 +38,7 @@ type PuppySurfaceProps = {
   className?: string;
   conversations?: AgentChatConversation[];
   pickerHost?: HTMLDivElement | null;
+  onReturnToCloud?: () => void;
   history?: ReturnType<typeof usePuppyConversations>;
   activeConversationId?: string | null;
   onCreateConversation?: () => void;
@@ -40,6 +46,15 @@ type PuppySurfaceProps = {
   active?: boolean;
   sharedDock?: boolean;
   composerDisabled?: boolean;
+  vaultUnlocked?: boolean;
+  vaultKey?: string | null;
+  vaultOwnerToken?: string | null;
+  pendingReferenceAttachments?: readonly PendingChatAttachment[];
+  readyReferenceAttachments?: readonly AgentMediaAttachment[];
+  onSelectReferenceFile?: (attachment: AgentMediaAttachment) => void;
+  onRemoveReferenceAttachment?: (localId: string) => void;
+  onClearReferenceAttachments?: () => void;
+  onRequireVault?: () => void;
 };
 
 /** Placement is checked before either the local bridge or remote relay mounts. */
@@ -138,7 +153,7 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
         <p role="status">Couldn’t check your agent.</p>
         <Button variant="ghost" onClick={() => setAttempt(value => value + 1)}>Try again</Button>
       </div>}
-      <PuppyChatSurface key={status.hushhId} {...props} sandbox={status.hostingMode === "hussh_pods"}
+      <PuppyChatSurface key={status.hushhId} {...props} ownerId={ownerId} sandbox={status.hostingMode === "hussh_pods"}
         composerDisabled={props.composerDisabled || checking || failed} />
     </>;
   }
@@ -181,7 +196,7 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
  * strip whether or not anything is open, see `PuppyMachineSheet`.
  */
 function PuppyChatSurface({
-  sandbox, pickerHost, history,
+  sandbox, pickerHost, onReturnToCloud, history,
   className,
   active = true,
   sharedDock = false,
@@ -189,7 +204,17 @@ function PuppyChatSurface({
   conversations,
   activeConversationId,
   onCreateConversation,
-}: PuppySurfaceProps & { sandbox: boolean }) {
+  ownerId,
+  vaultUnlocked = false,
+  vaultKey = null,
+  vaultOwnerToken = null,
+  pendingReferenceAttachments = [],
+  readyReferenceAttachments = [],
+  onSelectReferenceFile,
+  onRemoveReferenceAttachment,
+  onClearReferenceAttachments,
+  onRequireVault,
+}: PuppySurfaceProps & { sandbox: boolean; ownerId?: string }) {
   const link = usePuppyLink();
   // A deployed frontend's loopback is its Cloud Run container, never the
   // owner's Mac. Resolve after hydration so server and client render agree.
@@ -204,11 +229,45 @@ function PuppyChatSurface({
   // On a deployed origin the readings control shares the chat's header row,
   // so the chat opens on one quiet line instead of two stacked strips.
   const sheet = <PuppyMachineSheet ribbon active={active && !composerDisabled} />;
+  const wikiAttachControls = onSelectReferenceFile ? (
+    <AgentAttachmentLeadingControls
+      wikiOnly
+      popoverAlign="end"
+      disabled={composerDisabled || !active}
+      vaultUnlocked={vaultUnlocked}
+      ownerId={ownerId}
+      vaultKey={vaultKey}
+      vaultOwnerToken={vaultOwnerToken}
+      attachmentCount={pendingReferenceAttachments.length}
+      onSelectLocalFiles={() => undefined}
+      onSelectOneFile={onSelectReferenceFile}
+      onRequireVault={onRequireVault}
+    />
+  ) : undefined;
   const panel = (activePanel: boolean, panelClassName?: string) =>
     localBridge === null ? null : localBridge ? (
-      <HermesChatPanel active={activePanel} sharedDock={sharedDock} composerDisabled={composerDisabled || !activePanel} accessory={sheet} className={panelClassName} />
+      <HermesChatPanel
+        active={activePanel}
+        sharedDock={sharedDock}
+        composerDisabled={composerDisabled || !activePanel}
+        accessory={sheet}
+        className={panelClassName}
+        referenceAttachments={readyReferenceAttachments}
+        onClearReferenceAttachments={onClearReferenceAttachments}
+        leadingControls={wikiAttachControls}
+      />
     ) : (
-      <PrivatePuppyInferencePanel active={activePanel} sharedDock={sharedDock} className={panelClassName} pickerHost={pickerHost} accessory={sheet} composerDisabled={composerDisabled || !activePanel} />
+      <PrivatePuppyInferencePanel
+        active={activePanel}
+        sharedDock={sharedDock}
+        className={panelClassName}
+        pickerHost={pickerHost} onReturnToCloud={onReturnToCloud}
+        accessory={sheet}
+        composerDisabled={composerDisabled || !activePanel}
+        referenceAttachments={readyReferenceAttachments}
+        onClearReferenceAttachments={onClearReferenceAttachments}
+        leadingControls={wikiAttachControls}
+      />
     );
   return (
     <div
@@ -263,12 +322,23 @@ function PuppyChatSurface({
           >{null}</AgentDockPortal>
           {history?.error ? <div data-puppy-chat-notice={sharedDock || undefined} role="status" className="p-4 text-sm">{history.error}
             <Button variant="ghost" onClick={history.refresh}>Try again</Button></div> : null}
+          {active && pendingReferenceAttachments.length > 0 && onRemoveReferenceAttachment ? (
+            <AgentDockExtrasPortal enabled={sharedDock} active={active}>
+              <AgentAttachmentDraftTray
+                attachments={pendingReferenceAttachments}
+                onRemove={onRemoveReferenceAttachment}
+              />
+            </AgentDockExtrasPortal>
+          ) : null}
           {history?.owner ? history.conversations.filter(row => row.id === activeConversationId || running.includes(row.id)).map(row => {
             const selected = row.id === activeConversationId;
             return <SavedPuppyPanel key={row.id} owner={history.owner!} row={row} onSaved={history.saved}
               refresh={history.refresh} onBusy={onBusy} conversationId={row.id} active={active && selected}
               sharedDock={sharedDock} composerDisabled={composerDisabled || !active || !selected}
-              accessory={selected && pickerHost === undefined ? sheet : undefined} pickerHost={pickerHost} className={cn(!selected && "hidden")} />;
+              referenceAttachments={readyReferenceAttachments}
+              onClearReferenceAttachments={onClearReferenceAttachments}
+              leadingControls={wikiAttachControls}
+              accessory={selected && pickerHost === undefined ? sheet : undefined} pickerHost={pickerHost} onReturnToCloud={onReturnToCloud} className={cn(!selected && "hidden")} />;
           }) : conversations === undefined ? panel(active) : (
             <>
               {conversations.length === 0 ? (
@@ -282,17 +352,23 @@ function PuppyChatSurface({
                   active={active && activeConversationId === conversation.id}
                   sharedDock={sharedDock}
                   composerDisabled={composerDisabled || !active || activeConversationId !== conversation.id}
+                  referenceAttachments={readyReferenceAttachments}
+                  onClearReferenceAttachments={onClearReferenceAttachments}
+                  leadingControls={wikiAttachControls}
                   accessory={activeConversationId === conversation.id ? sheet : undefined}
                   className={cn(activeConversationId !== conversation.id && "hidden")}
                 />
               ) : (
                 <PrivatePuppyInferencePanel
-                  pickerHost={pickerHost}
+                  pickerHost={pickerHost} onReturnToCloud={onReturnToCloud}
                   key={conversation.id}
                   conversationId={conversation.id}
                   active={active && activeConversationId === conversation.id}
                   sharedDock={sharedDock}
                   composerDisabled={composerDisabled || !active || activeConversationId !== conversation.id}
+                  referenceAttachments={readyReferenceAttachments}
+                  onClearReferenceAttachments={onClearReferenceAttachments}
+                  leadingControls={wikiAttachControls}
                   accessory={activeConversationId === conversation.id ? sheet : undefined}
                   className={cn(activeConversationId !== conversation.id && "hidden")}
                 />

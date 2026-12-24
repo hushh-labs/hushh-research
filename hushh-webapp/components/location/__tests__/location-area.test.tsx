@@ -30,7 +30,7 @@ vi.mock("@/hooks/use-auth", () => ({
 vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ vaultOwnerToken: "vault-token", vaultKey: "key" }),
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: harness.toast }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: harness.toast }));
 
 const { stub } = vi.hoisted(() => ({
   stub: (id: string) =>

@@ -1,0 +1,1249 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hushh
+"""Backup CI compute: run the same Linux lanes on Cloud Build.
+
+GitHub Actions stays the only verdict issuer. When the repository variable
+``CI_COMPUTE_BACKEND`` asks for it, ``ci.yml`` skips its Linux lane jobs and one
+coordinator job runs the *same job definitions* (same SHA, same env, same
+steps) as Cloud Build builds, then reports one result per lane job to
+``CI Status Gate``. Developers can pre-run the same builds with their own
+Google access (``./bin/hushh ci cloudbuild``); the coordinator adopts a
+matching successful build instead of running it again.
+
+Rules: docs/operations/ci/cloud-build-compute-mirror.md
+"""
+
+# Commands and URLs below are fixed CI tool invocations and https endpoints.
+# ruff: noqa: S603, S310
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime as dt
+import hashlib
+import http.client
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping, Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gha_workflow as gha  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+POLICY_PATH = ROOT / "config" / "ci-governance.json"
+WORKFLOW_PATH = ROOT / ".github" / "workflows" / "ci.yml"
+CLOUDBUILD_CONFIG = ROOT / "deploy" / "ci.cloudbuild.yaml"
+POLICY_KEY = "ci_compute_backend"
+
+MODES = ("github", "cloudbuild", "auto", "shadow")
+OFFLOAD_EVENTS = ("pull_request", "merge_group")
+ACTIVE = frozenset({"QUEUED", "PENDING", "WORKING"})
+INFRA_FAILURE = frozenset({"TIMEOUT", "CANCELLED", "INTERNAL_ERROR", "EXPIRED"})
+TAG_RE = re.compile(r"^[\w][\w.-]{0,127}$")
+NEEDS_REF = re.compile(r"needs(?:\['([\w-]+)'\]|\.([\w-]+))\.outputs(?:\.([\w-]+)|\['([\w-]+)'\])")
+
+
+# ---------------------------------------------------------------------------
+# Policy (config/ci-governance.json -> ci_compute_backend)
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Policy:
+    raw: Mapping[str, Any]
+    project: str
+    region: str
+    worker_pool: str
+    fallback_machine_type: str
+    worker_service_account: str
+    submitter_service_account: str
+    workload_identity_provider: str
+    logs_bucket: str
+    developer_group: str
+    repository: str
+    lanes: tuple[str, ...]
+    lane_image: str
+    queued_jobs_threshold: int
+    oldest_queued_seconds_threshold: int
+    running_plus_planned_threshold: int
+    runner_label_prefix: str
+    max_runs_inspected: int
+    max_ongoing_builds: int
+    max_infra_retries: int
+    poll_seconds: int
+    bootstrap_slack_minutes: int
+    developer_needs: Mapping[str, Mapping[str, str]]
+    developer_unit_shards: tuple[str, ...]
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, Any]) -> "Policy":
+        auto = raw["auto"]
+        lanes = tuple(raw["lanes"])
+        if not lanes or len(set(lanes)) != len(lanes):
+            raise ValueError("ci_compute_backend.lanes must be unique and non-empty")
+        return cls(
+            raw=raw,
+            project=raw["project"],
+            region=raw["region"],
+            worker_pool=raw.get("worker_pool", ""),
+            fallback_machine_type=raw["fallback_machine_type"],
+            worker_service_account=raw["worker_service_account"],
+            submitter_service_account=raw["submitter_service_account"],
+            workload_identity_provider=raw["workload_identity_provider"],
+            logs_bucket=raw["logs_bucket"],
+            developer_group=raw["developer_group"],
+            repository=raw["repository"],
+            lanes=lanes,
+            lane_image=raw["lane_image"],
+            queued_jobs_threshold=int(auto["queued_jobs_threshold"]),
+            oldest_queued_seconds_threshold=int(auto["oldest_queued_seconds_threshold"]),
+            running_plus_planned_threshold=int(auto["running_plus_planned_threshold"]),
+            runner_label_prefix=auto["runner_label_prefix"],
+            max_runs_inspected=int(auto["max_runs_inspected"]),
+            max_ongoing_builds=int(raw["quota"]["max_ongoing_builds"]),
+            max_infra_retries=int(raw["retry"]["max_infra_retries"]),
+            poll_seconds=int(raw["poll_seconds"]),
+            bootstrap_slack_minutes=int(raw["bootstrap_slack_minutes"]),
+            developer_needs=raw["developer_defaults"]["needs"],
+            developer_unit_shards=tuple(raw["developer_defaults"]["unit_shards"]),
+        )
+
+
+def load_policy(path: Path = POLICY_PATH) -> Policy:
+    return Policy.from_mapping(json.loads(path.read_text(encoding="utf-8"))[POLICY_KEY])
+
+
+def config_digest(cloudbuild_config: bytes, policy: Policy) -> str:
+    """Everything outside the tested SHA that shapes a lane build."""
+    digest = hashlib.sha256()
+    digest.update(cloudbuild_config)
+    digest.update(json.dumps(policy.raw, sort_keys=True, separators=(",", ":")).encode())
+    return digest.hexdigest()[:16]
+
+
+# ---------------------------------------------------------------------------
+# Lanes: selected by evaluating ci.yml's own job conditions
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True, order=True)
+class Lane:
+    job: str
+    shard: str = ""
+
+    @property
+    def id(self) -> str:
+        return f"{self.job}@{self.shard}" if self.shard else self.job
+
+    @property
+    def tag(self) -> str:
+        return "ln-" + self.id.replace("@", "-").replace("/", "of")
+
+
+def _github_context(event: str) -> dict[str, Any]:
+    return {"event_name": event, "event": {}, "base_ref": "", "ref": "", "sha": ""}
+
+
+def selection_context(
+    needs: Mapping[str, Mapping[str, Any]], event: str, inputs: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Context in which ci.yml evaluates a lane's ``if:`` on GitHub compute."""
+    rendered: dict[str, dict[str, Any]] = {
+        name: {"result": "success", "outputs": dict(outputs)} for name, outputs in needs.items()
+    }
+    rendered.setdefault("preflight-gate", {"result": "success", "outputs": {}})
+    # Lane selection is the GitHub-compute answer; offload is decided separately.
+    rendered["preflight-gate"]["outputs"]["compute"] = "github"
+    return {
+        "needs": rendered,
+        "inputs": dict(inputs or {}),
+        "github": _github_context(event),
+        "vars": {},
+        "env": {},
+    }
+
+
+def select_lanes(
+    workflow: Mapping[str, Any],
+    policy: Policy,
+    needs: Mapping[str, Mapping[str, Any]],
+    event: str,
+    inputs: Mapping[str, Any] | None = None,
+) -> list[Lane]:
+    ctx = selection_context(needs, event, inputs)
+    status = {
+        "cancelled": lambda: False,
+        "always": lambda: True,
+        "success": lambda: True,
+        "failure": lambda: False,
+    }
+    lanes: list[Lane] = []
+    for job_id in policy.lanes:
+        job = workflow["jobs"][job_id]
+        if not gha.truthy(gha.evaluate(job.get("if", "success()"), ctx, status=status)):
+            continue
+        matrix = (job.get("strategy") or {}).get("matrix")
+        if matrix is None:
+            lanes.append(Lane(job_id))
+            continue
+        expanded = gha.render_value(matrix, ctx)
+        if isinstance(expanded, str):
+            expanded = json.loads(expanded)
+        if set(expanded) != {"shard"}:
+            raise ValueError(f"{job_id}: only a single 'shard' matrix axis is mirrored")
+        lanes.extend(Lane(job_id, str(shard)) for shard in expanded["shard"])
+    return lanes
+
+
+def referenced_needs(job: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """Needs outputs a job reads in its env/steps (selection and matrix excluded:
+    the coordinator decides membership and the shard is part of the lane id)."""
+    body = {key: value for key, value in job.items() if key not in ("if", "strategy")}
+    found = set()
+    for expression in gha.references(body):
+        for match in NEEDS_REF.finditer(expression):
+            found.add((match.group(1) or match.group(2), match.group(3) or match.group(4)))
+    return sorted(found)
+
+
+# ---------------------------------------------------------------------------
+# Facts, idempotency key and tags
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Facts:
+    """The event facts a lane build needs; identical inputs give the same key."""
+
+    event: str
+    sha: str
+    base_sha: str
+    base_ref: str
+    pr: str
+    pr_head_sha: str
+    repository: str
+    needs: Mapping[str, Mapping[str, str]]
+
+    def lane_payload(
+        self, lane: Lane, workflow: Mapping[str, Any], *, origin: str, run_id: str, run_attempt: str
+    ) -> dict[str, Any]:
+        job = workflow["jobs"][lane.job]
+        relevant: dict[str, dict[str, str]] = {}
+        for need, output in referenced_needs(job):
+            relevant.setdefault(need, {})[output] = str(self.needs.get(need, {}).get(output, ""))
+        return {
+            "event": self.event,
+            "sha": self.sha,
+            "base_sha": self.base_sha,
+            "base_ref": self.base_ref,
+            "pr": self.pr,
+            "pr_head_sha": self.pr_head_sha,
+            "repository": self.repository,
+            "job": lane.job,
+            "shard": lane.shard,
+            "needs": relevant,
+            "origin": origin,
+            "run_id": run_id,
+            "run_attempt": run_attempt,
+        }
+
+
+KEY_FIELDS = ("event", "sha", "base_sha", "base_ref", "repository", "job", "shard", "needs")
+
+
+def idempotency_key(payload: Mapping[str, Any], cfg: str) -> str:
+    material = {name: payload[name] for name in KEY_FIELDS}
+    material["cfg"] = cfg
+    blob = json.dumps(material, sort_keys=True, separators=(",", ":")).encode()
+    return "ck-" + hashlib.sha256(blob).hexdigest()[:40]
+
+
+def lane_tags(lane: Lane, payload: Mapping[str, Any], key: str) -> list[str]:
+    tags = [
+        "hussh-ci",
+        key,
+        f"sha-{payload['sha']}",
+        f"ev-{payload['event']}",
+        lane.tag,
+        f"origin-{payload['origin']}",
+    ]
+    if payload.get("pr"):
+        tags.append(f"pr-{payload['pr']}")
+    if payload["origin"] == "github":
+        tags.append(f"run-{payload['run_id']}-a{payload['run_attempt']}")
+        tags.append(f"att-{payload['run_attempt']}")
+    bad = [tag for tag in tags if not TAG_RE.match(tag)]
+    if bad:
+        raise ValueError(f"Invalid Cloud Build tags: {bad}")
+    return tags
+
+
+# ---------------------------------------------------------------------------
+# Decisions (pure, unit tested)
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class QueueStats:
+    queued_jobs: int
+    oldest_queued_seconds: float
+    in_progress_jobs: int = 0
+
+
+@dataclass(frozen=True)
+class Decision:
+    backend: str
+    reason: str
+
+
+def decide_backend(
+    mode: str,
+    *,
+    event: str,
+    fork: bool,
+    exact_source: bool,
+    lanes_needed: int,
+    auth_ok: bool,
+    ongoing_builds: int | None,
+    queue: QueueStats | None,
+    policy: Policy,
+) -> Decision:
+    """Pick where this run's Linux lanes execute. Every doubt resolves to GitHub."""
+    mode = (mode or "github").strip().lower()
+    if mode not in MODES:
+        return Decision("github", f"unknown mode '{mode}'")
+    if mode == "github":
+        return Decision("github", "switch is github")
+    if event not in OFFLOAD_EVENTS:
+        return Decision("github", f"{event} runs stay on GitHub")
+    if exact_source:
+        return Decision("github", "exact-source qualification stays on GitHub")
+    if fork:
+        return Decision("github", "fork pull requests cannot obtain cloud credentials")
+    if lanes_needed <= 0:
+        return Decision("github", "no Linux lane selected")
+    if not auth_ok or ongoing_builds is None:
+        return Decision("github", "Cloud Build authentication or inventory unavailable")
+    if ongoing_builds + lanes_needed > policy.max_ongoing_builds:
+        return Decision(
+            "github",
+            f"Cloud Build ceiling: {ongoing_builds} ongoing + "
+            f"{lanes_needed} needed > {policy.max_ongoing_builds}",
+        )
+    if mode == "shadow":
+        return Decision("shadow", "shadow: GitHub verdict, Cloud Build compared")
+    if mode == "cloudbuild":
+        return Decision("cloudbuild", "switch is cloudbuild")
+    if queue is None:
+        return Decision("github", "auto: GitHub queue depth unavailable")
+    if queue.queued_jobs >= policy.queued_jobs_threshold:
+        return Decision(
+            "cloudbuild",
+            f"auto: {queue.queued_jobs} queued Linux jobs >= {policy.queued_jobs_threshold}",
+        )
+    if queue.oldest_queued_seconds >= policy.oldest_queued_seconds_threshold:
+        return Decision(
+            "cloudbuild", f"auto: oldest queued job waited {int(queue.oldest_queued_seconds)}s"
+        )
+    projected = queue.in_progress_jobs + queue.queued_jobs + lanes_needed
+    if projected > policy.running_plus_planned_threshold:
+        return Decision(
+            "cloudbuild",
+            f"auto: projected Linux jobs {projected} > {policy.running_plus_planned_threshold}",
+        )
+    return Decision(
+        "github",
+        f"auto: queue healthy ({queue.queued_jobs} queued, oldest "
+        f"{int(queue.oldest_queued_seconds)}s)",
+    )
+
+
+@dataclass(frozen=True)
+class BuildRecord:
+    id: str
+    status: str
+    create_time: str
+    attempt: str = ""
+    origin: str = ""
+
+
+@dataclass(frozen=True)
+class Action:
+    kind: str  # adopt | attach | submit | fail
+    build_id: str = ""
+    reason: str = ""
+
+
+def decide_adoption(
+    builds: Sequence[BuildRecord], *, run_attempt: str, max_infra_retries: int
+) -> Action:
+    """Same key builds: reuse success, join running, retry infra failures once."""
+    ordered = sorted(builds, key=lambda b: b.create_time, reverse=True)
+    for build in ordered:
+        if build.status == "SUCCESS":
+            return Action("adopt", build.id, "a matching build already succeeded")
+    for build in ordered:
+        if build.status in ACTIVE:
+            return Action("attach", build.id, "a matching build is running")
+    if not ordered:
+        return Action("submit", reason="no matching build")
+    newest = ordered[0]
+    if newest.status == "FAILURE":
+        already = any(b.origin == "github" and b.attempt == run_attempt for b in ordered)
+        if run_attempt not in ("", "1") and not already:
+            return Action("submit", reason=f"explicit GitHub re-run attempt {run_attempt}")
+        return Action("fail", newest.id, "a matching build failed its checks")
+    infra = sum(1 for b in ordered if b.status in INFRA_FAILURE)
+    if newest.status in INFRA_FAILURE and infra <= max_infra_retries:
+        return Action("submit", reason=f"infrastructure {newest.status}; retry {infra}")
+    return Action("fail", newest.id, f"{newest.status} after {infra} infrastructure attempts")
+
+
+def conclusion_for(status: str) -> str:
+    if status == "SUCCESS":
+        return "success"
+    if status == "CANCELLED":
+        return "cancelled"
+    return "failure"
+
+
+def aggregate(results: Mapping[str, str]) -> dict[str, str]:
+    """Collapse lane ids (job@shard) to job results the way GitHub does for a matrix."""
+    grouped: dict[str, list[str]] = {}
+    for lane_id, result in results.items():
+        grouped.setdefault(lane_id.split("@", 1)[0], []).append(result)
+    out = {}
+    for job, values in grouped.items():
+        if "failure" in values:
+            out[job] = "failure"
+        elif "cancelled" in values:
+            out[job] = "cancelled"
+        else:
+            out[job] = "success"
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Cloud Build REST client (stdlib only; token from the caller's own identity)
+# ---------------------------------------------------------------------------
+Opener = Callable[[urllib.request.Request], Any]
+
+
+def _http_diagnostic(error: urllib.error.HTTPError, token: str) -> str:
+    """Keep only Google's status and a bounded, single-line public diagnostic."""
+    try:
+        with error:
+            body = json.loads(error.read(16384))
+    except (OSError, ValueError, RecursionError, http.client.HTTPException):
+        return "unreadable or truncated error body"
+    detail = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(detail, dict):
+        return "unrecognized error body"
+    status = detail.get("status")
+    message = detail.get("message")
+    # Discard nested details and suppress messages containing credential markers.
+    if not isinstance(status, str) or not re.fullmatch(r"[A-Z_]{1,48}", status):
+        status = "UNKNOWN"
+    if not isinstance(message, str):
+        message = ""
+    if token:
+        message = message.replace(token, "[redacted]")
+        status = status.replace(token, "[redacted]")
+    message = " ".join(message.split())
+    if not message.isprintable() or re.search(
+        r"(?i)bearer|authorization|credential|token|password|secret|private.key|api.?key|"
+        r"signature|cookie|https?://|ya29\.|gh[pousr]_|github_pat_|AIza|eyJ|[a-z0-9_+=-]{40,}",
+        message,
+    ):
+        message = "[sensitive message withheld]"
+    return f"{status} {message[:512]}".strip()
+
+
+class CloudBuildApi:
+    def __init__(
+        self, project: str, region: str, token: Callable[[], str], opener: Opener | None = None
+    ) -> None:
+        self.project = project
+        self.region = region
+        self._token = token
+        self._open = opener or (lambda request: urllib.request.urlopen(request, timeout=60))
+        self.base = (
+            f"https://cloudbuild.googleapis.com/v1/projects/{project}/locations/{region}/builds"
+        )
+
+    def _call(self, method: str, url: str, body: Any = None) -> Any:
+        token = self._token()
+        data = json.dumps(body).encode() if body is not None else None
+        request = urllib.request.Request(
+            url,
+            data=data,
+            method=method,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with self._open(request) as response:
+                raw = response.read()
+        except urllib.error.HTTPError as error:
+            diagnostic = _http_diagnostic(error, token)
+            print(f"Cloud Build {method} HTTP {error.code}: {diagnostic}", file=sys.stderr)
+            raise
+        return json.loads(raw) if raw else {}
+
+    def create(self, build: Mapping[str, Any]) -> str:
+        operation = self._call("POST", self.base, build)
+        return operation["metadata"]["build"]["id"]
+
+    def list_builds(self, filter_expr: str, page_size: int = 50) -> list[dict[str, Any]]:
+        query = urllib.parse.urlencode({"filter": filter_expr, "pageSize": page_size})
+        return self._call("GET", f"{self.base}?{query}").get("builds", [])
+
+    def get(self, build_id: str) -> dict[str, Any]:
+        return self._call("GET", f"{self.base}/{build_id}")
+
+    def cancel(self, build_id: str) -> None:
+        self._call("POST", f"{self.base}/{build_id}:cancel", {})
+
+    def ongoing(self) -> int:
+        return len(self.list_builds('status="WORKING" OR status="QUEUED"', page_size=200))
+
+    def missing_permissions(self, permissions: Sequence[str]) -> list[str]:
+        url = (
+            f"https://cloudresourcemanager.googleapis.com/v1/projects/"
+            f"{self.project}:testIamPermissions"
+        )
+        granted = set(
+            self._call("POST", url, {"permissions": list(permissions)}).get("permissions", [])
+        )
+        return [name for name in permissions if name not in granted]
+
+    def read_object(self, bucket: str, name: str) -> bytes | None:
+        url = (
+            f"https://storage.googleapis.com/storage/v1/b/{bucket}/o/"
+            f"{urllib.parse.quote(name, safe='')}?alt=media"
+        )
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {self._token()}"})
+        try:
+            with self._open(request) as response:
+                return response.read()
+        except urllib.error.HTTPError:
+            return None
+
+
+def record_of(build: Mapping[str, Any]) -> BuildRecord:
+    tags = build.get("tags", [])
+    attempt = next((t[4:] for t in tags if t.startswith("att-")), "")
+    origin = next((t[7:] for t in tags if t.startswith("origin-")), "")
+    return BuildRecord(
+        build["id"], build.get("status", ""), build.get("createTime", ""), attempt, origin
+    )
+
+
+STEP_FIELDS = (
+    "name",
+    "id",
+    "entrypoint",
+    "args",
+    "env",
+    "dir",
+    "script",
+    "secretEnv",
+    "volumes",
+    "waitFor",
+    "timeout",
+    "allowFailure",
+    "allowExitCodes",
+    "automapSubstitutions",
+)
+
+
+def normalize_steps(steps: Any) -> list[dict[str, Any]]:
+    """Comparable step definitions (drops server-added status and timing fields)."""
+    return [
+        {name: step.get(name) for name in STEP_FIELDS if step.get(name) not in (None, [], "")}
+        for step in (steps or [])
+    ]
+
+
+def build_trust_problems(
+    build: Mapping[str, Any],
+    *,
+    policy: Policy,
+    config: Mapping[str, Any],
+    payload: Mapping[str, Any],
+) -> list[str]:
+    """Why an existing build must not be reused for ``payload``; empty means trusted.
+
+    Labels are only an index: anyone allowed to create builds can label one.
+    A build counts only if it ran as the worker identity, with the canonical
+    steps from the trusted base config, for exactly the requested inputs.
+    """
+    problems = []
+    account = str(build.get("serviceAccount", "")).rsplit("/", 1)[-1]
+    if account != policy.worker_service_account:
+        problems.append(f"service account {account or 'default'} is not the CI worker")
+    if normalize_steps(build.get("steps")) != normalize_steps(config.get("steps")):
+        problems.append("steps differ from the base branch deploy/ci.cloudbuild.yaml")
+    if build.get("availableSecrets") or build.get("secrets"):
+        problems.append("build requests secrets")
+    if build.get("source"):
+        problems.append("build carries uploaded source")
+    if (build.get("options") or {}).get("env"):
+        problems.append("build sets options.env")
+    if build.get("logsBucket") != f"gs://{policy.logs_bucket}/logs":
+        problems.append("logs bucket differs")
+    subs = build.get("substitutions") or {}
+    expected = {
+        "_SHA": payload["sha"],
+        "_BASE_SHA": payload["base_sha"],
+        "_PR": payload.get("pr", ""),
+        "_RESULTS_BUCKET": policy.logs_bucket,
+    }
+    for name, value in expected.items():
+        if subs.get(name, "") != value:
+            problems.append(f"{name} does not match")
+    if subs.get("_LANE_IMAGE") != policy.lane_image:
+        problems.append("lane image differs")
+    try:
+        facts = json.loads(base64.b64decode(subs.get("_FACTS_B64", ""), validate=True))
+    except (ValueError, TypeError):
+        return problems + ["lane facts unreadable"]
+    if facts.get("event") != payload["event"]:
+        problems.append(f"built for {facts.get('event')}, requested {payload['event']}")
+    for name in KEY_FIELDS:
+        if name != "event" and facts.get(name) != payload[name]:
+            problems.append(f"lane fact {name} does not match")
+    return problems
+
+
+def trusted_records(
+    builds: Iterable[Mapping[str, Any]],
+    *,
+    policy: Policy,
+    config: Mapping[str, Any],
+    payload: Mapping[str, Any],
+    notes: list[str] | None = None,
+) -> list[BuildRecord]:
+    records = []
+    for build in builds:
+        problems = build_trust_problems(build, policy=policy, config=config, payload=payload)
+        if problems:
+            message = f"ignored build {build.get('id', '?')}: {'; '.join(problems)}"
+            print(message, file=sys.stderr)
+            if notes is not None:
+                notes.append(message)
+            continue
+        records.append(record_of(build))
+    return records
+
+
+def gcloud_token(adc: bool) -> Callable[[], str]:
+    command = (
+        ["gcloud", "auth", "application-default", "print-access-token"]
+        if adc
+        else ["gcloud", "auth", "print-access-token"]
+    )
+    cache: dict[str, Any] = {}
+
+    def token() -> str:
+        if not cache or time.time() - cache["at"] > 1800:
+            cache["value"] = subprocess.run(
+                command, check=True, capture_output=True, text=True
+            ).stdout.strip()
+            cache["at"] = time.time()
+        return cache["value"]
+
+    return token
+
+
+def build_body(
+    policy: Policy,
+    config: Mapping[str, Any],
+    payload: Mapping[str, Any],
+    tags: Sequence[str],
+    timeout_minutes: int,
+) -> dict[str, Any]:
+    """One lane build. Always the dedicated worker identity, never the default SA."""
+    options: dict[str, Any] = dict(config.get("options") or {})
+    options["logging"] = "GCS_ONLY"
+    if policy.worker_pool:
+        options["pool"] = {"name": policy.worker_pool}
+        options.pop("machineType", None)
+    else:
+        options["machineType"] = policy.fallback_machine_type
+    facts = base64.b64encode(json.dumps(payload, sort_keys=True).encode()).decode()
+    return {
+        "steps": config["steps"],
+        "timeout": f"{(timeout_minutes + policy.bootstrap_slack_minutes) * 60}s",
+        "options": options,
+        "substitutions": {
+            "_SHA": payload["sha"],
+            "_BASE_SHA": payload["base_sha"],
+            "_PR": payload.get("pr", ""),
+            "_FACTS_B64": facts,
+            "_LANE_IMAGE": policy.lane_image,
+            "_RESULTS_BUCKET": policy.logs_bucket,
+        },
+        "tags": list(tags),
+        "serviceAccount": (
+            f"projects/{policy.project}/serviceAccounts/{policy.worker_service_account}"
+        ),
+        "logsBucket": f"gs://{policy.logs_bucket}/logs",
+    }
+
+
+def console_url(policy: Policy, build_id: str) -> str:
+    return (
+        f"https://console.cloud.google.com/cloud-build/builds;region={policy.region}/"
+        f"{build_id}?project={policy.project}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# GitHub queue depth (auto mode)
+# ---------------------------------------------------------------------------
+def github_get(path: str, token: str) -> Any:
+    request = urllib.request.Request(
+        f"https://api.github.com/{path}",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=8) as response:
+        return json.loads(response.read())
+
+
+def _parse_time(value: str) -> dt.datetime:
+    return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def queue_stats(jobs: Iterable[Mapping[str, Any]], prefix: str, now: dt.datetime) -> QueueStats:
+    queued = running = 0
+    oldest = 0.0
+    for job in jobs:
+        if job["status"] not in ("queued", "in_progress"):
+            continue
+        if not any(label.startswith(prefix) for label in job["labels"]):
+            continue
+        if job["status"] == "in_progress":
+            running += 1
+        else:
+            queued += 1
+            oldest = max(oldest, (now - _parse_time(job["created_at"])).total_seconds())
+    return QueueStats(queued, oldest, running)
+
+
+def read_queue(repository: str, token: str, policy: Policy) -> QueueStats:
+    """Bound requests and preserve API order. Any failed read aborts the sample."""
+    root = f"repos/{repository}/actions/runs"
+
+    def fetch(path: str, key: str) -> list[Mapping[str, Any]]:
+        records = github_get(root + path, token)[key]
+        if not isinstance(records, list):
+            raise ValueError(f"invalid GitHub {key} response")
+        return records
+
+    def active_runs(status: str) -> list[Mapping[str, Any]]:
+        return fetch(f"?status={status}&per_page=50", "workflow_runs")
+
+    def latest_jobs(run_id: int) -> list[Mapping[str, Any]]:
+        return fetch(f"/{run_id}/jobs?filter=latest&per_page=100", "jobs")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        runs = pool.map(active_runs, ("queued", "in_progress"))
+        # A run can transition between the two reads. Count it only once.
+        ids = dict.fromkeys(run["id"] for page in runs for run in page)
+        pages = pool.map(latest_jobs, list(ids)[: policy.max_runs_inspected])
+        jobs = [job for page in pages for job in page]
+    return queue_stats(jobs, policy.runner_label_prefix, dt.datetime.now(dt.timezone.utc))
+
+
+# ---------------------------------------------------------------------------
+# Lane execution shared by the GitHub coordinator and the developer command
+# ---------------------------------------------------------------------------
+@dataclass
+class LaneRun:
+    lane: Lane
+    payload: dict[str, Any]
+    key: str
+    timeout_minutes: int
+    build_id: str = ""
+    action: str = ""
+    status: str = ""
+    infra_attempts: int = 0
+    notes: list[str] = field(default_factory=list)
+
+
+def prepare(
+    lanes: Sequence[Lane],
+    facts: Facts,
+    workflow: Mapping[str, Any],
+    policy: Policy,
+    cfg: str,
+    *,
+    origin: str,
+    run_id: str = "",
+    run_attempt: str = "",
+) -> list[LaneRun]:
+    runs = []
+    for lane in lanes:
+        payload = facts.lane_payload(
+            lane, workflow, origin=origin, run_id=run_id, run_attempt=run_attempt
+        )
+        timeout = int(workflow["jobs"][lane.job].get("timeout-minutes", 60))
+        runs.append(LaneRun(lane, payload, idempotency_key(payload, cfg), timeout))
+    return runs
+
+
+def start(run: LaneRun, api: CloudBuildApi, policy: Policy, config: Mapping[str, Any]) -> None:
+    existing = trusted_records(
+        api.list_builds(f'tags="{run.key}"'),
+        policy=policy,
+        config=config,
+        payload=run.payload,
+        notes=run.notes,
+    )
+    action = decide_adoption(
+        existing, run_attempt=run.payload["run_attempt"], max_infra_retries=policy.max_infra_retries
+    )
+    run.action = action.kind
+    run.notes.append(action.reason)
+    run.infra_attempts = sum(1 for b in existing if b.status in INFRA_FAILURE)
+    if action.kind == "submit":
+        body = build_body(
+            policy,
+            config,
+            run.payload,
+            lane_tags(run.lane, run.payload, run.key),
+            run.timeout_minutes,
+        )
+        run.build_id = api.create(body)
+        run.status = "QUEUED"
+    else:
+        run.build_id = action.build_id
+        run.status = next((b.status for b in existing if b.id == action.build_id), "")
+
+
+def wait_all(
+    runs: Sequence[LaneRun],
+    api: CloudBuildApi,
+    policy: Policy,
+    config: Mapping[str, Any],
+    deadline: float,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    while True:
+        pending = [r for r in runs if r.status in ACTIVE or not r.status]
+        if not pending:
+            return
+        if time.time() > deadline:
+            for run in pending:
+                run.status = "TIMEOUT"
+                run.notes.append("coordinator deadline reached")
+            return
+        sleep(policy.poll_seconds)
+        for run in pending:
+            run.status = api.get(run.build_id).get("status", "")
+            if run.status in INFRA_FAILURE and run.infra_attempts < policy.max_infra_retries:
+                run.infra_attempts += 1
+                run.notes.append(f"retrying after infrastructure {run.status}")
+                body = build_body(
+                    policy,
+                    config,
+                    run.payload,
+                    lane_tags(run.lane, run.payload, run.key),
+                    run.timeout_minutes,
+                )
+                run.build_id = api.create(body)
+                run.status = "QUEUED"
+
+
+def summary_rows(runs: Sequence[LaneRun], policy: Policy) -> list[str]:
+    rows = ["| Lane | Result | Action | Build |", "| --- | --- | --- | --- |"]
+    for run in runs:
+        link = f"[{run.build_id[:8]}]({console_url(policy, run.build_id)})" if run.build_id else "-"
+        rows.append(
+            f"| {run.lane.id} | {conclusion_for(run.status)} ({run.status}) | "
+            f"{run.action}: {'; '.join(run.notes)} | {link} |"
+        )
+    return rows
+
+
+def _append(path_env: str, text: str) -> None:
+    path = os.environ.get(path_env)
+    if path:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(text)
+
+
+def _set_output(name: str, value: str) -> None:
+    if "\n" in value:
+        _append("GITHUB_OUTPUT", f"{name}<<HUSSH_EOF\n{value}\nHUSSH_EOF\n")
+    else:
+        _append("GITHUB_OUTPUT", f"{name}={value}\n")
+
+
+def tested_workflow() -> dict[str, Any]:
+    """ci.yml of the tested SHA (job definitions are data; parity with GitHub).
+
+    The coordinator itself, the policy and deploy/ci.cloudbuild.yaml come from
+    the trusted base checkout; CI_COMPUTE_TESTED_WORKFLOW points at the tested
+    SHA's ci.yml extracted next to it.
+    """
+    return gha.load_yaml(Path(os.environ.get("CI_COMPUTE_TESTED_WORKFLOW") or WORKFLOW_PATH))
+
+
+def yaml_at(ref: str, path: str) -> tuple[bytes, dict[str, Any]]:
+    """A YAML file as committed at ``ref`` (never the working tree)."""
+    try:
+        raw = subprocess.run(
+            ["git", "show", f"{ref}:{path}"], cwd=ROOT, check=True, capture_output=True
+        ).stdout
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(
+            f"{ref[:12]} has no {path}; backup compute must be on the base "
+            "branch before it can run."
+        ) from error
+    with tempfile.TemporaryDirectory() as temp:
+        copy = Path(temp, Path(path).name)
+        copy.write_bytes(raw)
+        return raw, gha.load_yaml(copy)
+
+
+def base_cloudbuild_config(base_sha: str) -> tuple[bytes, dict[str, Any]]:
+    """deploy/ci.cloudbuild.yaml as committed on the base, never the tested head."""
+    return yaml_at(base_sha, "deploy/ci.cloudbuild.yaml")
+
+
+def needs_outputs(
+    raw_needs: Mapping[str, Any],
+    workflow: Mapping[str, Any],
+    event_name: str,
+    event: Mapping[str, Any],
+) -> dict[str, dict[str, str]]:
+    """Needs outputs as lanes see them, from ``toJSON(needs)`` of the calling job.
+
+    Inside Preflight Gate its own outputs do not exist yet, so they are derived
+    by evaluating that job's ``outputs:`` expressions from ci.yml itself.
+    """
+    out = {name: dict(value.get("outputs") or {}) for name, value in raw_needs.items()}
+    if "preflight-gate" not in out:
+        ctx = {"needs": raw_needs, "github": {"event_name": event_name, "event": event}}
+        out["preflight-gate"] = {
+            name: gha.render(expression, ctx)
+            for name, expression in workflow["jobs"]["preflight-gate"]["outputs"].items()
+            if name != "compute"
+        }
+    return out
+
+
+def facts_from_github(env: Mapping[str, str], workflow: Mapping[str, Any]) -> Facts:
+    """Event facts from the GitHub event payload of the running workflow."""
+    event_name = env["GITHUB_EVENT_NAME"]
+    event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    pull = event.get("pull_request") or {}
+    group = event.get("merge_group") or {}
+    base_ref = env.get("GITHUB_BASE_REF") or str(group.get("base_ref", ""))
+    needs = needs_outputs(
+        json.loads(env.get("CI_COMPUTE_NEEDS_JSON") or "{}"), workflow, event_name, event
+    )
+    return Facts(
+        event=event_name,
+        sha=env["GITHUB_SHA"],
+        base_sha=str(group.get("base_sha") or (pull.get("base") or {}).get("sha", "")),
+        base_ref=base_ref.removeprefix("refs/heads/"),
+        pr=str(pull.get("number", "")) if pull else "",
+        pr_head_sha=str((pull.get("head") or {}).get("sha", "")),
+        repository=env["GITHUB_REPOSITORY"],
+        needs=needs,
+    )
+
+
+def is_fork(env: Mapping[str, str]) -> bool:
+    event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    head_repo = ((event.get("pull_request") or {}).get("head") or {}).get("repo") or {}
+    return (
+        bool(event.get("pull_request")) and head_repo.get("full_name") != env["GITHUB_REPOSITORY"]
+    )
+
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+def cmd_plan(_: argparse.Namespace) -> int:
+    """GitHub step: decide github | cloudbuild | shadow. Never fails the job."""
+    env = os.environ
+    queue = None
+    try:
+        policy = load_policy()
+        workflow = tested_workflow()
+        facts = facts_from_github(env, workflow)
+        lanes = select_lanes(workflow, policy, facts.needs, facts.event)
+        mode = env.get("CI_COMPUTE_BACKEND", "github").strip().lower()
+        auth_ok = env.get("CI_COMPUTE_AUTH_OUTCOME") == "success"
+        ongoing = None
+        fork = is_fork(env)
+        exact_source = bool(env.get("CI_COMPUTE_EXACT_SOURCE"))
+        if (
+            auth_ok
+            and mode in ("cloudbuild", "auto", "shadow")
+            and facts.event in OFFLOAD_EVENTS
+            and lanes
+            and not fork
+            and not exact_source
+        ):
+            ongoing = CloudBuildApi(policy.project, policy.region, gcloud_token(False)).ongoing()
+        if (
+            mode == "auto"
+            and ongoing is not None
+            and ongoing + len(lanes) <= policy.max_ongoing_builds
+        ):
+            queue = read_queue(env["GITHUB_REPOSITORY"], env.get("GH_TOKEN", ""), policy)
+        decision = decide_backend(
+            mode,
+            event=facts.event,
+            fork=fork,
+            exact_source=exact_source,
+            lanes_needed=len(lanes),
+            auth_ok=auth_ok,
+            ongoing_builds=ongoing,
+            queue=queue,
+            policy=policy,
+        )
+    except Exception as error:  # noqa: BLE001 - every planner doubt keeps GitHub compute
+        decision = Decision("github", f"planner error: {type(error).__name__}: {error}")
+    _set_output("compute", decision.backend)
+    _append(
+        "GITHUB_STEP_SUMMARY",
+        f"### Linux lane compute\n\n**{decision.backend}**: {decision.reason}\n",
+    )
+    if queue is not None:
+        print(
+            f"in_progress={queue.in_progress_jobs} queued={queue.queued_jobs} "
+            f"planned={len(lanes)} oldest={int(queue.oldest_queued_seconds)}s "
+            f"-> compute={decision.backend}"
+        )
+    else:
+        print(f"compute={decision.backend} ({decision.reason})")
+    return 0
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    """GitHub coordinator: run the selected lanes on Cloud Build, report per job."""
+    env = os.environ
+    mode = args.mode
+    policy = load_policy()
+    workflow = tested_workflow()
+    config_bytes = CLOUDBUILD_CONFIG.read_bytes()  # base checkout (see ci.yml)
+    config = gha.load_yaml(CLOUDBUILD_CONFIG)
+    cfg = config_digest(config_bytes, policy)
+    facts = facts_from_github(env, workflow)
+    lanes = select_lanes(workflow, policy, facts.needs, facts.event)
+    api = CloudBuildApi(policy.project, policy.region, gcloud_token(False))
+    if facts.event == "pull_request" and facts.pr:
+        supersede_older_heads(api, facts)
+    runs = prepare(
+        lanes,
+        facts,
+        workflow,
+        policy,
+        cfg,
+        origin="github",
+        run_id=env.get("GITHUB_RUN_ID", ""),
+        run_attempt=env.get("GITHUB_RUN_ATTEMPT", "1"),
+    )
+    for run in runs:
+        start(run, api, policy, config)
+    longest = max((r.timeout_minutes for r in runs), default=0)
+    wait_all(
+        runs,
+        api,
+        policy,
+        config,
+        deadline=time.time() + (longest + policy.bootstrap_slack_minutes) * 60,
+    )
+    results = {run.lane.id: conclusion_for(run.status) for run in runs}
+    jobs = aggregate(results)
+    if mode == "cloudbuild":
+        for job, result in jobs.items():
+            _set_output(job, result)
+    else:
+        _set_output("shadow_results", json.dumps(jobs, sort_keys=True))
+    _append(
+        "GITHUB_STEP_SUMMARY",
+        "\n".join([f"### Cloud Build lanes ({mode})", "", *summary_rows(runs, policy), ""]) + "\n",
+    )
+    print(json.dumps({"mode": mode, "jobs": jobs}, sort_keys=True))
+    failed = [job for job, result in jobs.items() if result != "success"]
+    return 1 if (mode == "cloudbuild" and failed) else 0
+
+
+def supersede_older_heads(api: CloudBuildApi, facts: Facts) -> None:
+    """A new head for the same PR cancels that PR's older GitHub-started builds."""
+    for build in api.list_builds(
+        f'tags="pr-{facts.pr}" AND tags="origin-github" AND (status="WORKING" OR status="QUEUED")'
+    ):
+        if f"sha-{facts.sha}" not in build.get("tags", []):
+            api.cancel(build["id"])
+            print(f"Cancelled superseded build {build['id']}")
+
+
+def cmd_cancel(_: argparse.Namespace) -> int:
+    """Cancellation parity: a cancelled GitHub run cancels the builds it started."""
+    env = os.environ
+    policy = load_policy()
+    api = CloudBuildApi(policy.project, policy.region, gcloud_token(False))
+    tag = f"run-{env['GITHUB_RUN_ID']}-a{env.get('GITHUB_RUN_ATTEMPT', '1')}"
+    for build in api.list_builds(f'tags="{tag}" AND (status="WORKING" OR status="QUEUED")'):
+        api.cancel(build["id"])
+        print(f"Cancelled {build['id']}")
+    return 0
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def developer_facts(args: argparse.Namespace, policy: Policy) -> Facts:
+    remote = f"https://github.com/{policy.repository}.git"
+    needs = {name: dict(values) for name, values in policy.developer_needs.items()}
+    if args.pr:
+        merge_ref = f"refs/pull/{args.pr}/merge"
+        _git("fetch", "--quiet", remote, f"+{merge_ref}:refs/remotes/hussh-ci/pr-{args.pr}")
+        sha = args.sha or _git("rev-parse", f"refs/remotes/hussh-ci/pr-{args.pr}")
+        parents = _git("show", "-s", "--format=%P", sha).split()
+        if len(parents) != 2:
+            raise SystemExit(f"{sha} is not a pull request merge commit")
+        return Facts(
+            "pull_request",
+            sha,
+            parents[0],
+            args.base_ref,
+            str(args.pr),
+            parents[1],
+            policy.repository,
+            needs,
+        )
+    if not args.sha:
+        raise SystemExit("Pass --pr <number> or --sha <commit>.")
+    sha = _git("rev-parse", f"{args.sha}^{{commit}}")
+    base = args.base_sha or _git("rev-parse", f"{sha}^1")
+    return Facts(args.event, sha, base, args.base_ref, "", "", policy.repository, needs)
+
+
+def cmd_submit(args: argparse.Namespace) -> int:
+    """Developer command: pre-run lanes with your own Google identity (ADC)."""
+    policy = load_policy()
+    project = args.project or policy.project
+    api = CloudBuildApi(project, policy.region, gcloud_token(adc=True))
+    try:
+        missing = api.missing_permissions(["cloudbuild.builds.create"])
+    except (urllib.error.URLError, subprocess.CalledProcessError) as error:
+        print(
+            f"Could not check your Google access ({error}). Run "
+            "`gcloud auth application-default login` and retry.",
+            file=sys.stderr,
+        )
+        return 2
+    if missing:
+        print(
+            f"Your Google identity cannot submit builds on {project}.\n"
+            f"Ask to be added to the {policy.developer_group} group (the only grant "
+            "developers need), or use the Cloud Console with your own sign-in.",
+            file=sys.stderr,
+        )
+        return 2
+    facts = developer_facts(args, policy)
+    workflow = yaml_at(facts.sha, ".github/workflows/ci.yml")[1]
+    config_bytes, config = base_cloudbuild_config(facts.base_sha)
+    cfg = config_digest(config_bytes, policy)
+    if args.lane == "all":
+        lanes = []
+        for job in policy.lanes:
+            matrix = (workflow["jobs"][job].get("strategy") or {}).get("matrix")
+            lanes += [Lane(job, s) for s in policy.developer_unit_shards] if matrix else [Lane(job)]
+    else:
+        job, _, shard = args.lane.partition("@")
+        if job not in policy.lanes:
+            raise SystemExit(f"Unknown lane {job}. Lanes: {', '.join(policy.lanes)}")
+        lanes = [Lane(job, shard)]
+    runs = prepare(lanes, facts, workflow, policy, cfg, origin="dev")
+    for run in runs:
+        start(run, api, policy, config)
+        print(f"{run.lane.id}: {run.action} {run.build_id} {console_url(policy, run.build_id)}")
+    if args.wait:
+        longest = max(r.timeout_minutes for r in runs)
+        wait_all(
+            runs,
+            api,
+            policy,
+            config,
+            deadline=time.time() + (longest + policy.bootstrap_slack_minutes) * 60,
+        )
+        print("\n".join(summary_rows(runs, policy)))
+        return 0 if all(r.status == "SUCCESS" for r in runs) else 1
+    print(f"Submitted {sha_short(facts.sha)}; the official run adopts these when they succeed.")
+    return 0
+
+
+def sha_short(sha: str) -> str:
+    return sha[:12]
+
+
+def cmd_identity(_: argparse.Namespace) -> int:
+    """Print the workload identity inputs for google-github-actions/auth."""
+    policy = load_policy()
+    print(f"provider={policy.workload_identity_provider}")
+    print(f"service_account={policy.submitter_service_account}")
+    print(f"project={policy.project}")
+    return 0
+
+
+def cmd_lanes(args: argparse.Namespace) -> int:
+    policy = load_policy()
+    workflow = gha.load_yaml(WORKFLOW_PATH)
+    needs = json.loads(args.needs)
+    for lane in select_lanes(workflow, policy, needs, args.event):
+        print(lane.id)
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("plan").set_defaults(func=cmd_plan)
+    run = sub.add_parser("run")
+    run.add_argument("--mode", choices=("cloudbuild", "shadow"), required=True)
+    run.set_defaults(func=cmd_run)
+    sub.add_parser("cancel").set_defaults(func=cmd_cancel)
+    sub.add_parser("identity").set_defaults(func=cmd_identity)
+    submit = sub.add_parser("submit", help="Developer: run lanes with your own access")
+    submit.add_argument("--pr", type=int)
+    submit.add_argument("--sha", default="")
+    submit.add_argument("--base-sha", default="")
+    submit.add_argument("--base-ref", default="dev")
+    submit.add_argument("--event", choices=OFFLOAD_EVENTS, default="pull_request")
+    submit.add_argument("--lane", default="all")
+    submit.add_argument("--project", default="")
+    submit.add_argument("--wait", action="store_true")
+    submit.set_defaults(func=cmd_submit)
+    lanes = sub.add_parser("lanes", help="Print the lanes ci.yml selects for given outputs")
+    lanes.add_argument("--event", default="pull_request")
+    lanes.add_argument("--needs", required=True, help="JSON: {job: {output: value}}")
+    lanes.set_defaults(func=cmd_lanes)
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

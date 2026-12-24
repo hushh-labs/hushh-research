@@ -27,6 +27,12 @@
       }
     ],
     "paths": {
+      "@hushh/morphy": [
+        "./packages/morphy/src/index.ts"
+      ],
+      "@hushh/morphy/*": [
+        "./packages/morphy/src/*"
+      ],
       "@/*": [
         "./*"
       ]
@@ -43,6 +49,8 @@
     "lib/**/*.tsx",
     "hooks/**/*.ts",
     "hooks/**/*.tsx",
+    "packages/**/*.ts",
+    "packages/**/*.tsx",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts",
     ".next\\dev/types/**/*.ts",

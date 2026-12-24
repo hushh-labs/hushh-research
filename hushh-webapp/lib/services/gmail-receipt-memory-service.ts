@@ -2,7 +2,7 @@ import { ApiService } from "@/lib/services/api-service";
 import {
   buildGmailReceiptMemoryArtifactPath,
   GMAIL_RECEIPTS_API_TEMPLATES,
-} from "@/lib/services/kai-profile-api-paths";
+} from "@/lib/services/finance-profile-api-paths";
 
 type ErrorEnvelope = {
   detail?:

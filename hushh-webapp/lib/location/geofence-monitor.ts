@@ -27,7 +27,7 @@ import {
   type LocationPublishPrecision,
 } from "@/lib/location/coarsen";
 import { indexRecipientsByUserId } from "@/lib/location/publisher";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
 import { haversineMeters } from "@/lib/one-location/marker-interpolation";
 import { dispatchOneLocationStateChanged } from "@/lib/one-location/one-location-state-events";

@@ -434,22 +434,38 @@ class GoogleConnectionService:
         }
 
     async def _post_form(self, url: str, data: dict[str, str]) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=20) as client:
-            response = await client.post(url, data=data)
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                response = await client.post(url, data=data)
+        except httpx.HTTPError:
+            raise GoogleConnectionError(
+                "Google authorization server could not be reached",
+                status_code=502,
+                reason_code="google_upstream_unavailable",
+            ) from None
         if response.status_code >= 400:
             try:
                 error_payload = response.json()
             except ValueError:
                 error_payload = {}
-            if (
-                isinstance(error_payload, dict)
-                and _clean(error_payload.get("error")) == "invalid_grant"
+            oauth_error = (
+                _clean(error_payload.get("error")) if isinstance(error_payload, dict) else ""
+            )
+            # A refresh token revoked, expired or minted for another OAuth client
+            # can only be fixed by reconnecting (same rule as pod_google_oauth._grant).
+            if oauth_error == "invalid_grant" or (
+                oauth_error == "unauthorized_client" and data.get("grant_type") == "refresh_token"
             ):
                 raise GoogleConnectionError(
                     "Google connection needs reauthorization", status_code=401
                 )
             raise GoogleConnectionError("Google authorization request failed", status_code=502)
-        payload = response.json()
+        try:
+            payload = response.json()
+        except ValueError:
+            raise GoogleConnectionError(
+                "Google authorization response was invalid", status_code=502
+            ) from None
         return payload if isinstance(payload, dict) else {}
 
     async def _userinfo(self, access_token: str) -> dict[str, Any]:
@@ -1627,6 +1643,34 @@ class GoogleConnectionService:
             raise GoogleConnectionError("Google connection is no longer active", status_code=409)
         return access_token
 
+    async def calendar_list_access_token(
+        self,
+        *,
+        user_id: str,
+        account_id: str = "default",
+        force_refresh: bool = False,
+    ) -> str:
+        """Mint or return a Calendar access token after verifying subscribed-list scope."""
+        has_list_scope = await self.has_service_scope(
+            user_id=user_id,
+            service="calendar",
+            scope=CALENDAR_LIST_READ_SCOPE,
+            account_id=account_id,
+        )
+        if not has_list_scope:
+            raise GoogleConnectionError(
+                "Allow access to your subscribed calendars to use this read",
+                status_code=403,
+                reason_code="calendar_list_permission_required",
+            )
+        return await self.access_token(
+            user_id=user_id,
+            service="calendar",
+            access_level="read",
+            account_id=account_id,
+            force_refresh=force_refresh,
+        )
+
     async def _additional_calendar_access_token(
         self,
         *,
@@ -1637,14 +1681,15 @@ class GoogleConnectionService:
         force_refresh: bool = False,
     ) -> str:
         row = await self._calendar_account(user_id, account_id)
-        if not row or row["status"] != "connected":
+        row_status = _clean((row or {}).get("status"))
+        if not row or row_status != "connected":
             raise GoogleConnectionError(
                 "Reconnect Google Calendar"
-                if row and row["status"] == "needs_reauth"
+                if row and row_status == "needs_reauth"
                 else "Connect Google Calendar first",
-                status_code=401 if row and row["status"] == "needs_reauth" else 403,
+                status_code=401 if row and row_status == "needs_reauth" else 403,
                 reason_code="google_reauthorization_required"
-                if row and row["status"] == "needs_reauth"
+                if row and row_status == "needs_reauth"
                 else "google_not_connected",
             )
         granted = set(_clean(row.get("scope_csv")).split())
@@ -1674,8 +1719,16 @@ class GoogleConnectionService:
         )
         if cached is not None:
             return cached
+        refresh_ciphertext = _clean(row.get("refresh_token_ciphertext"))
+        refresh_iv = _clean(row.get("refresh_token_iv"))
+        if not refresh_ciphertext or not refresh_iv:
+            raise GoogleConnectionError(
+                "Google connection needs reauthorization",
+                status_code=401,
+                reason_code="google_reauthorization_required",
+            )
         refresh_token = self._decrypt(
-            {"ciphertext": row.get("refresh_token_ciphertext"), "iv": row.get("refresh_token_iv")},
+            {"ciphertext": refresh_ciphertext, "iv": refresh_iv},
             aad=aad,
         )
         try:
@@ -1693,7 +1746,7 @@ class GoogleConnectionService:
                 await self._mark_additional_needs_reauth(
                     user_id=user_id,
                     account_id=account_id,
-                    expected_refresh_ciphertext=row["refresh_token_ciphertext"],
+                    expected_refresh_ciphertext=refresh_ciphertext,
                 )
             raise
         access_token = _clean(token.get("access_token"))
@@ -1713,8 +1766,8 @@ class GoogleConnectionService:
                 + timedelta(seconds=max(60, int(token.get("expires_in") or 3600))),
                 "user_id": user_id,
                 "account_id": account_id,
-                "expected_refresh": row["refresh_token_ciphertext"],
-                "expected_scope": row["scope_csv"],
+                "expected_refresh": refresh_ciphertext,
+                "expected_scope": _clean(row.get("scope_csv")),
             },
         )
         if not updated.data:

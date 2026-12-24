@@ -37,55 +37,75 @@ function mount() {
 
 afterEach(cleanup);
 
+function tab(name: string) {
+  fireEvent.click(screen.getByRole("tab", { name }));
+}
+function menu() {
+  fireEvent.keyDown(screen.getByRole("button", { name: /^Actions for/ }), { key: "Enter" });
+}
+function pick(name: string) {
+  menu();
+  fireEvent.click(screen.getByRole("menuitem", { name }));
+}
+
 describe("Follow-ups board", () => {
-  it("keeps the counts in the heading", () => {
+  it("shows a single list, with banner shortcuts and keyboard navigation between statuses", () => {
     mount();
-    expect(screen.getByRole("button", { name: "View all 3 tracked conversations" })).toHaveTextContent("3 conversations");
-    expect(screen.getByText("1 need you · 1 waiting")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Track a conversation", exact: true })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "To Do" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByText("Choose the payment term")).toBeVisible();
+    expect(screen.queryByText("Get the signed lease copy")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "You’re waiting for 1 reply" }));
+    expect(screen.getByText("Get the signed lease copy")).toBeVisible();
+    expect(screen.queryByText("Choose the payment term")).toBeNull();
+    fireEvent.keyDown(screen.getByRole("tab", { name: "In Progress" }), { key: "ArrowRight" });
+    expect(screen.getByRole("button", { name: "View Done conversations" })).toHaveTextContent("1 completed");
+    expect(screen.queryByRole("button", { name: "Plan a follow-up" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "1 email needs your attention" }));
+    expect(screen.getByRole("tab", { name: "To Do" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("shows a count and a menu on every column, and a plus on To Do and In Progress only", () => {
-    mount();
-    for (const column of ["To Do", "In Progress", "Done"]) {
-      const region = screen.getByRole("region", { name: column });
-      expect(within(region).getByRole("button", { name: `View ${column} conversations` })).toBeVisible();
-      expect(within(region).getByRole("heading", { level: 3 })).toHaveTextContent(`${column} 1`);
-    }
-    expect(within(screen.getByRole("region", { name: "To Do" })).getByRole("button", { name: "Track a conversation in To Do" })).toBeVisible();
-    expect(within(screen.getByRole("region", { name: "In Progress" })).getByRole("button", { name: "Plan a follow-up" })).toBeVisible();
-    expect(within(screen.getByRole("region", { name: "Done" })).queryByRole("button", { name: /Track a conversation|Plan a follow-up/ })).toBeNull();
-  });
-
-  it("tracks a conversation from the plus on To Do", () => {
-    const { onTrack } = mount();
-    fireEvent.click(within(screen.getByRole("region", { name: "To Do" })).getByRole("button", { name: "Track a conversation in To Do" }));
+  it("tracks and plans conversations from the appropriate lists", () => {
+    const { onTrack, onAction } = mount();
+    fireEvent.click(screen.getByRole("button", { name: "Track a conversation" }));
     expect(onTrack).toHaveBeenCalledOnce();
-  });
-
-  it("plans a follow-up for an open conversation from the plus on In Progress", () => {
-    const { onAction } = mount();
+    tab("In Progress");
+    fireEvent.click(screen.getByRole("button", { name: "Plan follow-up" }));
+    expect(onAction).toHaveBeenCalledWith(tasks[1]);
     fireEvent.click(screen.getByRole("button", { name: "Plan a follow-up" }));
     const dialog = screen.getByRole("dialog", { name: "Plan a follow-up" });
-    // Only conversations that are still open can have a follow-up planned.
     expect(within(dialog).queryByText("Send the pricing sheet")).toBeNull();
-    fireEvent.click(within(dialog).getByRole("button", { name: /Get the signed lease copy/ }));
-    expect(onAction).toHaveBeenCalledWith(tasks[1]);
+    fireEvent.click(within(dialog).getByRole("button", { name: /Choose the payment term/ }));
+    expect(onAction).toHaveBeenLastCalledWith(tasks[0]);
   });
 
-  it("lists the conversations in one column and opens the one that is chosen", () => {
+  it("keeps conversation evidence, explanations and the complete list accessible", () => {
     const { onEvidence } = mount();
+    pick("View conversation");
+    expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({ participant: "Morgan Lee" }));
+    pick("Why this?");
+    expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({ participant: "Morgan Lee" }), true);
+    pick("All conversations");
+    const dialog = screen.getByRole("dialog", { name: "Tracked conversations" });
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(3);
+    const row = within(dialog).getByRole("button", { name: /Send the pricing sheet/ });
+    expect(row).not.toHaveAttribute("aria-keyshortcuts");
+    fireEvent.click(row);
+    expect(onEvidence).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the Done list plain without a remove action", () => {
+    mount();
+    tab("Done");
     fireEvent.click(screen.getByRole("button", { name: "View Done conversations" }));
-    const dialog = screen.getByRole("dialog", { name: "Done" });
-    expect(within(dialog).queryByText("Choose the payment term")).toBeNull();
-    fireEvent.click(within(dialog).getByRole("button", { name: /Send the pricing sheet/ }));
-    expect(onEvidence).toHaveBeenCalledOnce();
+    expect(within(screen.getByRole("dialog", { name: "Done" })).getByRole("button", { name: /Send the pricing sheet/ })).not.toHaveAttribute("aria-keyshortcuts");
   });
 
   it("lets the Done list be swiped: remove takes a conversation out, keep leaves it as it was", async () => {
     const onRemoveDone = vi.fn().mockResolvedValue(undefined);
     const handlers = { onTrack: vi.fn(), onEvidence: vi.fn(), onAction: vi.fn(), onDraft: vi.fn() };
     render(<MailFollowupsBoard tasks={tasks} mailboxes={[box]} {...handlers} onRemoveDone={onRemoveDone} />);
+    tab("Done");
     fireEvent.click(screen.getByRole("button", { name: "View Done conversations" }));
     const dialog = screen.getByRole("dialog", { name: "Done" });
     const row = within(dialog).getByRole("button", { name: "Send the pricing sheet" });
@@ -110,28 +130,6 @@ describe("Follow-ups board", () => {
     expect(handlers.onEvidence).not.toHaveBeenCalled();
   });
 
-  it("swipes only the Done list: the other lists and the all list stay plain rows", () => {
-    const onRemoveDone = vi.fn();
-    const handlers = { onTrack: vi.fn(), onEvidence: vi.fn(), onAction: vi.fn(), onDraft: vi.fn() };
-    render(<MailFollowupsBoard tasks={tasks} mailboxes={[box]} {...handlers} onRemoveDone={onRemoveDone} />);
-    fireEvent.click(screen.getByRole("button", { name: "View To Do conversations" }));
-    expect(within(screen.getByRole("dialog", { name: "To Do" })).getByRole("button", { name: /Choose the payment term/ })).not.toHaveAttribute("aria-keyshortcuts");
-    fireEvent.keyDown(document, { key: "Escape" });
-  });
-
-  it("keeps the Done list plain when nothing can remove a conversation", () => {
-    mount();
-    fireEvent.click(screen.getByRole("button", { name: "View Done conversations" }));
-    expect(within(screen.getByRole("dialog", { name: "Done" })).getByRole("button", { name: /Send the pricing sheet/ })).not.toHaveAttribute("aria-keyshortcuts");
-  });
-
-  it("lists every tracked conversation from the heading", () => {
-    mount();
-    fireEvent.click(screen.getByRole("button", { name: "View all 3 tracked conversations" }));
-    const dialog = screen.getByRole("dialog", { name: "Tracked conversations" });
-    expect(within(dialog).getAllByRole("listitem")).toHaveLength(3);
-  });
-
   it("puts a file that arrived after the follow-up was sent in To Do, to review", () => {
     const schedule = `schedule_${"a".repeat(32)}`;
     const arrived = { source: sid("reply"), filename: "vendor-agreement.pdf" };
@@ -143,6 +141,7 @@ describe("Follow-ups board", () => {
     expect(within(toDo).getByText("A file arrived. Check it is the right one.")).toBeVisible();
     fireEvent.click(within(toDo).getByRole("button", { name: "Review docs" }));
     expect(onAction).toHaveBeenCalledWith(sent);
+    tab("In Progress");
     expect(within(screen.getByRole("region", { name: "In Progress" })).queryByRole("article")).toBeNull();
   });
 });
@@ -150,26 +149,42 @@ describe("Follow-ups board", () => {
 describe("the board and the Overview do not contradict each other", () => {
   it("does not explain how its count differs from the Overview", () => {
     render(<MailFollowupsBoard tasks={[]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
-    expect(screen.getByText("0 need you · 0 waiting")).toBeVisible();
+    expect(screen.getByText("0 emails need your attention")).toBeVisible();
     expect(screen.queryByTestId("followups-overview-note")).toBeNull();
     expect(screen.queryByText(/Overview lists/)).toBeNull();
     expect(screen.queryByText(/This board shows only/)).toBeNull();
   });
 });
 
-describe("each conversation is its own card", () => {
-  it("never shares one container between conversations, so no line runs between them", () => {
-    mount();
-    const toDo = screen.getByRole("region", { name: "To Do" });
-    for (const card of within(toDo).getAllByRole("article")) {
-      // Each card is a direct child of the column's list, not a row inside a shared surface.
-      expect(card.parentElement?.getAttribute("aria-label")).toBeNull();
-    }
-    const parents = new Set(
-      screen.getAllByRole("article").map((card) => card.parentElement),
-    );
-    // One list per column, and the cards are siblings in it.
-    expect(parents.size).toBeLessThanOrEqual(3);
+describe("one list for the active status", () => {
+  it("keeps completed counts and the empty state together", () => {
+    render(<MailFollowupsBoard tasks={[]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
+    tab("Done");
+    expect(screen.getByText("0 completed")).toBeVisible();
+    expect(screen.getByText("Nothing completed yet.")).toBeVisible();
+  });
+
+  it("opens a confirmed sent message from Done, without replacing its original evidence", () => {
+    const sent = { source: sid("sent"), at: "2026-11-22T15:00:00.000Z" };
+    const onEvidence = vi.fn();
+    render(<MailFollowupsBoard tasks={[task("v", "Sent the file", { sent }, "done")]} mailboxes={[box]}
+      onTrack={vi.fn()} onEvidence={onEvidence} onAction={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "View sent email" }));
+    expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({ source: sent.source }));
+    pick("Why this?");
+    expect(onEvidence).toHaveBeenLastCalledWith(expect.objectContaining({ source: sid("v") }), true);
+  });
+
+  it("shows a follow-up draft without implying approval", () => {
+    const onDraft = vi.fn();
+    const pending = task("v", "Check on my repair", {
+      draft: { subject: "Update", body: "Any news?", to: "repairs@example.test" },
+    });
+    render(<MailFollowupsBoard tasks={[pending]} mailboxes={[box]} onTrack={vi.fn()}
+      onEvidence={vi.fn()} onAction={vi.fn()} onDraft={onDraft} />);
+    expect(screen.getByText("Not approved")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Review follow-up" }));
+    expect(onDraft).toHaveBeenCalledWith(pending);
   });
 
   it("puts the action on one short line: Review docs", () => {
@@ -182,12 +197,13 @@ describe("each conversation is its own card", () => {
     );
     expect(screen.getByRole("button", { name: "Review docs" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Review document" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Why this?" })).toBeVisible();
+    menu();
+    expect(screen.getByRole("menuitem", { name: "Why this?" })).toBeVisible();
   });
 });
 
 describe("card wording", () => {
-  it("is addressed to the reader, never to the owner, and keeps title and description to two lines each", () => {
+  it("addresses the reader directly and preserves the request", () => {
     render(
       <MailFollowupsBoard
         tasks={[task("w", "Send revised accessibility checklist for Willow prototype", { waiting_on: "owner", reason: "Sharukhan asked the owner to send the revised accessibility checklist for the Willow prototype before the review." })]}
@@ -228,4 +244,79 @@ describe("a file is never worded as settled unless the owner confirmed it", () =
     expect(card).toHaveTextContent("Marked done before the file was checked.");
     expect(within(card).getByRole("button", { name: "Review docs" })).toBeVisible();
   });
+});
+
+describe("Mark done, Dismiss, drag-to-Done, and Overview bridge", () => {
+  it("shows Mark done and Dismiss on open cards only, supports drag-to-Done, and bridges to Overview when empty", () => {
+    const onMarkDone = vi.fn();
+    const onDismiss = vi.fn();
+    const onOpenOverview = vi.fn();
+    const { rerender } = render(
+      <MailFollowupsBoard
+        tasks={tasks}
+        mailboxes={[box]}
+        onTrack={vi.fn()}
+        onEvidence={vi.fn()}
+        onAction={vi.fn()}
+        onDraft={vi.fn()}
+        onMarkDone={onMarkDone}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    pick("Mark done");
+    expect(onMarkDone).toHaveBeenCalledWith(tasks[0]);
+    tab("In Progress");
+    pick("Dismiss");
+    expect(onDismiss).toHaveBeenCalledWith(tasks[1]);
+    const dataTransfer = { setData: vi.fn(), effectAllowed: "move" };
+    const done = screen.getByRole("tab", { name: "Done" });
+    fireEvent.drop(done, { dataTransfer });
+    expect(onMarkDone).toHaveBeenCalledOnce();
+    fireEvent.dragStart(screen.getByRole("article"), { dataTransfer });
+    fireEvent.dragOver(done, { dataTransfer });
+    fireEvent.drop(done, { dataTransfer });
+    expect(onMarkDone).toHaveBeenLastCalledWith(tasks[1]);
+    tab("Done");
+    menu();
+    expect(screen.queryByRole("menuitem", { name: "Mark done" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Dismiss" })).toBeNull();
+    tab("To Do");
+    // When Follow-ups has 0 tracked conversations while Overview has open attention items, show a clear bridge.
+    rerender(
+      <MailFollowupsBoard
+        tasks={[]}
+        mailboxes={[box]}
+        onTrack={vi.fn()}
+        onEvidence={vi.fn()}
+        onAction={vi.fn()}
+        overviewAttentionCount={3}
+        onOpenOverview={onOpenOverview}
+      />,
+    );
+    const bridge = screen.getByTestId("followups-overview-bridge");
+    expect(bridge).toHaveTextContent("3 emails need your attention in Overview");
+    fireEvent.click(within(bridge).getByRole("button", { name: "Review in Overview" }));
+    expect(onOpenOverview).toHaveBeenCalledOnce();
+  });
+});
+
+it("moves cards between open columns, reopens Done and provides keyboard and snooze actions", () => {
+  const onMove = vi.fn();
+  const onSnooze = vi.fn();
+  render(<MailFollowupsBoard tasks={tasks} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()}
+    onAction={vi.fn()} onDraft={vi.fn()} onMove={onMove} onSnooze={onSnooze} />);
+  const todo = screen.getByRole("tab", { name: "To Do" });
+  pick("Move to In Progress");
+  expect(onMove).toHaveBeenCalledWith(tasks[0], "In Progress");
+  pick("Snooze 1h");
+  expect(onSnooze).toHaveBeenCalledWith(tasks[0]);
+  for (const [index, status] of ["In Progress", "Done"].entries()) {
+    tab(status);
+    const dataTransfer = { setData: vi.fn(), effectAllowed: "move" };
+    fireEvent.dragStart(screen.getByRole("article"), { dataTransfer });
+    fireEvent.dragOver(todo, { dataTransfer });
+    fireEvent.drop(todo, { dataTransfer });
+    expect(onMove).toHaveBeenLastCalledWith(tasks[index + 1], "To Do");
+  }
 });

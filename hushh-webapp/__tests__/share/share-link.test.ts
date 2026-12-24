@@ -162,6 +162,30 @@ describe("shareLink on the web", () => {
     );
   });
 
+  it("falls back to the clipboard when Web Share rejects with NotAllowedError on desktop", async () => {
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+    const webShare = vi.fn().mockRejectedValue(
+      new DOMException("Permission denied", "NotAllowedError"),
+    );
+    setWebShare(webShare);
+    vi.mocked(copyToClipboard).mockResolvedValue(true);
+
+    await expect(shareLink(payload)).resolves.toBe("copied");
+    expect(copyToClipboard).toHaveBeenCalledWith(
+      `${payload.text}\n${payload.url}`,
+      expect.any(Function),
+    );
+  });
+
+  it("rethrows user AbortError from Web Share without copying to clipboard", async () => {
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+    const abort = new DOMException("Share cancelled", "AbortError");
+    setWebShare(vi.fn().mockRejectedValue(abort));
+
+    await expect(shareLink(payload)).rejects.toBe(abort);
+    expect(copyToClipboard).not.toHaveBeenCalled();
+  });
+
   it("does not mistake an unavailable device for a cancelled share", async () => {
     // These two are the whole reason the caller branches: one is silent, the
     // other has to say something.

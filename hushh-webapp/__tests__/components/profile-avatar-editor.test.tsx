@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ProfileAvatarEditor } from "@/components/profile/profile-avatar-editor";
 import { pickAvatar } from "@/lib/profile/avatar-capture";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 const testUser = {
   displayName: "Jhumma Kumari",
@@ -37,7 +37,7 @@ vi.mock("@/lib/capacitor/platform", () => ({
   isNative: () => false,
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: {
     error: vi.fn(),
     promise: vi.fn(),

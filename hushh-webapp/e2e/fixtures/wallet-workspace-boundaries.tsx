@@ -26,6 +26,7 @@ type FixtureCard = {
 };
 
 type Scenario = {
+  profileShareEligible?: boolean;
   cards?: number;
   networkCards?: boolean;
   locked?: boolean;
@@ -160,7 +161,7 @@ export class OneLocationService {
 export const findCardShareRecipients = () => OneLocationService.listRecipientsPage();
 export const shareSavedCard = async () => { throw new Error("No delivery from the layout fixture."); };
 export class CardRecipientKeyUnavailableError extends Error {
-  constructor() { super("Ask each recipient to unlock Hushh once before sharing card details."); }
+  constructor() { super("Ask each recipient to unlock their vault once before sharing card details."); }
 }
 // Keep the production share-service exports available without staging a delivery.
 export const prepareTemporaryCardShares = async (
@@ -301,7 +302,8 @@ export const ApiService = {
       hasMore: false, nextCursor: null, serverNow: "2026-10-12T10:02:00Z",
     };
     const payload = requestPath.startsWith("/api/one/wallet/card-access/history") ? history
-      : requestPath.startsWith("/api/one/wallet/card-access/profile") ? { eligible: false, cardId: null }
+      : requestPath.startsWith("/api/one/wallet/card-access/profile")
+        ? { eligible: Boolean(scenario().profileShareEligible), cardId: scenario().profileShareEligible ? "profile_fixture" : null }
       : requestPath.startsWith("/api/one/wallet/card-access/connections") ? {
       items: [
         { personRef: "11111111-1111-4111-8111-111111111111", displayName: "Test Recipient", photoUrl: null, trusted: false },

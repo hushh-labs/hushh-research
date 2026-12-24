@@ -10,7 +10,7 @@ import {
 } from "@/components/app-ui/app-page-shell";
 import { AlertTriangle, Check, Mail, RefreshCw } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import {
   EmailUnsubscribeService,
   manageHrefForCategory,
@@ -65,6 +65,36 @@ const CATEGORY_COPY: Record<
     doneHeading: "Preferences updated",
     doneDescription:
       "Optional follow-up emails are turned off for your Hussh One account. You can update your email choices anytime in Account settings.",
+    manageLabel: "Open email preferences in Hussh One",
+  },
+  lifecycle_tier3: {
+    badge: "Action reminders",
+    heading: "Pause Hussh One action reminders?",
+    description:
+      "You will stop receiving email reminders for pending requests, approvals, and expiring holds. Essential account security notices stay active.",
+    doneHeading: "Action reminders are paused",
+    doneDescription:
+      "Pending request and approval reminder emails are now off for your Hussh One account. You can re-enable them anytime in Account settings.",
+    manageLabel: "Open email preferences in Hussh One",
+  },
+  lifecycle_tier4: {
+    badge: "Helpful nudges & guides",
+    heading: "Pause Hussh One nudges and guides?",
+    description:
+      "You will stop receiving post-visit rating prompts, paused-task reminders, and specialist discovery guides. Pending action reminders and security notices stay unaffected.",
+    doneHeading: "Nudges and guides are paused",
+    doneDescription:
+      "Optional nudges, post-visit prompts, and discovery guides are now off for your Hussh One account. You can turn them back on anytime in Account settings.",
+    manageLabel: "Open email preferences in Hussh One",
+  },
+  lifecycle: {
+    badge: "Hussh One reminders",
+    heading: "Pause Hussh One reminder emails?",
+    description:
+      "Confirm below to turn off these optional Hussh One reminder emails. Essential account security notices remain active.",
+    doneHeading: "Reminder emails are paused",
+    doneDescription:
+      "Your Hussh One reminder email preference has been updated. You can review or re-enable categories anytime in Account settings.",
     manageLabel: "Open email preferences in Hussh One",
   },
   preview: {

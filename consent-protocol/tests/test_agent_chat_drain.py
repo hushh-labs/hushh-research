@@ -165,3 +165,52 @@ async def test_a_client_disconnect_is_not_reported_as_a_restart():
     await asyncio.wait_for(AgentChatDrainMiddleware(_app(started))(_scope(), receive, send), 5)
 
     assert [event["type"] for event in _events(sent)] == ["RUN_STARTED"]
+
+
+POD_PATH = "/api/one/pod/agent-chat"
+
+
+def _native_app(started: asyncio.Event, *, terminal: bytes | None = None):
+    async def frames():
+        yield b'event: start\ndata: {"sessionId":"t"}\n\n'
+        if terminal is not None:
+            yield terminal
+        started.set()
+        await asyncio.Event().wait()  # A model call still in flight.
+
+    async def endpoint(_request: Request):
+        return sse.EventSourceResponse(frames(), headers={"X-One-Chat-Transport": "native-adk-v1"})
+
+    return Starlette(routes=[Route(POD_PATH, endpoint, methods=["POST"])])
+
+
+def _body(sent: list[dict]) -> bytes:
+    return b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+
+
+async def test_pod_native_stream_cut_by_shutdown_ends_with_native_restart_error():
+    """2026-12-18 UAT: a preempted owner pod closed native turns with no terminal event."""
+    from api.middlewares.agent_chat_drain import POD_AGENT_CHAT_STREAM_PATHS
+
+    started = asyncio.Event()
+    guard = AgentChatDrainMiddleware(_native_app(started), paths=POD_AGENT_CHAT_STREAM_PATHS)
+
+    sent = await _serve_until_shutdown(guard, started, path=POD_PATH)
+
+    assert _body(sent).endswith(b'event: error\ndata: {"code":"SERVER_RESTARTING"}\n\n')
+    assert _body(sent).count(b"event: error\n") == 1
+    assert _closed(sent)
+
+
+async def test_pod_native_stream_that_already_ended_gets_no_restart_error():
+    from api.middlewares.agent_chat_drain import POD_AGENT_CHAT_STREAM_PATHS
+
+    started = asyncio.Event()
+    guard = AgentChatDrainMiddleware(
+        _native_app(started, terminal=b"event: done\ndata: {}\n\n"),
+        paths=POD_AGENT_CHAT_STREAM_PATHS,
+    )
+
+    sent = await _serve_until_shutdown(guard, started, path=POD_PATH)
+
+    assert b"SERVER_RESTARTING" not in _body(sent)

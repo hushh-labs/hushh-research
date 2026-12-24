@@ -29,7 +29,7 @@ flowchart TB
   architecture["Architecture<br/>How trust boundaries & 12 modules work"]
   development["Development<br/>Build, test & integrate locally"]
   operations["Operations<br/>Host, monitor & recover"]
-  roadmap["Roadmap<br/>Active proposals & microVM evolution"]
+  roadmap["Roadmap<br/>Active proposals & agent sandbox plan"]
   agents["Coding Agents<br/>AGENTS.md · llms.txt · .agents/"]
 
   start --> product
@@ -43,8 +43,8 @@ flowchart TB
 
 ## Direct links
 
-- **System & hosting:** [How One works](architecture/system.md), [12 subsystem modules](architecture/README.md#modules), and [Hosting & Confidential Sandbox](architecture/modules/hosting.md).
-- **Confidential Sandbox & microVMs:** [Agent Sandbox microVM architecture](roadmap/personal-agent/agent-sandbox-microvm-plan.md) and [portable Kubernetes manifests](../deploy/agent-sandbox/README.md).
+- **System & hosting:** [How One works](architecture/system.md), [12 subsystem modules](architecture/README.md#modules), and [Hosting & Private Sandbox](architecture/modules/hosting.md).
+- **Private Sandbox:** [Isolation and infrastructure names](architecture/modules/hosting.md#isolation-and-infrastructure-names), [Agent Sandbox plan](roadmap/personal-agent/agent-sandbox-plan.md) and [portable Kubernetes manifests](../deploy/agent-sandbox/README.md).
 - **Package references:** [Backend protocol docs](../consent-protocol/docs/README.md) and [Web & mobile app docs](../hushh-webapp/docs/README.md).
 - **Authoring & brand rules:** [Documentation standard](development/documentation.md) and [brand and compatibility contract](operations/brand-and-compatibility-contract.md).
 

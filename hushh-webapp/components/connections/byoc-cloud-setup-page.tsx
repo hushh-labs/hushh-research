@@ -1,4 +1,5 @@
 "use client";
+import { VAULT_CREATE_TITLE, VAULT_SETUP_REMINDER } from "@/lib/vault/vault-copy";
 import { useFinanceShareContextForVault } from "@/lib/finance-sharing/use-finance-share-context";
 import { authorizeSelectedPortfolioReview } from "@/lib/finance-sharing/portfolio-review-authorization";
 
@@ -30,8 +31,15 @@ import {
   PooledSandboxSwitchCard,
 } from "@/components/connections/hussh-pods-cloud-card";
 import { OwnerCloudProviderChoice } from "@/components/connections/owner-cloud-provider-choice";
+import {
+  FirstRunSetupStepBar,
+  type FirstRunSetupStep,
+} from "@/components/onboarding/setup/first-run-setup-step-bar";
+import { PchpLiveKnockPreviewStep } from "@/components/onboarding/setup/pchp-live-knock-preview-step";
 import { SetupCompletionFooter } from "@/components/onboarding/setup/setup-completion-footer";
+import { SetupExperienceStrip } from "@/components/onboarding/setup/setup-experience-strip";
 import { Button } from "@/components/ui/button";
+import { VaultFlow } from "@/components/vault/vault-flow";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { notifyGeminiRuntimeConfigurationChanged } from "@/lib/connections/gemini-runtime-configuration";
@@ -71,6 +79,7 @@ import {
   ownerCloudProvider,
   type OwnerCloudProvider,
 } from "@/lib/one/owner-cloud";
+import { FIRST_RUN_HOSTED_ACTION } from "@/lib/one/private-sandbox-copy";
 import { hasStoredAiKey } from "@/lib/one/setup-runtime-readiness";
 import { ApiService } from "@/lib/services/api-service";
 import { FinanceSetupDraftService } from "@/lib/services/finance-setup-draft-service";
@@ -88,7 +97,7 @@ import {
 } from "@/lib/navigation/routes";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { useCloudSetupManagementReturn } from "./use-cloud-setup-management-return";
 
@@ -109,12 +118,14 @@ export const CLOUD_CHECK_TIMEOUT_MS = 15_000;
 
 export function ByocCloudSetupPage({
   embedded = false,
+  forceFirstRunFunnel = false,
   initialIntent,
   owningRoute = ROUTES.ONE_SETUP_CLOUD,
   backQuery,
   onFinish,
 }: {
   embedded?: boolean;
+  forceFirstRunFunnel?: boolean;
   initialIntent?: "own" | "hussh_pods";
   owningRoute?: string;
   backQuery?: Parameters<typeof useBackLayer>[3];
@@ -128,6 +139,7 @@ export function ByocCloudSetupPage({
       user={user}
       owner={owner}
       embedded={embedded}
+      forceFirstRunFunnel={forceFirstRunFunnel}
       initialIntent={initialIntent}
       owningRoute={owningRoute}
       backQuery={backQuery}
@@ -140,6 +152,7 @@ function OwnerCloudSetupPage({
   user,
   owner,
   embedded = false,
+  forceFirstRunFunnel = false,
   initialIntent,
   owningRoute,
   backQuery,
@@ -148,6 +161,7 @@ function OwnerCloudSetupPage({
   user: ReturnType<typeof useAuth>["user"];
   owner: ReturnType<typeof snapshotValidatedAuthSessionPrincipal>;
   embedded?: boolean;
+  forceFirstRunFunnel?: boolean;
   initialIntent?: "own" | "hussh_pods";
   owningRoute: string;
   backQuery?: Parameters<typeof useBackLayer>[3];
@@ -171,6 +185,10 @@ function OwnerCloudSetupPage({
   useCloudSetupManagementReturn(embedded ? undefined : ownerId ?? undefined, ownerCurrent);
   const [saving, setSaving] = useState(false);
   const [aiReady, setAiReady] = useState(false);
+  const [setupStep, setSetupStep] = useState<FirstRunSetupStep>(1);
+  const [step2AiConfirmed, setStep2AiConfirmed] = useState(false);
+  const [vaultCreatingBusy, setVaultCreatingBusy] = useState(false);
+  const [vaultRecoveryDisclosed, setVaultRecoveryDisclosed] = useState(false);
   const authorizationStarting = useRef(false);
   const [error, setError] = useState<string | null>(null);
   // The already-connected state, resolved on mount. This page used to hold all
@@ -576,7 +594,11 @@ function OwnerCloudSetupPage({
   const shownError = error ?? azureSignIn.error;
   // Azure is named only on a build where it can actually be chosen.
   const azureSelectable = isAzureHomeSelectable();
-  const hostingOptions = hostingOptionsFor({ azureSelectable, hostedUnderMaintenance, ownCloudAvailable });
+  // UAT and Production show Bring your own cloud as Coming soon. That disables
+  // only the own-cloud card; it must never hide the sandbox from an unplaced
+  // person, or setup has no way forward (UAT, 2026-12-18).
+  const byocSelectable = isByocSelectableOnBuild();
+  const ownCloudSelectable = ownCloudAvailable && byocSelectable;
   const consentIntent = consentPendingEntry(job);
   const attachBlocked = (job as { attachBlocked?: string | null } | null)?.attachBlocked ?? null;
   const ownerCloudSourceLabel =
@@ -620,24 +642,6 @@ function OwnerCloudSetupPage({
         .trim()
         .toLowerCase(),
     );
-  const hostingCommit =
-    selectedHosting === "hosted" && (!hostedUnderMaintenance || sandboxChoiceEnabled)
-      ? {
-          label: hostedSaving
-            ? "Setting that up…"
-            : sandboxChoiceEnabled
-              ? "Start Hussh Confidential Sandbox"
-              : "Set up Hussh Pods",
-          onClick: () => void chooseHosted(),
-          disabled: hostedSaving,
-          testId: "cloud-tier-hosted-continue",
-        }
-      : null;
-
-  // Guard mid-provisioning / mid-save transitions so accidental Back taps or
-  // edge swipes cannot strand the owner before hosting placement commits.
-  useBackLayer(owningRoute, saving || hostingSaving ? 2 : 0, () => true, backQuery);
-  const hostingBackOwner = { owningRoute, backQuery };
 
   const rawReturnToParam = searchParams.get("return_to");
   const isProfilePaneHostingReturn =
@@ -655,6 +659,70 @@ function OwnerCloudSetupPage({
     isProfilePaneHostingReturn ||
     resolvedReturnTo === ROUTES.PROFILE_HOSTING ||
     (!resolvedReturnTo && isAlreadyCompletedSetup);
+  const isFirstRunFunnel =
+    !embedded &&
+    !isSettingsHostingVisit &&
+    (forceFirstRunFunnel || pooledSwitchAvailable);
+  const hostingOptions = hostingOptionsFor({
+    azureSelectable,
+    hostedUnderMaintenance,
+    ownCloudAvailable,
+    ownCloudComingSoon: !byocSelectable,
+    firstRun: isFirstRunFunnel,
+  });
+  const hostingCommit =
+    selectedHosting === "hosted" && (!hostedUnderMaintenance || sandboxChoiceEnabled)
+      ? {
+          label: hostedSaving
+            ? "Setting that up…"
+            : sandboxChoiceEnabled
+              ? isFirstRunFunnel
+                ? FIRST_RUN_HOSTED_ACTION
+                : "Start Hussh Private Sandbox"
+              : "Set up Hussh Pods",
+          onClick: () => void chooseHosted(),
+          disabled: hostedSaving,
+          testId: "cloud-tier-hosted-continue",
+        }
+      : null;
+  const activeStep: FirstRunSetupStep = !isFirstRunFunnel
+    ? 1
+    : !authorized
+      ? 1
+      : setupStep;
+  const effectiveAiReady = isFirstRunFunnel
+    ? activeStep === 2
+      ? aiReady
+      : step2AiConfirmed || aiReady
+    : aiReady;
+
+  useEffect(() => {
+    if (!authorized && (setupStep !== 1 || step2AiConfirmed)) {
+      setSetupStep(1);
+      setStep2AiConfirmed(false);
+    }
+  }, [authorized, setupStep, step2AiConfirmed]);
+
+  // Guard mid-provisioning / mid-save / recovery-disclosure transitions so
+  // accidental Back taps or edge swipes cannot strand the owner; otherwise let
+  // Back step backward through the 4-step pre-chat onboarding funnel.
+  const stepBackBlocked =
+    saving || hostingSaving || vaultCreatingBusy || vaultRecoveryDisclosed;
+  const canStepBack = isFirstRunFunnel && activeStep > 1 && !stepBackBlocked;
+  const handleStepBack = useCallback(() => {
+    if (stepBackBlocked) return true;
+    setSetupStep((prev) =>
+      prev > 1 ? ((prev - 1) as FirstRunSetupStep) : 1,
+    );
+    return true;
+  }, [stepBackBlocked]);
+  useBackLayer(
+    owningRoute,
+    stepBackBlocked ? 2 : isFirstRunFunnel && activeStep > 1 ? 1 : 0,
+    handleStepBack,
+    backQuery,
+  );
+  const hostingBackOwner = { owningRoute, backQuery };
   const resolveDirectOnboardingHref = useCallback(() => {
     if (ownerId && PreVaultSensitiveDraftService.hasFinanceIntent(ownerId)) {
       return buildOneSetupFinanceImportRoute(resolvedReturnTo);
@@ -781,7 +849,7 @@ function OwnerCloudSetupPage({
   ]);
 
   const finish = useCallback(async () => {
-    if (!ownerCurrent() || !authorized || !aiReady || hostingSaving) {
+    if (!ownerCurrent() || !authorized || !effectiveAiReady || hostingSaving) {
       return { status: "blocked" as const, summary: "Finish your hosting and AI selection first." };
     }
     if (
@@ -803,14 +871,19 @@ function OwnerCloudSetupPage({
       onFinish();
       return { status: "started" as const, summary: "Your agent setup is saved." };
     }
-    if (pooledSwitchAvailable && !isSettingsHostingVisit) {
+    if ((pooledSwitchAvailable || forceFirstRunFunnel) && !isSettingsHostingVisit) {
       if (vaultContext !== null) {
         if (!isVaultUnlocked || !vaultKey || !vaultOwnerToken) {
           setPendingDirectVaultFinish(true);
-          setVaultDialogOpen(true);
+          if (isFirstRunFunnel) {
+            setStep2AiConfirmed(true);
+            setSetupStep(4);
+          } else {
+            setVaultDialogOpen(true);
+          }
           return {
             status: "started" as const,
-            summary: "One step left: set a lock.",
+            summary: VAULT_SETUP_REMINDER,
           };
         }
         try {
@@ -856,11 +929,13 @@ function OwnerCloudSetupPage({
     if (!requested) router.replace(href);
     return { status: "started" as const, summary: "Your agent setup is saved.", routeAfter: href };
   }, [
-    aiReady,
     authorized,
     completeDirectOnboarding,
+    effectiveAiReady,
+    forceFirstRunFunnel,
     hostingSaving,
     isAlreadyCompletedSetup,
+    isFirstRunFunnel,
     isProfilePaneHostingReturn,
     isSettingsHostingVisit,
     isVaultUnlocked,
@@ -877,6 +952,58 @@ function OwnerCloudSetupPage({
     vaultOwnerToken,
   ]);
   useLocalOnboardingActionHandler("setup.finish_cloud", finish);
+
+  const handleStep1Continue = useCallback(() => {
+    if (!authorized || hostingSaving || !ownerCurrent()) return;
+    setError(null);
+    setSetupStep(2);
+  }, [authorized, hostingSaving, ownerCurrent]);
+
+  const handleStep2Continue = useCallback(async () => {
+    if (!aiReady || hostingSaving || !ownerCurrent()) return;
+    if (
+      ownerId &&
+      typeof PreVaultUserStateService.markOneRuntimeChoice === "function" &&
+      !PreVaultUserStateService.hasOneRuntimeChoice(
+        PreVaultUserStateService.getCachedBootstrapState(ownerId),
+      )
+    ) {
+      await PreVaultUserStateService.markOneRuntimeChoice(
+        ownerId,
+        "hushh_managed_vertex",
+      ).catch(() => undefined);
+      if (!ownerCurrent()) return;
+    }
+    setError(null);
+    setStep2AiConfirmed(true);
+    setSetupStep(3);
+  }, [aiReady, hostingSaving, ownerCurrent, ownerId]);
+
+  const handleStep3Continue = useCallback(async () => {
+    if (!authorized || !effectiveAiReady || hostingSaving || !ownerCurrent()) {
+      return;
+    }
+    if (
+      vaultContext === null ||
+      (isVaultUnlocked && vaultKey && vaultOwnerToken)
+    ) {
+      await finish();
+      return;
+    }
+    setError(null);
+    setPendingDirectVaultFinish(true);
+    setSetupStep(4);
+  }, [
+    authorized,
+    effectiveAiReady,
+    finish,
+    hostingSaving,
+    isVaultUnlocked,
+    ownerCurrent,
+    vaultContext,
+    vaultKey,
+    vaultOwnerToken,
+  ]);
 
   const contentBody = (
     <div className="space-y-5">
@@ -1158,7 +1285,7 @@ function OwnerCloudSetupPage({
               Keep the current setup. We will show the available choice after its status is confirmed.
             </p>
           </div>
-        ) : !isByocSelectableOnBuild() && hostingMode !== "byoc" && (choice === "own" || hostingMode !== "hussh_pods") ? (
+        ) : !byocSelectable && hostingMode === "hussh_pods" && choice === "own" ? (
           <div className="space-y-4" data-testid="byoc-coming-soon-card">
             {hostingMode === "hussh_pods" ? (
               <HusshPodsActiveCard deploymentTarget={agentTarget} />
@@ -1188,29 +1315,43 @@ function OwnerCloudSetupPage({
                 onChange={setChoice}
                 busy={saving || hostedSaving || azureSignIn.starting}
               />
-              {selectedSandboxHosting === "own" ? (
-                ownCloudAvailable ? (
-                  <OwnerCloudProviderChoice
-                    onProjectNamed={handleProjectNamed}
-                    projectBusy={saving}
-                    onConnectAzure={startAzureSetup}
-                    azureBusy={azureSignIn.starting}
-                  />
-                ) : null
-              ) : (
-                <>
-                  <HusshPodsActiveCard deploymentTarget={agentTarget} compactBelowPicker />
-                  {agentTarget !== "ace" ? (
-                    <PooledSandboxSwitchCard
-                      hasAssignedCloudPod
-                      sourceCloudLabel={hostedPodSourceLabel}
-                      onSwitched={refreshAgent}
-                      {...hostingBackOwner}
-                    />
-                  ) : null}
-                  {openHomeFallback}
-                </>
-              )}
+              <div
+                data-testid="cloud-tier-detail-region"
+                className={
+                  isFirstRunFunnel
+                    ? "min-h-[13.5rem]"
+                    : undefined
+                }
+              >
+                <div
+                  key={selectedSandboxHosting}
+                  className="motion-step-enter space-y-4"
+                >
+                  {selectedSandboxHosting === "own" ? (
+                    ownCloudSelectable ? (
+                      <OwnerCloudProviderChoice
+                        onProjectNamed={handleProjectNamed}
+                        projectBusy={saving}
+                        onConnectAzure={startAzureSetup}
+                        azureBusy={azureSignIn.starting}
+                      />
+                    ) : null
+                  ) : (
+                    <>
+                      <HusshPodsActiveCard deploymentTarget={agentTarget} compactBelowPicker />
+                      {agentTarget !== "ace" ? (
+                        <PooledSandboxSwitchCard
+                          hasAssignedCloudPod
+                          sourceCloudLabel={hostedPodSourceLabel}
+                          onSwitched={refreshAgent}
+                          {...hostingBackOwner}
+                        />
+                      ) : null}
+                      {isFirstRunFunnel ? null : openHomeFallback}
+                    </>
+                  )}
+                </div>
+              </div>
             </div>
           ) : (
             <div className="space-y-4">
@@ -1286,24 +1427,32 @@ function OwnerCloudSetupPage({
               onChange={setChoice}
               busy={hostedSaving}
             />
-            {selectedHosting === "own" && ownCloudAvailable ? (
-              <OwnerCloudProviderChoice
-                onProjectNamed={handleProjectNamed}
-                projectBusy={saving}
-                onConnectAzure={startAzureSetup}
-                azureBusy={azureSignIn.starting}
-              />
-            ) : hostingCommit ? (
-              <Button
-                type="button"
-                className="w-full"
-                onClick={hostingCommit.onClick}
-                disabled={hostingCommit.disabled}
-                data-testid={hostingCommit.testId}
-              >
-                {hostingCommit.label}
-              </Button>
-            ) : null}
+            <div data-testid="cloud-tier-detail-region">
+              {selectedHosting === "own" && ownCloudSelectable ? (
+                <div key="own" className="motion-step-enter">
+                  <OwnerCloudProviderChoice
+                    onProjectNamed={handleProjectNamed}
+                    projectBusy={saving}
+                    onConnectAzure={startAzureSetup}
+                    azureBusy={azureSignIn.starting}
+                  />
+                </div>
+              ) : hostingCommit && !isFirstRunFunnel ? (
+                // First run pins this action above the bottom bars instead
+                // (footerAndDialogs), so it is never under the talk bar.
+                <div key="hosted" className="motion-step-enter">
+                  <Button
+                    type="button"
+                    className="w-full"
+                    onClick={hostingCommit.onClick}
+                    disabled={hostingCommit.disabled}
+                    data-testid={hostingCommit.testId}
+                  >
+                    {hostingCommit.label}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
           </div>
         )}
 
@@ -1354,7 +1503,7 @@ function OwnerCloudSetupPage({
           </p>
         ) : null}
 
-        {authorized ? (
+        {!isFirstRunFunnel && authorized ? (
           <GeminiRuntimeConfigurationPage
             key={ownerId}
             setupMode
@@ -1365,19 +1514,184 @@ function OwnerCloudSetupPage({
     </div>
   );
 
-  const footerAndDialogs = (
+  const firstRunStepHeader =
+    activeStep === 1
+      ? {
+          // A new person has no existing setup to keep (UAT-04).
+          title: "Where your agent lives",
+          description: "Choose where Agent One works for you.",
+        }
+      : activeStep === 2
+        ? {
+            title: "Choose your AI",
+            description:
+              "Built-in AI works right away. You can also use your own AI key.",
+          }
+        : activeStep === 3
+          ? {
+              title: "Your information, your call",
+              description:
+                "Google or Apple signs you in. Your Vault key is a second lock on your vault, and only you hold it. Hussh sees only the locked copy. You also use it to approve requests.",
+            }
+          : null;
+
+  const firstRunStepBody =
+    activeStep === 1 ? (
+      <div
+        key="first-run-step-1"
+        data-testid="first-run-step-1"
+        className="motion-step-enter space-y-5"
+      >
+        <SetupExperienceStrip />
+        {contentBody}
+      </div>
+    ) : activeStep === 2 ? (
+      <div
+        key="first-run-step-2"
+        data-testid="first-run-step-2"
+        className="motion-step-enter space-y-4"
+      >
+        <GeminiRuntimeConfigurationPage
+          key={ownerId}
+          setupMode
+          embeddedInCloudSetup
+          hideEmbeddedHeading
+          onSetupReadyChange={setAiReady}
+        />
+      </div>
+    ) : activeStep === 3 ? (
+      <div
+        key="first-run-step-3"
+        data-testid="first-run-step-3"
+        className="motion-step-enter space-y-4"
+      >
+        <PchpLiveKnockPreviewStep />
+      </div>
+    ) : (
+      <div
+        key="first-run-step-4"
+        data-testid="first-run-step-4-vault"
+        className="motion-step-enter rounded-[24px] border border-[var(--app-border)] bg-[var(--app-card-surface-default)] p-5 sm:p-6"
+      >
+        {user ? (
+          <VaultFlow
+            user={user}
+            inlinePresentation
+            enableGeneratedDefault
+            allowVaultCreation
+            onCreateBusyChange={setVaultCreatingBusy}
+            onRecoveryKeyDisclosureChange={setVaultRecoveryDisclosed}
+            onSuccess={() => {
+              setPendingDirectVaultFinish(true);
+              if (vaultKey && vaultOwnerToken) {
+                void completeDirectOnboarding().catch(() => undefined);
+              }
+            }}
+          />
+        ) : null}
+        {finalizingSetup ? (
+          <p
+            role="status"
+            data-testid="first-run-step-4-finalizing"
+            className="mt-4 text-center text-xs font-medium text-[var(--app-text-secondary)]"
+          >
+            Finishing your setup…
+          </p>
+        ) : null}
+        {shownError && isVaultUnlocked && !finalizingSetup ? (
+          <div
+            role="alert"
+            className="mt-4 space-y-2 rounded-[16px] border border-destructive/30 bg-destructive/5 p-3.5 text-center"
+          >
+            <p className="text-xs font-medium text-destructive">{shownError}</p>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-10"
+              onClick={() =>
+                void completeDirectOnboarding().catch(() => undefined)
+              }
+            >
+              Retry finishing setup
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    );
+
+  const footerAndDialogs = isFirstRunFunnel ? (
     <>
-      {authorized && aiReady ? <SetupCompletionFooter
-        label={pooledSwitchAvailable && !isSettingsHostingVisit ? "Finish setup" : "Finish agent setup"}
-        onComplete={() => void finish()}
-        busy={hostingSaving}
-        // The existing AI selector acknowledges only a saved, verified choice.
-        // Keeping both prerequisites here avoids a second setup trip from the hub.
-        disabled={!authorized || !aiReady || hostingSaving || !ownerCurrent()}
-        controlId="one-setup-cloud-terminal"
-        actionId="setup.finish_cloud"
-        purpose="Keep the verified hosting and AI choice, then continue."
-      /> : null}
+      {activeStep === 1 && !authorized && hostingCommit ? (
+        <SetupCompletionFooter
+          label={hostingCommit.label}
+          onComplete={hostingCommit.onClick}
+          busy={hostedSaving}
+          disabled={hostingCommit.disabled}
+          testId={hostingCommit.testId}
+          controlId="one-setup-step-1-hosted"
+          purpose="Start Agent One in Private Sandbox."
+          pinned
+        />
+      ) : activeStep === 1 && authorized ? (
+        <SetupCompletionFooter
+          label="Continue"
+          onComplete={handleStep1Continue}
+          busy={hostingSaving}
+          disabled={!authorized || hostingSaving || !ownerCurrent()}
+          testId="first-run-step-1-continue"
+          pinned
+          controlId="one-setup-step-1-continue"
+          purpose="Continue to AI access setup."
+        />
+      ) : activeStep === 2 ? (
+        <SetupCompletionFooter
+          label="Continue"
+          onComplete={() => void handleStep2Continue()}
+          busy={hostingSaving}
+          disabled={!aiReady || hostingSaving || !ownerCurrent()}
+          testId="first-run-step-2-continue"
+          pinned
+          controlId="one-setup-step-2-continue"
+          purpose="Keep the selected AI access and continue."
+          supportingText={
+            !aiReady ? "Finish or cancel your key check to continue." : undefined
+          }
+        />
+      ) : activeStep === 3 ? (
+        <SetupCompletionFooter
+          label="Create my Vault key"
+          onComplete={() => void handleStep3Continue()}
+          busy={hostingSaving}
+          disabled={
+            !authorized || !effectiveAiReady || hostingSaving || !ownerCurrent()
+          }
+          testId="first-run-step-3-create-vault"
+          pinned
+          controlId="one-setup-step-3-vault"
+          actionId="setup.finish_cloud"
+          purpose="Continue to create your Vault key."
+        />
+      ) : null}
+    </>
+  ) : (
+    <>
+      {authorized && aiReady ? (
+        <SetupCompletionFooter
+          label={
+            pooledSwitchAvailable && !isSettingsHostingVisit
+              ? "Finish setup"
+              : "Finish agent setup"
+          }
+          onComplete={() => void finish()}
+          busy={hostingSaving}
+          // The existing AI selector acknowledges only a saved, verified choice.
+          // Keeping both prerequisites here avoids a second setup trip from the hub.
+          disabled={!authorized || !aiReady || hostingSaving || !ownerCurrent()}
+          controlId="one-setup-cloud-terminal"
+          actionId="setup.finish_cloud"
+          purpose="Keep the verified hosting and AI choice, then continue."
+        />
+      ) : null}
       {user ? (
         <VaultUnlockDialog
           user={user}
@@ -1390,8 +1704,8 @@ function OwnerCloudSetupPage({
           }}
           dismissible={false}
           enableGeneratedDefault
-          title="Set a lock"
-          description="Only you can open what you save. Not even we can read it."
+          title={VAULT_CREATE_TITLE}
+          description="Encrypts your vault and approves live requests. Not even hussh can read it."
           onSuccess={() => undefined}
         />
       ) : null}
@@ -1410,33 +1724,55 @@ function OwnerCloudSetupPage({
   return (
     <AppPageShell
       as="main"
-      width="reading"
+      width="agent"
       nativeTest={{
         routeId: owningRoute,
-        marker: owningRoute === ROUTES.ONE_SETUP ? "native-route-one-setup" : "native-route-one-setup-cloud",
+        marker:
+          owningRoute === ROUTES.ONE_SETUP
+            ? "native-route-one-setup"
+            : "native-route-one-setup-cloud",
         authState: "authenticated",
         dataState: saving ? "loading" : "loaded",
       }}
     >
-      <AppPageHeaderRegion>
-        <PageHeader
-          title="Where your agent lives"
-          description="Choose where Agent One runs. Your existing setup stays in place."
-          accent="neutral"
-        />
-        {checkTimedOut && !authorized ? (
+      <AppPageHeaderRegion className={isFirstRunFunnel ? "space-y-3" : undefined}>
+        {isFirstRunFunnel ? (
+          <FirstRunSetupStepBar
+            step={activeStep}
+            canGoBack={canStepBack}
+            onBack={() => void handleStepBack()}
+          />
+        ) : null}
+        {isFirstRunFunnel ? (
+          firstRunStepHeader ? (
+            <PageHeader
+              title={firstRunStepHeader.title}
+              description={firstRunStepHeader.description}
+              accent="neutral"
+            />
+          ) : null
+        ) : (
+          <PageHeader
+            title="Where your agent lives"
+            description="Choose where Agent One runs. Your existing setup stays in place."
+            accent="neutral"
+          />
+        )}
+        {(!isFirstRunFunnel || activeStep === 1) &&
+        checkTimedOut &&
+        !authorized ? (
           <p
             className="text-sm text-[var(--app-text-secondary)]"
             data-testid="byoc-cloud-check-timed-out"
             aria-live="polite"
           >
-            We couldn&rsquo;t confirm your agent home. Your existing setup is unchanged;
-            refresh to check before choosing a hosting option.
+            We couldn&rsquo;t confirm your agent home. Your existing setup is
+            unchanged; refresh to check before choosing a hosting option.
           </p>
         ) : null}
       </AppPageHeaderRegion>
       <AppPageContentRegion className="space-y-6">
-        {contentBody}
+        {isFirstRunFunnel ? firstRunStepBody : contentBody}
       </AppPageContentRegion>
       {footerAndDialogs}
     </AppPageShell>

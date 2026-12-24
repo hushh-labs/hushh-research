@@ -182,6 +182,10 @@ export function trackPageView(pathname: string, navType: "route_change" | "initi
 }
 
 const EXPECTED_STATUS_BY_ENDPOINT: Record<string, Set<number>> = {
+  "GET /api/finance/analyze/run/active": new Set([404]),
+  "POST /api/finance/analyze/run/start": new Set([409]),
+  "GET /api/finance/market/insights/baseline/{user_id}": new Set([401]),
+  "GET /api/finance/market/insights/{user_id}": new Set([401]),
   "GET /api/kai/analyze/run/active": new Set([404]),
   "POST /api/kai/analyze/run/start": new Set([409]),
   "GET /api/pkm/metadata/{user_id}": new Set([401, 404]),

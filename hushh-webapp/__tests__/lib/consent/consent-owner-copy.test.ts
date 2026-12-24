@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { FeedActionableRow } from "@/components/feed/feed-actionable-row";
 import { OwnerFacingConsentError } from "@/lib/consent/consent-owner-copy";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 

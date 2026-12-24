@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 
 import type { AttentionItem } from "@/lib/mail/mail-brief-client";
 import { dueReminderTime, localInstant } from "@/lib/mail/mail-reminder-model";
-import briefStyles from "./mail-brief.module.css";
 import { BriefDialog, MenuItem, MenuList, WhenChoices, remindChoices, snoozeOptions } from "./mail-brief-menu";
 import styles from "./mail-reminders.module.css";
 
@@ -16,6 +15,8 @@ export type CardActions = {
   /** Add a reminder for the card's due date, as an ordinary reminder with a link to the email. */
   remindDue: (card: AttentionItem, when: Date) => Promise<void>;
   openEmail: (card: AttentionItem) => void;
+  track?: (card: AttentionItem) => void;
+  deleteEmail?: (card: AttentionItem) => void;
 };
 
 type Mode = "menu" | "snooze" | "remind";
@@ -66,6 +67,7 @@ export function MailCardMenu({
       setBusy(false);
     }
   };
+  const back = () => { setMode("menu"); setError(null); };
   const done = () => {
     if (busy) return;
     setMode("menu");
@@ -88,25 +90,22 @@ export function MailCardMenu({
             <MenuItem label="Remind me about the due date" note={card.due.label} onSelect={() => setMode("remind")} testId="card-remind" />
           ) : null}
           <MenuItem label="View email" onSelect={() => { done(); actions.openEmail(card); }} testId="card-open-email" />
+          {actions.track ? <MenuItem label="Track" onSelect={() => { done(); actions.track?.(card); }} /> : null}
+          {actions.deleteEmail ? <MenuItem label="Delete email" danger onSelect={() => { done(); actions.deleteEmail?.(card); }} /> : null}
           <MenuItem label="Dismiss" note="Hide it. This does not mark it done." danger disabled={busy} onSelect={() => void run(() => actions.dismiss(card))} testId="card-dismiss" />
         </MenuList>
       ) : null}
       {card && mode === "snooze" ? (
-        <WhenChoices options={snoozeOptions(now)} now={now} busy={busy} onPick={(when) => void run(() => actions.snooze(card, when))} />
+        <WhenChoices options={snoozeOptions(now)} now={now} busy={busy} onBack={back} onPick={(when) => void run(() => actions.snooze(card, when))} />
       ) : null}
       {card && mode === "remind" ? (
-        <WhenChoices options={remind} now={now} busy={busy} latest={latest ?? undefined} onPick={(when) => void run(() => actions.remindDue(card, when))} />
-      ) : null}
-      {mode !== "menu" ? (
-        <button type="button" className={briefStyles.link} onClick={() => { setMode("menu"); setError(null); }} disabled={busy}>
-          Back
-        </button>
+        <WhenChoices options={remind} now={now} busy={busy} onBack={back} latest={latest ?? undefined} onPick={(when) => void run(() => actions.remindDue(card, when))} />
       ) : null}
       {error ? (
         <p className={styles.problem} role="alert">
           {error}{" "}
           {!canWrite ? (
-            <button type="button" className={briefStyles.link} onClick={onUnlock}>
+            <button type="button" className={styles.quiet} onClick={onUnlock}>
               Unlock
             </button>
           ) : null}
