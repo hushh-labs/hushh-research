@@ -21,7 +21,7 @@ GOAL_PLAN_TOOL = "propose_goal_plan"
 SAVED_GOALS_TOOL = "review_saved_goal_workspace"
 MAX_CONVERSATIONAL_APPROACHES = 5
 MAX_STAGES = 5
-MAX_TOTAL_STAGE_STEPS = 15
+MAX_TOTAL_STAGE_STEPS = 8
 _STAGE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 GoalZoneId = Literal[
@@ -71,7 +71,7 @@ class GoalPlanStage(TypedDict):
 
 
 def validate_goal_stages(value: object) -> list[GoalPlanStage] | None:
-    """Validate optional 1..5 stages with up to 15 total steps across all stages."""
+    """Validate optional 1..5 stages with up to 8 total steps across all stages."""
     if not isinstance(value, list) or not 1 <= len(value) <= MAX_STAGES:
         return None
     stages: list[GoalPlanStage] = []

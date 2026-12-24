@@ -131,7 +131,7 @@ export function ChatSavedGoalsCard({
     isValidatedAuthSessionOwnerCurrent(scope.owner) && isVaultSessionEpochCurrent(scope.epoch),
   [credentials.userId, scope]);
 
-  const offerKey = `${offer.target}:${offer.intent}:${offer.query}:${receiptGoalId ?? ""}`;
+  const offerKey = `${offer.target}:${offer.intent}:${offer.query}:${receiptGoalId ?? ""}:${JSON.stringify(offer.updates ?? null)}`;
   const [prevOfferKey, setPrevOfferKey] = useState(offerKey);
   const [query, setQuery] = useState(offer.query);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
@@ -153,6 +153,7 @@ export function ChatSavedGoalsCard({
     setSearching(!offer.query);
     setSelectedId("");
     setEditor(null);
+    setConfirmGoalId(null);
     setUpdatesApplied(false);
     setMessage("");
   }

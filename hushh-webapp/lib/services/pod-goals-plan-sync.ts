@@ -97,7 +97,9 @@ function mapGoal(goal: Goal): ProjectedGoalWire | null {
   const stagesSummary = Array.isArray(goal.stages) && goal.stages.length > 0
     ? goal.stages
         .slice(0, 8)
-        .map((stage) => `${stage.name} (${stage.steps.length} steps)`.slice(0, 160))
+        .map((stage) =>
+          `${stage.name} (${stage.steps.length} steps)`.replace(/\s+/g, " ").trim().slice(0, 160),
+        )
     : undefined;
   return {
     id: goal.id,
@@ -265,6 +267,17 @@ function hasV2GoalFields(goals: readonly ProjectedGoalWire[]): boolean {
   );
 }
 
+async function isUnknownFieldSchemaError(response: Response): Promise<boolean> {
+  if (response.status !== 422) return false;
+  try {
+    const text = await response.clone().text();
+    if (!text) return false;
+    return /extra_forbidden|Extra inputs are not permitted/i.test(text);
+  } catch {
+    return false;
+  }
+}
+
 function stripV2GoalFields(payload: PodGoalsPlanWirePayload): PodGoalsPlanWirePayload {
   return {
     ...payload,
@@ -355,7 +368,12 @@ async function saveLatest(state: SaveQueue, payload: PodGoalsPlanWirePayload): P
     }, false, undefined, undefined, state.current);
     if (!state.current()) return false;
     // Rolling-deploy guard: older pods use extra="forbid" and reject optional v2 keys with 422.
-    if (response.status === 422 && !state.v1Only && hasV2GoalFields(effectivePayload.goals)) {
+    if (
+      response.status === 422 &&
+      !state.v1Only &&
+      hasV2GoalFields(effectivePayload.goals) &&
+      (await isUnknownFieldSchemaError(response))
+    ) {
       state.v1Only = true;
       effectivePayload = stripV2GoalFields(payload);
       fingerprint = canonicalPlanFingerprint(effectivePayload.goals, effectivePayload.tasks);
@@ -426,7 +444,6 @@ export async function syncGoalsPlanToPodCustody(input: {
       current: () => queue === next && current(),
       conflicted: previous?.conflicted ?? false,
       revision: previous?.revision,
-      v1Only: previous?.v1Only,
     };
     queue = next;
   }
@@ -486,6 +503,34 @@ function unprojectGoal(raw: unknown, fallbackTimestamp: string): Goal | null {
         .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
         .slice(0, MAX_TASK_LINKS_PER_GOAL)
     : [];
+  const zoneId =
+    typeof item.zone_id === "string" &&
+    [
+      "health",
+      "career",
+      "money",
+      "learning",
+      "relationships",
+      "family",
+      "travel",
+      "home",
+      "creativity",
+      "mind",
+    ].includes(item.zone_id)
+      ? (item.zone_id as Goal["zoneId"])
+      : undefined;
+  const kind = item.kind === "goal" || item.kind === "zone" ? item.kind : undefined;
+  const parentGoalId =
+    typeof item.parent_goal_id === "string" && item.parent_goal_id.trim()
+      ? item.parent_goal_id.trim()
+      : undefined;
+  const mode =
+    item.mode === "achieve" ||
+    item.mode === "track" ||
+    item.mode === "habit" ||
+    item.mode === "project"
+      ? item.mode
+      : undefined;
   return {
     id,
     title,
@@ -499,6 +544,10 @@ function unprojectGoal(raw: unknown, fallbackTimestamp: string): Goal | null {
     updatedAt,
     completedAt: status === "completed" ? updatedAt : null,
     deletedAt: null,
+    ...(zoneId ? { zoneId } : {}),
+    ...(kind ? { kind } : {}),
+    ...(parentGoalId ? { parentGoalId } : {}),
+    ...(mode ? { mode } : {}),
   };
 }
 

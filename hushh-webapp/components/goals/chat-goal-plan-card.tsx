@@ -127,16 +127,10 @@ export function ChatGoalDraft({ plan, controls }: {
           <div className="flex flex-wrap gap-2">
             <Button type="button" disabled={disabled} onClick={controls?.save}>Save goal</Button>
             {isBuying && onAnswer ? (
-              <>
-                <Button type="button" variant="plain" disabled={disabled}
-                  onClick={() => onAnswer(`Compare current prices now for ${plan.title}.`)}>
-                  Compare prices now
-                </Button>
-                <Button type="button" variant="plain" disabled={disabled}
-                  onClick={() => onAnswer(`Watch for deals on ${plan.title}.`)}>
-                  Watch for deals
-                </Button>
-              </>
+              <Button type="button" variant="plain" disabled={disabled}
+                onClick={() => onAnswer(`Compare current prices now for ${plan.title}.`)}>
+                Compare prices now
+              </Button>
             ) : plan.targetDate && onAnswer ? (
               <>
                 <Button type="button" variant="plain" disabled={disabled}

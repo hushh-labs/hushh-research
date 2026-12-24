@@ -6,6 +6,8 @@ import {
   goalStepTitles,
   isGoalRecord,
   readGoals,
+  validateGoalCheckin,
+  validateGoalEntryKind,
   type Goal,
   type GoalCheckinConfig,
   type GoalEntry,
@@ -318,14 +320,16 @@ export const GoalsPkmService = {
       entry: { kind: GoalEntryKind; note: string; value?: number; unit?: string };
     },
   ) {
+    const kind = validateGoalEntryKind(params.entry.kind);
     const note = params.entry.note.trim();
     if (!note || note.length > 2000) throw new GoalContractError("invalid_goal");
     const entryId = `entry_${crypto.randomUUID()}`;
     return editGoal(params, (goal, _domain, now) => {
+      if (goal.status !== "active") throw new GoalContractError("goal_conflict");
       const nextEntry: GoalEntry = {
         id: entryId,
         at: now,
-        kind: params.entry.kind,
+        kind,
         note,
         ...(typeof params.entry.value === "number" && Number.isFinite(params.entry.value)
           ? { value: params.entry.value }
@@ -338,9 +342,10 @@ export const GoalsPkmService = {
   },
 
   updateCheckin(params: GoalEditParams & { checkin: GoalCheckinConfig | null }) {
+    const checkin = validateGoalCheckin(params.checkin);
     return editGoal(params, (goal) => ({
       ...goal,
-      checkin: params.checkin,
+      checkin,
     }));
   },
 

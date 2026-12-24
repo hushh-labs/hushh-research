@@ -316,6 +316,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   const [draft, setDraft] = useState<Draft | null>(null);
   const [intakeOpen, setIntakeOpen] = useState(false);
   const [intakeDraftId, setIntakeDraftId] = useState<string>(() => crypto.randomUUID());
+  const [intakeSaveUncertain, setIntakeSaveUncertain] = useState(false);
   const [activeZoneFilter, setActiveZoneFilter] = useState<GoalZoneId | "all">("all");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -438,6 +439,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
 
   function openIntake() {
     setError(null);
+    setIntakeSaveUncertain(false);
     setIntakeDraftId(crypto.randomUUID());
     setIntakeOpen(true);
   }
@@ -553,20 +555,63 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
       return result.success;
     }, refreshed => {
       if (!refreshed.goals.some(goal => goal.id === savedId && goal.status !== "deleted")) {
+        setIntakeSaveUncertain(true);
         setError("Your save was received, but the goal could not be read back. Refresh before trying again.");
         return false;
       }
+      setIntakeSaveUncertain(false);
       setIntakeOpen(false);
       setSelectedId(savedId);
       morphyToast.success("Goal saved.");
       return true;
+    }).then((ok) => {
+      if (!ok && alive.current) {
+        setIntakeSaveUncertain(true);
+      }
     });
+  }
+
+  async function verifyIntakeDraftStatus() {
+    if (inFlight.current || pendingReadback.current) return;
+    inFlight.current = true;
+    const epoch = snapshotVaultSessionEpoch();
+    const current = () => alive.current && isVaultSessionEpochCurrent(epoch);
+    setSaving(true);
+    setError(null);
+    try {
+      const existing = await GoalsPkmService.findByDraft({
+        ...credentials,
+        draftId: intakeDraftId,
+      });
+      if (!current()) return;
+      if (existing && existing.status !== "deleted") {
+        setIntakeSaveUncertain(false);
+        setIntakeOpen(false);
+        setSelectedId(existing.id);
+        morphyToast.success("Goal saved.");
+        void reload();
+        return;
+      }
+      setIntakeDraftId(crypto.randomUUID());
+      setIntakeSaveUncertain(false);
+      setError(null);
+    } catch {
+      if (current()) {
+        setError("Couldn’t confirm save status yet. Check again before editing or retrying.");
+      }
+    } finally {
+      inFlight.current = false;
+      if (alive.current) setSaving(false);
+    }
   }
 
   function logGoalEntry(
     goal: Goal,
     entry: { kind: GoalEntryKind; note: string; value?: number; unit?: string },
   ) {
+    const previousRevision = goal.revision;
+    const previousCount = goal.entries?.length ?? 0;
+    const expectedNote = entry.note.trim();
     return write(
       async (isCurrent) =>
         (
@@ -579,8 +624,21 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             entry,
           })
         ).success,
-      () => {
+      (refreshed) => {
+        const updated = refreshed.goals.find((saved) => saved.id === goal.id);
+        const latestEntry = updated?.entries?.at(-1);
+        const verified =
+          Boolean(updated) &&
+          (updated?.revision ?? 0) > previousRevision &&
+          (updated?.entries?.length ?? 0) === Math.min(100, previousCount + 1) &&
+          latestEntry?.kind === entry.kind &&
+          latestEntry?.note === expectedNote;
+        if (!verified) {
+          setError("Your entry was saved, but could not be confirmed yet. Refresh before trying again.");
+          return false;
+        }
         morphyToast.success("Entry logged.");
+        return true;
       },
     );
   }
@@ -744,6 +802,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             onAdd={title => saveSteps(selected, selected.taskIds, [title])}
             onRemoveUnavailable={id => saveSteps(selected, selected.taskIds.filter(value => value !== id))} />
           <GoalDetailExtensions
+            key={selected.id}
             goal={selected}
             tasksById={tasksById}
             saving={saving || loadError || readbackPending}
@@ -891,6 +950,8 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
           saving={saving}
           error={error}
           readbackPending={readbackPending}
+          saveUncertain={intakeSaveUncertain}
+          onVerifyDraftStatus={() => void verifyIntakeDraftStatus()}
           onRetryReadback={() => void retryReadback()}
           onCloseReadback={closeReadback}
           onSave={saveGuidedPlan}

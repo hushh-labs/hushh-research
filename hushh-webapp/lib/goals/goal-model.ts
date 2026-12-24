@@ -4,7 +4,7 @@ import { normalizeTodoDate, type TodoItem } from "@/lib/todos/todo-list-model";
 export type GoalStatus = "active" | "completed" | "archived" | "deleted";
 export const MAX_GOAL_STEPS = 8;
 export const MAX_GOAL_STAGES = 5;
-export const MAX_GOAL_STAGE_STEPS = 15;
+export const MAX_GOAL_STAGE_STEPS = 8;
 
 export type GoalZoneId =
   | "health"
@@ -162,6 +162,10 @@ const GOAL_MODE_SET = new Set<string>(["achieve", "track", "habit", "project"]);
 const GOAL_KIND_SET = new Set<string>(["general", "buying", "place", "project"]);
 const CHECKIN_CHANNEL_SET = new Set<string>(["feed", "feed_push"]);
 const CHECKIN_CADENCE_SET = new Set<string>(["weekly", "biweekly", "monthly"]);
+const GOAL_ENTITY_KIND_SET = new Set<string>(["goal", "zone"]);
+const GOAL_BASELINE_SOURCE_SET = new Set<string>(["user", "memory", "connector"]);
+const GOAL_ENTRY_KIND_SET = new Set<string>(["progress", "note", "checkin", "boundary", "receipt"]);
+const SAFE_GOAL_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 function validateGoalZoneId(value: unknown): GoalZoneId | null {
   if (value === null) return null;
@@ -219,7 +223,14 @@ function validateGoalStages(value: unknown): GoalStage[] {
   });
 }
 
-function validateGoalCheckin(value: unknown): GoalCheckinConfig | null {
+export function validateGoalEntryKind(value: unknown): GoalEntryKind {
+  if (typeof value !== "string" || !GOAL_ENTRY_KIND_SET.has(value)) {
+    throw new GoalContractError("invalid_goal");
+  }
+  return value as GoalEntryKind;
+}
+
+export function validateGoalCheckin(value: unknown): GoalCheckinConfig | null {
   if (value === null) return null;
   if (!isGoalRecord(value) || typeof value.enabled !== "boolean") {
     throw new GoalContractError("invalid_goal");
@@ -230,7 +241,69 @@ function validateGoalCheckin(value: unknown): GoalCheckinConfig | null {
   if (typeof value.cadence !== "string" || !CHECKIN_CADENCE_SET.has(value.cadence)) {
     throw new GoalContractError("invalid_goal");
   }
+  if (
+    value.dayOfWeek !== undefined &&
+    (!Number.isInteger(value.dayOfWeek) || Number(value.dayOfWeek) < 0 || Number(value.dayOfWeek) > 6)
+  ) {
+    throw new GoalContractError("invalid_goal");
+  }
+  if (
+    value.hourLocal !== undefined &&
+    (!Number.isInteger(value.hourLocal) || Number(value.hourLocal) < 0 || Number(value.hourLocal) > 23)
+  ) {
+    throw new GoalContractError("invalid_goal");
+  }
+  if (
+    value.unansweredCount !== undefined &&
+    (!Number.isInteger(value.unansweredCount) || Number(value.unansweredCount) < 0)
+  ) {
+    throw new GoalContractError("invalid_goal");
+  }
   return value as GoalCheckinConfig;
+}
+
+function validateOptionalEntityKind(value: unknown): "goal" | "zone" {
+  if (typeof value !== "string" || !GOAL_ENTITY_KIND_SET.has(value)) {
+    throw new GoalContractError("invalid_goal");
+  }
+  return value as "goal" | "zone";
+}
+
+function validateOptionalParentGoalId(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") throw new GoalContractError("invalid_goal");
+  const trimmed = value.trim();
+  if (!trimmed || !SAFE_GOAL_ID_RE.test(trimmed)) {
+    throw new GoalContractError("invalid_goal");
+  }
+  return trimmed;
+}
+
+function validateOptionalTrimmedText(value: unknown, maximum: number): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string" || value.length > maximum) {
+    throw new GoalContractError("invalid_goal");
+  }
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
+function validateOptionalFiniteNumber(value: unknown): number | null {
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new GoalContractError("invalid_goal");
+  }
+  return value;
+}
+
+function validateOptionalBaselineSource(
+  value: unknown,
+): "user" | "memory" | "connector" | null {
+  if (value === null) return null;
+  if (typeof value !== "string" || !GOAL_BASELINE_SOURCE_SET.has(value)) {
+    throw new GoalContractError("invalid_goal");
+  }
+  return value as "user" | "memory" | "connector";
 }
 
 export function localTodayIso(now: Date = new Date()): string {
@@ -266,18 +339,34 @@ export function goalInput(input: GoalInput): Pick<
     outcome: requiredText(input.outcome, 4_000).trim(),
     category: input.category == null ? null : requiredText(input.category, 80).trim(),
     ...(input.targetDate === undefined ? {} : { targetDate: requireGoalTargetDate(input.targetDate) }),
-    ...(input.kind !== undefined ? { kind: input.kind } : {}),
+    ...(input.kind !== undefined ? { kind: validateOptionalEntityKind(input.kind) } : {}),
     ...(input.zoneId !== undefined ? { zoneId: validateGoalZoneId(input.zoneId) } : {}),
-    ...(input.parentGoalId !== undefined ? { parentGoalId: input.parentGoalId } : {}),
+    ...(input.parentGoalId !== undefined
+      ? { parentGoalId: validateOptionalParentGoalId(input.parentGoalId) }
+      : {}),
     ...(input.mode !== undefined ? { mode: validateGoalMode(input.mode) } : {}),
     ...(input.goalKind !== undefined ? { goalKind: validateGoalKind(input.goalKind) } : {}),
-    ...(input.currentState !== undefined ? { currentState: input.currentState } : {}),
-    ...(input.measureName !== undefined ? { measureName: input.measureName } : {}),
-    ...(input.measureUnit !== undefined ? { measureUnit: input.measureUnit } : {}),
-    ...(input.baselineValue !== undefined ? { baselineValue: input.baselineValue } : {}),
-    ...(input.baselineAt !== undefined ? { baselineAt: input.baselineAt } : {}),
-    ...(input.baselineSource !== undefined ? { baselineSource: input.baselineSource } : {}),
-    ...(input.targetValue !== undefined ? { targetValue: input.targetValue } : {}),
+    ...(input.currentState !== undefined
+      ? { currentState: validateOptionalTrimmedText(input.currentState, 500) }
+      : {}),
+    ...(input.measureName !== undefined
+      ? { measureName: validateOptionalTrimmedText(input.measureName, 120) }
+      : {}),
+    ...(input.measureUnit !== undefined
+      ? { measureUnit: validateOptionalTrimmedText(input.measureUnit, 32) }
+      : {}),
+    ...(input.baselineValue !== undefined
+      ? { baselineValue: validateOptionalFiniteNumber(input.baselineValue) }
+      : {}),
+    ...(input.baselineAt !== undefined
+      ? { baselineAt: validateOptionalTrimmedText(input.baselineAt, 64) }
+      : {}),
+    ...(input.baselineSource !== undefined
+      ? { baselineSource: validateOptionalBaselineSource(input.baselineSource) }
+      : {}),
+    ...(input.targetValue !== undefined
+      ? { targetValue: validateOptionalFiniteNumber(input.targetValue) }
+      : {}),
     ...(input.stages !== undefined ? { stages: validateGoalStages(input.stages) } : {}),
     ...(input.checkin !== undefined ? { checkin: validateGoalCheckin(input.checkin) } : {}),
   };

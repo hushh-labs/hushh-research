@@ -337,7 +337,10 @@ it("retries with v1-only goal fields when an older pod returns 422 and stays con
     const body = JSON.parse(init.body) as { goals: Record<string, unknown>[]; tasks: unknown[] };
     bodies.push(body);
     if (body.goals.some((g) => "zone_id" in g || "mode" in g)) {
-      return new Response(null, { status: 422 });
+      return Response.json(
+        { detail: [{ type: "extra_forbidden", msg: "Extra inputs are not permitted" }] },
+        { status: 422 },
+      );
     }
     const nextRev = `v1-ok-${bodies.length}`;
     stored = { planRevision: nextRev, goals: body.goals, tasks: body.tasks };
@@ -389,4 +392,105 @@ it("retries with v1-only goal fields when an older pod returns 422 and stays con
   expect(followUpGoal).not.toHaveProperty("zone_id");
   expect(followUpGoal).not.toHaveProperty("mode");
   expect(followUpGoal.revision).toBe(2);
+
+  // Epoch renewal clears sticky v1Only so an upgraded pod receives v2 fields again.
+  advanceVaultSessionEpoch();
+  expect(await syncGoalsPlanToPodCustody(makePayload(3))).toBe(true);
+  expect(bodies).toHaveLength(5);
+  expect((bodies[3] as { goals: Record<string, unknown>[] }).goals[0]).toHaveProperty("zone_id", "career");
+});
+
+it.each([
+  { code: "GOALS_PROJECTION_SECRET_REFUSED", message: "Secret-like text rejected" },
+  { detail: [{ msg: "Invalid parent_goal_id" }] },
+])("does not strip v2 fields on non-schema 422 responses (%o)", async (errorBody) => {
+  const bodies: Record<string, unknown>[] = [];
+  request.mockImplementation(async (_path, init) => {
+    if (init.method === "GET") return Response.json({ planRevision: "0", goals: [], tasks: [] });
+    bodies.push(JSON.parse(init.body));
+    return Response.json(errorBody, { status: 422 });
+  });
+  const payload = {
+    userId: session.ownerId,
+    domainData: {
+      _private: {
+        goals: {
+          schemaVersion: 1,
+          items: [{
+            id: "g-sec",
+            title: "Secure",
+            outcome: "Check",
+            category: null,
+            taskIds: [],
+            revision: 1,
+            status: "active",
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+            completedAt: null,
+            deletedAt: null,
+            zoneId: "money",
+            mode: "track",
+          }],
+        },
+      },
+    },
+  };
+  expect(await syncGoalsPlanToPodCustody(payload)).toBe(false);
+  expect(bodies).toHaveLength(1);
+});
+
+it("collapses whitespace before slicing stages_summary and hydrates v2 fields on readback", async () => {
+  const { readGoalsPlanFromPodCustody } = await import("@/lib/services/pod-goals-plan-sync");
+  const payload = buildPodGoalsPlanPayload({
+    _private: {
+      goals: {
+        schemaVersion: 1,
+        items: [{
+          id: "g-ws",
+          title: "Read",
+          outcome: "Daily",
+          category: null,
+          taskIds: [],
+          revision: 1,
+          status: "active",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+          completedAt: null,
+          deletedAt: null,
+          stages: [{ name: "  First\n\n  Stage   Name  ", steps: [{ title: "Step", owner: "user" }] }],
+        }],
+      },
+    },
+  });
+  expect(payload?.goals[0]?.stages_summary).toEqual(["First Stage Name (1 steps)"]);
+
+  request.mockImplementation(async () =>
+    Response.json({
+      planRevision: "rev-v2",
+      recordedAtMs: 1_700_000_000_000,
+      goals: [{
+        id: "g-v2",
+        title: "Zone goal",
+        outcome: "Outcome",
+        status: "active",
+        target_date: null,
+        task_ids: [],
+        revision: 2,
+        updated_at: "2026-01-02T00:00:00Z",
+        zone_id: "health",
+        kind: "goal",
+        parent_goal_id: "parent_1",
+        mode: "habit",
+      }],
+      tasks: [],
+    }),
+  );
+  const readback = await readGoalsPlanFromPodCustody({ userId: session.ownerId });
+  expect(readback.goals[0]).toMatchObject({
+    id: "g-v2",
+    zoneId: "health",
+    kind: "goal",
+    parentGoalId: "parent_1",
+    mode: "habit",
+  });
 });
