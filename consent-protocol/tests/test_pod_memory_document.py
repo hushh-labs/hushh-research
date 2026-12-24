@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -735,6 +736,100 @@ async def test_the_release_before_this_one_still_finds_new_deletions(log):
         return any(len(hashes & {*e.token_hashes}) >= e.needed for e in fence.entries)
 
     assert found("allergic", "peanuts") and found("movies")
+
+
+PEANUTS, MOVIES, CHESS = "Allergic to peanuts", "Collects movies", "Plays chess"
+
+
+def _restarted(log, seal_key=b"k" * 32):
+    store.clear_deletion_fence_cache()
+    return PodCommitLog(log.object_store, seal_key, owner_id="hid-1")
+
+
+async def _hidden(log, seal_key=b"k" * 32):
+    """Which of the facts, and one never deleted, a restarted pod keeps out of older text."""
+    fence = await store.current_deletion_fence(
+        "owner-1", hushh_id="hid-1", log=_restarted(log, seal_key)
+    )
+    return [text for text in (PEANUTS, MOVIES, CHESS, "Sings") if fence.matches_text(text)]
+
+
+async def _stored_fingerprints(log, key=store.MEMORY_DOCUMENT_KEY):
+    entries = log._unseal(await log.object_store.get(key))["deletion_fence"]
+    return [
+        {*entry["tokens"], *entry.get("values", ()), *entry.get("about", ())} for entry in entries
+    ]
+
+
+@pytest.mark.asyncio
+async def test_deletions_hold_while_fingerprints_become_keyed_and_back(log, monkeypatch):
+    await _save(log, _page(PEANUTS, MOVIES, CHESS, "Sings"), "2026-01-19T10:00:00Z")
+    await _save(log, _page(MOVIES, CHESS, "Sings"), "2026-01-19T11:00:00Z")
+    assert await _hidden(log) == [PEANUTS]
+
+    # The next save converts what is there, whose words are gone, in both copies.
+    monkeypatch.setattr(store, "_WRITE_KEYED_FINGERPRINTS", True)
+    await _save(log, _page(CHESS, "Sings"), "2026-01-19T12:00:00Z")
+    for copy in (store.MEMORY_DOCUMENT_KEY, store.MEMORY_DELETIONS_KEY):
+        assert all(":" in h for entry in await _stored_fingerprints(log, copy) for h in entry)
+    assert await _hidden(log) == [PEANUTS, MOVIES]
+
+    # Back on this release: keyed and plain side by side, and a fact put back is shown again.
+    monkeypatch.setattr(store, "_WRITE_KEYED_FINGERPRINTS", False)
+    await _save(log, _page("Sings"), "2026-01-19T13:00:00Z")
+    assert await _hidden(log) == [PEANUTS, MOVIES, CHESS]
+    await _save(log, _page(PEANUTS, "Sings"), "2026-01-19T14:00:00Z")
+    assert await _hidden(log) == [MOVIES, CHESS]
+
+
+@pytest.mark.asyncio
+async def test_this_release_writes_only_what_the_deployed_ones_can_read(log, monkeypatch):
+    def deployed(entries, text):
+        words = {hashlib.sha256(f"hid-1:{w}".encode()).hexdigest()[:16] for w in text.split()}
+        return any(len(words & entry) >= 2 for entry in entries)
+
+    await _fence_after(log, [PEANUTS, "Sings"], ["Sings"])
+    assert deployed(await _stored_fingerprints(log), "i am allergic to peanuts")
+    # Why the switch stays off until no pod runs them: to them a keyed deletion is none.
+    monkeypatch.setattr(store, "_WRITE_KEYED_FINGERPRINTS", True)
+    await _save(log, _page("Sings"), "2026-01-19T12:00:00Z")
+    assert not deployed(await _stored_fingerprints(log), "i am allergic to peanuts")
+
+
+@pytest.mark.asyncio
+async def test_keyed_fingerprints_cannot_be_guessed_without_the_key(log, monkeypatch):
+    def guessed(entries, key):
+        plain = {store._hash_token("hid-1", word) for word in ("allergic", "peanuts", "tea")}
+        return bool({*plain, *store._keyed(key, plain)} & set().union(*entries))
+
+    await _fence_after(log, [PEANUTS, "Sings"], ["Sings"])
+    assert guessed(await _stored_fingerprints(log), b"a guess")
+    monkeypatch.setattr(store, "_WRITE_KEYED_FINGERPRINTS", True)
+    await _save(log, _page("Sings"), "2026-01-19T12:00:00Z")
+    keyed = await _stored_fingerprints(log)
+    assert not guessed(keyed, b"a guess") and guessed(keyed, log.memory_fence_subkey)
+    fence = store.get_cached_deletion_fence(owner_user_id="owner-1")
+    assert repr(log.memory_fence_subkey) not in repr(fence)
+
+
+@pytest.mark.asyncio
+async def test_fingerprints_the_pod_has_no_key_for_hide_everything(log, monkeypatch):
+    monkeypatch.setattr(store, "_WRITE_KEYED_FINGERPRINTS", True)
+    everything = [PEANUTS, MOVIES, CHESS, "Sings"]
+    await _fence_after(log, [PEANUTS, "Sings"], ["Sings"])
+    with monkeypatch.context() as missing:
+        missing.delattr(PodCommitLog, "memory_fence_subkey")
+        assert await _hidden(log) == everything
+    assert await _hidden(log) == [PEANUTS]
+
+    # Sealed again under a new key, so the record opens but its fingerprints match nothing.
+    new_key = b"n" * 32
+    moved = _restarted(log, new_key)
+    for name in (store.MEMORY_DOCUMENT_KEY, store.MEMORY_DELETIONS_KEY):
+        await _damage(log, name, moved._seal(log._unseal(await log.object_store.get(name))))
+    assert await _hidden(log, new_key) == everything
+    await _save(moved, _page("Sings", CHESS), "2026-01-19T12:00:00Z")
+    assert await _hidden(log, new_key) == everything
 
 
 def test_word_endings_do_not_join_unrelated_words():
