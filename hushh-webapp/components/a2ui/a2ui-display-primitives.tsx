@@ -91,7 +91,7 @@ export function A2uiInstitutionChip({ badge }: { badge: A2uiInstitutionBadge }) 
       data-slot="a2ui-institution-badge"
       className="inline-flex max-w-full items-center gap-2 rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-2.5 py-1 text-xs"
     >
-      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[10px] font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-one-caption font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
         {badge.monogram ?? badge.name.slice(0, 2).toUpperCase()}
       </span>
       <span className="truncate font-medium text-foreground">{badge.name}</span>
@@ -284,24 +284,24 @@ function SurfaceTable({
                 className="flex min-w-0 flex-col gap-1.5 px-3.5 py-3 transition-colors [@media(hover:hover)]:hover:bg-foreground/[0.025]"
               >
                 {mail.sender || mail.date ? (
-                  <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[12px] leading-[1.35] text-muted-foreground">
+                  <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-one-caption text-muted-foreground">
                     {mail.sender ? (
                       <span className="min-w-0 break-words font-medium text-foreground/85 [overflow-wrap:anywhere]">
                         {mail.sender}
                       </span>
                     ) : <span />}
                     {mail.date ? (
-                      <span className="shrink-0 tabular-nums text-[11.5px] text-muted-foreground">
+                      <span className="shrink-0 tabular-nums text-one-caption text-muted-foreground">
                         {mail.date}
                       </span>
                     ) : null}
                   </div>
                 ) : null}
-                <p className="min-w-0 whitespace-normal break-words text-[14px] font-semibold leading-[1.38] text-foreground [overflow-wrap:anywhere]">
+                <p className="min-w-0 whitespace-normal break-words text-one-heading font-semibold text-foreground [overflow-wrap:anywhere]">
                   {mail.subject}
                 </p>
                 {mail.snippet ? (
-                  <p className="min-w-0 whitespace-normal break-words text-[13px] leading-[1.45] text-muted-foreground [overflow-wrap:anywhere]">
+                  <p className="min-w-0 whitespace-normal break-words text-one-body text-muted-foreground [overflow-wrap:anywhere]">
                     {mail.snippet}
                   </p>
                 ) : null}
@@ -312,7 +312,7 @@ function SurfaceTable({
                       target="_blank"
                       rel="noopener noreferrer"
                       data-slot="a2ui-mail-open-link"
-                      className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[color:var(--app-accent-deep)] underline-offset-2 hover:underline dark:text-[color:var(--app-accent-bright)]"
+                      className="inline-flex items-center gap-1 text-one-action font-semibold text-[color:var(--app-accent-deep)] underline-offset-2 hover:underline dark:text-[color:var(--app-accent-bright)]"
                     >
                       Open mail
                       <ExternalLink aria-hidden="true" className="size-3" />
@@ -359,7 +359,7 @@ function SurfaceTable({
                 <TableHead
                   key={index}
                   className={cn(
-                    "whitespace-normal break-words text-[12px] font-semibold text-muted-foreground",
+                    "whitespace-normal break-words text-one-caption font-semibold text-muted-foreground",
                     numericCols[index] && "whitespace-nowrap text-right",
                   )}
                 >
@@ -444,27 +444,27 @@ export function renderA2uiDisplayPrimitive(
         : undefined;
       if (node.emphasis === "title") {
         return (
-          <h3 className={cn("text-[15.5px] font-semibold leading-[1.35] tracking-[-0.015em] text-foreground", roleClasses)}>
+          <h3 className={cn("text-one-title font-semibold text-foreground", roleClasses)}>
             {text}
           </h3>
         );
       }
       if (node.emphasis === "code") {
         return (
-          <code className="block overflow-x-auto rounded-[10px] bg-foreground/[0.04] px-3 py-2 font-mono text-[12px] text-foreground dark:bg-white/[0.06]">
+          <code className="block overflow-x-auto rounded-[10px] bg-foreground/[0.04] px-3 py-2 font-mono text-one-caption text-foreground dark:bg-white/[0.06]">
             {text}
           </code>
         );
       }
       if (node.emphasis === "muted") {
         return (
-          <p className={cn("text-[13px] font-normal leading-[1.45] text-muted-foreground [overflow-wrap:anywhere]", roleClasses)}>
+          <p className={cn("text-one-caption font-normal text-muted-foreground [overflow-wrap:anywhere]", roleClasses)}>
             {text}
           </p>
         );
       }
       return (
-        <p className={cn("text-[14.5px] font-normal leading-[1.5] text-foreground [overflow-wrap:anywhere]", roleClasses)}>
+        <p className={cn("text-one-body font-normal text-foreground [overflow-wrap:anywhere]", roleClasses)}>
           {text}
         </p>
       );
@@ -476,7 +476,7 @@ export function renderA2uiDisplayPrimitive(
       return (
         <div data-slot="a2ui-key-value-list" className="min-w-0 space-y-2">
           {title ? (
-            <p className="text-[12px] font-semibold leading-[1.3] text-muted-foreground">
+            <p className="text-one-heading font-semibold text-muted-foreground">
               {title}
             </p>
           ) : null}
@@ -500,19 +500,19 @@ export function renderA2uiDisplayPrimitive(
                     data-slot="a2ui-kv-stacked"
                     className="min-w-0 space-y-1.5 py-3 first:pt-2.5 last:pb-2.5"
                   >
-                    <dt className="text-[12px] font-normal leading-[1.35] text-muted-foreground">
+                    <dt className="text-one-caption font-normal text-muted-foreground">
                       {rowLabel}
                     </dt>
                     <dd
                       className={cn(
-                        "text-[15px] font-semibold leading-[1.4] tracking-[-0.01em] text-foreground tabular-nums [overflow-wrap:anywhere]",
+                        "text-one-label font-semibold text-foreground tabular-nums [overflow-wrap:anywhere]",
                         roleClasses,
                       )}
                     >
                       {val}
                     </dd>
                     {desc ? (
-                      <p className="text-[12.5px] leading-[1.4] text-muted-foreground [overflow-wrap:anywhere]">
+                      <p className="text-one-caption text-muted-foreground [overflow-wrap:anywhere]">
                         {desc}
                       </p>
                     ) : null}
@@ -525,12 +525,12 @@ export function renderA2uiDisplayPrimitive(
                   data-slot="a2ui-kv-inline"
                   className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2.5"
                 >
-                  <dt className="shrink-0 text-[13px] font-normal leading-[1.35] text-muted-foreground">
+                  <dt className="shrink-0 text-one-caption font-normal text-muted-foreground">
                     {rowLabel}
                   </dt>
                   <dd
                     className={cn(
-                      "min-w-0 text-right text-[14.5px] font-semibold leading-[1.35] text-foreground tabular-nums [overflow-wrap:anywhere]",
+                      "min-w-0 text-right text-one-label font-semibold text-foreground tabular-nums [overflow-wrap:anywhere]",
                       roleClasses,
                     )}
                   >
@@ -567,18 +567,18 @@ export function renderA2uiDisplayPrimitive(
               </AvatarFallback>
             </Avatar>
             <div className="min-w-0">
-              <p className="text-[13.5px] font-semibold leading-[1.25] text-foreground [overflow-wrap:anywhere]">
+              <p className="text-one-label font-semibold text-foreground [overflow-wrap:anywhere]">
                 {name}
               </p>
               {subtitle ? (
-                <p className="text-[12px] leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]">
+                <p className="text-one-caption text-muted-foreground [overflow-wrap:anywhere]">
                   {subtitle}
                 </p>
               ) : null}
             </div>
           </div>
           {node.roleLabel ? (
-            <Badge variant="outline" className={cn("shrink-0 text-[11.5px]", role.tile, role.border, role.glyph)}>
+            <Badge variant="outline" className={cn("shrink-0 text-one-action", role.tile, role.border, role.glyph)}>
               {node.roleLabel}
             </Badge>
           ) : null}
@@ -595,7 +595,7 @@ export function renderA2uiDisplayPrimitive(
           data-slot="a2ui-status-badge"
           variant="outline"
           className={cn(
-            "w-fit text-[11.5px] font-semibold tabular-nums whitespace-normal [overflow-wrap:anywhere]",
+            "w-fit text-one-action font-semibold tabular-nums whitespace-normal [overflow-wrap:anywhere]",
             role.tile,
             role.border,
             role.glyph,
@@ -698,7 +698,7 @@ export function renderA2uiDisplayPrimitive(
                   role.border,
                 )}
               >
-                <span className={cn("inline-flex size-4 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold", role.glyph)}>
+                <span className={cn("inline-flex size-4 shrink-0 items-center justify-center rounded-full text-one-caption font-semibold", role.glyph)}>
                   {step.status === "completed" ? <CheckIcon className="size-3" /> : index + 1}
                 </span>
                 <span className="truncate font-medium text-foreground">{step.label}</span>
@@ -816,16 +816,16 @@ export function renderA2uiDisplayPrimitive(
                 key={`${item.label}-${idx}`}
                 className="min-w-0 rounded-[12px] bg-foreground/[0.03] p-3.5 dark:bg-white/[0.04]"
               >
-                <p className="text-[12px] font-normal leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]">
+                <p className="text-one-caption font-normal text-muted-foreground [overflow-wrap:anywhere]">
                   {humanizeA2uiKeyLabel(item.label)}
                 </p>
                 <div
                   className={cn(
-                    "mt-1.5 font-semibold leading-[1.2] tracking-[-0.025em] text-foreground tabular-nums",
+                    "mt-1.5 font-semibold text-one-title text-foreground tabular-nums",
                     val.trim().length <= 10 &&
                       /^[$€£¥₹+\-−]?[\d,]+(?:\.\d+)?[%kKmMbB]?$/.test(val.trim())
-                      ? "whitespace-nowrap text-[17px] sm:text-[19px]"
-                      : "break-words text-[18px] sm:text-[20px]",
+                      ? "whitespace-nowrap"
+                      : "break-words",
                   )}
                 >
                   {val}
@@ -833,7 +833,7 @@ export function renderA2uiDisplayPrimitive(
                 {delta ? (
                   <p
                     className={cn(
-                      "mt-1 text-[12px] font-semibold leading-[1.3] tabular-nums [overflow-wrap:anywhere]",
+                      "mt-1 text-one-caption font-semibold tabular-nums [overflow-wrap:anywhere]",
                       role ? role.glyph : "text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]",
                     )}
                   >
@@ -910,7 +910,7 @@ export function renderA2uiDisplayPrimitive(
           className="space-y-3 rounded-[12px] bg-foreground/[0.025] p-3.5 dark:bg-white/[0.035]"
         >
           {label ? (
-            <p className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">{label}</p>
+            <p className="text-one-heading font-semibold text-foreground">{label}</p>
           ) : null}
           <div className="flex h-2 w-full gap-[3px] overflow-hidden rounded-full bg-foreground/[0.06]">
             {items.map((item, idx) => (
@@ -925,7 +925,7 @@ export function renderA2uiDisplayPrimitive(
               />
             ))}
           </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[12.5px]">
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-one-caption">
             {items.map((item, idx) => (
               <div key={`${item.name}-${idx}`} className="inline-flex items-center gap-1.5">
                 <span className={cn("size-2 rounded-full", ALLOCATION_FILLS[idx % ALLOCATION_FILLS.length])} />
@@ -990,14 +990,14 @@ export function renderA2uiDisplayPrimitive(
             <div className="flex h-full w-full flex-col justify-between p-3">
               <div className="flex items-center justify-between gap-2">
                 {showOrigin ? (
-                  <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[color:var(--app-card-border-standard)] bg-background/80 px-2.5 py-0.5 text-[11px] text-muted-foreground">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[color:var(--app-card-border-standard)] bg-background/80 px-2.5 py-0.5 text-one-caption text-muted-foreground">
                     <Globe className="size-3 shrink-0" />
                     <span className="truncate">{originLabel}</span>
                   </span>
                 ) : null}
                 <Badge
                   variant="outline"
-                  className={cn("ml-auto shrink-0 text-[11px]", phaseRole.tile, phaseRole.border, phaseRole.glyph)}
+                  className={cn("ml-auto shrink-0 text-one-action", phaseRole.tile, phaseRole.border, phaseRole.glyph)}
                 >
                   {phaseLabel}
                 </Badge>
@@ -1076,24 +1076,24 @@ export function renderA2uiDisplayPrimitive(
             >
               <FileText className="size-3.5 text-muted-foreground" />
               {extTag ? (
-                <span className="mt-0.5 text-[8px] font-bold tracking-[0.04em] text-rose-600 dark:text-rose-400">
+                <span className="mt-0.5 text-[0.5rem] font-bold tracking-[0.04em] text-rose-600 dark:text-rose-400">
                   {extTag}
                 </span>
               ) : null}
             </div>
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-[14px] font-semibold leading-[1.3] text-foreground [overflow-wrap:anywhere]">
+                <p className="text-one-label font-semibold text-foreground [overflow-wrap:anywhere]">
                   {fileName}
                 </p>
                 {node.badge ? (
-                  <Badge variant="outline" className={cn("text-[11.5px]", role.tile, role.border, role.glyph)}>
+                  <Badge variant="outline" className={cn("text-one-action", role.tile, role.border, role.glyph)}>
                     {node.badge}
                   </Badge>
                 ) : null}
               </div>
               {subtitle ? (
-                <p className="text-[12px] leading-[1.35] text-muted-foreground tabular-nums [overflow-wrap:anywhere]">
+                <p className="text-one-caption text-muted-foreground tabular-nums [overflow-wrap:anywhere]">
                   {subtitle}
                 </p>
               ) : null}
