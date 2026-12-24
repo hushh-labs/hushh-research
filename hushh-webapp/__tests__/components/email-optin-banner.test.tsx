@@ -184,8 +184,23 @@ describe("EmailOptInBanner (strict opt-in cookie-style prompt)", () => {
       },
     ]);
 
-  it.each(["/one/location", "/one/location/", "/one/location/map", "/one/location/check-in"])(
-    "stays off the Location screen %s and reads no preferences there",
+  it("is part of the page, never floating over other content", async () => {
+    render(<EmailOptInBanner />);
+    const banner = await screen.findByTestId("one-email-optin-banner");
+    expect(banner.className).not.toMatch(/(?:^|\s)(?:fixed|absolute|sticky|z-)/);
+  });
+
+  it.each([
+    "/one/pkm",
+    "/one/files",
+    "/one/feed",
+    "/one/calendar",
+    "/one/location",
+    "/one/location/",
+    "/one/location/map",
+    "/one/location/check-in",
+  ])(
+    "stays off %s, away from the Dashboard, and reads no preferences there",
     async (pathname) => {
       mocks.pathname = pathname;
       render(<EmailOptInBanner />);
