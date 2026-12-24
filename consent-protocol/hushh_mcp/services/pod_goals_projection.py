@@ -26,6 +26,7 @@ import re
 import time
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -168,7 +169,12 @@ class ProjectedGoalItem(BaseModel):
     @field_validator("stages_summary")
     @classmethod
     def _clean_stages_summary(cls, value: list[str]) -> list[str]:
-        return [_reject_secret_like_text(item)[:160] for item in value if item.strip()]
+        cleaned: list[str] = []
+        for item in value:
+            normalized = " ".join(item.split())
+            if normalized:
+                cleaned.append(_reject_secret_like_text(normalized)[:160])
+        return cleaned
 
     @field_validator("target_date")
     @classmethod
@@ -177,6 +183,10 @@ class ProjectedGoalItem(BaseModel):
             return None
         if not _DATE_RE.fullmatch(value):
             raise ValueError("target_date must be YYYY-MM-DD")
+        try:
+            date.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("target_date must be a valid calendar date") from exc
         return value
 
     @field_validator("task_ids")
@@ -213,6 +223,31 @@ class PodGoalsPlanPayload(BaseModel):
     goals: list[ProjectedGoalItem] = Field(default_factory=list, max_length=MAX_PROJECTED_GOALS)
     tasks: list[ProjectedTaskItem] = Field(default_factory=list, max_length=MAX_PROJECTED_TASKS)
     source_updated_at: str = Field(default="", max_length=64)
+
+
+def dump_projected_goal(goal: ProjectedGoalItem) -> dict[str, Any]:
+    """Serialize a goal keeping v1 keys stable and omitting unset optional v2 fields."""
+    data: dict[str, Any] = {
+        "id": goal.id,
+        "title": goal.title,
+        "outcome": goal.outcome,
+        "status": goal.status,
+        "target_date": goal.target_date,
+        "task_ids": list(goal.task_ids),
+        "revision": goal.revision,
+        "updated_at": goal.updated_at,
+    }
+    if goal.zone_id is not None:
+        data["zone_id"] = goal.zone_id
+    if goal.kind is not None:
+        data["kind"] = goal.kind
+    if goal.parent_goal_id is not None:
+        data["parent_goal_id"] = goal.parent_goal_id
+    if goal.mode is not None:
+        data["mode"] = goal.mode
+    if goal.stages_summary:
+        data["stages_summary"] = list(goal.stages_summary)
+    return data
 
 
 def _now_ms() -> int:

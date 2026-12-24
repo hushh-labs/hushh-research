@@ -8,6 +8,8 @@ import { Button as ActionButton } from "@/components/ui/button";
 import { Button } from "@hushh/morphy/ui/button";
 import { TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
 import { HelperText } from "@/components/app-ui/typography";
+import { useBackLayer } from "@/lib/navigation/back-layers";
+import { ROUTES } from "@/lib/navigation/routes";
 import type { Goal, GoalCheckinConfig, GoalStage, GoalZoneId } from "@/lib/goals/goal-model";
 import {
   BUYING_GOAL_STAGES,
@@ -25,12 +27,20 @@ export function GoalsIntakeSheet({
   open,
   existingGoals,
   saving,
+  error,
+  readbackPending = false,
+  onRetryReadback,
+  onCloseReadback,
   onSave,
   onClose,
 }: {
   open: boolean;
   existingGoals: readonly Goal[];
   saving: boolean;
+  error?: string | null;
+  readbackPending?: boolean;
+  onRetryReadback?: () => void;
+  onCloseReadback?: () => void;
   onSave: (plan: GoalPlanInput) => void;
   onClose: () => void;
 }) {
@@ -62,8 +72,33 @@ export function GoalsIntakeSheet({
 
   function handleClose() {
     if (saving) return;
+    if (readbackPending && onCloseReadback) {
+      onCloseReadback();
+      return;
+    }
     onClose();
   }
+
+  useBackLayer(ROUTES.ONE_GOALS, open ? 3 : 0, () => {
+    if (saving) return true;
+    if (readbackPending) {
+      if (onCloseReadback) onCloseReadback();
+      else onClose();
+      return true;
+    }
+    if (phase === "preview") {
+      setQuestionIndex(Math.max(0, questions.length - 1));
+      setPhase("questions");
+      return true;
+    }
+    if (phase === "questions") {
+      if (questionIndex > 0) setQuestionIndex((idx) => idx - 1);
+      else setPhase("start");
+      return true;
+    }
+    onClose();
+    return true;
+  });
 
   function startQuestions(selectedZone: GoalZoneId) {
     setZoneId(selectedZone);
@@ -127,7 +162,7 @@ export function GoalsIntakeSheet({
   }
 
   function handleSaveGoal() {
-    if (saving) return;
+    if (saving || readbackPending) return;
     onSave(buildFinalPlan());
   }
 
@@ -375,12 +410,44 @@ export function GoalsIntakeSheet({
                   </div>
                 ) : null}
               </div>
+              {error ? (
+                <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
+                  <HelperText as="p" role="alert" className="text-destructive">
+                    {error}
+                  </HelperText>
+                  {readbackPending ? (
+                    <div className="flex flex-wrap justify-end gap-2">
+                      {onCloseReadback ? (
+                        <ActionButton
+                          type="button"
+                          variant="secondary"
+                          size="compact"
+                          disabled={saving}
+                          onClick={onCloseReadback}
+                        >
+                          Close
+                        </ActionButton>
+                      ) : null}
+                      {onRetryReadback ? (
+                        <ActionButton
+                          type="button"
+                          size="compact"
+                          disabled={saving}
+                          onClick={onRetryReadback}
+                        >
+                          Retry refresh
+                        </ActionButton>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="flex flex-wrap justify-between gap-2 pt-2">
                 <ActionButton
                   type="button"
                   variant="secondary"
                   size="action"
-                  disabled={saving}
+                  disabled={saving || readbackPending}
                   onClick={() => setPhase("start")}
                 >
                   Edit
@@ -388,7 +455,7 @@ export function GoalsIntakeSheet({
                 <ActionButton
                   type="button"
                   size="flow"
-                  disabled={saving}
+                  disabled={saving || readbackPending}
                   onClick={handleSaveGoal}
                 >
                   {saving ? "Saving…" : "Save goal"}

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import {
   GoalContractError,
@@ -15,6 +15,8 @@ import { BUYING_GOAL_STAGES, GOAL_ZONES } from "@/lib/goals/goal-playbooks";
 import { ChatGoalDraft } from "@/components/goals/chat-goal-plan-card";
 import { GoalEditor } from "@/components/goals/goal-editor";
 import { GoalsIntakeSheet } from "@/components/goals/goals-intake-sheet";
+import { unwindBackLayer } from "@/lib/navigation/back-layers";
+import { ROUTES } from "@/lib/navigation/routes";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
 const BASE_GOAL: Goal = {
@@ -343,5 +345,89 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
       "Pick a tiny anchor",
       "Keep the streak gentle",
     ]);
+  });
+
+  it("shows readback recovery controls instead of locking on Saving…", () => {
+    const onRetryReadback = vi.fn();
+    const onCloseReadback = vi.fn();
+    render(
+      <GoalsIntakeSheet
+        open
+        existingGoals={[]}
+        saving={false}
+        readbackPending
+        error="Your save was received, but could not refresh."
+        onRetryReadback={onRetryReadback}
+        onCloseReadback={onCloseReadback}
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
+      target: { value: "Learn Spanish" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Learning/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Save now" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Your save was received, but could not refresh.",
+    );
+    expect(screen.queryByRole("button", { name: "Saving…" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Save goal" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry refresh" }));
+    expect(onRetryReadback).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(
+      within(screen.getByRole("alert").parentElement!).getByRole("button", { name: "Close" }),
+    );
+    expect(onCloseReadback).toHaveBeenCalledTimes(1);
+  });
+
+  it("unwinds GoalsIntakeSheet phases step-by-step on Back navigation", () => {
+    const onClose = vi.fn();
+    render(
+      <GoalsIntakeSheet
+        open
+        existingGoals={[]}
+        saving={false}
+        onSave={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
+      target: { value: "Visit Kyoto" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Travel/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Save now" }));
+    expect(screen.getByText("Review your goal")).toBeInTheDocument();
+
+    // preview -> questions
+    let handled = false;
+    act(() => {
+      handled = unwindBackLayer(ROUTES.ONE_GOALS);
+    });
+    expect(handled).toBe(true);
+    expect(screen.getByRole("button", { name: "Save now" })).toBeInTheDocument();
+
+    // questions -> start (stepping back past index 0)
+    act(() => {
+      unwindBackLayer(ROUTES.ONE_GOALS);
+    });
+    if (screen.queryByRole("button", { name: "Save now" })) {
+      act(() => {
+        unwindBackLayer(ROUTES.ONE_GOALS);
+      });
+    }
+    expect(screen.getByText("Start a guided goal")).toBeInTheDocument();
+
+    // start -> closed
+    act(() => {
+      handled = unwindBackLayer(ROUTES.ONE_GOALS);
+    });
+    expect(handled).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
