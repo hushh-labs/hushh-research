@@ -216,14 +216,17 @@ const ACCOUNT_LIST_ABSENT = [404, 405, 501];
 export async function privateGoogleAccounts(
   connector: GoogleConnector,
   signal?: AbortSignal,
-  options?: { force?: boolean },
+  options?: { force?: boolean; cacheTtlMs?: number },
 ): Promise<PrivateGoogleAccount[]> {
   if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
   const key = connectionCacheScope(connector);
   const now = Date.now();
+  const cacheTtlMs = options?.cacheTtlMs ?? 0;
   if (!options?.force) {
-    const cached = accountsCache.get(key);
-    if (cached && cached.expiresAt > now) return cached.value;
+    if (cacheTtlMs > 0) {
+      const cached = accountsCache.get(key);
+      if (cached && cached.expiresAt > now) return cached.value;
+    }
     const inflight = accountsInFlight.get(key);
     if (inflight) return raceAbort(inflight, signal);
   }
@@ -320,14 +323,17 @@ export async function disconnectPrivateMailAccount(accountId: string, credential
 export async function privateGoogleStatus(
   connector: GoogleConnector,
   signal?: AbortSignal,
-  options?: { force?: boolean },
+  options?: { force?: boolean; cacheTtlMs?: number },
 ): Promise<PrivateGoogleStatus> {
   if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
   const key = connectionCacheScope(connector);
   const now = Date.now();
+  const cacheTtlMs = options?.cacheTtlMs ?? 0;
   if (!options?.force) {
-    const cached = statusCache.get(key);
-    if (cached && cached.expiresAt > now) return cached.value;
+    if (cacheTtlMs > 0) {
+      const cached = statusCache.get(key);
+      if (cached && cached.expiresAt > now) return cached.value;
+    }
     const inflight = statusInFlight.get(key);
     if (inflight) return raceAbort(inflight, signal);
   }

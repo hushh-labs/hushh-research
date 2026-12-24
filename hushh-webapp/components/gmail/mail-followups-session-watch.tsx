@@ -28,14 +28,10 @@ import {
 } from "@/lib/vault/session-epoch";
 
 /** Refresh open boards without reopening the conversation or touching the editor. */
-const SELF_WRITE_SUPPRESS_MS = 1_500;
-const PKM_WAKE_DEBOUNCE_MS = 1_000;
-const WATCH_PASS_MIN_COOLDOWN_MS = 60_000;
 const TASK_CHECK_MIN_COOLDOWN_MS = 60_000;
 const MAX_WATCHED_TASKS_PER_PASS = 10;
 
 let selfTaskWriteDepth = 0;
-let lastSelfTaskWriteAt = 0;
 const lastTaskCheckedAt = new Map<string, number>();
 
 async function withSelfTaskWrite<T>(work: () => Promise<T>): Promise<T> {
@@ -43,13 +39,12 @@ async function withSelfTaskWrite<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } finally {
-    lastSelfTaskWriteAt = Date.now();
     selfTaskWriteDepth = Math.max(0, selfTaskWriteDepth - 1);
   }
 }
 
-function isSelfOriginatedTaskChange(now = Date.now()): boolean {
-  return selfTaskWriteDepth > 0 || now - lastSelfTaskWriteAt < SELF_WRITE_SUPPRESS_MS;
+function isSelfOriginatedTaskChange(): boolean {
+  return selfTaskWriteDepth > 0;
 }
 
 function isCalendarPathname(): boolean {
@@ -64,7 +59,6 @@ function watchedTaskCooldownKey(userId: string, box: FollowupMailbox, task: Todo
 
 export function resetMailFollowupsWatchStateForTest(): void {
   selfTaskWriteDepth = 0;
-  lastSelfTaskWriteAt = 0;
   lastTaskCheckedAt.clear();
 }
 
@@ -295,14 +289,18 @@ async function deliverDueMailItems(
   signal: AbortSignal, sessionSignal: AbortSignal, notify: ReminderNotice,
 ) {
   const now = new Date();
-  const task = items.find((row) => Date.parse(row.personalReminder?.dueAt ?? "") <= now.getTime());
+  const dueItems = items.filter((row) => Date.parse(row.personalReminder?.dueAt ?? "") <= now.getTime());
+  const task = dueItems[0];
   const reminder = task?.personalReminder;
   if (!task || !reminder) return;
   signal.throwIfAborted();
   const epoch = snapshotVaultSessionEpoch();
   const current = () => !sessionSignal.aborted && isVaultSessionEpochCurrent(epoch);
   if (!current()) return;
-  const claimed = await withSelfTaskWrite(() => tasks.claimReminder(session, task, now.toISOString(), current));
+  // Suppress self-wake only when no other due overview reminders remain to chain.
+  const claimed = dueItems.length > 1
+    ? await tasks.claimReminder(session, task, now.toISOString(), current)
+    : await withSelfTaskWrite(() => tasks.claimReminder(session, task, now.toISOString(), current));
   // The claim's own write interrupts this pass, so only the session's lifetime is checked from here.
   if (!claimed || !current() || task.mailReminder?.subject !== "reminder") return;
   const saved = await tasks.load(session);
@@ -395,9 +393,9 @@ async function checkWatchedTasks(
       try {
         let fulfilled = false;
         if (nowMs - lastAt >= TASK_CHECK_MIN_COOLDOWN_MS) {
-          lastTaskCheckedAt.set(cooldownKey, Date.now());
           checkedThisPass += 1;
           fulfilled = await checkMailFollowup(session, task, box, scheduler, signal);
+          lastTaskCheckedAt.set(cooldownKey, Date.now());
         }
         if (!fulfilled) {
           await deliverDueReminder(session, task, box, signal, sessionSignal, notify);
@@ -498,16 +496,14 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
       if (stale.length) setDue((rows) => rows.filter((row) => !stale.some((gone) => gone.key === row.key)));
     }
     let dueTimer: number | undefined;
-    let wakeDebounceTimer: number | undefined;
     let lastPass = 0;
     // Wake for the next reminder when it is due, so it arrives on time and not up to a minute late.
     const wakeAt = (at: number) => {
       window.clearTimeout(dueTimer);
-      dueTimer = window.setTimeout(() => wake(true), Math.min(Math.max(at - Date.now() + 250, 250), MAX_DUE_WAIT_MS));
+      dueTimer = window.setTimeout(() => wake(), Math.min(Math.max(at - Date.now() + 250, 250), MAX_DUE_WAIT_MS));
     };
-    function refresh(idleCheck = false, bypassCooldown = false) {
+    function refresh(idleCheck = false) {
       if (disposed || flight || (noWatches && !idleCheck) || document.visibilityState === "hidden" || !isVaultSessionEpochCurrent(epoch)) return;
-      if (!bypassCooldown && !idleCheck && lastPass > 0 && Date.now() - lastPass < WATCH_PASS_MIN_COOLDOWN_MS) return;
       const controller = new AbortController();
       flight = controller;
       const started = changeVersion;
@@ -524,35 +520,27 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
       flight = undefined;
     }
     function retireSessionScope() {
-      window.clearTimeout(wakeDebounceTimer);
-      wakeDebounceTimer = undefined;
       lastTaskCheckedAt.clear();
       sessionScope.abort();
       sessionScope = new AbortController();
       interrupt();
     }
-    function wake(bypassCooldown = false) {
+    function wake() {
       changeVersion += 1;
       noWatches = false;
-      refresh(false, bypassCooldown);
-    }
-    function scheduleDebouncedWake() {
-      window.clearTimeout(wakeDebounceTimer);
-      wakeDebounceTimer = window.setTimeout(() => {
-        wakeDebounceTimer = undefined;
-        wake(false);
-      }, PKM_WAKE_DEBOUNCE_MS);
+      refresh();
     }
     function onVisibility() {
       if (document.visibilityState === "hidden") retireSessionScope();
-      else wake(false);
+      else wake();
     }
     const stopTaskChanges = subscribeToPkmDomainChanges(({ userId: owner, domain }) => {
       if (owner === userId && (domain === TODO_LIST_PKM_DOMAIN || domain === "*")) {
         // Ignore PKM change events caused by our own follow-up writes so checks cannot self-loop.
         if (isSelfOriginatedTaskChange()) return;
         void dismissObsoleteNotices(sessionScope.signal);
-        scheduleDebouncedWake();
+        interrupt();
+        wake();
       }
     });
     const unsubscribe = subscribeVaultSessionEpoch(retireSessionScope);
@@ -561,10 +549,9 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
     const timer = window.setInterval(() => refresh(noWatches && Date.now() - lastPass >= IDLE_RECHECK_MS), 60_000);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED, retireSessionScope);
-    const onPageShow = () => wake(false);
-    window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("pageshow", wake);
     window.addEventListener("pagehide", retireSessionScope);
-    refresh(false, true);
+    refresh();
     return () => {
       disposed = true;
       retireSessionScope();
@@ -572,10 +559,9 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
       stopTaskChanges();
       window.clearInterval(timer);
       window.clearTimeout(dueTimer);
-      window.clearTimeout(wakeDebounceTimer);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener(PRIVATE_MAIL_GRANTS_CHANGED, retireSessionScope);
-      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("pageshow", wake);
       window.removeEventListener("pagehide", retireSessionScope);
     };
   }, [userId, vaultKey, vaultOwnerToken, epoch, rowsNow, setDue]);
