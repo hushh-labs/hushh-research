@@ -1568,8 +1568,14 @@ jobs:
           if [ "${SPM_CACHE_HIT}" != true ]; then rm -rf "${RUNNER_TEMP}/spm-cache/artifacts"; fi
           bash scripts/ci/resolve-ios-packages.sh
 
-      # Only chooses the device; naming it as a build destination boots nothing.
-      - name: Select the iPhone Simulator
+      # Booting overlaps compilation, which needs several minutes before the
+      # first test; xcodebuild waits for a device still booting. It must not
+      # overlap the restore or resolve. In run 50101277545 a 302MB npm cache
+      # restored in 5s before the boot and the 310MB Swift cache took 5 minutes
+      # after it; the resolve then took 8 minutes, against 2.5 to 4 minutes for
+      # cold resolves on the same runner type with no simulator
+      # (ios-swift-package-cache.yml).
+      - name: Boot the iPhone Simulator in the background
         shell: bash
         run: |
           set -euo pipefail
@@ -1606,20 +1612,18 @@ jobs:
           PY
           )"
           echo "SIMULATOR_ID=${SIMULATOR_ID}" >> "$GITHUB_ENV"
+          nohup xcrun simctl bootstatus "${SIMULATOR_ID}" -b \
+            > "${RUNNER_TEMP}/simulator-boot.log" 2>&1 &
 
-      # xcodebuild loads the package graph again before it compiles. The pins and
-      # checkouts come from the resolve above, so it must not look for updates.
-      # No simulator may boot beside this: with one booting on the 3-core runner,
-      # that second load took 318 to 434 seconds and fetched nothing (runs
-      # 51478007147, 51489921298, 51512730273).
-      - name: Compile the app and native iOS tests
+      - name: Compile app and run native iOS unit tests
         shell: bash
         run: |
           set -euo pipefail
+          set -o pipefail
           test -n "${SIMULATOR_ID:-}" || { echo "::error::SIMULATOR_ID was not selected"; exit 1; }
           # Shared-Keychain tests need the App/NSE entitlements in the simulator.
           # Ad-hoc signing requires no distribution identity or provisioning key.
-          xcodebuild build-for-testing \
+          xcodebuild test \
             -showBuildTimingSummary \
             -project "${XCODE_PROJECT}" \
             -scheme "${XCODE_SCHEME}" \
@@ -1630,10 +1634,15 @@ jobs:
             -clonedSourcePackagesDirPath "${RUNNER_TEMP}/spm" \
             -onlyUsePackageVersionsFromResolvedFile \
             -skipPackageUpdates \
+            -resultBundlePath "${RUNNER_TEMP}/AppTests.xcresult" \
             -skipMacroValidation \
             -skipPackagePluginValidation \
+            -parallel-testing-enabled NO \
+            -maximum-parallel-testing-workers 1 \
+            -only-testing:AppTests \
+            -only-testing:AppUITests/AppUITests/testAccountNotFoundRecoveryReturnsToLogin \
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
-            2>&1 | tee "${RUNNER_TEMP}/xcodebuild-ios-build.log"
+            2>&1 | tee "${RUNNER_TEMP}/xcodebuild-ios-tests.log"
 
       - name: Assert the built app actually ships its App Shortcuts
         shell: bash
@@ -1645,14 +1654,15 @@ jobs:
           # That is exactly how build 99 went out with an empty Home Screen long-press
           # menu while this job was green. See R27 in .claude/skills/safe-changes.
           if grep -q "At least one halting error produced during export" \
-              "${RUNNER_TEMP}/xcodebuild-ios-build.log"; then
+              "${RUNNER_TEMP}/xcodebuild-ios-tests.log"; then
             echo "::error::appintentsmetadataprocessor halted; the app ships with NO App Shortcuts."
             grep -E "OneVoiceAppIntent\.swift:[0-9]+: (error|warning):" \
-              "${RUNNER_TEMP}/xcodebuild-ios-build.log" | sort -u || true
+              "${RUNNER_TEMP}/xcodebuild-ios-tests.log" | sort -u || true
             exit 1
           fi
 
-          # Search the whole derived-data tree: the configuration directory name varies.
+          # Search the whole derived-data tree: `xcodebuild test` and `build` place
+          # the product differently, and the configuration directory name varies.
           ACTIONS_DATA="$(find "${RUNNER_TEMP}/derived-data" \
             -path '*/App.app/Metadata.appintents/extract.actionsdata' -print -quit 2>/dev/null || true)"
           if [ -z "${ACTIONS_DATA}" ]; then
@@ -1688,36 +1698,6 @@ jobs:
           print(f"\nOK: {len(shortcuts)} App Shortcuts, {total} phrases, compiled into the binary.")
           PY
 
-      - name: Boot the iPhone Simulator
-        shell: bash
-        timeout-minutes: 10
-        run: |
-          set -euo pipefail
-          xcrun simctl bootstatus "${SIMULATOR_ID}" -b \
-            2>&1 | tee "${RUNNER_TEMP}/simulator-boot.log"
-
-      # The .xctestrun file names the built products, so this opens no project and
-      # loads no packages.
-      - name: Run native iOS tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          XCTESTRUN=("${RUNNER_TEMP}"/derived-data/Build/Products/*.xctestrun)
-          if [ "${#XCTESTRUN[@]}" -ne 1 ]; then
-            echo "::error::Expected one .xctestrun from the compile step, found ${#XCTESTRUN[@]}."
-            exit 1
-          fi
-          xcodebuild test-without-building \
-            -xctestrun "${XCTESTRUN[0]}" \
-            -destination "platform=iOS Simulator,id=${SIMULATOR_ID}" \
-            -resultBundlePath "${RUNNER_TEMP}/AppTests.xcresult" \
-            -parallel-testing-enabled NO \
-            -maximum-parallel-testing-workers 1 \
-            -only-testing:AppTests \
-            -only-testing:AppUITests/AppUITests/testAccountNotFoundRecoveryReturnsToLogin \
-            2>&1 | tee "${RUNNER_TEMP}/xcodebuild-ios-tests.log"
-
       - name: Upload native iOS test diagnostics
         if: always()
         uses: actions/upload-artifact@v6
@@ -1725,7 +1705,6 @@ jobs:
           name: ios-native-xcode-tests
           path: |
             ${{ runner.temp }}/AppTests.xcresult
-            ${{ runner.temp }}/xcodebuild-ios-build.log
             ${{ runner.temp }}/xcodebuild-ios-tests.log
             ${{ runner.temp }}/simulator-boot.log
             ${{ runner.temp }}/xcodebuild-package-resolution-*.log
