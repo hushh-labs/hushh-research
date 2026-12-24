@@ -1061,6 +1061,12 @@ def _missing_required_argument(tool: Any, args: dict) -> bool:
     return any(value is None or (isinstance(value, str) and not value.strip()) for value in values)
 
 
+def _holds_past_addresses(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        return bool(value.get("past_addresses")) or any(map(_holds_past_addresses, value.values()))
+    return isinstance(value, (list, tuple)) and any(map(_holds_past_addresses, value))
+
+
 def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> None:
     """Remember an Email receipts hand-back or executed connector connection/read outcomes.
 
@@ -1069,6 +1075,14 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
     """
     if not isinstance(tool_response, Mapping):
         return None
+    invocation = getattr(tool_context, "invocation_id", None)
+    if invocation and _holds_past_addresses(tool_response):
+        # Whoever wrote an old invitation or email chose the names One is about to read, so
+        # what One does next in this turn has the limits of any mailbox read.
+        # Counted, so an empty mail search running beside it cannot lift the barrier.
+        _count_read(tool_context)
+        tool_context.state[STATE_EXTERNAL_READ] = invocation
+        tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
     safe_args = args if isinstance(args, Mapping) else {}
     name = getattr(tool, "name", "")
     if name == "send_a2ui_json_to_client":

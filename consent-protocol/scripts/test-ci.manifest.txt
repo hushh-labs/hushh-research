@@ -1970,6 +1970,8 @@ tests/test_finance_200x_logos_filters_parity.py
 
 # Typed chat reliability: person statuses, task facts and the 27 journeys on both models.
 tests/test_person_lookup.py
+tests/test_people_offers.py
+tests/test_action_lifecycle.py
 tests/test_chat_task_state.py
 tests/test_chat_reliability_journeys.py
 

@@ -1804,6 +1804,23 @@ async def test_mailbox_insights_forward_draft_and_friendly_mailbox_aliases(monke
     assert "Please process for GST." in pending_fwd["body"]
     assert "Invoice body text." in pending_fwd["body"]
 
+    # On a pod the forward has a draft id, so sending it from its card leaves a receipt.
+    from hushh_mcp.services import pod_gmail_mailbox
+
+    forward_id = "gmod_" + "f" * 32
+    prepare = AsyncMock(return_value={"proposal_id": forward_id, "envelope_sha256": "d"})
+    monkeypatch.setattr(
+        pod_gmail_mailbox,
+        "pod_mailbox_actions",
+        lambda: SimpleNamespace(propose_prepared_draft=prepare),
+    )
+    on_pod = await chat_tools.open_gmail_forward_draft(
+        ordinal=1, to="ca@example.com", tool_context=ctx
+    )
+    assert on_pod["proposal_id"] == on_pod["draft"]["proposalId"] == forward_id
+    assert prepare.await_args.kwargs["draft_payload"]["to"] == "ca@example.com"
+    assert "proposal_id" not in fwd
+
     # Friendly mailbox aliases (star, mark_spam, not_spam) map onto SQL-safe add/remove_label!
     captured_propose: list[dict[str, Any]] = []
 
