@@ -40,32 +40,26 @@ def test_goal_zone_ids_has_ten_canonical_zones():
     )
 
 
-def test_goal_conversation_enabled_in_dev_uat_and_gated_off_in_production(monkeypatch):
+def test_goal_conversation_enabled_is_dev_only_and_default_off_when_unset(monkeypatch):
     typed = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
     voice = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "voice"})
 
-    for env in ("dev", "uat", "stage_dark"):
-        monkeypatch.setenv("HUSHH_DEPLOY_ENV", env)
-        monkeypatch.delenv("ONE_GOAL_CONVERSATION_ENABLED", raising=False)
-        assert goal_conversation_enabled(typed.state.get) is True
-        assert goal_conversation_enabled(voice.state.get) is False
-        assert "3 to 5 clear stages" in goal_conversation_instruction(typed.state.get)
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    assert goal_conversation_enabled(typed.state.get) is True
+    assert goal_conversation_enabled(voice.state.get) is False
+    assert "3 to 5 clear stages" in goal_conversation_instruction(typed.state.get)
 
-    for prod_env in ("production", "prod"):
-        monkeypatch.setenv("HUSHH_DEPLOY_ENV", prod_env)
-        monkeypatch.delenv("ONE_GOAL_CONVERSATION_ENABLED", raising=False)
+    for env in ("uat", "stage_dark", "production", "prod", ""):
+        if env:
+            monkeypatch.setenv("HUSHH_DEPLOY_ENV", env)
+        else:
+            monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
         assert goal_conversation_enabled(typed.state.get) is False
-        monkeypatch.setenv("ONE_GOAL_CONVERSATION_ENABLED", "true")
-        assert goal_conversation_enabled(typed.state.get) is True
-
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
-    monkeypatch.setenv("ONE_GOAL_CONVERSATION_ENABLED", "false")
-    assert goal_conversation_enabled(typed.state.get) is False
+        assert goal_conversation_instruction(typed.state.get) == ""
 
 
 def test_propose_goal_plan_supports_stages_and_rejects_invalid_inputs(monkeypatch):
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
-    monkeypatch.delenv("ONE_GOAL_CONVERSATION_ENABLED", raising=False)
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
     typed = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
 
     stages = [

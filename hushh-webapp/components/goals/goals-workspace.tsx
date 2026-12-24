@@ -13,7 +13,7 @@ import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { HelperText } from "@/components/app-ui/typography";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
-import type { Goal, GoalCheckinConfig, GoalEntryKind, GoalStatus, GoalZoneId } from "@/lib/goals/goal-model";
+import type { Goal, GoalEntryKind, GoalStatus, GoalZoneId } from "@/lib/goals/goal-model";
 import { GOAL_ZONES } from "@/lib/goals/goal-playbooks";
 import { GoalsIntakeSheet } from "./goals-intake-sheet";
 import { GoalDetailExtensions } from "./goal-detail-extensions";
@@ -585,25 +585,6 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     );
   }
 
-  function updateGoalCheckin(goal: Goal, checkin: GoalCheckinConfig | null) {
-    return write(
-      async (isCurrent) =>
-        (
-          await GoalsPkmService.updateCheckin({
-            ...credentials,
-            confirmedByUser: true,
-            isCurrent,
-            goalId: goal.id,
-            expectedRevision: goal.revision,
-            checkin,
-          })
-        ).success,
-      () => {
-        morphyToast.success(checkin?.enabled ? "Check-ins updated." : "Check-ins turned off.");
-      },
-    );
-  }
-
   function saveSteps(goal: Goal, taskIds: string[], steps?: string[]) {
     return write(async isCurrent => (await GoalsPkmService.savePlan({ ...credentials, confirmedByUser: true, isCurrent,
       goalId: goal.id, expectedRevision: goal.revision, plan: { ...goal, taskIds, steps } })).success, () => undefined);
@@ -767,7 +748,6 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             tasksById={tasksById}
             saving={saving || loadError || readbackPending}
             onLogEntry={(entry) => logGoalEntry(selected, entry)}
-            onUpdateCheckin={(checkin) => updateGoalCheckin(selected, checkin)}
           />
           <SurfaceCard className="overflow-hidden p-0">
             <Link

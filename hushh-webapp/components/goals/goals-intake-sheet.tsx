@@ -10,7 +10,7 @@ import { TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfac
 import { HelperText } from "@/components/app-ui/typography";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
-import type { Goal, GoalCheckinConfig, GoalStage, GoalZoneId } from "@/lib/goals/goal-model";
+import type { Goal, GoalStage, GoalZoneId } from "@/lib/goals/goal-model";
 import {
   BUYING_GOAL_STAGES,
   BUYING_QUESTIONS,
@@ -52,8 +52,6 @@ export function GoalsIntakeSheet({
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [freeText, setFreeText] = useState("");
   const [targetDate, setTargetDate] = useState("");
-  const [checkinMode, setCheckinMode] = useState<"off" | "feed" | "feed_push">("off");
-  const [checkinCadence, setCheckinCadence] = useState<"weekly" | "biweekly">("weekly");
 
   const activeZoneId: GoalZoneId = zoneId ?? "career";
   const activeZone = getGoalZone(activeZoneId) ?? GOAL_ZONES[0]!;
@@ -130,17 +128,6 @@ export function GoalsIntakeSheet({
     const outcome = summaryBits.length
       ? `${cleanTitle} (${summaryBits.join(" · ")})`
       : cleanTitle;
-    const checkin: GoalCheckinConfig | null =
-      checkinMode === "off"
-        ? null
-        : {
-            enabled: true,
-            channel: checkinMode,
-            cadence: checkinCadence,
-            dayOfWeek: 0,
-            hourLocal: 9,
-            unansweredCount: 0,
-          };
 
     return {
       title: cleanTitle,
@@ -157,7 +144,7 @@ export function GoalsIntakeSheet({
         ...stage,
         steps: stage.steps.map((step) => ({ ...step })),
       })),
-      checkin,
+      checkin: null,
     };
   }
 
@@ -369,46 +356,6 @@ export function GoalsIntakeSheet({
                     </div>
                   ))}
                 </div>
-              </div>
-              <div className="space-y-2 rounded-xl border border-border/70 p-3">
-                <p className="text-xs font-medium text-foreground">Check-ins (optional)</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {([
-                    { id: "off", label: "No check-ins" },
-                    { id: "feed", label: "Feed (Sundays 9 AM)" },
-                    { id: "feed_push", label: "Feed + Push (opt-in)" },
-                  ] as const).map((option) => (
-                    <Button
-                      key={option.id}
-                      type="button"
-                      size="compact"
-                      variant={checkinMode === option.id ? undefined : "plain"}
-                      onClick={() => setCheckinMode(option.id)}
-                    >
-                      {option.label}
-                    </Button>
-                  ))}
-                </div>
-                {checkinMode !== "off" ? (
-                  <div className="flex gap-1.5 pt-1">
-                    <Button
-                      type="button"
-                      size="compact"
-                      variant={checkinCadence === "weekly" ? undefined : "plain"}
-                      onClick={() => setCheckinCadence("weekly")}
-                    >
-                      Weekly
-                    </Button>
-                    <Button
-                      type="button"
-                      size="compact"
-                      variant={checkinCadence === "biweekly" ? undefined : "plain"}
-                      onClick={() => setCheckinCadence("biweekly")}
-                    >
-                      Every 2 weeks
-                    </Button>
-                  </div>
-                ) : null}
               </div>
               {error ? (
                 <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3">

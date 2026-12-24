@@ -9,7 +9,6 @@ import { Button } from "@hushh/morphy/ui/button";
 import {
   deriveGoalTruth,
   type Goal,
-  type GoalCheckinConfig,
   type GoalEntryKind,
 } from "@/lib/goals/goal-model";
 import { getGoalZone } from "@/lib/goals/goal-playbooks";
@@ -20,13 +19,11 @@ export function GoalDetailExtensions({
   tasksById,
   saving,
   onLogEntry,
-  onUpdateCheckin,
 }: {
   goal: Goal;
   tasksById: ReadonlyMap<string, TodoItem>;
   saving: boolean;
   onLogEntry: (entry: { kind: GoalEntryKind; note: string; value?: number; unit?: string }) => Promise<boolean>;
-  onUpdateCheckin: (checkin: GoalCheckinConfig | null) => Promise<boolean>;
 }) {
   const truth = deriveGoalTruth(goal, tasksById);
   const zone = getGoalZone(goal.zoneId);
@@ -53,23 +50,7 @@ export function GoalDetailExtensions({
     }
   }
 
-  async function setCheckin(channel: "off" | "feed" | "feed_push") {
-    const next: GoalCheckinConfig | null =
-      channel === "off"
-        ? null
-        : {
-            enabled: true,
-            channel,
-            cadence: goal.checkin?.cadence ?? "weekly",
-            dayOfWeek: goal.checkin?.dayOfWeek ?? 0,
-            hourLocal: goal.checkin?.hourLocal ?? 9,
-            unansweredCount: 0,
-          };
-    await onUpdateCheckin(next);
-  }
-
   const entries = goal.entries ?? [];
-  const activeChannel = goal.checkin?.enabled ? goal.checkin.channel : "off";
 
   return (
     <div className="space-y-4">
@@ -228,35 +209,6 @@ export function GoalDetailExtensions({
           ) : null}
         </SurfaceCard>
       </section>
-
-      {goal.status === "active" ? (
-        <SurfaceCard className="space-y-2 p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-sm font-medium text-foreground">Check-ins</p>
-            <span className="text-xs text-muted-foreground">
-              {activeChannel === "off" ? "Off" : "Sundays 9 AM local"}
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {([
-              { id: "off", label: "Off" },
-              { id: "feed", label: "Feed only" },
-              { id: "feed_push", label: "Feed + Push" },
-            ] as const).map((option) => (
-              <Button
-                key={option.id}
-                type="button"
-                size="compact"
-                variant={activeChannel === option.id ? undefined : "plain"}
-                disabled={saving}
-                onClick={() => void setCheckin(option.id)}
-              >
-                {option.label}
-              </Button>
-            ))}
-          </div>
-        </SurfaceCard>
-      ) : null}
     </div>
   );
 }
