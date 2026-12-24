@@ -196,16 +196,18 @@ async def _read_calendar_insights_now(
             )
 
             def _present_event(event: dict[str, Any]) -> dict[str, Any]:
-                return activity_event(
-                    event,
-                    event_id=_key(
-                        owner, held.account_subject, f"{event['calendar_id']}:{event['id']}"
-                    ),
-                    calendar_id=_key(
-                        owner, held.account_subject, f"calendar:{event['calendar_id']}"
-                    ),
-                    private=True,
-                    owner=owner,
+                return dict(
+                    activity_event(
+                        event,
+                        event_id=_key(
+                            owner, held.account_subject, f"{event['calendar_id']}:{event['id']}"
+                        ),
+                        calendar_id=_key(
+                            owner, held.account_subject, f"calendar:{event['calendar_id']}"
+                        ),
+                        private=True,
+                        owner=owner,
+                    )
                 )
 
             svc = CalendarInsightsService(schedule=schedule, account_id=read.account_id)

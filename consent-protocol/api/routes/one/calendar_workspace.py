@@ -547,12 +547,14 @@ async def _meeting_library(payload: CalendarMeetingPage, firebase_uid: str):
             )
 
             def _present_hub_event(event: dict) -> dict:
-                return activity_event(
-                    event,
-                    event_id=event["id"],
-                    calendar_id=event["calendar_id"],
-                    private=False,
-                    owner=firebase_uid,
+                return dict(
+                    activity_event(
+                        event,
+                        event_id=event["id"],
+                        calendar_id=event["calendar_id"],
+                        private=False,
+                        owner=firebase_uid,
+                    )
                 )
 
             if payload.mode == "combined":
