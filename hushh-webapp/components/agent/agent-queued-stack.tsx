@@ -95,7 +95,7 @@ export function AgentQueuedStack({
                 aria-hidden="true"
                 data-testid="agent-chat-queued-marker"
                 className={cn(
-                  "h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-[var(--motion-duration-md)]",
+                  "h-1.5 w-1.5 shrink-0 rounded-full transition-colors",
                   warmingUp
                     ? "bg-amber-400 motion-safe:animate-pulse"
                     : prompt.placement === "joining"

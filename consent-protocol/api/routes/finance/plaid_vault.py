@@ -48,6 +48,7 @@ from hushh_mcp.integrations.plaid.vault_snapshot import (
 )
 from hushh_mcp.integrations.plaid.vault_snapshot import (
     clean_string,
+    is_already_removed_error,
     item_products,
     log_plaid_failure,
     read_vault_snapshot,
@@ -58,7 +59,6 @@ logger = logging.getLogger(__name__)
 
 _NO_STORE_HEADERS = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
-_ITEM_ALREADY_REMOVED_CODES = frozenset({"ITEM_NOT_FOUND"})
 _LOCAL_SANDBOX_PROOF_DEPLOYMENTS = frozenset({"local", "test"})
 
 # Plaid tokens and cursors are opaque ASCII; bound and constrain them so a
@@ -446,13 +446,17 @@ async def remove_vault_item(
     payload: VaultRemoveRequest,
     token_data: dict = Depends(require_vault_owner_token),
 ) -> dict[str, Any]:
-    """Revoke the Item at Plaid. Idempotent: an already removed Item is fine."""
+    """Revoke the Item at Plaid. Idempotent for removed or dead same-env tokens."""
     del token_data  # Auth gate only; no per-user state exists for this flow.
+    config = _require_configured()
     try:
-        _require_configured()
         await _plaid_client().post("/item/remove", {"access_token": payload.access_token})
     except PlaidApiError as exc:
-        if (exc.error_code or "") in _ITEM_ALREADY_REMOVED_CODES:
+        if is_already_removed_error(
+            exc,
+            access_token=payload.access_token,
+            plaid_environment=config.environment,
+        ):
             return {"removed": True}
         raise _to_http_exception("remove", exc) from exc
     except Exception as exc:
