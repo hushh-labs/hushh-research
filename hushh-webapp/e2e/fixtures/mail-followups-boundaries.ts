@@ -274,3 +274,4 @@ export const MailFollowupsService = {
   },
 };
 export const PRIVATE_GOOGLE_CONNECTOR_CHANGED = 'one:private-google-connector-changed';
+export const invalidatePrivateGoogleConnectionCache = () => undefined;
