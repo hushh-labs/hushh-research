@@ -24,9 +24,11 @@ describe("IntroStep", () => {
     render(<IntroStep onLogin={onLogin} />);
     expect(screen.getByTestId("guest-preview")).toHaveAttribute("data-preview-step", "1");
     expect(screen.getByRole("heading", { name: "Your private AI agent for everyday life." })).toBeInTheDocument();
-    const artwork = document.querySelector("[data-motion]");
-    expect(artwork).toHaveAttribute("aria-hidden", "true");
-    expect(artwork?.querySelectorAll("img").length).toBeGreaterThan(0);
+    const intro = document.querySelector("[data-agent-one-intro][data-motion]");
+    expect(intro).not.toBeNull();
+    expect(intro?.querySelectorAll("img").length).toBeGreaterThan(0);
+    expect(screen.getByRole("img", { name: "One" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "One, holding a finger to its lips" })).toBeInTheDocument();
     enterStories();
     const titles = [
       /Big plans\.\s*Less busywork\./,
