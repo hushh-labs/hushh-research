@@ -432,7 +432,7 @@ Every developer and coding agent follows one deterministic delivery funnel, one 
 
 1. **One-Way Developer Funnel (`dev` intake -> Release Train -> `uat` -> `main`):**
    - Branch ordinary feature, fix, UX, and dependency work from `origin/dev` and target `dev` (`gh pr create --base dev`).
-   - Direct feature or fix PRs into `uat` are blocked by `scripts/ci/verify-pr-base-policy.py` (enforced locally by `./bin/hushh agents pre-pr` and in CI `PR Base Policy`). Only converged Release Train cuts (`train/YY.M.N`, `release/*`, `ops/promote-dev-to-uat*`), Main parity syncs (`ops/sync-main-to-uat*`, `ops/backsync-*`), or explicit urgent UAT-only emergencies (`hotfix/uat-*`, carrying an immediate back-sync-to-`dev` obligation) may target `uat`.
+   - Direct feature or fix PRs into `uat` are blocked by `scripts/ci/verify-pr-base-policy.py` (enforced locally by `./bin/hushh agents pre-pr` and in CI `PR Base Policy`). Only converged Release Train cuts (`train/YY.M.N`, `release/*`, `ops/promote-dev-to-uat*`), Main parity syncs (`ops/sync-main-to-uat*`, `ops/backsync-*`), or explicit urgent UAT-only emergencies (`hotfix/uat-*`, carrying an immediate back-sync-to-`dev` obligation) may target `uat`. The same check proves that every change on a promotion branch is already on `dev`; only release-number and generated-contract commits may sit on top.
    - Protected CI, release-control, and governance changes branch from `origin/main` and target `main`, then sync downstream into `uat` and `dev`.
 2. **Multi-Step Feature Switching (Project 79):**
    - When a capability spans multiple PRs, open one Product Plan on **Hussh Action Items (Project 79)** naming its runtime capability switch, enable the switch in `dev` for continuous integration testing, and keep it OFF in `uat` and `production` until all steps are complete. This guarantees `dev` stays releasable as a converged `train/YY.M.N` cut at any moment without blocking urgent fixes.
@@ -441,6 +441,12 @@ Every developer and coding agent follows one deterministic delivery funnel, one 
    - `config/release-version.json` owns the canonical `YY.M.N` version (strict three-integer SemVer with no leading zeros, e.g., `26.12.1`) and Android resubmit slot (`R = 0..9` in `YYMMNNNNR`). CI `Governance` (`release-version-parity`) and `./bin/hushh release verify-versions` fail closed on any surface drift. Advance releases only via `./bin/hushh release bump <YY.M.N|--next>` (or realign via `./bin/hushh release sync-versions`).
 4. **Standardized Release Clock (`UTC` Only):**
    - **`UTC`** (`Etc/UTC`, ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`) is the sole canonical timezone for `YY.M.N` month rollovers (`00:00:00Z` on the 1st of the UTC month), release train cuts, deployment tags, Release Control Center timestamps, and release signoffs. Never compute release dates or month rollovers from a developer's local laptop timezone (PT, IST, etc.).
+
+5. **Owner PRs And Dev Lag:**
+   - **Never leave your own green PR idle.** When live `pipeline-editors` or `allowed-maintainers-to-approve` membership is verified and an approved plan covers the change, land each green head through the merge queue or `./bin/hushh agents admin-merge`, then confirm `MERGED`. Hold it only for a named dependency, conflict, freeze or missing approval, and state that reason.
+   - **Sweep your own superseded PRs at the end of a wave.** Propose closing one only when a live diff shows nothing left to land, and close it with owner sign-off. Never close a teammate's PR or drop unique work.
+   - **Run a convergence train once.** The release owner holds new `dev` queue entries for that single landing, so the train qualifies one time and absorbed PRs clear with it.
+   - **Track Dev lag on the Release Control Center.** During active waves keep `git rev-list --count --first-parent <serving-dev-sha>..origin/dev` at `10` or fewer and the oldest undeployed merge under `60` minutes. Past either limit, tell the release owner. A Dev deploy stays its own approved step.
 
 ## Project-Wide Branch Discipline Gate (HARD RULE)
 

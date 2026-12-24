@@ -227,7 +227,7 @@ def _focused(args: argparse.Namespace, c: dict[str, Any], temp: Path, *, stream:
         commands.append(" ".join(argv))
         checks[name] = _run(argv, stream_output=stream, env=env)
     run("base_policy", ["python3", "scripts/ci/verify-pr-base-policy.py", "--base-ref", c["base_ref"],
-        "--head-ref", c["head_ref"], "--actor", c["author"]])
+        "--head-ref", c["head_ref"], "--head-sha", c["head"], "--actor", c["author"]])
     try:
         ok, message = _protected(c)
         checks["protected_edits"] = {"ok": ok, "stdout_tail": message}
