@@ -20,7 +20,7 @@ import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-sched
 import type { MailRequest } from "@/lib/calendar/calendar-mail-requests";
 import { readMailActions } from "@/lib/calendar/calendar-mail-actions";
 import { readCalendarActivity, saveCalendarOutcome } from "@/lib/services/calendar-insights-activity-service";
-import { activityPageKey, readActivityPage, rememberedActivityPage, type ActivityPage } from "@/lib/calendar/calendar-warm-reads";
+import { activityPageKey, readActivityPage, readActivityPair, rememberedActivityPage, type ActivityPage } from "@/lib/calendar/calendar-warm-reads";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { CalendarInsightsView, PAST_PAGE, PAST_PREVIEW, type NextStep, type PastPaging } from "./calendar-insights-view";
@@ -71,6 +71,7 @@ export function CalendarInsightsActivity({
   privateRequests, mailChecking, mailIncomplete, onPrivateRequest,
   onReconnect, files, initialFiles = false, followupsAvailable = false, coverageLimited = false,
   followups = [], followupsSettled = true, taskActions = null, privateOwner = false, onChat, onOpenMailRequest,
+  active = true,
 }: {
   userId: string; accounts: Account[]; scope: string; today: string; zone: string; now: number; revision?: number;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null; recoverVaultOwnerToken?: () => Promise<string | null>;
@@ -78,7 +79,7 @@ export function CalendarInsightsActivity({
   onOpenMailRequest?: (accountId: string, requestId: string) => void;
   onReconnect?: (accountId: string) => void; files?: (close: () => void, showFollowups: boolean) => ReactNode; initialFiles?: boolean; followupsAvailable?: boolean; coverageLimited?: boolean;
   followups?: readonly FollowupTask[]; followupsSettled?: boolean; taskActions?: ScheduleTaskActions | null; privateOwner?: boolean;
-  onChat?: (prompt?: string) => void;
+  onChat?: (prompt?: string) => void; active?: boolean;
 }) {
   const accountList = useMemo(() => accounts.slice(0, 3), [accounts]);
   const authOwner = snapshotValidatedAuthSessionOwner();
@@ -98,7 +99,12 @@ export function CalendarInsightsActivity({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [showFiles, setShowFiles] = useState<"files" | "followups" | null>(initialFiles ? "files" : null);
+  useEffect(() => {
+    if (!active && !initialFiles) setShowFiles(null);
+  }, [active, initialFiles]);
   const [reload, setReload] = useState(0);
+  const lastReloadRef = useRef(reload);
+  const lastRevisionRef = useRef(revision);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [mailRefresh, setMailRefresh] = useState(0);
   const [mailByAccount, setMailByAccount] = useState<{ partial?: boolean; checking?: boolean; key: string; connected: Record<string, boolean>; actions: MeetingAction[]; titles: Record<string, string> }>({ key: "", connected: {}, actions: [], titles: {} });
@@ -132,7 +138,10 @@ export function CalendarInsightsActivity({
     const isCurrent = () => !controller.signal.aborted && current.current === identity &&
       isVaultSessionEpochCurrent(epoch) && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
     const inFlight = new Set<string>();
-    async function load(account: Account, mode: ReadMode, retriesLeft: number = QUIET_RETRY_DELAYS_MS.length) {
+    const forceRefresh = reload !== lastReloadRef.current || revision !== lastRevisionRef.current;
+    lastReloadRef.current = reload;
+    lastRevisionRef.current = revision;
+    async function load(account: Account, mode: ReadMode, retriesLeft: number = QUIET_RETRY_DELAYS_MS.length, force = forceRefresh) {
       const accountId = account.account_id;
       const key = JSON.stringify([accountId, mode]);
       if (!isCurrent() || inFlight.has(key)) return;
@@ -141,7 +150,7 @@ export function CalendarInsightsActivity({
       try {
         const value = await readActivityPage({
           key: pageKeyOf.current(account, mode), accountId, accountEmail: account.google_email, today, zone, mode,
-          getIdToken: inputs.current.getIdToken, signal: controller.signal,
+          getIdToken: inputs.current.getIdToken, signal: controller.signal, force,
         });
         slice = sliceOf(value);
       } catch (error) {
@@ -158,20 +167,79 @@ export function CalendarInsightsActivity({
         const attempt = QUIET_RETRY_DELAYS_MS.length - retriesLeft;
         const delay = QUIET_RETRY_DELAYS_MS[Math.min(attempt, QUIET_RETRY_DELAYS_MS.length - 1)]!;
         await new Promise(resolve => setTimeout(resolve, delay));
-        return load(account, mode, retriesLeft - 1);
+        return load(account, mode, retriesLeft - 1, true);
       }
       setResult(previous => {
         const old = previous.key === identity ? previous.data : rememberedRef.current;
         return { key: identity, data: { ...old, [accountId]: { ...old[accountId], [mode]: slice } } };
       });
     }
+    async function loadPair(account: Account, deliberate = false) {
+      const accountId = account.account_id;
+      const actKey = JSON.stringify([accountId, "activity"]);
+      const histKey = JSON.stringify([accountId, "history"]);
+      if (!isCurrent() || inFlight.has(actKey) || inFlight.has(histKey)) return;
+      inFlight.add(actKey);
+      inFlight.add(histKey);
+      let activitySlice = failedRead;
+      let historySlice = failedRead;
+      try {
+        const pair = await readActivityPair({
+          activityKey: pageKeyOf.current(account, "activity"),
+          historyKey: pageKeyOf.current(account, "history"),
+          accountId, accountEmail: account.google_email, today, zone,
+          getIdToken: inputs.current.getIdToken, signal: controller.signal,
+          force: deliberate || forceRefresh,
+        });
+        activitySlice = sliceOf(pair.activity);
+        historySlice = sliceOf(pair.history);
+      } catch (error) {
+        if (error instanceof GoogleCalendarError && error.reasonCode === "calendar_insights_update_required") {
+          activitySlice = { ...failedRead, updateRequired: true };
+          historySlice = { ...failedRead, updateRequired: true };
+        }
+      } finally {
+        inFlight.delete(actKey);
+        inFlight.delete(histKey);
+      }
+      if (!isCurrent()) return;
+      const retryBudget = deliberate ? 0 : QUIET_RETRY_DELAYS_MS.length;
+      if (retryBudget > 0 && (needsRetry(activitySlice) || needsRetry(historySlice))) {
+        if (!needsRetry(activitySlice)) {
+          setResult(previous => {
+            const old = previous.key === identity ? previous.data : rememberedRef.current;
+            return { key: identity, data: { ...old, [accountId]: { ...old[accountId], activity: activitySlice } } };
+          });
+        } else if (!activitySlice.updateRequired) {
+          void load(account, "activity", retryBudget - 1, true);
+        }
+        if (!needsRetry(historySlice)) {
+          setResult(previous => {
+            const old = previous.key === identity ? previous.data : rememberedRef.current;
+            return { key: identity, data: { ...old, [accountId]: { ...old[accountId], history: historySlice } } };
+          });
+        } else if (!historySlice.updateRequired) {
+          void load(account, "history", retryBudget - 1, true);
+        }
+        return;
+      }
+      setResult(previous => {
+        const old = previous.key === identity ? previous.data : rememberedRef.current;
+        return { key: identity, data: { ...old, [accountId]: { ...old[accountId], activity: activitySlice, history: historySlice } } };
+      });
+    }
     // The Retry button is the owner asking again: it reads once, and says so if that fails too.
     retryRead.current = (account, modes, deliberate = false) => {
-      if (account.connected) modes.forEach(mode => { void load(account, mode, deliberate ? 0 : QUIET_RETRY_DELAYS_MS.length); });
+      if (!account.connected) return;
+      if (modes.length === 2 && modes.includes("activity") && modes.includes("history")) {
+        void loadPair(account, deliberate);
+        return;
+      }
+      modes.forEach(mode => { void load(account, mode, deliberate ? 0 : QUIET_RETRY_DELAYS_MS.length, deliberate || forceRefresh); });
     };
     for (const account of inputs.current.accountList) retryRead.current(account, readModes);
     return () => { retryRead.current = null; controller.abort(); };
-  }, [epoch, identity, reload, today, zone]);
+  }, [epoch, identity, reload, revision, today, zone]);
 
   useEffect(() => CacheService.getInstance().subscribe(event => {
     if (event.type === "set" && event.key === calendarRefreshKey(userId)) setReload(value => value + 1);

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from typing import Any
 
 from google.adk.memory.base_memory_service import BaseMemoryService
@@ -258,7 +258,13 @@ class PodChatMemory(BaseMemoryService):
         await self.context.require_access()
         return result
 
-    async def _add_session_to_memory_with_status(self, session) -> bool:
+    async def _add_session_to_memory_with_status(
+        self, session, *, already_saved: Collection[str] = ()
+    ) -> bool:
+        """Save what may outlive this chat. ``already_saved`` are the ids of earlier events.
+
+        They are read, so an earlier draft still counts, and they are not saved again.
+        """
         if session.user_id != self.context.owner:
             raise PermissionError("Pod memory owner mismatch.")
         if self.service is None:
@@ -267,6 +273,7 @@ class PodChatMemory(BaseMemoryService):
             PRIVATE_ACCOUNT_ANSWER,
             account_private_invocations,
         )
+        from hushh_mcp.one_adk.action_lifecycle import lasting_events, with_app_receipts
         from hushh_mcp.one_adk.consent_redaction import tagged_bundles
         from hushh_mcp.one_adk.portfolio_context_contract import (
             PRIVATE_PORTFOLIO_ANSWER,
@@ -274,6 +281,9 @@ class PodChatMemory(BaseMemoryService):
         )
 
         await self.context.require_access()
+        # A draft or an open question is not something that happened to the owner. Read before
+        # anything is left out below, so no earlier step of the action is missing here.
+        lasting = lasting_events(await with_app_receipts(session.events, owner=self.context.owner))
         # Consent-derived turns remain in grant-aware conversation recovery;
         # ordinary durable memory loses that lineage and must not ingest them.
         tagged = {
@@ -283,8 +293,9 @@ class PodChatMemory(BaseMemoryService):
         tagged |= portfolio_private_invocations(session.state, session.events)
         events = [
             event
-            for event in session.events
-            if event.invocation_id not in tagged
+            for event in lasting
+            if event.id not in already_saved
+            and event.invocation_id not in tagged
             and (not tagged or event.invocation_id)
             and not (
                 event.author == "one"
@@ -452,12 +463,13 @@ class PodChatMemory(BaseMemoryService):
             logger.warning("pod_chat.rolling_horizon_failed kind=%s", type(exc).__name__)
 
         new_events = [event for event in session.events if event.id not in self._prior_event_ids]
-        session = session.model_copy(update={"events": new_events})
         # The existing memory service owns extraction and provider consent.
         # No second memory store or synthetic owner capability is introduced.
         wrote = False
         try:
-            wrote = await self._add_session_to_memory_with_status(session)
+            wrote = await self._add_session_to_memory_with_status(
+                session, already_saved=self._prior_event_ids
+            )
         except Exception as exc:
             logger.warning("pod_chat.memory_write_failed kind=%s", type(exc).__name__)
             wrote = False
