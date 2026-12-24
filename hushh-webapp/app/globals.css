@@ -13174,7 +13174,7 @@ html.native-android [data-agent-settled-row="true"] {
   pointer-events: auto;
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 90%,
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 96%,
     transparent
   );
   border-color: rgba(15, 23, 42, 0.09);

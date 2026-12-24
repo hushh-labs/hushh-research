@@ -49232,7 +49232,8 @@
         "Start Debate from Preview",
         "start debate",
         "confirm analysis preview",
-        "start analysis debate"
+        "start analysis debate",
+        "start full analysis"
       ],
       "authorization": {
         "guard_ids": [
@@ -60348,7 +60349,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "4de64e9291729e79566e1f7f951dbf23a9968944c1797f6f1fa414bc2e4f97b9",
+      "projection_digest": "0fd60686c9ed5e63027c37e52522b73622cfa218b08dd63adbf5be548fd79c38",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60367,7 +60368,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "6f8a6b9ce8f7a4b1",
+      "source_revision": "086faf0509e387fa",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61885,7 +61886,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "6f8a6b9ce8f7a4b1",
+    "source_revision": "086faf0509e387fa",
     "web": {
       "actions": [
         {
@@ -61928,7 +61929,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "e8c5de2abdf1e10aa65b0ef871291c6be81b9ecec7b2f57e77229e37750b4aea",
+      "projection_digest": "7822cf7c14ea6a89c72de2998ff0920252cfed8d630da7216428a77e303b7064",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61947,7 +61948,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "6f8a6b9ce8f7a4b1",
+      "source_revision": "086faf0509e387fa",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -63504,7 +63505,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "6f8a6b9ce8f7a4b1",
+  "revision": "086faf0509e387fa",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -65746,10 +65747,14 @@
   "semantic_diff": {
     "added": [],
     "breaking": [],
-    "changed": [],
-    "compatible": [],
+    "changed": [
+      "actions:analysis.confirm_preview"
+    ],
+    "compatible": [
+      "actions:analysis.confirm_preview"
+    ],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "ef451047fe1e9dc5",
     "migrated": [],
     "removed": []
   },
@@ -68133,7 +68138,7 @@
     "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "f6e80a6d636bede3ce171230dac05a98130b3385e885657af763aeb432e14624",
+    "kai_action_gateway": "463068cc6f661989877c581f3876a42a9fa41907f178ce7a35bc9241763e24ef",
     "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
@@ -68142,9 +68147,9 @@
     "route_orchestration_index": "5397cfd139695deb35161a45d48fd710e09af4ec0036e2a4ba4ab8c0be2f37e7",
     "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
   },
-  "source_revision": "6f8a6b9ce8f7a4b1",
+  "source_revision": "086faf0509e387fa",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "6f8a6b9ce8f7a4b1",
+    "current_graph_revision": "086faf0509e387fa",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -68470,6 +68475,7 @@
           "6e5f5a12b0a2f4ec",
           "6ef509dcda1fb0a3",
           "6f64b2b5731c4d8d",
+          "6f8a6b9ce8f7a4b1",
           "6fab1183e63a24c5",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
@@ -69169,6 +69175,7 @@
           "6e5adfcaac095f5e",
           "6e5f5a12b0a2f4ec",
           "6f64b2b5731c4d8d",
+          "6f8a6b9ce8f7a4b1",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
           "70d968726856f988",
@@ -69639,6 +69646,7 @@
           "6d5516431263c01e",
           "6da57b933e56fa50",
           "6e5adfcaac095f5e",
+          "6f8a6b9ce8f7a4b1",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
           "70d968726856f988",
@@ -70529,6 +70537,7 @@
           "6e5f5a12b0a2f4ec",
           "6ef509dcda1fb0a3",
           "6f64b2b5731c4d8d",
+          "6f8a6b9ce8f7a4b1",
           "6fab1183e63a24c5",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
@@ -71171,6 +71180,7 @@
           "6c49b50b94a5d1d7",
           "6d5516431263c01e",
           "6da57b933e56fa50",
+          "6f8a6b9ce8f7a4b1",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
           "70d968726856f988",
@@ -72135,6 +72145,7 @@
           "6e5f5a12b0a2f4ec",
           "6ef509dcda1fb0a3",
           "6f64b2b5731c4d8d",
+          "6f8a6b9ce8f7a4b1",
           "6fab1183e63a24c5",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
@@ -72928,6 +72939,7 @@
           "6e5f5a12b0a2f4ec",
           "6ef509dcda1fb0a3",
           "6f64b2b5731c4d8d",
+          "6f8a6b9ce8f7a4b1",
           "6fab1183e63a24c5",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
@@ -73719,6 +73731,7 @@
           "6e5f5a12b0a2f4ec",
           "6ef509dcda1fb0a3",
           "6f64b2b5731c4d8d",
+          "6f8a6b9ce8f7a4b1",
           "6fab1183e63a24c5",
           "6fd829d2d57b9405",
           "700f03e64ff45898",
