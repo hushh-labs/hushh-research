@@ -64,7 +64,19 @@ test("the public root stays reachable and preserves an explicit One invite throu
   await page.goto("/?invite=one", { waitUntil: "domcontentloaded" });
   const preview = page.getByTestId("guest-preview");
   await expect(preview).toHaveAttribute("data-preview-step", "1");
-  await advanceToFinalStory(preview);
+  await preview.getByRole("button", { name: "Create your One", exact: true }).click();
+  for (const [step, heading] of [
+    [2, /One plans\s*your day\./],
+    [3, /One finds\s*your files\./],
+    [4, /One keeps\s*you in touch\./],
+    [5, /One always\s*asks\s*you first\./],
+  ] as const) {
+    await expect(preview).toHaveAttribute("data-preview-step", String(step));
+    await expect(preview.locator("h1[data-intro-v2-active-heading='true']")).toHaveText(heading);
+    if (step < 5) {
+      await preview.getByRole("button", { name: "Next", exact: true }).click();
+    }
+  }
   // Wait for the sign-in mount effect before testing the React Back handler.
   await Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/email/capabilities" && response.ok()),
