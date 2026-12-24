@@ -20,11 +20,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+import urllib.error
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_compute_backend as cb  # noqa: E402
@@ -464,6 +465,53 @@ class BackendDecision(unittest.TestCase):
                 self.assertNotIn("in_progress=", log)
 
 
+class CloudBuildApiErrors(unittest.TestCase):
+    def failure(self, body):
+        error = urllib.error.HTTPError(
+            "https://example.invalid", 403, "Forbidden", {}, io.BytesIO(body)
+        )
+        opener = Mock(side_effect=error)
+        token = Mock(return_value="caller-token")
+        api = cb.CloudBuildApi("project", "region", token, opener)
+        with (
+            redirect_stderr(io.StringIO()) as log,
+            self.assertRaises(urllib.error.HTTPError) as caught,
+        ):
+            api.create({"sensitive": "request-payload"})
+        self.assertIs(caught.exception, error)
+        token.assert_called_once_with()
+        opener.assert_called_once()
+        self.assertNotIn("request-payload", log.getvalue())
+        return log.getvalue()
+
+    def test_google_diagnostic_is_one_line_and_does_not_echo_credentials(self):
+        detail = {
+            "status": "PERMISSION_DENIED",
+            "message": "Missing\r\ncloudbuild.workerpools.use for caller-token",
+            "details": [{"secret": "untrusted"}],
+        }
+        log = self.failure(json.dumps({"error": detail}).encode())
+        self.assertEqual(
+            log,
+            "Cloud Build POST HTTP 403: PERMISSION_DENIED Missing cloudbuild.workerpools.use for [redacted]\n",
+        )
+
+    def test_untrusted_responses_are_bounded_and_preserve_the_original_failure(self):
+        for body in (
+            b'{"error":{"message":"Bearer private-value"}}',
+            b'{"error":{"message":"https://example.invalid/?key=private-value"}}',
+            b'{"error":{"message":"private-value' + b"x" * 20000 + b'"}}',
+            b"<html>private-value</html>",
+            b'{"error":["private-value"]}',
+            b"",
+        ):
+            with self.subTest(length=len(body)):
+                log = self.failure(body)
+                self.assertNotIn("private-value", log)
+                self.assertIn("HTTP 403", log)
+                self.assertLess(len(log), 600)
+
+
 class BaseImage(unittest.TestCase):
     def test_build_exports_the_same_regional_image_and_checks_the_runner_environment(self):
         build = gha.load_yaml(ROOT / "deploy/ci-base-image.cloudbuild.yaml")
@@ -843,6 +891,150 @@ class LaneRunnerParity(unittest.TestCase):
                     self.assertEqual(event["pull_request"]["head"]["sha"], "c" * 40)
             finally:
                 runner.HOME = original
+
+    def test_runner_supplies_host_tools_before_workflow_steps_only_where_needed(self):
+        with (
+            tempfile.TemporaryDirectory() as home,
+            patch.object(runner, "HOME", Path(home)),
+            patch.object(runner, "install_node", return_value=Path("/node/bin")) as node,
+            patch.object(
+                runner, "install_integration_postgres", return_value=Path("/pg/bin")
+            ) as pg,
+            patch.object(runner.JobRunner, "run_steps") as steps,
+        ):
+            for job in POLICY.lanes:
+                node.reset_mock()
+                pg.reset_mock()
+                steps.reset_mock()
+                lane = runner.JobRunner(
+                    self.facts(job), WORKFLOW, WORKFLOW["jobs"][job], POLICY.raw
+                )
+                self.assertEqual(lane.run(), "success", job)
+                steps.assert_called_once()
+                env = lane._process_env({})
+                if job in {"protocol-check", "protocol-check-two", "protocol-check-three"}:
+                    node.assert_called_once_with(WORKFLOW["env"]["NODE_VERSION"])
+                    self.assertTrue(env["PATH"].startswith("/node/bin:"))
+                else:
+                    node.assert_not_called()
+                if job == "integration-check":
+                    pg.assert_called_once_with()
+                    self.assertEqual(env["HUSHH_TEST_PG_BIN"], "/pg/bin")
+                    self.assertTrue(env["PATH"].startswith("/pg/bin:"))
+                else:
+                    pg.assert_not_called()
+
+    def test_integration_requires_the_native_server_and_pg_config(self):
+        with (
+            patch.object(runner.subprocess, "run") as run,
+            patch.object(runner.shutil, "which", return_value=None),
+            self.assertRaisesRegex(runner.LaneError, "pg_config"),
+        ):
+            runner.install_integration_postgres()
+        install = run.call_args.args[0]
+        for package in ("postgresql-16", "libpq-dev", "postgresql-16-pgvector=0.6.0-1"):
+            self.assertIn(package, install)
+        self.assertTrue(run.call_args.kwargs["check"])
+
+    def test_parallel_protocol_reserves_cpu_without_overriding_stricter_settings(self):
+        key = "PYTEST_XDIST_AUTO_NUM_WORKERS"
+        job = "protocol-check-three"
+        with tempfile.TemporaryDirectory() as home, patch.object(runner, "HOME", Path(home)):
+            lane = runner.JobRunner(self.facts(job), WORKFLOW, WORKFLOW["jobs"][job], POLICY.raw)
+            parallel = {"PROTOCOL_TEST_PARTITION": "parallel"}
+            with patch.object(runner.os, "cpu_count", return_value=4):
+                self.assertEqual(lane._process_env(parallel)[key], "3")
+                self.assertEqual(lane._process_env({**parallel, key: "2"})[key], "2")
+                self.assertNotIn(key, lane._process_env({"PROTOCOL_TEST_PARTITION": "database"}))
+            with patch.object(runner.os, "cpu_count", return_value=8):
+                self.assertNotIn(key, lane._process_env(parallel))
+
+    def test_forward_limits_connect_time_but_allows_idle_pooled_sessions(self):
+        client = Mock()
+        with (
+            patch.object(runner.socket, "create_server") as server,
+            patch.object(runner.socket, "create_connection") as connect,
+            patch.object(runner.threading, "Thread") as thread,
+        ):
+            server.return_value.accept.side_effect = [(client, None), StopIteration]
+            upstream = connect.return_value
+
+            def check_idle_timeout(**kwargs):
+                upstream.settimeout.assert_called_once_with(None)
+                return Mock()
+
+            thread.side_effect = check_idle_timeout
+            with self.assertRaises(StopIteration):
+                runner.forward(5432, "command-postgres", 5432)
+            connect.assert_called_once_with(("command-postgres", 5432), timeout=30)
+            self.assertEqual(
+                thread.call_args_list,
+                [
+                    call(target=runner._pipe, args=(client, upstream), daemon=True),
+                    call(target=runner._pipe, args=(upstream, client), daemon=True),
+                ],
+            )
+
+    def test_protocol_memory_is_scoped_to_the_three_parallel_lanes(self):
+        with (
+            patch.object(runner, "decode_facts") as decode,
+            patch.object(runner, "load_job") as load,
+            patch.object(runner, "start_services", return_value=[]),
+            patch.object(runner, "bound_protocol_memory") as bound,
+        ):
+            for job in POLICY.lanes:
+                bound.reset_mock()
+                decode.return_value = self.facts(job)
+                # Even a PR-controlled workflow that sets this on every lane cannot opt in.
+                load.return_value = WORKFLOW, {"env": {"CI_PROTOCOL_SHARD": "1"}}
+                runner.cmd_services(Mock())
+                self.assertEqual(bound.called, job.startswith("protocol-check"), job)
+
+    def test_protocol_limit_only_bounds_its_own_unlimited_container(self):
+        host = "abcdef123456"
+        info = {
+            "Id": host + "a" * 52,
+            "Config": {"Hostname": host},
+            "State": {"Running": True},
+            "HostConfig": {"Memory": 0},
+        }
+        with (
+            patch.object(runner.socket, "gethostname", return_value=host),
+            patch.object(runner, "docker", return_value=info) as docker,
+            patch.object(runner.os, "sysconf", side_effect=[4194304, 4096]),
+            patch.object(runner.shutil, "disk_usage"),
+            patch.object(Path, "exists", return_value=True),
+            patch.object(Path, "read_text") as read,
+            redirect_stdout(io.StringIO()),
+        ):
+            budget = 12 * 1024**3
+            read.side_effect = ["max", str(budget), "100"]
+            runner.bound_protocol_memory()
+            self.assertEqual(
+                docker.call_args_list,
+                [
+                    call("GET", f"/containers/{host}/json"),
+                    call(
+                        "POST",
+                        f"/containers/{info['Id']}/update",
+                        {"Memory": budget, "MemorySwap": budget},
+                    ),
+                ],
+            )
+            docker.reset_mock()
+            read.side_effect = ["2147483648", "100"]
+            runner.bound_protocol_memory()
+            docker.assert_not_called()
+            read.side_effect = ["max", "max"]
+            with patch.object(runner.os, "sysconf", side_effect=[4194304, 4096]):
+                with self.assertRaisesRegex(runner.LaneError, "did not take effect"):
+                    runner.bound_protocol_memory()
+            docker.reset_mock()
+            info["Id"] = "b" * 64
+            read.side_effect = ["max"]
+            with self.assertRaisesRegex(runner.LaneError, "identity mismatch"):
+                runner.bound_protocol_memory()
+            docker.assert_called_once_with("GET", f"/containers/{host}/json")
 
     def test_command_files_and_service_options(self):
         with tempfile.TemporaryDirectory() as temp:

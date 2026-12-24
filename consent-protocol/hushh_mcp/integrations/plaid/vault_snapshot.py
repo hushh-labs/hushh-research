@@ -53,7 +53,8 @@ def is_already_removed_error(
     code = error.error_code or ""
     if code in _ITEM_ALREADY_REMOVED_CODES:
         return True
-    env = plaid_environment.strip().lower()
+    effective_env = error.environment if error.environment is not None else plaid_environment
+    env = effective_env.strip().lower()
     if code in _DEAD_ACCESS_TOKEN_CODES and env in _PLAID_TOKEN_ENVIRONMENTS:
         return access_token.startswith(f"access-{env}-")
     return False

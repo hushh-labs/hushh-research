@@ -135,6 +135,22 @@ def _rings(body: str) -> dict[str, dict[str, Any]]:
     return {ring["environment"]: ring for ring in snapshot["rings"]}
 
 
+def _sandbox(
+    replicas: Any = 1, images: tuple[str, ...] = ("reg/agent@sha256:" + "9" * 64,)
+) -> Any:
+    def get(path: str) -> dict[str, Any]:
+        if "/sandboxwarmpools/" in path:
+            spec = {"sandboxTemplateRef": {"name": "agent-v1"}}
+            return {
+                "spec": spec if replicas is None else {**spec, "replicas": replicas}
+            }
+        assert path.endswith("/sandboxtemplates/agent-v1")
+        containers = [{"image": image} for image in images]
+        return {"spec": {"podTemplate": {"spec": {"containers": containers}}}}
+
+    return lambda *_: get
+
+
 class CollectTests(unittest.TestCase):
     def test_collect_reads_live_and_stage_revisions_without_mutation(self) -> None:
         calls: list[tuple[str, str, str]] = []
@@ -156,7 +172,10 @@ class CollectTests(unittest.TestCase):
             }
 
         state = sync.collect_lane(
-            "production", describe=describe, now="2026-12-18T00:00:00Z"
+            "production",
+            describe=describe,
+            read_sandbox=_sandbox(replicas=2),
+            now="2026-12-18T00:00:00Z",
         )
         self.assertEqual(state["errors"], [])
         self.assertEqual(state["services"]["web"]["sha"], SHA_WEB_PROD)
@@ -172,9 +191,55 @@ class CollectTests(unittest.TestCase):
                 raise ValueError("unresolved or split traffic (a=50%, b=50%)")
             return None
 
-        state = sync.collect_lane("uat", describe=describe)
+        state = sync.collect_lane(
+            "uat", describe=describe, read_sandbox=_sandbox(replicas=0)
+        )
         self.assertEqual(state["services"], {})
         self.assertEqual(len(state["errors"]), 2)
+        self.assertEqual(
+            state["private_agents"], {"warm_pods": 0, "image": "sha256:" + "9" * 12}
+        )
+
+    def test_only_allowlisted_settings_leave_the_service(self) -> None:
+        env = [
+            {"name": "HUSSH_GEMINI_TEXT_MODEL", "value": "gemini-4-hydrogen"},
+            {"name": "STRIPE_MODE", "value": "live"},
+            {"name": "STRIPE_CONNECT_MODE", "value": "sk_live_private"},
+            {"name": "STRIPE_SECRET_KEY", "value": "private-value"},
+            {"name": "PKM_ANSWER_STRIPE_MODE", "valueFrom": {"secretKeyRef": {}}},
+        ]
+        settings = sync._public_settings({"spec": {"containers": [{"env": env}]}})
+        self.assertEqual(settings["text_model"], "gemini-4-hydrogen")
+        self.assertEqual(
+            settings["payment_modes"],
+            {
+                "STRIPE_MODE": "live",
+                "STRIPE_CONNECT_MODE": "other",
+                "PKM_ANSWER_STRIPE_MODE": "unset",
+            },
+        )
+        self.assertNotIn("private", str(settings))
+        env[0]["value"] = "projects/private/endpoint"
+        settings = sync._public_settings({"spec": {"containers": [{"env": env}]}})
+        self.assertIsNone(settings["text_model"])
+
+    def test_unreadable_agents_are_unknown_and_never_leak_the_error(self) -> None:
+        def refused(*_: str) -> Any:
+            raise OSError("https://10.0.0.1 private body")
+
+        state = sync.collect_lane("dev", describe=lambda *_: None, read_sandbox=refused)
+        self.assertIsNone(state["private_agents"])
+        self.assertIn("private agents: unavailable (OSError)", state["errors"])
+        for broken in (
+            _sandbox(replicas=None),
+            _sandbox(replicas=True),
+            _sandbox(images=("reg/agent:latest",)),
+            _sandbox(images=("reg/a@sha256:" + "9" * 64, "reg/a@sha256:" + "8" * 64)),
+        ):
+            state = sync.collect_lane(
+                "dev", describe=lambda *_: None, read_sandbox=broken
+            )
+            self.assertIsNone(state["private_agents"])
 
 
 class PublishTests(unittest.TestCase):
@@ -199,6 +264,33 @@ class PublishTests(unittest.TestCase):
         self.assertIn("Operator prose.", plan.body)
         self.assertIn("2026-12-18T12:00:00Z", plan.body)
         self.assertTrue(plan.changes)
+
+    def test_hand_written_plans_survive_a_ring_update(self) -> None:
+        row = "| Launch | `26.12.9` | `3/5` | Production frozen until all connectors pass |"
+        body = _body()
+        start = body.index(sync.PLANS_HEADING)
+        end = body.index("\n## ", start)
+        edited = f"{body[:start]}{sync.PLANS_HEADING}\n\n{row}\n{body[end:]}"
+
+        plan = sync.plan_publish(edited, _lanes(), FakeGit(), now="2026-12-18T12:00:00Z")
+
+        assert plan.body is not None
+        self.assertEqual(_rings(plan.body)["production"]["web_revision"], "web-prod-2")
+        self.assertIn(row, plan.body)
+        self.assertEqual(plan.body.count(sync.PLANS_HEADING), 1)
+        self.assertIn("Operator prose.", plan.body)
+        again = sync.plan_publish(plan.body, _lanes(), FakeGit(), now="2026-12-18T18:00:00Z")
+        self.assertIsNone(again.body)
+
+    def test_version_comes_from_the_branch_the_board_links(self) -> None:
+        class BranchGit(FakeGit):
+            def version_at(self, sha: str) -> str | None:
+                return {SHA_MAIN: "26.12.5", SHA_UAT: "26.12.8"}.get(sha)
+
+        url = "https://github.com/hushh-labs/hushh-research/blob/{}/config/release-version.json"
+        for link, expected in ((url.format("uat"), "26.12.8"), (url.format("main"), "26.12.5"), ("", "26.12.5")):
+            merged, _ = sync.merge_live_state({"rings": [], "canonical_version_url": link}, {}, BranchGit())
+            self.assertEqual(merged["canonical_version"], expected, link)
 
     def test_operator_status_survives_only_while_revisions_are_unchanged(self) -> None:
         first = sync.plan_publish(
@@ -266,6 +358,67 @@ class PublishTests(unittest.TestCase):
             ("26.12.6", "190", "UPLOADED"),
         )
 
+    def test_runtime_facts_update_live_rings_only_and_zero_is_shown(self) -> None:
+        lanes = _lanes()
+        lanes["production"]["private_agents"] = {"warm_pods": 0, "image": "sha256:new"}
+        lanes["production"]["services"]["backend"]["settings"] = {
+            "text_model": "gemini-4-hydrogen",
+            "payment_modes": {"STRIPE_MODE": "live"},
+        }
+        plan = sync.plan_publish(_body(), lanes, FakeGit(), now="2026-12-18T12:00:00Z")
+        assert plan.body is not None
+        rings = _rings(plan.body)
+        self.assertEqual(rings["production"]["warm_pods"], 0)
+        self.assertEqual(rings["production"]["pod_image"], "sha256:new")
+        self.assertIn("| `api-prod-2` | `0` |", plan.body)
+        self.assertIn("| `gemini-4-hydrogen` | `STRIPE_MODE=live` |", plan.body)
+        self.assertNotIn("warm_pods", rings["stage_dark"])
+        self.assertNotIn("text_model", rings["stage_dark"])
+        # UAT agents were unreadable: the last value stays and the gap is named.
+        self.assertEqual(rings["uat"]["warm_pods"], 2)
+        self.assertTrue(any("UAT: private agent" in note for note in plan.notes))
+        again = sync.plan_publish(
+            plan.body, lanes, FakeGit(), now="2026-12-18T18:00:00Z"
+        )
+        self.assertIsNone(again.body)
+
+    def test_play_upload_gets_its_own_track_row(self) -> None:
+        body = _body()
+        snapshot = rvc.extract_snapshot_from_markdown(body)
+        assert snapshot is not None
+        public = {
+            "channel": "Android Google Play",
+            "version": "1.3.9",
+            "build_code": "2",
+            "status": "LIVE",
+            "notes": "operator",
+        }
+        snapshot["mobile_stores"].append(public)
+        body = rvc.render_control_center_markdown(snapshot)
+        for code in ("261200080", "261200081"):
+            plan = sync.plan_publish(
+                body,
+                {},
+                FakeGit(),
+                now="2026-12-23T02:00:00Z",
+                play=sync.play_upload("internal", "26.12.8", code),
+            )
+            assert plan.body is not None
+            body = plan.body
+        snapshot = rvc.extract_snapshot_from_markdown(body)
+        assert snapshot is not None
+        rows = snapshot["mobile_stores"]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[1], public)
+        self.assertEqual(rows[2]["channel"], "Android Google Play (internal)")
+        self.assertEqual(rows[2]["build_code"], "261200081")
+
+    def test_play_inputs_are_all_or_nothing_and_validated(self) -> None:
+        self.assertIsNone(sync.play_upload("internal", "", ""))
+        for bad in (("beta", "26.12.8", "1"), ("internal", "26.12.8", "1|x")):
+            with self.assertRaises(ValueError):
+                sync.play_upload(*bad)
+
     def test_operator_notice_extraction_round_trips(self) -> None:
         body = _body()
         self.assertEqual(
@@ -286,6 +439,7 @@ class WorkflowContractTests(unittest.TestCase):
         "deploy-uat.yml",
         "deploy-production.yml",
         "ship-ios-testflight.yml",
+        "ship-android-playstore-v1.yml",
     )
 
     def test_sync_workflow_cannot_fail_and_is_read_only(self) -> None:

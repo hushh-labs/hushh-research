@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
@@ -107,7 +108,7 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
   const forward = async () => {
     if (singleFlight.current || !selected?.publicPersonRef || !forwardable || text === null) return;
     if (!vaultKey || !/^[a-f0-9]{64}$/i.test(vaultKey)) {
-      setError("Unlock One before forwarding, so retries stay private and safe.");
+      setError(vaultUnlockPrompt("before forwarding, so retries stay private and safe."));
       return;
     }
     const proof = snapshotValidatedAuthSessionOwner();
