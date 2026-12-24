@@ -91,8 +91,8 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
         {/* An account whose permission lapsed still counts toward the limit. Choosing it opens Google sign-in directly. */}
         {lapsed.map(account => <DropdownMenuItem key={account.account_id} disabled={busy} className={ROW} onSelect={() => manage.onReconnect(account.account_id)}>
           <span className={own.slot} style={dotOf(account.account_id)} data-lapsed="true" aria-hidden="true">{(account.google_email || "G").charAt(0).toUpperCase()}<i className={own.status} /></span>
-          <span className={own.stack}><strong>{account.google_email || "Google account"}</strong><small>Sign in again</small></span>
-          <span className={`${styles.accountMeta} ${own.accessory}`}><span className={styles.lapsedDot} aria-hidden="true" /><span className="sr-only">Sign-in needed</span></span>
+          <span className={own.stack}><strong>{account.google_email || "Google account"}</strong><small>Reconnect needed</small></span>
+          <span className={`${styles.accountMeta} ${own.accessory}`}><span className={styles.lapsedDot} aria-hidden="true" /><span className="sr-only">Reconnect needed</span></span>
         </DropdownMenuItem>)}
         <DropdownMenuSeparator className={styles.menuRule} />
         {canAdd ? <DropdownMenuItem disabled={busy} className={`${ROW} ${styles.addRow}`} onSelect={() => manage.onAddAccount()}>
@@ -118,7 +118,7 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
               <span className={own.badge} aria-hidden="true">{(calendarAccountKind(account.google_email).charAt(0) || "G").toUpperCase()}</span>
               <span className={own.stack}>
                 <strong>{calendarAccountKind(account.google_email)}{account.account_id === "default" ? " · Primary" : ""}</strong>
-                <small>{account.google_email || "Google account"}{account.connected ? "" : " · Sign in again"}</small>
+                <small>{account.google_email || "Google account"}{account.connected ? "" : " · Reconnect needed"}</small>
               </span>
               <span>
                 {!account.connected ? <button type="button" className={own.action} disabled={busy} onClick={() => { setManaging(false); manage.onReconnect(account.account_id); }}>Sign in</button> : null}

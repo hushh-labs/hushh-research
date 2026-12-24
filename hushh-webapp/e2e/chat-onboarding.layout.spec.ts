@@ -50,7 +50,7 @@ test("access explanations fit a narrow phone without requesting device permissio
   await mountBrowserFixtureModule(page, script);
   await expect(page.getByRole("heading", { name: "What One knows" })).toBeVisible();
   await expect(page.getByText(/No apps connected/)).toBeVisible();
-  const sharing = page.getByRole("link", { name: "Review sharing permissions" });
+  const sharing = page.getByRole("link", { name: "Open Access", exact: true });
   await expect(sharing).toHaveAttribute("href", "/one/consent");
   expect((await sharing.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);

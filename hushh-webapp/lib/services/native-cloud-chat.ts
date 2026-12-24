@@ -10,10 +10,18 @@ import { unavailableReceiptAnalysis } from "@/lib/mail/receipt-availability";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { parseAgentToolResultExperience } from "@/lib/agent/agui-structured-experiences";
 import { combineAbortSignals } from "@/lib/utils/abort-signal";
+import { ACCOUNT_CONTEXT_TOOL, parseAccountContextRequest, readAccountContext } from "./account-chat-context";
 import { ApiService } from "./api-service";
 import { boundedAgentEvents } from "./agent-event-boundary";
-import { createAgentStreamLiveness } from "./agent-chat-liveness";
+import { AGENT_CHAT_STREAM_IDLE_MS, createAgentStreamLiveness } from "./agent-chat-liveness";
 import { receiptCallRunner } from "./agent-chat-receipt-calls";
+import {
+  connectionDropped,
+  NATIVE_REJOIN_DELAYS_MS,
+  NATIVE_REJOIN_IDLE_MS,
+  rejoinNativeTurn,
+  waitToRejoin,
+} from "./native-chat-rejoin";
 import {
   buildNativeAdkEmailDraftToolEvent,
   buildNativeAdkToolEvent,
@@ -47,7 +55,7 @@ export async function admitsNativeCloudChat(
   visualMode?: typeof DEV_FINANCE_VISUAL_MODE,
   onWaking?: () => void,
   onCapabilities?: (capabilities: {
-    singleMemory: boolean; pendingEmailDraft: boolean; receiptReads: boolean; messageMaxChars: number;
+    singleMemory: boolean; pendingEmailDraft: boolean; receiptReads: boolean; accountReads: boolean; messageMaxChars: number;
   }) => void,
 ): Promise<boolean> {
   const active = () => !signal?.aborted && isCurrent();
@@ -69,7 +77,7 @@ export async function admitsNativeCloudChat(
   const payload = await response.json().catch(() => null) as {
     nativeAdkChatVersion?: unknown; nativeFinanceVisualVersion?: unknown;
     nativeLocationChatReview?: unknown; nativeLocationChatConversation?: unknown;
-    singleMemoryVersion?: unknown; pendingEmailDraftVersion?: unknown; nativeReceiptReadVersion?: unknown;
+    singleMemoryVersion?: unknown; pendingEmailDraftVersion?: unknown; nativeReceiptReadVersion?: unknown; nativeAccountReadVersion?: unknown;
     chatMessageMaxChars?: unknown;
   } | null;
   const maxChars = payload?.chatMessageMaxChars;
@@ -77,6 +85,7 @@ export async function admitsNativeCloudChat(
     singleMemory: payload?.singleMemoryVersion === 1,
     pendingEmailDraft: payload?.pendingEmailDraftVersion === 1,
     receiptReads: payload?.nativeReceiptReadVersion === 1,
+    accountReads: payload?.nativeAccountReadVersion === 1,
     // Agents from before this field refuse a message over 8,000 characters.
     messageMaxChars: typeof maxChars === "number" && Number.isInteger(maxChars) && maxChars >= LEGACY_MESSAGE_MAX_CHARS
       ? maxChars : LEGACY_MESSAGE_MAX_CHARS,
@@ -107,31 +116,46 @@ export async function streamNativeCloudChat(input: {
   locationChatReview?: boolean;
   portfolio?: { userId: string; vaultKey: string; vaultOwnerToken: string; runId: string };
   plaid?: { userId: string; vaultKey: string; vaultOwnerToken: string; runId: string };
+  accountRunId?: string;
   receipts?: { userId: string; vaultKey: string; vaultOwnerToken: string; runId: string };
 }) {
   const { request, conversationId, ownerId, isCurrent, handlers } = input;
-  const watchdog = new AbortController();
-  const { signal, cleanup: cleanupCombinedSignal } = combineAbortSignals([
-    request.signal,
-    watchdog.signal,
-  ]);
+  const signal = request.signal ?? new AbortController().signal;
   const active = () => isCurrent() && !signal.aborted;
+  // One connection at a time carries the turn. Losing it does not end the turn.
+  let connection = new AbortController();
+  let connected = combineAbortSignals([signal, connection.signal]);
   let admittedPod: string | undefined;
-  const liveness = createAgentStreamLiveness(
-    () => sendWhileAgentWakes(
-      () => ApiService.ownerPodRequest("agent-chat", { ...request, signal }, true,
+  let turnId: string | undefined;
+  const sendTurn = () => {
+    const wire = connected.signal;
+    return sendWhileAgentWakes(
+      () => ApiService.ownerPodRequest("agent-chat", { ...request, signal: wire }, true,
         hushhId => { admittedPod = hushhId; }, admittedPod, active),
       {
-        signal,
+        signal: wire,
         isOwnerAgent: async () => active(),
         isAlreadyAwake: () => isAgentKnownAwake(),
         onWaking: () => handlers.onStreamHealth?.({ kind: "waking" }),
       },
-    ),
-    () => watchdog.abort(),
+    );
+  };
+  let openStream: () => Promise<Response> = sendTurn;
+  const liveness = createAgentStreamLiveness(
+    () => openStream(),
+    () => connection.abort(),
     () => handlers.onStreamHealth?.({ kind: "bytes" }),
     () => undefined,
+    () => (turnId ? NATIVE_REJOIN_IDLE_MS : AGENT_CHAT_STREAM_IDLE_MS),
   );
+  const connect = (open: () => Promise<Response>) => {
+    connected.cleanup();
+    connection = new AbortController();
+    connected = combineAbortSignals([signal, connection.signal]);
+    openStream = open;
+    liveness.start();
+    return liveness.fetch({ ...request, signal: connected.signal });
+  };
   let started = false;
   let lastMessageId: string | undefined;
   const browserReceipts = new Set<string>();
@@ -156,6 +180,14 @@ export async function streamNativeCloudChat(input: {
   let attemptStarted = false;
   let attemptActed = false;
   let restartRetried = false;
+  // What a rejoined stream, replayed from its first frame, must not repeat.
+  let shownText = 0;
+  let shownSurfaces = 0;
+  let rejoined = false;
+  let privateAnswer = false;
+  const seenThoughts = new Set<string>();
+  const seenToolPhases = new Set<string>();
+  const openTools = new Set<string>();
   const markStarted = () => {
     attemptStarted = true;
     if (!started) {
@@ -177,8 +209,13 @@ export async function streamNativeCloudChat(input: {
   const attempt = async () => {
     attemptStarted = false;
     attemptActed = false;
+    turnId = undefined;
+    rejoined = false;
+    shownText = 0;
+    shownSurfaces = 0;
+    openTools.clear();
     if (active()) input.markTiming?.("wire-start");
-    const response = await liveness.fetch({ ...request, signal });
+    const response = await connect(sendTurn);
     if (active()) input.markTiming?.("response-headers");
     if (!response.ok) {
       const body = await response.json().catch(() => null) as { detail?: { code?: unknown } } | null;
@@ -186,6 +223,12 @@ export async function streamNativeCloudChat(input: {
       const code = typeof value === "string" && /^[A-Z_]{1,64}$/.test(value) ? value : "AGENT_ERROR";
       throw Object.assign(new Error(code), { code, status: response.status });
     }
+    return readTurn(response);
+  };
+  const readTurn = async (response: Response): Promise<NativeAdkTurnOutput> => {
+    const wire = connected.signal;
+    const live = () => active() && !wire.aborted;
+    let caughtUp = !rejoined;
     let visualResponse = response;
     let activityObserver: Promise<void> | null = null;
     let activityReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
@@ -203,13 +246,13 @@ export async function streamNativeCloudChat(input: {
         let remainder = "";
         let sawStart = false;
         try {
-          while (active()) {
+          while (live()) {
             const { value, done } = await reader.read();
             if (done) break;
             const parsed = parseSSEBlocks(decoder.decode(value, { stream: true }), remainder, "message");
             remainder = parsed.remainder;
             for (const block of parsed.events) {
-              if (!active()) break;
+              if (!live()) break;
               if (block.event === "done" || block.event === "review" || block.event === "error") {
                 return;
               }
@@ -239,6 +282,8 @@ export async function streamNativeCloudChat(input: {
               handlers.onStreamHealth?.({ kind: "activity" });
               if (payload.phase === "thought" && typeof payload.summary === "string" && payload.summary.length > 0) {
                 const summary = payload.summary.slice(0, 2048);
+                if (rejoined && seenThoughts.has(summary)) continue;
+                seenThoughts.add(summary);
                 handlers.onThinkingSummary?.(summary);
                 handlers.onThought?.(summary);
                 continue;
@@ -252,6 +297,11 @@ export async function streamNativeCloudChat(input: {
               ) {
                 const trace = payload.phase === "result" ? parseSafeAdkTrace(payload.adk_trace) : null;
                 attemptActed = true;
+                if (payload.phase === "start") openTools.add(payload.callId);
+                else openTools.delete(payload.callId);
+                const step = `${payload.phase}:${payload.callId}`;
+                if (rejoined && seenToolPhases.has(step)) continue;
+                seenToolPhases.add(step);
                 const toolEvent = buildNativeAdkToolEvent(payload.phase, {
                   callId: payload.callId,
                   toolName: payload.tool,
@@ -275,8 +325,10 @@ export async function streamNativeCloudChat(input: {
         }
       })();
     }
-    const result = await readNativeAdkTurn(visualResponse, output => {
-      if (!active() || retryDelay(output) !== undefined) return;
+    const reading = readNativeAdkTurn(visualResponse, output => {
+      if (!live()) return;
+      turnId ??= output.turnId;
+      if (output.endedEarly || retryDelay(output) !== undefined) return;
       if (output.sessionId && output.sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
       if (output.sessionId) markStarted();
       if (output.status === "awaiting_review") attemptActed = true;
@@ -291,8 +343,16 @@ export async function streamNativeCloudChat(input: {
         structuredToolResponses,
         emailDraftEvents,
         followUps,
+        turnId: _turnId,
         ...visible
       } = output;
+      if (receiptContexts?.some(read => read.tool === ACCOUNT_CONTEXT_TOOL)) privateAnswer = true;
+      const shown = output.settledText.length + output.partialText.length;
+      // Keep the answer already on screen until the replay has reached it.
+      caughtUp ||= output.status !== "streaming" ||
+        (shown >= shownText && output.surfaces.size >= shownSurfaces);
+      // A private answer goes only to the first connection: never settle without it.
+      const settlesWithoutAnswer = rejoined && privateAnswer && output.status === "complete";
       if (portfolioContext || plaidContext || receiptContexts) attemptActed = true;
       if (portfolioContext && input.portfolio && !sentPortfolioResult) {
         sentPortfolioResult = true;
@@ -351,11 +411,23 @@ export async function streamNativeCloudChat(input: {
           .catch(() => undefined);
       }
       for (const read of receiptContexts ?? []) {
-        if (!input.receipts || !runReceiptRead || sentReceiptRequests.has(read.requestId)) continue;
+        if (!active() || !admittedPod || sentReceiptRequests.has(read.requestId)) continue;
+        let runId: string;
+        let pending: Promise<unknown>;
+        if (read.tool === ACCOUNT_CONTEXT_TOOL) {
+          if (!input.accountRunId || !parseAccountContextRequest(read.request)) continue;
+          runId = input.accountRunId;
+          handlers.onReceiptPrivate?.("account");
+          pending = readAccountContext(ownerId, active)
+            .catch(() => ({ status: "unavailable", reason: "identity_unavailable" }));
+        } else {
+          if (!input.receipts || !runReceiptRead) continue;
+          runId = input.receipts.runId;
+          handlers.onReceiptPrivate?.();
+          pending = readReceipts(runReceiptRead, read.tool, read.request);
+        }
         sentReceiptRequests.add(read.requestId);
-        handlers.onReceiptPrivate?.();
-        const { runId } = input.receipts;
-        void readReceipts(runReceiptRead, read.tool, read.request)
+        void pending
           .then(async result => {
             if (!active() || !admittedPod) return;
             const reply = await ApiService.ownerPodRequest("agent-chat/receipt-context", {
@@ -367,7 +439,7 @@ export async function streamNativeCloudChat(input: {
           .catch(() => undefined); // The agent's read has its own time limit.
       }
       handlers.onStreamHealth?.({ kind: "activity" });
-      if (output.serverMessageId && output.serverMessageId !== lastMessageId) {
+      if (caughtUp && output.serverMessageId && output.serverMessageId !== lastMessageId) {
         lastMessageId = output.serverMessageId;
         handlers.onServerMessageId?.(lastMessageId);
       }
@@ -424,10 +496,13 @@ export async function streamNativeCloudChat(input: {
           handlers.onFollowUpSuggestions?.(followUps);
         }
       }
+      if (!caughtUp || settlesWithoutAnswer) return;
+      shownText = shown;
+      shownSurfaces = output.surfaces.size;
       handlers.onNativeOutput?.(visible);
     }, (receipt, sessionId) => {
       const progress = browserTaskProgress(receipt, ownerId);
-      if (!active() || !progress.accepted) return;
+      if (!live() || !progress.accepted) return;
       if (sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
       attemptActed = true;
       // Several frames may share a network chunk; the parser has already seen
@@ -438,7 +513,7 @@ export async function streamNativeCloudChat(input: {
       browserReceipts.add(key);
       handlers.onBrowserTaskCreated?.(progress.taskId);
     }, input.locationChatReview, (directive, sessionId) => {
-      if (!active()) return;
+      if (!live()) return;
       if (sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
       attemptActed = true;
       markStarted();
@@ -479,15 +554,61 @@ export async function streamNativeCloudChat(input: {
         handlers.onToolWaiting?.(toolEvent);
       }
     });
-    void activityReader?.cancel().catch(() => undefined);
-    await activityObserver?.catch(() => undefined);
+    try {
+      const result = await reading;
+      // The step log decides whether an early close left work unfinished.
+      if (result.endedEarly) await activityObserver;
+      return result;
+    } catch (error) {
+      if (active() && connection.signal.aborted) throw new Error("AGENT_STREAM_INCOMPLETE");
+      throw error;
+    } finally {
+      void activityReader?.cancel().catch(() => undefined);
+      await activityObserver?.catch(() => undefined);
+    }
+  };
+  /** Follow the one accepted turn across dropped connections until it settles. */
+  const followTurn = async (): Promise<NativeAdkTurnOutput> => {
+    let result: NativeAdkTurnOutput | undefined;
+    const read = async (from: () => Promise<NativeAdkTurnOutput>) => {
+      try {
+        result = await from();
+      } catch (error) {
+        if (!active() || !connectionDropped(error) || !attemptStarted) throw error;
+        result = undefined;
+      }
+    };
+    await read(attempt);
+    for (const delay of NATIVE_REJOIN_DELAYS_MS) {
+      if (!active() || (result && !result.endedEarly) || !turnId || privateAnswer) break;
+      liveness.stop();
+      await waitToRejoin(delay, signal);
+      if (!active()) break;
+      const back = await rejoinNativeTurn({
+        conversationId, turnId, headers: request.headers, admittedPod, signal, isCurrent: active, open: connect,
+      });
+      if (back.kind === "gone") break;
+      if (back.kind === "unreached") continue;
+      rejoined = true;
+      await read(() => readTurn(back.response));
+    }
     if (!active()) throw new DOMException("Agent turn cancelled", "AbortError");
+    // Words before an unfinished step are not the answer; neither is a replay
+    // that leaves the private answer out. History holds what One finished.
+    if (!result || (result.endedEarly && openTools.size > 0) ||
+        (rejoined && privateAnswer && result.status === "complete")) {
+      throw new Error("AGENT_STREAM_INCOMPLETE");
+    }
+    if (result.endedEarly) {
+      const { endedEarly: _endedEarly, turnId: _turnId, ...settled } = result;
+      handlers.onNativeOutput?.(settled);
+      return settled;
+    }
     return result;
   };
   try {
     while (active()) {
-      liveness.start();
-      const result = await attempt();
+      const result = await followTurn();
       const delay = retryDelay(result);
       if (delay === undefined) return result;
       liveness.stop();
@@ -500,11 +621,8 @@ export async function streamNativeCloudChat(input: {
       await waitForOwnerPod(delay, signal);
     }
     throw new DOMException("Agent turn cancelled", "AbortError");
-  } catch (error) {
-    if (watchdog.signal.aborted) throw new Error("AGENT_STREAM_INCOMPLETE");
-    throw error;
   } finally {
     liveness.stop();
-    cleanupCombinedSignal();
+    connected.cleanup();
   }
 }

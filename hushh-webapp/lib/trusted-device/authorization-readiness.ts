@@ -3,13 +3,38 @@
 import { hasExplicitIncompleteSetup } from "@/lib/onboarding/onboarding-journey-phase";
 
 import { useEffect, useState } from "react";
+import { ROUTES } from "@/lib/navigation/routes";
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 
 export type DevicePrerequisite = "login_required" | "account_setup_required";
-type Readiness = DevicePrerequisite | "checking" | "unavailable" | "ready";
+/** `phone_required` is page guidance only; Puppy One is still told `account_setup_required`. */
+type Readiness = DevicePrerequisite | "phone_required" | "checking" | "unavailable" | "ready";
 
-export const DEVICE_SETUP_MESSAGE =
-  "Sign in to One and finish setting up your account, then try connecting again from Puppy One.";
+export const DEVICE_PREREQUISITE_STEPS = {
+  login_required: {
+    title: "Sign in to connect",
+    message:
+      "Sign in to One and finish setting up your account, then try connecting again from Puppy One.",
+    action: "Sign in to One",
+    href: ROUTES.LOGIN,
+  },
+  account_setup_required: {
+    title: "Finish setting up One",
+    message:
+      "You’re signed in. Finish setting up your account, then try connecting again from Puppy One.",
+    action: "Continue setup",
+    // Login sends a signed-in owner straight to their unfinished setup step.
+    href: ROUTES.LOGIN,
+  },
+  phone_required: {
+    title: "Verify your phone",
+    message:
+      "You’re signed in. Verify your phone number, then try connecting again from Puppy One.",
+    action: "Verify phone",
+    // Login skips the phone step for an owner who already finished setup.
+    href: ROUTES.PROFILE_ACCOUNT_PHONE,
+  },
+} as const;
 
 /** Negative callback only: no credentials, approval code, or arbitrary redirect. */
 export function devicePrerequisiteCallback(
@@ -66,12 +91,10 @@ export function useDeviceAuthorizationReadiness(
           state.phoneVerified == null
         ) {
           readiness = "unavailable";
-        } else if (
-          !state.hasVault ||
-          !state.phoneVerified ||
-          hasExplicitIncompleteSetup(state)
-        ) {
+        } else if (!state.hasVault || hasExplicitIncompleteSetup(state)) {
           readiness = "account_setup_required";
+        } else if (!state.phoneVerified) {
+          readiness = "phone_required";
         }
         setResult({ owner: userId, state: readiness });
       })

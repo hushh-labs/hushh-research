@@ -7,6 +7,12 @@ import { Dialog as SheetPrimitive } from "radix-ui"
 import { useTypographyScope } from "@hushh/morphy/ui/typography-scope"
 import { cn } from "@/lib/utils"
 import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation"
+import {
+  createPointerVelocityTracker,
+  runCompositorTransformSpring,
+  SPRING_PRESETS,
+  type SpringDriverHandle,
+} from "@hushh/morphy/physics/closed-form-spring"
 
 type SheetRootProps = React.ComponentProps<typeof SheetPrimitive.Root>
 
@@ -68,6 +74,11 @@ function SheetPortal({
 }: React.ComponentProps<typeof SheetPrimitive.Portal>) {
   return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />
 }
+
+// A sheet from the top or bottom rises like a modal route, on the same springs.
+// Side sheets keep the shared side pane timing their body and scrim also read.
+const MODAL_SHEET_MOTION_CLASS =
+  "[--motion-sheet-enter-duration:var(--morphy-spring-route-modal-duration)] [--motion-sheet-enter-ease:var(--morphy-spring-route-modal-ease)] [--motion-sheet-exit-duration:var(--morphy-spring-route-pop-duration)] [--motion-sheet-exit-ease:var(--morphy-spring-route-pop-ease)]"
 
 function SheetOverlay({
   className,
@@ -212,6 +223,7 @@ function SheetContent(
     contentRef?.(node)
   }, [setSheetContentRef, contentRef])
   const nativeContentRef = useNativeNavigationOverlayRef(composedContentRef, showOverlay, nativeLayer)
+  const isModalSheet = side === "top" || side === "bottom"
   const shouldShowDragHandle =
     side === "bottom" && dragDismiss && (showDragHandle ?? true)
   const dragEnabled = side === "bottom" && dragDismiss
@@ -230,7 +242,7 @@ function SheetContent(
 
   return (
     <SheetPortal container={portalContainer}>
-      {showOverlay ? <SheetOverlay ref={overlayRef} className={overlayClassName} nativeLayer={nativeLayer} /> : null}
+      {showOverlay ? <SheetOverlay ref={overlayRef} className={cn(isModalSheet && MODAL_SHEET_MOTION_CLASS, overlayClassName)} nativeLayer={nativeLayer} /> : null}
       <SheetPrimitive.Content
         ref={nativeContentRef}
         data-slot="sheet-content"
@@ -240,6 +252,7 @@ function SheetContent(
         className={cn(
           typographyScope,
           "data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-(--z-sheet) flex flex-col gap-4 border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] shadow-[var(--app-card-shadow-feature)] outline-none focus:outline-none transform-gpu data-[state=closed]:duration-(--motion-sheet-exit-duration) data-[state=closed]:ease-(--motion-sheet-exit-ease) data-[state=open]:duration-(--motion-sheet-enter-duration) data-[state=open]:ease-(--motion-sheet-enter-ease) motion-reduce:animate-none",
+          isModalSheet && MODAL_SHEET_MOTION_CLASS,
           // A full-height side sheet reaches the top of the window; on the
           // phone that is under the status bar and the Dynamic Island unless
           // it pads by the safe area (0 on the web, so nothing changes there).
@@ -350,8 +363,11 @@ SheetContent.displayName = SheetPrimitive.Content.displayName
 type BottomSheetDragState = {
   pointerId: number
   startY: number
-  lastY: number
-  lastT: number
+  /** Where the sheet already sat when a grab caught it mid-flight. */
+  offset: number
+  /** The press that started this, so a bubbled copy does not start another. */
+  press: Event
+  velocity: ReturnType<typeof createPointerVelocityTracker>
   fromContent?: boolean
   interrupted?: boolean
   engaged: boolean
@@ -363,6 +379,17 @@ type BottomSheetDragState = {
  * mobile sheet: small moves remain taps, content can dismiss only from its
  * scroll origin, and a cancelled pull settles without replaying the entry keyframe.
  */
+/* Off-screen within two pixels counts as gone: the last stretch of a critically
+ * damped spring is invisible and would only hold the scrim back. */
+const DISMISS_SPRING = { ...SPRING_PRESETS.routePop, restDelta: 2, restSpeed: 80 }
+const SETTLE_SPRING = { ...SPRING_PRESETS.routeModal, restDelta: 0.5, restSpeed: 10 }
+
+function startDragVelocity(event: React.PointerEvent) {
+  const tracker = createPointerVelocityTracker()
+  tracker.reset(event.clientY, event.timeStamp)
+  return tracker
+}
+
 function useBottomSheetDragDismiss({
   enabled,
   open,
@@ -375,31 +402,40 @@ function useBottomSheetDragDismiss({
   const sheetContentRef = React.useRef<HTMLDivElement | null>(null)
   const dragRef = React.useRef<BottomSheetDragState | null>(null)
   const settlementRef = React.useRef<number | null>(null)
+  const springRef = React.useRef<SpringDriverHandle | null>(null)
   const generationRef = React.useRef(0)
   const previouslyEnabledRef = React.useRef(false)
   const cancelSettlement = React.useCallback(() => {
     generationRef.current += 1
     if (settlementRef.current !== null) window.clearTimeout(settlementRef.current)
     settlementRef.current = null
+    // Commits where the sheet is drawn, so a new grab continues from there.
+    const spring = springRef.current
+    springRef.current = null
+    spring?.cancel()
+    return spring?.getState().value ?? 0
   }, [])
   const setSheetContentRef = React.useCallback((node: HTMLDivElement | null) => {
     sheetContentRef.current = node
   }, [])
 
   React.useLayoutEffect(() => {
-    cancelSettlement()
+    const cleanup = () => {
+      cancelSettlement()
+    }
+    cleanup()
     dragRef.current = null
     const previouslyEnabled = previouslyEnabledRef.current
     previouslyEnabledRef.current = enabled
     // Disabled bottom-sheet logic cannot erase a side drawer's owned drag.
-    if (!enabled && !previouslyEnabled) return cancelSettlement
+    if (!enabled && !previouslyEnabled) return cleanup
     const surface = sheetContentRef.current
     if (!surface) return
     surface.style.transform = ""
     surface.style.transition = ""
     surface.style.animation = ""
     surface.style.willChange = ""
-    return cancelSettlement
+    return cleanup
   }, [enabled, open, cancelSettlement])
 
   const finishDrag = React.useCallback(
@@ -418,46 +454,69 @@ function useBottomSheetDragDismiss({
 
       if (!drag.engaged && !drag.interrupted) return
 
-      const distance = event.clientY - drag.startY
-      const elapsed = Math.max(1, event.timeStamp - drag.lastT)
-      const velocity = (event.clientY - drag.lastY) / elapsed
-      const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 150
-      surface.style.transition = `transform ${duration}ms cubic-bezier(0.32,0.72,0,1)`
-      const settle = () => {
-        surface.style.transform = "translate3d(0, 0, 0)"
-        schedule(() => {
+      const distance = Math.max(0, event.clientY - drag.startY)
+      const velocity = drag.velocity.velocityPxPerSec(event.timeStamp)
+      const cancelled = event.type === "pointercancel" || event.type === "lostpointercapture"
+      cancelSettlement()
+      const generation = generationRef.current
+      const height = Math.max(surface.offsetHeight, distance)
+      const spring = (
+        from: number,
+        to: number,
+        options: typeof DISMISS_SPRING | typeof SETTLE_SPRING,
+        initialVelocity: number,
+        done: () => void,
+      ) => {
+        surface.style.transition = "none"
+        let finished = false
+        const handle = runCompositorTransformSpring({
+          element: surface,
+          from,
+          to,
+          options: { ...options, initialVelocity },
+          // The far end stays relative, so a sheet that resizes stays hidden.
+          formatTransform: (value) =>
+            to > 0 && value >= to
+              ? "translate3d(0, 100%, 0)"
+              : `translate3d(0, ${Math.max(0, value)}px, 0)`,
+          onComplete: () => {
+            finished = true
+            springRef.current = null
+            if (generationRef.current === generation) done()
+          },
+        })
+        if (!finished) springRef.current = handle
+      }
+      const settle = (from: number, initialVelocity: number) =>
+        spring(from, 0, SETTLE_SPRING, initialVelocity, () => {
           surface.style.transform = ""
           surface.style.transition = ""
           surface.style.willChange = ""
           // Preserve the settled open state rather than replaying the entry animation.
           surface.style.animation = "none"
         })
-      }
-
-      const cancelled = event.type === "pointercancel" || event.type === "lostpointercapture"
-      cancelSettlement()
-      const generation = generationRef.current
-      const schedule = (callback: () => void, delay = duration) => {
-        settlementRef.current = window.setTimeout(() => {
-          settlementRef.current = null
-          if (generationRef.current === generation) callback()
-        }, delay)
-      }
-      if (!cancelled && (distance > 96 || velocity > 0.5)) {
+      if (!cancelled && (distance > 96 || velocity > 500)) {
         // Keep the direct transform until Radix begins its close lifecycle.
         // Clearing it first lets the completed entry animation flash back in.
-        surface.style.transform = "translate3d(0, 100%, 0)"
-        schedule(() => {
+        spring(distance, height, DISMISS_SPRING, Math.max(0, velocity), () => {
           onOpenChange(false)
           // A controlled owner can refuse close while a decision is in flight.
           // A newer gesture or lifecycle invalidates this recovery callback.
-          schedule(() => {
-            if (surface.isConnected && surface.getAttribute("data-state") === "open" && !dragRef.current) settle()
-          }, Math.max(duration, 100))
+          settlementRef.current = window.setTimeout(() => {
+            settlementRef.current = null
+            if (
+              generationRef.current === generation &&
+              surface.isConnected &&
+              surface.getAttribute("data-state") === "open" &&
+              !dragRef.current
+            ) {
+              settle(height, 0)
+            }
+          }, 150)
         })
         return
       }
-      settle()
+      settle(distance, cancelled ? 0 : velocity)
     },
     [enabled, onOpenChange, cancelSettlement],
   )
@@ -476,13 +535,14 @@ function useBottomSheetDragDismiss({
   const onHandlePointerDown = React.useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       if (!enabled || !open || event.button !== 0 || !ownsPointer(event)) return
-      const interrupted = settlementRef.current !== null
-      cancelSettlement()
+      const interrupted = settlementRef.current !== null || springRef.current !== null
+      const offset = cancelSettlement()
       dragRef.current = {
         pointerId: event.pointerId,
-        startY: event.clientY,
-        lastY: event.clientY,
-        lastT: event.timeStamp,
+        startY: event.clientY - offset,
+        offset,
+        press: event.nativeEvent,
+        velocity: startDragVelocity(event),
         engaged: false,
         interrupted,
       }
@@ -510,8 +570,7 @@ function useBottomSheetDragDismiss({
         }
       }
 
-      drag.lastY = event.clientY
-      drag.lastT = event.timeStamp
+      drag.velocity.push(event.clientY, event.timeStamp)
       surface.style.transform = `translate3d(0, ${delta}px, 0)`
     },
     [enabled],
@@ -520,13 +579,18 @@ function useBottomSheetDragDismiss({
   const onContentPointerDown = React.useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       if (!enabled || !open || event.button !== 0 || dragRef.current?.engaged || !ownsPointer(event)) return
-      cancelSettlement()
+      // The handle sits inside the sheet body and has already taken this press.
+      if (dragRef.current?.press === event.nativeEvent) return
+      const interrupted = settlementRef.current !== null || springRef.current !== null
+      const offset = cancelSettlement()
       dragRef.current = {
         pointerId: event.pointerId,
-        startY: event.clientY,
-        lastY: event.clientY,
-        lastT: event.timeStamp,
+        startY: event.clientY - offset,
+        offset,
+        press: event.nativeEvent,
+        velocity: startDragVelocity(event),
         fromContent: true,
+        interrupted,
         engaged: false,
       }
     },
@@ -543,7 +607,7 @@ function useBottomSheetDragDismiss({
         const movedDown = event.clientY - drag.startY
         if (surface.scrollTop <= 0 && movedDown > 6) {
           drag.engaged = true
-          drag.startY = event.clientY
+          drag.startY = event.clientY - drag.offset
           surface.style.animation = "none"
           surface.style.transition = "none"
           surface.style.willChange = "transform"
@@ -559,8 +623,7 @@ function useBottomSheetDragDismiss({
 
       event.preventDefault()
       const delta = Math.max(0, event.clientY - drag.startY)
-      drag.lastY = event.clientY
-      drag.lastT = event.timeStamp
+      drag.velocity.push(event.clientY, event.timeStamp)
       surface.style.transform = `translate3d(0, ${delta}px, 0)`
     },
     [enabled],
@@ -570,7 +633,7 @@ function useBottomSheetDragDismiss({
     (event: React.PointerEvent<HTMLDivElement>) => {
       const drag = dragRef.current
       if (!enabled || !drag || !drag.fromContent) return
-      if (!drag.engaged) {
+      if (!drag.engaged && !drag.interrupted) {
         dragRef.current = null
         return
       }

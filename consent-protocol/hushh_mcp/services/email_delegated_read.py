@@ -16,7 +16,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 from datetime import timezone as datetime_timezone
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -35,6 +35,7 @@ from hushh_mcp.services.email_mail_brief import (
     MailAnalysisAnswer as MailAnalysisAnswer,
 )
 from hushh_mcp.services.gmail_metadata_reader import (
+    MAX_ALSO_FIND,
     MAX_ANALYSIS_MESSAGES,
     MAX_BODY_MESSAGES,
     GmailMetadataError,
@@ -46,6 +47,13 @@ from hushh_mcp.services.gmail_personal_information_request_service import (
     get_personal_gmail_information_request_service,
 )
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
+from hushh_mcp.services.mail_search_answer import (
+    MAX_LINKED,
+    MailFactCard,
+    answer_text,
+    email_line,
+    fact_cards,
+)
 from hushh_mcp.services.owner_time import owner_zone
 
 logger = logging.getLogger(__name__)
@@ -126,6 +134,12 @@ class MailReadPlan(BaseModel):
         "clarify",
     ]
     query: str = Field(default="", max_length=512)
+    # One more search for each further thing asked about, so "my order and my
+    # appointment" is one read and one answer.
+    also_find: list[str] = Field(default_factory=list, max_length=MAX_ALSO_FIND)
+    # Nothing is left for One to do, so the answer can go to the person as it is.
+    reading_is_all: bool = False
+    # Decided from the person's words before any mail is read, so an email cannot ask for one.
     # A recent-mail page can skip interpretation only when the person asked
     # simply to see the list. Omission remains the full-answer path.
     presentation_intent: Literal["show_list", "answer_question"] = Field(
@@ -214,6 +228,11 @@ class MailReadOffer(BaseModel):
         return None
 
 
+# The offer names exact emails for one owner and one chat, and any newer list replaces it, so
+# it can outlive a slow reader. Five minutes ran out while the person was still reading.
+_OFFER_LIFETIME_MS = 60 * 60 * 1000
+
+
 def current_mail_read_offer(
     raw: Any, *, owner_id: str, conversation_id: str, now_ms: int | None = None
 ) -> MailReadOffer | None:
@@ -227,7 +246,7 @@ def current_mail_read_offer(
     if (
         offer.owner_id != owner_id
         or offer.conversation_id != conversation_id
-        or now - offer.created_at_ms > 300_000
+        or now - offer.created_at_ms > _OFFER_LIFETIME_MS
         or offer.created_at_ms - now > 5_000
     ):
         return None
@@ -289,6 +308,7 @@ class MailReadAnswer(BaseModel):
     # instead of only who sent it. Only rows whose text was actually supplied
     # may carry one; see the validation in ``run_delegated_mail_read``.
     item_summaries: list[MailItemGist] = Field(default_factory=list, max_length=50)
+    cards: list[MailFactCard] = Field(default_factory=list, max_length=3)
 
 
 _ERRORS = {
@@ -383,8 +403,23 @@ async def _assess_personal_row(row: dict[str, Any]) -> SensitiveRequestAssessmen
     return await get_personal_gmail_information_request_service().assess_without_recording(message)
 
 
+def _day_only(value: str | None) -> date | None:
+    try:
+        return date.fromisoformat(value) if value else None
+    except ValueError:
+        return None
+
+
+def _due_time(value: str | None, zone: ZoneInfo) -> str | None:
+    """A due date with no time means the end of that day for the owner."""
+    day = _day_only(value)
+    if day is None:
+        return value
+    return datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=zone).isoformat()
+
+
 def _analysis_time(value: str | None) -> bool:
-    if value is None:
+    if value is None or _day_only(value):
         return True
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -422,6 +457,7 @@ def _validate_extracted_findings(
     rejected_items: list[str] | None = None,
     requested_categories: list[AnalysisCategory],
     rows: list[dict[str, Any]],
+    zone: ZoneInfo = ZoneInfo("UTC"),  # noqa: B008
 ) -> list[dict[str, Any]]:
     """Validate analyzer findings one by one so one malformed item never discards valid ones.
 
@@ -487,7 +523,7 @@ def _validate_extracted_findings(
             logger.warning("one_voice.mail.analysis_finding_skipped reason=invalid_update_ref")
             continue
         seen.add(key)
-        result.append(finding.model_dump())
+        result.append({**finding.model_dump(), "due_at": _due_time(finding.due_at, zone)})
 
     if rejected and rejected_items is not None:
         rejected_items.append("invalid_findings")
@@ -577,6 +613,7 @@ async def _analyze_rows(
             requested_categories=target_categories,
             rejected_items=issues,
             rows=rows,
+            zone=_owner_zone(time_context["user_timezone"]),
         )
 
     jobs: list[tuple[list[AnalysisCategory], Awaitable[list[dict[str, Any]]]]] = []
@@ -910,6 +947,9 @@ async def run_delegated_mail_read(
                 return _receipt_functions_result(conversation_id, plan, receipt_reads)
             operation: str = plan.operation
             if operation == "read_offered":
+                if plan.ordinal is None and current_offer is not None:
+                    # "Open it" with no number means the one email just found or opened.
+                    plan = plan.model_copy(update={"ordinal": current_offer.selected_ordinal})
                 if plan.query.strip() or plan.target_origin == "newest":
                     raise GmailMetadataError("invalid_argument")
                 if plan.ordinal is None or current_offer is None:
@@ -977,6 +1017,9 @@ async def run_delegated_mail_read(
                 and plan.query
             ):
                 arguments["query"] = _epoch_date_terms(plan.query, zone)
+            others = [q for q in plan.also_find if q.strip()]
+            if others and operation in {"search_inbox", "read_message"} and plan.query:
+                arguments["also_find"] = [_epoch_date_terms(q, zone) for q in others]
             reader = reader_factory(
                 gmail=gmail,
                 user_id=user_id,
@@ -1113,6 +1156,8 @@ async def run_delegated_mail_read(
                     zone=zone,
                 )
                 offered_ids = reader.offered_message_ids()
+                if len(offered_ids) != len(outcome.order):
+                    offered_ids = ()
                 analysis = _result(
                     conversation_id,
                     outcome.text,
@@ -1128,7 +1173,7 @@ async def run_delegated_mail_read(
                     analysis_failed=tuple(failed),
                     offer=(
                         {
-                            "message_ids": list(offered_ids),
+                            "message_ids": [offered_ids[index] for index in outcome.order],
                             "account": reader.account,
                             "mailbox": arguments["mailbox"],
                             **owner_source,
@@ -1221,6 +1266,12 @@ async def run_delegated_mail_read(
                         },
                     )
             evidence = {k: v for k, v in metadata.items() if k != "coverage"}
+            # Typed chat is the only surface that shows links, and code adds them below.
+            links_added = receipt_reads and len(rows) <= MAX_LINKED
+            if links_added:
+                evidence["untrusted_external_content"] = [
+                    {k: v for k, v in row.items() if k != "gmail_web_link"} for row in rows
+                ]
             stage = "interpretation"
             with mail_latency("interpret"):
                 answer = MailReadAnswer.model_validate(
@@ -1280,7 +1331,7 @@ async def run_delegated_mail_read(
                 else row
                 for row in rows
             ]
-            text = answer.answer
+            text = answer_text(answer.answer)
             if used_needs_reply_fallback:
                 text += (
                     "\n\nI checked your recent inbox messages for emails that may still "
@@ -1291,6 +1342,13 @@ async def run_delegated_mail_read(
                     "\n\nThese are possible replies based on sender metadata; "
                     "I have not confirmed each needs a response."
                 )
+            cited = [n for n, row in enumerate(rows, 1) if row["source_ref"] in answer.source_refs]
+            if links_added:
+                shown = cited[-1:] if operation == "read_thread" else cited
+                # Without an id behind each row, a link to open one here would lead nowhere.
+                here = not selected_ordinal and bool(offered_ids)
+                lines = [email_line(rows[n - 1], n, zone, read=not here) for n in shown]
+                text += "".join(f"\n\n{line}" for line in lines if line)
             matches_cut = bool(coverage.get("matches_beyond_page") or coverage.get("items_omitted"))
             text_cut = bool(coverage.get("content_shortened"))
             if not coverage.get("operation") and metadata["truncated"]:
@@ -1306,7 +1364,11 @@ async def run_delegated_mail_read(
                     "\n\nSome text was shortened to fit; open the email in Gmail for the "
                     "full version."
                 )
-            return _result(
+            # Opening one email keeps the list it came from, so the other numbers
+            # on screen still open the emails they name.
+            kept = current_offer if selected_ordinal else None
+            selected = selected_ordinal or (cited[0] if links_added and len(cited) == 1 else None)
+            found = _result(
                 conversation_id,
                 text,
                 "ok",
@@ -1317,16 +1379,34 @@ async def run_delegated_mail_read(
                 coverage=coverage,
                 offer=(
                     {
-                        "message_ids": list(offered_ids),
+                        "message_ids": list(kept.message_ids if kept else offered_ids),
                         "account": reader.account,
                         "mailbox": arguments["mailbox"],
                         **owner_source,
-                        **({"selected_ordinal": selected_ordinal} if selected_ordinal else {}),
+                        **(
+                            {
+                                "thread_ids": kept.thread_ids,
+                                "ordinal_accounts": kept.ordinal_accounts,
+                            }
+                            if kept
+                            else {}
+                        ),
+                        **({"selected_ordinal": selected} if selected else {}),
                     }
                     if offered_ids
                     else None
                 ),
             )
+            # A sibling of the strict shared receipt, like the brief.
+            # A card is for one clear thing. Asked about two, the answer says it all.
+            one_thing = len(answer.cards) == 1 and not any(q.strip() for q in plan.also_find)
+            found["cards"] = (
+                fact_cards(rows, answer.cards, cited)
+                if one_thing and links_added and offered_ids
+                else []
+            )
+            found["reading_is_all"] = plan.reading_is_all
+            return found
     except GmailMetadataError as exc:
         return _metadata_error_result(conversation_id, exc, stage, analysis_categories)
     except PermissionError:

@@ -106,11 +106,16 @@ export type ThemeToggleLeanSize = "expanded" | "compact";
 
 const THEME_TOGGLE_LEAN_SIZE: Record<
   ThemeToggleLeanSize,
-  { width: string; showLabels: boolean }
+  { width: string; height: string; showLabels: boolean }
 > = {
-  expanded: { width: "w-[162px] sm:w-[240px]", showLabels: true },
-  compact: { width: "w-[108px]", showLabels: false },
+  expanded: { width: "w-[162px] sm:w-[240px]", height: "h-10", showLabels: true },
+  // The 36px track every compact shell control draws, including Accent beside it.
+  compact: { width: "w-[108px]", height: "h-9", showLabels: false },
 };
+
+/** Touch reaches 7px past the drawn segment, so a 30px segment is a 44px target. */
+const TOUCH_TARGET_CLASSNAME =
+  "[@media(pointer:coarse)]:[&_[role=radio]]:after:absolute [@media(pointer:coarse)]:[&_[role=radio]]:after:inset-x-0 [@media(pointer:coarse)]:[&_[role=radio]]:after:-inset-y-[7px] [@media(pointer:coarse)]:[&_[role=radio]]:after:content-['']";
 
 /**
  * Lean segmented theme toggle — icon-forward, mobile-perfect.
@@ -145,14 +150,14 @@ export function ThemeToggleLean({
   if (!activeTheme) {
     return (
       <div
-        className={cn("h-10 min-w-[138px]", sizeIntent.width, className)}
+        className={cn("min-w-[138px]", sizeIntent.height, sizeIntent.width, className)}
         aria-hidden="true"
       />
     );
   }
 
   const control = (
-    <div data-theme-control className={cn("h-10 min-w-[138px]", sizeIntent.width, className)}>
+    <div data-theme-control className={cn("min-w-[138px]", TOUCH_TARGET_CLASSNAME, sizeIntent.height, sizeIntent.width, className)}>
       <SegmentedControl ariaLabel="Theme" variant="sliding" value={activeTheme}
         onValueChange={value => selectTheme(value as ThemeOption)}
         selectedButtonRef={selectedRef}

@@ -80,6 +80,22 @@ describe("agent-core-markdown-files", () => {
     expect(soul).toContain("# Soul");
     expect(soul).toContain("- Tone: Direct");
     expect(soul).toContain("- Response length: Short");
+    expect(soul).toContain("executive synthesis");
+    expect(soul).toContain("governing principles");
+    expect(soul).toContain("always override it");
+    expect(soul).not.toMatch(/[\u2014\u2013]/);
+
+    const style = defaultCoreAgentMarkdown("style.md");
+    expect(style).toContain("## Styling Core");
+    expect(style).toContain("executive synthesis");
+    expect(style).toContain("always override this base");
+    expect(style).not.toMatch(/[\u2014\u2013]/);
+
+    const customStyle = defaultCoreAgentMarkdown("style.md", {
+      styleSettings: { tone: "executive", owner_style_note: "Keep reports ultra-tight." },
+    });
+    expect(customStyle).toContain("- Tone: Executive");
+    expect(customStyle).toContain("- Standing note: Keep reports ultra-tight.");
   });
 
   it("loads stored identity.md and soul.md separately from memory.md and clears on cache invalidation", async () => {

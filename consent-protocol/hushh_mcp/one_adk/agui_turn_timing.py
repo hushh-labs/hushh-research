@@ -14,11 +14,13 @@ import asyncio
 import contextlib
 import contextvars
 import hashlib
+import hmac
 import itertools
 import json
 import logging
 import os
 import re
+import secrets
 import threading
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
@@ -231,7 +233,7 @@ _FIRST_VISIBLE_EVENT_TYPES = frozenset(
     {EventType.TEXT_MESSAGE_CONTENT, EventType.TOOL_CALL_START, EventType.CUSTOM}
 )
 _SPECIALIST_TOOL_PREFIX = "ask_"
-_RUN_LABEL_LENGTH = 8
+_CORRELATION_KEY = secrets.token_bytes(32)
 _DETAILED_TIMING_ENV = "HUSHH_ONE_CHAT_TIMING_DETAIL"
 _MODEL_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 FINANCE_PREROUTE_ROUTES: frozenset[str] = frozenset(
@@ -307,9 +309,22 @@ _CURRENT_TURN_IDENTITY: contextvars.ContextVar[tuple[str, str] | None] = context
 )
 
 
+def opaque_correlation_id(value: Any) -> str:
+    """A label that ties log lines together and reveals nothing about ``value``.
+
+    Callers choose their own run and conversation ids, so one could hold an email.
+    The key lives only in this process: a label cannot be guessed back from a list
+    of addresses, and the same id keeps one label until the process restarts.
+    """
+    raw = str(value or "")
+    if not raw:
+        return "-"
+    return hmac.new(_CORRELATION_KEY, raw.encode(), hashlib.sha256).hexdigest()[:12]
+
+
 def run_label(input_data: RunAgentInput) -> str:
-    """Return the short, client-random run label used in the timing line."""
-    return str(getattr(input_data, "run_id", "") or "")[:_RUN_LABEL_LENGTH]
+    """Return the opaque run label used in the timing line."""
+    return opaque_correlation_id(getattr(input_data, "run_id", ""))
 
 
 def _ms_since(started_at: float, at: float | None) -> int | None:
@@ -1212,7 +1227,7 @@ def native_turn_timing(run_id: str) -> Iterator[TurnTiming]:
     received_at = min(request.received_at, now) if request is not None else now
     timing = TurnTiming(
         head=HEAD_ONE,
-        run=str(run_id or "")[:_RUN_LABEL_LENGTH],
+        run=opaque_correlation_id(run_id),
         started_at=received_at,
         pre_stream_ms=(now - received_at) * 1000,
         process_turn=next(_PROCESS_TURNS),
@@ -1567,10 +1582,11 @@ def _classify_tool_error(error: BaseException) -> tuple[str, str, str]:
     return TOOL_OUTCOME_ERROR, err_cls, err_code
 
 
-def _sanitize_correlation_id(value: Any, *, max_len: int = 64) -> str:
+def _sanitize_correlation_id(value: Any) -> str:
     if not isinstance(value, str):
         return "-"
-    candidate = value.strip()[:max_len]
+    # Never shortened: the start of an over-long id could be the start of an email.
+    candidate = value.strip()
     return candidate if _SAFE_CORRELATION_ID_PATTERN.fullmatch(candidate) else "-"
 
 
@@ -1586,9 +1602,7 @@ def _log_tool_outcome(
     from api.middlewares.observability import get_request_id
 
     timing = _CURRENT_TURN.get()
-    run = _sanitize_correlation_id(
-        timing.run if timing is not None else None, max_len=_RUN_LABEL_LENGTH
-    )
+    run = _sanitize_correlation_id(timing.run if timing is not None else None)
     request_id = _sanitize_correlation_id(get_request_id())
     # Pre-format into record.msg (with empty record.args) after strict field-level
     # sanitization so SensitiveLogFilter's standalone UID heuristic does not redact

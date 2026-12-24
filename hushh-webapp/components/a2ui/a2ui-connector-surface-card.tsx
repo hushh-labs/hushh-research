@@ -556,7 +556,7 @@ export function A2uiConnectorSurfaceCard({
                 (effectiveStatus === "needs_reauth" && !hasReauth);
               const rowDetail =
                 acct.status === "connected" && rowNeedsReauth
-                  ? `${acct.isPrimary ? "Primary · " : ""}Sign in again`
+                  ? `${acct.isPrimary ? "Primary · " : ""}Reconnect needed`
                   : acct.detail;
               return (
                 <div

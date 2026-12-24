@@ -16,7 +16,11 @@ import { useVault } from "@/lib/vault/vault-context";
 import { ApiService } from "@/lib/services/api-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
-import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
+import {
+  buildConsentActiveAccessHref,
+  buildDecisionViewToastOptions,
+  formatPendingConsentsAllowFeedback,
+} from "@/lib/consent/consent-decision-contract";
 import {
   buildConsentExportForScope,
   ConsentExportNoDataError,
@@ -198,21 +202,17 @@ function quietConsentError(error: unknown, fallback: string): Error {
 
 /** Opens the access just allowed, where the owner can review or stop it. */
 function viewAccessToast(requestId: string) {
-  return {
-    duration: 6000,
-    action: {
-      label: "View",
-      onClick: () =>
-        requestInternalAppNavigation({
-          href: buildConsentCenterHref("active", { requestId }),
-          scroll: false,
-        }),
-    },
-  };
+  return buildDecisionViewToastOptions(buildConsentActiveAccessHref(requestId));
 }
 
 const APPROVE_FAILED = "Could not allow this. Nothing was shared.";
+const APPROVE_UNCONFIRMED =
+  "We could not confirm whether this was shared. Check Active before you try again.";
+const APPROVED = "Allowed. They can open it now.";
 const DENY_FAILED = "Could not decline this. Try again.";
+const DENIED = "Declined. Nothing was shared.";
+const DENY_ENDED = "This request has ended and is not sharing anything.";
+const DENY_ALREADY_SHARED = "This was already allowed. Open Active to stop sharing.";
 const REVOKE_FAILED = "Could not stop sharing. Try again.";
 const REVOKE_ALREADY_ENDED = "This access had already ended. Nothing more to stop.";
 const REVOKE_STILL_ON = "Sharing is still on. Try again.";
@@ -270,6 +270,58 @@ async function readLiveGrants(
 }
 
 /**
+ * Where one request stands on the server right now, read without any cache: shared, still
+ * waiting, or neither. `null` when that cannot be told.
+ */
+async function readRequestState(
+  userId: string,
+  requestId: string,
+): Promise<"shared" | "waiting" | "ended" | null> {
+  try {
+    const idToken = await AuthService.getIdToken();
+    if (!idToken) return null;
+    const read = (surface: "active" | "pending") =>
+      ConsentCenterService.listEntries({ idToken, userId, surface, limit: 100, force: true });
+    const [active, pending] = await Promise.all([read("active"), read("pending")]);
+    // One row can stand for a whole request, whose items may have ended differently.
+    const statusIn = (entry: ConsentCenterEntry) =>
+      entry.bundle_items?.find((item) => item.request_id === requestId)?.status ??
+      (entry.request_id === requestId || entry.chain_request_ids?.includes(requestId)
+        ? entry.status
+        : null);
+    const isLive = (entry: ConsentCenterEntry) =>
+      ["active", "approved", "granted"].includes(statusIn(entry) ?? "");
+    if (active.items.some(isLive)) return "shared";
+    if (active.has_more) return null;
+    const status = pending.items.map(statusIn).find((value) => value !== null);
+    if (status === undefined) return pending.has_more ? null : "ended";
+    // A group still waiting on one item keeps the items that were already decided.
+    if (["denied", "cancelled", "revoked", "expired"].includes(status)) return "ended";
+    return ["pending", "request_pending", "sent", "preparing"].includes(status) ? "waiting" : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The answer never arrived, so the server may or may not have done it. Our own web routes
+ * answer 500 when they lose the server, so a 5xx is never proof that nothing happened.
+ */
+function isLostAnswer(response: Response | null): boolean {
+  return response === null || response.status === 408 || response.status >= 500;
+}
+
+/** The server's answer, or `null` when the connection was lost before one arrived. */
+async function answerOf(request: Promise<Response>): Promise<Response | null> {
+  try {
+    return await request;
+  } catch (error) {
+    console.warn("[Consent] No answer", { errorClass: error instanceof Error ? error.name : "UnknownError" });
+    return null;
+  }
+}
+
+/**
  * Why a stop failed, in words the owner can act on. A missing or expired
  * unlock is the common cause; anything else keeps the generic sentence.
  */
@@ -278,7 +330,7 @@ export function revokeFailureSentence(status: number, code?: string | null): str
     return "More than one person has this access, so nothing was stopped. Open the person in Consent and stop it there.";
   }
   if (status === 401) {
-    return "Your unlock expired, so sharing did not stop. Unlock One, then try again.";
+    return "Your unlock expired, so sharing did not stop. Unlock your vault, then try again.";
   }
   if (status === 429) {
     return "Too many changes at once, so sharing did not stop. Wait a moment, then try again.";
@@ -432,6 +484,8 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
         quiet?: boolean;
         modelProcessingAllowed?: boolean;
         negativeNetAcknowledgement?: NegativeNetAcknowledgement;
+        /** Replaces the generic success toast, e.g. "Kushal can now see ...". */
+        successMessage?: string;
       },
     ): Promise<void> => {
       const actionKey = `approve:${consent.id}`;
@@ -701,7 +755,7 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
 
         console.log("[NativeDebug] Submitting approval to backend...");
         // Send to server
-        const response = await ApiService.approvePendingConsent({
+        const response = await answerOf(ApiService.approvePendingConsent({
           userId,
           requestId: consent.id,
           vaultOwnerToken,
@@ -719,14 +773,22 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
           durationHours: consent.durationHours,
           modelProcessingAllowed: options?.modelProcessingAllowed === true,
           exportEnvelope,
-        });
+        }));
+        const allowed = options?.successMessage || APPROVED;
+        if (response?.ok) return allowed;
 
-        if (!response.ok) {
-          const errorText = await response.text();
-          throw new Error(extractConsentActionError(errorText, APPROVE_FAILED));
+        // "Nothing was shared" is a promise, so ask the server before making it. A second try
+        // is also refused when the first one went through.
+        const state = await readRequestState(userId, consent.id);
+        if (state === "shared") return allowed;
+        // After a lost answer even "still waiting" proves nothing: the server may be mid-way.
+        const refused =
+          response !== null && !isLostAnswer(response) &&
+          (state !== null || ![404, 409, 410].includes(response.status));
+        if (!refused) {
+          throw new OwnerFacingConsentError(APPROVE_UNCONFIRMED);
         }
-
-        return "Allowed. They can open it now.";
+        throw new Error(extractConsentActionError(await response.text(), APPROVE_FAILED));
       })();
 
       if (!options?.quiet) {
@@ -796,18 +858,17 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
           throw new OwnerFacingConsentError("Unlock your vault first.");
         }
 
-        const response = await ApiService.denyPendingConsent({
+        const response = await answerOf(ApiService.denyPendingConsent({
           userId,
           requestId,
           vaultOwnerToken,
-        });
+        }));
+        if (response?.ok) return DENIED;
 
-        if (!response.ok) {
-          const errorText = await response.text();
-          throw new Error(extractConsentActionError(errorText, DENY_FAILED));
-        }
-
-        return "Declined. Nothing was shared.";
+        const state = await readRequestState(userId, requestId);
+        if (state === "ended") return DENY_ENDED;
+        if (state === "shared") throw new OwnerFacingConsentError(DENY_ALREADY_SHARED);
+        throw new Error(extractConsentActionError((await response?.text()) ?? "", DENY_FAILED));
       })();
 
       if (!options?.quiet) {
@@ -919,11 +980,18 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
           }
           return;
         }
-        const first = failures[0]!;
-        const firstError = first.ok ? null : first.error;
+        // One item nobody can vouch for outweighs the rest: "try again" or "nothing was
+        // shared" would be a guess about it.
+        const errors = failures.map((failure) => (failure.ok ? null : failure.error));
+        const unconfirmed = errors.find(
+          (error) => error instanceof Error && error.message === APPROVE_UNCONFIRMED,
+        );
+        const firstError = unconfirmed ?? errors[0];
         const succeeded = total - failures.length;
         const message =
-          succeeded > 0
+          unconfirmed !== undefined
+            ? APPROVE_UNCONFIRMED
+            : succeeded > 0
             ? kind === "approve"
               ? `${requestIds.some((id) => paidPendingPayment.current.has(id)) ? "Approved" : "Shared"} ${succeeded} of ${total}. Try the rest again.`
               : kind === "deny"
@@ -955,16 +1023,22 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
         // callers prompt the unlock before they get here.
         throw new Error("Unlock your vault first.");
       }
+      const resolvedOptions: BundleDecisionOptions = options.successMessage
+        ? options
+        : {
+            ...options,
+            successMessage: formatPendingConsentsAllowFeedback(consents),
+          };
       await settleBundle(
         "approve",
         consents.map((consent) => consent.id),
         (index) =>
           handleApprove(consents[index]!, {
             quiet: true,
-            modelProcessingAllowed: options.modelProcessingAllowed,
-            negativeNetAcknowledgement: options.negativeNetAcknowledgements?.[consents[index]!.id],
+            modelProcessingAllowed: resolvedOptions.modelProcessingAllowed,
+            negativeNetAcknowledgement: resolvedOptions.negativeNetAcknowledgements?.[consents[index]!.id],
           }),
-        options
+        resolvedOptions
       );
     },
     [handleApprove, settleBundle, userId, vaultKey]
@@ -1072,8 +1146,26 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
       };
 
       const promise = (async (): Promise<{ lockVault?: boolean; alreadyEnded?: boolean }> => {
-        const response = await sendRevoke(normalizedRequestId);
-        if (response.ok) return response.json();
+        const response = await answerOf(sendRevoke(normalizedRequestId));
+        if (response?.ok) return response.json();
+        if (response === null || isLostAnswer(response)) {
+          // It may have stopped anyway. Locking the vault needs the server's own word, though.
+          const now = normalizedScope === "vault.owner" || normalizedScope === "VAULT_OWNER"
+            ? null
+            : await readLiveGrants(userId, normalizedScope, options?.counterpartId);
+          if (now?.length === 0) return { lockVault: false };
+          if (
+            normalizedRequestId &&
+            now?.some((entry) =>
+              entry.request_id === normalizedRequestId ||
+              entry.chain_request_ids?.includes(normalizedRequestId))
+          ) {
+            throw new OwnerFacingConsentError(REVOKE_STILL_ON);
+          }
+          // A plain 500 keeps "could not stop": wrong at worst on the side of trying again.
+          if (response?.status === 500) return failure(response);
+          throw new OwnerFacingConsentError(REVOKE_UNCONFIRMED);
+        }
         const errorText = await response.clone().text().catch(() => "");
         // Only the lifecycle's own "no live grant matched" may lead to "already
         // ended", and only after the server confirms nothing live remains. A
@@ -1091,8 +1183,11 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
         // request id. Stop that exact grant once, and only when the person is
         // known; otherwise say plainly that sharing is still on.
         if (options?.counterpartId && renewed && renewed !== normalizedRequestId) {
-          const retry = await sendRevoke(renewed);
-          if (retry.ok) return retry.json();
+          const retry = await answerOf(sendRevoke(renewed));
+          if (retry?.ok) return retry.json();
+          if (retry === null || isLostAnswer(retry)) {
+            throw new OwnerFacingConsentError(REVOKE_UNCONFIRMED);
+          }
           return failure(retry);
         }
         throw new OwnerFacingConsentError(REVOKE_STILL_ON);

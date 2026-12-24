@@ -37,6 +37,20 @@ when it suppresses a result because current authority was lost. No fallback
 model assessment is substituted.
 
 
+### Declared: automated mail settled by rules in the Mail Overview
+
+`hushh_mcp/services/mail_rules.py` answers some automated mail without the Overview
+model. This is the "decides instead" shape below, so its limits are strict. A rule never
+answers for mail a person may have sent, a starred conversation, an invitation, or anyone
+the owner has written to. An order, payment, delivery, sign-in or
+finished build is settled only when every sentence is on a list of plain ones; a
+newsletter only when it says it is one. A question, a problem, a condition, a day still to
+come without the sender's own markup, a language other than English, or a sender from
+health, legal, school, work or public offices sends the whole conversation to the model.
+Mail the mailbox filed under promotions, social or forums is settled as nothing unless it
+holds a word that may need the owner, a day still to come or another language. Rule
+answers pass the same validators as the model's.
+
 ## Visual Context
 
 Canonical visual owner: [consent-protocol](../README.md). Use that map for the top-down system view; this page is the narrower detail beneath it.

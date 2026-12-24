@@ -149,10 +149,16 @@ describe("completion signals", () => {
   });
 
   it("keeps an inconclusive observation distinct from a new session and active work", () => {
+    const confirmedStart = source.slice(
+      source.indexOf("const isConfirmedStart ="),
+      source.indexOf("const agentFault ="),
+    );
+    expect(confirmedStart).not.toContain('livePresence === "unknown"');
     const status = source.slice(source.indexOf("const statusText = useMemo"), source.indexOf("const pendingReplyPhase:"));
-    const unknown = status.indexOf('if (chatWake.livePresence === "unknown") return wakeLine');
+    const unknown = status.indexOf('if (appOpening || chatWake.livePresence === "unknown") return wakeStatus');
     expect(unknown).toBeGreaterThan(status.indexOf("if (isChatLoading || isStreaming)"));
     expect(unknown).toBeGreaterThan(status.indexOf("if (activeActionRun)"));
+    expect(unknown).toBeGreaterThan(status.indexOf("if (agentFault)"));
     expect(unknown).toBeLessThan(status.indexOf('return "Ready"'));
     expect(source).toContain("livePresence: chatWake.livePresence,\n    isStreaming,");
   });

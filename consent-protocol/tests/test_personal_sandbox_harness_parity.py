@@ -813,9 +813,21 @@ async def test_pod_mode_consent_and_connection_read_tools_route_via_owner_feed(
     assert pending["status"] == "ok"
     assert pending["stagedConsentDecision"] == {"requestIds": ["req_kt_01"], "expiryHours": 72}
 
+    async def pod_location(owner: str) -> dict[str, Any]:
+        assert owner == "owner_kushal"
+        return {"ownerGrants": [{"status": "active", "recipientDisplayName": "Dev"}]}
+
+    async def pod_location_summary(owner: str) -> dict[str, Any]:
+        assert owner == "owner_kushal"
+        return {"publicLinks": {"links": [{"status": "active"}]}}
+
+    monkeypatch.setattr(action_tools, "_pod_location_state", pod_location)
+    monkeypatch.setattr(action_tools, "_pod_location_summary_state", pod_location_summary)
     grants = await action_tools.list_active_grants(tc)
     assert grants["status"] == "ok"
     assert grants["count"] == 1
+    assert [share["sharedWith"] for share in grants["locationShares"]] == ["Dev"]
+    assert grants["publicLocationLinks"] == 1
 
     conns = await action_tools.list_my_connections(tc)
     assert conns["status"] == "ok"

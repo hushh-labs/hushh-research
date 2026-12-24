@@ -123,8 +123,8 @@ function assertGeometry(rows: RowMeasure[], label: string) {
     expect.soft(row.titleWidth, `${label}: ${row.name} title collapsed`).toBeGreaterThan(60);
     if (row.decisions.length !== 2) continue;
     const [decline, allow] = row.decisions;
-    // Don't allow, then Allow last; both full touch targets on one line.
-    expect.soft([decline.label, allow.label]).toEqual(["Don't allow", "Allow"]);
+    // Decline, then Allow last; both full touch targets on one line.
+    expect.soft([decline.label, allow.label]).toEqual(["Decline", "Allow"]);
     for (const target of row.decisions) {
       expect.soft(target.width, `${label}: ${row.name} ${target.label}`).toBeGreaterThanOrEqual(44);
       expect.soft(target.height, `${label}: ${row.name} ${target.label}`).toBeGreaterThanOrEqual(44);
@@ -265,7 +265,7 @@ test("the row opens on tap, Enter and Space, and ✗ / ✓ never open it", async
   const shell = page.locator("[data-testid='consent-entry-row']").first();
   await shell.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(body).toHaveAttribute("data-decided", "allow:food");
-  await shell.getByRole("button", { name: "Don't allow", exact: true }).click();
+  await shell.getByRole("button", { name: "Decline", exact: true }).click();
   await expect(body).toHaveAttribute("data-decided", "decline:food");
   expect(await body.getAttribute("data-opened")).toBeNull();
 

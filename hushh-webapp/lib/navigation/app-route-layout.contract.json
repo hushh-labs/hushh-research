@@ -191,9 +191,9 @@
       "playbookId": "route.one.setup",
       "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
       "screen": "one_setup_hub",
-      "entryCue": "Choose your setup options, then Continue to the optional memory import.",
+      "entryCue": "Name your agent, connect what helps today, pick a style, then finish setup.",
       "proactivity": "on_entry",
-      "primaryActionId": "setup.open_cloud",
+      "primaryActionId": "setup.hub_continue",
       "happyPathActionIds": [
         "setup.open_cloud",
         "setup.open_gmail",
@@ -270,11 +270,12 @@
   },
   {
     "route": "/r/[slug]",
-    "mode": "redirect",
-    "exemptionReason": "Public referral landing route. It records the attribution on the server before anyone signs in, keeps the opaque id it is given, and hands off to the normal sign-in journey; it owns no signed-in app shell of its own and never reveals who the referrer is.",
+    "mode": "hidden",
+    "persistentChrome": "none",
+    "exemptionReason": "The public invite owns its welcome and introduction. Only an opaque referral handle crosses sign-in.",
     "voicePlaybook": {
       "playbookId": "route.r.slug",
-      "purpose": "Explain that the referral link is being opened and the person is being taken into sign-in.",
+      "purpose": "Introduce One and let the visitor explore the introduction or sign in.",
       "screen": "app",
       "entryCue": "",
       "proactivity": "ambient",
@@ -301,8 +302,8 @@
           "expected": null
         }
       ],
-      "kind": "redirect",
-      "reason": "Public referral landing route. It records the attribution on the server before anyone signs in, keeps the opaque id it is given, and hands off to the normal sign-in journey; it owns no signed-in app shell of its own and never reveals who the referrer is."
+      "kind": "surface-owned",
+      "reason": "The public invite owns its welcome and introduction. Only an opaque referral handle crosses sign-in."
     }
   },
   {
@@ -638,6 +639,7 @@
   {
     "route": "/one/career",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/career/page.tsx",
       "includes": [
@@ -1772,6 +1774,7 @@
   {
     "route": "/one/identity-verification",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/identity-verification/identity-verification-page-client.tsx",
       "includes": [
@@ -1988,6 +1991,7 @@
   {
     "route": "/one/tasks",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/todos/todo-list-page.tsx",
       "includes": [
@@ -2295,6 +2299,7 @@
   {
     "route": "/one/vault",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/vault/page.tsx",
       "includes": [
@@ -2455,6 +2460,7 @@
   {
     "route": "/one/marketplace",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/profile/pkm-settings-shell.tsx",
       "includes": [
@@ -2665,6 +2671,7 @@
   {
     "route": "/one/puppy",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/puppy/page.tsx",
       "includes": [
@@ -2786,6 +2793,7 @@
   {
     "route": "/one/connected-systems",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/connected-systems/page.tsx",
       "includes": [
@@ -2837,6 +2845,7 @@
   {
     "route": "/one/connected-systems/[systemId]",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/connected-systems/[systemId]/page.tsx",
       "includes": [
@@ -5715,6 +5724,7 @@
   {
     "route": "/marketplace",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-page-shell.tsx",
       "includes": [
@@ -5763,6 +5773,7 @@
   {
     "route": "/marketplace/ria",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-page-shell.tsx",
       "includes": [
@@ -7422,6 +7433,7 @@
   {
     "route": "/one/referrals",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "persistentChrome": "standard",
     "interactionLayerPolicy": {
       "allowedFamilies": []
@@ -8715,6 +8727,7 @@
   {
     "route": "/people/[personRef]",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/connections/person-profile-page.tsx",
       "includes": [
@@ -9105,6 +9118,7 @@
   {
     "route": "/one/documents/open",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/consent/hosted-documents-page.tsx",
       "includes": [

@@ -404,7 +404,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
       <p className={presentationStyles.sectionLabel}>{availabilityFailure ? "Availability could not be checked." : "Calendar could not be loaded."}</p>
       <p className={`${presentationStyles.support} text-muted-foreground`}>{availabilityFailure && error instanceof GoogleCalendarError && error.reasonCode === "calendar_invalid_response" ? "Calendar information was incomplete or invalid. Try again." : error.message}</p>
       {error instanceof GoogleCalendarError && error.recovery !== "retry" ? (
-        <CalendarCompactAction disabled={busy} onClick={() => onConnect("manage", true)}>{error.recovery === "reconnect" ? "Reconnect Calendar" : "Allow Calendar access"}</CalendarCompactAction>
+        <CalendarCompactAction disabled={busy} onClick={() => onConnect("manage", true)}>{error.recovery === "reconnect" ? "Reconnect Google Calendar" : "Allow Calendar access"}</CalendarCompactAction>
       ) : availabilityFailure ? <div className="flex flex-wrap gap-2"><CalendarCompactAction disabled={availabilityLoading} onClick={() => void checkAvailability()}>Retry</CalendarCompactAction></div> : <p className={`${presentationStyles.support} text-muted-foreground`} role="status">Checking again automatically when connected.</p>}
     </div>
   );
@@ -444,7 +444,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
   const scheduleLoading = view === "today" ? eventsLoading : availabilityLoading;
   const reconnectRequired = [eventsError, availabilityError].some(error => error instanceof GoogleCalendarError && (error.recovery === "reconnect" || error.recovery === "connect"));
 
-  const calendarFooter = <div className="mx-auto flex w-full max-w-[420px] flex-col items-center gap-2 pt-4"><button type="button" disabled={busy || submitting} className={`${presentationStyles.utility} w-full px-3 text-destructive hover:text-destructive/80 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]`} onClick={onDisconnect}>Disconnect Calendar</button></div>;
+  const calendarFooter = <div className="mx-auto flex w-full max-w-[420px] flex-col items-center gap-2 pt-4"><button type="button" disabled={busy || submitting} className={`${presentationStyles.utility} w-full px-3 text-destructive hover:text-destructive/80 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]`} onClick={onDisconnect}>Disconnect Google Calendar</button></div>;
 
   return <AppPageShell width="agent" headerContentSpacing="compact" fitContent className={`relative isolate ${presentationStyles.scope}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: view === "today" ? eventsLoading ? "loading" : eventsError ? "error" : events?.length ? "loaded" : "empty-valid" : availabilityLoading ? "loading" : availabilityError ? "error" : availability ? availability.windows.length ? "loaded" : "empty-valid" : "unavailable-valid" }}>
     <div className={`${presentationStyles.workspace} mx-auto w-full space-y-[var(--page-header-section-gap)]`} data-calendar-workspace data-calendar-presentation>
@@ -458,7 +458,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
           <DropdownMenuItem onSelect={() => { settingsFromMenu.current = true; openSettings(); }}>Settings</DropdownMenuItem>
           <DropdownMenuItem disabled={scheduleLoading} onSelect={() => void (view === "free" ? checkAvailability() : loadEvents())}>Refresh Calendar</DropdownMenuItem>
           <DropdownMenuItem asChild><a href={providerUrl} target="_blank" rel="noopener noreferrer">Open Google Calendar</a></DropdownMenuItem>
-          <DropdownMenuItem onSelect={onDisconnect}>Disconnect Calendar</DropdownMenuItem>
+          <DropdownMenuItem onSelect={onDisconnect}>Disconnect Google Calendar</DropdownMenuItem>
         </DropdownMenuContent></DropdownMenu>
       </>} />
       {connectionNotice}

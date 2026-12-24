@@ -15,6 +15,7 @@ import json
 import pytest
 from fastapi import HTTPException
 
+from hushh_mcp.services import pod_memory_document
 from hushh_mcp.services.pod_commit_log import (
     GcsObjectStore,
     LocalObjectStore,
@@ -105,10 +106,14 @@ async def test_the_key_goes_first_and_every_chained_object_follows(store):
     )
     prior_mcp = await store.put_if_generation(MCP_OBJECT, b"sealed-mcp-fixture", ABSENT)
     recorded = _Recording(store)
+    # A fresh start counts deletions from zero, so nothing newer may stay in memory.
+    fence = pod_memory_document.MemoryDeletionFence(OWNER, "owner-1", epoch=9)
+    pod_memory_document._cache_deletion_fence(fence)
     counts = await crypto_erase(
         store=recorded, owner_id=OWNER, attempt_id=ATTEMPT, wrapped_key_object=WRAPPED,
         open_fenced_log=_fencer(log),
     )  # fmt: skip
+    assert pod_memory_document.get_cached_deletion_fence(owner_user_id="owner-1") is None
     assert recorded.deleted[0] == WRAPPED
     records = [key for key in recorded.deleted if key.startswith("records/")]
     assert len(records) == 3 and counts["records"] == 3

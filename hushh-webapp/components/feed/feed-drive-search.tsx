@@ -28,6 +28,10 @@ export function FeedDriveSearch(options: Options) {
   const [unlock, setUnlock] = useState(false);
   const { query, personRef, fromAt, beforeAt } = options.criteria;
   const criteria = useMemo(() => ({ query, personRef, fromAt, beforeAt }), [query, personRef, fromAt, beforeAt]);
+  const { onCount } = options;
+  useEffect(() => {
+    if (!ready) onCount(0);
+  }, [ready, onCount]);
   return ready ? <UnlockedFileSearch key={`${session}:${JSON.stringify(criteria)}`} capture={capture} {...options} criteria={criteria} /> : <>
     <Button variant="ghost" onClick={() => setUnlock(true)}>Unlock to search files</Button>
     {user && unlock ? <VaultUnlockDialog user={user} open onOpenChange={setUnlock} onSuccess={() => setUnlock(false)} allowVaultCreation={false} title="Unlock your vault" description="Search permitted filenames." /> : null}
@@ -59,7 +63,7 @@ function UnlockedFileSearch({ criteria, revision, onCount, capture }: Options & 
     result.forEach((value, index) => {
       const audience = roles[index];
       if (audience === undefined) return;
-      if (value.status === "rejected") { next[audience] = { files: append ? old[audience]?.files || [] : [], cursor: old[audience]?.cursor || null, failed: true, checked: true }; return; }
+      if (value.status === "rejected") { next[audience] = { files: append ? old[audience]?.files || [] : [], cursor: append ? old[audience]?.cursor || null : null, failed: true, checked: true }; return; }
       const { files, nextCursor } = value.value.page;
       next[audience] = { files: [...new Map([...(append ? old[audience]?.files || [] : []), ...files].map(file => [file.fileRef, file])).values()], cursor: nextCursor, checked: true };
     });

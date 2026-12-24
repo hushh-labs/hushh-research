@@ -15,7 +15,11 @@ from __future__ import annotations
 
 import pytest
 
-from hushh_mcp.services.one_referral_service import looks_like_a_crawler
+from hushh_mcp.runtime_settings import clear_runtime_settings_caches
+from hushh_mcp.services.one_referral_service import (
+    looks_like_a_crawler,
+    referral_base_url,
+)
 
 REAL_BROWSERS = [
     # iOS Safari, the platform most of our people are on.
@@ -71,3 +75,31 @@ def test_a_missing_user_agent_fails_closed():
 def test_the_check_is_case_insensitive():
     assert looks_like_a_crawler("WHATSAPP/2.0") is True
     assert looks_like_a_crawler("FacebookExternalHit/1.1") is True
+
+
+def test_referral_base_url_defaults_to_canonical_production_when_env_unset(monkeypatch):
+    monkeypatch.delenv("HUSHH_ONE_PUBLIC_APP_URL", raising=False)
+    monkeypatch.delenv("NEXT_PUBLIC_APP_URL", raising=False)
+    monkeypatch.delenv("APP_FRONTEND_ORIGIN", raising=False)
+    clear_runtime_settings_caches()
+    try:
+        assert referral_base_url() == "https://one.hussh.si"
+    finally:
+        clear_runtime_settings_caches()
+
+
+def test_referral_base_url_respects_runtime_env_precedence(monkeypatch):
+    monkeypatch.setenv("APP_FRONTEND_ORIGIN", "https://origin.hussh.si/")
+    monkeypatch.delenv("HUSHH_ONE_PUBLIC_APP_URL", raising=False)
+    monkeypatch.delenv("NEXT_PUBLIC_APP_URL", raising=False)
+    clear_runtime_settings_caches()
+    try:
+        assert referral_base_url() == "https://origin.hussh.si"
+
+        monkeypatch.setenv("NEXT_PUBLIC_APP_URL", "https://uat.one.hussh.si/")
+        assert referral_base_url() == "https://uat.one.hussh.si"
+
+        monkeypatch.setenv("HUSHH_ONE_PUBLIC_APP_URL", "https://one.hussh.si/")
+        assert referral_base_url() == "https://one.hussh.si"
+    finally:
+        clear_runtime_settings_caches()

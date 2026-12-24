@@ -179,6 +179,36 @@ describe("hub-bridged Google connector upgrade path", () => {
     );
   });
 
+  it.each([
+    ["needs_reauth", "Reconnect needed", "Reconnect"],
+    ["absent", "Not connected", "Connect"],
+  ])("names the button after the state when Google Calendar is %s", async (calendar, status, action) => {
+    mocks.statuses.mockResolvedValue({
+      statuses: { gmail: "absent", calendar, drive: "absent", contacts: "absent" },
+      readable: { gmail: false, calendar: false, drive: false, contacts: false },
+      managed: { gmail: false, calendar: false, drive: false, contacts: false },
+    });
+    let presentation: ConnectorsPanelPresentation | undefined;
+    render(
+      <PrivateOwnerConnectorsPanel
+        open
+        surface="profile"
+        activeConnector="calendar"
+        onBack={vi.fn()}
+        render={(model) => {
+          presentation = model;
+          return model.webBody;
+        }}
+      />,
+    );
+
+    expect(await screen.findByText(status)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: action })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: action === "Connect" ? "Reconnect" : "Connect" })).toBeNull();
+    const detail = presentation?.detail;
+    expect(detail?.kind === "private-google" ? detail.actions.map((item) => item.label) : []).toContain(action);
+  });
+
   it("offers Reconnect in PrivateGoogleConnectorsPanel flat view for a hub-bridged Gmail grant", async () => {
     mocks.statuses.mockResolvedValue({
       statuses: { gmail: "connected", calendar: "absent", drive: "absent", contacts: "absent" },

@@ -165,7 +165,7 @@ async def test_measures_first_visible_and_elapsed_and_counts(monkeypatch, caplog
     assert len(lines) == 1, "exactly one timing line per turn"
     fields = _fields(lines[0])
     assert fields["head"] == HEAD_ONE
-    assert fields["run"] == RUN_ID[:8]
+    assert fields["run"] == agui_turn_timing.opaque_correlation_id(RUN_ID)
     assert int(fields["first_visible_ms"]) >= 25
     assert int(fields["first_answer_token_ms"]) >= 25
     assert int(fields["first_tool_call_ms"]) >= int(fields["first_answer_token_ms"])
@@ -1406,15 +1406,30 @@ async def test_build_chat_adk_app_wires_tool_outcome_telemetry_on_live_adk_runne
     lines = _tool_outcome_lines(caplog)
     assert len(lines) == 2
     by_tool = {_tool_fields(line)["tool"]: _tool_fields(line) for line in lines}
-    assert by_tool["working_tool"]["run"] == "run98765"
+    label = agui_turn_timing.opaque_correlation_id("run987654321")
+    assert by_tool["working_tool"]["run"] == label
     assert by_tool["working_tool"]["outcome"] == "ok"
     assert int(by_tool["working_tool"]["latency_ms"]) >= 0
     assert by_tool["working_tool"]["error_class"] == "-"
     assert by_tool["working_tool"]["error_code"] == "-"
 
-    assert by_tool["unavailable_tool"]["run"] == "run98765"
+    assert by_tool["unavailable_tool"]["run"] == label
     assert by_tool["unavailable_tool"]["outcome"] == "unavailable"
     assert by_tool["unavailable_tool"]["error_code"] == "connector_disconnected"
 
     for line in lines:
         assert "TOP_SECRET_PROMPT_VALUE" not in line
+
+
+@pytest.mark.parametrize("raw", ["ada@example.com", "ada.private.address@example.com", "a" * 90])
+def test_a_caller_chosen_id_never_reaches_a_log_even_shortened(raw):
+    label = agui_turn_timing.opaque_correlation_id(raw)
+    assert re.fullmatch(r"[0-9a-f]{12}", label)
+    assert label == agui_turn_timing.opaque_correlation_id(raw)
+    assert label != agui_turn_timing.opaque_correlation_id(raw + "x")
+    assert agui_turn_timing.run_label(SimpleNamespace(run_id=raw)) == label
+    with agui_turn_timing.native_turn_timing(raw) as timing:
+        assert timing.run == label
+    # An id too long to be one is dropped whole, not cut to a readable start.
+    assert agui_turn_timing._sanitize_correlation_id("ada.private." * 8) == "-"
+    assert agui_turn_timing.opaque_correlation_id("") == "-"

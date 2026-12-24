@@ -9,7 +9,15 @@ export const useRouter = () => ({
   replace() {}, prefetch() {}, back() {},
 });
 
-export const useVault = () => ({ vaultKey: "synthetic-key", vaultOwnerToken: "synthetic-token" });
+const vault = {
+  vaultKey: "synthetic-key",
+  vaultOwnerToken: "synthetic-token",
+  getVaultKey: () => "synthetic-key",
+  getVaultOwnerToken: () => "synthetic-token",
+};
+export const useVault = () => vault;
+const auth = { userId: "synthetic-owner", user: null, loading: false };
+export const useAuth = () => auth;
 export const useMemoryFormat = () => "v2" as const;
 
 const page = (slug: string, folder: MemoryV2Page["folder"], body: string, updated: string): MemoryV2Page =>
@@ -24,5 +32,3 @@ const PAGES: MemoryV2Page[] = [
 ];
 
 export const useMemoryPages = () => ({ pages: PAGES, loading: false, failed: false, retry() {} });
-
-export { SyntheticSecretsListGroup as SecretsListGroup } from "./memory-files-home-secrets";

@@ -178,7 +178,7 @@ export function FilesShareAccessDialog({
             </Button>
             <Button asChild variant="ghost" size="compact">
               <Link href={ROUTES.CONSENTS} onClick={() => onOpenChange(false)}>
-                Open Consent Center
+                Open Access
               </Link>
             </Button>
           </div>

@@ -900,7 +900,7 @@ const SERVER_TOOL_PRESENTATION: Record<
   [PORTFOLIO_CONTEXT_TOOL]: {
     label: "Portfolio",
     message: "Reading saved portfolio details.",
-    activity: "Reading portfolio",
+    activity: "Finance is reading your portfolio",
   },
   show_portfolio_upload: {
     label: "Portfolio upload",
@@ -915,32 +915,32 @@ const SERVER_TOOL_PRESENTATION: Record<
   get_market_quotes: {
     label: "Market quotes",
     message: "Checking live market prices.",
-    activity: "Checking market prices",
+    activity: "Finance is checking market prices",
   },
   get_market_movers: {
     label: "Market movers",
     message: "Checking today's top market gainers and losers.",
-    activity: "Checking market movers",
+    activity: "Finance is checking market movers",
   },
   get_ticker_news: {
     label: "Stock news",
     message: "Reading recent stock headlines.",
-    activity: "Reading stock headlines",
+    activity: "Finance is reading stock headlines",
   },
   get_cached_stock_verdict: {
     label: "Stock view",
     message: "Checking the stock's price, value and outlook.",
-    activity: "Checking the stock",
+    activity: "Finance is checking the stock",
   },
   get_stock_verdict: {
     label: "Stock view",
     message: "Checking the stock's quality and today's price.",
-    activity: "Checking the stock",
+    activity: "Finance is checking the stock",
   },
   read_portfolio_snapshot: {
     label: "Your portfolio",
     message: "Reading your saved portfolio.",
-    activity: "Reading your portfolio",
+    activity: "Finance is reading your portfolio",
   },
   read_plaid_financial_posture: {
     label: "Linked accounts",
@@ -2083,17 +2083,20 @@ export function buildNativeAdkEmailDraftToolEvent(
       | "open_gmail_email_draft"
       | "open_gmail_reply_draft"
       | "open_gmail_forward_draft"
-      | "open_gmail_information_request_reply";
+      | "open_gmail_information_request_reply"
+      | "gmail_manage_drafts";
     response: Record<string, unknown>;
   },
   conversationId: string,
 ): AgentChatToolEvent | null {
   const { callId, toolName, response } = item;
-  if (!callId || response.status !== "draft_opened") return null;
+  if (!callId || (response.status === "draft_opened") === (toolName === "gmail_manage_drafts")) return null;
   const presentation = SERVER_TOOL_PRESENTATION[toolName];
   const slots: Record<string, unknown> = { provider: "gmail" };
 
-  if (toolName === "open_gmail_reply_draft" || toolName === "open_gmail_information_request_reply") {
+  if (toolName === "gmail_manage_drafts") {
+    // A typed send carries no draft fields; the result names the draft it used.
+  } else if (toolName === "open_gmail_reply_draft" || toolName === "open_gmail_information_request_reply") {
     if (typeof response.body === "string" && response.body.trim()) {
       slots.body = response.body.trim();
     }
@@ -2690,6 +2693,7 @@ async function streamAgentChatAttempt(input: {
     let agentSupportsSingleMemory = false;
     let agentSupportsPendingEmailDraft = false;
     let agentReadsReceipts = false;
+    let agentReadsAccount = false;
     let agentMessageMaxChars = 8_000;
     try {
       admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, admissionSignal,
@@ -2699,6 +2703,7 @@ async function streamAgentChatAttempt(input: {
           agentSupportsSingleMemory = capabilities.singleMemory;
           agentSupportsPendingEmailDraft = capabilities.pendingEmailDraft;
           agentReadsReceipts = capabilities.receiptReads;
+          agentReadsAccount = capabilities.accountReads;
           agentMessageMaxChars = capabilities.messageMaxChars;
         },
       );
@@ -2749,6 +2754,8 @@ async function streamAgentChatAttempt(input: {
         : undefined;
       // An older agent refuses the field, so it is sent only to one that reads receipts.
       const receipts = agentReadsReceipts && !visualMode ? plaid : undefined;
+      const accountRunId = agentReadsAccount && !visualMode && !recovered &&
+        input.vaultKey && input.vaultOwnerToken && handlers.onReceiptPrivate ? runId : undefined;
       const wireMediaAttachments = input.mediaAttachments?.length
         ? stripAttachmentPreviewUrls(input.mediaAttachments)
         : [];
@@ -2778,6 +2785,7 @@ async function streamAgentChatAttempt(input: {
         ...(portfolio ? { portfolioContext: true } : {}),
         ...(plaid ? { plaidContext: true } : {}),
         ...(receipts ? { receiptContext: true } : {}),
+        ...(accountRunId ? { accountContext: true } : {}),
         threadId,
         runId,
         ...(recovered ? { decision: { interruptId: recovered.interruptId, confirmed: Boolean(approval) } }
@@ -2840,7 +2848,7 @@ async function streamAgentChatAttempt(input: {
         const output = await streamNativeCloudChat({
           markTiming,
           request: { method: "POST", headers, body, signal: transportAbort.signal },
-          conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid, receipts,
+          conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid, receipts, accountRunId,
           handlers: {
             ...handlers,
             onStart(start) {
@@ -2896,6 +2904,17 @@ async function streamAgentChatAttempt(input: {
         const refusal = error instanceof Error ? chatKeyRefusalCode(error.message) : null;
         if (refusal) throw routeChatKeyRefusal(refusal, mcpVaultEpoch);
         if (error instanceof Error && error.message === "AGENT_STREAM_INCOMPLETE") {
+          // The connection is gone but the agent may have finished, or still be
+          // writing. Then the answer loads in place, with nothing to press.
+          const kept = admitted && !terminal && await turnKeptByAgent({
+            conversationId: threadId, userMessage: input.message,
+            vaultOwnerToken: input.vaultOwnerToken, vaultKey: input.vaultKey,
+          });
+          input.signal?.throwIfAborted();
+          if (kept && ownerSessionCurrent()) {
+            watchDetachedAgentTurn({ ownerId: input.userId, conversationId: threadId, startedAtMs: begun });
+            return { conversationId: threadId, model: null, text: "", interrupted: false, detached: true };
+          }
           throw new AgentChatStreamLostError(threadId, begun);
         }
         // A dropped POST may have reached the pod. Keep the recovery identity
@@ -5244,6 +5263,31 @@ export async function getLostAgentTurnOutcome(input: {
   const sameMessage = question?.role === "user" && typeof question.content === "string" &&
     question.content.trim() === input.userMessage.trim();
   return sameMessage && answer?.role === "assistant" ? "answered" : "not_answered";
+}
+
+const TURN_KEPT_CHECK_MS = 10_000;
+
+/** Whether history shows the agent still has, or already answered, a turn whose connection was lost. */
+async function turnKeptByAgent(input: {
+  conversationId: string;
+  userMessage: string;
+  vaultOwnerToken?: string | null;
+  vaultKey?: string | null;
+}): Promise<boolean> {
+  const { vaultOwnerToken, vaultKey } = input;
+  if (!vaultOwnerToken || !vaultKey) return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const outcome = await Promise.race([
+      getLostAgentTurnOutcome({ ...input, vaultOwnerToken, vaultKey }),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), TURN_KEPT_CHECK_MS); }),
+    ]);
+    return outcome === "pending" || outcome === "answered";
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

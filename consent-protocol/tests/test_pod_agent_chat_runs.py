@@ -50,6 +50,7 @@ def registry(monkeypatch):
 def _client(owner_id: str = "owner-a", log: FakeLog | None = None) -> TestClient:
     owner = SimpleNamespace(
         owner=owner_id,
+        subject_id="",
         hushh_id="hushh-a",
         log=log or FakeLog(),
         require_access=AsyncMock(),
@@ -100,6 +101,43 @@ def test_native_capability_is_not_advertised_without_visual_processor(monkeypatc
     assert checked_missing_catalog
     assert "nativeAdkChatVersion" not in response.json()
     assert "nativeA2uiVersion" not in response.json()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_native_chat_negotiates_account_tool_separately(monkeypatch, enabled):
+    from hushh_mcp.one_adk.account_context_contract import (
+        ACCOUNT_CONTEXT_TOOL,
+        STATE_ACCOUNT_CONTEXT_ENABLED,
+    )
+
+    client = _client()
+    owner = _owner()
+    owner.require_access = AsyncMock()
+    turns = []
+
+    async def stream_native(options, turn):
+        turns.append(turn)
+        yield b"event: done\ndata: {}\n\n"
+
+    owner.stream_native = stream_native
+    monkeypatch.setattr(pod_agent_chat, "_portfolio_binding", lambda _owner: b"synthetic")
+    client.app.dependency_overrides[pod_agent_chat.context] = lambda: owner
+    body = {
+        "transport": "native-adk-v1",
+        "threadId": "thread",
+        "runId": "run",
+        "message": "What is my name?",
+        "forwardedProps": {"singleMemory": True},
+        **({"accountContext": True} if enabled else {}),
+    }
+    assert client.post("/api/one/pod/agent-chat", json=body).status_code == 200
+    (turn,) = turns
+    assert turn.state[STATE_ACCOUNT_CONTEXT_ENABLED] is enabled
+    if enabled:
+        assert [tool.name for tool in turn.receipt_read.tools()] == [ACCOUNT_CONTEXT_TOOL]
+        turn.receipt_read.finish()
+    else:
+        assert turn.receipt_read is None
 
 
 def test_native_cloud_request_only_passes_server_admitted_state(monkeypatch):
@@ -364,7 +402,7 @@ def _turn(**forwarded):
 
 def _owner():
     authority = SimpleNamespace(environment="uat", local_token=lambda claims: "local-token")
-    return SimpleNamespace(owner="owner-a", authority=authority, claims={})
+    return SimpleNamespace(owner="owner-a", authority=authority, claims={}, subject_id="tdv_a")
 
 
 async def test_location_conversation_requires_a_capable_owner_chat(monkeypatch):
@@ -1002,11 +1040,33 @@ async def test_pod_history_keeps_main_inside_limit_and_protects_unresolved_targe
     sessions.list_sessions.return_value.sessions.append(duplicate)
     result = await pod_agent_chat.conversations("owner", limit=4, owner=owner)
     assert {item["id"]: item["is_main_chat"] for item in result["conversations"]} == {
-        "duplicate": None,
-        "main": None,
+        "duplicate": True,
+        "main": False,
         "legacy": None,
         "other": False,
     }
+    assert result["total_count"] == 4
+    assert result["focused_count"] == 3
+    # Equal update timestamps still select one deterministic canonical Main by session id.
+    tied = row("tied-z", 4, {"hussh:is_main_chat": True})
+    sessions.list_sessions.return_value.sessions.append(tied)
+    tied_result = await pod_agent_chat.conversations("owner", limit=5, owner=owner)
+    assert {item["id"]: item["is_main_chat"] for item in tied_result["conversations"]} == {
+        "tied-z": True,
+        "duplicate": False,
+        "main": False,
+        "legacy": None,
+        "other": False,
+    }
+    # Even when limit=2 and newer secondary chats fill the window, the canonical Main stays pinned.
+    newest_secondary = row("newest", 10, {"hussh:is_main_chat": False})
+    newer_secondary = row("newer", 9, {"hussh:is_main_chat": False})
+    sessions.list_sessions.return_value.sessions.extend([newest_secondary, newer_secondary])
+    capped_multi_main = await pod_agent_chat.conversations("owner", limit=2, owner=owner)
+    assert [(item["id"], item["is_main_chat"]) for item in capped_multi_main["conversations"]] == [
+        ("newest", False),
+        ("tied-z", True),
+    ]
     for target in (main, legacy):
         sessions.get_session.return_value = target
         with pytest.raises(HTTPException) as refused:

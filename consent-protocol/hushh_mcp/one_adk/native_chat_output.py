@@ -43,6 +43,7 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_finance_portfolio_surface,
     build_finance_share_surface,
     build_mail_brief_surface,
+    build_mail_fact_surface,
     build_market_movers_surface,
     build_market_quotes_surface,
     build_payment_preparation_surface,
@@ -472,6 +473,7 @@ _MAIL_LIST_CARD_TOOLS = frozenset({"gmail_search_mail", "gmail_list_needs_reply"
 _MAIL_LIST_PRESENTATION_INTENTS = frozenset({"show_list", "list", "browse"})
 _MAX_MATCHED_MAIL_CARD_ROWS = 5
 _MAIL_SUBJECT_PREFIX_RE = re.compile(r"^(?:(?:re|fwd|fw)\s*:\s*)+", re.IGNORECASE)
+_TYPED_MAIL_SEND_TOOL = "gmail_manage_drafts"
 _MAIL_DRAFT_TOOLS = frozenset(
     {
         "open_gmail_email_draft",
@@ -1554,14 +1556,27 @@ _DURABLE_HISTORY_POST_TOOLS = frozenset(
 )
 
 
+def _mail_surfaces(result: Any) -> list[dict[str, Any]]:
+    """The cards an ask_email_agent result carries: its brief, or the facts it found."""
+    brief = _mail_brief_surface(result)
+    if brief:
+        return [brief]
+    if not isinstance(result, dict) or result.get("status") != "ok":
+        return []
+    try:
+        return [build_mail_fact_surface(card) for card in result.get("mail_cards") or ()]
+    except (KeyError, TypeError, ValueError):
+        return []
+
+
 def project_post_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict[str, Any]]:
     """Return validated post-tool Morphy-One A2UI v1.0 surfaces for live SSE projection."""
     if not tool_name or tool_name == A2UI_TOOL_NAME:
         return []
     if tool_name == "ask_email_agent":
-        surface = _mail_brief_surface(raw_response)
-        if surface:
-            return [surface]
+        surfaces = _mail_surfaces(raw_response)
+        if surfaces:
+            return surfaces
     return _enriched_tool_a2ui_surfaces(tool_name, raw_response)
 
 
@@ -1641,6 +1656,8 @@ _EMAIL_SEND_READINESS = frozenset(
     }
 )
 _EMAIL_PRIMARY_ACTIONS = frozenset({"send", "save_draft", "schedule"})
+_TYPED_MAIL_SEND_STATUSES = frozenset({"sent", "already_sent", "outcome_unknown", "draft_saved"})
+_MAIL_PROPOSAL_ID_RE = re.compile(r"gmod_[A-Za-z0-9_-]{16,64}")
 
 
 def _bounded_draft_str(value: Any, limit: int) -> str:
@@ -1650,10 +1667,19 @@ def _bounded_draft_str(value: Any, limit: int) -> str:
 
 
 def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None:
-    """Project bounded live-only fields for interactive EmailDraftCard opening."""
-    if tool_name not in _MAIL_DRAFT_TOOLS:
+    """Project bounded live-only fields that open, or close, the interactive EmailDraftCard."""
+    if tool_name not in _MAIL_DRAFT_TOOLS and tool_name != _TYPED_MAIL_SEND_TOOL:
         return None
     payload = _unwrap_tool_dict(raw)
+    if tool_name == _TYPED_MAIL_SEND_TOOL:
+        # Only which card and what happened: that card must stop offering Send.
+        if payload is None or payload.get("status") not in _TYPED_MAIL_SEND_STATUSES:
+            return None
+        saved = payload["status"] == "draft_saved"
+        card = str(payload.get("card_proposal_id" if saved else "proposal_id") or "")
+        if not _MAIL_PROPOSAL_ID_RE.fullmatch(card):
+            return None
+        return {"status": payload["status"], "proposal_id": card}
     if payload is None or payload.get("status") != "draft_opened":
         return None
 
@@ -1722,6 +1748,9 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
     }
     if drive_file_id:
         draft_out["drive_file_id"] = drive_file_id
+    proposal_id = draft_src.get("proposalId")
+    if isinstance(proposal_id, str) and _MAIL_PROPOSAL_ID_RE.fullmatch(proposal_id):
+        draft_out["proposalId"] = proposal_id
 
     out = {
         "status": "draft_opened",
@@ -1742,6 +1771,11 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         out["scheduled_send_display"] = scheduled_display
     if payload.get("credential_warning") is True:
         out["credential_warning"] = True
+    raw_cleared = payload.get("cleared")
+    if isinstance(raw_cleared, list):
+        cleared = [key for key in ("cc", "bcc", "drive_file_id") if key in raw_cleared]
+        if cleared:
+            out["cleared"] = cleared
     raw_omitted = payload.get("attachments_omitted")
     if isinstance(raw_omitted, list):
         omitted = [
@@ -1846,18 +1880,18 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 )
             continue
         if response.name == "ask_email_agent":
-            surface = _mail_brief_surface(response.response)
-            if surface:
+            surfaces = _mail_surfaces(response.response)
+            if surfaces:
                 parts.append(
                     {
                         "functionResponse": {
                             "name": A2UI_TOOL_NAME,
-                            "response": {"validated_a2ui_json": [surface]},
+                            "response": {"validated_a2ui_json": surfaces},
                         }
                     }
                 )
                 continue
-        if response.name in _MAIL_DRAFT_TOOLS:
+        if response.name in _MAIL_DRAFT_TOOLS or response.name == _TYPED_MAIL_SEND_TOOL:
             mail_draft = _mail_draft_tool_response(response.name, response.response)
             if mail_draft is not None:
                 call_id = (

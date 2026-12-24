@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""One-use reads of the owner's saved receipts inside a live private chat turn.
+"""One-use reads of saved receipts or account identity inside a live private chat turn.
 
 The receipts are sealed on the owner's device, so the agent asks the device that
 opened this turn and waits. The closed result reaches one model step through
@@ -20,6 +20,11 @@ from google.adk.events import Event
 from google.adk.tools import BaseTool, ToolContext
 from google.genai import types
 
+from hushh_mcp.one_adk.account_context_contract import (
+    ACCOUNT_CONTEXT_DESCRIPTION,
+    ACCOUNT_CONTEXT_PARAMETERS,
+    ACCOUNT_CONTEXT_TOOL,
+)
 from hushh_mcp.one_adk.queued_input import registry
 from hushh_mcp.one_adk.receipt_client_tools import (
     RECEIPT_TOOL_NAMES,
@@ -61,13 +66,27 @@ _pending: dict[str, tuple[NativeReceiptContext, _Read]] = {}
 
 
 def _not_read(read: _Read) -> dict:
+    if read.name == ACCOUNT_CONTEXT_TOOL:
+        return {"status": "unavailable", "reason": "identity_unavailable"}
     return unavailable_receipt_result(read.name, read.request, "receipt_snapshot_unavailable")
 
 
 class NativeReceiptContext:
-    """The receipt reads one admitted turn may ask its own device for."""
+    """One call-bound device channel, with independent capabilities for each read."""
 
-    def __init__(self, owner: str, thread: str, run: str, binding: bytes) -> None:
+    def __init__(
+        self,
+        owner: str,
+        thread: str,
+        run: str,
+        binding: bytes,
+        *,
+        receipts: bool = True,
+        account: bool = False,
+    ) -> None:
+        self._tools = RECEIPT_TOOL_NAMES if receipts else frozenset()
+        if account:
+            self._tools = self._tools | {ACCOUNT_CONTEXT_TOOL}
         self.owner, self.thread, self.run = owner, thread, run
         self._binding = binding
         self._batches: dict[str, _Batch] = {}
@@ -77,7 +96,7 @@ class NativeReceiptContext:
         self._finished = False
 
     def tools(self) -> list[BaseTool]:
-        return [NativeReceiptTool(self, name) for name in sorted(RECEIPT_TOOL_NAMES)]
+        return [NativeReceiptTool(self, name) for name in sorted(self._tools)]
 
     def offer(self, event: Event) -> bytes | None:
         if event.author != "one" or event.partial or self._finished:
@@ -85,7 +104,7 @@ class NativeReceiptContext:
         batch = _Batch()
         frames: list[bytes] = []
         for call in event.get_function_calls():
-            if call.name not in RECEIPT_TOOL_NAMES or not call.id or call.id in self._batches:
+            if call.name not in self._tools or not call.id or call.id in self._batches:
                 continue
             if len(self._request_ids) >= _MAX_READS:
                 break
@@ -159,21 +178,34 @@ class NativeReceiptContext:
             )
             self._handoffs.append(batch.handoff)
         tool_context.state[STATE_RECEIPT_RESULT] = batch.handoff
+        if name == ACCOUNT_CONTEXT_TOOL and read.result.result().get("status") == "ok":
+            from hushh_mcp.one_adk.chat_task_state import record_account_read
+
+            record_account_read(tool_context.state)
         return {"status": "read_complete", "content_redacted": True}
 
 
 class NativeReceiptTool(BaseTool):
-    """One closed receipt function, answered by the device that opened this turn."""
+    """A closed device read, answered only by the device that opened this turn."""
 
     def __init__(self, context: NativeReceiptContext, name: str) -> None:
-        super().__init__(name=name, description=RECEIPT_FUNCTION_DESCRIPTIONS[name])
+        description = (
+            ACCOUNT_CONTEXT_DESCRIPTION
+            if name == ACCOUNT_CONTEXT_TOOL
+            else RECEIPT_FUNCTION_DESCRIPTIONS[name]
+        )
+        super().__init__(name=name, description=description)
         self._context = context
 
     def _get_declaration(self) -> types.FunctionDeclaration:
         return types.FunctionDeclaration(
             name=self.name,
             description=self.description,
-            parameters_json_schema=receipt_parameters(self.name, attention=True),
+            parameters_json_schema=(
+                ACCOUNT_CONTEXT_PARAMETERS
+                if self.name == ACCOUNT_CONTEXT_TOOL
+                else receipt_parameters(self.name, attention=True)
+            ),
         )
 
     async def run_async(self, *, args: dict[str, Any], tool_context: ToolContext) -> Any:

@@ -401,6 +401,7 @@ POST /api/one/profile-discovery/claim
 POST /api/one/profile-discovery/claim/prepare
 GET /api/one/profile-discovery/review
 POST /api/one/profile-discovery/start
+POST /api/one/referrals/attribution
 POST /api/one/referrals/bind
 GET /api/one/referrals/events
 POST /api/one/referrals/resolve

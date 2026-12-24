@@ -276,7 +276,7 @@ export function ConsentHistoryTrails({
         {items.map((item) => (
           <div key={item.key} className="py-[var(--settings-row-py)]">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-[1_1_10rem] break-words">
                 {item.eyebrow ? (
                   <div
                     data-consent-role="fact-label"
@@ -309,7 +309,7 @@ export function ConsentHistoryTrails({
                   </div>
                 ) : null}
               </div>
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+              <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
                 <Badge
                   data-consent-role="status"
                   data-one-type-role="caption"

@@ -21,103 +21,127 @@ Rules:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import hmac
 import logging
+import os
 import re
 import time
-from dataclasses import dataclass, field
+import unicodedata
+from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import cached_property, lru_cache
 from typing import Any, Final
 
 logger = logging.getLogger(__name__)
 
 MEMORY_DOCUMENT_KEY: Final = "memory/owner-memory-document.sealed"
 MEMORY_DOCUMENT_KIND: Final = "pod_memory_document_v1"
+#: A second copy of what was deleted, so a damaged document does not forget it.
+MEMORY_DELETIONS_KEY: Final = "memory/owner-memory-deletions.sealed"
+MEMORY_DELETIONS_KIND: Final = "pod_memory_deletions_v1"
 #: The app's own limit for the document (``MEMORY_V2_MAX_CHARS``).
 MAX_MEMORY_DOCUMENT_CHARS: Final = 96_000
 _CORE_MARKERS: Final = ("<!-- PAGE: memory", "<!-- PAGE: identity", "<!-- PAGE: soul")
 _WRITE_ATTEMPTS: Final = 4
-_MAX_DELETION_FENCE_ENTRIES: Final = 128
+# Far above real use. A full list hides everything it would check; it never drops a deletion.
+_MAX_DELETION_FENCE_ENTRIES: Final = 20_000
+# Releases before this one read keyed fingerprints as "nothing was deleted". Turn this on only
+# when no pod can run or roll back to one of them. Turning it off again is safe.
+_WRITE_KEYED_FINGERPRINTS: Final[bool] = False
 _TOKEN_RE: Final = re.compile(r"[a-z0-9]+")
+# Indic case endings join the word ("ঢাকা" becomes "ঢাকায়"), so matching also tries shorter forms.
+_INDIC_BLOCK: Final = ("\u0900", "\u0dff")
+_MIN_INDIC_STEM_CHARS: Final = 4
+_MAX_INDIC_SUFFIX_CHARS: Final = 3
+#: Chinese, Japanese, Thai, Lao, Myanmar and Khmer put no spaces between words.
+_UNSPACED_RE: Final = re.compile(
+    "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff]+"
+)
 _MARKER_LINE_RE: Final = re.compile(r"^\s*<!--\s*PAGE:.*?-->\s*$")
 _HEADING_LINE_RE: Final = re.compile(r"^\s*#{1,6}\s+")
-_FENCE_STOPWORDS: Final = frozenset(
-    {
-        "the",
-        "and",
-        "for",
-        "that",
-        "this",
-        "from",
-        "with",
-        "about",
-        "into",
-        "onto",
-        "over",
-        "under",
-        "your",
-        "have",
-        "has",
-        "had",
-        "was",
-        "were",
-        "are",
-        "not",
-        "but",
-        "all",
-        "any",
-        "can",
-        "will",
-        "just",
-        "now",
-        "very",
-        "also",
-        "more",
-        "most",
-        "some",
-        "only",
-        "than",
-        "then",
-        "when",
-        "where",
-        "what",
-        "which",
-        "while",
-        "been",
-        "they",
-        "them",
-        "their",
-        "there",
-        "here",
-        "like",
-        "likes",
-        "prefer",
-        "prefers",
-        "preferred",
-        "live",
-        "lives",
-        "work",
-        "works",
-        "user",
-        "owner",
-        "note",
-        "notes",
-        "fact",
-        "facts",
-        "memory",
-        "detail",
-        "details",
-        "favorite",
-        "favourite",
-        "name",
-        "color",
-        "colour",
-        "city",
-        "address",
-        "location",
-        "status",
-        "hidden",
-    }
+#: Too common to identify a deleted fact, but they do say what a corrected one was about.
+_TOPIC_WORDS: Final = frozenset(
+    "like likes prefer prefers preferred live lives work works favorite favourite name color "
+    "colour city address location status".split()
+)
+_FENCE_STOPWORDS: Final = (
+    _TOPIC_WORDS
+    | frozenset(
+        {
+            "the",
+            "and",
+            "for",
+            "that",
+            "this",
+            "from",
+            "with",
+            "about",
+            "into",
+            "onto",
+            "over",
+            "under",
+            "your",
+            "have",
+            "has",
+            "had",
+            "was",
+            "were",
+            "are",
+            "not",
+            "but",
+            "all",
+            "any",
+            "can",
+            "will",
+            "just",
+            "now",
+            "very",
+            "also",
+            "more",
+            "most",
+            "some",
+            "only",
+            "than",
+            "then",
+            "when",
+            "where",
+            "what",
+            "which",
+            "while",
+            "been",
+            "they",
+            "them",
+            "their",
+            "there",
+            "here",
+            "user",
+            "owner",
+            "note",
+            "notes",
+            "fact",
+            "facts",
+            "memory",
+            "detail",
+            "details",
+            "hidden",
+        }
+    )
+    | frozenset(
+        # Hindi, Bengali and Telugu words too common to identify one fact.
+        unicodedata.normalize("NFKC", word)
+        for word in (
+            "है हैं हूँ हूं था थी थे हो का की के को से में पर और या यह वह मैं मेरा मेरी मेरे मुझे आप आपका "
+            "उनका उनकी एक भी नहीं तो ने लिए साथ रहता रहती रहते करता करती करते काम पसंद नाम शहर पता "
+            "যে এই সেই আমি আমার আমাকে তার তিনি আপনি আপনার এবং ও বা না হয় হলো ছিল আছে আছেন করি করেন "
+            "করে থাকি থাকেন জন্য থেকে সঙ্গে একটি কাজ পছন্দ নাম শহর ঠিকানা "
+            "నేను నా నాకు నన్ను మీరు మీ అతను ఆమె మరియు లేదా ఈ ఆ ఒక ఉంది ఉన్నాను ఉన్నారు ఉంటాను ఉంటారు "
+            "చేస్తాను చేస్తారు కోసం నుండి తో లో కాదు పని ఇష్టం పేరు నగరం చిరునామా"
+        ).split()
+    )
 )
 
 
@@ -134,6 +158,14 @@ class DeletionFenceEntry:
     epoch: int
     token_hashes: tuple[str, ...]
     value_hashes: tuple[str, ...] = ()
+    #: Matching words needed. 0 keeps the English rule, whose common words are listed above.
+    min_match: int = 0
+    #: What a corrected fact was about. Its old value is hidden only next to one of these.
+    about_hashes: tuple[str, ...] = ()
+
+    @property
+    def needed(self) -> int:
+        return self.min_match or (1 if len(self.token_hashes) == 1 else 2)
 
     def to_record(self) -> dict[str, Any]:
         record: dict[str, Any] = {
@@ -142,7 +174,19 @@ class DeletionFenceEntry:
         }
         if self.value_hashes:
             record["values"] = list(self.value_hashes)
+        if self.min_match:
+            record["min_match"] = self.min_match
+        if self.about_hashes:
+            record["about"] = list(self.about_hashes)
         return record
+
+    def keyed(self, key: bytes) -> DeletionFenceEntry:
+        return replace(
+            self,
+            token_hashes=tuple(_keyed(key, self.token_hashes)),
+            value_hashes=tuple(_keyed(key, self.value_hashes)),
+            about_hashes=tuple(_keyed(key, self.about_hashes)),
+        )
 
     @classmethod
     def from_record(cls, raw: object) -> DeletionFenceEntry | None:
@@ -151,6 +195,7 @@ class DeletionFenceEntry:
         epoch = raw.get("epoch")
         tokens = raw.get("tokens")
         values = raw.get("values") or []
+        about = raw.get("about") or []
         if (
             isinstance(epoch, bool)
             or not isinstance(epoch, int)
@@ -159,11 +204,27 @@ class DeletionFenceEntry:
             or not all(isinstance(t, str) and t for t in tokens)
             or not isinstance(values, list)
             or not all(isinstance(v, str) and v for v in values)
+            or not isinstance(about, list)
+            or not all(isinstance(a, str) and a for a in about)
         ):
             return None
         if not tokens and not values:
             return None
-        return cls(epoch=epoch, token_hashes=tuple(tokens), value_hashes=tuple(values))
+        raw_min = raw.get("min_match")
+        min_match = (
+            raw_min
+            if isinstance(raw_min, int)
+            and not isinstance(raw_min, bool)
+            and 0 < raw_min <= len(tokens)
+            else 0
+        )
+        return cls(
+            epoch=epoch,
+            token_hashes=tuple(tokens),
+            value_hashes=tuple(values),
+            min_match=min_match,
+            about_hashes=tuple(about),
+        )
 
 
 @dataclass(frozen=True)
@@ -174,22 +235,50 @@ class MemoryDeletionFence:
     owner_user_id: str
     epoch: int = 0
     entries: tuple[DeletionFenceEntry, ...] = ()
+    #: What was deleted is not fully known, so everything this would check is hidden.
+    unreadable: bool = False
+    #: The owner's app has left a memory.md here, so older memories are not used.
+    has_document: bool = False
+    #: Checks keyed fingerprints. Derived from the pod's sealing key, never stored.
+    key: bytes = field(default=b"", repr=False)
+
+    @cached_property
+    def key_ids(self) -> set[str]:
+        """The keys these fingerprints were made with. Empty text stands for none."""
+        return {
+            fingerprint.rpartition(":")[0]
+            for entry in self.entries
+            for fingerprint in (*entry.token_hashes, *entry.value_hashes, *entry.about_hashes)
+        }
+
+    @cached_property
+    def _entries_by_hash(self) -> dict[str, tuple[int, ...]]:
+        index: dict[str, list[int]] = {}
+        for position, entry in enumerate(self.entries):
+            for token_hash in {*entry.token_hashes, *entry.value_hashes}:
+                index.setdefault(token_hash, []).append(position)
+        return {token_hash: tuple(positions) for token_hash, positions in index.items()}
 
     def matches_text(self, text: str) -> bool:
         """True when ``text`` carries a deleted fact suppressed by this fence."""
+        if self.unreadable:
+            return bool(text)
         if not text or not self.entries:
             return False
         text_hashes = _hash_tokens(self.hushh_id, _extract_all_tokens(text))
-        if not text_hashes:
-            return False
-        for entry in self.entries:
+        if self.key_ids - {""}:
+            text_hashes.update(_keyed(self.key, text_hashes))
+        by_hash = self._entries_by_hash
+        candidates = {i for h in text_hashes for i in by_hash.get(h, ())}
+        for entry in (self.entries[i] for i in candidates):
+            if entry.about_hashes and text_hashes.isdisjoint(entry.about_hashes):
+                continue
             if entry.value_hashes and all(h in text_hashes for h in entry.value_hashes):
                 return True
-            if not entry.token_hashes:
-                continue
-            needed = 1 if len(entry.token_hashes) == 1 else 2
-            matched = sum(1 for h in entry.token_hashes if h in text_hashes)
-            if matched >= needed:
+            if (
+                entry.token_hashes
+                and sum(1 for h in entry.token_hashes if h in text_hashes) >= entry.needed
+            ):
                 return True
         return False
 
@@ -219,29 +308,116 @@ def get_cached_deletion_fence(
 
 
 def _cache_deletion_fence(fence: MemoryDeletionFence) -> MemoryDeletionFence:
+    held = _DELETION_FENCE_BY_PAIR.get((fence.hushh_id, fence.owner_user_id))
+    if held and not (held.unreadable or fence.unreadable):
+        if (fence.epoch, fence.has_document) < (held.epoch, held.has_document):
+            return held  # A slow read finished after a newer save.
     _DELETION_FENCE_BY_PAIR[(fence.hushh_id, fence.owner_user_id)] = fence
     _DELETION_FENCE_BY_OWNER[fence.owner_user_id] = fence
     return fence
 
 
+@lru_cache(maxsize=4096)
+def _is_word_char(char: str) -> bool:
+    # Vowel signs are marks, which ``\w`` leaves out, so it would cut Indic words apart.
+    return unicodedata.category(char)[0] in "LMN"
+
+
+def _words(text: str) -> list[str]:
+    """Lowercase words in any script. ASCII text gives the same words as ``_TOKEN_RE``."""
+    if text.isascii():
+        return _TOKEN_RE.findall(text.lower())
+    folded = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", text).casefold())
+    # Zero-width joiners change only how a word is drawn.
+    folded = folded.replace("\u200c", "").replace("\u200d", "")
+    return "".join(ch if _is_word_char(ch) else " " for ch in folded).split()
+
+
+def _pairs(word: str) -> list[str]:
+    """Overlapping pairs for text without spaces, which would otherwise be one long word."""
+    parts = _UNSPACED_RE.sub(lambda run: f" {run.group()} ", word).split()
+    return [
+        pair
+        for part in parts
+        for pair in (
+            [part[at : at + 2] for at in range(len(part) - 1)]
+            if len(part) > 2 and _UNSPACED_RE.match(part)
+            else [part]
+        )
+    ]
+
+
+def _stem(word: str) -> str:
+    """Peanut and peanuts, allergy and allergic. English endings only, never a synonym."""
+    if len(word) < 4 or not (word.isascii() and word.isalpha()):
+        return word
+    stem = word
+    if stem.endswith("s") and not stem.endswith(("ss", "us", "is")):
+        stem = stem[:-1]
+    if stem.endswith("ie") and len(stem) > 3:
+        stem = stem[:-2] + "y"
+    elif stem.endswith(("xe", "she", "che", "sse", "zze")):
+        stem = stem[:-1]
+    # The shortest stem each ending may leave keeps "party" apart from "part".
+    for ending, shortest in (("ing", 4), ("ic", 6), ("y", 6), ("e", 5)):
+        if stem.endswith(ending) and len(stem) - len(ending) >= shortest:
+            stem = stem[: -len(ending)]
+            break
+    # "Evening" and "news" are not "even" and "new".
+    return word if stem in _FENCE_STOPWORDS or stem in ("even", "new") else stem
+
+
+def _indic_stems(word: str) -> list[str]:
+    if not _INDIC_BLOCK[0] <= word[0] <= _INDIC_BLOCK[1]:
+        return []
+    shortest = max(_MIN_INDIC_STEM_CHARS, len(word) - _MAX_INDIC_SUFFIX_CHARS)
+    return [word[:end] for end in range(shortest, len(word))]
+
+
+def _written_tokens(text: str) -> set[str]:
+    words = set(_words(text))
+    if not text.isascii():
+        # Fingerprints saved before this rule hold only the ASCII pieces of a word.
+        words.update(_TOKEN_RE.findall(text.lower()))
+        words.update([stem for word in tuple(words) for stem in _indic_stems(word)])
+    return {word for word in words if len(word) >= 2 or word.isdigit() or word == "i"}
+
+
 def _extract_all_tokens(text: str) -> set[str]:
-    return {tok for tok in _TOKEN_RE.findall(text.lower()) if len(tok) >= 2 or tok.isdigit()}
+    """The words as written, and without their endings."""
+    words = _written_tokens(text)
+    if not text.isascii():
+        words.update([pair for word in tuple(words) for pair in _pairs(word)])
+    words.update([_stem(word) for word in words])
+    return {word for word in words if len(word) >= 2 or word.isdigit() or word == "i"}
 
 
-def _meaningful_tokens(text: str) -> list[str]:
+def _meaningful_tokens(text: str, *, as_written: bool = False) -> list[str]:
     seen: list[str] = []
-    for tok in _TOKEN_RE.findall(text.lower()):
+    for tok in (part for word in _words(text) for part in ([word] if as_written else _pairs(word))):
         if tok in _FENCE_STOPWORDS:
             continue
-        if len(tok) < 3 and not any(ch.isdigit() for ch in tok):
+        if len(tok) < 3 and not any(ch.isdigit() for ch in tok) and not _is_pair(tok):
             continue
+        tok = tok if as_written else _stem(tok)
         if tok not in seen:
             seen.append(tok)
     return seen
 
 
+def _is_pair(token: str) -> bool:
+    return len(token) == 2 and _UNSPACED_RE.fullmatch(token) is not None
+
+
 def _is_specific_single_token(token: str) -> bool:
-    return len(token) >= 4 or any(ch.isdigit() for ch in token)
+    return len(token) >= 4 or any(ch.isdigit() for ch in token) or _is_pair(token)
+
+
+def _min_match(tokens: list[str]) -> int:
+    """Half the words when any is not ASCII: no list covers every language's common words."""
+    if len(tokens) < 2 or all(tok.isascii() for tok in tokens):
+        return 0
+    return max(2, (len(tokens) + 1) // 2)
 
 
 def _hash_token(hushh_id: str, token: str) -> str:
@@ -250,6 +426,23 @@ def _hash_token(hushh_id: str, token: str) -> str:
 
 def _hash_tokens(hushh_id: str, tokens: set[str] | list[str]) -> set[str]:
     return {_hash_token(hushh_id, tok) for tok in tokens}
+
+
+def _key_id(key: bytes) -> str:
+    return hmac.digest(key, b"key-id", "sha256").hex()[:8]
+
+
+def _keyed(key: bytes, hashes: Iterable[str]) -> list[str]:
+    """The same fingerprints, useless for guessing words without ``key``.
+
+    Made from the plain fingerprint, so saved ones are converted without their words. The
+    key's id comes first: under another key they would match nothing, as if nothing was deleted.
+    """
+    key_id = _key_id(key)
+    return [
+        h if ":" in h else f"{key_id}:{hmac.digest(key, h.encode(), 'sha256').hex()[:16]}"
+        for h in hashes
+    ]
 
 
 def _content_lines(markdown: str | None) -> list[str]:
@@ -267,7 +460,7 @@ def _content_lines(markdown: str | None) -> list[str]:
 
 
 def _extract_fence_from_record(
-    record: dict[str, Any], *, hushh_id: str, owner_user_id: str
+    record: dict[str, Any], *, hushh_id: str, owner_user_id: str, key: bytes = b""
 ) -> MemoryDeletionFence:
     raw_epoch = record.get("deletion_epoch")
     epoch = (
@@ -282,12 +475,72 @@ def _extract_fence_from_record(
             parsed = DeletionFenceEntry.from_record(item)
             if parsed is not None:
                 entries.append(parsed)
-    return MemoryDeletionFence(
+    fence = MemoryDeletionFence(
         hushh_id=hushh_id,
         owner_user_id=owner_user_id,
         epoch=epoch,
-        entries=tuple(entries[-_MAX_DELETION_FENCE_ENTRIES:]),
+        entries=tuple(entries),
+        unreadable=record.get("deletion_fence_unreadable") is True,
+        key=key,
     )
+    # Fingerprints made with a key this pod does not have cannot be checked.
+    checkable = {"", _key_id(key)} if key else {""}
+    return fence if fence.key_ids <= checkable else replace(fence, unreadable=True)
+
+
+def _norm(line: str) -> str:
+    return " ".join(line.lower().split())
+
+
+def _label(line: str) -> str:
+    label, colon, _ = line.replace("\uff1a", ":").partition(":")
+    return _norm(label) if colon else ""
+
+
+def _lines_by_word(lines: list[str]) -> dict[str, set[int]]:
+    found: dict[str, set[int]] = {}
+    for at, line in enumerate(lines):
+        for word in _extract_all_tokens(line):
+            found.setdefault(word, set()).add(at)
+    return found
+
+
+def _lines_with(words: Iterable[str], by_word: dict[str, set[int]]) -> set[int]:
+    """The lines that hold every one of ``words``."""
+    lines = [by_word.get(word, set()) for word in words]
+    return set.intersection(*lines) if lines else set()
+
+
+def _old_and_about(
+    line: str,
+    next_lines: list[str],
+    said_before: dict[str, set[int]],
+    said: dict[str, set[int]],
+    added: set[int],
+) -> tuple[list[str], list[str]] | None:
+    """What a corrected line no longer says and what it was about. None when it was deleted."""
+    tokens = _meaningful_tokens(line)
+    words = list(dict.fromkeys([*tokens, *(w for w in _words(line) if w in _TOPIC_WORDS)]))
+    shared = Counter(at for word in words for at in said.get(word, ()))
+    label = _label(line)
+    versions = [at for at, count in shared.items() if count == len(words)]
+    versions += [
+        at
+        for at in added
+        if shared[at] * 2 >= len(words) > 0 or (label and label == _label(next_lines[at]))
+    ]
+    if not versions:
+        return None
+    best = max(versions, key=lambda at: shared[at])
+    old = [word for word in tokens if best not in said.get(word, ())]
+    about = [word for word in words if word not in old]
+    # A label in a language with no list of label words is all common words.
+    about = about or [word for word in _words(line) if _stem(word) not in old]
+    # When what stayed fits other facts too, this may be a deletion beside an unrelated new fact.
+    if old and any(len(_lines_with(about, lines)) != 1 for lines in (said_before, said)):
+        return None
+    # "Likes tea" is also "I like tea".
+    return old, about + [word[:-1] for word in about if word in ("likes", "lives", "works")]
 
 
 def _compute_next_deletion_fence(
@@ -296,93 +549,102 @@ def _compute_next_deletion_fence(
     owner_user_id: str,
     previous_record: dict[str, Any] | None,
     next_markdown: str | None,
+    prev_fence: MemoryDeletionFence | None = None,
 ) -> MemoryDeletionFence:
-    prev_fence = (
-        _extract_fence_from_record(previous_record, hushh_id=hushh_id, owner_user_id=owner_user_id)
-        if previous_record is not None
-        else MemoryDeletionFence(hushh_id=hushh_id, owner_user_id=owner_user_id)
+    prev_fence = prev_fence or _extract_fence_from_record(
+        previous_record or {}, hushh_id=hushh_id, owner_user_id=owner_user_id
     )
     prev_markdown = previous_record.get("markdown") if previous_record is not None else None
     prev_lines = _content_lines(prev_markdown)
     next_lines = _content_lines(next_markdown)
-    next_norm_set = {" ".join(line.lower().split()) for line in next_lines}
-    next_line_token_sets = [set(_meaningful_tokens(line)) for line in next_lines]
-    next_all_tokens = _extract_all_tokens("\n".join(next_lines))
-    next_all_hashes = _hash_tokens(hushh_id, next_all_tokens)
+    prev_norms = {_norm(line) for line in prev_lines}
+    next_norms = {_norm(line) for line in next_lines}
+    added = {at for at, line in enumerate(next_lines) if _norm(line) not in prev_norms}
+    #: Which lines say each word, before and after, and the latter by fingerprint.
+    said_before, said = _lines_by_word(prev_lines), _lines_by_word(next_lines)
+    written = _written_tokens("\n".join(next_lines))
+    said_hashes = {_hash_token(hushh_id, word): ats for word, ats in said.items()}
+    if prev_fence.key_ids - {""}:
+        keyed = _keyed(prev_fence.key, said_hashes)
+        said_hashes |= dict(zip(keyed, said_hashes.values(), strict=True))
 
-    # Prune prior fence entries whose fact has been explicitly re-added to memory.md.
-    retained: list[DeletionFenceEntry] = []
-    for entry in prev_fence.entries:
-        readded_by_value = bool(entry.value_hashes) and all(
-            h in next_all_hashes for h in entry.value_hashes
-        )
-        readded_by_tokens = bool(entry.token_hashes) and all(
-            h in next_all_hashes for h in entry.token_hashes
-        )
-        if not (readded_by_value or readded_by_tokens):
-            retained.append(entry)
-
-    removed_lines: list[str] = []
-    if prev_lines:
-        if next_markdown is None:
-            removed_lines = prev_lines
-        else:
-            for line in prev_lines:
-                norm = " ".join(line.lower().split())
-                if norm in next_norm_set:
-                    continue
-                line_tokens = _meaningful_tokens(line)
-                if line_tokens:
-                    best_overlap = max(
-                        (
-                            sum(1 for t in line_tokens if t in other) / len(line_tokens)
-                            for other in next_line_token_sets
-                        ),
-                        default=0.0,
-                    )
-                    if best_overlap >= 0.75:
-                        continue
-                removed_lines.append(line)
-
-    cleared_non_empty = next_markdown is None and bool(prev_markdown)
-    if not removed_lines and not cleared_non_empty:
-        return MemoryDeletionFence(
-            hushh_id=hushh_id,
-            owner_user_id=owner_user_id,
-            epoch=prev_fence.epoch,
-            entries=tuple(retained[-_MAX_DELETION_FENCE_ENTRIES:]),
+    def readded(entry: DeletionFenceEntry) -> bool:
+        about = Counter(at for h in entry.about_hashes for at in said_hashes.get(h, ()))
+        return any(
+            about[at] * 2 >= len(entry.about_hashes)
+            for hashes in (entry.value_hashes, entry.token_hashes)
+            for at in _lines_with(hashes, said_hashes)
         )
 
     next_epoch = prev_fence.epoch + 1
-    new_entries: list[DeletionFenceEntry] = list(retained)
-    for line in removed_lines:
-        line_tokens = _meaningful_tokens(line)
-        distinctive = [t for t in line_tokens if t not in next_all_tokens]
-        value_distinctive: list[str] = []
-        if ":" in line:
-            _, _, value_part = line.partition(":")
-            raw_val = [t for t in _meaningful_tokens(value_part) if t not in next_all_tokens]
-            if len(raw_val) >= 2 or (len(raw_val) == 1 and _is_specific_single_token(raw_val[0])):
-                value_distinctive = raw_val[:8]
-        token_list: list[str] = []
-        if len(distinctive) >= 2:
-            token_list = distinctive[:12]
-        elif len(distinctive) == 1 and _is_specific_single_token(distinctive[0]):
-            token_list = distinctive
-        if not token_list and not value_distinctive:
-            continue
-        entry = DeletionFenceEntry(
-            epoch=next_epoch,
-            token_hashes=tuple(_hash_token(hushh_id, t) for t in token_list),
-            value_hashes=tuple(_hash_token(hushh_id, t) for t in value_distinctive),
-        )
-        new_entries.append(entry)
 
-    return MemoryDeletionFence(
-        hushh_id=hushh_id,
-        owner_user_id=owner_user_id,
-        epoch=next_epoch,
-        entries=tuple(new_entries[-_MAX_DELETION_FENCE_ENTRIES:]),
+    def fingerprint(
+        tokens: list[str], values: list[str], min_match: int, about: list[str]
+    ) -> DeletionFenceEntry:
+        hashed = [tuple(_hash_token(hushh_id, t) for t in part) for part in (tokens, values, about)]
+        return DeletionFenceEntry(next_epoch, hashed[0], hashed[1], min_match, hashed[2])
+
+    # A fact the owner put back in memory.md is no longer deleted.
+    entries = [entry for entry in prev_fence.entries if not readded(entry)]
+    changed = next_markdown is None and bool(prev_markdown)
+    for line in prev_lines:
+        if _norm(line) in next_norms:
+            continue
+        correction = _old_and_about(line, next_lines, said_before, said, added)
+        if correction is not None:
+            old, about = correction
+            if not old:
+                continue
+            # One each, so a value the owner goes back to is shown again on its own.
+            # "Health: asthma" is also "I have asthma". Only a value of one word that is specific
+            # enough: rewording a sentence must not hide its verbs wherever the owner says "I".
+            value = _meaningful_tokens(line.replace("\uff1a", ":").partition(":")[2])
+            owner = ["i"] if len(old) == 1 and old == value and len(old[0]) >= 4 else []
+            entries += [fingerprint([word], [], 1, about[:12] + owner) for word in old]
+        changed = True
+        # As written, like the release before this one, which knows no word endings. Then without.
+        for as_written, known in ((True, written), (False, said)):
+            line_tokens = _meaningful_tokens(line, as_written=as_written)
+            distinctive = [t for t in line_tokens if t not in known]
+            value_distinctive: list[str] = []
+            _, colon, value_part = line.replace("\uff1a", ":").partition(":")
+            if colon:
+                raw_val = _meaningful_tokens(value_part, as_written=as_written)
+                raw_val = [t for t in raw_val if t not in known]
+                if len(raw_val) >= 2 or (
+                    len(raw_val) == 1 and _is_specific_single_token(raw_val[0])
+                ):
+                    value_distinctive = raw_val[:8]
+            token_list: list[str] = []
+            if len(distinctive) >= 2:
+                token_list = distinctive[:12]
+            elif len(distinctive) == 1 and _is_specific_single_token(distinctive[0]):
+                token_list = distinctive
+            subject: list[str] = []
+            if correction is not None and len(token_list) < 2 and len(value_distinctive) < 2:
+                # One corrected word alone would hide every sentence that uses it.
+                subject = correction[1][:12]
+            if token_list or value_distinctive:
+                entries.append(
+                    fingerprint(token_list, value_distinctive, _min_match(token_list), subject)
+                )
+            elif correction is None and len(line_tokens) >= 2:
+                # Other facts still use these words, so only all of them together are hidden.
+                entries.append(fingerprint(line_tokens[:12], [], len(line_tokens[:12]), []))
+
+    if _WRITE_KEYED_FINGERPRINTS and prev_fence.key:
+        entries = [entry.keyed(prev_fence.key) for entry in entries]
+    # Deleting the same fact again adds nothing.
+    entries = list({replace(entry, epoch=0): entry for entry in entries}.values())
+    full = len(entries) > _MAX_DELETION_FENCE_ENTRIES
+    if full:
+        logger.error("pod_memory_document.deletions_full")
+    return replace(
+        prev_fence,
+        epoch=next_epoch if changed else prev_fence.epoch,
+        entries=prev_fence.entries if full else tuple(entries),
+        unreadable=prev_fence.unreadable or full,
+        has_document=True,
     )
 
 
@@ -429,7 +691,9 @@ def _require_identity(log: Any, hushh_id: str, owner_user_id: str) -> None:
         raise MemoryDocumentRefused("MEMORY_DOCUMENT_OWNER_MISMATCH")
 
 
-def _open(log: Any, raw: bytes, hushh_id: str, owner_user_id: str) -> dict[str, Any] | None:
+def _open(
+    log: Any, raw: bytes, hushh_id: str, owner_user_id: str, kind: str = MEMORY_DOCUMENT_KIND
+) -> dict[str, Any] | None:
     """The authenticated record, or None when it is damaged or somebody else's."""
     from hushh_mcp.services.pod_commit_log import PodLogTampered
 
@@ -439,7 +703,7 @@ def _open(log: Any, raw: bytes, hushh_id: str, owner_user_id: str) -> dict[str, 
     except (PodLogTampered, MemoryDocumentRefused):
         record = {}
     if (
-        record.get("kind") != MEMORY_DOCUMENT_KIND
+        record.get("kind") != kind
         or record.get("hushh_id") != hushh_id
         or record.get("owner_user_id") != owner_user_id
         or not (record.get("markdown") is None or isinstance(record.get("markdown"), str))
@@ -449,6 +713,35 @@ def _open(log: Any, raw: bytes, hushh_id: str, owner_user_id: str) -> dict[str, 
     return record
 
 
+async def _stored_fence(
+    log: Any,
+    raw: bytes | None,
+    record: dict[str, Any] | None,
+    *,
+    hushh_id: str,
+    owner_user_id: str,
+) -> MemoryDeletionFence:
+    """What this owner deleted, from the second copy when the document cannot be opened."""
+    from hushh_mcp.services.pod_commit_log import PodLogTampered
+
+    ids: dict[str, Any] = {
+        "hushh_id": hushh_id,
+        "owner_user_id": owner_user_id,
+        "key": log.memory_fence_subkey,
+    }
+    if raw is not None and record is None:
+        try:
+            foreign = log._unseal(raw).get("owner_user_id") not in (None, owner_user_id)
+        except PodLogTampered:
+            foreign = False
+        if not foreign:  # Another owner's intact document means this one saved nothing yet.
+            copy, _ = await log.object_store.get_with_generation(MEMORY_DELETIONS_KEY)
+            record = copy and _open(log, copy, hushh_id, owner_user_id, MEMORY_DELETIONS_KIND)
+            if not record:
+                return MemoryDeletionFence(**ids, unreadable=True, has_document=True)
+    return replace(_extract_fence_from_record(record or {}, **ids), has_document=raw is not None)
+
+
 async def read_memory_document(
     log: Any, *, hushh_id: str, owner_user_id: str, background: bool = False
 ) -> MemoryDocument | None:
@@ -456,14 +749,15 @@ async def read_memory_document(
     _require_identity(log, hushh_id, owner_user_id)
     await log.require_open(force=True)
     raw, _ = await log.object_store.get_with_generation(MEMORY_DOCUMENT_KEY)
-    if raw is None:
-        return None
     # A damaged copy still means "this owner uses one memory.md": supply no text
     # rather than fall back to memories the owner no longer sees.
-    record = _open(log, raw, hushh_id, owner_user_id) or {"markdown": None, "updated_at": ""}
+    opened = None if raw is None else _open(log, raw, hushh_id, owner_user_id)
     fence = _cache_deletion_fence(
-        _extract_fence_from_record(record, hushh_id=hushh_id, owner_user_id=owner_user_id)
+        await _stored_fence(log, raw, opened, hushh_id=hushh_id, owner_user_id=owner_user_id)
     )
+    if raw is None:
+        return None
+    record = opened or {"markdown": None, "updated_at": ""}
     markdown = record["markdown"]
     if background and markdown is not None:
         from hushh_mcp.services.pod_config import resolve_pod_config
@@ -483,19 +777,48 @@ async def load_memory_deletion_fence(
     """Load and cache the owner's durable encrypted deletion fence across pod restarts."""
     if not force:
         cached = get_cached_deletion_fence(owner_user_id=owner_user_id, hushh_id=hushh_id)
-        if cached is not None:
+        if cached is not None and not cached.unreadable:
             return cached
     _require_identity(log, hushh_id, owner_user_id)
     await log.require_open(force=True)
     raw, _ = await log.object_store.get_with_generation(MEMORY_DOCUMENT_KEY)
-    if raw is None:
-        return _cache_deletion_fence(
-            MemoryDeletionFence(hushh_id=hushh_id, owner_user_id=owner_user_id)
-        )
-    record = _open(log, raw, hushh_id, owner_user_id) or {}
+    record = None if raw is None else _open(log, raw, hushh_id, owner_user_id)
     return _cache_deletion_fence(
-        _extract_fence_from_record(record, hushh_id=hushh_id, owner_user_id=owner_user_id)
+        await _stored_fence(log, raw, record, hushh_id=hushh_id, owner_user_id=owner_user_id)
     )
+
+
+async def current_deletion_fence(
+    owner_user_id: str, *, hushh_id: str = "", log: Any = None
+) -> MemoryDeletionFence | None:
+    """The deletions every reader of older text must obey.
+
+    None when this process serves no single owner. A failed read hides everything it
+    would check, and the next call reads again.
+    """
+    hushh_id = hushh_id or (os.environ.get("HUSSH_ID") or "").strip()
+    cached = get_cached_deletion_fence(owner_user_id=owner_user_id, hushh_id=hushh_id or None)
+    if (cached is not None and not cached.unreadable) or not (owner_user_id and hushh_id):
+        return cached
+    try:
+        if log is None:
+            from hushh_mcp.services.pod_memory_service import _resolve_log
+
+            log = await asyncio.to_thread(_resolve_log)
+        if log is None:  # Nothing is kept here, so nothing was deleted.
+            return cached or _cache_deletion_fence(MemoryDeletionFence(hushh_id, owner_user_id))
+        return await load_memory_deletion_fence(log, hushh_id=hushh_id, owner_user_id=owner_user_id)
+    except Exception:  # noqa: BLE001 - not knowing what was deleted must not bring it back
+        logger.warning("pod_memory_document.deletions_unavailable")
+        return _cache_deletion_fence(
+            MemoryDeletionFence(hushh_id=hushh_id, owner_user_id=owner_user_id, unreadable=True)
+        )
+
+
+async def has_memory_document(owner_user_id: str, *, hushh_id: str = "", log: Any = None) -> bool:
+    """True when this pod holds the owner's one memory.md, or cannot tell."""
+    fence = await current_deletion_fence(owner_user_id, hushh_id=hushh_id, log=log)
+    return fence is not None and (fence.has_document or fence.unreadable)
 
 
 def memory_excerpt(markdown: str, limit: int) -> str:
@@ -539,40 +862,47 @@ async def write_memory_document(
         await log.require_open(force=True)
         raw, generation = await log.object_store.get_with_generation(MEMORY_DOCUMENT_KEY)
         current = None if raw is None else _open(log, raw, hushh_id, owner_user_id)
+        fence = await _stored_fence(
+            log, raw, current, hushh_id=hushh_id, owner_user_id=owner_user_id
+        )
         if current is not None:
             stored_at = _parse_time(current["updated_at"])
             if current["markdown"] == text and stored_at >= saved_at:
-                _cache_deletion_fence(
-                    _extract_fence_from_record(
-                        current, hushh_id=hushh_id, owner_user_id=owner_user_id
-                    )
-                )
+                _cache_deletion_fence(fence)
                 return True
             if stored_at > saved_at:
-                _cache_deletion_fence(
-                    _extract_fence_from_record(
-                        current, hushh_id=hushh_id, owner_user_id=owner_user_id
-                    )
-                )
+                _cache_deletion_fence(fence)
                 return False
-        next_fence = _compute_next_deletion_fence(
+        next_fence = await asyncio.to_thread(
+            _compute_next_deletion_fence,
             hushh_id=hushh_id,
             owner_user_id=owner_user_id,
             previous_record=current,
             next_markdown=text,
+            prev_fence=fence,
         )
-        sealed = log._seal(
-            {
-                "kind": MEMORY_DOCUMENT_KIND,
-                "hushh_id": hushh_id,
-                "owner_user_id": owner_user_id,
-                "markdown": text,
-                "updated_at": saved_at.isoformat(),
-                "recorded_at_ms": int(time.time() * 1000),
-                "deletion_epoch": next_fence.epoch,
-                "deletion_fence": [entry.to_record() for entry in next_fence.entries],
-            }
-        )
+        record = {
+            "kind": MEMORY_DOCUMENT_KIND,
+            "hushh_id": hushh_id,
+            "owner_user_id": owner_user_id,
+            "markdown": text,
+            "updated_at": saved_at.isoformat(),
+            "recorded_at_ms": int(time.time() * 1000),
+            "deletion_epoch": next_fence.epoch,
+            "deletion_fence": [entry.to_record() for entry in next_fence.entries],
+            "deletion_fence_unreadable": next_fence.unreadable,
+        }
+        # Before the document, so a stop in between leaves this copy ahead, never behind.
+        # Conditional, so a late save cannot bring it back after an erasure.
+        _, copy_generation = await log.object_store.get_with_generation(MEMORY_DELETIONS_KEY)
+        await log.require_open(force=True)
+        copy = log._seal({**record, "kind": MEMORY_DELETIONS_KIND, "markdown": None})
+        if (
+            await log.object_store.put_if_generation(MEMORY_DELETIONS_KEY, copy, copy_generation)
+            is None
+        ):
+            continue
+        sealed = log._seal(record)
         if (
             await log.object_store.put_if_generation(MEMORY_DOCUMENT_KEY, sealed, generation)
             is not None
@@ -585,12 +915,15 @@ async def write_memory_document(
 __all__ = [
     "DeletionFenceEntry",
     "MAX_MEMORY_DOCUMENT_CHARS",
+    "MEMORY_DELETIONS_KEY",
     "MEMORY_DOCUMENT_KEY",
     "MemoryDeletionFence",
     "MemoryDocument",
     "MemoryDocumentRefused",
     "clear_deletion_fence_cache",
+    "current_deletion_fence",
     "get_cached_deletion_fence",
+    "has_memory_document",
     "load_memory_deletion_fence",
     "memory_excerpt",
     "read_memory_document",

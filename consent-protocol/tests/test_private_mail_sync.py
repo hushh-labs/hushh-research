@@ -6,6 +6,7 @@ Messages are synthetic. The model is a stand-in that reads the prompt it is give
 measured is what is sent to it, how many Gmail reads were made, and what was saved.
 """
 
+import asyncio
 import json
 import re
 import time
@@ -14,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import anyio
 import pytest
 from fastapi import HTTPException
 
@@ -79,6 +81,8 @@ class Mailbox:
         self.expired_before = 0
         self.page, self.history_page_size = page, history_page
         self.calls, self.queries, self.fail = Counter(), [], {}
+        # How long Gmail takes to tell one conversation's state.
+        self.state_seconds = 0
 
     def add(
         self,
@@ -92,6 +96,8 @@ class Mailbox:
         reaction=None,
         header=None,
         reply_to=None,
+        machine=None,
+        subject="Fixture",
     ):
         self.messages[message] = dict(
             thread=thread,
@@ -102,6 +108,8 @@ class Mailbox:
             reaction=reaction,
             header=header,
             reply_to=reply_to,
+            machine=machine,
+            subject=subject,
         )
         self._changed(thread)
 
@@ -142,7 +150,7 @@ class Mailbox:
         box = self
         reader = SimpleNamespace(api_calls=0)
 
-        async def scan_page(*, query, page_token, with_baseline):
+        async def scan_page(*, query, page_token, with_baseline, first=None):
             box.calls["scan_page"] += 1
             box.queries.append(query)
             if box.fail.get("scan_page"):
@@ -166,16 +174,27 @@ class Mailbox:
             start = int(page_token or 0)
             window = ordered[start : start + box.page]
             threads = list(dict.fromkeys(thread for _, _, thread in window))
+            later = []
+            if first is not None and len(threads) > 3 * first:
+                marked = {
+                    m["thread"]
+                    for m in box.messages.values()
+                    if {"IMPORTANT", "STARRED"} & m["labels"]
+                }
+                threads.sort(key=lambda thread: thread not in marked)
+                threads, later = threads[:first], threads[first:]
             reader.api_calls += 1 + len(threads) + (1 if with_baseline else 0)
             box.calls["thread_get"] += len(threads)
             return {
                 "threads": {t: {"members": box._members(t) or None} for t in threads},
+                "later": later,
                 "next": str(start + box.page) if start + box.page < len(ordered) else None,
                 "baseline": str(box.hid) if with_baseline else None,
                 "total": len({t for _, _, t in ordered}),
             }
 
         async def thread_states(ids):
+            await asyncio.sleep(box.state_seconds * len(ids))
             box.calls["thread_states"] += len(ids)
             reader.api_calls += len(ids)
             return {t: box._members(t) or None for t in ids}
@@ -214,7 +233,8 @@ class Mailbox:
                     message_id=mid,
                     thread_id=box.messages[mid]["thread"],
                     direction="sent" if box.messages[mid]["sent"] else "received",
-                    subject="Fixture",
+                    subject=box.messages[mid]["subject"],
+                    machine=box.messages[mid]["machine"],
                     # One person per conversation, so a count of conversations is a count of cards:
                     # the same person asking the same thing in two conversations is one card. The
                     # name is built from the thread without containing its id (ids never reach the model).
@@ -373,6 +393,112 @@ def _forget_volatile_mail(monkeypatch):
 def questions(box, count, *, start=0, days=1.0):
     for n in range(start, start + count):
         box.add(f"m{n:05d}", f"t{n:05d}", days=days + n / 100000, text="Synthetic question")
+
+
+# -- rules before the model --------------------------------------------------------------------
+
+
+def automated(box, name, subject, text="Hello Sam, thank you for your order.", **options):
+    box.add(f"m-{name}", f"t-{name}", subject=subject, text=text, machine="notice", **options)
+
+
+@pytest.mark.asyncio
+async def test_only_mail_that_may_need_the_owner_is_read_by_the_model(monkeypatch):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    for n in range(40):
+        automated(box, f"order{n}", "Your order is confirmed", days=1 + n / 100)
+    automated(
+        box,
+        "plan",
+        "Final reminder: only a few hours left to choose your plan",
+        "Your choice has not reached us.",
+        days=1,
+    )
+    questions(box, 1)
+    last = (await sync(box, store))[-1]
+
+    read = {message["subject"] for prompt in model.prompts for message in prompt}
+    assert read == {"Fixture", "Final reminder: only a few hours left to choose your plan"}
+    assert len(model.prompts) == 1 and model.messages == 2
+    assert last["scan"]["complete"] and last["coverage"]["messages"] == 42
+    assert len(last["attention"]) == 1
+    assert {update["title"] for update in last["updates"]} == {"Your order is confirmed"}
+
+    # What rules found is saved like any other finding: nothing is read or asked again.
+    model.prompts.clear()
+    bodies = box.calls["body_fetch"]
+    again = (await sync(box, store))[-1]
+    assert not model.prompts and box.calls["body_fetch"] == bodies
+    assert again["updates"] == last["updates"] and again["attention"] == last["attention"]
+
+
+@pytest.mark.asyncio
+async def test_opening_mail_with_nothing_new_never_asks_the_model(monkeypatch):
+    """Every way back to Mail (a tab, the window, unlocking) is this same read."""
+    model = Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    questions(box, 12)
+    for n in range(12):
+        box.add(f"n{n}", f"tn{n}", days=2, text="See you there.")
+        automated(box, f"order{n}", "Your order is confirmed", days=1 + n / 100)
+    first = (await sync(box, store, wall=lambda: NOW))[-1]
+    asked = len(model.prompts)
+    assert first["scan"]["complete"] and asked
+    for later in (5, 120, 3600, 3 * DAY):
+        batches.forget_assessments()  # A locked session or a restart keeps nothing in memory.
+        unlocked = SealedStore(log, owner="owner", hushh_id="hid")
+        again = (await sync(box, unlocked, wall=lambda at=NOW + later: at))[-1]
+        assert len(again["attention"]) == 12 and len(model.prompts) == asked
+    questions(box, 1, start=90, days=-3)
+    await sync(box, store, wall=lambda: NOW + 3 * DAY)
+    assert len(model.prompts) == asked + 1 and len(model.prompts[-1]) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_email_the_model_keeps_misreading_is_not_paid_for_every_six_hours(monkeypatch):
+    model = Model(monkeypatch, quote="Words that are not in the email")
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 1)
+    at, asked = NOW, []
+    for wait in (0, 60, 300, *[7 * 3600] * 6):
+        at += wait
+        last = (await sync(box, store, wall=lambda now=at: now))[-1]
+        asked.append(len(model.prompts))
+    tries = state.UNVERIFIED_RECOVERY_ATTEMPTS
+    assert asked[0] < asked[1] < asked[tries - 1]
+    assert set(asked[tries - 1 :]) == {asked[tries - 1]}
+    assert last["scan"]["complete"] and not last["attention"]
+
+    # Something new in the conversation is a new email to read.
+    box.add("again", "t00000", days=-2, text="Synthetic question")
+    await sync(box, store, wall=lambda: at)
+    assert len(model.prompts[-1]) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_mailbox_of_automated_mail_alone_never_needs_the_model(monkeypatch):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    for n in range(30):
+        automated(box, f"order{n}", "Your order is confirmed", days=1 + n / 100)
+    last = (await sync(box, store))[-1]
+    assert last["scan"]["complete"] and last["updates"] and not model.prompts
+
+
+@pytest.mark.asyncio
+async def test_automated_mail_about_something_still_open_is_read_by_the_model(monkeypatch):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    box.add("m1", "t1", days=2, text="Synthetic question about order TI-20481-88")
+    await sync(box, store)
+    model.prompts.clear()
+    automated(box, "sent", "Your order TI-20481-88 is confirmed", days=0.5)
+    automated(box, "other", "Your order TI-99999-11 is confirmed", days=0.4)
+    await sync(box, store)
+    assert [m["subject"] for prompt in model.prompts for m in prompt] == [
+        "Your order TI-20481-88 is confirmed"
+    ]
 
 
 # -- the first scan ----------------------------------------------------------------------------
@@ -552,9 +678,9 @@ async def test_an_interrupted_first_scan_resumes_without_assessing_anything_twic
     model = Model(monkeypatch)
     box, (log, store) = Mailbox(page=100), pod()
     questions(box, 250)
-    # A body read fails part way through the second page's conversations. Batches are asked in groups
-    # and saved group by group, so what the first group of that page found is kept.
-    box.fail["brief_batch"] = dict(at=30, error=GmailMetadataError("invalid_response"))
+    # The last body read of the second page fails, after other batches of that page were decided.
+    # What they found is kept.
+    box.fail["brief_batch"] = dict(at=34, error=GmailMetadataError("invalid_response"))
     with pytest.raises(GmailMetadataError):
         await sync(box, store)
     saved = json.loads(log._store.data[LEDGER_KEY])["mailboxes"]["grant"]
@@ -1022,7 +1148,7 @@ async def test_a_disconnect_removes_the_saved_mailbox(monkeypatch):
     box, (log, store) = Mailbox(), pod()
     questions(box, 2)
     await sync(box, store)
-    monkeypatch.setattr(state, "resolve_store", lambda owner: store)
+    monkeypatch.setattr(state, "resolve_store", lambda owner, **_kind: store)
     await forget_mailbox("owner", "grant")
     assert "grant" not in json.loads(log._store.data[LEDGER_KEY])["mailboxes"]
 
@@ -1557,9 +1683,7 @@ async def test_a_call_that_keeps_timing_out_on_one_conversation_still_fails_hone
 
 
 @pytest.mark.asyncio
-async def test_batches_are_asked_together_up_to_the_limit_and_saved_in_order(monkeypatch):
-    import asyncio
-
+async def test_batches_are_asked_together_up_to_the_limit(monkeypatch):
     box, (_log, store) = Mailbox(), pod()
     for n in range(90):
         box.add(f"m{n:03d}", f"t{n:03d}", days=1 + n / 1000, text="Synthetic question")
@@ -1578,14 +1702,452 @@ async def test_batches_are_asked_together_up_to_the_limit_and_saved_in_order(mon
     monkeypatch.setattr(batches.brief, "_run_gene", slow)
     frames = await sync(box, store)
     assert frames[-1]["scan"]["complete"] and frames[-1]["coverage"]["messages"] == 90
-    assert peak == batches.PARALLEL_BATCHES == 3  # never more than the limit, and really together
-    assert sum(order) == 90
+    # Never more than the limit, and really together: the next batch starts as soon as one ends.
+    assert peak == batches.PARALLEL_BATCHES == 6
+    assert order[0] == batches.FIRST_BATCH_MESSAGES and sum(order) == 90
+
+
+def _timed(monkeypatch, seconds):
+    """A model that takes `seconds(newest conversation number)` to answer, and what it was asked."""
+    asked = []
+
+    async def answer(prompt, *args, **kwargs):
+        payload = json.loads(prompt)
+        # Conversation n of `paced` says so in its text.
+        numbers = [int(re.search(r"number (\d+)", m["text"])[1]) for m in payload["messages"]]
+        asked.append(min(numbers))
+        await asyncio.sleep(seconds(min(numbers)))
+        return _says_nothing(payload)
+
+    monkeypatch.setattr(batches.brief, "_run_gene", answer)
+    return asked
+
+
+def paced(box, count):
+    for n in range(count):
+        box.add(f"m{n:03d}", f"t{n:03d}", days=1 + n / 1000, text=f"Synthetic note number {n}")
+
+
+@pytest.mark.asyncio
+async def test_the_first_answer_comes_from_a_small_batch_and_a_slow_one_holds_nothing_back(
+    monkeypatch,
+):
+    # 100 conversations are 6, then 16 at a time: seven batches. The second is far slower.
+    box, (_log, store) = Mailbox(), pod()
+    paced(box, 100)
+    asked = _timed(monkeypatch, lambda newest: 1.0 if newest == 6 else 0.05)
+    stream = batches.brief_batches(
+        box.reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object,
+        subject="subject", store=store,
+    )  # fmt: skip
+    began, seen = time.monotonic(), {}
+    async for frame in stream:
+        seen.setdefault(frame["coverage"]["messages"], time.monotonic() - began)
+        if frame["coverage"]["messages"] == batches.FIRST_BATCH_MESSAGES:
+            await asyncio.sleep(0.3)
+            # The seventh batch did not wait for the slow one.
+            assert len(asked) == 7
+    assert seen[6] < 0.5  # one short call, not the slow one
+    # Everything but the slow batch is shown while it is still being decided.
+    assert list(seen) == [0, 6, 22, 38, 54, 70, 84, 100]
+    assert seen[84] < 0.9 and seen[100] < 1.7  # the slow call and little else
+
+
+@pytest.mark.asyncio
+async def test_likely_urgent_mail_is_read_first_while_the_rest_is_still_being_listed(monkeypatch):
+    # The one email Gmail marks important is the 41st newest, and telling the state of 60
+    # conversations takes far longer than reading that one.
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 60)
+    box.messages["m00040"]["labels"].add("IMPORTANT")
+    model = Model(monkeypatch)
+    box.state_seconds = 0.01
+    stream = batches.brief_batches(
+        box.reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object,
+        subject="subject", store=store,
+    )  # fmt: skip
+    frames, states_known = [], None
+    async for frame in stream:
+        frames.append(frame)
+        if frame["attention"] and states_known is None:
+            states_known = box.calls["thread_get"] + box.calls["thread_states"]
+    # The sender of conversation t00040, as the fixture writes it.
+    assert "Sender taaaea" in [m["from"] for m in model.prompts[0]]
+    assert states_known < 60
+    # Nothing is read twice or left out, and it costs no more calls than reading it in one go.
+    assert box.calls["thread_get"] + box.calls["thread_states"] == 60
+    assert box.calls["body_fetch"] == 60 and len(model.prompts) == 5
+    assert frames[-1]["scan"]["complete"] and len(frames[-1]["attention"]) == 60
+
+
+@pytest.mark.asyncio
+async def test_the_first_item_waits_for_no_later_item_and_no_update(monkeypatch):
+    # One answer, still being written: the first request is complete, a second one is not yet.
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 2)
+    box.add("m2", "t2", days=0.5, text="Delivery confirmed")
+    answers, written = Model(monkeypatch), asyncio.Event()
+
+    async def writing(prompt, *args, on_partial_text, **kwargs):
+        answer = await answers(prompt)
+        text = json.dumps({"attention": answer["attention"], **answer})
+        on_partial_text(text[: text.index('"thread"') + 1])
+        on_partial_text(text[: text.index('"status"', text.index('"status"') + 1)])
+        await asyncio.wait_for(written.wait(), 2)
+        return answer
+
+    monkeypatch.setattr(batches.brief, "_run_gene", writing)
+    seen = []
+    async for frame in batches.brief_batches(
+        box.reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object,
+        subject="subject", store=store,
+    ):  # fmt: skip
+        seen.append((len(frame["attention"]), len(frame["updates"]), frame["scan"]["checked"]))
+        if frame["attention"]:
+            written.set()
+        last = frame
+    assert (1, 0, 0) in seen and seen[-1] == (2, 1, 3)
+    # What was shown early is what was found.
+    assert len({card["id"] for card in last["attention"]}) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_early_item_is_checked_like_any_other_and_never_shown_as_a_guess(monkeypatch):
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 2)
+    answers = Model(monkeypatch, quote="Words nobody wrote in this email")
+
+    async def writing(prompt, *args, on_partial_text, **kwargs):
+        answer = await answers(prompt)
+        on_partial_text(json.dumps({"attention": answer["attention"]}))
+        await asyncio.sleep(0.01)
+        return answer
+
+    monkeypatch.setattr(batches.brief, "_run_gene", writing)
+    assert all(frame["attention"] == [] for frame in await sync(box, store))
+
+
+@pytest.mark.asyncio
+async def test_what_is_settled_is_shown_before_another_conversation_is_asked_about_again(
+    monkeypatch,
+):
+    # The answer about one of three conversations fails its check and is asked about once more.
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 3)
+    answers, shown = Model(monkeypatch), asyncio.Event()
+
+    async def one_wrong(prompt, *args, **kwargs):
+        answer = await answers(prompt)
+        if len(answers.prompts) == 1:
+            answer["attention"][0]["evidence"][0]["quote"] = "Words nobody wrote in this email"
+        else:
+            await asyncio.wait_for(shown.wait(), 2)
+        return answer
+
+    monkeypatch.setattr(batches.brief, "_run_gene", one_wrong)
+    counts = []
+    async for frame in batches.brief_batches(
+        box.reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object,
+        subject="subject", store=store,
+    ):  # fmt: skip
+        counts.append(len(frame["attention"]))
+        if counts[-1] == 2:
+            shown.set()
+    assert 2 in counts and counts[-1] == 3
+    assert [len(prompt) for prompt in answers.prompts] == [3, 1]
+
+
+@pytest.mark.asyncio
+async def test_gmail_being_busy_while_the_rest_is_listed_keeps_what_was_found(monkeypatch):
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 60)
+    Model(monkeypatch)
+    real = box.reader
+
+    def busy():
+        reader = real()
+        reader.thread_states = AsyncMock(side_effect=GmailMetadataError("retryable"))
+        return reader
+
+    box.reader = busy
+    paused = (await sync(box, store))[-1]
+    assert paused["scan"]["paused"] and len(paused["attention"]) == batches.FIRST_BATCH_MESSAGES
+    box.reader = real
+    done = (await sync(box, store))[-1]
+    assert done["scan"]["complete"] and len(done["attention"]) == 60
+    assert box.calls["body_fetch"] == 60
+
+
+@pytest.mark.asyncio
+async def test_closing_the_stream_stops_the_batches_being_decided(monkeypatch):
+    box, (_log, store) = Mailbox(), pod()
+    paced(box, 100)
+    _timed(monkeypatch, lambda newest: 0.01 if newest == 0 else 30)
+    before = asyncio.all_tasks()
+    stream = batches.brief_batches(
+        box.reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object,
+        subject="subject", store=store,
+    )  # fmt: skip
+    async for frame in stream:
+        if frame["coverage"]["messages"] == 6:
+            break
+    assert asyncio.all_tasks() - before
+    await stream.aclose()
+    await asyncio.sleep(0.01)
+    assert asyncio.all_tasks() == before
+    # What was already shown is saved, and the mailbox is free for the next check.
+    _timed(monkeypatch, lambda newest: 0)
+    assert (await sync(box, store))[-1]["coverage"]["messages"] == 100
+
+
+async def _left_after(box, store, answered, count, how, check=None):
+    """Read Mail's stream and leave, the given way, once `count` model calls have answered."""
+
+    async def read():
+        stream = batches.brief_batches(
+            box.reader, check or AsyncMock(), "owner", "slot", "grant", KEY, "consent", object,
+            subject="subject", store=store,
+        )  # fmt: skip
+        async for _ in stream:
+            pass
+
+    async def leave(cancel):
+        while len(answered) < count:
+            await asyncio.sleep(0.001)
+        cancel()
+
+    if how == "task":
+        task = asyncio.create_task(read())
+        await leave(task.cancel)
+        await asyncio.gather(task, return_exceptions=True)
+        return
+    # The web server ends a stream whose screen went away by cancelling the scope it runs in.
+    async with anyio.create_task_group() as group:
+        group.start_soon(leave, group.cancel_scope.cancel)
+        await read()
+
+
+def _answers(monkeypatch, *quick):
+    """A model that answers only these batches (by newest conversation), and which ones it answered."""
+    answered = []
+
+    async def answer(prompt, *args, **kwargs):
+        payload = json.loads(prompt)
+        newest = min(int(re.search(r"number (\d+)", m["text"])[1]) for m in payload["messages"])
+        await asyncio.sleep(0.01 if newest in quick else 30)
+        answered.append(newest)
+        return _says_nothing(payload)
+
+    monkeypatch.setattr(batches.brief, "_run_gene", answer)
+    return answered
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["task", "server"])
+async def test_answers_already_paid_for_are_kept_when_mail_closes(monkeypatch, how):
+    # 100 conversations are 6, then 16 at a time: seven calls.
+    box, (_log, store) = Mailbox(), pod()
+    paced(box, 100)
+    answered = _answers(monkeypatch, 0, 6, 22)
+    await _left_after(box, store, answered, 3, how)
+    assert sorted(answered) == [0, 6, 22]
+
+    asked = _timed(monkeypatch, lambda newest: 0)
+    assert (await sync(box, store))[-1]["coverage"]["messages"] == 100
+    assert len(asked) == 4 and min(asked) == 38
+
+
+@pytest.mark.asyncio
+async def test_a_finished_batch_is_saved_while_the_others_are_still_being_decided(monkeypatch):
+    box, (log, store) = Mailbox(), pod()
+    paced(box, 100)
+    answered = _answers(monkeypatch, 0)
+
+    def saved():
+        return json.loads(log._store.data[LEDGER_KEY])["mailboxes"]["grant"]["threads"]
+
+    async def read():
+        await _left_after(box, store, answered, 2, "task")
+
+    reading = asyncio.create_task(read())
+    try:
+        async with asyncio.timeout(5):
+            while LEDGER_KEY not in log._store.data or len(saved()) < 6:
+                await asyncio.sleep(0.01)
+    finally:
+        reading.cancel()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["task", "server"])
+async def test_closing_mail_after_access_ended_saves_nothing_more(monkeypatch, how):
+    box, (log, store) = Mailbox(), pod()
+    paced(box, 100)
+    answered, check = _answers(monkeypatch, 0, 6, 22), AsyncMock()
+    monkeypatch.setattr(batches, "_SAVE_INTERVAL_SECONDS", 10**12)  # Only the last save can write.
+    real = batches._Run._stop
+
+    async def stop(run):
+        check.side_effect = HTTPException(409)
+        await real(run)
+
+    monkeypatch.setattr(batches._Run, "_stop", stop)
+    await _left_after(box, store, answered, 3, how, check)
+    assert not json.loads(log._store.data[LEDGER_KEY])["mailboxes"]["grant"]["threads"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["task", "server"])
+async def test_a_save_that_hangs_does_not_hold_a_closed_screen(monkeypatch, how):
+    box, (_log, store) = Mailbox(), pod()
+    paced(box, 100)
+    answered = _answers(monkeypatch, 0, 6, 22)
+    monkeypatch.setattr(batches, "_CLOSING_SECONDS", 0.2, raising=False)
+
+    async def hangs(ledger, **_options):
+        await asyncio.sleep(60)
+
+    async def leave_while_it_hangs():
+        monkeypatch.setattr(batches, "_SAVE_INTERVAL_SECONDS", 10**12)
+        first = asyncio.create_task(_left_after(box, store, answered, 3, how))
+        while not answered:
+            await asyncio.sleep(0.001)
+        monkeypatch.setattr(store, "save", hangs)
+        await first
+
+    began = time.monotonic()
+    await leave_while_it_hangs()
+    assert time.monotonic() - began < 3
+    # The mailbox is free for the next check.
+    assert not batches._lock("owner", "grant").locked()
+
+
+@pytest.mark.asyncio
+async def test_nothing_decided_after_access_ends_is_saved(monkeypatch):
+    box, (log, store) = Mailbox(), pod()
+    paced(box, 100)
+    check = AsyncMock()
+
+    def seconds(newest):
+        if newest == 22:
+            check.side_effect = HTTPException(409)
+        # The first answer comes back once access has ended, however busy the machine is.
+        return 0.5 if newest == 0 else 1.0
+
+    _timed(monkeypatch, seconds)
+    stream = batches.brief_batches(
+        box.reader, check, "owner", "slot", "grant", KEY, "consent", object,
+        subject="subject", store=store,
+    )  # fmt: skip
+    with pytest.raises(HTTPException):
+        _ = [frame async for frame in stream]
+    saved = json.loads(log._store.data[LEDGER_KEY])["mailboxes"]["grant"]
+    assert saved["threads"] == {}
+
+
+@pytest.mark.asyncio
+async def test_a_rate_limit_halves_how_many_run_and_waits_before_asking_again(monkeypatch):
+    monkeypatch.setattr(batches, "_RATE_LIMIT_PAUSE_SECONDS", 0.05)
+    box, (_log, store) = Mailbox(), pod()
+    paced(box, 200)
+    running, late_peak, calls = 0, 0, 0
+
+    class Limited(Exception):
+        status_code = 429
+
+    async def model(prompt, *args, **kwargs):
+        nonlocal running, late_peak, calls
+        calls += 1
+        if calls == 2:
+            try:
+                raise Limited("Too many requests")
+            except Limited:
+                raise MailOverviewError("BRIEF_UNAVAILABLE", "Not now.", 503) from None
+        running += 1
+        if calls > 7:
+            late_peak = max(late_peak, running)
+        await asyncio.sleep(0.02)
+        running -= 1
+        return _says_nothing(json.loads(prompt))
+
+    monkeypatch.setattr(batches.brief, "_run_gene", model)
+    assert (await sync(box, store))[-1]["coverage"]["messages"] == 200
+    assert 0 < late_peak <= batches.PARALLEL_BATCHES // 2
+
+
+class _NoCredit(Exception):
+    """How Gemini refuses a key whose prepaid credit is used up."""
+
+    code, status = 402, "RESOURCE_EXHAUSTED"
+
+
+@pytest.mark.asyncio
+async def test_a_key_with_no_credit_stops_the_check_at_the_first_refusal_and_keeps_what_was_found(
+    monkeypatch,
+):
+    from hushh_mcp.agents.email import runtime
+
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 90)
+    calls, refused = 0, None
+
+    async def turn(_agent, *, prompt_parts, **_kwargs):
+        nonlocal calls, refused
+        # Nothing more is asked once the provider has said no.
+        assert refused is None
+        calls += 1
+        if calls == 1:
+            return _says_nothing(json.loads(prompt_parts))
+        await asyncio.sleep(0.02 if calls == 2 else 5)
+        refused = calls
+        raise _NoCredit("402 RESOURCE_EXHAUSTED. Your prepayment credits are depleted.")
+
+    monkeypatch.setattr(runtime, "run_single_turn", turn)
+    frames = []
+    with pytest.raises(MailOverviewError) as failure:
+        async for frame in batches.brief_batches(
+            box.reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", lambda: "gemini-test",
+            subject="subject", store=store,
+        ):  # fmt: skip
+            frames.append(frame)
+    assert failure.value.code == "AI_CREDIT_EXHAUSTED"
+    assert calls == refused
+    assert frames[-1]["coverage"]["messages"] == batches.FIRST_BATCH_MESSAGES
+
+
+@pytest.mark.asyncio
+async def test_a_request_and_its_closing_read_at_the_same_time_are_still_linked(monkeypatch):
+    # Both are in the first page, in batches that run together, so neither sees the other.
+    box, (_log, store) = _reverse_order_mailbox("ORCH-4412"), pod()
+    box.page = 100
+    for n in range(60):
+        box.add(f"n{n:03d}", f"tn{n:03d}", days=1.5 + n / 1000)
+    model = Scripted(monkeypatch, _reverse_order_answer("ORCH-4412"))
+
+    async def slow(prompt, *args, **kwargs):
+        await asyncio.sleep(0.05)
+        out = await model(prompt)
+        decided = {item["thread"] for item in out["threads"]}
+        others = {m["thread"] for m in json.loads(prompt)["messages"]} - decided
+        out["threads"] += [{"thread": thread, "verdict": "nothing"} for thread in others]
+        return out
+
+    monkeypatch.setattr(batches.brief, "_run_gene", slow)
+    last = (await sync(box, store))[-1]
+    assert last["scan"]["complete"] and last["attention"] == []
+    # Only the request was asked about again, once.
+    assert len(model.prompts) == 6 and len(model.prompts[-1]["messages"]) == 1
+
+    # Read in one call, they were seen together and nothing is asked twice.
+    both, (_log, other) = _reverse_order_mailbox("ORCH-4412"), pod()
+    both.page = 100
+    model.prompts.clear()
+    await sync(both, other)
+    assert len(model.prompts) == 1
 
 
 @pytest.mark.asyncio
 async def test_a_batch_that_fails_stops_the_others_and_fails_as_itself(monkeypatch):
-    import asyncio
-
     box, (_log, store) = Mailbox(), pod()
     questions(box, 60)
     calls = 0
@@ -2483,6 +3045,21 @@ async def test_summary_only_loads_precomputed_count_under_current_mailbox(
     assert banner["last_synced_at"] == int(NOW)
     assert banner["coverage"]["initial_bootstrap_completed"]
     assert "attention" not in banner
+
+    # What someone else promised is on the list, but it is not waiting on the owner.
+    view = state.MailboxLedger.view
+
+    def with_a_promise(self, now):
+        attention, updates, unverified = view(self, now)
+        promise = attention[0]
+        rows = [{**row, "kind": "follow_up"} for row in promise["obligations"]]
+        attention[0] = {**promise, "kind": "follow_up", "obligations": rows}
+        return attention, updates, unverified
+
+    monkeypatch.setattr(state.MailboxLedger, "view", with_a_promise)
+    frames = await sync(box, store, wall=lambda: NOW)
+    assert len(frames[-1]["attention"]) == 3
+    assert (await summary())["overviewBanner"] == {"needsInput": 2}
     held.credential_id = "replacement"
     with pytest.raises(HTTPException) as error:
         await summary()

@@ -1257,6 +1257,24 @@ def test_finish_settles_predecessors_that_land_during_the_permission_wait():
     assert queue.settled_queue_state(recorded, state)
 
 
+@pytest.mark.parametrize("field", ["entry", "requester", "head", "author", "review", "number"])
+def test_early_permission_cannot_replace_live_member_fields(field):
+    stale = copy.deepcopy(REAL_DECISION)
+    stale["members"][0][field] = "changed"
+    with pytest.raises(queue.Refused, match="current queue members"):
+        run_real_snapshot([M_11163], decision=stale)
+
+
+def test_early_permission_predating_consumer_requires_exact_landed_prefix(monkeypatch):
+    monkeypatch.setenv("QUEUE_ADMISSION_RUN_ID", "42")
+    decision = {**REAL_DECISION, "base": DEV_BEFORE, "members": [
+        {"combined": M_11213}, {"combined": M_11163}, *REAL_DECISION["members"]]}
+    assert run_real_snapshot([M_11163], decision=decision)["members"] == REAL_DECISION["members"]
+    decision["members"][0]["combined"] = "e" * 40
+    with pytest.raises(queue.Refused, match="combined source"):
+        run_real_snapshot([M_11163], decision=decision)
+
+
 def test_finish_without_destination_motion_is_unchanged():
     state = run_real_snapshot([M_11163])
     assert state["base"] == M_11163
@@ -1397,6 +1415,39 @@ def test_pr_run_that_deferred_a_lane_is_never_queue_or_admin_proof(
         assert reasons and reasons[0].startswith("combined_inputs_differ")
 
 
+def test_queue_submitter_releases_runner_and_only_passes_the_main_run_id():
+    import yaml
+
+    root = Path(__file__).resolve().parents[2]
+    jobs = yaml.safe_load((root / ".github/workflows/queue-validation.yml").read_text())["jobs"]
+    submitter = jobs["request-admission"]
+    assert submitter["permissions"] == {"actions": "write", "contents": "read"}
+    assert submitter["outputs"] == {"run_id": "${{ steps.submit.outputs.run_id }}"}
+    assert "environment" not in submitter and "secrets." not in str(submitter)
+    checkout, submit = submitter["steps"]
+    assert checkout["with"]["ref"] == "${{ github.event.merge_group.base_sha }}"
+    assert checkout["with"]["persist-credentials"] is False
+    assert checkout["with"]["path"] == ".queue-authority"
+    assert submit["id"] == "submit"
+    assert ".queue-authority/scripts/ci/dispatch_queue_admission.py" in submit["run"]
+    admission = jobs["admission"]
+    assert admission["needs"] == "request-admission" and "if" not in admission
+    plan = next(step for step in admission["steps"] if step.get("id") == "plan")
+    assert plan["env"]["QUEUE_ADMISSION_RUN_ID"] == "${{ needs.request-admission.outputs.run_id }}"
+    assert "QUEUE_ADMISSION_RUN_ID" not in str(jobs["ci-status"])
+    assert jobs["ci-status"]["steps"][-1]["env"]["QUEUE_AUTHORIZATION_PHASE"] == "finish"
+    for job in (admission, jobs["ci-status"]):
+        combined, base = [step["with"] for step in job["steps"]
+                          if step.get("uses", "").startswith("actions/checkout@")]
+        assert combined["ref"] == "${{ github.event.merge_group.head_sha }}"
+        assert combined["fetch-depth"] == 0
+        assert combined["sparse-checkout"] == "/config/ci-governance.json"
+        assert "/scripts/ci/" in base["sparse-checkout"].splitlines()
+        for inputs in (combined, base):
+            assert inputs["sparse-checkout-cone-mode"] is False
+            assert inputs["persist-credentials"] is False
+
+
 def test_queue_jobs_outlast_the_whole_permission_wait():
     # A shorter job limit cuts the wait off and rejects a PR whose permission was still coming.
     import yaml
@@ -1407,9 +1458,9 @@ def test_queue_jobs_outlast_the_whole_permission_wait():
     jobs = yaml.safe_load((root / ".github/workflows/queue-validation.yml").read_text())["jobs"]
     setup_seconds = 300
     needed = team.AUTHORITY_QUEUE_WAIT_SECONDS + team.AUTHORITY_WAIT_SECONDS + setup_seconds
-    waiting = {name: job["timeout-minutes"] * 60 for name, job in jobs.items() if "timeout-minutes" in job}
-    assert len(waiting) == 2, waiting
-    assert all(limit >= needed for limit in waiting.values()), waiting
+    assert jobs["request-admission"]["timeout-minutes"] == 5
+    for name in ("admission", "ci-status"):
+        assert jobs[name]["timeout-minutes"] * 60 >= needed
 
 
 # Real Dev queue evidence, 2026-12-18. GitHub lists only OPEN PRs in a workflow

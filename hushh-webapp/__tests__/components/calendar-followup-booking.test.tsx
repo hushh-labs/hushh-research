@@ -36,7 +36,7 @@ it("schedules a reviewed follow-up with no vault and retains the dispatch fence"
   expect(calls.execute).toHaveBeenCalledWith("owner", "account-b", request, "proposal-b", "sealed", "firebase", expect.any(Function));
   expect(calls.legacyReview).not.toHaveBeenCalled();
   expect(calls.legacyExecute).not.toHaveBeenCalled();
-  expect(screen.queryByText(/Unlock One/)).toBeNull();
+  expect(screen.queryByText(/Unlock your vault/)).toBeNull();
   expect(calls.track).toHaveBeenCalledExactlyOnceWith("one_calendar_action", { route_id: "one_calendar", action: "booking_create", result: "success" });
 });
 it("never falls back to broad proposal execution when the review token is missing", async () => {

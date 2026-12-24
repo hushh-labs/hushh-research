@@ -2,12 +2,11 @@
 
 [Operations](../README.md) · [CI and releases](../releases/ci.md)
 
-**Status:** Built, off by default | **Intent:** How-To + Reference | **Audience:** All Contributors and Coding Agents
+**Status:** Provisioned and smoke-verified, off by default | **Intent:** How-To + Reference | **Audience:** All Contributors and Coding Agents
 
-When GitHub has no Linux runners free, PR Validation can run its Linux lanes on
-Google Cloud Build instead. Nothing else changes: the same commit, the same
-lanes, the same shards, the same check names and the same pass or fail rules.
-Only the place the compute runs is different.
+When GitHub runners are busy, PR Validation can send its Linux lanes to
+Google Cloud Build. Both backends use the same commit, lanes, shards, check
+names and pass or fail rules.
 
 ## The rules
 
@@ -36,8 +35,8 @@ Only the place the compute runs is different.
 8. **Every build is labelled** with the commit, event, lane, pull request,
    GitHub run and an idempotency key, and links back from the job summary.
 9. **Pull request code on Cloud Build never sees Secret Manager, Cloud Run,
-   Cloud SQL or KMS.** Builds always run as a worker identity that can only
-   write CI logs.
+   Cloud SQL or KMS.** The lane worker can write CI logs and results.
+   Its access to the optional CI image repository is read-only.
 
 ## The switch
 
@@ -45,15 +44,35 @@ Only the place the compute runs is different.
 | --- | --- |
 | unset or `github` | Today's behaviour. The planner steps and `Cloud Build Lanes` are skipped. |
 | `cloudbuild` | Linux lanes run on Cloud Build; their GitHub jobs show as skipped. |
-| `auto` | Cloud Build only while GitHub is short: 8 or more queued Linux jobs, or the oldest waiting over 5 minutes. |
+| `auto` | Use Cloud Build when any Ubuntu load threshold below is met. |
 | `shadow` | Both run. GitHub's result counts; the gate summary compares the two. |
 
-Rollback: set the variable back to `github` (or delete it). The next run uses
+To roll back, set the variable to `github` or delete it. The next run uses
 GitHub runners. Running builds finish or are cancelled with their GitHub run.
 
-Any doubt keeps GitHub: forks and Dependabot (no cloud identity), manual and
-recovery runs, a failed sign-in, an unreadable queue, or Cloud Build above its
-concurrency ceiling.
+Forks, runs without cloud credentials, manual runs and exact-source
+qualifications stay on GitHub. The planner also keeps GitHub if it cannot
+read Cloud Build inventory or if ongoing builds plus selected lanes exceed 24.
+
+### How auto chooses a backend
+
+Use the policy from the trusted base commit. Once that base includes
+[PR #11837](https://github.com/hushh-labs/hushh-research/pull/11837), any one
+of these conditions sends eligible Linux lanes to Cloud Build.
+
+- `queued >= 6` Ubuntu jobs.
+- `oldest >= 120s` for a queued Ubuntu job.
+- `in_progress + queued + planned_lanes > 16`. Each selected Linux shard counts
+  as one lane. Exactly 16 stays on GitHub unless another condition fires.
+
+With 14 Ubuntu jobs running and none queued, 11 incoming lanes bring the
+projected load to 25. Preflight Gate logs the three counts, the oldest wait
+and `compute=cloudbuild` for this example.
+
+The planner samples this repository only, with up to four concurrent requests,
+30 distinct active runs and 100 latest jobs per run. A failed read discards the
+sample and keeps GitHub. Check `ci_compute_backend.auto` in
+`config/ci-governance.json` for the thresholds on an older base.
 
 ```mermaid
 flowchart TB
@@ -86,8 +105,6 @@ running twice and keep stale work from wasting quota.
   the key and is checked again before reuse.
 - **Cancellation parity.** A cancelled GitHub run cancels the builds it started.
   A new head on a pull request cancels that pull request's older builds.
-- **Quota.** Cloud Build allows 30 concurrent builds per project. Above 24 the
-  coordinator stays on GitHub.
 - **Trusted tooling.** The coordinator, the policy, the build config and the lane
   runner come from the base commit. Only the job definition (`ci.yml`) and the
   code under test come from the tested commit, exactly as on GitHub.
@@ -108,7 +125,7 @@ matching success instead of running again. If your access is missing, the
 command stops and says: ask to be added to `developers@hushh.ai`. That group
 membership is the only thing to request; nobody gets individual grants.
 
-Without a terminal, open Cloud Build in the Cloud Console for `hushh-pda-dev`
+Without a terminal, open Cloud Build in the Cloud Console for `hussh-ci-compute`
 with your own Google sign-in to watch builds and read logs.
 
 ## Cost and quota
@@ -119,28 +136,28 @@ with your own Google sign-in to watch builds and read logs.
   pool, 24 builds at 4 CPUs stays under both. On the default pool, 32 CPU
   machines fit only 4 at once and further builds wait in the Cloud Build queue,
   so create the private pool before using the mirror at scale.
-- Logs and results live in `gs://hussh-ci-cloudbuild-logs-dev` for 14 days.
+- Logs and results live in `gs://hussh-ci-cloudbuild-logs-ci` for 14 days.
 
-## One-time setup (needs approval)
+## One-time setup (provisioned)
 
-Nothing here has been applied. A person with project admin rights runs it after
-the founder approves, following the
+The dedicated zero-secret GCP CI compute project `hussh-ci-compute` (project
+number `834516781809`) is provisioned and smoke-verified (build
+`ac4e4636-4da0-4090-8447-3bd2d7f27fe9`). Isolating CI compute in its own
+zero-secret project keeps pull request code away from `hushh-pda-dev`,
+production/UAT secrets, Cloud Run, Cloud SQL, and KMS without changing existing
+triggers on `hushh-pda-dev`. Any future infrastructure or IAM changes still
+follow the
 [safe infra preflight](../../../.agents/skills/repo-operations/references/safe-infra-change-preflight.md).
 Names match `ci_compute_backend` in `config/ci-governance.json`.
 
-**Decide first.** `roles/cloudbuild.builds.editor` lets its holder start builds
-under a default Cloud Build identity, and the default compute identity in
-`hushh-pda-dev` holds `roles/editor`. Before any grant, either use a dedicated
-CI project with no other resources (recommended; change `project` in the
-policy), or enforce the organization policies
-`constraints/cloudbuild.useBuildServiceAccount` and
-`constraints/cloudbuild.useComputeServiceAccount` on `hushh-pda-dev` after
-confirming no existing trigger relies on a default identity. Prove it with a
-negative control: a build without `--service-account` must be refused.
+The worker service account requires both `roles/storage.objectUser` and
+`roles/storage.legacyBucketWriter` strictly on `gs://hussh-ci-cloudbuild-logs-ci`
+(bare `roles/storage.objectCreator` is insufficient for Cloud Build `GCS_ONLY`
+log bucket validation and flushing).
 
 ```bash
-P=hushh-pda-dev; R=us-central1; N=621416509462
-BUCKET=gs://hussh-ci-cloudbuild-logs-dev
+P=hussh-ci-compute; R=us-central1; N=834516781809
+BUCKET=gs://hussh-ci-cloudbuild-logs-ci
 WORKER=hussh-ci-cloudbuild-worker@$P.iam.gserviceaccount.com
 SUBMITTER=hussh-ci-cloudbuild-submitter@$P.iam.gserviceaccount.com
 GROUP=group:developers@hushh.ai
@@ -151,14 +168,18 @@ gcloud storage buckets create "$BUCKET" --project="$P" --location="$R" \
 printf '{"rule":[{"action":{"type":"Delete"},"condition":{"age":14}}]}' > lifecycle.json
 gcloud storage buckets update "$BUCKET" --lifecycle-file=lifecycle.json
 
-# Worker: runs pull request code, may only write logs and results.
+# Worker: runs pull request code; scoped strictly to the CI log bucket.
+# Cloud Build GCS_ONLY log buckets require roles/storage.objectUser plus
+# roles/storage.legacyBucketWriter on the bucket to validate and flush logs.
 gcloud iam service-accounts create hussh-ci-cloudbuild-worker --project="$P"
 gcloud storage buckets add-iam-policy-binding "$BUCKET" \
-  --member="serviceAccount:$WORKER" --role=roles/storage.objectCreator
+  --member="serviceAccount:$WORKER" --role=roles/storage.objectUser
+gcloud storage buckets add-iam-policy-binding "$BUCKET" \
+  --member="serviceAccount:$WORKER" --role=roles/storage.legacyBucketWriter
 
 # Submitter: what PR Validation signs in as.
 gcloud iam service-accounts create hussh-ci-cloudbuild-submitter --project="$P"
-gcloud projects add-iam-policy-binding "$P" \
+gcloud projects add-iam-policy-binding "$P" --condition=None \
   --member="serviceAccount:$SUBMITTER" --role=roles/cloudbuild.builds.editor
 gcloud iam service-accounts add-iam-policy-binding "$WORKER" --project="$P" \
   --member="serviceAccount:$SUBMITTER" --role=roles/iam.serviceAccountUser
@@ -178,7 +199,7 @@ gcloud iam service-accounts add-iam-policy-binding "$SUBMITTER" --project="$P" \
   --member="principalSet://iam.googleapis.com/projects/$N/locations/global/workloadIdentityPools/github-actions-ci-mirror/attribute.repository/hushh-labs/hushh-research"
 
 # Developers: group bindings only, never user: bindings.
-gcloud projects add-iam-policy-binding "$P" --member="$GROUP" --role=roles/cloudbuild.builds.editor
+gcloud projects add-iam-policy-binding "$P" --condition=None --member="$GROUP" --role=roles/cloudbuild.builds.editor
 gcloud iam service-accounts add-iam-policy-binding "$WORKER" --project="$P" \
   --member="$GROUP" --role=roles/iam.serviceAccountUser
 gcloud storage buckets add-iam-policy-binding "$BUCKET" --member="$GROUP" --role=roles/storage.objectViewer
@@ -195,6 +216,44 @@ Do not reuse `github-actions-dev/providers/hushh-research-dev` or
 `github-actions-dev-deployer`: they carry deploy powers and are bound to other
 events. Onboarding a developer means adding them to `developers@hushh.ai` in
 Google Workspace, nothing else.
+
+## Pre-baked CI image (release owner only)
+
+PR #11837 adds a build recipe. The default lane image remains
+`mirror.gcr.io/library/ubuntu:24.04` until a reviewed digest change lands.
+Use a reviewed checkout containing the recipe. Confirm the Artifact Registry
+Docker repository `ci` exists in `hussh-ci-compute`, region `us-central1`.
+Set `CI_IMAGE_PUBLISHER` to the dedicated publisher service account email.
+It needs source read, logging and repository write access. Keep publisher
+credentials and write access out of lane jobs.
+
+From the repository root, run the recipe in Bash. The temporary build context
+contains only the four inputs so repository ignore rules cannot drop the
+bootstrap script or Gradle wrapper.
+
+```bash
+( set -eu; context=$(mktemp -d); trap 'rm -rf "$context"' EXIT
+  cp deploy/ci-base.Dockerfile scripts/ci/cloudbuild-lane-bootstrap.sh \
+    hushh-webapp/android/gradle/wrapper/gradle-wrapper.{jar,properties} "$context/"
+  gcloud builds submit "$context" --project=hussh-ci-compute --region=us-central1 \
+    --service-account="projects/hussh-ci-compute/serviceAccounts/${CI_IMAGE_PUBLISHER:?}" \
+    --config=deploy/ci-base-image.cloudbuild.yaml --format='value(results.images[0].digest)' )
+```
+
+1. Record the successful build ID and returned digest. Smoke-test that exact
+   digest in isolated Web Core, Protocol and Android lanes. Check for
+   `Verified CI base image, skipping package installation.` and compare
+   results and artifacts with the Ubuntu lanes. A missing or stale tool cache
+   triggers normal Ubuntu setup. A successful fallback alone does not prove
+   the image is ready.
+2. After smoke passes, change only `ci_compute_backend.lane_image` in
+   `config/ci-governance.json` through review. Use
+   `us-central1-docker.pkg.dev/hussh-ci-compute/ci/ci-base@sha256:<64 hex digits>`
+   with the returned digest. Never pin a tag. Run
+   `python3 scripts/ci/test_ci_compute_backend.py`.
+3. Compare cold pulls, setup and total elapsed time on equivalent runs.
+   Restore the prior Ubuntu image value through review if results diverge.
+   Changing the image leaves the backend switch and verdict authority intact.
 
 ## Target state and full outage mode
 
@@ -243,10 +302,9 @@ required check by hand.
 - In `cloudbuild` mode the queue cannot reuse a large pull request's receipt,
   because `queue_combined_result.py` expects the lane jobs to have run on
   GitHub. It reruns combined checks instead (safe, slower).
-- Caches always miss on Cloud Build, so the first lanes are slower than GitHub.
+- GitHub Actions caches still miss on Cloud Build. The optional image only
+  preloads tools. Explicit workflow setup steps still run.
 - Artifacts go to the log bucket, not the GitHub run.
-- Tools preinstalled on GitHub's runner image are only covered as far as the
-  bootstrap installs them; the first `shadow` runs are the proof.
 - Pull request code can make its own lane pass on either engine; code review
   and the base-branch tooling are the guard, as today.
 

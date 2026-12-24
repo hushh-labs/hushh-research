@@ -8,7 +8,7 @@ import {
   rememberPrivateConnectorCustody,
   sessionUsesPrivateConnectorCustody,
 } from '@/lib/one/connector-custody';
-import { privateGoogleStatus, privateGoogleAccounts, disconnectPrivateGoogle, disconnectPrivateGoogleAccount, confirmPrivateGoogleAction, requireSharedGoogleExchange, readOwnerConnectorWithWake, PrivateGoogleUnsupportedError, PrivateGoogleAccountListUnsupportedError, type PrivateGoogleAccount } from './private-google-connections';
+import { privateGoogleStatus, privateGoogleAccounts, disconnectPrivateGoogle, disconnectPrivateGoogleAccount, confirmPrivateGoogleAction, cancelPrivateCalendarAction, requireCalendarReviewCancelled, requireSharedGoogleExchange, readOwnerConnectorWithWake, PrivateGoogleUnsupportedError, PrivateGoogleAccountListUnsupportedError, type PrivateGoogleAccount } from './private-google-connections';
 import { privateCalendarEvents } from "./private-google-task-sources";
 import { ApiService } from "@/lib/services/api-service";
 import type { GoogleConnectionStatus } from "@/lib/services/google-connection-service";
@@ -443,7 +443,7 @@ export class GoogleCalendarService {
       body: JSON.stringify({ user_id: userId, account_id: accountId }),
     });
     if (!response.ok)
-      throw await calendarError(response, "Unable to disconnect Calendar.");
+      throw await calendarError(response, "Unable to disconnect Google Calendar.");
     const status = await response.json() as GoogleCalendarStatus;
     if (status.accounts?.some(account => account.account_id === accountId && account.connected)) throw new GoogleCalendarError("Calendar disconnection could not be verified.", null, 502);
     if (!status.accounts && status.connected !== false) throw new GoogleCalendarError("Calendar disconnection could not be verified.", null, 502);
@@ -453,6 +453,23 @@ export class GoogleCalendarService {
   /** Prepare a Board booking through the existing short-lived Calendar proposal ledger. */
   static reviewBoardBooking(params: CalendarBoardBookingInput): Promise<CalendarBoardBookingReview> {
     return reviewBoardBooking(params);
+  }
+
+  /** Expire a Calendar proposal the owner rejected. Resolves only when it can no longer run. */
+  static async cancelProposal(params: {
+    vaultOwnerToken: string;
+    userId: string;
+    proposalId: string;
+  }): Promise<void> {
+    if (await ownerUsesPrivateConnectorCustody(params.userId)) {
+      return cancelPrivateCalendarAction(params.proposalId);
+    }
+    const response = await ApiService.apiFetch(
+      `/api/one/calendar/proposals/${encodeURIComponent(params.proposalId)}`,
+      { method: "DELETE", headers: { Authorization: `Bearer ${params.vaultOwnerToken}` } },
+    );
+    if (!response.ok) throw await calendarError(response, "Unable to cancel this Calendar review.");
+    requireCalendarReviewCancelled((await response.json())?.status);
   }
 
   /** Execute one short-lived Calendar proposal after an owner confirms it. */

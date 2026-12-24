@@ -1,11 +1,21 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   hasActiveLocationActivity,
   resolveCachedAgentMetrics,
+  useOneAgentRosterModel,
 } from "@/components/dashboard/one-agent-roster";
 import type { OneLocationState } from "@/lib/one-location/types";
+import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
+import { clearMarkdownMemory, loadMarkdownMemory } from "@/lib/pkm/markdown-memory";
+import { MEMORY_V2_SLOT } from "@/lib/pkm/memory-slot";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
+
+const summary = vi.hoisted(() => ({ count: null as number | null }));
+vi.mock("@/lib/consent/use-consent-pending-summary-count", () => ({
+  useConsentPendingSummaryCount: () => summary.count,
+}));
 
 function locationState(
   overrides: Partial<OneLocationState> = {},
@@ -23,9 +33,53 @@ function locationState(
   } as OneLocationState;
 }
 
+function loadSavedMemory(userId: string, facts: string) {
+  const markdown = `# memory.md\n\n## Facts\n\n${facts}`;
+  vi.spyOn(PkmDomainResourceService, "getStaleFirst").mockResolvedValue({
+    data: { [MEMORY_V2_SLOT]: { markdown } },
+  } as never);
+  return loadMarkdownMemory({
+    userId,
+    vaultKey: "key",
+    vaultOwnerToken: "token",
+  });
+}
+
 describe("One agent roster live indicators", () => {
   afterEach(() => {
+    clearMarkdownMemory();
     CacheService.getInstance().clear();
+    vi.restoreAllMocks();
+  });
+
+  it("counts saved memories, not every private data attribute", async () => {
+    CacheService.getInstance().set(
+      CACHE_KEYS.PKM_METADATA("u-memory"),
+      { totalAttributes: 460 },
+      60_000,
+    );
+    // Not loaded yet: the roster must not borrow another number.
+    expect(resolveCachedAgentMetrics("u-memory").pkm).toBeUndefined();
+
+    await loadSavedMemory("u-memory", "- Lives in Powai\n- Has a brother\n");
+    expect(resolveCachedAgentMetrics("u-memory").pkm).toEqual({
+      value: "2",
+      label: "saved",
+    });
+  });
+
+  it("follows memory loading and clearing on the mounted roster", async () => {
+    const { result } = renderHook(() =>
+      useOneAgentRosterModel({ capabilityStatusById: {}, userId: "u-live" }),
+    );
+    const pkm = () =>
+      result.current.modes.find((mode) => mode.id === "pkm")?.primaryMetric;
+
+    await act(() => loadSavedMemory("u-live", ""));
+    expect(pkm()).toEqual({ value: "0", label: "saved" });
+
+    act(() => clearMarkdownMemory("u-live"));
+    expect(pkm()).toEqual({ value: "--", label: "checking" });
   });
 
   it("only treats genuine active location sharing as live", () => {
@@ -45,6 +99,25 @@ describe("One agent roster live indicators", () => {
         locationState({ receivedGrants: [{ status: "approved" } as any] }),
       ),
     ).toBe(false);
+  });
+
+  it("updates Access from the live summary, including a resolved zero", () => {
+    CacheService.getInstance().set(CACHE_KEYS.PENDING_CONSENTS("u-access"), [{ id: "old" }], 60_000);
+    const { result, rerender } = renderHook(() =>
+      useOneAgentRosterModel({ userId: "u-access", capabilityStatusById: {} }),
+    );
+    try {
+      summary.count = 2;
+      rerender();
+      expect(result.current.visibleModes[0]).toMatchObject({
+        id: "consent", primaryMetric: { value: "2", label: "requests" },
+      });
+      summary.count = 0;
+      rerender();
+      expect(result.current.visibleModes[0]?.primaryMetric).toEqual({ value: "0", label: "requests" });
+    } finally {
+      summary.count = null;
+    }
   });
 
   it("maps cached Mail attention counts under gmail without leaking consent requests", () => {

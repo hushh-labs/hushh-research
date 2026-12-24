@@ -112,6 +112,7 @@ import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import { Capacitor } from "@capacitor/core";
 import { useNativeNavigationInstalled, useNativeNavigationScrollFollowing } from "@/lib/capacitor/native-navigation";
 import { ObservabilityRouteObserver } from "@/components/observability/route-observer";
+import { AttributionLifecycleBridge } from "@/components/referral/attribution-lifecycle-bridge";
 import { touchSubagentFromPathname } from "@/lib/observability/subagent-email-touch-client";
 import {
   useKaiBottomChromeProgressCssVar,
@@ -336,6 +337,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     pathname: string;
   } | null>(null);
   const deferredHistoryFrameRef = useRef<number | null>(null);
+  const cancelRetainedIntentRef = useRef<(() => void) | null>(null);
   const cancelDeferredRetainedHistory = useCallback(() => {
     if (
       deferredHistoryFrameRef.current !== null &&
@@ -343,6 +345,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     ) {
       window.cancelAnimationFrame(deferredHistoryFrameRef.current);
       deferredHistoryFrameRef.current = null;
+      cancelRetainedIntentRef.current?.();
+      cancelRetainedIntentRef.current = null;
     }
   }, []);
 
@@ -988,7 +992,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       // zero server RSC round-trips while keeping drill-in router trees intact.
       beginRouteTransition(
         href,
-        () => {
+        (markRetainedSwap) => {
           if (
             retainedDeckEnabledRef.current &&
             activeRetainedSlotRef.current !== null &&
@@ -1031,8 +1035,10 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     normalizedTargetPath &&
                   window.location.search === targetUrl.search;
                 if (!alreadyAtTarget) {
+                  const cancelSwap = markRetainedSwap?.();
                   const commitHistory = () => {
                     deferredHistoryFrameRef.current = null;
+                    cancelRetainedIntentRef.current = null;
                     startTransition(() => {
                       if (replace) {
                         window.history.replaceState(null, "", href);
@@ -1042,6 +1048,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     });
                   };
                   if (typeof window.requestAnimationFrame === "function") {
+                    cancelRetainedIntentRef.current = cancelSwap;
                     deferredHistoryFrameRef.current =
                       window.requestAnimationFrame(commitHistory);
                   } else {
@@ -1350,6 +1357,7 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
           <AzureReturnBootRecovery />
           <AuthenticatedFeedStream />
           <ObservabilityRouteObserver />
+          <AttributionLifecycleBridge />
           {/* Session-scoped voice actions ("log me out") live here rather than
               on Profile: a local handler is only offered while it is mounted,
               so a page-scoped registration would make the action depend on
@@ -1376,11 +1384,10 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
 }
 
 /**
- * Every notice drops in at the top centre, on a phone and on a desktop alike, just under the header.
- * It used to sit in the bottom right corner on a desktop, away from where the owner was looking.
+ * Every notice drops in at the top centre of the screen, over the header, on a phone and on a
+ * desktop alike. Only the device safe area sits above it.
  */
-const TOAST_TOP_OFFSET =
-  "calc(max(calc(var(--top-shell-reserved-height, 0px) + var(--top-shell-extension-h, 0px)), calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 16px)) + 12px)";
+const TOAST_TOP_OFFSET = "calc(var(--top-inset, 0px) + 12px)";
 
 function ResponsiveToaster() {
   return (

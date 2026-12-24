@@ -44,7 +44,7 @@ import {
 } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { OneAgentPresence } from "@/components/dashboard/one-agent-presence";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   APP_SHELL_FRAME_CLASSNAME,
 } from "@/components/app-ui/app-page-shell";
@@ -323,6 +323,30 @@ function readTopShellReservedHeight(): number {
     : 0;
 }
 
+const PRIMARY_HEADER = '[data-slot="page-header"][data-page-primary="true"]';
+const HEADER_TARGETS = PRIMARY_HEADER + ", [data-top-chrome-collapse-consumer]";
+
+// React Activity keeps the other panes mounted. Their content cannot move
+// the active header. Only a root change or newly mounted chrome needs a scan.
+export function needsHeaderRefresh(
+  records: MutationRecord[],
+  scrollRoot: HTMLElement | null,
+  header: HTMLElement | null,
+): boolean {
+  if (!scrollRoot?.isConnected || (header && !header.isConnected)) return true;
+  return records.some(({ target, type, addedNodes }) => {
+    if (type === "attributes") return true;
+    if (!(target instanceof Element) || !target.closest("[data-retained-tab-pane]")) return true;
+    if (!scrollRoot.contains(target)) return false;
+    for (const node of addedNodes) {
+      if (node instanceof Element && (node.matches(HEADER_TARGETS) || node.querySelector(HEADER_TARGETS))) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
 function isPrimaryHeaderOutOfView(header: HTMLElement | null): boolean {
   if (!header) return false;
   return header.getBoundingClientRect().bottom <= readTopShellReservedHeight();
@@ -419,7 +443,6 @@ export function AppTopShell(props: AppTopShellProps) {
 }
 
 const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }: AppTopShellProps) {
-  const router = useRouter();
   const rawSearchParams = useSearchParams();
   const overlayFreeSearchString = stripTransientOverlaySearchString(rawSearchParams);
   const searchParams = useMemo(
@@ -548,9 +571,9 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     let scrollRoot = document.querySelector<HTMLElement>(
       '[data-app-scroll-root="true"]',
     );
-    let header = document.querySelector<HTMLElement>(
-      '[data-slot="page-header"][data-page-primary="true"]',
-    );
+    let header: HTMLElement | null = null;
+    const findHeader = () => (scrollRoot?.closest("[data-retained-tab-pane]") ?? document)
+      .querySelector<HTMLElement>(PRIMARY_HEADER);
     let attachedScrollRoot: HTMLElement | null = null;
     let pageObserver: MutationObserver | null = null;
     let refreshFrame: number | null = null;
@@ -688,9 +711,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     };
 
     const refreshHeader = () => {
-      header = document.querySelector<HTMLElement>(
-        '[data-slot="page-header"][data-page-primary="true"]',
-      );
+      header = findHeader();
       collectConsumers();
       updateHeaderVisibility();
     };
@@ -725,8 +746,8 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     // its scroll root when the fallback resolves. Watch the stable shell
     // parent so the scroll listener follows that replacement without making
     // the Profile/top chrome effect restart for every pathname change.
-    const scheduleHeaderRefresh = () => {
-      if (refreshFrame !== null) return;
+    const scheduleHeaderRefresh = (records: MutationRecord[]) => {
+      if (refreshFrame !== null || !needsHeaderRefresh(records, scrollRoot, header)) return;
       refreshFrame = window.requestAnimationFrame(() => {
         refreshFrame = null;
         const nextScrollRoot = document.querySelector<HTMLElement>(
@@ -738,9 +759,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
         }
         const previous = header;
         if (!header?.isConnected) {
-          header = document.querySelector<HTMLElement>(
-            '[data-slot="page-header"][data-page-primary="true"]',
-          );
+          header = findHeader();
         }
         const now = Date.now();
         // Recompute on any identity change, including present -> null, so
@@ -790,7 +809,9 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       });
       window.addEventListener("resize", updateHeaderVisibility);
 
-      if (!header) {
+      window.clearTimeout(retryTimer);
+      retryTimer = 0;
+      if (!header && !scrollRoot?.closest("[data-retained-tab-pane]")) {
         retryFindHeader();
       }
 
@@ -801,6 +822,8 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
         scrollRoot ??
         document.body;
       pageObserver.observe(observationRoot, {
+        // Peer selection can be an attribute-only commit with no child changes.
+        attributeFilter: ["data-app-scroll-root"],
         childList: true,
         subtree: true,
       });
@@ -920,6 +943,15 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     null,
   );
 
+  const openPersonaRoute = useCallback((href: string) => {
+    requestInternalAppNavigation({
+      href,
+      scroll: true,
+      source: "tap",
+      feedback: "selection",
+    });
+  }, []);
+
   const handlePersonaSelect = useCallback(
     async (target: Persona) => {
       const nextRoute = routeForPersona({
@@ -951,7 +983,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
 
       if (target === activePersona) {
         if (pathname === ROUTES.RIA_ONBOARDING && target === "investor") {
-          router.push(nextRoute);
+          openPersonaRoute(nextRoute);
         }
         return;
       }
@@ -959,7 +991,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       if (target === "ria" && riaCapability !== "switch") {
         setSwitchingPersona(target);
         trackRiaExistingSessionEntry();
-        router.push(nextRoute);
+        openPersonaRoute(nextRoute);
         return;
       }
 
@@ -973,7 +1005,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
         if (target === "ria") {
           trackRiaExistingSessionEntry();
         }
-        router.push(nextRoute);
+        openPersonaRoute(nextRoute);
       } catch (error) {
         console.error("[TopAppBar] Failed to switch persona:", error);
         trackEvent("persona_switched", {
@@ -989,10 +1021,10 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       activePersona,
       lastKaiPath,
       lastRiaPath,
+      openPersonaRoute,
       pathname,
       riaCapability,
       riaEntryRoute,
-      router,
       switchPersona,
     ],
   );

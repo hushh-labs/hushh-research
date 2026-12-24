@@ -1,7 +1,7 @@
 "use client";
 
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
-import { DisconnectRowIcon, GmailAgentIcon, MemoryAgentIcon, SyncRowIcon } from "@/components/icons/agents";
+import { DisconnectRowIcon, GmailAgentIcon, SyncRowIcon } from "@/components/icons/agents";
 
 /** The Mail workspace retains connection, authorization and operation ownership. */
 export function MailActionsGroup({
@@ -9,43 +9,37 @@ export function MailActionsGroup({
   needsReauthentication,
   configured,
   busy,
-  onSync,
   onConnect,
   onRefresh,
-  onOpenReceipts,
+  onOpenMail,
   onDisconnect,
 }: {
   connected: boolean;
   needsReauthentication: boolean;
   configured: boolean;
   busy: boolean;
-  onSync: () => void;
   onConnect: () => void;
   onRefresh: () => void;
-  onOpenReceipts: () => void;
+  onOpenMail: () => void;
   onDisconnect: () => void;
 }) {
   return (
     <SettingsGroup title="Actions" rowSizing="uniform" testId="mail-actions-group">
-      {connected ? (
-        <SettingsRow icon={SyncRowIcon} iconTone="capability" title="Sync now"
-          description="Fetch new receipt mail messages and refresh extracted records."
-          disabled={busy} chevron onClick={onSync} />
-      ) : (
+      {connected ? null : (
         <SettingsRow icon={GmailAgentIcon} iconTone="capability"
-          title={needsReauthentication ? "Reconnect Mail" : "Connect Mail"}
-          description="Review Mail data use, then authorize read-only receipt sync."
+          title={needsReauthentication ? "Reconnect Gmail" : "Connect Gmail"}
+          description="Review Mail data use, then connect."
           disabled={busy || !configured} chevron onClick={onConnect} />
       )}
       <SettingsRow icon={SyncRowIcon} iconTone="capability" title="Refresh status"
-        description="Re-check your Mail connection, sync status, and inbox details."
+        description="Re-check your Gmail connection and inbox details."
         disabled={busy} chevron onClick={onRefresh} />
-      <SettingsRow icon={MemoryAgentIcon} iconTone="capability" title="Open receipts"
-        description="Review synced receipts, merchants, and extracted totals."
-        chevron onClick={onOpenReceipts} />
+      <SettingsRow icon={GmailAgentIcon} iconTone="capability" title="Open Mail"
+        description="See your overview and follow-ups."
+        chevron onClick={onOpenMail} />
       {connected ? (
-        <SettingsRow icon={DisconnectRowIcon} iconTone="capability" title="Disconnect Mail"
-          description="Revoke Mail, stop future syncs, and delete Mail receipt data."
+        <SettingsRow icon={DisconnectRowIcon} iconTone="capability" title="Disconnect Gmail"
+          description="Stop Mail access and delete Mail data kept by Hussh."
           tone="destructive" disabled={busy} chevron onClick={onDisconnect} />
       ) : null}
     </SettingsGroup>

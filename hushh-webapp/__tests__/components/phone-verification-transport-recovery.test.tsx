@@ -134,7 +134,7 @@ describe("in-place deletion of the account linked to the number", () => {
     await screen.findByRole("heading", { name: "Delete the account linked to ••01?" });
     expect(screen.queryByRole("textbox", { name: "Verification code" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await screen.findByRole("heading", { name: "This number is linked to another account" });
+    await screen.findByRole("heading", { name: "Number already linked" });
     expect(cancel).toHaveBeenCalledExactlyOnceWith("op-1");
     fireEvent.click(screen.getByRole("button", { name: "Delete my previous account" }));
     fireEvent.click(await screen.findByRole("checkbox", { name: "I understand this can’t be undone." }));
@@ -145,7 +145,7 @@ describe("in-place deletion of the account linked to the number", () => {
     // Check again requests observation of the original operation, not confirmation replay.
     expect(confirmLinkedDeletion).toHaveBeenLastCalledWith({ operationId: "op-1", phoneNumber: "+16505550101", testCode: undefined, recheck: true });
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
-    await screen.findByRole("heading", { name: "This number is linked to another account" });
+    await screen.findByRole("heading", { name: "Number already linked" });
     expect(flow.onCompleted).not.toHaveBeenCalled();
   });
 

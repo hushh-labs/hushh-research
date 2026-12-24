@@ -24,15 +24,18 @@ import time
 from collections import deque
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
+from contextvars import ContextVar
 from typing import Any, Literal
 
 from hushh_mcp.services.chat_key import MAX_BINDING_SECONDS, current_request_chat_key
+from hushh_mcp.services.pod_subject_work import CURRENT_SUBJECT, ends_on_revoke
 
 _PRODUCERS: set[asyncio.Task[None]] = set()
 _OWNED_PRODUCERS: dict[tuple[str, str], asyncio.Task[None]] = {}
 _ACTIVE_HUBS: dict[tuple[str, str], _ActiveTurnHub] = {}
 _OWNER_EVENT_SUBSCRIBERS: dict[str, set[asyncio.Queue[bytes]]] = {}
 _DRAIN_TASK: asyncio.Task[int] | None = None
+_CURRENT_HUB: ContextVar[_ActiveTurnHub | None] = ContextVar("pod_chat_turn", default=None)
 
 _STOP_HANDOFF_SECONDS = 15.0
 _STOP_SETTLE_TIMEOUT_SECONDS = 2.5
@@ -44,6 +47,9 @@ _MAX_REPLAY_BYTES = 2 * 1024 * 1024
 _MAX_OBSERVER_FRAMES = 512
 _MAX_OBSERVER_BYTES = 2 * 1024 * 1024
 _MAX_OBSERVERS_PER_TURN = 8
+# A connection can die without telling the server. Once another reader follows
+# the turn, one that takes nothing for this long is dropped instead of blocking it.
+_STALLED_PRIMARY_SECONDS = 5.0
 _MAX_OWNER_EVENT_SUBSCRIBERS = 16
 _OWNER_EVENT_KEEPALIVE_SECONDS = 25.0
 # GKE Spot gives a preempted pod about 25 s and Cloud Run 10 s after SIGTERM;
@@ -146,6 +152,25 @@ async def stop_active_turn(
     return status
 
 
+def step_started(step_id: str) -> None:
+    """The running turn started a step that can change something outside this chat."""
+    hub = _CURRENT_HUB.get()
+    if hub is not None:
+        hub.open_steps.add(step_id)
+
+
+def step_finished(step_id: str) -> None:
+    hub = _CURRENT_HUB.get()
+    if hub is not None:
+        hub.open_steps.discard(step_id)
+
+
+def step_may_have_finished(owner: str, conversation: str) -> bool:
+    """True when ending this turn now cannot prove that its running step did nothing."""
+    hub = _ACTIVE_HUBS.get((owner, conversation))
+    return hub is not None and bool(hub.open_steps)
+
+
 def active_owner_conversations(owner: str) -> list[dict[str, Any]]:
     """Return active live turns owned by ``owner`` (metadata only; no message text)."""
     active: list[dict[str, Any]] = []
@@ -188,7 +213,10 @@ def _notify_owner_event(owner: str, event_name: str, payload: dict[str, Any]) ->
 
 
 async def subscribe_owner_run_events(
-    owner: str, *, keepalive_seconds: float = _OWNER_EVENT_KEEPALIVE_SECONDS
+    owner: str,
+    *,
+    keepalive_seconds: float = _OWNER_EVENT_KEEPALIVE_SECONDS,
+    subject_id: str = "",
 ) -> AsyncGenerator[bytes, None]:
     """Stream lightweight per-owner turn start/finish events for cross-device mirroring."""
     subscribers = _OWNER_EVENT_SUBSCRIBERS.setdefault(owner, set())
@@ -199,14 +227,24 @@ async def subscribe_owner_run_events(
         return
     queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=32)
     subscribers.add(queue)
+
+    def close() -> None:
+        while not queue.empty():
+            queue.get_nowait()
+        queue.put_nowait(b"")
+
     try:
-        yield _encode_owner_event("snapshot", {"active": active_owner_conversations(owner)})
-        while True:
-            try:
-                frame = await asyncio.wait_for(queue.get(), timeout=keepalive_seconds)
-                yield frame
-            except TimeoutError:
-                yield b": keepalive\n\n"
+        with ends_on_revoke(subject_id, close):
+            if queue.empty():
+                yield _encode_owner_event("snapshot", {"active": active_owner_conversations(owner)})
+            while True:
+                try:
+                    frame = await asyncio.wait_for(queue.get(), timeout=keepalive_seconds)
+                    if not frame:
+                        return
+                    yield frame
+                except TimeoutError:
+                    yield b": keepalive\n\n"
     finally:
         subscribers.discard(queue)
         if not subscribers:
@@ -223,7 +261,7 @@ class _SubscriberQueue:
         self.max_bytes = max_bytes
         self.wake, self.room = asyncio.Event(), asyncio.Event()
 
-    async def publish_primary(self, frame: bytes) -> None:
+    async def publish_primary(self, frame: bytes, *, has_other_reader: Callable[[], bool]) -> None:
         if not self.attached:
             return
         if len(frame) > self.max_bytes:
@@ -232,7 +270,11 @@ class _SubscriberQueue:
             len(self.frames) >= self.max_frames or self.bytes + len(frame) > self.max_bytes
         ):
             self.room.clear()
-            await self.room.wait()
+            try:
+                await asyncio.wait_for(self.room.wait(), timeout=_STALLED_PRIMARY_SECONDS)
+            except TimeoutError:
+                if has_other_reader():
+                    self.drop()
         if self.attached:
             self.frames.append(frame)
             self.bytes += len(frame)
@@ -263,6 +305,13 @@ class _SubscriberQueue:
         self.frames.append(frame)
         self.bytes += len(frame)
         self.wake.set()
+
+    def drop(self) -> None:
+        """End a reader that stopped reading. If it is alive, it can rejoin from the replay."""
+        self.attached = False
+        self.frames.clear()
+        self.bytes = 0
+        self.finish()
 
     def finish(self) -> None:
         self.finished = True
@@ -313,6 +362,8 @@ class _ActiveTurnHub:
         self.terminated = False
         self.terminal_emitted = False
         self.stop_requested = False
+        self.revoked = False
+        self.open_steps: set[str] = set()
         self.settling = False
         self.task: asyncio.Task[None] | None = None
         self.started_at = time.time()
@@ -345,17 +396,20 @@ class _ActiveTurnHub:
         self.replay.append(frame)
         self.replay_bytes += len(frame)
 
-    async def publish(self, frame: bytes) -> None:
+    async def publish(self, frame: bytes, *, primary_only: bool = False) -> None:
         if len(frame) > _MAX_BYTES:
             raise RuntimeError("Pod chat frame exceeds its transport bound.")
         if self.terminated:
             return
-        self._record_replay(frame)
+        if not primary_only:
+            self._record_replay(frame)
+            # Before waiting on the primary: a reader that joins during that wait
+            # already has this frame in its replay and must not get it twice.
+            for observer in list(self.observers):
+                if not observer.push_observer(frame):
+                    self.observers.discard(observer)
         if self.primary.attached:
-            await self.primary.publish_primary(frame)
-        for observer in list(self.observers):
-            if not observer.push_observer(frame):
-                self.observers.discard(observer)
+            await self.primary.publish_primary(frame, has_other_reader=lambda: bool(self.observers))
 
     def fail(self, frame: bytes) -> None:
         if self.terminated:
@@ -397,8 +451,10 @@ class _ActiveTurnHub:
             observer.finish()
         self.observers.clear()
 
-    def attach_observer(self) -> AsyncGenerator[bytes, None] | None:
-        if self.finished or len(self.observers) >= _MAX_OBSERVERS_PER_TURN:
+    def attach_observer(self, subject_id: str = "") -> AsyncGenerator[bytes, None] | None:
+        # A truncated replay would show an answer with a hole in it. The reader
+        # waits for the saved answer instead.
+        if self.finished or self.replay_truncated or len(self.observers) >= _MAX_OBSERVERS_PER_TURN:
             return None
         observer = _SubscriberQueue(
             is_primary=False,
@@ -408,15 +464,21 @@ class _ActiveTurnHub:
         snapshot = list(self.replay)
         self.observers.add(observer)
 
+        def close() -> None:
+            snapshot.clear()
+            observer.frames.clear()
+            observer.finish()
+
         async def _stream() -> AsyncGenerator[bytes, None]:
             try:
-                for frame in snapshot:
-                    yield frame
-                async with aclosing(
-                    observer.read(on_detach=lambda: self.observers.discard(observer))
-                ) as live:
-                    async for frame in live:
+                with ends_on_revoke(subject_id, close):
+                    for frame in snapshot:
                         yield frame
+                    async with aclosing(
+                        observer.read(on_detach=lambda: self.observers.discard(observer))
+                    ) as live:
+                        async for frame in live:
+                            yield frame
             finally:
                 self.observers.discard(observer)
 
@@ -424,13 +486,13 @@ class _ActiveTurnHub:
 
 
 def attach_pod_chat_frames(
-    owner_id: str, conversation_id: str
+    owner_id: str, conversation_id: str, *, subject_id: str = ""
 ) -> tuple[str, AsyncGenerator[bytes, None]] | None:
     """Attach a live mirror observer to an in-flight turn for ``(owner_id, conversation_id)``."""
     hub = _ACTIVE_HUBS.get((owner_id, conversation_id))
     if hub is None or hub.finished:
         return None
-    stream = hub.attach_observer()
+    stream = hub.attach_observer(subject_id)
     if stream is None:
         return None
     return hub.transport, stream
@@ -449,6 +511,8 @@ async def stream_pod_chat_frames[Event](
     restart_frame: Callable[[], bytes] | None = None,
     stop_frame: Callable[[], bytes] | None = None,
     is_settling: Callable[[Event], bool] | None = None,
+    primary_only: Callable[[], bool] | None = None,
+    subject_id: str = "",
 ) -> AsyncGenerator[bytes, None]:
     """Keep preparation, timeout, detach, live mirroring, and settlement on one owner lane."""
     if pod_chat_draining():
@@ -493,6 +557,15 @@ async def stream_pod_chat_frames[Event](
     retained = holder.retain() if holder is not None else False
     timeout = holder.remaining_seconds if holder is not None else MAX_BINDING_SECONDS
 
+    def end_for_revoke() -> bool:
+        # A finished answer keeps saving, as for Stop, behind its own access checks.
+        if hub.settling or hub.stop_requested or hub.task is None:
+            return False
+        hub.revoked = hub.stop_requested = True
+        hub.begin_handoff(_STOP_HANDOFF_SECONDS)
+        hub.task.cancel()
+        return bool(hub.open_steps)
+
     async def produce() -> None:
         try:
             async with asyncio.timeout(timeout), aclosing(open_source()) as stream:
@@ -501,14 +574,29 @@ async def stream_pod_chat_frames[Event](
                     hub.started = True
                     if is_settling is not None and is_settling(event):
                         hub.settling = True
-                    if is_terminal(event):
+                    terminal = is_terminal(event)
+                    if terminal:
                         hub.settling = True
                         hub.terminal_emitted = True
                         hub.begin_handoff(_TERMINAL_HANDOFF_SECONDS)
                     frame = encode(event)
                     if frame:
-                        await hub.publish(frame)
+                        await hub.publish(
+                            frame,
+                            primary_only=not terminal
+                            and primary_only is not None
+                            and primary_only(),
+                        )
         except asyncio.CancelledError:
+            if hub.revoked:
+                from hushh_mcp.runtime_providers.managed_text import ManagedTextAuthorityError
+
+                hub.fail(
+                    error_frame(
+                        ManagedTextAuthorityError("Current owner invocation authority ended")
+                    )
+                )
+                return
             if hub.stop_requested:
                 hub.terminate_for_stop()
                 return
@@ -516,6 +604,12 @@ async def stream_pod_chat_frames[Event](
         except Exception as exc:
             logger.warning("pod_chat.stream_failed err=%s", type(exc).__name__)
             hub.fail(error_frame(exc))
+
+    async def produce_for_subject() -> None:
+        _CURRENT_HUB.set(hub)
+        CURRENT_SUBJECT.set(subject_id)
+        with ends_on_revoke(subject_id, end_for_revoke):
+            await produce()
 
     def settled(task: asyncio.Task[None]) -> None:
         if retained and holder is not None:
@@ -535,7 +629,7 @@ async def stream_pod_chat_frames[Event](
         )
 
     _ACTIVE_HUBS[key] = hub
-    producer = asyncio.create_task(produce())
+    producer = asyncio.create_task(produce_for_subject())
     hub.task = producer
     _PRODUCERS.add(producer)
     _OWNED_PRODUCERS[key] = producer

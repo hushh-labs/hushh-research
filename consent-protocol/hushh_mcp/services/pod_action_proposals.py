@@ -20,6 +20,7 @@ calls a provider and nothing here logs a payload.
 from __future__ import annotations
 
 import copy
+import hashlib
 import logging
 import os
 import secrets
@@ -66,6 +67,37 @@ def _open_send(state: dict[str, dict[str, Any]], owner: str, binding: str) -> di
         ):
             return saved
     return None
+
+
+def _draft_key(proposal: dict[str, Any]) -> str:
+    """The one draft a send belongs to. The card and a typed confirmation share it."""
+    return str((proposal.get("payload") or {}).get("draft_key") or proposal["proposalId"])
+
+
+def draft_message_id(draft_key: str) -> str:
+    """One Message-ID for every copy of a draft, so a lost answer can be checked in Sent."""
+    return f"<{hashlib.sha256(draft_key.encode()).hexdigest()[:32]}@mail.hussh.si>"
+
+
+def _draft_outcome(
+    state: dict[str, dict[str, Any]], owner: str, key: str
+) -> Literal["sent", "outcome_unknown"] | None:
+    """Whether any send of this draft reached Gmail, or may have. Failed and expired did not."""
+    found: Literal["outcome_unknown"] | None = None
+    for entry in state.values():
+        saved: dict[str, Any] = entry["proposal"]
+        if (
+            saved.get("ownerId") != owner
+            or saved.get("kind") != "gmail_mailbox"
+            or (saved.get("payload") or {}).get("action") not in {"send_email", "send_draft"}
+            or _draft_key(saved) != key
+        ):
+            continue
+        if entry["status"] == "executed":
+            return "sent"
+        if entry["status"] in (STATUS_EXECUTING, STATUS_UNCERTAIN):
+            found = "outcome_unknown"
+    return found
 
 
 DEFAULT_TTL_S = 600
@@ -161,6 +193,14 @@ def _decode_checkpoint(saved: Any, hushh_id: str) -> dict[str, dict[str, Any]]:
             raise ValueError("state")
         state[proposal_id] = entry
     return state
+
+
+class DraftAlreadyHandled(RuntimeError):
+    """This draft went out, or may have, under another proposal. Never send it again."""
+
+    def __init__(self, outcome: Literal["sent", "outcome_unknown"]) -> None:
+        super().__init__(outcome)
+        self.outcome = outcome
 
 
 class ProposalStoreUnavailable(RuntimeError):
@@ -278,6 +318,28 @@ class PodActionProposalStore:
         )
         return {"proposal_id": proposal_id, "expires_at_ms": expires_at_ms}
 
+    async def draft_outcome(
+        self, *, owner_id: str, draft_key: str
+    ) -> Literal["sent", "outcome_unknown"] | None:
+        """What already happened to this draft, whichever path sent it."""
+        state, _ = await self._snapshot(self._log())
+        return _draft_outcome(state, owner_id, draft_key)
+
+    async def chat_draft_key(self, *, owner_id: str, envelope: str) -> str:
+        """The live chat draft with exactly these contents, for an app that sends no key."""
+        state, _ = await self._snapshot(self._log())
+        now = int(self._clock() * 1000)
+        for entry in reversed(state.values()):
+            saved = entry["proposal"]
+            if (
+                saved.get("ownerId") == owner_id
+                and saved.get("kind") == "gmail_mailbox"
+                and (saved.get("payload") or {}).get("envelope_sha256") == envelope
+                and int(saved.get("expiresAtMs") or 0) > now
+            ):
+                return _draft_key(saved)
+        return ""
+
     async def email_send_status(
         self, *, proposal_id: str, owner_id: str
     ) -> Optional[EmailSendStatus]:
@@ -339,11 +401,12 @@ class PodActionProposalStore:
             or proposal.get("ownerId") != owner_id
             or proposal.get("kind") != "gmail_mailbox"
             or payload.get("action") != "send_email"
-            or not payload.get("rfc_id")
         ):
             return None
+        bound = ("mailbox", "google_sub", "credential_id", "thread_id", "review_hash")
         return copy.deepcopy(
-            {k: payload[k] for k in ("mailbox", "google_sub", "rfc_id", "thread_id", "review_hash")}
+            {k: payload.get(k) for k in bound}
+            | {"rfc_id": payload.get("rfc_id") or draft_message_id(_draft_key(proposal))}
         )
 
     async def calendar_reply_status(self, *, proposal_id: str, owner_id: str) -> dict | None:
@@ -404,10 +467,45 @@ class PodActionProposalStore:
         peeked: dict[str, Any] = copy.deepcopy(proposal.get("payload") or {})
         return peeked
 
+    async def supersede(
+        self, *, proposal_id: str, owner_id: str, kind: str, expire: bool = True
+    ) -> Optional[str]:
+        """Expire a pending proposal the owner has replaced; returns its final status.
+
+        Never touches a proposal that is executing or settled. With ``expire=False``
+        it only reports the status.
+        """
+        from hushh_mcp.services.pod_commit_log import PodLogConflict  # noqa: PLC0415
+
+        log = self._log()
+        for _ in range(_ATTEMPTS):
+            state, last_seq = await self._snapshot(log)
+            held = state.get(proposal_id)
+            if held is None:
+                return None
+            proposal = held["proposal"]
+            if proposal.get("ownerId") != owner_id or proposal.get("kind") != kind:
+                return None
+            if held["status"] != STATUS_PENDING or not expire:
+                return str(held["status"])
+            try:
+                await log.append(
+                    SETTLED_KIND,
+                    self._settled(proposal_id, STATUS_EXPIRED),
+                    expected_seq=last_seq,
+                )
+            except PodLogConflict:
+                continue
+            return STATUS_EXPIRED
+        raise ProposalStoreUnavailable("the earlier proposal could not be replaced")
+
     async def claim(
         self, *, proposal_id: str, owner_id: str, kind: str, review_hash: str | None = None
     ) -> Optional[dict]:
-        """Move a live pending proposal to ``executing``; its payload, or None."""
+        """Move a live pending proposal to ``executing``; its payload, or None.
+
+        Raises ``DraftAlreadyHandled`` when another proposal already sent the same draft.
+        """
         from hushh_mcp.services.pod_commit_log import PodLogConflict  # noqa: PLC0415
 
         log = self._log()
@@ -429,6 +527,9 @@ class PodActionProposalStore:
                 or int(proposal.get("expiresAtMs") or 0) <= int(self._clock() * 1000)
             ):
                 return None
+            outcome = _draft_outcome(state, owner_id, _draft_key(proposal))
+            if outcome:
+                raise DraftAlreadyHandled(outcome)
             try:
                 await log.append(
                     SETTLED_KIND,
@@ -743,9 +844,11 @@ __all__ = [
     "KINDS",
     "RECORD_KIND",
     "SETTLED_KIND",
+    "DraftAlreadyHandled",
     "PodActionProposalStore",
     "ProposalStoreUnavailable",
     "bind_pod_action_proposals",
+    "draft_message_id",
     "kind_of",
     "pod_action_proposals",
 ]

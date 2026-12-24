@@ -93,7 +93,7 @@ export function CalendarConnectHero({
         data-voice-action-id={
           journeyVariant === "onboarding" ? "setup.connect_calendar" : undefined
         }
-        data-voice-label="Connect Calendar"
+        data-voice-label="Connect Google Calendar"
         data-voice-purpose="starts Google Calendar authorization from this Calendar agent."
       >
         Connect your calendar

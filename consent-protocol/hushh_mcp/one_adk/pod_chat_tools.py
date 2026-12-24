@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import logging
 import re
 import secrets
 from collections.abc import Awaitable, Callable
@@ -31,20 +30,18 @@ from hushh_mcp.one_adk.history_descriptors import (
 )
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.runtime_settings import pod_mode
+from hushh_mcp.services.pod_memory_document import MemoryDeletionFence, current_deletion_fence
 
 _CONVERSATION_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,256}$")
 _ONE_APP_NAME = "hussh_one"
 _FENCED_TITLE = "Conversation"
 #: The fence could not be read. Chat discovery then shows nothing rather than risk
 #: bringing a deleted fact back.
-_FENCE_UNAVAILABLE: Any = object()
 _FENCE_UNAVAILABLE_RESULT: dict[str, str] = {
     "status": "unavailable",
     "code": "MEMORY_DELETION_FENCE_UNAVAILABLE",
     "message": "Chat history is unavailable right now. Try again shortly.",
 }
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -148,8 +145,13 @@ def _unresolved_role() -> dict[str, str]:
     }
 
 
-def _visible_chat_rows(session: Any, events: list[Any]) -> list[dict[str, str]]:
-    """Only complete, visible, owner-local messages may cross chat boundaries."""
+def _visible_chat_rows(
+    session: Any, events: list[Any], deletion_fence: MemoryDeletionFence | None
+) -> list[dict[str, str]]:
+    """Only complete, visible, owner-local messages may cross chat boundaries.
+
+    The fence has no default, so no reader can forget to hide what the owner deleted.
+    """
     from hushh_mcp.one_adk.consent_redaction import redaction_for_history
     from hushh_mcp.one_adk.conversation_search import _visible_text
     from hushh_mcp.one_adk.history_projection import project_conversation_history
@@ -177,6 +179,7 @@ def _visible_chat_rows(session: Any, events: list[Any]) -> list[dict[str, str]]:
         {"id": row["id"], "role": row["role"], "text": text}
         for row in history["messages"]
         if (text := _visible_text(row))
+        and not (deletion_fence is not None and deletion_fence.matches_text(text))
     ]
 
 
@@ -192,10 +195,14 @@ def _discovery_session(session: Any, rows: list[dict[str, str]]) -> Any:
     return session.model_copy(update={"events": safe, "state": state})
 
 
-def _chat_tool_title(session: Any) -> str:
-    if session.state.get("hussh:thread_title"):
-        return _session_title(session)
-    return _session_title(_discovery_session(session, _visible_chat_rows(session, session.events)))
+def _chat_tool_title(session: Any, deletion_fence: MemoryDeletionFence | None) -> str:
+    if not session.state.get("hussh:thread_title"):
+        rows = _visible_chat_rows(session, session.events, deletion_fence)
+        session = _discovery_session(session, rows)
+    title = _session_title(session)
+    if deletion_fence is not None and deletion_fence.matches_text(title):
+        return _FENCED_TITLE
+    return title
 
 
 def _session_summary(
@@ -254,8 +261,8 @@ async def list_chats(
         return err or {"status": "unavailable", "code": "POD_CHAT_SESSIONS_UNAVAILABLE"}
     bounded_limit = max(1, min(int(limit or 20), 50))
     current_id = str(tool_context.state.get("hussh:conversation_id") or "")
-    deletion_fence = await _resolve_deletion_fence(access.owner_id)
-    if deletion_fence is _FENCE_UNAVAILABLE:
+    deletion_fence = await current_deletion_fence(access.owner_id)
+    if deletion_fence is not None and deletion_fence.unreadable:
         return dict(_FENCE_UNAVAILABLE_RESULT)
     response = await access.sessions.list_sessions(app_name=_ONE_APP_NAME, user_id=access.owner_id)
     sessions = recent_chats(
@@ -271,47 +278,12 @@ async def list_chats(
                 session,
                 current_id=current_id,
                 access=access,
-                rows=_fenced_rows(session, deletion_fence),
+                rows=_visible_chat_rows(session, session.events, deletion_fence),
                 deletion_fence=deletion_fence,
             )
             for session in sessions
         ],
     }
-
-
-async def _resolve_deletion_fence(owner_id: str) -> Any:
-    """Resolve the owner's memory deletion fence so search_chats never resurrects deleted facts."""
-    import asyncio
-    import os
-
-    from hushh_mcp.services.pod_memory_document import (
-        get_cached_deletion_fence,
-        load_memory_deletion_fence,
-    )
-
-    cached = get_cached_deletion_fence(owner_user_id=owner_id)
-    if cached is not None:
-        return cached
-    hushh_id = (os.environ.get("HUSSH_ID") or "").strip()
-    if not hushh_id:
-        return None
-    try:
-        from hushh_mcp.services.pod_memory_service import _resolve_log
-
-        log = await asyncio.to_thread(_resolve_log)
-        if log is None:
-            return None
-        return await load_memory_deletion_fence(log, hushh_id=hushh_id, owner_user_id=owner_id)
-    except Exception:  # noqa: BLE001 - an unreadable fence must not reopen deleted facts
-        logger.warning("pod_chat_tools.deletion_fence_unavailable")
-        return _FENCE_UNAVAILABLE
-
-
-def _fenced_rows(session: Any, deletion_fence: Any) -> list[dict[str, str]]:
-    rows = _visible_chat_rows(session, session.events)
-    if deletion_fence is None:
-        return rows
-    return [row for row in rows if not deletion_fence.matches_text(row["text"])]
 
 
 def _fenced_summary(
@@ -352,8 +324,8 @@ async def search_chats(
     bounded_limit = max(1, min(int(limit or 10), 20))
     folded = clean_query.casefold()
     current_id = str(tool_context.state.get("hussh:conversation_id") or "")
-    deletion_fence = await _resolve_deletion_fence(access.owner_id)
-    if deletion_fence is _FENCE_UNAVAILABLE:
+    deletion_fence = await current_deletion_fence(access.owner_id)
+    if deletion_fence is not None and deletion_fence.unreadable:
         return dict(_FENCE_UNAVAILABLE_RESULT)
 
     response = await access.sessions.list_sessions(app_name=_ONE_APP_NAME, user_id=access.owner_id)
@@ -366,7 +338,7 @@ async def search_chats(
     for session in sessions:
         if len(matches) >= bounded_limit:
             break
-        rows = _fenced_rows(session, deletion_fence)
+        rows = _visible_chat_rows(session, session.events, deletion_fence)
         summary = _fenced_summary(
             session,
             current_id=current_id,
@@ -451,7 +423,8 @@ async def rename_chat(
         title_revision,
     )
 
-    previous_title = _chat_tool_title(existing)
+    deletion_fence = await current_deletion_fence(access.owner_id)
+    previous_title = _chat_tool_title(existing, deletion_fence)
     try:
         updated = await access.sessions.set_title(
             app_name=_ONE_APP_NAME,
@@ -468,11 +441,11 @@ async def rename_chat(
             "message": "That conversation could not be found.",
         }
     await access.require_access()
-    new_title = _chat_tool_title(updated)
+    new_title = _chat_tool_title(updated, None)  # The owner's own words, typed just now.
     revision = title_revision(updated)
     if revision is not None:
         previous_title = _chat_tool_title(
-            updated.model_copy(update={"state": prior_title_state(updated)})
+            updated.model_copy(update={"state": prior_title_state(updated)}), deletion_fence
         )
     directive = {
         "kind": "action",
@@ -532,7 +505,8 @@ async def switch_chat(
             "message": "That conversation could not be found.",
         }
     is_main = main_chat_role(session, access.main_conversation_id)
-    title = "One" if is_main else _chat_tool_title(session)
+    deletion_fence = await current_deletion_fence(access.owner_id)
+    title = "One" if is_main else _chat_tool_title(session, deletion_fence)
 
     route = "/one" if is_main else f"/one?conversation={clean_id}"
     # Switching chats is one tap and one tap back. The owner's own typed
@@ -646,7 +620,8 @@ async def propose_clear_or_delete_chat(
     is_main = main_chat_role(session, access.main_conversation_id)
     if is_main is None:
         return _unresolved_role()
-    title = "One" if is_main else _chat_tool_title(session)
+    deletion_fence = await current_deletion_fence(access.owner_id)
+    title = "One" if is_main else _chat_tool_title(session, deletion_fence)
     await access.require_access()
 
     effective_mode: Literal["clear", "delete"] = "clear" if is_main else mode

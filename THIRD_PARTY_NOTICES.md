@@ -690,7 +690,7 @@ Package count: 1241
 - `es-set-tostringtag` `2.1.0` — MIT
 - `es-shim-unscopables` `1.1.0` — MIT
 - `es-to-primitive` `1.3.0` — MIT
-- `es-toolkit` `1.50.0` — MIT
+- `es-toolkit` `1.53.1` — MIT
 - `escalade` `3.2.0` — MIT
 - `escape-string-regexp` `4.0.0` — MIT
 - `eslint` `9.39.5` — MIT

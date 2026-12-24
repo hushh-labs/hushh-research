@@ -49,7 +49,9 @@ from hushh_mcp.services.mail_attachment_staging import (
 from hushh_mcp.services.pod_action_proposals import (
     STATUS_EXPIRED,
     STATUS_UNCERTAIN,
+    DraftAlreadyHandled,
     PodActionProposalStore,
+    draft_message_id,
     pod_action_proposals,
 )
 from hushh_mcp.services.pod_gmail_local import HubTableRefused, PodGmailConnection
@@ -116,6 +118,18 @@ class _SendExpired(GmailApiError):
             status_code=409,
             code="GMAIL_SEND_EXPIRED",
         )
+
+
+def _draft_spent(outcome: str) -> GmailApiError:
+    """This draft already went out, or may have, from the card or from a typed confirmation."""
+    if outcome == "sent":
+        return _error(
+            "EMAIL_ACTION_ALREADY_USED", "This draft was already sent. Nothing was sent again."
+        )
+    return _error(
+        "EMAIL_ACTION_OUTCOME_UNKNOWN",
+        "This draft may already have been sent. Check Sent in Gmail before sending it again.",
+    )
 
 
 def _settlement(exc: Exception) -> str:
@@ -252,8 +266,13 @@ class PodGmailMailboxActions(GmailMailboxActions):
         require_access: RequireAccess,
         mailbox: dict[str, str] | None = None,
         source_mail_ref: str | None = None,
+        draft_key: str | None = None,
     ) -> dict[str, Any]:
-        """Keep the exact reviewed draft/send envelope in this owner's sealed log."""
+        """Keep the exact reviewed draft/send envelope in this owner's sealed log.
+
+        ``draft_key`` names the chat draft the card shows, so the card and a typed
+        confirmation can never both send it, even after the owner edits the card.
+        """
         if user_id != self._owner or action not in {"save_draft", "send_email"}:
             raise _error("GMAIL_DELIVERY_INVALID", "Choose a Gmail draft or send action.", 422)
         if not isinstance(draft_payload, dict) or set(draft_payload) - {
@@ -322,6 +341,20 @@ class PodGmailMailboxActions(GmailMailboxActions):
             bound = await credentials.read_login(self._credential)
             await self.assert_modify_ready(user_id=user_id)
             await credentials.read_login(self._credential, bound.credential_id)
+        if action == "send_email" and not source_mail_ref:
+            draft_key = draft_key or await self._proposals().chat_draft_key(
+                owner_id=user_id,
+                envelope=envelope_sha256(
+                    **{field: exact[field] for field in ("to", "cc", "bcc", "subject", "body")}
+                ),
+            )
+            if draft_key:
+                outcome = await self._proposals().draft_outcome(
+                    owner_id=user_id, draft_key=draft_key
+                )
+                if outcome:
+                    raise _draft_spent(outcome)
+                binding["draft_key"] = draft_key
         issued = await self._proposals().issue(
             kind=KIND,
             owner_id=user_id,
@@ -354,9 +387,13 @@ class PodGmailMailboxActions(GmailMailboxActions):
         draft_payload: dict[str, Any],
         draft_id: str = "",
         thread_id: str = "",
+        draft_key: str = "",
         require_access: RequireAccess | None = None,
     ) -> dict[str, Any]:
-        """Bind a saved Gmail draft or prepared envelope to a server-verified send proposal."""
+        """Bind a saved Gmail draft or prepared envelope to a server-verified send proposal.
+
+        ``draft_key`` names the chat draft this was saved from, so only one of them is sent.
+        """
         if user_id != self._owner:
             raise _error("GMAIL_NOT_CONNECTED", "Connect Gmail first.")
         clean_draft_id = str(draft_id or "").strip()
@@ -402,6 +439,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 "envelope_sha256": digest,
                 "google_sub": bound.account_subject,
                 "credential_id": bound.credential_id,
+                **({"draft_key": draft_key} if draft_key else {}),
             },
         )
         if require_access is not None:
@@ -731,21 +769,27 @@ class PodGmailMailboxActions(GmailMailboxActions):
     ) -> dict[str, Any]:
         """Run one reviewed change. ``received_at`` is the monotonic time the owner's tap arrived."""
         send_by = (time.monotonic() if received_at is None else received_at) + SEND_WINDOW_S
-        proposal = (
-            await self._proposals().claim(
-                proposal_id=proposal_id,
-                owner_id=user_id,
-                kind=KIND,
-                **({"review_hash": review_hash} if review_hash else {}),
+        try:
+            proposal = (
+                await self._proposals().claim(
+                    proposal_id=proposal_id,
+                    owner_id=user_id,
+                    kind=KIND,
+                    **({"review_hash": review_hash} if review_hash else {}),
+                )
+                if user_id == self._owner
+                else None
             )
-            if user_id == self._owner
-            else None
-        )
+        except DraftAlreadyHandled as handled:
+            raise _draft_spent(handled.outcome) from None
         if not proposal:
             raise _error(
                 "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE",
                 "That mailbox change is no longer available. Check Gmail before preparing another change.",
             )
+
+        if proposal["action"] == "send_email" and not proposal.get("rfc_id"):
+            proposal["rfc_id"] = draft_message_id(proposal.get("draft_key") or proposal_id)
 
         def receipt(result: dict) -> dict:
             if result.get("status") != "sent" or not proposal.get("review_hash"):

@@ -3294,9 +3294,8 @@ async def _portfolio_import_stream_generator(
                 else {}
             )
             logger.info(
-                "SSE: Portfolio V2 ready - holdings=%s total_value=%s",
+                "SSE: Portfolio V2 ready - holdings=%s",
                 len(holdings),
-                total_value,
             )
 
             await current(force=True)

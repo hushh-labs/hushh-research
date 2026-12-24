@@ -206,10 +206,48 @@ def test_loading_a_domain_skill_joins_its_families_on_the_next_step() -> None:
     assert set(_declared(unknown)) <= tool_scoping.CORE_TOOLS
 
 
-def test_finance_playbook_never_declares_bank_account_tools() -> None:
+def test_finance_playbook_declares_approved_finance_and_wallet_families() -> None:
+    # PR #11467 explicitly kept the wallet family enabled on finance-and-wallet so
+    # saved cards and Plaid financial posture stay ready when the playbook loads.
     families = tool_scoping.SKILL_TOOL_FAMILIES["finance-and-wallet"]
-    assert "wallet" not in families
-    assert "read_plaid_financial_posture" in TOOL_FAMILIES["wallet"][1]
+    assert families == (
+        "finance_portfolio",
+        "finance_markets",
+        "finance_advisors",
+        "wallet",
+        "receipts",
+    )
+    assert TOOL_FAMILIES["wallet"][1] == frozenset(
+        {
+            "propose_wallet_card_action",
+            "sync_plaid_connector",
+            "read_plaid_mirror",
+            "read_plaid_financial_posture",
+        }
+    )
+    names = [*_CORE_SAMPLE, "read_plaid_financial_posture", "open_gmail_reply_draft"]
+    request = LlmRequest(
+        model="gemini-4-hydrogen",
+        contents=[
+            _call("load_skill", {"skill_name": "finance-and-wallet"}),
+            genai_types.Content(role="user", parts=[genai_types.Part.from_text(text="hi")]),
+        ],
+        config=genai_types.GenerateContentConfig(
+            tools=[
+                genai_types.Tool(
+                    function_declarations=[
+                        genai_types.FunctionDeclaration(name=n, description=n) for n in names
+                    ]
+                )
+            ]
+        ),
+        tools_dict={n: _StubTool(n) for n in names},
+    )
+    state: dict[str, Any] = {}
+    scope_tools_on_use_before_model(SimpleNamespace(state=state), request)
+    assert "wallet" in state[STATE_ACTIVE_TOOL_FAMILIES]
+    assert "read_plaid_financial_posture" in _declared(request)
+    assert "open_gmail_reply_draft" not in _declared(request)
 
 
 def test_consent_and_connections_skill_activates_messages_family_and_dedupes_toolset() -> None:

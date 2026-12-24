@@ -54,11 +54,11 @@ export function AdvisorCalendarConnection({ calendar, advisor }: {
         <button type="button" className={styles.quietAction} onClick={refresh}>Retry Calendar status</button>
       ) : calendar.loaded ? (
         <Link href="/one/calendar" className="ui-text-compact-button-label">
-          {account ? "Manage Calendar" : needsReauth ? "Reconnect Calendar" : "Connect Calendar"}
+          {account ? "Manage Calendar" : needsReauth ? "Reconnect Google Calendar" : "Connect Google Calendar"}
         </Link>
       ) : <span role="status" className="ui-text-helper-text">Checking connection…</span>}
       {calendar.loaded && !calendar.error && advisor && !calendarReady
-        ? <span className="ui-text-helper-text w-full">{account ? "Allow scheduling on your primary Calendar." : "Connect Calendar to book meetings."}</span>
+        ? <span className="ui-text-helper-text w-full">{account ? "Allow scheduling on your primary Calendar." : "Connect Google Calendar to book meetings."}</span>
         : calendar.loaded && !calendar.error && !advisor && !account
           ? <span className="ui-text-helper-text w-full">Optional for email invitations.</span> : null}
     </div>

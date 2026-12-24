@@ -194,7 +194,7 @@
   .phoneForm :global([data-figma-phone-fields]) { grid-template-columns: minmax(110px, 122px) minmax(0, 1fr); gap: 12px !important; }
   .phoneForm :global([data-figma-phone-helper]) { margin: 17px 0 19px; font-size: 14px !important; line-height: 22px !important; }
   .phoneForm :global([data-figma-otp-intro]) { margin: 0 0 22px; text-align: left; font-size: 15px !important; line-height: 23px !important; }
-  .phoneForm :global([data-figma-otp-field]), .phoneForm :global([data-figma-otp-field] > div), .phoneForm :global([data-otp-cells]), .phoneForm :global([data-otp-cells] > div) { height: 60px; }
+  .phoneForm :global([data-figma-otp-field] > div), .phoneForm :global([data-otp-cells]), .phoneForm :global([data-otp-cells] > div) { height: 60px; }
   .accountActions { top: 26px; right: 32px; }
   .backButton { top: 26px; left: 32px; }
 }

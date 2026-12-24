@@ -2,6 +2,12 @@
 
 [Streaming](README.md)
 
+For native typed chat, the account read uses the same one-use device stream
+as receipts with a separate capability. The account request and answer go
+only to the initiating subscriber. End the turn normally on mirrors, excluding
+private content from live fan-out, replay and subsequent thought summaries.
+Keep the account callback private before reading the current owner's profile.
+
 Managed One chat can explicitly delegate a whole public answer through
 `google_search.finish_turn`. The existing isolated search child still owns its
 completed cited answer; One selects whether it fulfills the entire request.

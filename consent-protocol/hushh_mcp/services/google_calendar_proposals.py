@@ -37,6 +37,10 @@ class CalendarProposalStore(Protocol):
         self, *, user_id: str, action: str, plan: dict[str, Any], expected_etag: Optional[str]
     ) -> tuple[str, datetime]: ...
 
+    async def supersede(
+        self, *, user_id: str, proposal_id: str, expire: bool = True
+    ) -> Optional[str]: ...
+
     async def claim(self, *, user_id: str, proposal_id: str) -> Optional[dict[str, Any]]: ...
 
     async def finish(self, *, user_id: str, proposal_id: str, executed: bool) -> None: ...
@@ -107,6 +111,31 @@ class SqlCalendarProposalStore:
             },
         )
         return proposal_id, expires_at
+
+    async def supersede(
+        self, *, user_id: str, proposal_id: str, expire: bool = True
+    ) -> Optional[str]:
+        """Expire a pending proposal the owner has replaced; returns its final status.
+
+        Executed, cancelled and timed-out rows are all removed later, so a missing row
+        is None: over, with no claim about how it ended.
+        """
+        ids = {"proposal_id": proposal_id, "user_id": user_id}
+        if expire:
+            changed = await self._execute(
+                """UPDATE google_calendar_action_proposals SET status = 'expired'
+                   WHERE proposal_id = :proposal_id AND user_id = :user_id AND status = 'pending'
+                   RETURNING status""",
+                ids,
+            )
+            if changed.data:
+                return "expired"
+        held = await self._execute(
+            """SELECT status FROM google_calendar_action_proposals
+               WHERE proposal_id = :proposal_id AND user_id = :user_id""",
+            ids,
+        )
+        return str(held.data[0]["status"]) if held.data else None
 
     async def claim(self, *, user_id: str, proposal_id: str) -> Optional[dict[str, Any]]:
         claim = await self._execute(

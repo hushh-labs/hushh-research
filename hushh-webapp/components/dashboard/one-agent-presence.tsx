@@ -16,7 +16,8 @@ import { ownerCloudProvider } from "@/lib/one/owner-cloud";
 import { useVault } from "@/lib/vault/vault-context";
 import { useAgentDeploymentFollow } from "@/lib/feed/use-agent-deployment-follow";
 import { useProactiveAgentWake } from "@/lib/feed/use-proactive-agent-wake";
-import { useRotatingWakeLine } from "@/lib/agent/use-rotating-wake-line";
+import { resolveAgentFault } from "@/lib/agent/agent-edge-state";
+import { useRotatingWakeLine, WAKE_LINE_FIRST } from "@/lib/agent/use-rotating-wake-line";
 import { hasRecentAgentAnswer } from "@/lib/services/pod-chat-turn-transport";
 
 /**
@@ -155,75 +156,50 @@ function OwnerAgentPresence({
   const isChecking = alreadyServingDirectly ? false : wake.isChecking;
   const livePresence = alreadyServingDirectly ? ("awake" as const) : wake.livePresence;
   const router = useRouter();
-  const isConnectingOrWaking =
-    state === "active" &&
-    !updateBlocked &&
-    (isWaking || isChecking || livePresence === "waking");
-  const rotatingWakeLine = useRotatingWakeLine(isConnectingOrWaking);
+  const fault = resolveAgentFault({ livePresence, deploymentState: state });
+  const updating = state === "active" && update.inProgress && !update.failed;
+  const reconnecting = state === "active" && livePresence === "unknown";
+  const waking = state === "active" && (isWaking || isChecking || livePresence === "waking");
+  const starting = rebuilding || (!updateBlocked && !updating && !fault &&
+    (state === "connecting" || waking || reconnecting));
+  const wakeLine = useRotatingWakeLine(starting);
 
-  // Nothing known yet, so nothing claimed. Rendering the chip with a fabricated
-  // state was the previous behavior and it is what made "Reserved" appear for
-  // people who had no agent at all.
+  // Nothing known yet, so nothing claimed.
   if (state === null) return null;
 
-  // An inconclusive wake supersedes the deployment snapshot, including cached healthy status.
-  const copy = state === "active" && livePresence === "unknown"
-    ? { badge: isChecking ? rotatingWakeLine : "Reconnecting…" }
-    : COPY[state];
-  // Shown ONLY when the backend sent a real verdict. It omits health rather than
-  // defaulting to "healthy" (see `personal_agent.py`), and a client that invented one
-  // would be making exactly the claim the backend refused to make. Absent stays absent.
-  //
-  // An ALLOWLIST via `isAgentNotAnswering`, not `health !== "healthy"`. The old test
-  // swept up `sleeping`, which is the steady state of an economy pod and explicitly
-  // not a fault, so every idle agent was reported as broken.
-  const notAnswering =
-    state === "active" &&
-    (livePresence === "gone" ||
-      (livePresence !== "awake" && isAgentNotAnswering(health)));
-  // Asleep is worth SAYING rather than hiding: it is the honest reason a first turn
-  // takes a moment, and a person who knows their agent sleeps reads that pause as
-  // normal instead of as a stall.
-  // Live answer wins over the frozen poll, in both directions: "awake" clears a
-  // stale sleeping read, and nothing invents sleep the pod did not report.
-  const asleep =
-    state === "active" &&
-    (livePresence === null || livePresence === "waking") &&
-    isAgentAsleep(health);
-  const waking = state === "active" && (isWaking || isChecking || livePresence === "waking");
-  // A software update in flight. The previous build keeps serving throughout, so
-  // this is "still yours, being refreshed", not a warning.
-  const updating = state === "active" && update.inProgress && !update.failed;
-  const online =
-    state === "active" &&
-    (livePresence === "awake" || (!livePresence && health === "healthy"));
-  const label = updateBlocked ? "Update needs attention" : notAnswering
-    ? "Not responding"
-    : updating
-      ? "Updating"
-      : waking
-        ? rotatingWakeLine
-        : working && state === "active"
-          ? "Working"
-          : asleep
-            ? "Asleep"
-            : online
-              ? "Online"
-              : copy.badge;
-  // Presence rides the chip's edge, exactly as on the One pill in chat
-  // (`[data-agent-edge]` in globals.css): a warm amber trail while waking or
-  // reconnecting, a still green edge once it answers, and a still red edge ONLY
-  // for a confirmed fatal fault. Every other state has no edge. No status dot.
-  const edgeState: "starting" | "online" | "error" | null =
-    notAnswering || state === "failed"
-      ? "error"
-      : updateBlocked || updating
-        ? null
-        : waking || (state === "active" && livePresence === "unknown")
-          ? "starting"
-          : (working && state === "active") || (!asleep && online)
-            ? "online"
-            : null;
+  // Preserve the deployment verdict without escalating a transient health
+  // observation into a fatal fault. A fresh wake answer outranks the snapshot.
+  const notAnswering = state === "active" && livePresence === null && isAgentNotAnswering(health);
+  const asleep = state === "active" && livePresence === null && isAgentAsleep(health);
+  const online = state === "active" &&
+    (livePresence === "awake" || (livePresence === null && health === "healthy"));
+
+  let label = COPY[state].badge;
+  let edgeState: "starting" | "online" | "error" | null = null;
+  if (starting) {
+    label = wakeLine === WAKE_LINE_FIRST && (reconnecting || rebuilding)
+      ? "Reconnecting…"
+      : wakeLine;
+    edgeState = "starting";
+  } else if (updateBlocked) {
+    label = "Update needs attention";
+  } else if (fault) {
+    if (fault === "not_responding") label = "Not responding";
+    edgeState = "error";
+  } else if (updating) {
+    label = "Updating";
+  } else if (notAnswering) {
+    label = "Not responding";
+    edgeState = "starting";
+  } else if (working && state === "active") {
+    label = "Working";
+    edgeState = "online";
+  } else if (asleep) {
+    label = "Asleep";
+  } else if (online) {
+    label = "Online";
+    edgeState = "online";
+  }
   const updateNote = updating
     ? "Your current work is finishing before the update is installed."
     : update.failed
@@ -292,7 +268,7 @@ function OwnerAgentPresence({
       data-testid="one-agent-presence"
       data-agent-state={edgeState ?? undefined}
       className={compact
-        ? "one-presence-enter pointer-events-auto relative inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 align-middle"
+        ? "one-presence-enter pointer-events-auto relative inline-flex min-w-0 max-w-full items-center justify-center rounded-full px-2.5 py-1 align-middle"
         : `one-presence-enter relative inline-flex items-center gap-2 rounded-full border bg-muted/30 px-3 py-1 ${edgeState ? "border-transparent" : "border-border/60"}`}
     >
       <span aria-hidden="true" data-agent-edge="true"><span data-agent-edge-trail="true" /></span>
@@ -305,16 +281,16 @@ function OwnerAgentPresence({
         disabled={rebuilding}
         aria-label="Reconnect Agent One"
         title="Reconnect Agent One"
-        className="min-w-0 truncate text-[12px] text-foreground underline underline-offset-2 disabled:opacity-60"
+        className={`min-w-0 truncate text-xs leading-4 underline underline-offset-2 ${starting ? "text-amber-800 dark:text-amber-300" : "text-foreground"}`}
         data-testid="one-agent-rebuild"
       >
-        {rebuilding ? "Connecting…" : label}
+        {label}
       </button> : <span
-        className="min-w-0 truncate text-[12px] text-foreground"
+        className={`min-w-0 truncate text-xs leading-4 ${edgeState === "starting" ? "text-amber-800 dark:text-amber-300" : "text-foreground"}`}
         data-testid="one-agent-status"
         role="status"
       >
-        <span key={label} className="one-presence-label-enter inline-block max-w-full truncate align-bottom">
+        <span key={label} className="one-presence-label-enter block max-w-full truncate">
           {label}
         </span>
       </span>}

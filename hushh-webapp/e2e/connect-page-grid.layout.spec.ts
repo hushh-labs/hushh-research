@@ -179,17 +179,24 @@ async function settle(page: Page, _width: number) {
     .toBe(0);
 }
 
-async function showFindPeople(page: Page) {
-  const tab = page.getByRole("tab", { name: "Find people", exact: true });
+async function showConnectTab(page: Page, name: "Find people" | "Connections" | "Circles") {
+  const surface = name === "Find people" ? "discover" : name === "Circles" ? "circles" : "all";
+  const tab = page.getByRole("tab", { name, exact: true });
   await tab.click();
   await expect(tab).toHaveAttribute("aria-selected", "true");
+  // Selection commits before the transform ends. Geometry and gestures
+  // must target the settled panel, not its off-screen starting position.
+  await expect.poll(() => page.locator(`[data-connect-surface="${surface}"]`).evaluate(node => {
+    const viewport = node.closest('[data-swipe-views-root="true"]')!;
+    return Math.abs(node.parentElement!.getBoundingClientRect().x - viewport.getBoundingClientRect().x);
+  })).toBeLessThan(0.5);
 }
 
 test("Connect preloads Explore before opening and keeps warmed tabs ready", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await open(page, 393, false);
-  await showFindPeople(page);
+  await showConnectTab(page, "Find people");
   const source = page.getByRole("button", { name: "Explore the network", exact: true });
   const html = page.locator("html");
   await expect.poll(async () => ({ reads: await html.getAttribute("data-network-list-reads"), errors })).toEqual({ reads: "4", errors: [] });
@@ -217,11 +224,11 @@ test("Connect preloads Explore before opening and keeps warmed tabs ready", asyn
 for (const destination of ["mutual-list", "discovery"] as const) {
   test(`late single-mutual lookup cannot replace a newer ${destination} visit`, async ({ page }) => {
     await open(page, 393, false, { connectionsMs: 0, circlesMs: 0, directoryMs: 0 }, () => { document.documentElement.dataset.delayedSingleMutual = "1"; });
+    await showConnectTab(page, "Find people");
     await page.getByRole("button", { name: "Open mutual connection Hussh member's profile", exact: true }).click();
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.singleMutualPending)).toBe("1");
     if (destination === "mutual-list") await page.getByRole("button", { name: "View all 2 mutual connections with Avery Stone" }).click();
     else {
-      await showFindPeople(page);
       await page.getByRole("button", { name: "Explore the network", exact: true }).click();
     }
     await page.evaluate(() => window.dispatchEvent(new Event("fixture-resolve-single-mutual")));
@@ -275,6 +282,12 @@ for (const width of [393, 1440]) {
     await page.waitForTimeout(1100);
     await expect(connections).toHaveAttribute("aria-selected", "true");
     await expect(page.locator("body")).toHaveAttribute("data-navigation-count", "4");
+    // Find people is the adjacent pane to Circles. Moving between the
+    // two contact tabs keeps the current route and must not write history.
+    await showConnectTab(page, "Find people");
+    await expect(page.locator("body")).toHaveAttribute("data-navigation-count", "4");
+    const indicator = page.getByTestId("top-shell-tab-indicator");
+    await expect(indicator).toHaveClass(/\btransition-transform\b/);
     const box = (await pager.boundingBox())!;
     const startX = box.x + box.width * 0.8;
     const swipeY = await pager.evaluate((node, x) => {
@@ -294,16 +307,28 @@ for (const width of [393, 1440]) {
     await expect(circles).toHaveAttribute("aria-selected", "true");
     await expect(page.locator("body")).toHaveAttribute("data-navigation-count", "5");
     // Return to the current route by swipe before a contrary tap is echoed.
-    await page.evaluate(() => { document.documentElement.dataset.navigationMs = "1800"; });
-    await connections.click();
-    await page.waitForTimeout(100);
+    await expect(page.locator("body")).toHaveAttribute("data-navigation-applied", "5");
+    await page.evaluate(() => { document.documentElement.dataset.holdNavigation = "1"; });
+    await showConnectTab(page, "Find people");
+    await expect(indicator).toHaveClass(/\btransition-transform\b/);
+    await expect(page.locator("body")).toHaveAttribute("data-navigation-count", "6");
+    // Deliberately cross the 1.2s stale-echo window with the contrary
+    // navigation still pending. Expiry alone must not cause a route write.
+    await page.waitForTimeout(1250);
+    await expect(page.locator("body")).toHaveAttribute("data-navigation-count", "6");
+    await expect(page.locator("body")).toHaveAttribute("data-navigation-applied", "5");
     await page.mouse.move(startX, swipeY);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * 0.15, swipeY, { steps: 8 });
     await page.mouse.up();
     await expect(circles).toHaveAttribute("aria-selected", "true");
     await expect(page.locator("body")).toHaveAttribute("data-navigation-count", "7");
-    await page.waitForTimeout(2100);
+    await expect(page.locator("body")).toHaveAttribute("data-navigation-applied", "5");
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.holdNavigation;
+      window.dispatchEvent(new Event("fixture-release-navigation"));
+    });
+    await expect(page.locator("body")).toHaveAttribute("data-navigation-applied", "7");
     await expect(circles).toHaveAttribute("aria-selected", "true");
     await expect(circlePane.locator("..")).toHaveAttribute("aria-hidden", "false");
     // An ordinary short drag returning to the same pane owns no route write.
@@ -324,6 +349,7 @@ for (const width of [393, 1440]) {
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     await open(page, width, false, { connectionsMs: 0, circlesMs: 0, directoryMs: 0 }, () => { document.documentElement.dataset.longMutualName = "1"; });
     await expect(page).toHaveTitle("Connect layout fixture");
+    await showConnectTab(page, "Find people");
     await page.getByRole("button", { name: "View all 2 mutual connections with Avery Stone" }).click();
     await expect(page.getByTestId("mutual-connections-list")).toBeVisible();
     await assertMutualListLayout(page, width);
@@ -342,7 +368,7 @@ for (const width of [393, 1440]) {
     if (process.env.MUTUAL_EVIDENCE_DIR) await page.screenshot({ path: path.join(process.env.MUTUAL_EVIDENCE_DIR, `mutual-list-${width}.png`) });
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.getByRole("tab", { name: "Connections", exact: true })).toHaveAttribute("aria-selected", "true");
-    await showFindPeople(page);
+    await showConnectTab(page, "Find people");
     await expect(page.getByLabel("Search people", { exact: true })).toBeVisible();
     expect(errors).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -356,7 +382,7 @@ for (const dark of [false, true]) {
       page.on("pageerror", (error) => errors.push(error.message));
       await open(page, width, dark);
       await settle(page, width);
-      await showFindPeople(page);
+      await showConnectTab(page, "Find people");
       const directory = page.getByTestId("connect-directory-group");
       const explore = directory.getByRole("button", { name: "Explore the network", exact: true });
       await expect(explore).toBeVisible();
@@ -375,7 +401,7 @@ for (const dark of [false, true]) {
       expect(workspaceBox).not.toBeNull();
       expect(workspaceBox!.width).toBeLessThanOrEqual(Math.min(880, width));
       if (width >= 900) expect(workspaceBox!.width).toBe(880);
-      await page.getByRole("tab", { name: "Connections", exact: true }).click();
+      await showConnectTab(page, "Connections");
       await expect(explore).toBeHidden();
       const connectionGroup = page.getByTestId("connect-my-connections-group");
       await expect(connectionGroup.getByRole("heading", { name: "From contacts", exact: true })).toHaveCount(0);
@@ -432,7 +458,7 @@ for (const dark of [false, true]) {
         if (testInfo.project.use.hasTouch) await riaBadge.tap();
         else await riaBadge.hover();
         const riaDetails = page.getByRole("tooltip", { name: "Verified Advisor" });
-        await expect(riaDetails).toContainText("Advisor verified by Hussh.");
+        await expect(riaDetails).toHaveText("Verified Advisor");
         await page.keyboard.press("Escape");
         await expect(riaDetails).toHaveCount(0);
 
@@ -453,9 +479,11 @@ for (const dark of [false, true]) {
           actions: [...row.querySelectorAll('[data-slot="settings-row-trailing"] button')].map(button => ({ width: button.getBoundingClientRect().width, height: button.getBoundingClientRect().height })),
         };
       }));
-      // Feed's ordinary-row anatomy: a 26px face centred in a 30px well, so the
-      // face starts 2px in from the row edge, and the row is compact.
-      expect(rowGeometry.every(row => Math.abs(row.avatarLeft - row.left) < 1 && row.avatarWidth === (width <= 350 ? 32 : 36))).toBe(true);
+      // Compact face stays aligned with the leading edge.
+      for (const row of rowGeometry) {
+        expect(Math.abs(row.avatarLeft - row.left)).toBeLessThan(1);
+        expect(row.avatarWidth).toBeCloseTo(width <= 350 ? 32 : 36, 1);
+      }
       expect(rowGeometry.every(row => row.height >= 44 && row.height <= 78)).toBe(true);
       expect(rowGeometry.every(row => row.titleRight <= row.trailingLeft && row.date === "Connected 28 Sep")).toBe(true);
       expect(rowGeometry.every(row => row.actions.every(action => action.width >= 44 && action.height >= 44))).toBe(true);
@@ -468,7 +496,7 @@ for (const dark of [false, true]) {
       }));
       expect(centred.length).toBeGreaterThan(5);
       expect(centred.every((offset) => offset <= 1)).toBe(true);
-      await page.getByRole("tab", { name: "Find people", exact: true }).click();
+      await showConnectTab(page, "Find people");
       const cards = page.getByTestId("directory-person-row");
       await expect(cards).toHaveCount(3);
       await expect(cards.first()).not.toContainText("p***0@example.com");
@@ -484,7 +512,7 @@ for (const dark of [false, true]) {
       // Circle creation moved to its named flow; Connect cards no longer own
       // the retired discovery-card dialog (also asserted by the page unit contract).
       await expect(page.getByRole("button", { name: "Create your own circle" })).toHaveCount(0);
-      await page.getByRole("tab", { name: "Connections", exact: true }).click();
+      await showConnectTab(page, "Connections");
       const messageButtons = page.getByRole("button", { name: /^Message / });
       await expect(messageButtons).toHaveCount(6);
       const alexMessage = page.getByRole("button", { name: "Message Alex Chen", exact: true });
@@ -495,7 +523,7 @@ for (const dark of [false, true]) {
         "/one/messages?token=dm1.fixture",
       );
       await expect(page.locator("body")).toHaveAttribute("data-message-recipient", "person_0");
-      await page.getByRole("tab", { name: "Find people", exact: true }).click();
+      await showConnectTab(page, "Find people");
       const geometry = await cards.evaluateAll((nodes) => nodes.map((node) => {
         const r = node.getBoundingClientRect();
         return { left: r.left, top: r.top, right: r.right, width: r.width };
@@ -503,14 +531,15 @@ for (const dark of [false, true]) {
       expect(geometry.every((r) => r.left >= 0 && r.right <= width)).toBe(true);
       // One column at every width, rows no taller than a compact person row plus
       // its mutual-connections line.
-      expect(geometry[1].top).toBeGreaterThan(geometry[0].top);
-      expect(geometry.every((r) => Math.abs(r.width - geometry[0].width) <= 1)).toBe(true);
-      await page.getByRole("tab", { name: "Connections", exact: true }).click();
+      expect(geometry[1]!.top).toBeGreaterThan(geometry[0]!.top);
+      expect(geometry.every((r) => Math.abs(r.width - geometry[0]!.width) <= 1)).toBe(true);
+      await showConnectTab(page, "Connections");
       await assertConnectionRemoveDialog(page, "Alex Chen", width);
-      await page.getByRole("tab", { name: "Find people", exact: true }).click();
-      await expect(page.locator("#connect-my-connections-panel")).toBeHidden();
-      await page.getByRole("tab", { name: "Connections", exact: true }).click();
-      await expect(page.locator("#connect-my-connections-panel")).toBeVisible();
+      await showConnectTab(page, "Find people");
+      await expect(page.getByRole("tabpanel", { name: "Connections", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Message Alex Chen" })).toHaveCount(0);
+      await showConnectTab(page, "Connections");
+      await expect(page.getByRole("tabpanel", { name: "Connections", exact: true }).locator("#connect-my-connections-panel")).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
       expect(errors).toEqual([]);
       const shotDir = process.env.CONNECT_GRID_SHOT_DIR;
@@ -518,7 +547,7 @@ for (const dark of [false, true]) {
         fs.mkdirSync(shotDir, { recursive: true });
         await page.locator("[data-app-scroll-root]").evaluate((node) => { node.scrollTop = 0; });
         await page.screenshot({ path: path.join(shotDir, `connect-${width}-${dark ? "dark" : "light"}-top.png`) });
-        await page.getByRole("tab", { name: "Find people", exact: true }).click();
+        await showConnectTab(page, "Find people");
         await cards.first().scrollIntoViewIfNeeded();
         await page.screenshot({ path: path.join(shotDir, `connect-${width}-${dark ? "dark" : "light"}-people.png`) });
       }
@@ -530,7 +559,7 @@ for (const width of [320, 1440]) {
   test(`keeps a long connection name clear of actions at ${width}px`, async ({ page }) => {
     await open(page, width, false, undefined, () => { document.documentElement.dataset.longConnectionName = "1"; });
     await settle(page, width);
-    await page.getByRole("tab", { name: "Connections", exact: true }).click();
+    await showConnectTab(page, "Connections");
     const row = page.getByTestId("connect-my-connections-group").getByTestId("connect-person-row").filter({ hasText: "24E2100221 Mayank Featherstonehaugh-Rajendran" });
     await expect(row).toHaveCount(1);
     // The name wraps in its column and the row grows; nothing is cut off or
@@ -564,7 +593,7 @@ for (const width of [320, 393, 1440]) {
     await expect(page.locator("nextjs-portal, vite-error-overlay")).toHaveCount(0);
 
     const query = "avery.with.a.very.long.identity@international-research.example.com";
-    await showFindPeople(page);
+    await showConnectTab(page, "Find people");
     const search = page.getByRole("textbox", { name: "Search people" });
     await search.fill(query);
     await search.press("Enter");
@@ -624,6 +653,7 @@ for (const width of [320, 393, 1440]) {
     await open(page, width, false, undefined, () => {
       document.documentElement.dataset.longDirectoryIdentity = "1";
     });
+    await showConnectTab(page, "Find people");
     const cards = page.getByTestId("directory-person-row");
     await expect(cards).toHaveCount(3);
     const first = cards.first();
@@ -660,10 +690,21 @@ for (const width of [320, 393, 1440]) {
 
 for (const width of [393, 1440]) {
   for (const dark of [false, true]) {
-    test(`Connect search borders stay neutral at rest, hover and focus at ${width}px ${dark ? "dark" : "light"}`, async ({ page }) => {
+    test(`Connect search has a neutral hairline and visible accent focus at ${width}px ${dark ? "dark" : "light"}`, async ({ page }) => {
       await open(page, width, dark);
       await settle(page, width);
-      const color = dark ? "rgb(245, 245, 247)" : "rgb(29, 29, 31)";
+      const { color, accent, ring } = await page.locator("[data-connect-page]").evaluate(node => {
+        const ref = document.createElement("span");
+        ref.style.borderColor = "color-mix(in srgb, var(--foreground) 12%, transparent)";
+        ref.style.color = "var(--app-accent)";
+        ref.style.boxShadow = "0 0 0 3px color-mix(in srgb, var(--app-accent) 14%, transparent)";
+        node.appendChild(ref);
+        const style = getComputedStyle(ref);
+        const tokens = { color: style.borderTopColor, accent: style.color, ring: style.boxShadow };
+        ref.remove();
+        return tokens;
+      });
+      expect(accent).not.toBe(color);
       const check = async (field: ReturnType<Page["getByRole"]>) => {
         await field.scrollIntoViewIfNeeded();
         await expect(field).toHaveValue("");
@@ -672,25 +713,63 @@ for (const width of [393, 1440]) {
         await field.hover();
         await expect(field).toHaveCSS("border-top-color", color);
         await field.focus();
-        await expect(field).toHaveCSS("border-top-color", color);
+        await expect(field).toHaveCSS("border-top-color", accent);
         await expect(field).toHaveCSS("border-top-width", "1px");
         await expect(field).toHaveCSS("outline-style", "none");
         await expect(field).toHaveCSS("outline-width", "0px");
-        await expect(field).toHaveCSS("box-shadow", "none");
+        await expect(field).toHaveCSS("box-shadow", ring);
         await field.fill("Avery");
-        await expect(field).toHaveCSS("border-top-color", color);
+        await expect(field).toHaveCSS("border-top-color", accent);
         await expect(field).toHaveCSS("outline-width", "0px");
         await field.fill("");
         await field.blur();
+        await expect(field).toHaveCSS("box-shadow", "none");
         await expect(field).toHaveCSS("border-top-color", color);
       };
-      await showFindPeople(page);
+      await showConnectTab(page, "Find people");
       await check(page.getByRole("textbox", { name: "Search people", exact: true }));
-      await page.getByRole("tab", { name: "Connections", exact: true }).click();
+      await showConnectTab(page, "Connections");
       await check(page.getByRole("searchbox", { name: "Search my connections by name, email or phone" }));
       await page.evaluate(() => { document.documentElement.dataset.realCircles = "1"; });
-      await page.getByRole("tab", { name: "Circles", exact: true }).click();
+      await showConnectTab(page, "Circles");
       await check(page.getByRole("searchbox", { name: "Search your and joined circles" }));
+    });
+  }
+}
+
+for (const width of [390, 1280]) {
+  for (const dark of [false, true]) {
+    test(`Connect header offset at ${width}px ${dark ? "dark" : "light"}`, async ({ page }, testInfo) => {
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await open(page, width, dark, undefined, () => {
+        document.documentElement.dataset.realCircles = "1";
+        document.documentElement.dataset.initialQuery = "?tab=circles";
+      });
+      const circles = page.getByRole("tab", { name: "Circles", exact: true });
+      await expect(circles).toHaveAttribute("aria-selected", "true");
+      const search = page.getByPlaceholder("Circle name");
+      await expect(search).toBeVisible();
+      const header = page.getByTestId("connect-sticky-header");
+      const checkOffset = async () => {
+        await expect.poll(async () => {
+          const height = await header.evaluate(node => node.getBoundingClientRect().height);
+          const top = await search.evaluate(node => getComputedStyle(node.closest("label")!).top);
+          return height > 0 && top === `${Math.ceil(height)}px`;
+        }).toBe(true);
+      };
+      await checkOffset();
+      // Capture the deep link independently of the JS swipe animation.
+      await expect(search).toBeInViewport();
+      await page.screenshot({ path: testInfo.outputPath("connect-header.png"), animations: "disabled" });
+      await page.getByRole("tab", { name: "Connections", exact: true }).click();
+      await expect(circles).toHaveAttribute("aria-selected", "false");
+      await header.evaluate(node => { node.style.minHeight = "150.5px"; });
+      await circles.click();
+      await expect(circles).toHaveAttribute("aria-selected", "true");
+      await expect(search).toBeInViewport();
+      await checkOffset();
+      expect(errors).toEqual([]);
     });
   }
 }
@@ -720,7 +799,7 @@ for (const width of [320, 393, 1440]) {
     await group.getByRole("button", { name: "Open Investments", exact: true }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: test.info().outputPath(`circle-types-${width}.png`), animations: "disabled" });
     await group.getByRole("button", { name: "Delete Finance type" }).click();
-    await expect(page.getByRole("alertdialog")).toContainText("This removes the “Finance” label from your circles. Your circles and members will stay.");
+    await expect(page.getByRole("alertdialog")).toContainText("Your circles and their members will stay. They will appear without a type heading");
     await page.getByRole("button", { name: "Delete type", exact: true }).click();
     await expect(group).toBeHidden();
     await expect(page.getByTestId("connect-circle-group-owned").getByText("Investments", { exact: true })).toBeVisible();
@@ -739,13 +818,13 @@ for (const width of [320, 393, 768]) {
     await open(page, width, false);
     await settle(page, width);
     const shell = await read(page, '[data-testid="top-app-bar-breadcrumb-trail"]');
-    await page.getByRole("tab", { name: "Connections", exact: true }).click();
+    await showConnectTab(page, "Connections");
     const row = '[data-testid="connect-my-connections-group"] [data-testid="connect-person-row"]';
     expect(await read(page, `${row} [data-slot="settings-row-title"]`)).toMatchObject({ size: "14px", weight: "550", line: "21px" });
     expect(await read(page, `${row} [data-slot="settings-row-description"]`)).toMatchObject({ size: "12px", weight: "400", line: "18px" });
-    await page.getByRole("tab", { name: "Find people", exact: true }).click();
+    await showConnectTab(page, "Find people");
     expect(await read(page, '[data-testid="directory-person-row"] [data-slot="settings-row-title"]')).toMatchObject({ size: "14px", weight: "550", line: "21px" });
-    await expect(page.getByTestId("connect-directory-group").locator('[data-slot="settings-group-description"]')).toHaveCount(0);
+    await expect(page.getByTestId("connect-directory-group").locator('[data-slot="settings-group-description"]')).toContainText("Suggested for you");
     await page.locator("[data-connect-page]").evaluate(node => {
       const scopedClass = [...node.classList].find(name => name.includes("workspace"));
       if (!scopedClass) throw new Error("Connect typography scope is missing");
@@ -764,7 +843,7 @@ for (const width of [320, 393, 768]) {
     });
     await expect(page.getByTestId("connect-my-connections-group").getByTestId("connect-person-row")).toHaveCount(24, { timeout: 30_000 });
     await expect(page.getByTestId("directory-person-row")).toHaveCount(3);
-    await page.getByRole("tab", { name: "Connections", exact: true }).click();
+    await showConnectTab(page, "Connections");
     const root = page.locator("[data-app-scroll-root]");
     const list = page.locator("#connect-my-connections-panel");
     const rows = page.getByTestId("connect-my-connections-group").getByTestId("connect-person-row");
@@ -843,9 +922,9 @@ for (const width of [160, 196]) {
     await expect(page.getByTestId("connect-my-connections-group").getByTestId("connect-person-row")).toHaveCount(6, { timeout: 30_000 });
     await expect(page.getByTestId("directory-person-row")).toHaveCount(3);
     const fits: boolean[] = [];
-    for (const view of [/^Connections$/, /^Find people$/]) {
-      await page.getByRole("tab", { name: view }).click();
-      const rows = page.locator(view.source === "^Connections$" ? '[data-testid="connect-person-row"]' : '[data-testid="directory-person-row"]');
+    for (const view of ["Connections", "Find people"] as const) {
+      await showConnectTab(page, view);
+      const rows = page.getByTestId(view === "Connections" ? "connect-person-row" : "directory-person-row");
       fits.push(...await rows.evaluateAll((nodes, viewport) => nodes.map((row) => {
       const box = row.getBoundingClientRect();
       const text = row.querySelector<HTMLElement>('[data-slot="settings-row-title"]')!.getBoundingClientRect();
@@ -863,36 +942,52 @@ for (const width of [160, 196]) {
 
 for (const width of [393, 1440]) {
   for (const dark of [false, true]) {
-    test(`Connection tab count is compact and round at ${width}px ${dark ? "dark" : "light"}`, async ({ page }) => {
+    test(`Connection count stays in the roster header at ${width}px ${dark ? "dark" : "light"}`, async ({ page }) => {
       await open(page, width, dark);
       await settle(page, width);
       const tabs = page.getByRole("tablist", { name: "Connection views" });
       const mine = tabs.getByRole("tab", { name: "Connections", exact: true });
-      const count = mine.locator("span").filter({ hasText: /^\d+$/ }).last();
-      // Check the inactive state too: the old undefined fill token was
-      // transparent, and an active-only check could never catch that defect.
-      await expect(mine).toHaveAttribute("aria-selected", "false");
-      const expected = dark ? "rgba(255, 255, 255, 0.06)" : "rgba(120, 120, 128, 0.16)";
-      await expect(count).toHaveCSS("background-color", expected);
-      const inactiveValue = await count.textContent();
-      const centers = await mine.evaluate(node => {
-        const content = node.firstElementChild!;
-        const label = content.children[0].getBoundingClientRect();
-        const badge = content.children[1].getBoundingClientRect();
-        return Math.abs(label.y + label.height / 2 - badge.y - badge.height / 2);
-      });
-      expect(centers).toBeLessThanOrEqual(0.5);
-      await mine.click();
-      await expect(count).toHaveText(inactiveValue!);
-      await expect(count).not.toHaveCSS("background-color", expected);
+      // The three tabs share one fixed rail. The live count belongs beside
+      // Refresh in the roster, so loading it cannot resize the tab labels.
+      const group = page.getByTestId("connect-my-connections-group");
+      const count = group.getByText("6 connections", { exact: true });
+      const refresh = group.getByRole("button", { name: "Refresh contacts" });
       await expect(count).toBeVisible();
-      await expect(count).toHaveCSS("border-radius", "999px");
-      await expect(count).toHaveCSS("font-size", "10px");
-      await expect(count).toHaveCSS("height", "17px");
+      await expect(count).toHaveCSS("font-size", "14px");
+      await expect(count).toHaveCSS("line-height", "20px");
+      // Refresh is centered on the full two-line heading (count + description).
+      const heading = count.locator("..");
+      await expect(heading.locator('[data-slot="settings-group-description"]')).toBeVisible();
+      const [stack, action] = await Promise.all([heading.boundingBox(), refresh.boundingBox()]);
+      expect(Math.abs(stack!.y + stack!.height / 2 - action!.y - action!.height / 2)).toBeLessThanOrEqual(0.5);
+      expect(stack!.x + stack!.width).toBeLessThanOrEqual(action!.x);
+      await expect(mine).toHaveText("Connections");
+      const activeWidth = (await mine.boundingBox())!.width;
+      await showConnectTab(page, "Find people");
+      await expect(mine).toHaveAttribute("aria-selected", "false");
+      await expect(mine).toHaveText("Connections");
+      expect((await mine.boundingBox())!.width).toBeCloseTo(activeWidth, 1);
+      await showConnectTab(page, "Connections");
+      await expect(mine).toHaveAttribute("aria-selected", "true");
+      await expect(count).toBeVisible();
       await expect(tabs).toHaveCSS("border-bottom-width", "0px");
       await page.screenshot({ path: test.info().outputPath(`connections-${width}-${dark ? "dark" : "light"}.png`), animations: "disabled" });
     });
   }
+}
+
+async function assertPlainActionHover(action: import("@playwright/test").Locator) {
+  await expect(action).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const hoverFill = await action.evaluate(node => {
+    const sample = document.createElement("span");
+    sample.style.backgroundColor = "color-mix(in oklab, var(--foreground) 5%, transparent)";
+    node.appendChild(sample);
+    const fill = getComputedStyle(sample).backgroundColor;
+    sample.remove();
+    return fill;
+  });
+  await action.hover();
+  await expect(action).toHaveCSS("background-color", hoverFill);
 }
 
 for (const width of [393, 1440]) {
@@ -930,7 +1025,7 @@ for (const width of [393, 1440]) {
       await page.screenshot({ path: test.info().outputPath(`create-circle-${presentation}-${width}.png`), animations: "disabled" });
     });
   }
-  test(`Connect inline actions stay transparent on hover at ${width}px`, async ({ page }) => {
+  test(`Connect inline actions use one hover layer at ${width}px`, async ({ page }) => {
     await open(page, width, false);
     await settle(page, width);
     const tabs = page.getByRole("tablist", { name: "Connection views" });
@@ -943,11 +1038,11 @@ for (const width of [393, 1440]) {
     await expect(discover).toHaveAttribute("aria-selected", "false");
     // Message and Options are icon actions that keep a centred hover circle;
     // their geometry is covered by the centering test below.
-    for (const action of [discover, refresh]) {
-      await action.hover();
-      await expect(action).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-      await expect(action.locator("md-ripple")).toHaveCSS("--md-ripple-hover-opacity", "0");
-    }
+    await discover.hover();
+    await expect(discover).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(discover.locator("md-ripple")).toHaveCount(0);
+    await assertPlainActionHover(refresh);
+    await expect(refresh.locator("md-ripple")).toHaveCSS("--md-ripple-hover-opacity", "0");
 
     await profile.hover();
     await expect(profile).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
@@ -959,7 +1054,7 @@ for (const width of [393, 1440]) {
   test(`Connection icons and their feedback stay centered in 44px targets at ${width}px`, async ({ page }) => {
     await open(page, width, false);
     await settle(page, width);
-    await page.getByRole("tab", { name: "Connections", exact: true }).click();
+    await showConnectTab(page, "Connections");
     const row = page.getByTestId("connect-person-row").filter({ has: page.getByRole("button", { name: "Message Jordan Lee", exact: true }) });
     for (const label of ["Message Jordan Lee", "Options for Jordan Lee"]) {
       const action = row.getByRole("button", { name: label, exact: true });
@@ -968,8 +1063,8 @@ for (const width of [393, 1440]) {
         const target = node.getBoundingClientRect();
         const icon = node.querySelector("svg")!.getBoundingClientRect();
         const feedback = node.querySelector(".morphy-ripple-host")!.getBoundingClientRect();
-        const centre = (box: DOMRect) => [box.left + box.width / 2, box.top + box.height / 2];
-        const apart = (a: number[], b: number[]) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]));
+        const centre = (box: DOMRect): [number, number] => [box.left + box.width / 2, box.top + box.height / 2];
+        const apart = (a: [number, number], b: [number, number]) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]));
         return {
           target: [target.width, target.height],
           glyphOffTarget: apart(centre(icon), centre(target)),
@@ -986,7 +1081,7 @@ for (const width of [393, 1440]) {
     expect(message!.x + message!.width).toBeLessThanOrEqual(options!.x + 0.5);
   });
   for (const joined of [false, true]) {
-    test(`Join with code stays transparent with joined=${joined} at ${width}px`, async ({ page }) => {
+    test(`Join with code uses one hover layer with joined=${joined} at ${width}px`, async ({ page }) => {
       const prepare = joined ? () => {
         document.documentElement.dataset.realCircles = "1";
         document.documentElement.dataset.customCircles = "1";
@@ -1000,9 +1095,7 @@ for (const width of [393, 1440]) {
       else await expect(page.getByText("Make a circle", { exact: true })).toBeVisible();
       const join = page.getByTestId("connect-circle-join");
       await join.scrollIntoViewIfNeeded();
-      await expect(join).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-      await join.hover();
-      await expect(join).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await assertPlainActionHover(join);
       await expect(join.locator("[data-ripple-mode]")).toHaveCount(0);
       const gap = await join.evaluate(node => {
         const icon = node.querySelector("svg")!.getBoundingClientRect();
@@ -1024,12 +1117,13 @@ for (const width of [393, 1440]) {
         width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height,
         font: style.fontSize, weight: style.fontWeight, radius: style.borderRadius };
     };
-    await showFindPeople(page);
+    await showConnectTab(page, "Find people");
     const expected = await page.getByTestId("connect-directory-group").locator('[data-slot="connect-row-action-pill"]').first().evaluate(pillStyle);
     await page.getByRole("button", { name: "Explore the network", exact: true }).click();
     const button = page.getByRole("button", { name: "Connect with Avery Stone", exact: true });
     await expect(button).toBeVisible();
-    expect(await button.locator('[data-slot="connect-row-action-pill"]').evaluate(pillStyle)).toEqual(expected);
+    // Wait for the preview's entry transform before comparing painted sizes.
+    await expect.poll(() => button.locator('[data-slot="connect-row-action-pill"]').evaluate(pillStyle)).toEqual(expected);
     await page.screenshot({ path: test.info().outputPath(`network-actions-${width}.png`), animations: "disabled" });
   });
 }

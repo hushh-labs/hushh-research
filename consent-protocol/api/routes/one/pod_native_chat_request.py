@@ -64,6 +64,7 @@ class NativePodChatRequest(BaseModel):
     visual_mode: Literal["finance-dev"] | None = Field(default=None, alias="visualMode")
     portfolio_context: StrictBool = Field(default=False, alias="portfolioContext")
     plaid_context: StrictBool = Field(default=False, alias="plaidContext")
+    account_context: StrictBool = Field(default=False, alias="accountContext")
     receipt_context: StrictBool = Field(default=False, alias="receiptContext")
     thread_id: RunIdentity = Field(alias="threadId")
     run_id: RunIdentity = Field(alias="runId")
@@ -90,6 +91,8 @@ class NativePodChatRequest(BaseModel):
             raise ValueError("Portfolio reads require a fresh Finance turn.")
         if self.plaid_context and self.decision is not None:
             raise ValueError("Plaid reads require a fresh Finance turn.")
+        if self.account_context and (self.decision is not None or self.visual_mode is not None):
+            raise ValueError("Account reads require a fresh private chat turn.")
         if self.receipt_context and self.decision is not None:
             raise ValueError("Receipt reads require a fresh turn.")
         return self

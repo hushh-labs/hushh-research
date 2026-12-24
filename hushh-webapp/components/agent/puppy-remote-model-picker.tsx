@@ -205,7 +205,7 @@ export function PuppyRemoteModelPicker({
             </ShellActionSurface>
           )}
         </PopoverTrigger>
-        <PopoverContent align="start" className="max-h-[var(--radix-popover-content-available-height)] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain p-2" aria-label="Available local models"
+        <PopoverContent data-puppy-model-menu align="start" className="max-h-[var(--radix-popover-content-available-height)] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain p-2" aria-label="Available local models"
           onCloseAutoFocus={(event) => {
             const picked = choiceAfterClose.current;
             if (!active || !picked) return;

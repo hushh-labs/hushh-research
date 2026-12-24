@@ -784,10 +784,10 @@ export function inPlaceConnectCopy(
       failed: "Unable to request Gmail settings permission. Please try again.",
     },
     calendar: {
-      unlock_required: 'Unlock your vault, then connect Calendar again.',
+      unlock_required: 'Unlock your vault, then connect Google Calendar again.',
       cleanup_unconfirmed: 'Refresh Calendar in Connectors to verify your Google access.',
       window_blocked: OAUTH_WINDOW_BLOCKED_COPY,
-      phone_handoff: "Finish connecting Calendar on your phone, then ask your private agent again.",
+      phone_handoff: "Finish connecting Google Calendar on your phone, then ask your private agent again.",
       connected: "Google Calendar connected. Ask One again to continue.",
       not_connected: "The requested Google Calendar permission was not enabled.",
       failed: "Could not verify Calendar access. Refresh Calendar in Connectors before trying again.",

@@ -291,7 +291,8 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
   const activePage = snapshot?.tabs?.find((page) => page.active)?.tabId;
   const activeTabUrl = activeBrowserTabUrl(snapshot);
   const [urlDraft, setUrlDraft] = useState<string>("");
-  const stateLabel = humanStateLabel(snapshot);
+  const confirmed = verified ? snapshot : null;
+  const stateLabel = verified ? humanStateLabel(confirmed) : "Unconfirmed";
   const subtitle = domain ? `${stateLabel} · ${domain}` : stateLabel;
   const activeStreaming = verified && isComputerUseActivelyStreaming(snapshot);
   const ownerCanInteract =
@@ -453,48 +454,18 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
           <span
             data-testid="browser-control-ownership-badge"
             title={
-              snapshot?.controlOwner === "owner"
+              confirmed?.controlOwner === "owner"
                 ? "You can click, scroll, type, and navigate directly"
                 : statusMessage
             }
-            className={`inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-[11px] font-medium ${ownershipBadgeClass(snapshot)}`}
+            className={`inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-[11px] font-medium ${ownershipBadgeClass(confirmed)}`}
           >
             <span
               aria-hidden="true"
-              className={`size-1.5 rounded-full ${statusDotClass(snapshot)}`}
+              className={`size-1.5 rounded-full ${statusDotClass(confirmed)}`}
             />
             {stateLabel}
           </span>
-          {ownerCanInteract && snapshot && !isComputerUseTerminal(snapshot.phase) ? (
-            <button
-              type="button"
-              data-testid="browser-release-control-button"
-              disabled={Boolean(snapshot.downloads?.length) || Boolean(snapshot.review)}
-              title={
-                snapshot.downloads?.length
-                  ? "Save pending downloads before giving control back to One"
-                  : snapshot.goalCompleted
-                    ? "Hand the browser back to One in standby and continue in chat"
-                    : "Hand control back to One to continue"
-              }
-              onClick={() => {
-                const release =
-                  typeof controller.releaseControl === "function"
-                    ? controller.releaseControl()
-                    : controller.control("resume");
-                void release
-                  .then(() => {
-                    if (snapshot.goalCompleted && typeof window !== "undefined") {
-                      window.dispatchEvent(new CustomEvent("hussh:focus-chat-composer"));
-                    }
-                  })
-                  .catch(() => undefined);
-              }}
-              className="inline-flex h-6 items-center rounded-full border border-[color:var(--app-separator)] bg-background px-2.5 text-[11px] font-medium text-foreground transition-colors duration-[120ms] hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45"
-            >
-              Give control to One
-            </button>
-          ) : null}
           {controls}
         </div>
       </div>

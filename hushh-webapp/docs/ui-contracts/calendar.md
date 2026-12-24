@@ -256,9 +256,9 @@ target. The Board overlap warning remains warning-colored with44px target.
 
 | CTA family | Disposition and exact mounted controls | Result/authority boundary |
 | --- | --- | --- |
-| Ordinary compact | Changed: Board **Add account**, **Retry**, **Reconnect/Retry check**, **Resolve these overlaps**; fallback **Reconnect Calendar/Allow Calendar access**, **Retry**, inclusion, **Can't attend**, **Allow attendance changes/Review**, Mail recovery; invitation **Accept**, **Decline**, **Decline & offer another time**, access/Mail recovery; conflict **Keep this instead**, **Review Calendar and Mail**, failed-only **Review email retry for {meeting}**, Mail recovery; Insights **Try again**, **Continue checking this day**, **Open**, **Download**; public **Try again**; Calendar-branded connection directive. | Preserve each existing handler, account, current owner and disabled/busy condition. Retry reads; preparatory actions open local review or permission path. They do not imply a Calendar write. |
+| Ordinary compact | Changed: Board **Add account**, **Retry**, **Reconnect/Retry check**, **Resolve these overlaps**; fallback **Reconnect Google Calendar/Allow Calendar access**, **Retry**, inclusion, **Can't attend**, **Allow attendance changes/Review**, Mail recovery; invitation **Accept**, **Decline**, **Decline & offer another time**, access/Mail recovery; conflict **Keep this instead**, **Review Calendar and Mail**, failed-only **Review email retry for {meeting}**, Mail recovery; Insights **Try again**, **Continue checking this day**, **Open**, **Download**; public **Try again**; Calendar-branded connection directive. | Preserve each existing handler, account, current owner and disabled/busy condition. Retry reads; preparatory actions open local review or permission path. They do not imply a Calendar write. |
 | Full-flow primary/final | Verified exception: **Connect your calendar**, **Finish Calendar setup/Skip Calendar setup**, workspace **Try Calendar Agent with One**, conflict **Confirm selected changes/Send reviewed note**, RSVP **Confirm**, invitation send/confirm labels and proposal **Schedule meeting/Reschedule/Cancel**. | Existing shared primary/destructive owners, explicit confirmation, signed review and acknowledged outcomes stay distinct from quiet actions. |
-| Utility/link | Changed or verified: Calendar detail Back, Edit, Done, Insights Refresh/Copy/Back, proposal **Not now/Change time**, chat **Close invitations**, Calendar grant **Not now**, source/provider links and **Open this meeting in Google Calendar**. **Disconnect Calendar** remains destructive in tone. Shared shell Back and modal close keep their owner. | Quiet utility type is13/21/550,12px≤620, with44px targets. Back/close/selector actions are local; provider links and mailto hand off only. Destructive controls keep confirmation/tone. |
+| Utility/link | Changed or verified: Calendar detail Back, Edit, Done, Insights Refresh/Copy/Back, proposal **Not now/Change time**, chat **Close invitations**, Calendar grant **Not now**, source/provider links and **Open this meeting in Google Calendar**. **Disconnect Google Calendar** remains destructive in tone. Shared shell Back and modal close keep their owner. | Quiet utility type is13/21/550,12px≤620, with44px targets. Back/close/selector actions are local; provider links and mailto hand off only. Destructive controls keep confirmation/tone. |
 | Selectors and rows | Verified exception: tabs, Events/Free time, Today, date, account select, duration, filters, checkboxes/radios, invitation/event/library whole rows, menu triggers. | Selection changes local state or starts its existing read. Board Free time rows open the local booking dialog and require a separate reviewed confirmation before a write. |
 | Shared or provider-owned | Verified exception: shell Back/avatar, Dialog close and Google consent/OS picker/email composer. Calendar's portalled Sonner toast now opts into the product family and shared13/20 title,12/20 description roles while its shared behavior remains owned by Sonner. | Shared primitives retain focus, animation, platform and authority contracts. |
 
@@ -334,12 +334,12 @@ acceptance work, not inferred passes.
 | OAuth persistence pending | **Finishing Calendar connection…**. `connectionPending` suppresses status refresh until completion settles. |
 | Status failure without snapshot | **Calendar connection couldn’t load. Try again.** and **Try again** → fresh status read. Repeated failure has the same toast. Initial effect also surfaces actual Error message or **Unable to load Calendar connection.** |
 | Known disconnected or needs reauth | Heading **Bring your schedule** line break **into One.**; visible **Connect your calendar** even for reauth. Reauth adds screen-reader-only **Google authorization needs to be refreshed.** |
-| Connect hero action | `open_calendar_connector`; voice label **Connect Calendar**, onboarding action `setup.connect_calendar`; purpose **starts Google Calendar authorization from this Calendar agent.** Deliberate tap starts read authorization. Disabled without user, while checking or while OAuth is busy. |
+| Connect hero action | `open_calendar_connector`; voice label **Connect Google Calendar**, onboarding action `setup.connect_calendar`; purpose **starts Google Calendar authorization from this Calendar agent.** Deliberate tap starts read authorization. Disabled without user, while checking or while OAuth is busy. |
 | Connected criterion | `status.connected === true && status.status !== "needs_reauth"`; not a badge inferred from a callback URL alone. Boolean feeds the setup coordinator. |
 | Connected setup card | **Google Calendar**, **Connected as {trimmed google_email}** or **Account details unavailable**, **Connected**. Read-only permission **View events and availability with One.**; manage **View availability and manage meetings with One.** |
 | Optional list scope in setup | On web, connected without `calendar_list_access` offers **Allow One to find subscribed calendars** → deliberate reconnect; an existing manage grant remains manage. |
-| Setup chat / disconnect | **Try Calendar Agent with One** → private-agent handoff; **Disconnect Calendar** → confirmation, described below. No event mutation at either launcher. |
-| Setup footer disconnected | **Skip Calendar setup**; helper **You can connect Calendar from setup whenever you are ready.** `skip_calendar_setup` / `setup.skip_calendar`. |
+| Setup chat / disconnect | **Try Calendar Agent with One** → private-agent handoff; **Disconnect Google Calendar** → confirmation, described below. No event mutation at either launcher. |
+| Setup footer disconnected | **Skip Calendar setup**; helper **You can connect Google Calendar from setup whenever you are ready.** `skip_calendar_setup` / `setup.skip_calendar`. |
 | Setup footer connected | **Finish Calendar setup**; `finish_calendar_setup` / `setup.finish_calendar`. Only verified operational readiness permits finish. |
 | Footer busy | Retains literal label with spinner; disabled during connection or coordinator settlement. Finish and skip are explicit actions, not consequences of visiting the route or connecting Google. |
 
@@ -401,7 +401,7 @@ Owners: [coordinator](../../components/onboarding/setup/setup-capability-coordin
 | Native | `/connect/native/start` → `HushhAuth.connectCalendar` → `/connect/native/complete`. Bind signed state and server auth code. Require connected, not needs_reauth, manage if requested, optional list grant if requested. Only verified status becomes connected. |
 | Private-owner route | When `ownerContentIsPrivate` is true, require current vault/key/owner token and use `connectGoogleConnector` rather than the shared web/native Calendar endpoint. The connector intent can enter an in-place phone/QR handoff, `unlock_required`, or `cleanup_unconfirmed` state. Hosted web preloads Google Identity Services and uses its sign-in popup without a shared placeholder window. When the browser blocks it, the original Connect action retries the same short-lived attempt directly with Google. Phone handoff retains its own portal context. Private credentials stay in the private-agent flow. |
 | Native verification failure | **Calendar authorization did not grant meeting management access.** or **Calendar authorization did not create an active connection.** |
-| Connect catch | Actual Error message or **Unable to connect Calendar.** Native `USER_CANCELLED` is classified expected-error analytically but still passes through the source's error-toast catch. |
+| Connect catch | Actual Error message or **Unable to connect Google Calendar.** Native `USER_CANCELLED` is classified expected-error analytically but still passes through the source's error-toast catch. |
 | Error query | `?calendar=error` adds **Google Calendar was not connected. Please try again.** The page does not remove this query. |
 | Setup-return marker | Session-only `one_calendar_oauth_setup_return_v1=1`; onboarding marks it, ordinary workspace clears it; callback consumes it. No credential or schedule content in marker. |
 
@@ -450,8 +450,8 @@ Sources: [page flow](../../components/calendar/calendar-agent-page.tsx),
 
 | Interaction | Content, commit and every negative branch |
 | --- | --- |
-| **Disconnect Calendar** | Footer or menu opens `AlertDialog`; no disconnect request on opening. |
-| Confirmation | **Disconnect Google Calendar?**; **This disconnects Calendar only. Your Mail connection will be preserved.** |
+| **Disconnect Google Calendar** | Footer or menu opens `AlertDialog`; no disconnect request on opening. |
+| Confirmation | **Disconnect Google Calendar?**; **This disconnects Calendar only. Your Gmail connection will be preserved.** |
 | **Cancel** | Closes without API. Cancel/confirm disable while busy. Dialog root's open-state handler is not a universal busy-dismissal fence. |
 | Confirm **Disconnect** | Prevent default auto-close, acquire fresh `F`, POST disconnect `{user_id}`. Service requires `connected:false`. Success replaces status and closes; failure retains confirmation and releases busy. |
 | Feedback | **Disconnecting Google Calendar…**, **Google Calendar disconnected.**, **Google Calendar couldn’t be disconnected. Try again.** Owner-race error **Calendar account changed.** |
@@ -481,11 +481,11 @@ memory; there is no settings-save endpoint or localStorage preference write.
 | Page title and account | **Calendar**; `google_email` or **Connected Google account**; green **Connected**, or lock/**Reconnect required** for event/availability connect/reconnect recovery. |
 | Zone | The device IANA zone or UTC remains internal, independent of the provider calendar's default zone. Account replacement restores device-zone ownership and adjusts selected dates only if they represented the former today. No zone selector or zone banner appears. |
 | Provider icon | Accessible **Open Google Calendar**. External `https://calendar.google.com/calendar/u/0/r/day/{year}/{month}/{day}`, `authuser={email}` when supplied. No internal route/API mutation. |
-| Three dots | Accessible **Calendar settings and actions**; disabled busy/submitting. Menu **Settings**, **Refresh Calendar**, **Open Google Calendar**, **Disconnect Calendar**. Opening/dismissing menu has no API call. |
+| Three dots | Accessible **Calendar settings and actions**; disabled busy/submitting. Menu **Settings**, **Refresh Calendar**, **Open Google Calendar**, **Disconnect Google Calendar**. Opening/dismissing menu has no API call. |
 | **Settings** | Clone alternative hours and account-scoped availability overrides into local draft; open settings dialog. |
 | **Refresh Calendar** | Disabled while selected Schedule view loads; runs Today or Free time read according to retained `view`, even when another main tab is selected. It is not an Insights refresh. |
 | Main tabs | **Schedule**, **Invitations**, **Insights**; same href `/one/calendar`, `queryParam:null`. Disabled while parent busy/submitting. Accessible IDs `top-shell-calendar-tab-{value}` / panels `top-shell-calendar-panel-{value}`. |
-| Footer | Schedule and Invitations only: **Try Calendar Agent with One**, **Disconnect Calendar**. Hidden on Insights. Busy/submitting disables both. |
+| Footer | Schedule and Invitations only: **Try Calendar Agent with One**, **Disconnect Google Calendar**. Hidden on Insights. Busy/submitting disables both. |
 | Chat footer | Workspace passes prompt **Summarize my calendar events and help me plan meetings**, unless a selected slot/invitation/attendance supplies context. Connected setup passes the same summary prompt. Creates owner-scoped memory handoff then `navigateToAgentChat`; no booking on launch. |
 
 Sources: [workspace](../../components/calendar/calendar-connected-workspace.tsx),
@@ -557,7 +557,7 @@ time errors require deliberate Retry rather than focus/poll loops.
 |45-second bound | **The availability check timed out. Try again.** |
 | Availability error headline | **Availability could not be checked.** |
 | Invalid availability shape | **Calendar information was incomplete or invalid. Try again.** |
-| Non-retry recovery | **Reconnect Calendar** for reconnect, otherwise **Allow Calendar access**. Read authorization; add list scope only for list-permission reason. Disabled OAuth busy. |
+| Non-retry recovery | **Reconnect Google Calendar** for reconnect, otherwise **Allow Calendar access**. Read authorization; add list scope only for list-permission reason. Disabled OAuth busy. |
 | Retryable availability error | **Retry**, disabled loading, rechecks same selection. |
 | Retryable Today error | **Checking again automatically when connected.** No inline Retry button; menu Refresh remains available. |
 | Non-Error fallback | **Calendar could not be checked.** |
@@ -1174,7 +1174,7 @@ any encrypted To-do information.
 
 | Surface | Exact content and behavior |
 | --- | --- |
-| Calendar connection card | Tool-supplied **Connect Calendar**, **Allow Calendar scheduling**, **Allow calendar list access**. Generic fallback manage label **Allow Calendar scheduling**. Opens Google in place; retains owner and conversation. |
+| Calendar connection card | Tool-supplied **Connect Google Calendar**, **Allow Calendar scheduling**, **Allow calendar list access**. Generic fallback manage label **Allow Calendar scheduling**. Opens Google in place; retains owner and conversation. |
 | Connection busy/cancel | **Waiting for Google…**, **Cancel** remains available during cancellable OAuth. Generic non-OAuth busy **Working…**. |
 | Access updated | **Calendar access updated.**; clear authorization card/resume typed tools in same conversation. Denial/failure leaves actionable recovery. |
 | Popup blocked | **Allow pop-ups for One, then try again. Your chat and draft stay here.** |
@@ -1247,7 +1247,7 @@ handoff and stops Voice. It neither changes RSVP nor prepares/sends Mail.
 | --- | --- |
 | Bridge cancelled | **Calendar review was cancelled.** |
 | Queued boundary | **Continue this invitation review in One Chat. Nothing has been changed or sent.** |
-| Invalid auth/request | **Sign in, unlock and state the invitation request again.**; **Sign in and unlock to continue this invitation review.**; **State the invitation request again.** |
+| Invalid auth/request | **Sign in, unlock and state the invitation request again.**; **Sign in and unlock your vault to continue this invitation review.**; **State the invitation request again.** |
 | Existing conversation | **Continue this invitation review in the existing One Chat conversation.** |
 | Calendar read result | **I found {count} calendars. Their names are on screen.**; optional **Ask for the next page to see more.** |
 | Event detail result | **I opened that event's details on screen.** |
@@ -1455,7 +1455,7 @@ not arbitrary provider error text.
 | Status HTTP fallback | **Unable to load Calendar connection.** |
 | Start/native start | **Unable to start Calendar connection.** |
 | Complete/native complete | **Unable to finish Calendar connection.** |
-| Disconnect HTTP | **Unable to disconnect Calendar.** |
+| Disconnect HTTP | **Unable to disconnect Google Calendar.** |
 | Execute HTTP | **Unable to apply Calendar change.** |
 | Legacy events HTTP | **Unable to load Calendar events.** |
 | Workspace HTTP | **Calendar could not complete this request.** |
@@ -1680,7 +1680,7 @@ Sources: [semantic tokens/cascade](../../app/globals.css),
 | Surface/claim | Current classification and boundary |
 | --- | --- |
 | Generic Calendar cinematic copy | Exists in shared setup-copy registry, but this Calendar route does not mount cinematic intro or vault prerequisite. No extra Continue/lock step is added to its current screen inventory. |
-| Retained disconnected setup card branch | Source contains **Connect Calendar**, **Reconnect Calendar**, **Finishing connection**, **Reconnect needed**, **Not connected**, **Saving secure Google Calendar connection…**, **One reads your schedule to help you plan.** Loading/error/hero guards precede it, so these do not establish a second mounted disconnected card. |
+| Retained disconnected setup card branch | Source contains **Connect Google Calendar**, **Reconnect Google Calendar**, **Finishing connection**, **Reconnect needed**, **Not connected**, **Saving secure Google Calendar connection…**, **One reads your schedule to help you plan.** Loading/error/hero guards precede it, so these do not establish a second mounted disconnected card. |
 | Hero collage | Decorative `aria-hidden`, pointer-events-none. **October 2026**, weekdays/dates5–11/selected8, **9:00 AM**, **Team sync**, **9:00 – 10:00 AM**, **11:00 AM**, **Product review**, **11:00 AM – 12:00 PM**, **4:00 PM**, **Focus time**, **4:00 – 5:00 PM**, tile **JUL**. These are authored artwork, not fetched owner events or interactive date controls. |
 | `CalendarProviderShortcut` | Exported/unmounted. **View more events**, **See your full day in Google Calendar**, **View full availability**, **See more slots in Google Calendar** are not current workspace cards. |
 | `AgentCalendarEventCard` | Definition/tests without production importer. Its **Checked your calendar just now.**, **One thing coming up:** / **A few things coming up:** and **Dismiss** do not establish a mounted proactive Chat card. Current upcoming hook is used in To-do. |
@@ -1692,7 +1692,7 @@ Sources: [semantic tokens/cascade](../../app/globals.css),
 | Sizing/font certainty | Exact authored/resolved CSS and inherited-context reasoning, plus inspected synthetic assertions, are documented. No physical-device/accessibility/OS font acceptance or fresh live-route computed measurements are claimed. |
 
 Source-only registry wording for the unmounted generic Calendar intro is
-**Connect your calendar**, **One keeps track of your day.**, **Connect Calendar**,
+**Connect your calendar**, **One keeps track of your day.**, **Connect Google Calendar**,
 **Finish Calendar**, **Stay ahead of your schedule.**, **See what's ahead, and
 make time for what matters.**, **Connect Google Calendar with the access you
 choose.**, **Ask One what's on today.**, **Approve every meeting change before

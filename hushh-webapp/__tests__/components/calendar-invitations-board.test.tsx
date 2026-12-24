@@ -244,8 +244,8 @@ describe("Invitations for a private agent's own login", () => {
     expect(within(declineDialog).getByRole("heading", { name: "Decline invitation" })).toBeInTheDocument();
     fireEvent.click(within(declineDialog).getByRole("button", { name: "Another commitment" }));
     fireEvent.click(within(declineDialog).getByRole("button", { name: "Draft email" }));
-    const connectorPopup = await screen.findByRole("dialog", { name: "Connect your Mail connector" });
-    expect(within(connectorPopup).getByRole("link", { name: "Connect Mail" })).toHaveAttribute("href", "/one/connected-systems");
+    const connectorPopup = await screen.findByRole("dialog", { name: "Connect Gmail" });
+    expect(within(connectorPopup).getByRole("link", { name: "Connect Gmail" })).toHaveAttribute("href", "/one/connected-systems");
     fireEvent.click(within(connectorPopup).getByRole("button", { name: "Decline on Calendar only" }));
     await waitFor(() => expect(mock.declineWithoutEmail).toHaveBeenCalledTimes(1));
     expect(mock.declineWithoutEmail.mock.calls[0]![0]).toMatchObject({ custody: "private" });
@@ -399,7 +399,7 @@ describe("Email, offered times and holds, for either hosting", () => {
     await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith("Invitation declined. Reply sent to Maya.", expect.anything()));
   });
 
-  it("shows Connect your Mail connector popup with Calendar-only fallback when Mail is disconnected", async () => {
+  it("shows Connect Gmail popup with Calendar-only fallback when Mail is disconnected", async () => {
     mock.draftEmail.mockRejectedValue(new EmailDeliveryError("Connect Gmail to continue. Your draft is still here.", 409, "GMAIL_NOT_CONNECTED"));
     load("private", [invite()]);
     board();
@@ -407,8 +407,8 @@ describe("Email, offered times and holds, for either hosting", () => {
     const declineDialog = await screen.findByRole("dialog");
     fireEvent.click(within(declineDialog).getByRole("button", { name: "Another commitment" }));
     fireEvent.click(within(declineDialog).getByRole("button", { name: "Draft email" }));
-    const popup = await screen.findByRole("dialog", { name: "Connect your Mail connector" });
-    expect(within(popup).getByRole("link", { name: "Connect Mail" })).toHaveAttribute("href", "/one/connected-systems");
+    const popup = await screen.findByRole("dialog", { name: "Connect Gmail" });
+    expect(within(popup).getByRole("link", { name: "Connect Gmail" })).toHaveAttribute("href", "/one/connected-systems");
     expect(mock.sendEmailReply).not.toHaveBeenCalled();
     expect(within(popup).getByRole("button", { name: "Decline on Calendar only" })).toBeEnabled();
   });
@@ -932,7 +932,7 @@ describe("Propose a new time", () => {
     const dialog = await openPropose();
     const alert = await within(dialog).findByRole("alert");
     expect(alert).toHaveTextContent("second@example.test needs you to sign in again.");
-    fireEvent.click(within(alert).getByRole("button", { name: "Sign in again" }));
+    fireEvent.click(within(alert).getByRole("button", { name: "Reconnect" }));
     expect(reconnect).toHaveBeenCalledWith("second");
     expect(within(dialog).queryByText(/Nothing is free|No openings|Free on your calendars/)).not.toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Send proposal" })).toBeDisabled();
@@ -946,7 +946,7 @@ describe("Propose a new time", () => {
     free14(); board();
     const dialog = await openPropose();
     expect(await within(dialog).findByText("second@example.test has no calendar chosen for availability. Choose one in Calendar settings.")).toBeInTheDocument();
-    expect(within(dialog).queryByRole("button", { name: "Sign in again" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Reconnect" })).not.toBeInTheDocument();
   });
 
   it("names the calendar Google would not show", async () => {

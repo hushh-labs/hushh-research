@@ -197,6 +197,19 @@ def _held(account_id: str = "") -> Optional[store.ConnectorCredential]:
         raise GmailMetadataError("retryable") from None
 
 
+def _write_token_refusal(exc: GmailMetadataError, *, code: str, message: str) -> GmailApiError:
+    """Why no write token was issued. A slow or unreachable Google is not a missing permission."""
+    if exc.code == "retryable":
+        return GmailApiError(
+            "Gmail is temporarily unavailable. Nothing was changed. Please try again.",
+            status_code=503,
+            code="GMAIL_PROVIDER_UNAVAILABLE",
+        )
+    if exc.code == "reconnect_required":
+        message = "Reconnect Gmail to continue."
+    return GmailApiError(message, status_code=409, code=code)
+
+
 def _satisfies(credential: store.ConnectorCredential, level: str) -> bool:
     try:
         required_scopes(GMAIL, level, credential.granted_scopes)
@@ -352,11 +365,11 @@ class PodGmailConnection(GmailReceiptsService):
         await self.assert_send_ready(user_id=user_id)
         try:
             access_token, row = await self._ensure_access_token(user_id=user_id, level="manage")
-        except GmailMetadataError:
-            raise GmailApiError(
-                "Allow Gmail sending before sending mail.",
-                status_code=409,
+        except GmailMetadataError as exc:
+            raise _write_token_refusal(
+                exc,
                 code="GMAIL_SEND_PERMISSION_REQUIRED",
+                message="Allow Gmail sending before sending mail.",
             ) from None
         self._assert_send_row_ready(row)
         if expected_sender is not None:
@@ -385,11 +398,11 @@ class PodGmailConnection(GmailReceiptsService):
             )
         try:
             access_token, current = await self._ensure_access_token(user_id=user_id, level="manage")
-        except GmailMetadataError:
-            raise GmailApiError(
-                "Enable Gmail drafts before saving a draft.",
-                status_code=409,
+        except GmailMetadataError as exc:
+            raise _write_token_refusal(
+                exc,
                 code="GMAIL_COMPOSE_PERMISSION_REQUIRED",
+                message="Enable Gmail drafts before saving a draft.",
             ) from None
         if _COMPOSE not in self._granted_scopes(current):
             raise GmailApiError(
@@ -454,11 +467,11 @@ class PodGmailConnection(GmailReceiptsService):
             )
         try:
             return await self._token(user_id, "manage")
-        except GmailMetadataError:
-            raise GmailApiError(
-                "Allow Gmail changes before organizing mail.",
-                status_code=409,
+        except GmailMetadataError as exc:
+            raise _write_token_refusal(
+                exc,
                 code="GMAIL_MODIFY_PERMISSION_REQUIRED",
+                message="Allow Gmail changes before organizing mail.",
             ) from None
 
 

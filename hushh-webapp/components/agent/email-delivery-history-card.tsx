@@ -11,7 +11,7 @@ export type EmailDeliveryHistoryItem = {
   id: string;
   instruction: string;
   draft: EmailDraft;
-  status: "sending" | "sent" | "failed" | "outcome_unknown";
+  status: "sending" | "sent" | "saved" | "failed" | "outcome_unknown";
   /** Opaque server action retained to reconcile this exact send attempt. */
   actionId?: string | null;
   /** Restored from action metadata after reload; no draft or mail content is stored. */
@@ -45,6 +45,8 @@ function statusCopy(item: EmailDeliveryHistoryItem): string {
       return "Sending in the background…";
     case "sent":
       return "Mail sent";
+    case "saved":
+      return "Saved in Gmail Drafts. Not sent.";
     case "outcome_unknown":
       return item.errorMessage || "Gmail delivery is not confirmed";
     default:
@@ -66,7 +68,9 @@ export function EmailDeliveryHistoryCard({
   onCheckStatus,
   checkingStatus = false,
 }: EmailDeliveryHistoryCardProps) {
-  const canRetry = item.status === "failed" && !item.restoredOnly;
+  // This draft already went out by typing "Confirm and send", so sending it again is refused.
+  const canRetry = item.status === "failed" && !item.restoredOnly &&
+    item.errorCode !== "EMAIL_ACTION_ALREADY_USED";
   // A never-connected mailbox needs a first connection; retrying alone would fail again.
   const needsGmailConnect = item.errorCode === "GMAIL_NOT_CONNECTED";
   // A revoked or expired Google grant (GMAIL_REAUTH_REQUIRED) recovers the same way.
@@ -74,7 +78,7 @@ export function EmailDeliveryHistoryCard({
     item.errorCode === "GMAIL_SEND_DISABLED" ||
     item.errorCode === "GMAIL_SEND_PERMISSION_REQUIRED" ||
     item.errorCode === "GMAIL_REAUTH_REQUIRED";
-  const gmailAction = needsGmailConnect ? "Connect Gmail" : "Reconnect Mail";
+  const gmailAction = needsGmailConnect ? "Connect Gmail" : "Reconnect Gmail";
 
   return (
     <details

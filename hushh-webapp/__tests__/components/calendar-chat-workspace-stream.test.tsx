@@ -3,6 +3,7 @@ import { clearAgentChatHistoryCache } from "@/lib/agent/agent-chat-history-cache
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { useVoiceSessionStore } from "@/lib/one-voice/session-store";
 import * as connections from "@/lib/connections/google-connect-in-place";
+import * as watchdog from "@/lib/agent/chat-finalization-watchdog";
 import result from "../../../consent-protocol/tests/fixtures/calendar/chat_proposal_result.json";
 import { calendarChatStream as sse } from "../fixtures/calendar-chat-stream";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -21,6 +22,8 @@ import { reduceChatOnboarding } from "@/lib/agent/chat-onboarding/chat-onboardin
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import type { ChatMemoryMessage } from "@/lib/agent/chat-memory-runtime";
+import { WAKE_LINE_FIRST } from "@/lib/agent/use-rotating-wake-line";
+import { AGENT_WAKE_MESSAGES } from "@/lib/boot/boot-sequence";
 import { calendarDaySearchRequest } from "@/lib/calendar/calendar-day-search-request";
 
 beforeEach(() => resetCalendarChatFixture());
@@ -264,6 +267,55 @@ it.each([
     vi.unstubAllEnvs();
   }
 }, 15000);
+
+it("keeps waiting for the answer when it takes longer than the finalize timer after a tool", async () => {
+  vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+  const createWatchdog = watchdog.createChatFinalizationWatchdog;
+  vi.spyOn(watchdog, "createChatFinalizationWatchdog")
+    .mockImplementation(options => createWatchdog({ ...options, timeoutMs: 150 }));
+  let channel!: ReadableStreamDefaultController<Uint8Array>;
+  const encoder = new TextEncoder();
+  const push = (event: string, payload: unknown) => act(() => {
+    channel.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
+  });
+  const pause = () => act(() => new Promise<void>(resolve => setTimeout(resolve, 450)));
+  vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+    if (path === "agent-chat/capabilities") return Response.json({
+      nativeAdkChatVersion: 1, nativeLocationChatReview: true, nativeLocationChatConversation: true,
+    });
+    if (path !== "agent-chat") return Response.json({});
+    const { threadId } = JSON.parse(String(init?.body));
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        channel = controller;
+        controller.enqueue(encoder.encode(`event: start\ndata: ${JSON.stringify({ sessionId: threadId })}\n\n`));
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+  });
+  try {
+    workspace();
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "What's in my inbox?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(channel).toBeDefined());
+    // The server announces a tool before it repeats the text of the step that called it.
+    const tool = { label: "ask_email_agent", callId: "mail", tool: "ask_email_agent" };
+    const lead = { author: "one", content: { parts: [{ text: "Let me check your inbox." }] } };
+    push("message", { ...lead, id: "lead-partial", partial: true });
+    push("activity", { ...tool, phase: "start" });
+    push("message", { ...lead, id: "lead" });
+    await screen.findByText("Let me check your inbox.", { exact: false });
+    push("activity", { ...tool, phase: "result" });
+    await pause();
+    expect(screen.getByRole("button", { name: "Stop One" })).toBeVisible();
+    push("message", { id: "answer", author: "one", content: { parts: [{ text: "You have 3 urgent emails." }] } });
+    await screen.findByText("You have 3 urgent emails.", { exact: false });
+    // A stream that stalls after the real answer still ends on its own.
+    await pause();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop One" })).toBeNull());
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 15_000);
 
 it.each(["first answer", "retry", "new chat", "new owner", "manual rename", "rename receipt", "stale receipt", "cross-chat rename", "token renewal"] as const)(
   "saves a reviewed draft title only on its first successful answer (%s)",
@@ -521,14 +573,25 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
   });
 
   it.each([
-    ["opening", "connecting", "Connecting"],
+    ["opening", "connecting", "wake lineup"],
     ["done", "answering", "Done"],
     ["milestone", "milestone", "Done"],
-  ] as const)("shows the %s moment as the %s pose with one %s label", async (moment, pose, label) => {
+  ] as const)("shows the %s moment as the %s pose with one %s label", async (moment, pose, expected) => {
     fixture.presenceMoments = { opening: moment === "opening", done: moment === "done", milestone: moment === "milestone" };
     const view = workspace();
     const avatar = () => view.container.querySelector("[data-agent-chat-one-profile-trigger] [data-one-presence-state]");
     await waitFor(() => expect(avatar()).toHaveAttribute("data-one-presence-state", pose));
+    const wakeLines = new Set<string>([WAKE_LINE_FIRST, ...AGENT_WAKE_MESSAGES.slice(1)]);
+    const label = expected === "wake lineup"
+      ? await waitFor(() => {
+          const pill = view.container.querySelector("[data-agent-chat-identity-pill]");
+          expect(pill).toHaveAttribute("data-agent-state", "starting");
+          const statusId = pill?.getAttribute("aria-describedby");
+          const text = statusId ? document.getElementById(statusId)?.textContent?.trim() ?? "" : "";
+          expect(wakeLines.has(text)).toBe(true);
+          return text;
+        })
+      : expected;
     expect(await screen.findAllByText(label)).toHaveLength(1);
     // The label is the header's job. The transcript carries no status text.
     const transcript = view.container.querySelector("[data-one-transcript-viewport]");
@@ -587,6 +650,48 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     expect(stream).not.toHaveBeenCalled();
     expect(visiblePose()).toBeVisible();
     expect(visiblePose()).toHaveAttribute("data-one-presence-artwork", "connected");
+  });
+
+  it("closes history on Escape while waiting for the first words and finishes the same turn", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    let channel!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { channel = controller; } });
+    const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockResolvedValue(
+      new Response(stream, { headers: { "Content-Type": "text/event-stream" } }),
+    );
+    workspace();
+    const composer = await screen.findByRole("textbox", { name: "Message One" });
+    fireEvent.change(composer, { target: { value: "Summarize my week." } });
+    fireEvent.click(screen.getByLabelText("Send message"));
+    await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
+    const signal = fetchStream.mock.calls[0][1]?.signal;
+    const stop = await screen.findByLabelText("Stop One");
+    fireEvent.click(screen.getByLabelText("Open chat history"));
+    const history = await screen.findByRole("dialog", { name: "Agent chat history" });
+
+    // Focus can remain on a workspace control until the drawer finishes entering.
+    stop.focus();
+    expect(stop).toHaveFocus();
+    fireEvent.keyDown(stop, { key: "Escape" });
+    await waitFor(() => expect(history).toHaveAttribute("data-state", "closed"));
+    expect(signal?.aborted).toBe(false);
+    expect(screen.getByLabelText("Stop One")).toBeVisible();
+
+    const run = { threadId: "same-conversation", runId: "history-escape" };
+    const events = [
+      { type: "RUN_STARTED", ...run },
+      { type: "TEXT_MESSAGE_START", messageId: "answer", role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "answer", delta: "Your week is clear." },
+      { type: "TEXT_MESSAGE_END", messageId: "answer" },
+      { type: "RUN_FINISHED", ...run },
+    ];
+    act(() => {
+      channel.enqueue(new TextEncoder().encode(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("")));
+      channel.close();
+    });
+    expect(await screen.findByText("Your week is clear.")).toBeVisible();
+    await waitFor(() => expect(screen.queryByLabelText("Stop One")).toBeNull());
+    expect(fetchStream).toHaveBeenCalledOnce();
   });
 
   it("keeps Stop One visible after dispatch while waiting for RUN_STARTED and aborts cleanly", async () => {
@@ -663,7 +768,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     const chatRequest = vi.mocked(ApiService.agentChatRequest);
     const request = chatRequest.getMockImplementation()!;
     chatRequest.mockImplementation((...args) => args[0].endsWith("/stop")
-      ? new Promise(resolve => { acknowledgeStop = () => resolve(Response.json({ stopped: true })); })
+      ? new Promise(resolve => { acknowledgeStop = () => resolve(Response.json({ stopped: true, stepMayHaveFinished: phase === "tool execution" })); })
       : request(...args));
     const view = workspace();
     const visiblePose = () => view.container.querySelector(
@@ -699,6 +804,10 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     await expectPose("connected");
     expect(screen.queryByText("LATE OUTPUT", { exact: false })).not.toBeInTheDocument();
     await act(async () => acknowledgeStop());
+    // A step that already started may have gone through, so Stop says so.
+    const uncertain = screen.queryByText("Stopped. The step that was running may have finished.");
+    if (phase === "tool execution") expect(uncertain).toBeVisible();
+    else expect(uncertain).toBeNull();
     push({ type: "RUN_FINISHED", threadId: "same-conversation", runId: "stoppable" });
     act(() => channels[0].close());
 
@@ -709,6 +818,33 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     push({ type: "RUN_ERROR", code: "MODEL_FAILED", message: "Please try again." });
     act(() => channels[1].close());
     await expectPose("connected");
+  });
+
+  it.each([true, false])("says a running step may have finished when the reply is replaced (%s)", async uncertain => {
+    const channels: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const encoder = new TextEncoder();
+    const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockImplementation(async () =>
+      new Response(new ReadableStream<Uint8Array>({ start(controller) { channels.push(controller); } }),
+        { headers: { "Content-Type": "text/event-stream" } }));
+    const chatRequest = vi.mocked(ApiService.agentChatRequest);
+    const request = chatRequest.getMockImplementation()!;
+    chatRequest.mockImplementation(async (...args) => args[0].endsWith("/stop")
+      ? Response.json({ stopped: true, stepMayHaveFinished: uncertain }) : request(...args));
+    workspace();
+    const push = (event: Record<string, unknown>) => act(() => channels.at(-1)!.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)));
+    const composer = await screen.findByRole("textbox", { name: "Message One" });
+    fireEvent.change(composer, { target: { value: "Describe a river." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(fetchStream).toHaveBeenCalledTimes(1));
+    push({ type: "RUN_STARTED", threadId: "same-conversation", runId: "replaced" });
+    push({ type: "TOOL_CALL_START", toolCallId: "running-tool", toolCallName: "propose_calendar_event" });
+    fireEvent.change(composer, { target: { value: "What is an ocean?" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(fetchStream).toHaveBeenCalledTimes(2));
+    const note = screen.queryByText("Stopped. The step that was running may have finished.");
+    if (uncertain) expect(note).toBeVisible();
+    else expect(note).toBeNull();
+    act(() => channels.forEach(channel => { try { channel.close(); } catch { /* Already closed. */ } }));
   });
 
   it("shows Working for written output in both avatars and recovers after a failed draft", async () => {
@@ -1045,6 +1181,128 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     await waitFor(() => expect(execute).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.queryByRole("button", { name: "Schedule and send reply" })).toBeNull());
   });
+  it.each(["stored", "refused", "refused before One finished", "refused as the chat closed"])("runs the header while a removal is %s, then says so in One's reply", async outcome => {
+    const { emptyMemoryV2 } = await import("@/lib/pkm/memory-v2");
+    const { clearStickyMemoryV2 } = await import("@/lib/pkm/memory-format");
+    const markdown = await import("@/lib/pkm/markdown-memory");
+    const memory = await chatMemoryPorts();
+    vi.spyOn(ApiService, "getPersonalAgentStatusForRouting").mockResolvedValue({
+      hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active",
+    } as never);
+    const before = emptyMemoryV2().replace("## Facts", "## Facts\n\n- Address is 12 Example Street\n- Lives in Pune");
+    const after = before.replace("- Address is 12 Example Street\n", "");
+    await markdown.replaceChatMarkdownMemory({ markdown: before,
+      checkpoint: { version: 1, editGeneration: 0, conversations: {}, requests: [] } } as never);
+    vi.spyOn(markdown, "peekMarkdownMemory").mockReturnValue({ markdown: after, updatedAt: "2026-12-22T10:00:00.000Z" } as never);
+    vi.spyOn(await import("@/lib/services/pod-memory-document-sync"), "syncMemoryDocumentToPod").mockResolvedValue(true);
+    let answer!: () => void;
+    memory.rewrite.mockImplementation(() => new Promise((resolve, reject) => {
+      answer = () => outcome === "stored" ? resolve({ markdown: after }) : reject(new Error("OWNER_AI_QUOTA_EXCEEDED"));
+    }));
+
+    const line = (event: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+    const run = { threadId: "", runId: "forget" };
+    let reply!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = vi.spyOn(ApiService, "apiFetchStream").mockImplementation(async (_url, init) => new Response(new ReadableStream({
+      start(controller) {
+        reply = controller;
+        run.threadId = JSON.parse(String(init?.body)).threadId;
+        controller.enqueue(line({ type: "RUN_STARTED", ...run }));
+        controller.enqueue(line({ type: "TEXT_MESSAGE_START", messageId: "m", role: "assistant" }));
+        controller.enqueue(line({ type: "TEXT_MESSAGE_CONTENT", messageId: "m", delta: "I'm removing your address from memory." }));
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } }));
+    const finishReply = () => act(async () => {
+      for (const event of [
+        { type: "TEXT_MESSAGE_END", messageId: "m" },
+        { type: "TOOL_CALL_START", toolCallId: "f", toolCallName: "suggest_follow_ups" },
+        { type: "TOOL_CALL_END", toolCallId: "f" },
+        { type: "TOOL_CALL_RESULT", messageId: "m-f", toolCallId: "f", role: "tool",
+          content: JSON.stringify({ status: "shown", suggestions: ["Show my memory", "Forget something else"] }) },
+        { type: "RUN_FINISHED", ...run },
+      ]) reply.enqueue(line(event));
+      reply.close();
+    });
+    const { toast } = await import("sonner");
+    const toasts = [vi.spyOn(toast, "error"), vi.spyOn(toast, "success"), vi.spyOn(toast, "warning")];
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const header = () => screen.getByTestId("agent-chat-header-status");
+    const memoryIcon = () => header().querySelector('[data-agent-activity-icon="memory"]');
+
+    const view = workspace();
+    try {
+      fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Drop my address from what you know" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      const said = await screen.findByText("I'm removing your address from memory.");
+      await waitFor(() => expect(memory.rewrite).toHaveBeenCalledOnce());
+      if (outcome === "stored" || outcome === "refused") {
+        await finishReply();
+        await waitFor(() => expect(header()).toHaveTextContent("Updating memory…"));
+        expect(memoryIcon()).not.toBeNull();
+        expect(screen.getByRole("textbox", { name: "Message One" })).toBeEnabled();
+        expect(screen.queryByTestId("memory-removal-line")).toBeNull();
+        await act(async () => answer());
+      } else {
+        await act(async () => { answer(); await new Promise(resolve => setTimeout(resolve, 50)); });
+        expect(screen.queryByTestId("memory-removal-line")).toBeNull();
+        if (outcome === "refused as the chat closed") {
+          view.unmount();
+          await waitFor(() => expect(toasts[0]).toHaveBeenCalledExactlyOnceWith("One couldn't update your memory.",
+            { action: { label: "Open Memory", onClick: expect.any(Function) } }));
+          return;
+        }
+        await finishReply();
+      }
+      const result = await screen.findByTestId("memory-removal-line");
+      expect(result).toHaveAttribute("role", outcome === "stored" ? "status" : "alert");
+      expect(result).toHaveTextContent(outcome === "stored" ? "Done, I've removed that from your memory."
+        : "I couldn't remove that. Your AI provider says your key is out of quota for now. I'll try again soon, or you can remove it yourself in Memory.");
+      // One reply: the words, then the line, then the action icons.
+      const bubble = said.closest("[data-message-role]")!;
+      expect(bubble).toContainElement(result);
+      expect(said.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const icons = within(bubble as HTMLElement).getAllByRole("button", { name: "Copy response", hidden: true });
+      for (const icon of icons) expect(result.compareDocumentPosition(icon) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const links = within(result).queryAllByRole("link").map(link => [link.textContent, link.getAttribute("href")]);
+      expect(links).toEqual(outcome === "stored" ? [] : [["Memory", "/one/files?folder=personal-wiki"]]);
+      await waitFor(() => expect(header()).not.toHaveTextContent("Updating memory"));
+      expect(memoryIcon()).toBeNull();
+      expect(await screen.findByRole("button", { name: "Show my memory" })).toBeEnabled();
+      for (const shown of toasts) expect(shown).not.toHaveBeenCalled();
+      expect(stream).toHaveBeenCalledOnce();
+      expect(memory.rewrite).toHaveBeenCalledOnce();
+      if (outcome === "stored") {
+        // Without its reply the line stays where it was said, after the owner's question.
+        fireEvent.click(within(bubble as HTMLElement).getAllByRole("button", { name: /delete/i, hidden: true })[0]!);
+        await waitFor(() => expect(said).not.toBeInTheDocument());
+        const kept = screen.getByTestId("memory-removal-line");
+        expect(screen.getByText("Drop my address from what you know").compareDocumentPosition(kept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      } else if (outcome === "refused") {
+        // The result of an older request, after a newer message: it says what it is about.
+        const { reportMemoryRemoval } = await import("@/lib/agent/memory-removal-receipt");
+        await act(() => reportMemoryRemoval("owner", { conversationId: run.threadId, clear: true, request: "Forget my old job",
+          removalPages: [], previousMarkdown: before, markdown: null, failure: { code: "MEMORY_NOT_SAVED", retrying: false } }, () => true));
+        expect(screen.getAllByTestId("memory-removal-line").map(line => line.textContent)).toEqual([
+          expect.stringMatching(/^I couldn't remove that\./), expect.stringMatching(/^I couldn't remove what you asked me to forget\./)]);
+        // Written again, the reply keeps both lines.
+        fireEvent.click(within(bubble as HTMLElement).getAllByRole("button", { name: "Regenerate response", hidden: true })[0]!);
+        // The turn first gives the waiting removal its promised retry.
+        await waitFor(() => expect(memory.rewrite).toHaveBeenCalledTimes(2));
+        await act(async () => answer());
+        await waitFor(() => expect(stream).toHaveBeenCalledTimes(2));
+        await finishReply();
+        await waitFor(() => {
+          const again = screen.getByText("I'm removing your address from memory.").closest("[data-message-role]") as HTMLElement;
+          expect(within(again).getAllByTestId("memory-removal-line")).toHaveLength(2);
+        });
+      }
+    } finally {
+      view.unmount();
+      advanceVaultSessionEpoch();
+      clearStickyMemoryV2("owner");
+    }
+  }, 15_000);
+
   it("keeps the Calendar connect card beside its source across two Mail turns", async () => {
     const mailReply = (messageId: string, text: string) => new Response(
       [
@@ -1702,7 +1960,7 @@ it("does not read primary invitations when the selected account disappears from 
   const view = workspace();
   fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Show selected invitations" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Calendar" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Google Calendar" }));
   expect(reads).not.toHaveBeenCalled();
   expect(connect).toHaveBeenCalledWith(expect.objectContaining({ accountId: "account-b" }));
   view.unmount();
@@ -1727,13 +1985,13 @@ it("starts a fresh reconnect after capability renewal and invalidates the old at
   const connect = vi.spyOn(connections, "connectCalendarInPlace").mockReturnValue({ surface: "native", result: new Promise(() => {}) });
   const props = { owner: fixture.auth.user, ownerId: "owner", payload: { accountId: "account-b" }, onResult: vi.fn(), onClose: vi.fn() };
   const view = render(<CalendarInvitationChat {...props} vaultOwnerCapability="synthetic-first-capability" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Calendar" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Google Calendar" }));
   const first = connect.mock.calls[0][0];
   expect(first.isCurrent?.()).toBe(true);
   view.rerender(<CalendarInvitationChat {...props} vaultOwnerCapability="synthetic-next-capability" />);
   expect(first.isCurrent?.()).toBe(false);
   expect(first.signal?.aborted).toBe(true);
-  const reconnect = await screen.findByRole("button", { name: "Reconnect Calendar" });
+  const reconnect = await screen.findByRole("button", { name: "Reconnect Google Calendar" });
   expect(reconnect).toBeEnabled();
   fireEvent.click(reconnect);
   expect(connect).toHaveBeenCalledTimes(2);

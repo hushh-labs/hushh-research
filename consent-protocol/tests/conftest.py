@@ -526,3 +526,14 @@ def registration_only_provider(tmp_path, monkeypatch):
         finally:
             manifest_module.clear_registration_spec_cache()
     manifest_module.clear_registration_spec_cache()
+
+
+@pytest.fixture
+def calendar_participants(monkeypatch):
+    """Replace the Calendar participant reading's model call with a synthetic reader."""
+    from hushh_mcp.agents.calendar import participant_intake
+    from tests.agents.calendar_participants import Reader
+
+    reader = Reader()
+    monkeypatch.setattr(participant_intake, "_ask", reader)
+    return reader

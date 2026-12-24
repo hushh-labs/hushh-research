@@ -58,14 +58,24 @@ for (const width of [375, 1440]) {
         <header class="agent-chat-header" data-one-centered-header="true"><button>Menu</button></header>
         <div data-one-transcript-viewport="true" data-infinity-scroll-active="true"
           style="height:640px;background:#c69658;--infinity-top-edge:1;--infinity-bottom-edge:1"></div>
+        <form data-agent-chat-composer-form="embedded" style="position:absolute;inset:auto 0 0"><button type="button">Send</button></form>
       </section>`);
     const header = page.locator("header");
+    const composerVeil = () => page.locator("form").evaluate(el => {
+      const veil = getComputedStyle(el, "::before");
+      return [veil.opacity, veil.pointerEvents];
+    });
+    // Like the top, the bottom veil shows only once content runs under it.
+    expect(await composerVeil()).toEqual(["0", "none"]);
     const dim = () => header.evaluate(el => {
       const veil = getComputedStyle(el, "::before");
       return [veil.opacity, veil.backgroundImage, veil.pointerEvents];
     });
     expect((await dim())[0]).toBe("0");
-    await page.locator("section").evaluate(el => el.style.setProperty("--infinity-shell-top-edge", "1"));
+    await page.locator("section").evaluate(el => {
+      el.style.setProperty("--infinity-shell-top-edge", "1");
+      el.style.setProperty("--infinity-shell-bottom-edge", "1");
+    });
     for (const dark of [false, true]) {
       await page.evaluate(enabled => document.documentElement.classList.toggle("dark", enabled), dark);
       // The veil eases in over 180ms; read it once it has settled.
@@ -86,7 +96,11 @@ for (const width of [375, 1440]) {
       expect(pointerEvents).toBe("none");
       const mask = await page.locator("[data-one-transcript-viewport]").evaluate(el => getComputedStyle(el).maskImage);
       expect(mask).toMatch(/^linear-gradient\(rgb\(0, 0, 0\) 0px/);
-      expect(mask).toContain("rgba(0, 0, 0, 0) 100%");
+      // The transcript stays opaque to both edges. The header and composer
+      // veils dim over it, so any translucent stop here would double the fade.
+      expect(mask).toContain("rgb(0, 0, 0) 100%");
+      expect(mask).not.toContain("rgba(");
+      await expect.poll(composerVeil).toEqual(["1", "none"]);
       await page.locator("section").evaluate(el => {
         el.dataset.agentSurfaceMode = "puppy";
         el.style.setProperty("--infinity-puppy-top-edge", "0.5");
@@ -104,7 +118,17 @@ for (const width of [375, 1440]) {
     await page.setViewportSize({ width, height: 844 });
     await page.clock.install();
     const pageErrors: string[] = [];
-    page.on("pageerror", error => pageErrors.push(error.message));
+    // WebKit reports a read cut off by leaving the page as a page error. Allow
+    // it only while this test is leaving; the same error on a live page fails.
+    let leaving = false;
+    page.on("pageerror", error => {
+      if (!leaving || !/due to access control checks\.$/.test(error.message)) pageErrors.push(error.message);
+    });
+    const leave = async (navigate: () => Promise<unknown>) => {
+      leaving = true;
+      try { await navigate(); } finally { leaving = false; }
+    };
+    const openChat = () => leave(() => page.goto("http://localhost/new-chat-fixture?vault=1&typing=1"));
     const threadId = "00000000-0000-4000-8000-000000000001";
     const runId = "typing-proof-run";
     const answerId = "typing-proof-answer";
@@ -208,7 +232,7 @@ for (const width of [375, 1440]) {
       { name: "calendar", prompt: "What is on my calendar today?", tool: "calendar_events", label: "Reading your Calendar…" },
     ];
     for (const { name, prompt, tool, label } of scenarios) {
-      await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1");
+      await openChat();
       const dock = page.getByTestId("agent-chat-composer");
       await expect(dock).toBeVisible();
       const bounds = (await dock.boundingBox())!;
@@ -307,7 +331,7 @@ for (const width of [375, 1440]) {
       }
       if (name === "calendar") {
         savedTurn = { prompt, answer: firstToken + tail };
-        await page.reload();
+        await leave(() => page.reload());
         await page.getByRole("button", { name: "Open chat history", exact: true }).click();
         await page.getByRole("button", { name: /^Typing proof\b/ }).click();
         await expect(transcript.getByText(savedTurn.answer, { exact: true })).toBeVisible();
@@ -330,7 +354,12 @@ for (const width of [375, 1440]) {
         stops++;
         return route.fulfill({ json: { stopped: true, returned: [] } });
       });
-      await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1");
+      await openChat();
+      // Reopening One returns to the last chat, so its saved answer is already
+      // here. Wait for it, then count only the reply this scenario adds.
+      await expect(transcript.getByText(savedTurn!.answer, { exact: true })).toBeVisible();
+      const replies = transcript.locator('[data-message-role="assistant"]');
+      await expect(replies).toHaveCount(1);
       const composer = page.getByRole("textbox", { name: "Message One" });
       await composer.fill("Start a draft.");
       await page.getByRole("button", { name: "Send message", exact: true }).click();
@@ -347,7 +376,7 @@ for (const width of [375, 1440]) {
       await expect.poll(() => stops).toBe(1);
       await expect(transcript.getByText("Use a shorter outline.", { exact: true })).toHaveCount(1, { timeout: 1_000 });
       await expect(transcript.getByText(/Stopped|Try again/i)).toHaveCount(0);
-      await expect(transcript.locator('[data-message-role="assistant"]')).toHaveCount(1);
+      await expect(replies).toHaveCount(2);
       await expect(indicator).toBeVisible();
       await emit(
         { type: "TEXT_MESSAGE_START", messageId: "replacement", role: "assistant" },
@@ -356,6 +385,7 @@ for (const width of [375, 1440]) {
         { type: "RUN_FINISHED", threadId, runId },
       );
       await expect(transcript.getByText("Short outline.", { exact: true })).toHaveCount(1);
+      await expect(replies).toHaveCount(2);
       await expect(subtitle).toHaveText("Ready");
       await expect(transcript.getByText(/Stopped|Try again/i)).toHaveCount(0);
       await expect(transcript.getByRole("button", { name: "Regenerate response" })).toHaveCount(1);
@@ -374,7 +404,7 @@ for (const width of [375, 1440]) {
           ? route.fulfill({ json: { stopped: true, returned: [] } })
           : route.fulfill({ status: 503, json: { detail: "Unavailable" } });
       });
-      await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1");
+      await openChat();
       await page.getByRole("textbox", { name: "Message One" }).fill("Name one shape.");
       await page.getByRole("button", { name: "Send message", exact: true }).click();
       await expect(indicator).toBeVisible();
@@ -1070,6 +1100,92 @@ test("signed-in history restores only the selected chat's unsent draft after New
   expect(await page.evaluate(value => [localStorage, sessionStorage].some(store =>
     Object.values(store).some(text => String(text).includes(value))), draft)).toBe(false);
 });
+
+for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const) {
+  test(`a tapped chat shows its placeholder on the next frame at ${width}px ${theme}`, async ({ page }, testInfo) => {
+    const errors: string[] = [];
+    // WebKit reports each request this fixture blocks as a page error.
+    page.on("pageerror", error => { if (!error.message.includes("access control checks")) errors.push(error.message); });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.route("**/*", route => route.abort());
+    await openNativeChat(page, () => frame("done", {}), width);
+    const chats = ["Travel plans", "Reading list"].map((title, index) => ({
+      id: "saved-" + index, title, status: "active", is_main_chat: false,
+      message_count: 60, updated_at: new Date().toISOString(),
+    }));
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/one/agent-chat/**", async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.includes("/conversations/")) return route.fulfill({ json: { conversations: chats } });
+      const chat = chats.find(row => path.endsWith("/history/" + row.id));
+      if (!chat) return route.fallback();
+      if (chat === chats[1]) await gate;
+      return route.fulfill({ json: { conversation_id: chat.id, messages: Array.from({ length: 60 }, (_, index) => ({
+        id: `${chat.id}-${index}`, role: index % 2 ? "assistant" : "user", conversation_id: chat.id, status: "complete",
+        content: `${chat.title} message ${index}`,
+      })) } });
+    });
+    await page.reload();
+    await page.evaluate(dark => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+    const history = page.getByRole("button", { name: "Open chat history", exact: true });
+    await history.click();
+    await page.getByRole("button", { name: /^Travel plans/ }).click();
+    await expect(page.getByText("Travel plans message 59", { exact: true })).toBeVisible();
+    await history.click();
+    const target = page.getByRole("button", { name: /^Reading list/ });
+    await expect(target).toBeVisible();
+    // What the first frame after the tap holds, read inside the page.
+    const first = await target.evaluate(element => new Promise<Record<string, unknown>>(resolve => {
+      const from = performance.now();
+      (element as HTMLElement).click();
+      requestAnimationFrame(() => {
+        const cover = document.querySelector('[data-testid="agent-chat-opening"]');
+        const old = document.querySelector("[aria-label='Agent conversation history']");
+        resolve({
+          label: cover?.getAttribute("aria-label"),
+          old: old && getComputedStyle(old).visibility,
+          shown: old ? [...old.querySelectorAll("*")].filter(node => getComputedStyle(node).visibility === "visible").length : -1,
+          ms: performance.now() - from,
+        });
+      });
+    }));
+    expect(first).toMatchObject({ label: "Opening Reading list", old: "hidden", shown: 0 });
+    testInfo.annotations.push({ type: "first frame ms", description: String(first.ms) });
+    const cover = page.getByTestId("agent-chat-opening");
+    const lines = cover.locator('[data-slot="skeleton"]');
+    await expect(lines).toHaveCount(8);
+    // Readable against the canvas in both themes, not the same tone as it.
+    const contrast = await lines.first().evaluate(element => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d", { willReadFrequently: true })!;
+      const layers: string[] = [];
+      for (let node: Element | null = element; node; node = node.parentElement) layers.unshift(getComputedStyle(node).backgroundColor);
+      const tones = ["#fff", ...layers].map(color => {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        return context.getImageData(0, 0, 1, 1).data[0]!;
+      });
+      return Math.abs(tones.at(-1)! - tones.at(-2)!);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(12);
+    const composer = page.getByRole("textbox", { name: "Message One" });
+    const box = async (locator: typeof cover) => (await locator.boundingBox())!;
+    await expect.poll(async () => (await box(lines.last())).y + (await box(lines.last())).height).toBeLessThan((await box(composer)).y);
+    const column = await box(lines.nth(1));
+    await expect(page.getByRole("button", { name: "Close chat history" })).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("opening.png"), animations: "disabled" });
+    release();
+    const last = page.getByText("Reading list message 59", { exact: true });
+    await expect(last).toBeInViewport();
+    await expect(cover).toHaveCount(0);
+    // The messages take the placeholder's place: same left edge.
+    expect(Math.abs((await box(last)).x - column.x)).toBeLessThanOrEqual(16);
+    await page.screenshot({ path: testInfo.outputPath("opened.png"), animations: "disabled" });
+    expect(errors).toEqual([]);
+  });
+}
 
 for (const scenario of ["open", "wrong-thread", "draft", "preserve-input", "rename"] as const) {
   test(`native history review: ${scenario}`, async ({ page }) => {

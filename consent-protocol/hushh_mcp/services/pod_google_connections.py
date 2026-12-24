@@ -615,6 +615,13 @@ class PodCalendarProposalStore:
         expires_at = datetime.fromtimestamp(issued["expires_at_ms"] / 1000, tz=UTC)
         return issued["proposal_id"], expires_at
 
+    async def supersede(
+        self, *, user_id: str, proposal_id: str, expire: bool = True
+    ) -> Optional[str]:
+        return await self._proposals().supersede(
+            proposal_id=proposal_id, owner_id=user_id, kind=self.KIND, expire=expire
+        )
+
     async def claim(self, *, user_id: str, proposal_id: str) -> Optional[dict[str, Any]]:
         await credentials.ensure_loaded()
         payload = await self._proposals().claim(

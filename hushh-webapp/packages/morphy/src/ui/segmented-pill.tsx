@@ -51,6 +51,13 @@ type SegmentedPillProps = {
   hapticFeedback?: boolean;
   /** Enables iOS Liquid-Glass C1 spring glide and horizontal scrub across segments. */
   liquidGlide?: boolean;
+  /**
+   * Selects on touch-down instead of on release, for the options it accepts.
+   * Needs `liquidGlide`. A touch the system takes over, or one lifted off the
+   * bar, puts the first selection back. Mouse and keyboard keep selecting on
+   * click, where a press can still be abandoned.
+   */
+  selectOnPress?: (value: string) => boolean;
   className?: string;
   ariaLabel?: string;
 };
@@ -120,6 +127,7 @@ export const SegmentedPill = React.forwardRef<
       ripple = true,
       hapticFeedback = true,
       liquidGlide = false,
+      selectOnPress,
       className,
       ariaLabel = "Segmented selector",
     },
@@ -127,38 +135,32 @@ export const SegmentedPill = React.forwardRef<
   ) => {
     const styles = SIZE_STYLES[size];
     const isStacked = layout === "stacked";
-    const [activePulseKey, setActivePulseKey] = React.useState(0);
-    const previousValueRef = React.useRef(value);
     const pressedSegmentRef = React.useRef<HTMLButtonElement | null>(null);
     const clearPressedSegment = React.useCallback(() => {
       if (!pressedSegmentRef.current) return;
       pressedSegmentRef.current.removeAttribute("data-segment-pressed");
       pressedSegmentRef.current = null;
     }, []);
-    const containerRef = React.useRef<HTMLDivElement | null>(null);
     const indicatorRef = React.useRef<HTMLDivElement | null>(null);
     const springRef = React.useRef<SpringDriverHandle | null>(null);
-    const slotPositionRef = React.useRef<number | null>(null);
-    const slotVelocityRef = React.useRef(0);
+    const pendingRelease = React.useRef<{ from: number; velocity: number } | null>(null);
+    const [releaseId, settleScrub] = React.useReducer((id: number) => id + 1, 0);
     const suppressScrubClickRef = React.useRef(false);
+    const pressSelectionRef = React.useRef<{
+      pointerId: number;
+      selected: string;
+      previous: string;
+    } | null>(null);
     const scrubStateRef = React.useRef<{
       pointerId: number;
       startX: number;
       startY: number;
       startSlot: number;
+      position: number;
       slotWidth: number;
-      scrubbing: boolean;
-      velocityTracker: ReturnType<typeof createPointerVelocityTracker>;
+      startTime: number;
+      velocityTracker: ReturnType<typeof createPointerVelocityTracker> | null;
     } | null>(null);
-
-    const setRefs = React.useCallback(
-      (node: HTMLDivElement | null) => {
-        containerRef.current = node;
-        if (typeof ref === "function") ref(node);
-        else if (ref) ref.current = node;
-      },
-      [ref],
-    );
 
     const resolvedSlotCount = Math.max(
       slotCount ?? options.length,
@@ -169,10 +171,6 @@ export const SegmentedPill = React.forwardRef<
       0,
       options.findIndex((option) => option.value === value),
     );
-    if (slotPositionRef.current === null) {
-      slotPositionRef.current = activeIndex;
-    }
-
     const formatIndicatorTransform = React.useCallback(
       (slotPos: number, slotVel: number) => {
         const stretch = Math.min(0.11, Math.abs(slotVel) * 0.016);
@@ -195,80 +193,55 @@ export const SegmentedPill = React.forwardRef<
     );
 
     React.useLayoutEffect(() => {
-      if (!liquidGlide) return;
-      const previousSpring = springRef.current?.getState();
-      const currentPos = previousSpring?.running
-        ? previousSpring.value
-        : (slotPositionRef.current ?? activeIndex);
-      const initialVel = previousSpring?.running
-        ? previousSpring.velocity
-        : slotVelocityRef.current;
-      if (
-        Math.abs(currentPos - activeIndex) < 0.001 &&
-        Math.abs(initialVel) < 0.01
-      ) {
-        springRef.current?.cancel();
-        slotPositionRef.current = activeIndex;
-        slotVelocityRef.current = 0;
-        writeIndicatorTransform(activeIndex, 0);
+      const indicator = indicatorRef.current;
+      const release = pendingRelease.current;
+      pendingRelease.current = null;
+      if (!indicator) return;
+      if (!release || !liquidGlide) {
+        // CSS retargets ordinary taps from the current painted position. A
+        // cancelled drag spring may have written its last sample over React.
+        if (springRef.current) {
+          springRef.current.cancel();
+          springRef.current = null;
+          indicator.style.removeProperty("transition");
+          writeIndicatorTransform(activeIndex, 0);
+        }
         return;
       }
-      springRef.current?.cancel();
+
+      // Settle to the controlled selection, including vetoes and cancellations.
       springRef.current = runCompositorTransformSpring({
-        element: indicatorRef.current,
-        from: currentPos,
+        element: indicator,
+        from: release.from,
         to: activeIndex,
-        // Tap selection: the press preset, shortened so a tap lands quickly.
         options: {
           ...SPRING_PRESETS.press,
-          visualDuration: 0.18,
-          initialVelocity: initialVel,
+          initialVelocity: release.velocity,
           restDelta: 0.002,
           restSpeed: 0.04,
         },
         formatTransform: formatIndicatorTransform,
-        onUpdate: (pos, vel) => {
-          slotPositionRef.current = pos;
-          slotVelocityRef.current = vel;
-        },
-        onComplete: () => {
-          slotPositionRef.current = activeIndex;
-          slotVelocityRef.current = 0;
-        },
+        onComplete: () => indicator.style.removeProperty("transition"),
       });
-      return () => {
-        springRef.current?.cancel();
-      };
-    }, [activeIndex, formatIndicatorTransform, liquidGlide, writeIndicatorTransform]);
+    }, [activeIndex, formatIndicatorTransform, liquidGlide, releaseId, writeIndicatorTransform]);
 
-    React.useEffect(() => {
-      if (previousValueRef.current === value) {
-        return;
-      }
-      previousValueRef.current = value;
-      setActivePulseKey((current) => current + 1);
-    }, [value]);
+    React.useLayoutEffect(() => () => {
+      springRef.current?.cancel();
+    }, []);
 
     const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
       if (!liquidGlide || options.length < 2) return;
       if (event.isPrimary === false || event.button !== 0) return;
       suppressScrubClickRef.current = false;
-      const container = containerRef.current;
-      if (!container) return;
-      const rect = container.getBoundingClientRect();
-      const slotWidth = (rect.width - 8) / resolvedSlotCount;
-      if (slotWidth <= 8) return;
-      const velocityTracker = createPointerVelocityTracker();
-      velocityTracker.reset(event.clientX, event.timeStamp);
       scrubStateRef.current = {
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
-        // The finger can start on any tab, independently of the animated indicator.
-        startSlot: (event.clientX - rect.left - 4) / slotWidth - 0.5,
-        slotWidth,
-        scrubbing: false,
-        velocityTracker,
+        startTime: event.timeStamp,
+        startSlot: 0,
+        slotWidth: 0,
+        position: activeIndex,
+        velocityTracker: null,
       };
     };
 
@@ -277,15 +250,26 @@ export const SegmentedPill = React.forwardRef<
       if (!scrub || scrub.pointerId !== event.pointerId) return;
       const dx = event.clientX - scrub.startX;
       const dy = event.clientY - scrub.startY;
-      if (!scrub.scrubbing) {
+      if (!scrub.velocityTracker) {
         if (Math.abs(dx) < 10) return;
         if (Math.abs(dy) > Math.abs(dx)) {
           scrubStateRef.current = null;
           return;
         }
-        scrub.scrubbing = true;
+        // Taps and vertical scrolls never need geometry or velocity samples.
+        const rect = event.currentTarget.getBoundingClientRect();
+        scrub.slotWidth = (rect.width - 8) / resolvedSlotCount;
+        if (scrub.slotWidth <= 8) {
+          scrubStateRef.current = null;
+          return;
+        }
+        scrub.startSlot = (scrub.startX - rect.left - 4) / scrub.slotWidth - 0.5;
+        scrub.velocityTracker = createPointerVelocityTracker();
+        scrub.velocityTracker.reset(scrub.startX, scrub.startTime);
         clearPressedSegment();
         springRef.current?.cancel();
+        springRef.current = null;
+        if (indicatorRef.current) indicatorRef.current.style.transition = "none";
         try {
           event.currentTarget.setPointerCapture(event.pointerId);
         } catch {
@@ -302,21 +286,36 @@ export const SegmentedPill = React.forwardRef<
             ? maxSlot + (rawSlot - maxSlot) * 0.18
             : rawSlot;
       const slotVel = scrub.velocityTracker.velocityPxPerSec(event.timeStamp) / scrub.slotWidth;
-      slotPositionRef.current = clampedSlot;
-      slotVelocityRef.current = slotVel;
+      scrub.position = clampedSlot;
       writeIndicatorTransform(clampedSlot, slotVel * 0.65);
+    };
+
+    const undoAbandonedPress = (
+      event: React.PointerEvent<HTMLDivElement>,
+      cancelled: boolean,
+    ) => {
+      const press = pressSelectionRef.current;
+      if (!press || press.pointerId !== event.pointerId) return;
+      if (!cancelled) {
+        // A sideways scrub picks its own target on release.
+        if (scrubStateRef.current?.velocityTracker) return;
+        const bar = event.currentTarget.getBoundingClientRect();
+        if (event.clientY >= bar.top - 8 && event.clientY <= bar.bottom + 8) return;
+      }
+      pressSelectionRef.current = null;
+      if (press.previous !== press.selected) onValueChange(press.previous);
     };
 
     const finishScrub = (event: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
       const scrub = scrubStateRef.current;
       if (!scrub || scrub.pointerId !== event.pointerId) return;
       scrubStateRef.current = null;
-      if (!scrub.scrubbing) return;
-      const currentPos = slotPositionRef.current ?? activeIndex;
+      if (!scrub.velocityTracker) return;
       const slotVel = cancelled
         ? 0
         : scrub.velocityTracker.velocityPxPerSec(event.timeStamp) / scrub.slotWidth;
-      slotVelocityRef.current = slotVel;
+      pendingRelease.current = { from: scrub.position, velocity: slotVel };
+      settleScrub();
       // Momentum animates the indicator. The release location selects the route.
       const releaseSlot = scrub.startSlot + (event.clientX - scrub.startX) / scrub.slotWidth;
       suppressScrubClickRef.current = !cancelled;
@@ -327,43 +326,34 @@ export const SegmentedPill = React.forwardRef<
       if (!cancelled && targetOption && !targetOption.disabled && targetOption.value !== value) {
         onValueChange(targetOption.value);
         if (hapticFeedback) appHaptic("selection");
-        return;
       }
-      springRef.current?.cancel();
-      springRef.current = runCompositorTransformSpring({
-        element: indicatorRef.current,
-        from: currentPos,
-        to: activeIndex,
-        // Drag release: the press preset, seeded with the finger's velocity.
-        options: {
-          ...SPRING_PRESETS.press,
-          initialVelocity: slotVel,
-          restDelta: 0.002,
-          restSpeed: 0.04,
-        },
-        formatTransform: formatIndicatorTransform,
-        onUpdate: (pos, vel) => {
-          slotPositionRef.current = pos;
-          slotVelocityRef.current = vel;
-        },
-        onComplete: () => {
-          slotPositionRef.current = activeIndex;
-          slotVelocityRef.current = 0;
-        },
-      });
     };
 
     return (
       <div
-        ref={setRefs}
+        ref={ref}
         data-theme-control
         data-liquid-glide={liquidGlide ? "true" : undefined}
         role="radiogroup"
         aria-label={ariaLabel}
         onPointerDown={liquidGlide ? handlePointerDown : undefined}
         onPointerMove={liquidGlide ? handlePointerMove : undefined}
-        onPointerUp={liquidGlide ? (e) => finishScrub(e, false) : undefined}
-        onPointerCancel={liquidGlide ? (e) => finishScrub(e, true) : undefined}
+        onPointerUp={
+          liquidGlide
+            ? (e) => {
+                undoAbandonedPress(e, false);
+                finishScrub(e, false);
+              }
+            : undefined
+        }
+        onPointerCancel={
+          liquidGlide
+            ? (e) => {
+                finishScrub(e, true);
+                undoAbandonedPress(e, true);
+              }
+            : undefined
+        }
         onClickCapture={
           liquidGlide
             ? (e) => {
@@ -391,8 +381,9 @@ export const SegmentedPill = React.forwardRef<
           data-segment-indicator
           className={cn(
             "pointer-events-none absolute left-1 top-1 bottom-1 origin-center overflow-hidden rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] will-change-transform dark:bg-white/[0.14] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28)]",
-            !liquidGlide &&
-              "transition-transform duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+            liquidGlide
+              ? "motion-safe:[transition:transform_var(--morphy-spring-press-duration,180ms)_var(--morphy-spring-press-ease,ease-out)] motion-reduce:transition-none"
+              : "transition-transform duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
           )}
           style={{
             width: `calc((100% - 0.5rem) / ${resolvedSlotCount})`,
@@ -400,7 +391,7 @@ export const SegmentedPill = React.forwardRef<
           }}
         >
           <span
-            key={`${value}-${activePulseKey}`}
+            key={value}
             data-segment-active-pulse
             className="absolute inset-0 rounded-full bg-transparent opacity-0"
           />
@@ -433,13 +424,33 @@ export const SegmentedPill = React.forwardRef<
                 clearPressedSegment();
                 event.currentTarget.setAttribute("data-segment-pressed", "true");
                 pressedSegmentRef.current = event.currentTarget;
+                pressSelectionRef.current = null;
+                if (
+                  liquidGlide &&
+                  !isActive &&
+                  event.pointerType !== "mouse" &&
+                  selectOnPress?.(option.value)
+                ) {
+                  pressSelectionRef.current = {
+                    pointerId: event.pointerId,
+                    selected: option.value,
+                    previous: value,
+                  };
+                  onValueChange(option.value);
+                  if (hapticFeedback) appHaptic("selection");
+                }
               }}
               onPointerUp={clearPressedSegment}
               onPointerCancel={clearPressedSegment}
               onPointerLeave={clearPressedSegment}
-              onClick={() => {
+              onClick={(event) => {
                 clearPressedSegment();
                 if (isDisabled) return;
+                // This click only ends the touch that already selected.
+                // Keyboard and assistive clicks report detail 0.
+                const press = pressSelectionRef.current;
+                pressSelectionRef.current = null;
+                if (event.detail > 0 && press?.selected === option.value) return;
                 onValueChange(option.value);
                 if (hapticFeedback && !isActive) appHaptic("selection");
               }}

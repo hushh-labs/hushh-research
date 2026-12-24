@@ -233,40 +233,26 @@ describe("private-agent chat shell contract", () => {
     expect(brandTile).not.toContain("max-sm:hidden");
   });
 
-  it("keeps One's cloud model picker out of the Puppy One surface", () => {
-    // The founder-reported defect: the header read "Puppy One / On your
-    // machine" with a Gemini chip beside it, over a transcript whose model is
-    // on-device. Two pickers disagreeing about which model is answering, on
-    // the one surface whose entire claim is where the answer was generated.
-    // Gated and not merely hidden, because choosing an item writes One's model
-    // preference and that write must not stay reachable from this surface.
+  it("binds the combined picker to the current surface and owner model preference", () => {
     const workspace = read("components/agent/agent-chat-workspace.tsx");
-
-    // Sliced around the trigger so the assertion is about THIS control, not
-    // about `isPuppySurface` appearing anywhere in a 6,000-line file.
-    const anchor = workspace.indexOf('data-testid="agent-chat-model-picker"');
-    expect(anchor).toBeGreaterThan(0);
-    const pickerBlock = workspace.slice(anchor - 1600, anchor);
-    expect(pickerBlock).toContain("modelPreference && !isPuppySurface && hasInlineModelPicker ? (");
-    // The ungated form the defect shipped as.
-    expect(workspace).not.toContain(
-      "{modelPreference && modelPreference.choices.length > 1 ? (",
-    );
-    // The picker disappearing must not slide the "Puppy" chip out from under
-    // the thumb that pressed it. That is now held by order (picker, toggle,
-    // profile: the toggle is anchored to the right edge), not by a reserved
-    // fixed-width slot; agent-chat-header-layout.contract.test.ts pins it.
-    expect(workspace).not.toContain("w-[7.5rem] shrink-0 justify-end");
-    // And the control names the agent it configures, not just "Model".
-    expect(workspace).toContain('aria-label="One\'s model"');
+    const picker = workspace.match(/<ModelRuntimeCombobox\b[\s\S]*?\/>/)?.[0];
+    expect(picker).toContain("surface={agentSurface}");
+    expect(picker).toContain("preference={modelPreference}");
+    expect(picker).toContain("saving={modelPreferenceSaving}");
+    expect(picker).toContain("puppyLive={puppyLiveOnBuild}");
+    expect(picker).toContain("onPuppyHost={setPuppyPickerHost}");
+    expect(picker).toContain("onModelChange=");
+    expect(picker).toContain("onSurfaceChange=");
   });
 
   it("pauses One command capture on the way into Puppy One", () => {
     const workspace = read("components/agent/agent-chat-workspace.tsx");
     const provider = read("components/agent/location-command-provider.tsx");
 
-    expect(workspace).toContain("requestAgentConversationStop();");
-    expect(workspace).toContain("enterPuppySurface();");
+    const enterPuppy = workspace.match(/const enterPuppySurface = useCallback\([\s\S]*?\n  },/)?.[0];
+    expect(enterPuppy).toContain('setAgentSurface("puppy")');
+    expect(enterPuppy).toContain("requestAgentConversationStop()");
+    expect(workspace).toContain("enterPuppySurface()");
     expect(provider).toContain("AGENT_CONVERSATION_STOP_EVENT");
     expect(provider).toContain("cancelCapture();");
     expect(provider).toContain("command.pause();");

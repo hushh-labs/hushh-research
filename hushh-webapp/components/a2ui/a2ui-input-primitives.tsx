@@ -66,7 +66,13 @@ export interface A2uiInputContext {
    * that turn's results, so they are hidden instead of left as a dead bar.
    */
   followUpsRetired?: boolean;
+  /** Stable host ids for commitment buttons, keyed by intent. */
+  hostControls?: A2uiHostControls;
 }
+
+export type A2uiHostControls = Readonly<
+  Record<string, { testId?: string; voiceControlId?: string; voiceActionId?: string }>
+>;
 
 /**
  * True for surfaces inside a chat message that a newer message has replaced.
@@ -82,8 +88,15 @@ function renderActionButton(
     uniformSize?: "compact" | "standard" | "prominent";
     fullWidth?: boolean;
     pendingIntent?: string | null;
+    hostControls?: A2uiHostControls;
   },
 ) {
+  const hostControl = options?.hostControls?.[action.intent];
+  const hostAttributes = {
+    "data-testid": hostControl?.testId,
+    "data-voice-control-id": hostControl?.voiceControlId,
+    "data-voice-action-id": hostControl?.voiceActionId,
+  };
   const size = options?.uniformSize ?? resolveStockButtonSize(action.density);
   const isBusy = Boolean(options?.pendingIntent);
   const isThisPending = options?.pendingIntent === action.intent;
@@ -109,6 +122,7 @@ function renderActionButton(
         disabled={isDisabled}
         aria-busy={isThisPending || undefined}
         data-a2ui-intent={action.intent}
+        {...hostAttributes}
         className={symmetryClass}
         onClick={() => onTrigger(action.intent)}
       >
@@ -138,6 +152,7 @@ function renderActionButton(
       disabled={isDisabled}
       aria-busy={isThisPending || undefined}
       data-a2ui-intent={action.intent}
+      {...hostAttributes}
       className={symmetryClass}
       onClick={() => onTrigger(action.intent)}
     >
@@ -461,6 +476,7 @@ export function renderA2uiInputPrimitive(
                 uniformSize: resolveStockButtonSize(action.density),
                 fullWidth: isPair,
                 pendingIntent: ctx.pendingIntent,
+                hostControls: ctx.hostControls,
               },
             ),
           )}

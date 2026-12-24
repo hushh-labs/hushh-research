@@ -8,6 +8,11 @@
  * boundary completes, then flush into encrypted memory (`identity._private_agent_preferences`
  * and `identity.communication_preferences`, backing `soul.md` and `style.md`).
  * Never persisted to plaintext localStorage or cookies.
+ *
+ * One exception, web only: the chosen agent name and the current step are kept
+ * in this tab's sessionStorage for 30 minutes, so a full-page sign-in redirect
+ * comes back to the same step. The style note, connected apps, tokens and keys
+ * are never written there.
  */
 import {
   DEFAULT_ONE_NAME,
@@ -22,8 +27,10 @@ import {
   getPostSetupCuratedPrompts,
   type AgentWelcomePrompt,
 } from "@/lib/agent/agent-welcome-prompts";
+import { isNativePlatform } from "@/lib/utils/session-storage";
 
-export type ValueFirstOnboardingStep = "name" | "style" | "connectors";
+/** In the order a person meets them. */
+export type ValueFirstOnboardingStep = "name" | "connectors" | "style";
 
 export type ValueFirstStylePreset =
   | "warm_balanced"
@@ -34,7 +41,6 @@ export type ValueFirstStylePreset =
 export type ValueFirstConnectorId =
   | "gmail"
   | "calendar"
-  | "drive"
   | "finance"
   | "contacts";
 
@@ -80,6 +86,96 @@ const DEFAULT_DRAFT: ValueFirstOnboardingDraft = {
 const onboardingDrafts = new Map<string, ValueFirstOnboardingDraft>();
 const postSetupStarterPrompts = new Map<string, readonly AgentWelcomePrompt[]>();
 
+export const ONBOARDING_RESUME_STORAGE_KEY = "hushh_setup_resume_v1";
+export const ONBOARDING_RESUME_TTL_MS = 30 * 60 * 1000;
+const ONBOARDING_STEPS: readonly ValueFirstOnboardingStep[] = [
+  "name",
+  "connectors",
+  "style",
+];
+
+interface OnboardingResumeRecord {
+  ownerId: string;
+  agentName: string;
+  step: ValueFirstOnboardingStep;
+  expiresAt: number;
+}
+
+/**
+ * Null on native: sign-in there never reloads the app, and its session storage
+ * falls back to localStorage, where setup values must not go.
+ */
+function resumeStorage(): Storage | null {
+  if (typeof window === "undefined" || isNativePlatform()) return null;
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+function removeResumeRecord(): void {
+  try {
+    resumeStorage()?.removeItem(ONBOARDING_RESUME_STORAGE_KEY);
+  } catch {
+    // Blocked storage holds nothing to remove.
+  }
+}
+
+function writeResumeRecord(
+  ownerId: string,
+  draft: ValueFirstOnboardingDraft,
+): void {
+  const record: OnboardingResumeRecord = {
+    ownerId,
+    agentName: draft.agentName,
+    step: draft.step,
+    expiresAt: Date.now() + ONBOARDING_RESUME_TTL_MS,
+  };
+  try {
+    resumeStorage()?.setItem(
+      ONBOARDING_RESUME_STORAGE_KEY,
+      JSON.stringify(record),
+    );
+  } catch {
+    // Without storage a full reload simply starts setup from the first step.
+  }
+}
+
+/** Reads the record back, dropping one that is expired, malformed or not theirs. */
+function readResumeRecord(ownerId: string): ValueFirstOnboardingDraft | null {
+  try {
+    const raw = resumeStorage()?.getItem(ONBOARDING_RESUME_STORAGE_KEY);
+    if (!raw) return null;
+    const record = JSON.parse(raw) as Partial<OnboardingResumeRecord> | null;
+    const remaining = Number(record?.expiresAt) - Date.now();
+    const step = ONBOARDING_STEPS.find((item) => item === record?.step);
+    const resolved = resolveOnboardingAgentName(
+      "custom",
+      typeof record?.agentName === "string" ? record.agentName : "",
+    );
+    if (
+      record?.ownerId === ownerId &&
+      remaining > 0 &&
+      remaining <= ONBOARDING_RESUME_TTL_MS &&
+      step &&
+      resolved.valid
+    ) {
+      return {
+        ...DEFAULT_DRAFT,
+        step,
+        agentName: resolved.name,
+        namePreset: resolved.preset,
+        nameAnswered: resolved.name !== DEFAULT_ONE_NAME,
+      };
+    }
+  } catch {
+    // Fall through: an unreadable record is dropped below.
+  }
+  removeResumeRecord();
+  return null;
+}
+
 function cloneDraft(draft: ValueFirstOnboardingDraft): ValueFirstOnboardingDraft {
   return {
     ...draft,
@@ -91,8 +187,8 @@ export function getValueFirstOnboardingDraft(
   userId: string | null | undefined,
 ): ValueFirstOnboardingDraft {
   if (!userId) return cloneDraft(DEFAULT_DRAFT);
-  const existing = onboardingDrafts.get(userId);
-  return existing ? cloneDraft(existing) : cloneDraft(DEFAULT_DRAFT);
+  const existing = onboardingDrafts.get(userId) ?? readResumeRecord(userId);
+  return cloneDraft(existing ?? DEFAULT_DRAFT);
 }
 
 export function updateValueFirstOnboardingDraft(
@@ -109,6 +205,7 @@ export function updateValueFirstOnboardingDraft(
   };
   if (userId) {
     onboardingDrafts.set(userId, cloneDraft(next));
+    writeResumeRecord(userId, next);
   }
   return next;
 }
@@ -118,6 +215,7 @@ export function clearValueFirstOnboardingDraft(
 ): void {
   if (!userId) return;
   onboardingDrafts.delete(userId);
+  removeResumeRecord();
 }
 
 export function resolveOnboardingAgentName(

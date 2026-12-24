@@ -3,7 +3,7 @@
    the dialog primitive's own padding and width utilities. */
 .dialog.dialog[data-slot="dialog-content"] {
   --dd-card: #ffffff; --dd-line: #e6eaf0; --dd-ink: #0f172a; --dd-muted: #64748b; --dd-soft: #f1f5f9;
-  --dd-blue: #0071e3; --dd-blue-hover: #0062c4;
+  --dd-blue: var(--app-accent-deep); --dd-blue-fill: var(--app-accent-deep); --dd-blue-hover: color-mix(in srgb, var(--app-accent-deep) 88%, black);
   width: min(360px, calc(100vw - 32px));
   max-width: min(360px, calc(100vw - 32px));
   gap: 12px;
@@ -15,18 +15,21 @@
   color: var(--dd-ink);
   font-family: var(--font-app-body), Inter, system-ui, sans-serif;
 }
+/* Gold's deep tone is too pale for small text on light surfaces, so it takes the same step darker as chat links. */
+:global(html[data-accent="gold"]:not(.dark)) .dialog.dialog[data-slot="dialog-content"] { --dd-blue: color-mix(in oklab, var(--app-accent-deep) 76%, black); --dd-blue-fill: color-mix(in oklab, var(--app-accent-deep) 76%, black); }
+:global(html[data-accent="gold"]:not(.dark)) .trigger svg { color: color-mix(in oklab, var(--app-accent-deep) 76%, black); }
 :global(.dark) .dialog.dialog[data-slot="dialog-content"] {
   --dd-card: var(--app-card-surface-default-solid, #1c1c1f); --dd-line: rgb(255 255 255 / .12); --dd-ink: #f2f7fc; --dd-muted: #c8d5df; --dd-soft: rgb(255 255 255 / .1);
-  --dd-blue: #2f8ff0; --dd-blue-hover: #5aa6f4;
+  --dd-blue: color-mix(in srgb, var(--app-accent) 72%, white); --dd-blue-fill: var(--app-accent); --dd-blue-hover: var(--app-accent-hover);
   box-shadow: 0 24px 60px rgb(0 0 0 / .5);
 }
 .topRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .cancel, .today { min-height: 44px; border: 0; font: inherit; font-size: var(--one-type-label-size, 14px); line-height: 1.4; font-weight: 600; cursor: pointer; }
 .cancel { margin-left: -8px; padding: 0 8px; background: transparent; color: var(--dd-blue); }
 .cancel:hover { text-decoration: underline; text-underline-offset: 3px; }
-.today { padding: 0 18px; border-radius: 999px; background: var(--dd-blue); color: #fff; transition: background-color 140ms cubic-bezier(.22, 1, .36, 1); }
+.today { padding: 0 18px; border-radius: 999px; background: var(--dd-blue-fill); color: var(--app-accent-fg); transition: background-color 140ms cubic-bezier(.22, 1, .36, 1); }
 .today:hover { background: var(--dd-blue-hover); }
-.cancel:focus-visible, .today:focus-visible, .monthStep:focus-visible, .day:focus-visible, .trigger:focus-visible { outline: 2px solid var(--dd-blue, #0071e3); outline-offset: 2px; }
+.cancel:focus-visible, .today:focus-visible, .monthStep:focus-visible, .day:focus-visible, .trigger:focus-visible { outline: 2px solid var(--dd-blue, var(--app-accent-deep)); outline-offset: 2px; }
 /* The primitive's heading rules are !important, so the scoped tokens carry the size. */
 .title {
   --foundation-title2-size: var(--one-type-title-size, 16px); --foundation-title2-line: 22px; --foundation-title2-weight: 700; --foundation-title2-tracking: 0;
@@ -44,13 +47,13 @@
 .day:hover span { background: var(--dd-soft); }
 .outside span { color: var(--dd-muted); font-weight: 400; }
 .day[aria-current="date"] span { border-color: var(--dd-blue); color: var(--dd-blue); }
-.day[aria-pressed="true"] span { border-color: var(--dd-blue); background: var(--dd-blue); color: #fff; }
+.day[aria-pressed="true"] span { border-color: var(--dd-blue-fill); background: var(--dd-blue-fill); color: var(--app-accent-fg); }
 @media (prefers-reduced-motion: reduce) { .today { transition: none; } }
 
 /* The month on the Schedule and the date on Invitations: text and a blue chevron, one 44px target. */
 .trigger { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--s-ink, var(--app-label, #0f172a)); font: inherit; cursor: pointer; }
-.trigger svg { flex: none; color: #0071e3; }
-:global(.dark) .trigger svg { color: #5aa6f4; }
+.trigger svg { flex: none; color: var(--app-accent-deep); }
+:global(.dark) .trigger svg { color: color-mix(in srgb, var(--app-accent) 72%, white); }
 .trigger:disabled { opacity: .5; cursor: default; }
 .triggerTitle { font-size: var(--one-type-title-size, 16px); line-height: 1.35; font-weight: 700; }
 .triggerLabel { font-size: var(--one-type-label-size, 14px); line-height: 1.4; font-weight: 600; }

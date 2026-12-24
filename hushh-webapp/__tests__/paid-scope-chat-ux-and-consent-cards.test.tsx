@@ -206,7 +206,7 @@ describe("paid scope chat UX, live card receipts, and chat-first banner", () => 
     );
   });
 
-  it("renders a sleek Chat-first incoming consent banner on non-Chat routes", () => {
+  it("renders a Review incoming consent banner on non-Consent routes", () => {
     const onReview = vi.fn();
     const onDismiss = vi.fn();
     render(
@@ -217,7 +217,7 @@ describe("paid scope chat UX, live card receipts, and chat-first banner", () => 
           scopeLabel: "Professional agent memory",
           priceCoins: 1,
         }}
-        onReviewInChat={onReview}
+        onReview={onReview}
         onDismiss={onDismiss}
       />,
     );
@@ -228,7 +228,9 @@ describe("paid scope chat UX, live card receipts, and chat-first banner", () => 
     expect(screen.getByTestId("incoming-consent-chat-banner")).toHaveTextContent(
       "1 Hussh coin ($0.01) reserved",
     );
-    fireEvent.click(screen.getByTestId("incoming-consent-review-in-chat"));
+    const reviewButton = screen.getByTestId("incoming-consent-review-in-chat");
+    expect(reviewButton).toHaveTextContent("Review");
+    fireEvent.click(reviewButton);
     expect(onReview).toHaveBeenCalledTimes(1);
   });
 });

@@ -201,7 +201,7 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByText("Reconnect needed")).toBeVisible();
+        expect(screen.getAllByText("Reconnect needed")[0]).toBeVisible();
       });
       const reconnectBtn = screen.getByRole("button", { name: "Reconnect Google Calendar" });
       fireEvent.click(reconnectBtn);
@@ -283,7 +283,7 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
       expect(screen.getAllByText("Reconnect needed").length).toBeGreaterThanOrEqual(1);
     });
 
-    it("renders amber Sign in again rows instead of grey Reading & changes dots when backend reports reconnect_required", async () => {
+    it("renders amber Reconnect needed rows instead of grey Reading & changes dots when backend reports reconnect_required", async () => {
       mocks.privateGoogleAccounts.mockResolvedValueOnce([
         {
           accountId: "mail-1",
@@ -337,8 +337,8 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
         <A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />,
       );
 
-      expect(await screen.findByText("Primary · Sign in again")).toBeVisible();
-      expect(screen.getByText("Sign in again")).toBeVisible();
+      expect(await screen.findByText("Primary · Reconnect needed")).toBeVisible();
+      expect(screen.getAllByText("Reconnect needed")[0]).toBeVisible();
       expect(container.textContent).not.toContain("Reading & changes");
       expect(container.querySelectorAll('[data-slot="a2ui-connector-accounts"] .bg-amber-500').length).toBe(2);
     });

@@ -122,6 +122,32 @@ describe("SettingsService", () => {
       expect(await SettingsService.getSettings()).toMatchObject({ theme: "dark", hapticFeedback: true });
       expect(JSON.parse(mockPreferences.set.mock.calls.at(-1)![0].value)).toMatchObject({ theme: "dark", hapticFeedback: true });
     });
+    it("never publishes an older save over a newer tap", async () => {
+      const seen: boolean[] = [];
+      const unsubscribe = SettingsService.subscribe(value => seen.push(value.hapticFeedback));
+      try {
+        const off = SettingsService.updateSettings({ hapticFeedback: false });
+        expect(SettingsService.peekSettings()?.hapticFeedback).toBe(false);
+        const on = SettingsService.updateSettings({ hapticFeedback: true });
+        expect(SettingsService.peekSettings()?.hapticFeedback).toBe(true);
+        await Promise.all([off, on]);
+        expect(seen.slice(1)).not.toContain(false);
+      } finally {
+        unsubscribe();
+      }
+    });
+
+    it("does not persist a failed preference through a later unrelated write", async () => {
+      mockPreferences.set.mockRejectedValueOnce(new Error("write failed"));
+      const first = SettingsService.updateSettings({ showAgentTrace: true });
+      const second = SettingsService.updateSettings({ theme: "dark" });
+      await expect(first).rejects.toThrow("write failed");
+      expect(SettingsService.peekSettings()).toMatchObject({ showAgentTrace: false, theme: "dark" });
+      await second;
+      expect(JSON.parse(mockPreferences.set.mock.calls.at(-1)![0].value))
+        .toMatchObject({ showAgentTrace: false, theme: "dark" });
+    });
+
     it("persists partial updates merged with current settings", async () => {
       await SettingsService.updateSettings({ theme: "light" });
 

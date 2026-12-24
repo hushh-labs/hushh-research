@@ -292,6 +292,190 @@ def test_the_app_is_told_before_it_asks_and_a_connector_decision_never_reads(cli
         )
 
 
+def test_account_support_is_negotiated_independently_and_decisions_have_no_access(client):
+    from pydantic import ValidationError
+
+    from api.routes.one.pod_native_chat_request import NativePodChatRequest
+
+    assert (
+        client.get(f"{pod_agent_chat.router.prefix}/capabilities").json()[
+            "nativeAccountReadVersion"
+        ]
+        == 1
+    )
+    turn = {"transport": "native-adk-v1", "threadId": THREAD, "runId": RUN, "accountContext": True}
+    request = NativePodChatRequest.model_validate({**turn, "message": "What is my name?"})
+    assert request.account_context and not request.receipt_context
+    with pytest.raises(ValidationError):
+        NativePodChatRequest.model_validate(
+            {**turn, "decision": {"interruptId": "i", "confirmed": False}}
+        )
+    with pytest.raises(ValidationError):
+        NativePodChatRequest.model_validate({**turn, "message": "hi", "visualMode": "finance-dev"})
+
+
+async def test_native_identity_is_private_for_one_answer_only(reads):
+    from hushh_mcp.one_adk.account_context_contract import (
+        ACCOUNT_CONTEXT_TOOL,
+        STATE_ACCOUNT_CONTEXT_ENABLED,
+        STATE_ACCOUNT_CONTEXT_PRIVATE,
+    )
+    from tests.test_receipt_client_tools import ACCOUNT_QUERY, ACCOUNT_RESULT
+
+    call = _event(_call("id", ACCOUNT_QUERY, ACCOUNT_CONTEXT_TOOL))
+    assert reads.offer(call) is None
+    device = NativeReceiptContext(OWNER, THREAD, RUN, BINDING, receipts=False, account=True)
+    try:
+        assert [tool.name for tool in device.tools()] == [ACCOUNT_CONTEXT_TOOL]
+        assert device.offer(_event(_call("mail", QUERY))) is None
+        (offer,) = _offers(device.offer(call))
+        assert not _resolve(offer["requestId"], ACCOUNT_RESULT, owner="other")
+        assert _resolve(offer["requestId"], ACCOUNT_RESULT)
+        assert not _resolve(offer["requestId"], ACCOUNT_RESULT)
+        ctx = _tool_context("id")
+        ctx.state.update(
+            {
+                "hussh:user_id": OWNER,
+                "hussh:conversation_id": THREAD,
+                STATE_ACCOUNT_CONTEXT_ENABLED: True,
+            }
+        )
+        ctx.invocation_id = "turn"
+        result = await device.tools()[0].run_async(args=ACCOUNT_QUERY, tool_context=ctx)
+        assert result == {"status": "read_complete", "content_redacted": True}
+        req = SimpleNamespace(contents=[], config=types.GenerateContentConfig())
+        receipt_before_model(ctx, req)
+        assert (
+            req.config.tool_config.function_calling_config.mode
+            == types.FunctionCallingConfigMode.NONE
+        )
+        assert ctx.state[STATE_ACCOUNT_CONTEXT_PRIVATE] == ["turn"]
+        assert ctx.state["temp:hussh:chat_trace"] == {"account.read": 1}
+        name = ACCOUNT_RESULT["identity"]["display_name"]
+        assert name in req.contents[-1].parts[0].text
+        assert name not in json.dumps(ctx.state)
+    finally:
+        device.finish()
+
+
+async def test_an_account_read_the_device_could_not_answer_is_not_counted_as_read():
+    from hushh_mcp.one_adk.account_context_contract import ACCOUNT_CONTEXT_TOOL
+    from tests.test_receipt_client_tools import ACCOUNT_QUERY
+
+    device = NativeReceiptContext(OWNER, THREAD, RUN, BINDING, receipts=False, account=True)
+    try:
+        (offer,) = _offers(device.offer(_event(_call("id", ACCOUNT_QUERY, ACCOUNT_CONTEXT_TOOL))))
+        missing = {"status": "unavailable", "reason": "identity_unavailable"}
+        assert _resolve(offer["requestId"], missing)
+        ctx = _tool_context("id")
+        await device.tools()[0].run_async(args=ACCOUNT_QUERY, tool_context=ctx)
+        assert "temp:hussh:chat_trace" not in ctx.state
+    finally:
+        device.finish()
+
+
+async def test_native_account_turn_with_adk_does_not_mirror_or_replay_private_answer():
+    from hushh_mcp.one_adk.account_context_contract import (
+        ACCOUNT_CONTEXT_TOOL,
+        STATE_ACCOUNT_CONTEXT_ENABLED,
+    )
+    from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
+    from hushh_mcp.one_adk.pod_chat_transport import attach_pod_chat_frames
+    from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
+    from tests.test_receipt_client_tools import ACCOUNT_QUERY, ACCOUNT_RESULT
+
+    device = NativeReceiptContext(OWNER, THREAD, RUN, BINDING, receipts=False, account=True)
+    name = ACCOUNT_RESULT["identity"]["display_name"]
+    settle_gate = asyncio.Event()
+    steps = []
+
+    class IdentityModel(BaseLlm):
+        async def generate_content_async(self, llm_request, stream=False):
+            steps.append(llm_request)
+            if len(steps) == 1:
+                assert ACCOUNT_CONTEXT_TOOL in llm_request.tools_dict
+                parts = [_call("profile", ACCOUNT_QUERY, ACCOUNT_CONTEXT_TOOL)]
+            else:
+                assert len(steps) == 2
+                assert name in llm_request.contents[-1].parts[0].text
+                assert (
+                    llm_request.config.tool_config.function_calling_config.mode
+                    == types.FunctionCallingConfigMode.NONE
+                )
+                parts = [types.Part(text="Private summary", thought=True), types.Part(text=name)]
+            yield LlmResponse(content=types.Content(role="model", parts=parts), turn_complete=True)
+
+    one = LlmAgent(
+        name="one",
+        model=IdentityModel(model="scripted"),
+        tools=device.tools(),
+        before_tool_callback=agent_tree._before_one_tool,
+        after_tool_callback=after_external_read_tool,
+        before_model_callback=[
+            before_external_read_model,
+            receipt_before_model,
+            scope_tools_on_use_before_model,
+        ],
+        after_model_callback=[receipt_after_model],
+    )
+    sessions = InMemorySessionService()
+    await sessions.create_session(app_name="one", user_id=OWNER, session_id=THREAD)
+    runner = Runner(app=App(name="one", root_agent=one), session_service=sessions)
+
+    async def source():
+        async for event in runner.run_async(
+            user_id=OWNER,
+            session_id=THREAD,
+            new_message=types.Content(role="user", parts=[types.Part(text="What is my name?")]),
+            state_delta={
+                "hussh:user_id": OWNER,
+                "hussh:conversation_id": THREAD,
+                "hussh:consent_token": "synthetic",
+                STATE_EXECUTION_SURFACE: "typed_chat",
+                STATE_ACCOUNT_CONTEXT_ENABLED: True,
+            },
+            run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+        ):
+            yield event
+
+    async def settle():
+        await asyncio.wait_for(settle_gate.wait(), 3)
+
+    primary = []
+    mirrors = []
+    try:
+        async with asyncio.timeout(8):
+            async for frame in native_chat_frames(
+                source,
+                owner_id=OWNER,
+                conversation_id=THREAD,
+                require_access=AsyncMock(),
+                settle=settle,
+                admission=PodUpgradeAdmission(log_resolver=lambda: None),
+                incarnation="private-answer",
+                announce_start=True,
+                receipt_offer=device.offer,
+            ):
+                primary.append(frame)
+                if frame.startswith(b"event: start") or name.encode() in frame:
+                    mirror = attach_pod_chat_frames(OWNER, THREAD)
+                    assert mirror is not None
+                    mirrors.append(mirror[1])
+                for offer in _offers(frame):
+                    assert _resolve(offer["requestId"], ACCOUNT_RESULT)
+                if name.encode() in frame:
+                    settle_gate.set()
+            assert len(steps) == 2 and len(mirrors) == 2
+            assert b"Private summary" not in b"".join(primary)
+            for stream in mirrors:
+                mirrored = b"".join([frame async for frame in stream])
+                assert b"event: done" in mirrored
+                assert b"receipt_context" not in mirrored and name.encode() not in mirrored
+    finally:
+        device.finish()
+        settle_gate.set()
+
+
 def test_a_pasted_document_fits_in_one_message_and_a_longer_one_is_refused():
     from pydantic import ValidationError
 

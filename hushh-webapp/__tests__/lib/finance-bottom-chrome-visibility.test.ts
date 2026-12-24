@@ -310,6 +310,59 @@ describe("bottom chrome on navigation", () => {
     root.dispatchEvent(new Event("scroll"));
   }
 
+  it("defers geometry and rebinds only the latest destination while already revealed", () => {
+    const feed = pane();
+    const chat = pane();
+    const connect = pane();
+    feed.dataset.appScrollRoot = "true";
+    const { rerender, unmount } = renderHook((key: string) => {
+      useKaiBottomChromeVisibility(true);
+      useRevealBottomChromeOnNavigation(key, false);
+    }, { initialProps: "feed" });
+    const read = vi.fn(() => 0);
+    for (const root of [feed, chat, connect]) {
+      Object.defineProperty(root, "scrollHeight", { configurable: true, get: read });
+    }
+    try {
+      rerender("feed-again");
+      delete feed.dataset.appScrollRoot;
+      chat.dataset.appScrollRoot = "true";
+      rerender("chat");
+      delete chat.dataset.appScrollRoot;
+      connect.dataset.appScrollRoot = "true";
+      rerender("connect");
+      expect(read).not.toHaveBeenCalled();
+      flushAnimation(2);
+      expect(read).toHaveBeenCalledTimes(1);
+      act(() => {
+        scrollAsPerson(feed, 200);
+        scrollAsPerson(chat, 200);
+      });
+      expect(getKaiBottomChromeProgress()).toBe(0);
+      act(() => scrollAsPerson(connect, 200));
+      expect(getKaiBottomChromeProgress()).toBe(1);
+    } finally {
+      unmount();
+    }
+  });
+
+  it("honors a drag on the destination before the deferred listener refresh", () => {
+    const feed = pane();
+    const chat = pane();
+    feed.dataset.appScrollRoot = "true";
+    const { rerender, unmount } = renderHook((key: string) => {
+      useKaiBottomChromeVisibility(true);
+      useRevealBottomChromeOnNavigation(key, false);
+    }, { initialProps: "feed" });
+    delete feed.dataset.appScrollRoot;
+    chat.dataset.appScrollRoot = "true";
+    rerender("chat");
+    act(() => scrollAsPerson(chat, 200));
+    flushAnimation(2);
+    expect(getKaiBottomChromeProgress()).toBe(1);
+    unmount();
+  });
+
   // The first frame after a tab change, or after Profile closes back onto a
   // tab, must already show the tab bar. A passive effect would reveal it a
   // frame late; a layout effect runs before the browser paints, so a sibling

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from dataclasses import dataclass
 from typing import Any
 
 CHOICE_REF = re.compile(r"rc_[0-9a-f]{16}")
@@ -17,6 +18,15 @@ CHOICES_TAIL = (
     " If they mean more than one of them, call again with each chosen ref in "
     "recipient_choices; never say a ref."
 )
+
+
+@dataclass(frozen=True)
+class RecipientPick:
+    """One connection the owner took, and the names in this field that it answers."""
+
+    role: str
+    names: frozenset[str]
+    ref: str
 
 
 def choice_ref(owner: str, row: dict[str, Any]) -> str | None:

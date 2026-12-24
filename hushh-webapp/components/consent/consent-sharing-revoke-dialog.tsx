@@ -6,8 +6,7 @@ import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 
 /**
  * The one stop-sharing confirmation for every path (Active row, grant detail,
- * History, Profile). It says who loses access, what they lose, that it stops
- * at once and that past use stays in History. Refund and processing-cost
+ * History, Profile). It says who loses access, what they lose, when it stops and that past use stays in History. Refund and processing-cost
  * details appear only for paid access.
  */
 export function ConsentSharingRevokeDialog({
@@ -40,8 +39,8 @@ export function ConsentSharingRevokeDialog({
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   {informationLabel?.trim()
-                    ? `${informationLabel.trim()} stops being shared with them right away. Past use stays in History.`
-                    : "They lose this access right away. Past use stays in History."}
+                    ? `${informationLabel.trim()} will stop being shared after 5 seconds. You can undo during that time. Past use stays in History.`
+                    : "You have 5 seconds to undo before their access ends. Past use stays in History."}
                   {isPaid && isPaidCalendar ? (
                     <>
                       {" "}

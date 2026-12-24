@@ -1078,7 +1078,7 @@ export function evaluateKaiActionAvailability(input: {
     ) {
       return {
         status: "blocked",
-        reason: "Connect Mail first.",
+        reason: "Connect Gmail first.",
         target_persona: null,
         blocked_guidance: null,
       };

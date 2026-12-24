@@ -129,7 +129,6 @@ from hushh_mcp.services.person_profile_service import (
 from hushh_mcp.services.personal_knowledge_model_service import get_pkm_service
 from hushh_mcp.services.phonetic_person_matcher import (
     TIER_FUZZY,
-    is_definite_name_match,
     rank_candidates,
 )
 from hushh_mcp.services.requester_identity import looks_technical_label
@@ -506,6 +505,7 @@ def _information_person_error(
         "PERSON_AMBIGUOUS": "needs_clarification",
         "PERSON_REQUIRED": "needs_clarification",
         "PERSON_NOT_FOUND": "not_found",
+        "PERSON_LOOKUP_UNAVAILABLE": "search_unavailable_or_timeout",
         "PERSON_PROFILE_NOT_READY": "unavailable",
     }.get(exc.code, "failed")
     result: dict[str, Any] = {"status": status, "message": exc.message}
@@ -560,6 +560,7 @@ _STATE_LAST_INFORMATION_REQUEST = "hussh:last_information_request"
 # a cancel needs a bundle id, and neither is something the model may hold or
 # say out loud.
 _STATE_ACTIVE_GRANT_HANDLES = "hussh:active_grant_handles"
+_GRANTS_SHOWN = 20
 _STATE_SENT_REQUEST_HANDLES = "hussh:sent_request_handles"
 _INFORMATION_REQUEST_DEFAULT_HOURS = 168
 _INFORMATION_REQUEST_MAX_HOURS = 720
@@ -1073,9 +1074,8 @@ async def _execute_backend_direct_mutation(
         eligible = circle_service.list_eligible_direct_connections(
             actor_user_id=user_id, circle_id=circle_id
         )
-        resolution = resolve_spoken_names(
-            eligible, raw_people, lambda c: str(c.get("displayName") or "")
-        )
+        name_of = lambda c: str(c.get("displayName") or "")  # noqa: E731
+        resolution = resolve_spoken_names(eligible, raw_people, name_of)
         if not resolution.resolved:
             ambiguous = next((u for u in resolution.unresolved if u.kind == "ambiguous"), None)
             if ambiguous is not None:
@@ -1100,14 +1100,15 @@ async def _execute_backend_direct_mutation(
         for person in resolution.resolved:
             bucket = added_names if str(person.get("userId") or "") in added_ids else skipped_names
             bucket.append(str(person.get("displayName") or ""))
+        note = _unresolved_people_note(resolution.unresolved, name_of, "connection to add")
         if not added_names:
             spoken = join_names_for_speech(skipped_names)
-            return f"Couldn't add {spoken} to {circle_name} right now.", {"name": spoken}
+            return f"Couldn't add {spoken} to {circle_name} right now.{note}", {"name": spoken}
         spoken = join_names_for_speech(added_names)
         message = f"Added {spoken} to {circle_name}."
         if skipped_names:
             message += f" Couldn't add {join_names_for_speech(skipped_names)} right now."
-        return message, {"name": spoken}
+        return message + note, {"name": spoken}
 
     if action_id in ("location.stop_share", "location.approve_request", "location.decline_request"):
         agent_service = OneLocationAgentService()
@@ -2593,17 +2594,12 @@ async def get_my_location_live_summary(tool_context: ToolContext) -> dict[str, A
     }
 
 
-async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
-    """List who the person is currently sharing their live location with."""
-    user_id, blocked = await _information_read_user_id(tool_context)
-    if blocked is not None:
-        return blocked
-    if user_id is None:
-        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+async def _active_location_shares(user_id: str) -> dict[str, Any]:
+    """Live location shares that have not run out, without publishing a card."""
     try:
         pod_loc = await _pod_location_state(user_id)
     except Exception:  # noqa: BLE001
-        logger.exception("list_my_location_shares pod_feed_failed")
+        logger.exception("active_location_shares pod_feed_failed")
         return {
             "status": "failed",
             "message": "Could not check your location shares right now. Try again in a moment.",
@@ -2617,6 +2613,26 @@ async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
             "shares",
             lambda: OneLocationAgentService().list_active_owner_grants(owner_user_id=user_id),
         )
+    if result.get("status") == "ok":
+        # A share keeps its active status for a while after its time is up.
+        now = datetime.now(timezone.utc)
+        live = [
+            share
+            for share in result.get("shares") or []
+            if (ends := _parse_iso_utc(share.get("expiresAt"))) is None or ends > now
+        ]
+        result = {**result, "shares": live, "count": len(live)}
+    return result
+
+
+async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
+    """List who the person is currently sharing their live location with."""
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    result = await _active_location_shares(user_id)
     if result.get("status") == "ok":
         items = _trace_list_rows(
             result.get("shares") or [],
@@ -2804,8 +2820,9 @@ def _is_definite_connection_match(spoken: str, row: dict[str, Any]) -> bool:
         return False
     if "@" in clean and str(row.get("email") or "").strip().casefold() == clean.casefold():
         return True
-    display_name = str(row.get("displayName") or row.get("display_name") or "").strip()
-    return bool(is_definite_name_match(clean, display_name))
+    from hushh_mcp.one_adk.person_lookup import is_same_name
+
+    return is_same_name(clean, str(row.get("displayName") or row.get("display_name") or "").strip())
 
 
 def _filter_connections_with_near_matches(
@@ -2884,6 +2901,20 @@ def _filter_connections_with_near_matches(
     return payload
 
 
+async def _connection_query_people(
+    tool_context: ToolContext, user_id: str, connections: list[dict[str, Any]], query: str
+) -> list[dict[str, Any]]:
+    """The shared per-person status for each queried name, directory included."""
+    from hushh_mcp.one_adk.person_lookup import match_connection, owner_said, search_directory_for
+
+    names = [name for name in split_spoken_names(query) if "@" not in name]
+    results = [match_connection(connections, name) for name in names]
+    checked = await search_directory_for(
+        results, owner=user_id, directory_names=owner_said(tool_context, names)
+    )
+    return [person.public() for person in checked]
+
+
 async def list_my_connections(
     tool_context: ToolContext,
     query: str = "",
@@ -2894,7 +2925,9 @@ async def list_my_connections(
     target="connections" first when offered. Listing people cannot change a relationship.
     Pass optional query with one or more person names to find matching active connections
     and surface close spelling or phonetic near-matches ("Did you mean ...?") when no exact
-    match exists, without guessing.
+    match exists, without guessing. For each queried name, people says whether they are a
+    connection, one of several, on Hussh but not connected, only similar, not found, or not
+    checked because a source failed. Say which sources were searched before offering another.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
@@ -2929,6 +2962,9 @@ async def list_my_connections(
         if clean_query:
             filtered = _filter_connections_with_near_matches(all_connections, clean_query)
             result.update(filtered)
+            result["people"] = await _connection_query_people(
+                tool_context, user_id, all_connections, clean_query
+            )
             trace_rows = filtered["connections"]
         else:
             # The count is the same total Connect shows; One states it, never infers it.
@@ -3534,14 +3570,36 @@ def _resolve_person_for_information(
         unresolved = resolution.unresolved[0]
         if unresolved.kind == "ambiguous":
             raise InformationPersonAmbiguous(list(unresolved.matches))
+        from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+        from hushh_mcp.one_adk.person_lookup import connections_only, owner_said
+
+        if connections_only(tool_context):
+            raise ConsentLifecycleError(
+                "PERSON_NOT_FOUND",
+                f"{unresolved.spoken_text or spoken} is not in your connections. "
+                "I didn't look anywhere else, as you asked.",
+            )
+        typed = tool_context and tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+        if typed and not owner_said(tool_context, [spoken]):
+            # A name One filled in or lengthened is not the owner's to search with.
+            raise ConsentLifecycleError(
+                "PERSON_NOT_FOUND",
+                f"{unresolved.spoken_text or spoken} is not in your connections. Use the name "
+                "exactly as you were given it, or say who you mean.",
+            )
         try:
             candidates, candidates_complete = _directory_candidates(
                 connections_service, user_id, spoken
             )
-        except Exception:  # noqa: BLE001 - the directory is a fallback, never a blocker
-            logger.exception("information_request_directory_lookup_failed")
-            candidates = []
-            candidates_complete = True
+        except Exception as exc:  # noqa: BLE001 - an outage is reported, never read as absence
+            logger.warning(
+                "information_request_directory_lookup_failed error=%s", type(exc).__name__
+            )
+            raise ConsentLifecycleError(
+                "PERSON_LOOKUP_UNAVAILABLE",
+                f"{unresolved.spoken_text or spoken} is not in your connections, and other "
+                "Hussh members could not be checked just now. Try again in a moment.",
+            ) from None
         matches = match_by_name(candidates, spoken, _person_display_name)
         if not candidates_complete:
             raise InformationPersonAmbiguous(matches, candidates_complete=False)
@@ -3564,7 +3622,12 @@ def _resolve_person_for_information(
         raise ConsentLifecycleError(
             "PERSON_PROFILE_NOT_READY", "That person's request profile is not ready yet."
         )
-    if confirm_changed_person and not (allow_read_only_switch and not resolution.unresolved):
+    from hushh_mcp.one_adk.person_lookup import is_same_name
+
+    only_close = not is_same_name(spoken, _person_display_name(person))
+    if only_close or (
+        confirm_changed_person and not (allow_read_only_switch and not resolution.unresolved)
+    ):
         raise InformationPersonAmbiguous([person])
     return _remember_information_person(
         tool_context,
@@ -3955,9 +4018,10 @@ async def list_pending_information_requests(
 async def list_active_grants(tool_context: ToolContext) -> dict[str, Any]:
     """List what this person is currently sharing and with whom, ready to end.
 
-    The other end of the lifecycle from list_pending_information_requests.
-    Names each thing in plain words and hands back an opaque grant id; pass
-    that id to consent.revoke to end one. Never says a scope or a token.
+    Covers information grants and live location shares. The other end of the
+    lifecycle from list_pending_information_requests. Names each thing in plain
+    words and hands back an opaque grant id; pass that id to consent.revoke to
+    end one. Never says a scope or a token.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
@@ -3969,9 +4033,11 @@ async def list_active_grants(tool_context: ToolContext) -> dict[str, Any]:
 
         discovery = private_information_discovery(user_id)
         if discovery is not None:
-            grants = await asyncio.to_thread(discovery.list_active_grants, limit=20)
+            grants = await asyncio.to_thread(discovery.list_active_grants, limit=_GRANTS_SHOWN + 1)
         else:
-            grants = await ConsentLifecycleService().list_active_grants(user_id)
+            grants = await ConsentLifecycleService().list_active_grants(
+                user_id, limit=_GRANTS_SHOWN + 1
+            )
     except Exception:  # noqa: BLE001 - consumer-safe boundary
         logger.exception("list_active_grants failed")
         return {
@@ -3984,7 +4050,9 @@ async def list_active_grants(tool_context: ToolContext) -> dict[str, Any]:
     # handle and return only the words.
     handles: dict[str, dict[str, Any]] = {}
     spoken: list[dict[str, Any]] = []
-    for grant in grants:
+    # One extra row tells a complete list from the newest page.
+    has_more = len(grants) > _GRANTS_SHOWN
+    for grant in grants[:_GRANTS_SHOWN]:
         scope = str(grant.get("scope") or "").strip()
         request_id = str(grant.get("requestId") or "").strip()
         if not scope:
@@ -4007,17 +4075,54 @@ async def list_active_grants(tool_context: ToolContext) -> dict[str, Any]:
             }
         )
     tool_context.state[_STATE_ACTIVE_GRANT_HANDLES] = handles
+
+    # Live location is held by its own service, so "nothing is shared" is only
+    # true once that has answered too.
+    location, links = await asyncio.gather(
+        _active_location_shares(user_id), list_my_public_location_links(tool_context)
+    )
+    location_known = location.get("status") == "ok" and links.get("status") == "ok"
+    public_links = int(links.get("activeCount") or 0)
+    location_shares = [
+        {
+            "sharedWith": share.get("recipientDisplayName") or "someone",
+            "expiresAt": share.get("expiresAt"),
+        }
+        for share in location.get("shares") or []
+    ]
+    steps: list[str] = []
+    if spoken:
+        steps.append(
+            "Say what is shared and with whom. To end one, run "
+            'run_app_action("consent.revoke") with its grantId; the app shows the '
+            "confirmation."
+        )
+    if has_more:
+        steps.append(
+            f"These are only the newest {_GRANTS_SHOWN}. Say there are more, and that Consent "
+            "shows the full list."
+        )
+    if location_shares:
+        steps.append(
+            "Say who can see their live location. Those have no grantId and are stopped in Location."
+        )
+    if public_links:
+        steps.append(
+            f"Say {public_links} public location link(s) are live, so anyone with a link can see "
+            "their location. Those are stopped in Location."
+        )
+    if not location_known:
+        steps.append(
+            "Say their location sharing could not be fully checked. Never say there is none."
+        )
     return {
         "status": "ok",
         "grants": spoken,
         "count": len(spoken),
-        "nextStep": (
-            "Say what is shared and with whom. To end one, run "
-            'run_app_action("consent.revoke") with its grantId; the app shows the '
-            "confirmation."
-            if spoken
-            else "They are not sharing anything right now."
-        ),
+        "hasMore": has_more,
+        "locationShares": location_shares if location.get("status") == "ok" else None,
+        "publicLocationLinks": public_links if links.get("status") == "ok" else None,
+        "nextStep": " ".join(steps) or "They are not sharing anything right now.",
     }
 
 
@@ -4081,6 +4186,9 @@ async def _list_outgoing_information_requests_only(
 
 async def list_my_outgoing_information_requests(tool_context: ToolContext) -> dict[str, Any]:
     """List sent information bundles, Drive file requests and Drive questions.
+
+    Asks the owner wrote in an email are not listed here. For "what did I ask X
+    for?", also call ask_email_agent before answering.
 
     List first when identifying a sent request by recipient, topic or date,
     including for cancellation. Listing needs no clock lookup. Compare sentAt
@@ -6735,23 +6843,30 @@ async def _continue_settled_journey(
     if source_revision and source_revision == current_revision:
         return {"status": "settling", "message": "Waiting for fresh destination context."}
     available = _available_action_ids(tool_context) or set()
+    # Offer only the authored choices this screen shows. Surfaces differ: the
+    # phone app has no Microsoft sign-in, and that must not end the journey.
     allowed_choices = {
         str(value).strip()
         for value in (run.get("choice_action_ids") or [])
         if isinstance(value, str) and str(value).strip()
-    }
-    if not allowed_choices or not allowed_choices.issubset(available):
+    } & available
+    if not allowed_choices:
         tool_context.state[_STATE_GOAL_RUN] = None
         return {
             "status": "journey_interrupted",
             "message": "The destination does not expose this journey's authorized choices.",
         }
     deferred_action_id = str(run.get("deferred_action_id") or "").strip()
-    if not deferred_action_id:
+    if deferred_action_id not in allowed_choices:
         tool_context.state[_STATE_GOAL_RUN] = None
         return {
             "status": "choice_needed",
-            "message": "The destination is ready. Ask the person to choose one available option.",
+            "message": (
+                "The option the person asked for is not available here. Say so, then ask them "
+                "to choose one available option."
+                if deferred_action_id
+                else "The destination is ready. Ask the person to choose one available option."
+            ),
             "action_ids": sorted(allowed_choices),
         }
     # Clear before issuing the confirmation directive. The action itself still
@@ -6964,8 +7079,11 @@ def _reachability(
         return "on_screen", None
     if _is_journey_startable(entry):
         return "journey", None
-    for route in (entry.get("reachability") or {}).get("routes") or []:
-        navigation_action_id = _navigation_action_for_route(str(route))
+    # Chat ("/") also shows cards for actions that belong to another screen, so
+    # it is the escort only when no other declared screen can be opened.
+    routes = [str(route) for route in (entry.get("reachability") or {}).get("routes") or []]
+    for route in sorted(routes, key=lambda value: value == "/"):
+        navigation_action_id = _navigation_action_for_route(route)
         if navigation_action_id:
             return "navigate_first", navigation_action_id
     return "unreachable_from_here", None

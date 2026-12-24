@@ -36,7 +36,7 @@ it("opens the exact institution's confirmed connection state", async () => {
   m.load.mockResolvedValue({ connections_v1: { "qa-item": { institution_name: "QA bank", status: "needs_relink" } } });
   render(<FeedWithRecordDetail />);
   expect(await screen.findByRole("heading", { name: "QA bank" })).toBeVisible();
-  expect(screen.getByText("Sign-in needed")).toBeVisible();
+  expect(screen.getByText("Reconnect needed")).toBeVisible();
   expect(screen.getByRole("link", { name: "View sources" })).toHaveAttribute("href", "/one/finance/portfolio/sources?from=%2Fone%2Ffeed");
 });
 

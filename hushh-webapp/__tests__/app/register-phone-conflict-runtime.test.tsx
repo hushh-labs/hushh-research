@@ -75,7 +75,7 @@ describe("register-phone conflict runtime", () => {
     fireEvent.click(review);
     await screen.findByRole("heading", { name: "Use this number on this account?" });
     fireEvent.click(screen.getByRole("button", { name: "Shell Back" }));
-    await screen.findByRole("heading", { name: "This number is linked to another account" });
+    await screen.findByRole("heading", { name: "Number already linked" });
     fireEvent.click(screen.getByRole("button", { name: "Shell Back" }));
     await screen.findByRole("textbox", { name: "Phone number" });
     await waitFor(() => expect(screen.getByTestId("runtime")).toHaveTextContent("register_phone:none:no_back"));

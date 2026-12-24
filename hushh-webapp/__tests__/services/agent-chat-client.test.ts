@@ -845,6 +845,26 @@ describe("native Cloud chat", () => {
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { state: "still writing", history: { messages: [], turn: { pending: true } }, kept: true },
+    { state: "already answered", history: { messages: [
+      { role: "user", content: input.message }, { role: "assistant", content: "Done." }] }, kept: true },
+    { state: "never answered", history: { messages: [{ role: "user", content: input.message }] }, kept: false },
+  ])("after a lost connection, a turn the agent has $state loads by itself: $kept", async ({ history, kept }) => {
+    clearWatchedAgentTurns();
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      `event: start\ndata: {"sessionId":"native-thread"}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify(history)));
+    const turn = streamAgentChat({ ...input, vaultKey: TEST_VAULT_KEY });
+    if (kept) await expect(turn).resolves.toMatchObject({ detached: true, conversationId: "native-thread" });
+    else await expect(turn).rejects.toMatchObject({ name: "AgentChatStreamLostError" });
+    expect(isAgentTurnWatched(input.userId, "native-thread")).toBe(kept);
+    expect(vi.mocked(ApiService.ownerPodRequest).mock.calls.filter(([path]) => path === "agent-chat")).toHaveLength(1);
+    clearWatchedAgentTurns();
+  });
+
   // The pod accepted the POST and the network then fails mid-body (a TypeError
   // from fetch's reader), not a clean end of stream.
   const brokenStream = (frames: string) => {
@@ -939,6 +959,47 @@ describe("native Cloud chat", () => {
     expect(JSON.parse(String(reply?.body))).toMatchObject({ requestId, runId: request.runId, threadId: input.conversationId });
   });
 
+  it("uses the account read once on a fresh native turn without sending profile details in the prompt", async () => {
+    const ownerPod = vi.mocked(ApiService.ownerPodRequest);
+    const read = { requestId: "c".repeat(48), tool: "read_account_context", request: { section: "identity" } };
+    const frame = `event: receipt_context\ndata: ${JSON.stringify(read)}\n\n`;
+    const onReceiptPrivate = vi.fn();
+    const onNativeOutput = vi.fn();
+    const result = { status: "ok", source: "committed_account_identity", identity: {
+      display_name: "Synthetic Name", masked_email: null, masked_phone: null, email_verified: null,
+      phone_verified: null, has_photo: null, last_synced_at: null,
+    } };
+    accountRead.mockReset().mockResolvedValue(result);
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const encode = (text: string) => new TextEncoder().encode(text);
+    ownerPod.mockReset().mockImplementation(async (route, _request, _wake, admitted) => {
+      if (route === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1, nativeAccountReadVersion: 1 });
+      if (route === "agent-chat") {
+        admitted?.("owner-pod");
+        return new Response(new ReadableStream<Uint8Array>({ start(value) {
+          controller = value;
+          value.enqueue(encode(`event: start\ndata: {"sessionId":"native-thread"}\n\n${frame}${frame}`));
+        } }), { headers: { "Content-Type": "text/event-stream" } });
+      }
+      controller.enqueue(encode('data: {"author":"one","content":{"parts":[{"text":"Answered."}]}}\n\nevent: done\ndata: {}\n\n'));
+      controller.close();
+      return new Response(null, { status: 204 });
+    });
+    await streamAgentChat({ ...input, message: "What is my name?", handlers: { onReceiptPrivate, onNativeOutput } });
+    const sent = JSON.parse(String(ownerPod.mock.calls[1]![1]?.body));
+    expect(sent.accountContext).toBe(true);
+    expect(sent).not.toHaveProperty("receiptContext");
+    expect(JSON.stringify(sent)).not.toContain("Synthetic Name");
+    expect(accountRead).toHaveBeenCalledTimes(1);
+    expect(onReceiptPrivate).toHaveBeenCalledWith("account");
+    const [path, response, , , pod] = ownerPod.mock.calls[2]!;
+    expect([path, pod]).toEqual(["agent-chat/receipt-context", "owner-pod"]);
+    expect(JSON.parse(String(response?.body))).toEqual({
+      requestId: read.requestId, threadId: "native-thread", runId: sent.runId, result,
+    });
+    expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain("Synthetic Name");
+  });
+
   // QA 11466: private chat said it could not see bills that were saved on this device.
   it("answers two receipt reads that arrive together, each from this device and once", async () => {
     const ownerPod = vi.mocked(ApiService.ownerPodRequest);
@@ -991,6 +1052,7 @@ describe("native Cloud chat", () => {
       .mockResolvedValueOnce(stream(`${start}event: done\ndata: {}\n\n`));
     await streamAgentChat(input).catch(() => undefined);
     expect(JSON.parse(String(ownerPod.mock.calls[1]![1]?.body))).not.toHaveProperty("receiptContext");
+    expect(JSON.parse(String(ownerPod.mock.calls[1]![1]?.body))).not.toHaveProperty("accountContext");
   });
 });
 
@@ -1768,6 +1830,25 @@ describe("AG-UI Agent One client", () => {
     expect(isRetryableReceiptStatus(404)).toBe(true);
     expect(isRetryableReceiptStatus(null)).toBe(true);
     expect(isRetryableReceiptStatus(403)).toBe(false);
+  });
+  it.each([
+    ["get_market_quotes", "Finance is checking market prices"],
+    ["get_market_movers", "Finance is checking market movers"],
+    ["get_ticker_news", "Finance is reading stock headlines"],
+    ["get_cached_stock_verdict", "Finance is checking the stock"],
+    ["get_stock_verdict", "Finance is checking the stock"],
+    ["read_portfolio_snapshot", "Finance is reading your portfolio"],
+    ["read_portfolio_context", "Finance is reading your portfolio"],
+  ])("names Finance while %s runs", async (toolCallName, activity) => {
+    const onToolStart = vi.fn();
+    mockTransport.emitEvents = (subscriber) => {
+      subscriber.onToolCallStartEvent({ event: { toolCallId: "finance-call", toolCallName } });
+    };
+
+    await streamAgentChat({ vaultKey: TEST_VAULT_KEY, userId: "user-1", message: "Should I hold it?",
+      vaultOwnerToken: "fixture", handlers: { onToolStart } });
+
+    expect(onToolStart.mock.calls[0][0]).toMatchObject({ activity });
   });
   it("shows Drive search progress without exposing the private tool request", async () => {
     const onToolStart = vi.fn();

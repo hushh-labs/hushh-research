@@ -20,6 +20,7 @@ import type { AgentMessage } from "@/components/agent/workspace/agent-message-tr
 import {
   createSettledCalendarProposalSurface,
   dispatchA2uiSurfaceIntent,
+  formatCalendarConfirmationMessage,
   isPendingCalendarProposalSurface,
   resetSettledCalendarProposalsForTests,
 } from "@/lib/a2ui/intent-registry";
@@ -181,6 +182,8 @@ describe("Fix 1: Calendar proposal A2UI settlement and durable confirmation wiri
     const onAppendConfirmationMessage = vi.fn();
     const onUpdateSurface = vi.fn();
 
+    const service = await import("@/lib/services/private-google-connections");
+    const cancelSpy = vi.spyOn(service, "cancelPrivateCalendarAction").mockResolvedValue(undefined);
     const outcome = await dispatchA2uiSurfaceIntent({
       surfaceId: "cal_surface_dismiss",
       intent: `calendar.dismiss_proposal:${proposalId}`,
@@ -207,6 +210,29 @@ describe("Fix 1: Calendar proposal A2UI settlement and durable confirmation wiri
     expect(onAppendConfirmationMessage).toHaveBeenCalledWith(
       "Dismissed calendar proposal: Sprint Sync. Nothing was changed.",
     );
+    expect(cancelSpy).toHaveBeenCalledWith(proposalId);
+    cancelSpy.mockRestore();
+  });
+
+  it("does not claim a dismissal the server could not make", async () => {
+    const proposalId = "gcal_DismissFails_1234567890";
+    const service = await import("@/lib/services/private-google-connections");
+    const cancelSpy = vi
+      .spyOn(service, "cancelPrivateCalendarAction")
+      .mockRejectedValue(new Error("It may still be open."));
+    const onSettleSurface = vi.fn();
+    const notifyError = vi.fn();
+    const outcome = await dispatchA2uiSurfaceIntent({
+      surfaceId: "cal_surface_dismiss_fails",
+      intent: `calendar.dismiss_proposal:${proposalId}`,
+      surface: buildCalendarProposalSurface("cal_surface_dismiss_fails", proposalId),
+      onSettleSurface,
+      notifyError,
+    });
+    expect(outcome).not.toHaveProperty("settled");
+    expect(onSettleSurface).not.toHaveBeenCalled();
+    expect(notifyError).toHaveBeenCalledWith("It may still be open.");
+    cancelSpy.mockRestore();
   });
 
   it("immutably settles both nativeSurfaces and structuredExperiences without mutating unrelated rows", () => {
@@ -610,4 +636,13 @@ describe("Fix 3: Actionable A2UI ActionRow latest-controls tagging and workspace
     expect(source).toContain("computeSettledTurnRevealScrollTop(");
     expect(source).toContain("lastRevealedSpecialistPortalKeyRef");
   });
+});
+
+it("never says an event was added when the calendar action is unknown", () => {
+  expect(formatCalendarConfirmationMessage({}, undefined)).toBe("Calendar change confirmed.");
+  expect(formatCalendarConfirmationMessage({ event: { title: "Design Review" } }, undefined)).toBe(
+    "Calendar change confirmed: Design Review.",
+  );
+  expect(formatCalendarConfirmationMessage({ action: "create" }, undefined)).toBe("Added to your calendar.");
+  expect(formatCalendarConfirmationMessage({ action: "cancel" }, undefined)).toBe("Calendar event cancelled.");
 });

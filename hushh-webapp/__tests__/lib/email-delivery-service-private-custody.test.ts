@@ -13,6 +13,10 @@ vi.mock("@/lib/services/api-service", () => ({
   },
 }));
 
+vi.mock("@/lib/services/auth-service", () => ({
+  AuthService: { getCurrentUser: () => ({ uid: "private-owner-1" }) },
+}));
+
 vi.mock("@/lib/one/connector-custody", () => ({
   ownerUsesPrivateConnectorCustody: mocks.ownerUsesPrivateConnectorCustody,
 }));
@@ -65,6 +69,35 @@ describe("EmailDeliveryService private connector custody guards", () => {
     expect((caught as EmailDeliveryError).status).toBe(422);
     expect((caught as EmailDeliveryError).code).toBe("SCHEDULE_SEND_UNAVAILABLE_ON_PRIVATE_AGENT");
     expect(mocks.apiFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the chat's draft", `gmod_${"d".repeat(32)}`, `gmod_${"d".repeat(32)}`],
+    ["no draft of the chat's", undefined, undefined],
+  ])("names %s when it asks to send, so one draft can only go out once", async (_, proposalId, key) => {
+    mocks.ownerPodRequest.mockResolvedValue(new Response("{}", { status: 503 }));
+    await EmailDeliveryService.prepare({
+      ...AUTH,
+      draft: { to: "ravi@example.com", cc: "", bcc: "", subject: "Update", body: "Hello", proposalId },
+      idempotencyKey: "one",
+    }).catch(() => undefined);
+
+    const [route, init] = mocks.ownerPodRequest.mock.calls[0];
+    expect(route).toBe("actions/gmail/proposals");
+    expect(JSON.parse(init.body).draft_key).toBe(key);
+    expect(mocks.ownerPodRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("still sends from an agent that does not know the draft field yet", async () => {
+    mocks.ownerPodRequest.mockResolvedValue(new Response("{}", { status: 422 }));
+    await EmailDeliveryService.prepare({
+      ...AUTH,
+      draft: { to: "ravi@example.com", cc: "", bcc: "", subject: "Update", body: "Hello", proposalId: `gmod_${"d".repeat(32)}` },
+      idempotencyKey: "one",
+    }).catch(() => undefined);
+
+    const sent = mocks.ownerPodRequest.mock.calls.map(([, init]) => "draft_key" in JSON.parse(init.body));
+    expect(sent).toEqual([true, false]);
   });
 
   it("asks the private agent, never the hub, to reveal a held-back code", async () => {

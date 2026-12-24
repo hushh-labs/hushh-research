@@ -16,7 +16,7 @@ import json
 import pytest
 
 from api.routes.finance.stream import _build_canonical_portfolio_context
-from api.routes.market_quotes import _is_logo_visible_on_white
+from api.routes.market_quotes import _is_logo_visible_on_white, _prepare_logo_for_light_badge
 from api.routes.one.advisor_reviews import Discovery
 from hushh_mcp.agents.finance.stock_committee_adk import build_committee_dossier_prompt
 from hushh_mcp.one_adk.live_portfolio_valuation import (
@@ -446,7 +446,7 @@ def test_n10_r25_canonical_advisor_ranking_and_distinct_fit_reasons() -> None:
     ) != build_advisor_persona_fit_reason(candidates[1], "careful")
 
 
-def test_n12_white_on_transparent_logo_is_rejected_while_colored_logo_passes() -> None:
+def test_n12_white_on_transparent_logo_is_recolored_and_blank_white_is_rejected() -> None:
     from PIL import Image
 
     white_img = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
@@ -455,7 +455,15 @@ def test_n12_white_on_transparent_logo_is_rejected_while_colored_logo_passes() -
             white_img.putpixel((x, y), (255, 255, 255, 255))
     white_buf = io.BytesIO()
     white_img.save(white_buf, format="PNG")
-    assert _is_logo_visible_on_white(white_buf.getvalue(), "image/png") is False
+    prepared = _prepare_logo_for_light_badge(white_buf.getvalue(), "image/png")
+    assert prepared is not None
+    with Image.open(io.BytesIO(prepared[0])) as recolored:
+        assert recolored.convert("RGBA").getpixel((16, 16)) == (15, 23, 42, 255)
+        assert recolored.convert("RGBA").getpixel((0, 0))[3] == 0
+
+    blank_buf = io.BytesIO()
+    Image.new("RGBA", (32, 32), (255, 255, 255, 255)).save(blank_buf, format="PNG")
+    assert _is_logo_visible_on_white(blank_buf.getvalue(), "image/png") is False
 
     blue_img = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
     for x in range(8, 24):

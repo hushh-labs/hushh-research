@@ -35,7 +35,7 @@ export type QueuedInputPorts = {
   enqueue: (conversationId: string, clientMessageId: string, text: string) => Promise<QueuedInputStatus>;
   withdraw: (conversationId: string, clientMessageId: string) => Promise<QueuedInputStatus>;
   status: (conversationId: string, clientMessageIds: string[]) => Promise<Record<string, QueuedInputStatus>>;
-  stop: (conversationId: string) => Promise<{ stopped: boolean; returned: string[] }>;
+  stop: (conversationId: string) => Promise<{ stopped: boolean; returned: string[]; stepMayHaveFinished?: boolean }>;
 };
 
 export const QUEUED_INPUT_EVENT = "hussh.queued_input" as const;
@@ -148,14 +148,18 @@ export class LiveTurnQueue {
   }
 
   /** Ask the running turn to end at its next step; what it held comes back. */
-  async stop(): Promise<{ stopped: boolean; waiting: string[] }> {
+  async stop(): Promise<{ stopped: boolean; waiting: string[]; stepMayHaveFinished?: boolean }> {
     this.accepting = false;
     const conversationId = this.conversationId;
     if (!conversationId) return { stopped: false, waiting: [] };
     try {
       const result = await this.ports.stop(conversationId);
       const waiting = result.returned.filter((id) => this.held.delete(id));
-      return { stopped: result.stopped, waiting };
+      return {
+        stopped: result.stopped,
+        waiting,
+        ...(result.stepMayHaveFinished ? { stepMayHaveFinished: true } : {}),
+      };
     } catch {
       return { stopped: false, waiting: [] };
     }

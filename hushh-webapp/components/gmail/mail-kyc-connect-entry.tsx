@@ -68,8 +68,8 @@ export function MailConnectionStatus({
             </h2>
             <p className={`${mailStyles.support} text-muted-foreground`}>
               {oauthCompletionPending
-                ? "Your Mail connection is being verified."
-                : "Your Mail connection details will appear here when ready."}
+                ? "Your Gmail connection is being verified."
+                : "Your Gmail connection details will appear here when ready."}
             </p>
           </div>
           <div aria-hidden="true" className="space-y-2 pt-1">
@@ -126,7 +126,7 @@ export function MailConnectionStatus({
               connectActionId
             }
             data-voice-label={primaryActionLabel}
-            data-voice-purpose="starts Mail connection or reconnection from this receipts page."
+            data-voice-purpose="starts Gmail connection or reconnection from this receipts page."
           >
             {primaryActionLabel}
           </Button>
@@ -139,7 +139,7 @@ export function MailConnectionStatus({
               className={`${mailStyles.wideAction} w-full max-w-[244px] justify-center text-center`}
               data-voice-control-id="retry_gmail_status"
               data-voice-label="Retry Mail status"
-              data-voice-purpose="rechecks the Mail connection without opening Google consent."
+              data-voice-purpose="rechecks the Gmail connection without opening Google consent."
             >
               <RefreshCw className="mr-2 h-4 w-4" />
               Retry Mail status

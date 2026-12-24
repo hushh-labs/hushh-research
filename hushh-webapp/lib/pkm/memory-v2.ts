@@ -16,6 +16,8 @@
  * pure (no I/O) so it can be tested and reused by the runtime, editor and UI.
  */
 
+import { forgetRequest } from "./forget-request";
+
 export const MEMORY_V2_SCHEMA = "one.memory.md.v2";
 export const MEMORY_V2_MAX_CHARS = 96_000;
 export const MEMORY_V2_MAX_PAGES = 30;
@@ -317,7 +319,8 @@ export type MemoryV2UpdateMode = "chat" | "edit" | "import";
 export type MemoryV2OwnerRequest = { page: string; action: "correct" | "remove"; quote: string };
 
 export type MemoryV2Validation =
-  | { ok: true; markdown: string; changedPages: string[]; restoredPages: string[] }
+  /** `removalPages`: where the owner's own words were quoted as asking for a removal. */
+  | { ok: true; markdown: string; changedPages: string[]; restoredPages: string[]; removalPages: string[] }
   | { ok: false; reason: string };
 
 const words = (text: string) =>
@@ -339,11 +342,11 @@ const DELETE_STOPWORDS = new Set([
   "change", "update", "edit", "replace", "instead", "anymore",
 ]);
 
-const meaningfulTokens = (text: string) =>
+export const meaningfulTokens = (text: string) =>
   tokensOf(text).filter((word) => word.length > 2 && !DELETE_STOPWORDS.has(word));
 
 export function hasExplicitMemoryDeleteIntent(ownerText: readonly string[]): boolean {
-  return ownerText.some((text) => EXPLICIT_DELETE_INTENT_RE.test(text));
+  return ownerText.some((text) => EXPLICIT_DELETE_INTENT_RE.test(text) || forgetRequest(text) !== null);
 }
 
 function ownerTargetsPageOrLines(
@@ -631,7 +634,8 @@ export function validateMemoryV2Rewrite(params: {
   if (!removalAsked && previous.length > 2_000 && markdown.length < previous.length * 0.6) {
     return { ok: false, reason: "size_collapsed" };
   }
-  return { ok: true, markdown, changedPages, restoredPages };
+  const removalPages = [...asked].filter(([, actions]) => actions.has("remove")).map(([slug]) => slug);
+  return { ok: true, markdown, changedPages, restoredPages, removalPages };
 }
 
 export type MemoryV2Revision = { markdown: string; saved_at: string; reason: string };

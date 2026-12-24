@@ -6,6 +6,10 @@ import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-ac
 import { Button } from "@/components/ui/button";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
+import { detectInAppBrowser, referralFromFragment } from "@/lib/auth/in-app-browser";
+import { isNative } from "@/lib/capacitor/platform";
+import { rememberPendingAttribution } from "@/lib/referral/pending-attribution";
+import { InAppBrowserSignIn } from "@/components/onboarding/InAppBrowserSignIn";
 import { AuthStep } from "@/components/onboarding/AuthStep";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { NativeRouteMarker } from "@/components/app-ui/native-route-marker";
@@ -15,7 +19,8 @@ import {
   loginRouteWithoutAuthSessionNotice,
   readAuthSessionLandingNotice,
 } from "@/lib/auth/session-invalidation";
-import { normalizeInternalRouteHref } from "@/lib/navigation/routes";
+import { normalizeInternalRouteHref, ROUTES } from "@/lib/navigation/routes";
+import { captureInboundReferralAttribution } from "@/lib/referral/attribution-handoff";
 
 function useSafeAuth() {
   try {
@@ -60,6 +65,24 @@ function LoginContent() {
   // capability/persona routing after authentication. Reject external URLs
   // at the login entry boundary (CASA AL2 5.1.2).
   const redirectPath = normalizeInternalRouteHref(searchParams.get("redirect")) ?? "";
+
+  const browser = typeof window === "undefined"
+    ? null
+    : detectInAppBrowser(navigator.userAgent, isNative());
+
+  useEffect(() => {
+    const referral = referralFromFragment(window.location.hash);
+    if (!referral || redirectPath !== ROUTES.ONE_HOME) return;
+    rememberPendingAttribution(referral);
+    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  }, [redirectPath]);
+
+  useEffect(() => {
+    void captureInboundReferralAttribution(
+      ROUTES.LOGIN,
+      searchParamsString ? `?${searchParamsString}` : "",
+    );
+  }, [searchParamsString]);
 
   useEffect(() => {
     const rawNotice = searchParams.get(AUTH_SESSION_NOTICE_QUERY_PARAM);
@@ -109,7 +132,13 @@ function LoginContent() {
           <Button type="button" variant="outline" data-voice-control-id="login_deletion_done"
             onClick={() => router.replace("/")}>Done</Button>
         </div>
-      ) : <AuthStep redirectPath={redirectPath} compact />}
+      ) : (
+        <AuthStep
+          redirectPath={redirectPath}
+          compact
+          browserHandoff={browser && <InAppBrowserSignIn platform={browser} redirectPath={redirectPath} />}
+        />
+      )}
     </>
   );
 }
