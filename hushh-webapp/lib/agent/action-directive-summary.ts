@@ -20,6 +20,7 @@
  */
 
 import { chatNavigation } from "./chat-navigation";
+import { connectPersonCard } from "./connect-person-card";
 import {
   CONNECT_CONNECTIONS_LIST_HREF,
   CONNECT_SEARCH_QUERY_PARAM,
@@ -491,6 +492,13 @@ export function nativeActionReview(actionId: string, slots: Record<string, unkno
     };
   }
   if (actionId === "connect.send_request") {
+    if (Array.isArray(slots.people)) {
+      const card = connectPersonCard(actionId, slots);
+      return card && {
+        summary: `Connect with ${card.people.map((person) => person.name).join(", ")}?`,
+        details: [],
+      };
+    }
     const connectRequest = resolveConnectSendRequestProposal(slots);
     if (connectRequest) {
       return {
