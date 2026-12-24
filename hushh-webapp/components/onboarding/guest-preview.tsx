@@ -7,6 +7,7 @@ import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
 import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
+import { IntroScreen } from "./agent-one-intro";
 import { IntroV2Carousel } from "./IntroV2Carousel";
 import { OneWelcomeStory } from "./OneWelcomeStory";
 import introStyles from "./IntroV2Carousel.module.css";
@@ -58,9 +59,11 @@ export function GuestPreview({
   locationTypography?: boolean;
   onReadyChange?: (ready: boolean) => void;
 }) {
-  // Step zero is the existing public welcome screen. Steps one to four are V2.
+  // Step zero is the public welcome screen. Steps one to four are V2.
   const [step, setStep] = useState(0);
+  const useAgentOneIntro = Boolean(publicLinks && !invitation);
   const headingRef = useRef<HTMLDivElement>(null);
+  const introHeadingRef = useRef<HTMLHeadingElement>(null);
   const previousStepRef = useRef(step);
   const motionEnabled = usePreviewMotionPreference();
 
@@ -72,14 +75,14 @@ export function GuestPreview({
     if (previousStepRef.current === step) return;
     previousStepRef.current = step;
     const heading = step === 0
-      ? headingRef.current
+      ? useAgentOneIntro ? introHeadingRef.current : headingRef.current
       : document.querySelector<HTMLElement>('[data-intro-v2-active-heading="true"]');
     const scrollRoot =
       heading?.closest('[data-app-scroll-root="true"]') ??
       document.scrollingElement;
     if (scrollRoot) scrollRoot.scrollTop = 0;
     heading?.focus({ preventScroll: true });
-  }, [step]);
+  }, [step, useAgentOneIntro]);
 
   function moveTo(next: number) {
     if (next < 0 || next > 4) return;
@@ -135,8 +138,16 @@ export function GuestPreview({
       data-location-type-context={locationTypography ? "flow" : undefined}
       data-preview-step={step + 1}
       data-has-invitation={Boolean(invitation)}
+      data-agent-one-intro-shell={step === 0 && useAgentOneIntro ? "true" : undefined}
     >
       {step === 0 ? (
+        useAgentOneIntro ? (
+          <IntroScreen
+            headingRef={introHeadingRef}
+            motionEnabled={motionEnabled}
+            onCreate={() => moveTo(1)}
+          />
+        ) : (
         <div className={welcomeStyles.stage}>
           <OneWelcomeStory headingRef={headingRef} motionEnabled={motionEnabled}>
             <footer className={welcomeStyles.footer}>
@@ -163,6 +174,7 @@ export function GuestPreview({
             </footer>
           </OneWelcomeStory>
         </div>
+        )
       ) : (
         <IntroV2Carousel
           step={step}
