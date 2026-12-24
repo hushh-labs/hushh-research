@@ -95,10 +95,13 @@ running twice and keep stale work from wasting quota.
   - Succeeded: reuse it.
   - Queued or running: wait for it.
   - Failed its checks: fail the lane. An explicit GitHub re-run submits once more.
-  - Timed out, cancelled or infrastructure error: retry once, then fail.
+  - Cancelled: run it again. A cancellation says nothing about the code.
+  - Timed out or infrastructure error: retry once, then fail. An explicit GitHub
+    re-run submits once more.
 - **Never trust a label alone.** Anyone who can create builds can add labels.
   A build is reused only when it ran as the CI worker identity, its steps equal
-  `deploy/ci.cloudbuild.yaml` from the base branch, it requests no secrets, and
+  `deploy/ci.cloudbuild.yaml` from the base branch with the expected values
+  filled in, it declares no other variables, it requests no secrets, and
   its commit, base, event, pull request, lane, log and result destinations equal
   the request, with no uploaded source and no extra build environment. Anything else is
   ignored, logged, and run fresh.
