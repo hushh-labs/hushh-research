@@ -21,13 +21,19 @@ export type PersistedChatGoalCard = {
 };
 
 const LEGACY_STORAGE_PREFIX = "hushh:one:chat-goal-cards:v1:";
-const ENCRYPTED_NAMESPACE = "chat_goal_cards_v1";
+const ENCRYPTED_NAMESPACE_PREFIX = "chat_goal_cards_v1";
 const MAX_STORED_CARDS = 24;
 const CARD_TTL_MS = 24 * 60 * 60 * 1000;
 
-// Strictly in-memory plaintext working set; durable reload copies are sealed
-// under the owner's unlocked vault key in encrypted-owner-ui-cache (AES-256-GCM).
-const memoryByOwner = new Map<string, PersistedChatGoalCard[]>();
+// Strictly in-memory plaintext working set keyed by ownerId -> conversationId.
+// Durable reload copies are sealed per conversation under the owner's unlocked
+// vault key in encrypted-owner-ui-cache (AES-256-GCM) so writes in Conversation B
+// after a reload can never clobber Conversation A's unhydrated cards.
+const memoryByOwner = new Map<string, Map<string, PersistedChatGoalCard[]>>();
+
+function conversationNamespace(conversationId: string): string {
+  return `${ENCRYPTED_NAMESPACE_PREFIX}:${conversationId}`;
+}
 
 function legacyStorageKey(ownerId: string): string {
   return `${LEGACY_STORAGE_PREFIX}${ownerId}`;
@@ -94,8 +100,12 @@ function isValidProposalShape(value: unknown): value is GoalChatProposal {
   return false;
 }
 
-function sanitizeCards(ownerId: string, parsed: unknown): PersistedChatGoalCard[] {
-  if (!ownerId || !Array.isArray(parsed)) return [];
+function sanitizeCards(
+  ownerId: string,
+  conversationId: string,
+  parsed: unknown,
+): PersistedChatGoalCard[] {
+  if (!ownerId || !conversationId || !Array.isArray(parsed)) return [];
   const now = Date.now();
   return parsed
     .filter(
@@ -105,8 +115,7 @@ function sanitizeCards(ownerId: string, parsed: unknown): PersistedChatGoalCard[
             typeof entry === "object" &&
             !Array.isArray(entry) &&
             entry.ownerId === ownerId &&
-            typeof entry.conversationId === "string" &&
-            entry.conversationId.trim().length > 0 &&
+            entry.conversationId === conversationId &&
             typeof entry.assistantId === "string" &&
             entry.assistantId.trim().length > 0 &&
             typeof entry.draftId === "string" &&
@@ -126,37 +135,54 @@ function sanitizeCards(ownerId: string, parsed: unknown): PersistedChatGoalCard[
     .slice(-MAX_STORED_CARDS);
 }
 
-function readAllMemory(ownerId: string): PersistedChatGoalCard[] {
-  if (!ownerId) return [];
-  const current = memoryByOwner.get(ownerId);
-  if (!current) return [];
-  const sanitized = sanitizeCards(ownerId, current);
+function getOwnerMap(ownerId: string): Map<string, PersistedChatGoalCard[]> {
+  let ownerMap = memoryByOwner.get(ownerId);
+  if (!ownerMap) {
+    ownerMap = new Map<string, PersistedChatGoalCard[]>();
+    memoryByOwner.set(ownerId, ownerMap);
+  }
+  return ownerMap;
+}
+
+function readConversationMemory(
+  ownerId: string,
+  conversationId: string,
+): PersistedChatGoalCard[] {
+  if (!ownerId || !conversationId) return [];
+  const ownerMap = memoryByOwner.get(ownerId);
+  const current = ownerMap?.get(conversationId);
+  if (!ownerMap || !current) return [];
+  const sanitized = sanitizeCards(ownerId, conversationId, current);
   if (sanitized.length === 0) {
-    memoryByOwner.delete(ownerId);
+    ownerMap.delete(conversationId);
+    if (ownerMap.size === 0) memoryByOwner.delete(ownerId);
   } else {
-    memoryByOwner.set(ownerId, sanitized);
+    ownerMap.set(conversationId, sanitized);
   }
   return sanitized;
 }
 
-function writeAll(
+function writeConversation(
   ownerId: string,
+  conversationId: string,
   cards: PersistedChatGoalCard[],
   vaultKey?: string | null,
 ): void {
-  if (!ownerId) return;
-  const trimmed = sanitizeCards(ownerId, cards);
+  if (!ownerId || !conversationId) return;
+  const trimmed = sanitizeCards(ownerId, conversationId, cards);
   if (trimmed.length === 0) {
-    memoryByOwner.delete(ownerId);
+    const ownerMap = memoryByOwner.get(ownerId);
+    ownerMap?.delete(conversationId);
+    if (ownerMap && ownerMap.size === 0) memoryByOwner.delete(ownerId);
   } else {
-    memoryByOwner.set(ownerId, trimmed);
+    getOwnerMap(ownerId).set(conversationId, trimmed);
   }
   removeLegacySessionKey(ownerId);
   if (vaultKey && canSealOwnerUiCache(vaultKey)) {
     void writeEncryptedOwnerUiRecord<PersistedChatGoalCard[]>({
       ownerId,
       vaultKey,
-      namespace: ENCRYPTED_NAMESPACE,
+      namespace: conversationNamespace(conversationId),
       value: trimmed,
     }).catch(() => undefined);
   }
@@ -168,15 +194,11 @@ export function persistChatGoalCard(
 ): void {
   if (!card.ownerId || !card.conversationId || !card.assistantId || !card.draftId) return;
   if (!isValidProposalShape(card.proposal)) return;
-  const existing = readAllMemory(card.ownerId).filter(
-    (entry) =>
-      !(
-        entry.conversationId === card.conversationId &&
-        entry.assistantId === card.assistantId
-      ),
+  const existing = readConversationMemory(card.ownerId, card.conversationId).filter(
+    (entry) => entry.assistantId !== card.assistantId && entry.draftId !== card.draftId,
   );
   existing.push({ ...card, updatedAt: Date.now() });
-  writeAll(card.ownerId, existing, options?.vaultKey);
+  writeConversation(card.ownerId, card.conversationId, existing, options?.vaultKey);
 }
 
 export function aliasPersistedChatGoalCardServerId(params: {
@@ -195,13 +217,10 @@ export function aliasPersistedChatGoalCardServerId(params: {
   ) {
     return;
   }
-  const existing = readAllMemory(params.ownerId);
+  const existing = readConversationMemory(params.ownerId, params.conversationId);
   let changed = false;
   const next = existing.map((entry) => {
-    if (
-      entry.conversationId === params.conversationId &&
-      entry.assistantId === params.assistantId
-    ) {
+    if (entry.assistantId === params.assistantId) {
       changed = true;
       return {
         ...entry,
@@ -211,24 +230,25 @@ export function aliasPersistedChatGoalCardServerId(params: {
     }
     return entry;
   });
-  if (changed) writeAll(params.ownerId, next, params.vaultKey);
+  if (changed) writeConversation(params.ownerId, params.conversationId, next, params.vaultKey);
 }
 
 export function updatePersistedChatGoalCardState(params: {
   ownerId: string;
   conversationId: string;
   assistantId: string;
+  draftId?: string;
   state: PersistedGoalCardState;
   receiptGoalId?: string;
   vaultKey?: string | null;
 }): void {
-  const existing = readAllMemory(params.ownerId);
+  if (!params.ownerId || !params.conversationId) return;
+  const existing = readConversationMemory(params.ownerId, params.conversationId);
   let changed = false;
   const next = existing.map((entry) => {
-    if (
-      entry.conversationId === params.conversationId &&
-      entry.assistantId === params.assistantId
-    ) {
+    const matchesDraft = Boolean(params.draftId && entry.draftId === params.draftId);
+    const matchesAssistant = entry.assistantId === params.assistantId;
+    if (matchesDraft || matchesAssistant) {
       changed = true;
       return {
         ...entry,
@@ -239,15 +259,14 @@ export function updatePersistedChatGoalCardState(params: {
     }
     return entry;
   });
-  if (changed) writeAll(params.ownerId, next, params.vaultKey);
+  if (changed) writeConversation(params.ownerId, params.conversationId, next, params.vaultKey);
 }
 
 export function readPersistedChatGoalCards(
   ownerId: string,
   conversationId: string,
 ): PersistedChatGoalCard[] {
-  if (!ownerId || !conversationId) return [];
-  return readAllMemory(ownerId).filter((entry) => entry.conversationId === conversationId);
+  return readConversationMemory(ownerId, conversationId);
 }
 
 export async function readPersistedChatGoalCardsAsync(
@@ -256,23 +275,23 @@ export async function readPersistedChatGoalCardsAsync(
   vaultKey?: string | null,
 ): Promise<PersistedChatGoalCard[]> {
   if (!ownerId || !conversationId) return [];
-  const inMemory = readAllMemory(ownerId);
+  const inMemory = readConversationMemory(ownerId, conversationId);
   if (inMemory.length > 0) {
-    return inMemory.filter((entry) => entry.conversationId === conversationId);
+    return inMemory;
   }
   if (!vaultKey || !canSealOwnerUiCache(vaultKey)) return [];
   try {
     const sealed = await readEncryptedOwnerUiRecord<PersistedChatGoalCard[]>({
       ownerId,
       vaultKey,
-      namespace: ENCRYPTED_NAMESPACE,
+      namespace: conversationNamespace(conversationId),
     });
     if (!sealed?.value) return [];
-    const hydrated = sanitizeCards(ownerId, sealed.value);
+    const hydrated = sanitizeCards(ownerId, conversationId, sealed.value);
     if (hydrated.length > 0) {
-      memoryByOwner.set(ownerId, hydrated);
+      getOwnerMap(ownerId).set(conversationId, hydrated);
     }
-    return hydrated.filter((entry) => entry.conversationId === conversationId);
+    return hydrated;
   } catch {
     return [];
   }
@@ -325,4 +344,8 @@ export function clearPersistedChatGoalCardsForOwner(ownerId: string): void {
 export function clearAllPersistedChatGoalCards(): void {
   memoryByOwner.clear();
   sweepAllLegacySessionKeys();
+}
+
+export function resetChatGoalCardMemoryForTests(): void {
+  memoryByOwner.clear();
 }

@@ -1237,10 +1237,10 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
     title={
       connected
         ? `Gmail connected${
-            accounts[0]?.email
-              ? ` · ${accounts[0].email}${accounts.length > 1 ? ` +${accounts.length - 1}` : ""}`
-              : accounts.length > 1
-                ? ` · ${accounts.length} accounts`
+            connectedAccounts[0]?.email
+              ? ` · ${connectedAccounts[0].email}${connectedAccounts.length > 1 ? ` +${connectedAccounts.length - 1}` : ""}`
+              : connectedAccounts.length > 1
+                ? ` · ${connectedAccounts.length} accounts`
                 : ""
           }`
         : `Gmail · ${gmailState}`

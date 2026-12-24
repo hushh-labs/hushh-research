@@ -17945,11 +17945,13 @@ export function AgentChatWorkspace({
         actionsDisabled={suggestionsDisabled}
         onAnswer={activeGoalDraft && pendingReview === "goal" ? submitSuggestedPrompt : undefined}
         onSettled={outcome => {
-          if (applicationOwnerId && conversationId) {
+          const targetConversationId = goalPlanReview.conversationId ?? conversationId;
+          if (applicationOwnerId && targetConversationId) {
             updatePersistedChatGoalCardState({
               ownerId: applicationOwnerId,
-              conversationId,
+              conversationId: targetConversationId,
               assistantId: goalPlanReview.assistantId,
+              draftId: goalPlanReview.draftId,
               state: "state" in outcome && outcome.state === "dismissed" ? "dismissed" : "confirmed",
               receiptGoalId: "goalId" in outcome ? outcome.goalId : undefined,
               vaultKey,
