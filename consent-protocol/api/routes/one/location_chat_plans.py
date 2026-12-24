@@ -67,6 +67,11 @@ class EmergencyOverrideRequest(BaseModel):
     duration_hours: float = Field(default=2.0, alias="durationHours", ge=0.25, le=2.0)
 
 
+class StopEmergencySosRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    grant_ids: list[UUID] | None = Field(default=None, alias="grantIds", max_length=100)
+
+
 class CreateGeofenceRuleRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
     trigger_type: Literal[
@@ -215,12 +220,17 @@ def start_location_emergency_override(
 @router.post("/location/emergency-stop")
 def stop_location_emergency_sos(
     response: Response,
+    payload: StopEmergencySosRequest | None = None,
     token_data: dict = Depends(require_vault_owner_token),
 ):
     """Immediately stop active SOS / emergency_override sharing (LOC-056)."""
     try:
         response.headers["Cache-Control"] = "private, no-store"
-        return _service().stop_emergency_sos(owner_user_id=_user_id(token_data))
+        grant_ids = payload.grant_ids if payload is not None else None
+        return _service().stop_emergency_sos(
+            owner_user_id=_user_id(token_data),
+            grant_ids=None if grant_ids is None else [str(grant_id) for grant_id in grant_ids],
+        )
     except Exception as exc:
         raise _handle_error(exc) from exc
 

@@ -61,11 +61,12 @@ def _is_one_location_sms_emergency(data: dict[str, str]) -> bool:
     profile = str(data.get("notification_profile") or "").strip().lower()
     category = str(data.get("notification_category") or "").strip().upper()
     share_kind = str(data.get("share_kind") or "").strip().lower()
+    notification_type = str(data.get("type") or "").strip().lower()
     if profile == ONE_LOCATION_SMS_EMERGENCY_PROFILE:
         return True
     if category == ONE_LOCATION_SMS_EMERGENCY_CATEGORY:
         return True
-    return share_kind == "sos"
+    return share_kind == "sos" and notification_type == "location_share_created"
 
 
 def _is_one_location_feed_only_transport(

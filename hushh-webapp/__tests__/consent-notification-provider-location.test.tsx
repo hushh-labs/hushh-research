@@ -453,12 +453,17 @@ describe("global One Location Feed-first notification policy", () => {
     },
   );
 
-  it("uses an owner event for sync without showing or recording a self-notification", async () => {
+  it.each([
+    "location_circle_renamed",
+    "location_share_revoked",
+    "location_share_expired",
+  ])("uses a sync_only %s for sync without showing or recording a notification", async (type) => {
     await renderReady();
 
     dispatchLocation({
-      type: "location_circle_renamed",
-      message_id: "location_circle_renamed:event-owner",
+      type,
+      message_id: `${type}:event-owner`,
+      grant_id: "grant-sos-stopped",
       circle_id: "circle-1",
       circle_name: "Family trip",
       sync_only: "true",
