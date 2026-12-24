@@ -319,7 +319,11 @@ def test_queue_combined_checks_reuse_the_existing_lane_owner() -> None:
     # copy of native/browser jobs. Exact matching evidence can still be reused.
     workflow = _load_workflow(QUEUE_WORKFLOW_PATH)
     jobs = workflow["jobs"]
-    assert set(jobs) == {"admission", "combined-checks", "ci-status"}, sorted(jobs)
+    assert set(jobs) == {"request-admission", "admission", "combined-checks", "ci-status"}, sorted(
+        jobs
+    )
+    assert jobs["admission"]["needs"] == "request-admission"
+    assert jobs["request-admission"]["runs-on"] == "ubuntu-24.04"
     assert jobs["ci-status"]["name"] == "CI Status Gate"
     combined = jobs["combined-checks"]
     assert combined["uses"] == "./.github/workflows/ci.yml"
