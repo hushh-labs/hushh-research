@@ -49,6 +49,7 @@
     "hushh-webapp/components/account/attempt-email-panel.voice-action-contract.json",
     "hushh-webapp/components/account/marketing-preference-panel.voice-action-contract.json",
     "hushh-webapp/components/agent/career-chat-actions.voice-action-contract.json",
+    "hushh-webapp/components/agent/model-runtime-combobox.voice-action-contract.json",
     "hushh-webapp/components/agent/specialist-turns.voice-action-contract.json",
     "hushh-webapp/components/agent/wallet-widgets.voice-action-contract.json",
     "hushh-webapp/components/consent/answer-request-card.voice-action-contract.json",
@@ -1385,6 +1386,36 @@
           "hidden_navigable": false,
           "navigation_prerequisites": []
         }
+      },
+      "search": {},
+      "orchestration": {
+        "instruction_id": null,
+        "context_policy": null,
+        "trust_boundary": null,
+        "delegation_policy": null
+      }
+    },
+    {
+      "schema_version": "kai.local_action_contract.v1",
+      "surface_id": "chat_model_runtime",
+      "surface_title": "Chat model and runtime",
+      "docs_references": [],
+      "contract_file": "hushh-webapp/components/agent/model-runtime-combobox.voice-action-contract.json",
+      "defaults": {
+        "reachability": {
+          "routes": [
+            "/"
+          ],
+          "screens": [
+            "app",
+            "chat"
+          ],
+          "hidden_navigable": false,
+          "navigation_prerequisites": [
+            "Open Chat with an unlocked vault."
+          ]
+        },
+        "speaker_persona": "one"
       },
       "search": {},
       "orchestration": {
@@ -33081,6 +33112,438 @@
             "action_id": "careers.apply",
             "label": "Apply to a hussh role",
             "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "route.one_chat",
+      "surface_id": "chat_model_runtime",
+      "label": "Open Chat",
+      "aliases": [
+        "open chat",
+        "go to chat",
+        "back to chat",
+        "open one chat"
+      ],
+      "search_keywords": [
+        "chat",
+        "one",
+        "conversation"
+      ],
+      "meaning": "Opens the private chat with One. For messages with other people, open Messages instead.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "chat"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "route",
+        "target": "/"
+      },
+      "control_ids": [],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.route.one_chat",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "route.one_chat",
+            "label": "Open Chat",
+            "failure_behavior": "stop",
+            "settlement_target": {
+              "route": "/",
+              "screen": "chat"
+            }
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "chat.switch_to_puppy",
+      "surface_id": "chat_model_runtime",
+      "label": "Switch to Puppy One",
+      "aliases": [
+        "switch to puppy",
+        "switch to puppy one",
+        "use on-device chat"
+      ],
+      "search_keywords": [
+        "puppy",
+        "on-device"
+      ],
+      "meaning": "Opens Puppy One in the current Chat, including device pairing when needed. Does not start pairing automatically.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "app",
+          "chat"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "local_handler",
+        "target": "chat.switch_to_puppy"
+      },
+      "control_ids": [
+        "agent-chat-model-picker"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.chat.switch_to_puppy",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "label": "Switch to Puppy One",
+            "failure_behavior": "stop",
+            "action_id": "chat.switch_to_puppy",
+            "settlement_target": {
+              "route": "/",
+              "screen": "chat"
+            }
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "chat.switch_to_one",
+      "surface_id": "chat_model_runtime",
+      "label": "Switch to One",
+      "aliases": [
+        "switch to one",
+        "switch to cloud",
+        "return to cloud chat"
+      ],
+      "search_keywords": [
+        "one",
+        "cloud"
+      ],
+      "meaning": "Returns to cloud chat with the current model preference.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "app",
+          "chat"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "local_handler",
+        "target": "chat.switch_to_one"
+      },
+      "control_ids": [
+        "agent-chat-model-picker"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.chat.switch_to_one",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "label": "Switch to One",
+            "failure_behavior": "stop",
+            "action_id": "chat.switch_to_one",
+            "settlement_target": {
+              "route": "/",
+              "screen": "chat"
+            }
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "chat.switch_model",
+      "surface_id": "chat_model_runtime",
+      "label": "Change cloud model",
+      "aliases": [
+        "switch model",
+        "switch to Gemini Helium",
+        "switch to Gemini 4 Hydrogen"
+      ],
+      "search_keywords": [
+        "cloud",
+        "model",
+        "gemini"
+      ],
+      "meaning": "Switches Chat to One and requests the cloud model named by the owner. Supply the full model label or exact ID in model.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "app",
+          "chat"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "local_handler",
+        "target": "chat.switch_model"
+      },
+      "control_ids": [
+        "agent-chat-model-picker"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.chat.switch_model",
+        "required_inputs": [
+          {
+            "name": "model",
+            "prompt": "Which cloud model should I use?",
+            "required": true,
+            "slot": "model",
+            "resolver": "spoken_free_text"
+          }
+        ],
+        "input_resolvers": [],
+        "slot_schema": {
+          "model": "spoken_free_text"
+        },
+        "workflow_steps": [
+          {
+            "type": "action",
+            "label": "Change cloud model",
+            "failure_behavior": "stop",
+            "action_id": "chat.switch_model",
+            "settlement_target": {
+              "route": "/",
+              "screen": "chat"
+            }
           }
         ],
         "progress_contract": {

@@ -599,6 +599,7 @@ async def test_private_chat_stream_has_single_sse_framing_and_safe_errors(monkey
 
     owner = SimpleNamespace(
         owner="synthetic-owner",
+        subject_id="",
         require_access=AsyncMock(),
         build_agent=AsyncMock(return_value=SimpleNamespace(run=run)),
     )

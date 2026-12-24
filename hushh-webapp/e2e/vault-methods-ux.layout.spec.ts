@@ -115,6 +115,7 @@ for (const width of [390, 1280]) {
 
       // Open Default unlock MorphyCombobox and assert concentric geometry + strict iOS filtering
       const combobox = page.getByRole("combobox", { name: "Default unlock" });
+      const triggerHeight = await combobox.evaluate((el) => el.getBoundingClientRect().height);
       await combobox.click();
       const listbox = page.getByRole("listbox");
       await expect(listbox).toBeVisible();
@@ -122,6 +123,16 @@ for (const width of [390, 1280]) {
       await expect(listbox.getByText("iOS passkey")).toBeVisible();
       await expect(listbox.getByText("Password")).toBeVisible();
       await expect(listbox.getByText("Android passkey")).toHaveCount(0);
+
+      if (width === 390) {
+        const options = listbox.getByRole("option");
+        await expect(options).toHaveCount(3);
+        expect(triggerHeight, "Default unlock touch target").toBeGreaterThanOrEqual(44);
+        // The popover scales in. Measure the settled hit targets.
+        await expect.poll(() => options.evaluateAll(nodes =>
+          Math.min(...nodes.map(node => node.getBoundingClientRect().height)),
+        )).toBeGreaterThanOrEqual(44);
+      }
 
       const concentric = await listbox.evaluate((el) => {
         const pop = el.closest('[data-slot="morphy-combobox-content"]') ?? el;
