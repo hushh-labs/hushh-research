@@ -546,7 +546,7 @@ export async function createReviewerSessionHarness({
         bootstrapErrorClass:
           window.__HUSHH_NATIVE_TEST__?.bootstrapErrorClass || "none",
         openingChat: document.body.textContent?.includes("Opening chat…") === true,
-        unlockHeading: document.body.textContent?.includes("Unlock One") === true,
+        unlockHeading: document.body.textContent?.includes("Unlock your vault") === true,
         inputIds: [...document.querySelectorAll('input')].map(input => input.id).join(','),
         passphraseChoice: document.querySelector('[data-testid="vault-use-passphrase-instead"]') !== null,
         sessionRecovery: document.querySelector('#session-verification-title') !== null,

@@ -519,8 +519,9 @@ runtime. Database releases use the governed `DB_*` and Cloud SQL contracts; do
 not restore a parallel `DATABASE_URL` deployment path.
 
 Dev, UAT, and production each select their own home Vertex project (`hushh-pda-dev`,
-`hushh-pda-uat`, `hushh-pda`) and run `gemini-4-hydrogen` on `global`, while keeping
-the regional Live Voice model (`us-central1`) and `gemini-embedding-001`.
+`hushh-pda-uat`, `hushh-pda`). The [managed profiles](../consent-protocol/config/managed-ai-runtime.json)
+select `gemini-helium` for Dev and UAT and `gemini-4-hydrogen` for production.
+All three use `global` for text, `us-central1` for Live Voice and `gemini-embedding-001` for embeddings.
 
 GitHub deployment environments expose only the environment-specific WIF
 provider and deploy service account. Production WIF setup is owned by

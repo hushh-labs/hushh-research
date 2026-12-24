@@ -254,7 +254,7 @@ def classify_ring_status(ring: dict[str, Any]) -> str:
     backend_sha = str(ring.get("backend_sha") or "")
     target_sha = str(ring.get("branch_sha") or "")
     if posture == "stage_dark":
-        if int(ring.get("warm_pods", 0)) == 0 and int(ring.get("public_traffic_percent", 0)) == 0:
+        if int(ring.get("warm_pods") or 0) == 0 and int(ring.get("public_traffic_percent") or 0) == 0:
             return "DARK_STAGE_COLD_READY"
         return "DARK_STAGE_WARM"
     if web_sha and backend_sha and web_sha != backend_sha:
@@ -266,6 +266,31 @@ def classify_ring_status(ring: dict[str, Any]) -> str:
     if target_sha and web_sha and web_sha != target_sha:
         return "DEPLOY_PENDING"
     return "IN_SYNC"
+
+
+def _shown(value: Any) -> Any:
+    """Zero is a real reading. Only a missing one shows as n/a."""
+    return "n/a" if value is None else value
+
+
+def _runtime_lines(rings: list[dict[str, Any]]) -> list[str]:
+    """Agent image, model and payment mode per ring. Omitted until a sync records one."""
+    keys = ("pod_image", "text_model", "payment_modes")
+    if not any(ring.get(key) for ring in rings for key in keys):
+        return []
+    lines = [
+        "",
+        "| Ring | Private Agent Image | Text Model | Payment Modes |",
+        "| :--- | :--- | :--- | :--- |",
+    ]
+    for ring in rings:
+        modes = ring.get("payment_modes") or {}
+        shown = ", ".join(f"`{name}={mode}`" for name, mode in sorted(modes.items())) or "`n/a`"
+        lines.append(
+            f"| **{ring.get('name', 'Unknown')}** | `{_shown(ring.get('pod_image'))}` | "
+            f"`{_shown(ring.get('text_model'))}` | {shown} |"
+        )
+    return lines
 
 
 def render_control_center_markdown(snapshot: dict[str, Any]) -> str:
@@ -308,8 +333,9 @@ def render_control_center_markdown(snapshot: dict[str, Any]) -> str:
         lines.append(
             f"| **{ring.get('name', 'Unknown')}** | `{ring.get('version', 'n/a')}` | `{status}` | "
             f"`{ring.get('web_revision', 'n/a')}` | `{ring.get('backend_revision', 'n/a')}` | "
-            f"`{ring.get('warm_pods', 'n/a')}` | `v{ring.get('db_schema', 'n/a')}` |"
+            f"`{_shown(ring.get('warm_pods'))}` | `v{ring.get('db_schema', 'n/a')}` |"
         )
+    lines.extend(_runtime_lines(rings))
 
     lines.extend(
         [
