@@ -824,7 +824,13 @@ for (const width of [320, 393, 768]) {
     expect(await read(page, `${row} [data-slot="settings-row-description"]`)).toMatchObject({ size: "12px", weight: "400", line: "18px" });
     await showConnectTab(page, "Find people");
     expect(await read(page, '[data-testid="directory-person-row"] [data-slot="settings-row-title"]')).toMatchObject({ size: "14px", weight: "550", line: "21px" });
-    await expect(page.getByTestId("connect-directory-group").locator('[data-slot="settings-group-description"]')).toContainText("Suggested for you");
+    const directory = page.getByRole("button", { name: "Current directory: People" });
+    await expect(directory).toBeVisible();
+    expect(await directory.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    expect(await directory.locator("span").first().evaluate(node => {
+      const style = getComputedStyle(node);
+      return { size: style.fontSize, line: style.lineHeight };
+    })).toMatchObject({ size: "12px", line: "18px" });
     await page.locator("[data-connect-page]").evaluate(node => {
       const scopedClass = [...node.classList].find(name => name.includes("workspace"));
       if (!scopedClass) throw new Error("Connect typography scope is missing");

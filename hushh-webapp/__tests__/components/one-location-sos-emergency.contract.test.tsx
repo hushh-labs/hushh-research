@@ -78,7 +78,7 @@ describe("One Location SMS emergency actions", () => {
   it("titles the focused emergency screen without the generic task subtitle", () => {
     expect(SMS_PANEL_SOURCE).not.toContain("TaskFlowHeader");
     expect(SMS_PANEL_SOURCE).toMatch(/<h1[^>]*>\s*SMS\s*<\/h1>/);
-    expect(SMS_PANEL_SOURCE).toContain("Send your location to emergency contacts.");
+    expect(SMS_PANEL_SOURCE).not.toContain("Send your location to emergency contacts.");
     expect(SMS_PANEL_SOURCE).not.toContain(
       "Alerts your emergency contacts with your live location.",
     );
@@ -97,12 +97,16 @@ describe("One Location SMS emergency actions", () => {
     }
   });
 
-  it("scales the ring through one viewBox instead of per-breakpoint copies", () => {
-    // A second hardcoded ring size is how the mobile and desktop rings drift.
+  it("scales the ring through one viewBox with exact circle circumference", () => {
+    // A second hardcoded ring size is how the mobile and desktop rings drift,
+    // and combining pathLength="100" with non-scaling-stroke finishes early in Chromium.
     expect(SMS_PANEL_SOURCE).toContain('<SosHoldProgress variant="sms"');
     expect(SMS_RING_MARKUP).toContain('viewBox="0 0 344 344"');
-    expect(SMS_RING_MARKUP).toContain('pathLength="100"');
-    expect(SMS_RING_MARKUP).toContain('vector-effect="non-scaling-stroke"');
+    expect(SMS_RING_MARKUP).toContain('r="168"');
+    expect(SMS_RING_MARKUP).toContain('stroke-dasharray="');
+    expect(SMS_RING_MARKUP).toContain('stroke-dashoffset="');
+    expect(SMS_RING_MARKUP).toContain('transform="rotate(-90 172 172)"');
+    expect(SMS_RING_MARKUP).not.toContain('pathLength="100"');
     expect(SMS_RING_MARKUP).not.toMatch(/viewBox="0 0 232 232"/);
   });
 
