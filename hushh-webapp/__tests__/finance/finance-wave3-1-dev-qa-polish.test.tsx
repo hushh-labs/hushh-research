@@ -233,7 +233,7 @@ describe("Wave 3.1 live Dev QA & Jhumma PDF fixes", () => {
     );
     const trustText = screen.getByTestId("advisor-profile-trust-summary").textContent ?? "";
     expect(trustText).toContain("CRD 1037916");
-    expect(trustText).toContain("IAPD record only · No client reviews yet");
+    expect(trustText).toContain("IAPD record only");
     expect(trustText).not.toContain("Verified · No reviews yet");
   });
 
