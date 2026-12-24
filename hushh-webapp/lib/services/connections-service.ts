@@ -593,12 +593,15 @@ export class ConnectionsService {
 
   static async sendRequest(opts: {
     idToken: string;
-    addresseeUserId: string;
     message?: string;
     requestedScopeHandles?: string[];
     offeredScopeHandles?: string[];
     signal?: AbortSignal;
-  }): Promise<ConnectionRequest> {
+  } & (
+    | { addresseeUserId: string }
+    /** A chat card's sealed person, good for this owner, chat and a few minutes. */
+    | { personRef: string; conversationId: string }
+  )): Promise<ConnectionRequest> {
     const activityOwner = snapshotLiveActivityOwner();
     const response = await ApiService.apiFetch(
       "/api/one/connections/requests",
@@ -607,7 +610,9 @@ export class ConnectionsService {
         ...(opts.signal ? { signal: opts.signal } : {}),
         headers: authHeaders(opts.idToken),
         body: JSON.stringify({
-          addressee_user_id: opts.addresseeUserId,
+          ...("personRef" in opts
+            ? { person_ref: opts.personRef, conversation_id: opts.conversationId }
+            : { addressee_user_id: opts.addresseeUserId }),
           message: opts.message,
           requested_scope_handles: opts.requestedScopeHandles ?? [],
           offered_scope_handles: opts.offeredScopeHandles ?? [],

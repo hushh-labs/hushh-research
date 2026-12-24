@@ -78,18 +78,27 @@ function isTableSeparatorLine(line: string, expectedCols: number): boolean {
   return parts.every((cell) => TABLE_SEPARATOR_CELL_RE.test(cell));
 }
 
-function inferExportTitle(lines: string[], kind: "table" | "list"): string {
+function inferExportTitle(
+  lines: string[],
+  kind: "table" | "list",
+  options?: { preferNearestHeading?: boolean },
+): string {
+  const headings: string[] = [];
   for (const line of lines) {
     const headingMatch = line.match(HEADING_RE);
     if (headingMatch?.[1]) {
       const cleaned = stripMarkdownInline(headingMatch[1]);
-      if (cleaned.length >= 2) return cleaned.slice(0, 80);
+      if (cleaned.length >= 2) headings.push(cleaned.slice(0, 80));
+      continue;
     }
     const boldMatch = line.match(BOLD_HEADING_RE);
     if (boldMatch?.[1]) {
       const cleaned = stripMarkdownInline(boldMatch[1]);
-      if (cleaned.length >= 2) return cleaned.slice(0, 80);
+      if (cleaned.length >= 2) headings.push(cleaned.slice(0, 80));
     }
+  }
+  if (headings.length > 0) {
+    return options?.preferNearestHeading ? headings[headings.length - 1]! : headings[0]!;
   }
   for (const line of lines) {
     const trimmed = line.trim();
@@ -135,7 +144,7 @@ export function extractStructuredChatExport(markdown: string): StructuredChatExp
   const lines = sanitized.split(/\r?\n/);
 
   // 1. Scan for Markdown tables with >= MIN_EXPORT_TABLE_ROWS data rows.
-  let bestTable: { headers: string[]; rows: string[][] } | null = null;
+  let bestTable: { headers: string[]; rows: string[][]; startLine: number } | null = null;
   for (let i = 0; i < lines.length - 2; i += 1) {
     const headerLine = lines[i];
     const separatorLine = lines[i + 1];
@@ -162,13 +171,16 @@ export function extractStructuredChatExport(markdown: string): StructuredChatExp
       rows.length >= MIN_EXPORT_TABLE_ROWS &&
       (!bestTable || rows.length > bestTable.rows.length)
     ) {
-      bestTable = { headers, rows };
+      bestTable = { headers, rows, startLine: i };
     }
     i = j - 1;
   }
 
   if (bestTable) {
-    const title = inferExportTitle(lines, "table");
+    // Only infer title from lines ABOVE the table so trailing headings below the table
+    // (such as "Why this fits your goals") never mislabel the exported spreadsheet/PDF.
+    const leadingLines = lines.slice(0, bestTable.startLine);
+    const title = inferExportTitle(leadingLines, "table", { preferNearestHeading: true });
     return {
       kind: "table",
       title,
@@ -211,9 +223,26 @@ export function extractStructuredChatExport(markdown: string): StructuredChatExp
     return null;
   }
 
-  const title = inferExportTitle(lines, "list");
-  const distinctSections = new Set(items.map((entry) => entry.section).filter(Boolean));
+  const distinctSectionsList = Array.from(
+    new Set(items.map((entry) => entry.section).filter(Boolean)),
+  );
+  const distinctSections = new Set(distinctSectionsList);
   const includeSection = distinctSections.size >= 2;
+  let title = inferExportTitle(lines, "list");
+  // When a multi-section comparison/brief has peer section headings (e.g. "Apple (AAPL)" &
+  // "NVIDIA (NVDA)") and no parent title above them, combine peer section names instead of
+  // naming the entire export after only the first section.
+  if (
+    includeSection &&
+    distinctSectionsList.length >= 2 &&
+    title.toLowerCase() === distinctSectionsList[0]!.toLowerCase()
+  ) {
+    const combined =
+      distinctSectionsList.length === 2
+        ? `${distinctSectionsList[0]} & ${distinctSectionsList[1]}`
+        : `${distinctSectionsList.slice(0, 2).join(", ")} & more`;
+    title = combined.slice(0, 80);
+  }
   const detailsCount = items.filter((entry) => entry.details.length > 0).length;
   const includeDetails = detailsCount >= Math.ceil(items.length / 2);
 

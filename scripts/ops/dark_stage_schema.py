@@ -157,7 +157,7 @@ async def verify_expansion(conn: asyncpg.Connection) -> None:
 async def verify_preparation(
     conn: asyncpg.Connection, db: Path, target_sha: str
 ) -> None:
-    """Require the separate preparer's seven applied entries, including 501 erasure repair and 502 history clear."""
+    """Require the separate preparer's eight applied entries through 504 push preferences."""
     if not re.fullmatch(r"[0-9a-f]{40}", target_sha):
         raise ValueError("missing preparation source")
     expected = {

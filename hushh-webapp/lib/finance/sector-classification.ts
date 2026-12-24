@@ -339,6 +339,20 @@ export function canonicalizeSectorLabel(value: string | null | undefined): strin
   return CANONICAL_SECTOR_SYNONYMS[lowered] ?? trimmed;
 }
 
+export function isCuratedEquitySymbol(symbol: string | null | undefined): boolean {
+  const normalized = String(symbol || "")
+    .trim()
+    .toUpperCase();
+  if (!normalized) return false;
+  const stripped = normalized.replace(/\.(NS|BO)$/i, "");
+  const sector =
+    CURATED_EQUITY_SECTORS[normalized] ??
+    CURATED_EQUITY_SECTORS[normalized.replace(/\./g, "-")] ??
+    CURATED_EQUITY_SECTORS[normalized.replace(/-/g, ".")] ??
+    CURATED_EQUITY_SECTORS[stripped];
+  return Boolean(sector && sector !== "Fixed Income" && sector !== "Real Estate");
+}
+
 export function isSpecificSectorLabel(value: string | null | undefined): boolean {
   const normalized = String(value || "")
     .trim()
@@ -408,6 +422,19 @@ export function resolveEquitySector({
     .trim()
     .toUpperCase();
   const strippedSymbol = normalizedSymbol.replace(/\.(NS|BO)$/i, "");
+  const normalizedName = String(name || "").trim().toLowerCase();
+  const normalizedAssetType = String(assetType || "").trim().toLowerCase();
+  if (
+    normalizedSymbol === "CASH" ||
+    normalizedSymbol === "MMF" ||
+    normalizedSymbol === "SWEEP" ||
+    normalizedSymbol === "QACDS" ||
+    normalizedAssetType.includes("cash") ||
+    normalizedName.includes("cash & money market") ||
+    normalizedName.includes("money market sweep")
+  ) {
+    return "Cash & Cash Equivalents";
+  }
 
   // Authoritative GICS mapping takes precedence for well-known stocks & broad ETFs
   // so corrupted statement/provider sector tags (e.g. CCL mislabeled Utilities, SPY mislabeled Financials)

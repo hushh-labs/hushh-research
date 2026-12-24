@@ -11,13 +11,13 @@
   font-size: var(--type-row-label-size);
   line-height: var(--type-row-label-line);
 }
-.workspace {
+.workspace.workspace {
   min-width: 0;
-  padding-bottom: calc(var(--app-bottom-content-clearance, 148px) + 24px);
+  padding-bottom: calc(var(--bottom-chrome-stack-height, var(--app-bottom-content-clearance, 148px)) + 32px);
 }
 .workspace :is(button, a, [role="button"], details, summary),
 .detail :is(button, a, [role="button"], details, summary) {
-  scroll-margin-bottom: calc(var(--app-bottom-content-clearance, 148px) + 16px);
+  scroll-margin-bottom: calc(var(--bottom-chrome-stack-height, var(--app-bottom-content-clearance, 148px)) + 24px);
 }
 .overviewGrid { display: grid; gap: 20px; align-items: start; }
 .description { font-size: 12px; line-height: 18px; color: var(--muted-foreground); }
