@@ -330,7 +330,7 @@ export function revokeFailureSentence(status: number, code?: string | null): str
     return "More than one person has this access, so nothing was stopped. Open the person in Consent and stop it there.";
   }
   if (status === 401) {
-    return "Your unlock expired, so sharing did not stop. Unlock One, then try again.";
+    return "Your unlock expired, so sharing did not stop. Unlock your vault, then try again.";
   }
   if (status === 429) {
     return "Too many changes at once, so sharing did not stop. Wait a moment, then try again.";

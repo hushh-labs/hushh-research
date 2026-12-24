@@ -1,5 +1,6 @@
 "use client";
 
+import { VAULT_CREATE_TITLE, VAULT_UNLOCK_TITLE } from "@/lib/vault/vault-copy";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { useNativeWorkspaceEvent } from "@/lib/capacitor/use-native-workspace-handoff";
 
@@ -248,19 +249,20 @@ function VaultFlowHeader({
   icon,
   title,
   description,
+  identityFirst = false,
   setupPresentation = false,
 }: {
   user: User;
   icon: LucideIcon;
   title: string;
   description: string;
+  identityFirst?: boolean;
   setupPresentation?: boolean;
 }) {
   // Presentation only: the current authenticated owner supplies the identity.
   // Email/provider presence never authorizes unlock or infers a vault method.
   const providerId = user.providerData?.[0]?.providerId;
   // Unlock names the account first, then asks for the password.
-  const identityFirst = title === "Unlock One";
   const prompt = (
     <p className={cn("type-subhead text-muted-foreground", identityFirst ? "mt-3" : "mt-1")}>
       {description}
@@ -281,7 +283,7 @@ function VaultFlowHeader({
       <div
         role="heading"
         aria-level={2}
-        className={title === "Unlock One"
+        className={identityFirst
           ? "text-xl font-semibold leading-7 text-foreground"
           : "text-[26px] font-extrabold leading-tight tracking-[-0.6px] text-foreground"}
       >
@@ -2013,7 +2015,7 @@ function OwnerVaultFlow({
     const showDisclosure = step === "recovery" && !!recoveryKey;
     const fields: NativeVaultGateFields = {
       step: nativeStep as NativeVaultGateFields["step"],
-      title: step === "create" ? "Set a lock" : step === "unlock" ? "Unlock One" :
+      title: step === "create" ? VAULT_CREATE_TITLE : step === "unlock" ? VAULT_UNLOCK_TITLE :
         step === "recovery" && recoveryKey ? "Save your recovery key" : step === "recovery" ? "Enter recovery key" : "Enable quicker unlock?",
       description: step === "create" ? "This password keeps your private information locked. Only you can open it." : step === "unlock"
         ? shouldShowPassphraseUnlock ? "Enter your password." : "Confirm with your device."
@@ -2173,15 +2175,7 @@ function OwnerVaultFlow({
               <VaultFlowHeader
                 user={user}
                 icon={Lock}
-                /* "Set a lock" — the phrase this product already uses for
-                   this exact dialog. one-setup-hub.tsx:607 passes it as the
-                   dialog's accessible title while the visible heading said
-                   something else, so the screen announced one name and showed
-                   another. It also stops naming the mechanism: what the person
-                   is doing is locking their private place, and the passphrase
-                   is merely how. The fields below still say "Password",
-                   which is where that word belongs. */
-                title="Set a lock"
+                title={VAULT_CREATE_TITLE}
                 description="This password keeps your private information locked. Only you can open it."
                 setupPresentation={setupPresentation}
               />
@@ -2348,7 +2342,8 @@ function OwnerVaultFlow({
               <VaultFlowHeader
                 user={user}
                 icon={shouldShowPassphraseUnlock ? Lock : vaultMode === "generated_default_native_biometric" ? Fingerprint : Key}
-                title="Unlock One"
+                identityFirst
+                title={VAULT_UNLOCK_TITLE}
                 description={
                   shouldShowPassphraseUnlock
                     ? "Enter your password."

@@ -1,5 +1,6 @@
 "use client";
 
+import { VAULT_UNLOCK_TITLE } from "@/lib/vault/vault-copy";
 import { Capacitor } from "@capacitor/core";
 
 import { HushhKeychain, HushhVault } from "@/lib/capacitor";
@@ -80,7 +81,7 @@ export type GeneratedVaultUnlockInput = {
 
 const DEFAULT_VAULT_SECRET_PREFIX = "vault_default_secret";
 const BIOMETRIC_PROMPT_SET = "Set up quick unlock for One";
-const BIOMETRIC_PROMPT_GET = "Unlock One";
+const BIOMETRIC_PROMPT_GET = VAULT_UNLOCK_TITLE;
 
 function keychainSecretKey(userId: string, wrapperId?: string | null): string {
   const legacyKey = `${DEFAULT_VAULT_SECRET_PREFIX}:${userId}`;

@@ -280,7 +280,7 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
 
     fireEvent.click(screen.getByTestId("first-run-step-3-create-vault"));
 
-    // STEP 4: Inline Set a lock (VaultFlow) -> finalization
+    // STEP 4: Inline Create your vault (VaultFlow) -> finalization
     expect(screen.getByTestId("first-run-setup-step-label")).toHaveTextContent(
       "Step 4 of 4",
     );

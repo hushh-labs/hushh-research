@@ -358,7 +358,7 @@ describe("FeedSharedFilesSheet", () => {
   it("never claims files while the vault is locked", async () => {
     vaultToken.value = null;
     renderSheet();
-    expect(await screen.findByText("Unlock One to see these files.")).toBeInTheDocument();
+    expect(await screen.findByText("Unlock your vault to see these files.")).toBeInTheDocument();
     expect(service.list).not.toHaveBeenCalled();
   });
 });

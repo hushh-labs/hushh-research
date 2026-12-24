@@ -17,7 +17,7 @@ import {
  * The five states must stay distinct.
  *
  * Every reported symptom of the lock regression is two of these collapsed into
- * one: a person with no lock told to "Unlock One", a person who is merely
+ * one: a person with no lock told to "Unlock your vault", a person who is merely
  * locked offered first-run setup, a screen painting a verdict before anything
  * was read, and a failed request read as an account with no lock. Each `it`
  * below pins one of those apart.
@@ -39,7 +39,7 @@ describe("resolveLockState — unknown is never a verdict", () => {
   });
 
   it("waits while auth is still restoring, even with no lock on record", () => {
-    // The dangerous direction: `false` here would render "Set a lock" at
+    // The dangerous direction: `false` here would render "Create your vault" at
     // somebody who is signed in and holds one.
     expect(state({ authLoading: true, hasVault: false })).toBe("loading");
   });
@@ -140,11 +140,11 @@ describe("resolveLockState — configured, locked and unlocked stay apart", () =
 
 describe("the words each state is owed", () => {
   it("offers setup only to somebody with no lock", () => {
-    expect(lockActionLabel("unconfigured")).toBe("Set a lock");
+    expect(lockActionLabel("unconfigured")).toBe("Create your vault");
   });
 
   it("offers unlock to somebody whose lock is merely shut", () => {
-    expect(lockActionLabel("locked")).toBe("Unlock One");
+    expect(lockActionLabel("locked")).toBe("Unlock your vault");
   });
 
   it("never offers setup to a locked account", () => {
@@ -162,7 +162,7 @@ describe("the words each state is owed", () => {
   });
 
   it("names the fault on error instead of claiming there is no lock", () => {
-    expect(lockBlockedSummary("error")).toBe("Couldn't check your lock");
+    expect(lockBlockedSummary("error")).toBe("Couldn't check your vault");
     expect(lockBlockedSummary("error")).not.toBe(
       lockBlockedSummary("unconfigured"),
     );
@@ -288,9 +288,9 @@ describe("LockRequiredError", () => {
     // One Voice reads this verbatim, so it must not say "unlock" to somebody
     // who has nothing to unlock.
     expect(new LockRequiredError("unconfigured").message).toBe(
-      "Set a lock first",
+      "Create your vault first",
     );
-    expect(new LockRequiredError("locked").message).toBe("Unlock One first");
+    expect(new LockRequiredError("locked").message).toBe("Unlock your vault first");
   });
 
   it("is recognisable across a module boundary", () => {

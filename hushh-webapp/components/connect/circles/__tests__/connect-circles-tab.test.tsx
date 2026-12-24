@@ -435,7 +435,7 @@ describe("ConnectCirclesTab", () => {
     render(<ConnectCirclesTab />);
 
     expect(await screen.findByText("Finish setting up One")).toBeTruthy();
-    expect(screen.queryByText("Unlock One to see your circles")).toBeNull();
+    expect(screen.queryByText("Unlock your vault to see your circles")).toBeNull();
     expect(mocks.listCircles).not.toHaveBeenCalled();
     expect(mocks.ensureTrusted).not.toHaveBeenCalled();
     // And no controls that cannot work without a vault.
