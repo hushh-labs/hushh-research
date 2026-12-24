@@ -1299,7 +1299,16 @@ const HEADER_COMPACTION_TRAVEL_PX = 96;
 const HEADER_SCROLLED_TOP_PX = 6;
 const HEADER_SCROLL_JITTER_PX = 0.2;
 const HEADER_SETTLE_IDLE_MS = 140;
-const HEADER_SETTLE_TRANSITION_MS = 240;
+// Outlasts the 270 ms route-pop spring in globals.css, so it is never cut short.
+const HEADER_SETTLE_TRANSITION_MS = 290;
+
+// One and Puppy One sit side by side, so opening Puppy One travels like a route
+// push and coming back like a pop. Both layers read the same entry, which keeps
+// the outgoing and incoming halves of one switch on the same spring.
+const AGENT_SURFACE_MOTION: Record<AgentChatSurface, string> = {
+  puppy: "[transition:transform_var(--morphy-spring-route-push-duration)_var(--morphy-spring-route-push-ease),opacity_var(--morphy-spring-route-push-duration)_var(--morphy-spring-route-push-ease),visibility_var(--morphy-spring-route-push-duration)_var(--morphy-spring-route-push-ease)]",
+  one: "[transition:transform_var(--morphy-spring-route-pop-duration)_var(--morphy-spring-route-pop-ease),opacity_var(--morphy-spring-route-pop-duration)_var(--morphy-spring-route-pop-ease),visibility_var(--morphy-spring-route-pop-duration)_var(--morphy-spring-route-pop-ease)]",
+};
 
 function clampHeaderCompaction(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
@@ -17990,7 +17999,7 @@ export function AgentChatWorkspace({
                     setIsOneProfileOpen(true);
                   }
                 }}
-                className="min-w-0 cursor-pointer select-none touch-manipulation transition-[background-color,border-color,box-shadow,opacity] duration-150 hover:border-[color:var(--app-accent)]/35 active:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                className="min-w-0 cursor-pointer select-none touch-manipulation transition-[background-color,border-color,box-shadow,opacity] hover:border-[color:var(--app-accent)]/35 active:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
               <div data-profile-role="label" className="truncate text-base font-semibold leading-5 text-foreground">
                   {isPuppySurface ? "Puppy One" : oneDisplayName}
@@ -18281,7 +18290,8 @@ export function AgentChatWorkspace({
                 aria-hidden={!isPuppySurface || undefined}
                 inert={isHistoryDrawerOpen || !isPuppySurface}
                 className={cn(
-                  "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] transition-[transform,opacity,visibility] duration-[var(--motion-stack-duration,220ms)] ease-[var(--motion-stack-ease,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
+                  "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] motion-reduce:transition-none",
+                  AGENT_SURFACE_MOTION[agentSurface],
                   isPuppySurface
                     ? "z-[1] translate-x-0 opacity-100 visible pointer-events-auto"
                     : "z-0 translate-x-3 opacity-0 invisible pointer-events-none",
@@ -18352,7 +18362,8 @@ export function AgentChatWorkspace({
               data-one-transcript-viewport="true"
               aria-hidden={isPuppySurface || undefined}
               className={cn(
-                "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] transition-[transform,opacity,visibility] duration-[var(--motion-stack-duration,220ms)] ease-[var(--motion-stack-ease,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
+                "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] motion-reduce:transition-none",
+                AGENT_SURFACE_MOTION[agentSurface],
                 !isPuppySurface
                   ? "z-[1] translate-x-0 opacity-100 visible pointer-events-auto"
                   : "z-0 -translate-x-3 opacity-0 invisible pointer-events-none",
