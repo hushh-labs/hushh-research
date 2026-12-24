@@ -521,6 +521,7 @@ describe("Feed history interactions", () => {
         ...mocks.data.items[0],
         source_domain: "connected_systems",
         event_type: "document_share_files_sent",
+        activity_group_id: "document:6b4d3c1e-2f5a-4b6c-8d7e-9f0a1b2c3d4e",
         actor_label: "Ankit",
         metadata: {
           request_id: "6b4d3c1e-2f5a-4b6c-8d7e-9f0a1b2c3d4e",
@@ -538,6 +539,40 @@ describe("Feed history interactions", () => {
     expect(sheet).toHaveAttribute("data-request-id", "6b4d3c1e-2f5a-4b6c-8d7e-9f0a1b2c3d4e");
     expect(sheet).toHaveAttribute("data-count", "12");
     expect(mocks.routerPush).not.toHaveBeenCalled();
+  });
+
+  it("pins undated Pending actionables above older dated history rows", async () => {
+    mocks.actionables = [{
+      id: "connection:pending-1",
+      operationKey: "connection:pending-1",
+      title: "Alex wants to connect",
+      description: "",
+      icon: () => null,
+      iconTone: "capability",
+      actions: [],
+      sortAt: 100,
+      displayTimestamp: null,
+    }];
+    await renderAfterAutomaticRead();
+    const pendingRow = screen.getByTestId("feed-actionable-connection:pending-1");
+    const historyRow = screen.getByText("row-5");
+    expect(pendingRow.compareDocumentPosition(historyRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("renders requester-specific copy and deep-link params for consent_denied", async () => {
+    mocks.useRealFeedRow = true;
+    mocks.data.items = [{
+      ...mocks.data.items[0],
+      source_domain: "consent",
+      event_type: "consent_denied",
+      metadata: {
+        feed_audience: "requester",
+        bundle_id: "bundle-99",
+        request_id: "req-99",
+      },
+    }];
+    await renderAfterAutomaticRead();
+    expect(screen.getByText("They declined your request.")).toBeInTheDocument();
   });
 
   it("opens an unread Circle conversation directly through its validated destination", async () => {

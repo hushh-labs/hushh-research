@@ -388,6 +388,19 @@ describe("Files settings and local navigation", () => {
     expect(files.mutate).not.toHaveBeenCalled();
   });
 
+  it("leaves a wiki folder that a link opened, without a stop in the Files list", async () => {
+    render(<FilesWorkspace initialFolder="personal-wiki" />);
+    await screen.findByTestId("files-personal-wiki-view");
+    expect(unwindBackLayer("/one/files")).toBe(false);
+    // Opened by hand from Files, Back returns there.
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    await waitFor(() => expect(screen.queryByTestId("files-personal-wiki-view")).toBeNull());
+    fireEvent.click(screen.getByRole("tab", { name: "Personal wiki" }));
+    await screen.findByTestId("files-personal-wiki-view");
+    act(() => expect(unwindBackLayer("/one/files")).toBe(true));
+    await waitFor(() => expect(screen.queryByTestId("files-personal-wiki-view")).toBeNull());
+  });
+
   it("requires the owner's confirmation before dispatching a Trash change", async () => {
     const entry: FileEntry = fileEntry({
       id: "synthetic-trash",
