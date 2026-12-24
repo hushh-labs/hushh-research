@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { clockText, minutesOf, readClockText, timeOfMinutes } from "@/components/calendar/calendar-time-field";
+import { minutesOf, timeOfMinutes } from "@/lib/calendar/calendar-booking-time";
 import { bookingInstant } from "@/lib/calendar/calendar-booking-time";
 import { calendarDate } from "@/components/calendar/calendar-schedule-presentation";
 import type { FollowupTask } from "@/lib/calendar/use-schedule-tasks";
@@ -354,7 +354,7 @@ describe("three-account Calendar board", () => {
       await screen.findByRole("button", { name: /^Planning review/ });
       fireEvent.click(firstSlot(await showFreeTime()));
       const dialog = screen.getByRole("dialog", { name: "Schedule meeting" });
-      fireEvent.click(within(dialog).getByRole("combobox", { name: "Calendar" }));
+      fireEvent.click(within(dialog).getByRole("combobox", { name: "Calendar account and destination" }));
       expect((await screen.findAllByRole("option")).map(option => option.textContent)).toEqual(["default@example.com", "second@example.com", "third@example.com"]);
     });
   });
@@ -566,8 +566,7 @@ describe("three-account Calendar board", () => {
     const booking = screen.getByRole("dialog", { name: "Schedule meeting" });
     expect(booking.querySelector("[data-photo-url]")).toHaveAttribute("data-photo-url", thirdPhoto);
     // People already known are offered as guests, by name.
-    fireEvent.click(within(booking).getByRole("button", { name: "Add guests" }));
-    fireEvent.focus(within(booking).getByRole("combobox", { name: "Add guests" }));
+    fireEvent.focus(within(booking).getByRole("combobox", { name: "Guests" }));
     expect(within(booking).getByRole("option", { name: /Known Guest/ })).toHaveTextContent("guest@example.com");
   });
 
@@ -590,9 +589,13 @@ describe("three-account Calendar board", () => {
     render(page({ ...status, accounts: status.accounts.slice(0, 1) }, new Map([["default@example.com", { userId: "owner", displayName: null, photoUrl: husshPhoto }]])));
     fireEvent.click(firstSlot(await showFreeTime()));
     const dialog = screen.getByRole("dialog", { name: "Schedule meeting" });
-    expect(within(dialog).queryByRole("combobox", { name: "Calendar" })).toBeNull();
+    expect(within(dialog).queryByRole("combobox", { name: "Calendar account and destination" })).toBeNull();
     expect(within(dialog).queryByRole("combobox", { name: "Time zone" })).toBeNull();
-    expect(dialog.querySelector("[data-photo-source]")).toHaveAttribute("data-photo-source", "hussh");
+    // One account: its address sits in a fixed box, with no second row under it.
+    const destination = within(dialog).getByLabelText("Calendar account and destination");
+    expect(destination).toHaveValue("default@example.com");
+    expect(destination).toHaveAttribute("readonly");
+    expect(dialog.querySelector("[data-photo-source]")).toBeNull();
     expect(within(dialog).getByPlaceholderText("Project planning meeting")).toBeTruthy();
     const where = within(dialog).getByRole("combobox", { name: "Where" });
     fireEvent.click(where);
@@ -603,7 +606,7 @@ describe("three-account Calendar board", () => {
     fireEvent.change(where, { target: { value: "google_meet" } });
     expect(within(dialog).queryByText("Your calendar updates after Google confirms the event.")).toBeNull();
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Bug Bash" } });
-    expect(within(dialog).getByRole("combobox", { name: "End" })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("End")).toBeInTheDocument();
     expect(dialog).not.toHaveTextContent("Primary calendar");
     expect(dialog).not.toHaveTextContent("No guests creates");
     fireEvent.click(within(dialog).getByRole("button", { name: "Schedule meeting" }));
@@ -619,7 +622,7 @@ describe("three-account Calendar board", () => {
     fireEvent.click(firstSlot(await showFreeTime()));
     const dialog = screen.getByRole("dialog", { name: "Schedule meeting" });
     expect(within(dialog).getByRole("button", { name: "Schedule meeting" })).toBeDisabled();
-    const destination = within(dialog).getByRole("combobox", { name: "Calendar" });
+    const destination = within(dialog).getByRole("combobox", { name: "Calendar account and destination" });
     fireEvent.click(destination);
     expect(await screen.findByRole("option", { name: "third@example.com" })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
@@ -648,15 +651,14 @@ describe("three-account Calendar board", () => {
       render(page());
       fireEvent.click(firstSlot(await showFreeTime()));
       const dialog = screen.getByRole("dialog", { name: "Schedule meeting" });
-      fireEvent.change(within(dialog).getByRole("combobox", { name: "Calendar" }), { target: { value: "second" } });
+      fireEvent.change(within(dialog).getByRole("combobox", { name: "Calendar account and destination" }), { target: { value: "second" } });
       fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Bug Bash" } });
-      fireEvent.click(within(dialog).getByRole("button", { name: "Add guests" }));
-      fireEvent.change(within(dialog).getByRole("combobox", { name: "Add guests" }), { target: { value: "new@example.com" } });
+      fireEvent.change(within(dialog).getByRole("combobox", { name: "Guests" }), { target: { value: "new@example.com" } });
       const submit = within(dialog).getByRole("button", { name: "Schedule meeting" });
       fireEvent.click(submit);
       fireEvent.click(submit);
       expect(within(dialog).getByRole("button", { name: "Scheduling…" })).toBeDisabled();
-      expect(within(dialog).getByText("Guests get an invite.")).toBeInTheDocument();
+      expect(within(dialog).getByText("Guests will receive an invitation.")).toBeInTheDocument();
       expect(mocks.reviewBoardBooking).toHaveBeenCalledOnce();
       expect(mocks.reviewBoardBooking).toHaveBeenCalledWith(expect.objectContaining({ accountId: "second", attendees: ["new@example.com"] }));
       expect(mocks.executeProposal).not.toHaveBeenCalled();
@@ -690,11 +692,10 @@ describe("three-account Calendar board", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
     const dialog = screen.getByRole("dialog", { name: "Schedule meeting" });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Review updates" } });
-    const start = within(dialog).getByRole("combobox", { name: "Start" }) as HTMLInputElement;
-    const end = within(dialog).getByRole("combobox", { name: "End" }) as HTMLInputElement;
-    const plus45 = () => clockText(timeOfMinutes(minutesOf(readClockText(start.value)!)! + 45));
+    const start = within(dialog).getByLabelText("Start") as HTMLInputElement;
+    const end = within(dialog).getByLabelText("End") as HTMLInputElement;
+    const plus45 = () => timeOfMinutes(minutesOf(start.value)! + 45);
     fireEvent.change(end, { target: { value: plus45() } });
-    fireEvent.keyDown(end, { key: "Enter" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Review", exact: true }));
     expect(await within(dialog).findByText(/Client call · second@example.com/)).toBeInTheDocument();
     expect(mocks.executeProposal).not.toHaveBeenCalled();
@@ -741,12 +742,11 @@ describe("three-account Calendar board", () => {
     render(page());
     fireEvent.click(firstSlot(await showFreeTime()));
     const dialog = screen.getByRole("dialog", { name: "Schedule meeting" });
-    fireEvent.change(within(dialog).getByRole("combobox", { name: "Calendar" }), { target: { value: "second" } });
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Calendar account and destination" }), { target: { value: "second" } });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Midnight planning" } });
     expect(within(dialog).queryByRole("combobox", { name: "Time zone" })).toBeNull();
     fireEvent.change(within(dialog).getByLabelText("Date"), { target: { value: date } });
-    fireEvent.change(within(dialog).getByRole("combobox", { name: "Start" }), { target: { value: "23:30" } });
-    fireEvent.keyDown(within(dialog).getByRole("combobox", { name: "Start" }), { key: "Enter" });
+    fireEvent.change(within(dialog).getByLabelText("Start"), { target: { value: "23:30" } });
     const callsBeforeConfirmation = mocks.boardDay.mock.calls.length;
     fireEvent.click(within(dialog).getByRole("button", { name: "Schedule meeting" }));
     await waitFor(() => expect(mocks.reviewBoardBooking).toHaveBeenCalledWith(expect.objectContaining({ startAt, selectedDate: date, timeZone: boardZone })));
@@ -1418,12 +1418,12 @@ describe("three-account Calendar board", () => {
       fireEvent.click(screen.getByRole("button", { name: "Add" }));
       const dialog = await screen.findByRole("dialog", { name: "Schedule meeting" });
       const type = (value: string) => {
-        const start = within(dialog).getByRole("combobox", { name: "Start" });
+        const start = within(dialog).getByLabelText("Start");
         fireEvent.change(start, { target: { value } });
         fireEvent.keyDown(start, { key: "Enter" });
       };
       type(local("2026-10-21T10:45:00Z"));
-      expect(within(dialog).getByRole("status")).toHaveTextContent(/Busy: (Planning review|Client call)/);
+      expect(within(dialog).getByRole("status")).toHaveTextContent(/Overlaps (Planning review|Client call)/);
       type(local("2026-10-21T15:00:00Z"));
       expect(dialog.querySelector("[data-calendar-live-clash]")).toBeNull();
     });

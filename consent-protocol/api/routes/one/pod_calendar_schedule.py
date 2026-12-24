@@ -60,6 +60,8 @@ _EVENT_KEYS = (
     "source_time_zone",
     "event_type",
     "transparency",
+    # Whether this owner was invited and may say no. A yes or no, never a guest's address.
+    "can_decline",
 )
 
 
@@ -388,7 +390,9 @@ async def run_schedule_event(ref: ScheduleEvent, **door: Any) -> dict[str, Any]:
                         for person in map(_person, (item.get("attendees") or [])[:_MAX_ATTENDEES])
                         if person
                     ],
-                    "attendees_omitted": item.get("attendees_omitted") is True,
+                    # A list cut short here is as incomplete as one Google cut short.
+                    "attendees_omitted": item.get("attendees_omitted") is True
+                    or len(item.get("attendees") or []) > _MAX_ATTENDEES,
                     "html_link": _https(item.get("html_link"), hosts=("google.com",)),
                     "conference_url": _https(item.get("conference_url")),
                     "conference_name": item["conference_name"][:120]

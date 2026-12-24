@@ -573,6 +573,14 @@ def test_a_meeting_answer_names_only_the_meeting_and_the_answer():
     ):
         with pytest.raises(ValidationError):
             doors.MeetingReply(time_zone="UTC", event_ref=_meeting_ref(), date=DAY, **bad)
+    # A zone or a day that does not exist is refused before any Calendar read.
+    good = {"event_ref": _meeting_ref(), "response_status": "accepted"}
+    for bad in (
+        {"time_zone": "Mars/Base", "date": DAY},
+        {"time_zone": "UTC", "date": "2026-02-30"},
+    ):
+        with pytest.raises(ValidationError):
+            doors.MeetingReply(**good, **bad)
 
 
 def test_every_owner_action_door_is_rate_limited():

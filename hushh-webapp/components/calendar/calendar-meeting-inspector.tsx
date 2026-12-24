@@ -183,6 +183,7 @@ export function CalendarMeetingInspector({
 
   // Enrich lean private-pod events with full attendees/conference/description without triggering OAuth.
   const [podDetail, setPodDetail] = useState<CalendarEventDetail["detail"] | null>(null);
+  const [detailFailed, setDetailFailed] = useState(false);
   const tokenGetter = getIdToken;
   useEffect(() => {
     if (!privateOwner || !tokenGetter || !event.id || !local?.date) return;
@@ -201,11 +202,15 @@ export function CalendarMeetingInspector({
         if (!controller.signal.aborted) setPodDetail(result.detail);
       } catch {
         // Keep base event summary cleanly when single-event detail is unavailable.
+        if (!controller.signal.aborted) setDetailFailed(true);
       }
     })();
     return () => controller.abort();
   }, [privateOwner, tokenGetter, event.id, event.account_id, event.attendees?.length, event.conference_url, event.description, account?.account_id, local?.date, zone]);
 
+  // A private day lists no guests, so Edit waits for them: saving a list never seen would drop everyone.
+  const guestsKnown = !privateOwner || Boolean(event.attendees?.length) || Boolean(podDetail && !podDetail.attendees_omitted);
+  const editOff = disabled || (Boolean(onEdit) && !guestsKnown);
   const conferenceUrl = event.conference_url || podDetail?.conference_url || null;
   const provider = meetingProvider({ ...event, conference_url: conferenceUrl, conference_name: event.conference_name || podDetail?.conference_name || null });
   const description = event.description || podDetail?.description || "";
@@ -383,7 +388,7 @@ export function CalendarMeetingInspector({
   };
   const edit = (button: HTMLButtonElement) => {
     if (!onEdit) { setMode("move"); return; }
-    onEdit({ description, location: event.location || "", attendees: rawAttendees
+    onEdit({ description, location: event.location || podDetail?.location || "", attendees: rawAttendees
       .filter(person => person.email && !(person as { self?: boolean }).self && person.email.toLowerCase() !== organizer?.email?.toLowerCase())
       .map(person => person.email!.toLowerCase()) }, button);
   };
@@ -427,7 +432,7 @@ export function CalendarMeetingInspector({
               type="button"
               className={styles.circleBtn}
               aria-label={`Edit ${headingText}`}
-              disabled={disabled}
+              disabled={editOff}
               onClick={click => edit(click.currentTarget)}
             >
               <Pencil aria-hidden size={15} strokeWidth={1.9} />
@@ -628,7 +633,7 @@ export function CalendarMeetingInspector({
             {canChange ? (
               <>
                 {onEdit ? (
-                  <button type="button" className={styles.pillSoft} disabled={disabled} onClick={click => edit(click.currentTarget)}>
+                  <button type="button" className={styles.pillSoft} disabled={editOff} onClick={click => edit(click.currentTarget)}>
                     Edit
                   </button>
                 ) : null}
@@ -642,6 +647,9 @@ export function CalendarMeetingInspector({
             ) : null}
           </div>
         ) : null}
+
+        {canChange && onEdit && !guestsKnown && (detailFailed || podDetail) && mode === "view"
+          ? <p className={styles.muted} role="status">Guest list unavailable, so Edit is off.</p> : null}
 
         {/* Calendar-backed Meeting Brief preview (zero OAuth prompts when Mail/Drive not connected) */}
         {!resolving && briefOpen ? (

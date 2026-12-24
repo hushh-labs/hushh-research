@@ -598,7 +598,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     onReviewMove={(slot, button) => changeMeeting(selectedEvent, "reschedule", button, { slot })}
     onReviewCancel={(reason, button) => changeMeeting(selectedEvent, "cancel", button, { reason })}
     onEdit={(details, button) => editMeeting(selectedEvent, details, button)}
-    onAnswered={answer => { showReply(selectedEvent, answer); refreshOnClose.current = true; }}
+    onAnswered={answer => { notifyCalendarChanged(userId); showReply(selectedEvent, answer); refreshOnClose.current = true; }}
     onConnectMail={onMailConnect}>
     {detailBody}
   </CalendarMeetingInspector> : null;

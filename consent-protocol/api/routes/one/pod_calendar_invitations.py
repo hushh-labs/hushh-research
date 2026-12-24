@@ -144,6 +144,15 @@ class MeetingReply(BaseModel):
     date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     response_status: Literal["accepted", "declined", "tentative"]
 
+    @model_validator(mode="after")
+    def real_day(self) -> MeetingReply:
+        try:
+            ZoneInfo(self.time_zone)
+        except (ValueError, KeyError, OSError):
+            raise ValueError("Choose a valid time zone") from None
+        datetime.fromisoformat(self.date)  # 2026-02-30 is a ValueError, not a day to read.
+        return self
+
 
 class _OfferedTime(BaseModel):
     """An exact time the owner offers instead, in full instants."""

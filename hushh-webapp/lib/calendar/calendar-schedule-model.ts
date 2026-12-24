@@ -110,7 +110,8 @@ export function isAllDayEvent(event: Pick<CalendarEventSummary, "start">): boole
 function declinedByOwner(event: CalendarEventSummary, accountEmail?: string | null): boolean {
   if (event.decline_view) return true;
   const own = event.attendees?.find(guest => accountEmail ? guest.email?.toLowerCase() === accountEmail.toLowerCase() : guest.self);
-  return own?.response_status === "declined";
+  // A private day lists no guest addresses; the owner's own answer arrives on the event.
+  return (own?.response_status ?? (event as { self_response?: string }).self_response) === "declined";
 }
 
 /** Time the person is actually committed: scheduled, shown as busy and not declined. */

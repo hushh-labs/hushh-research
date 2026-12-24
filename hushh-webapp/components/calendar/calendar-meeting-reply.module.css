@@ -2,16 +2,16 @@
 .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; font-size: 14px; font-weight: 600; }
 .row > span { white-space: nowrap; }
 .segments { display: flex; gap: 4px; padding: 3px; border-radius: 999px; background: var(--md-soft, #eef2f6); }
-.segments button { min-height: 38px; min-width: 62px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.segments button { min-height: 44px; min-width: 62px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; }
 .segments button[aria-checked="true"] { background: var(--app-accent, #1e5fd8); color: var(--app-accent-fg, #fff); }
 .note { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--md-line, #e6eaf0); border-radius: 14px; }
 .to { margin: 0; font-size: 12px; line-height: 18px; opacity: .72; overflow-wrap: anywhere; }
 .note textarea { width: 100%; min-height: 52px; padding: 8px 10px; border: 1px solid var(--md-line, #e6eaf0); border-radius: 10px; background: transparent; color: inherit; font-size: 14px; line-height: 20px; resize: vertical; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; }
-.quiet, .send { min-height: 40px; padding: 0 18px; border: 0; border-radius: 999px; font-size: 14px; font-weight: 600; }
+.quiet, .send { min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; font-size: 14px; font-weight: 600; }
 .quiet { background: transparent; color: inherit; }
 .send { background: var(--app-accent, #1e5fd8); color: var(--app-accent-fg, #fff); }
 .send:disabled { opacity: .5; }
 .sent { margin: 0; font-size: 14px; font-weight: 600; color: var(--md-emerald, #059669); }
 .error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: 12px; line-height: 18px; color: var(--app-destructive, #b3261e); }
-.link { min-height: 32px; border: 0; background: transparent; color: var(--app-accent, #1e5fd8); font-size: 14px; font-weight: 600; }
+.link { min-height: 44px; border: 0; background: transparent; color: var(--app-accent, #1e5fd8); font-size: 14px; font-weight: 600; }

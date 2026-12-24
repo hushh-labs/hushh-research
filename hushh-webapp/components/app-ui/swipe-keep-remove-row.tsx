@@ -73,6 +73,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
   surfaceProps,
   confirmDetail,
   confirmAction = "Remove",
+  confirmOnSwipe = false,
   children,
 }: {
   /** What the row is, for assistive technology and the confirmation. */
@@ -95,6 +96,8 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
   /** What the confirmation says under its title, when the row's whole label is too long for it. */
   confirmDetail?: string;
   confirmAction?: string;
+  /** Ask before a swipe removes, too. For a removal that cannot be undone, such as cancelling a meeting. */
+  confirmOnSwipe?: boolean;
   children: ReactNode;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -150,8 +153,12 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
     }
   };
 
-  const latest = useRef({ paint, remove: runRemove, keep: () => onKeep?.() });
-  latest.current = { paint, remove: runRemove, keep: () => onKeep?.() };
+  const swipeRemove = () => {
+    if (confirmOnSwipe) setConfirmOpen(true);
+    else void runRemove();
+  };
+  const latest = useRef({ paint, remove: swipeRemove, keep: () => onKeep?.() });
+  latest.current = { paint, remove: swipeRemove, keep: () => onKeep?.() };
 
   // Trackpads send sideways scrolling as wheel events: the row follows it and settles like a swipe.
   useEffect(() => {
@@ -182,7 +189,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
         cancel();
         if (Math.abs(settled) < SWIPE_COMMIT_PX || Date.now() < wheelCommitCooldownUntil) return;
         wheelCommitCooldownUntil = Date.now() + 450;
-        if (settled * removeSign > 0) void latest.current.remove();
+        if (settled * removeSign > 0) latest.current.remove();
         else latest.current.keep();
       }, WHEEL_IDLE_MS);
     };
@@ -273,7 +280,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
     }
     if (axis !== "horizontal") return;
     suppressClickRef.current = true;
-    if (dx * removeSign >= SWIPE_COMMIT_PX) void runRemove();
+    if (dx * removeSign >= SWIPE_COMMIT_PX) swipeRemove();
     else if (dx * removeSign <= -SWIPE_COMMIT_PX) onKeep?.();
   };
 

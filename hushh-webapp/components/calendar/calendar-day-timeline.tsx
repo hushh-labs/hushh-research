@@ -72,6 +72,7 @@ function Block({ block, startHour, hours, events, accounts, accountIds, now, zon
     const own = ownsMeeting(event, email);
     return <SwipeKeepRemoveRow className={styles.item} surfaceClassName={styles.block} rowProps={rowProps} label={label}
       surfaceProps={{ title: tooltip, "aria-haspopup": "dialog", "aria-pressed": selected }} onOpen={trigger => onOpen(event, trigger)}
+      confirmOnSwipe
       confirmTitle={own ? "Cancel this meeting?" : "Decline this meeting?"} confirmDetail={`${name}, ${range}`} confirmAction={own ? "Cancel meeting" : "Decline"}
       onRemove={() => onRemove(event)} onKeep={() => morphyToast.success("Kept.")}>{content}</SwipeKeepRemoveRow>;
   }

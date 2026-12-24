@@ -116,5 +116,6 @@ li.item {
 @media (max-width: 540px) { .loadingPlot { margin-left: 52px; } }
 
 /* The count in the banner points at each meeting in turn. */
-.item[data-flash] { animation: flashMeeting 1.5s ease; }
+@media (prefers-reduced-motion: no-preference) { .item[data-flash] { animation: flashMeeting 1.5s ease; } }
+@media (prefers-reduced-motion: reduce) { .item[data-flash] { box-shadow: 0 0 0 4px #f5b301; } }
 @keyframes flashMeeting { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 20%, 70% { box-shadow: 0 0 0 4px #f5b301; } }

@@ -811,12 +811,12 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
   await expect(booking).toHaveAttribute("data-connect-type-scale", "page");
   // The chosen hour arrives as an end one hour after the start.
   const minutes = async (name: string) => {
-    const [, hour, minute, half] = /(\d+):(\d+) (AM|PM)/.exec(await booking.getByRole("combobox", { name }).inputValue())!;
-    return (Number(hour) % 12 + (half === "PM" ? 12 : 0)) * 60 + Number(minute);
+    const [hour, minute] = (await booking.getByLabel(name, { exact: true }).inputValue()).split(":").map(Number);
+    return hour! * 60 + minute!;
   };
   expect(((await minutes("End")) - (await minutes("Start")) + 1440) % 1440).toBe(60);
   await expect(booking.getByRole("heading", { name: "Schedule meeting" })).toBeVisible();
-  await expect(booking.getByRole("heading", { name: "Schedule meeting" })).toHaveCSS("line-height", "24px");
+  await expect(booking.getByRole("heading", { name: "Schedule meeting" })).toHaveCSS("line-height", "28px");
   await booking.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(booking).toBeHidden();
 

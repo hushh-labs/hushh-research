@@ -62,7 +62,8 @@ export type CalendarBoardBookingReview = {
     board_accounts: { account_id: string; account_email: string; binding: string[]; calendar_ids: string[] }[];
     review_contract?: 1 | 2;
     alternatives?: { start_at: string; end_at: string }[];
-    board_conflicts: { title?: string; account_id: string; account_email: string; start_at: string; end_at: string }[];
+    /** Left out of a shared review that changes words only, since no time is being claimed. */
+    board_conflicts?: { title?: string; account_id: string; account_email: string; start_at: string; end_at: string }[];
   };
 };
 

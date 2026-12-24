@@ -5,7 +5,11 @@ const mocks = vi.hoisted(() => ({
   privateOwner: false,
   reviewRsvp: vi.fn(), confirmRsvp: vi.fn(), executeProposal: vi.fn(), reviewBoardBooking: vi.fn(),
   prepare: vi.fn(), send: vi.fn(), podRequest: vi.fn(), mailAccounts: vi.fn(), mailbox: vi.fn(),
+  unlocked: true,
 }));
+
+vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner" }) }));
+vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ isVaultUnlocked: mocks.unlocked }) }));
 
 vi.mock("@/lib/one/connector-custody", () => ({ ownerUsesPrivateConnectorCustody: async () => mocks.privateOwner }));
 vi.mock("@/lib/calendar/calendar-board-booking", () => ({ reviewBoardBooking: mocks.reviewBoardBooking }));
@@ -22,7 +26,8 @@ vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: 
 
 import { CalendarMeetingReply } from "@/components/calendar/calendar-meeting-reply";
 import { CalendarOverlapCard, overlapClusters } from "@/components/calendar/calendar-overlap-cards";
-import { removeMeeting, type MeetingTarget } from "@/lib/calendar/calendar-meeting-reply";
+import { CalendarReminderHost } from "@/components/calendar/calendar-reminder-host";
+import { noteState, removeMeeting, type MeetingTarget } from "@/lib/calendar/calendar-meeting-reply";
 import { dismissReminder, dueReminder, forgetReminders, rememberMeetings, setReminderChoice } from "@/lib/calendar/calendar-reminders";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
 
@@ -47,7 +52,8 @@ beforeEach(() => {
   mocks.reviewRsvp.mockImplementation(async () => ({ review_id: "r", review_token: "t" }));
   mocks.confirmRsvp.mockImplementation(async () => ({ calendar: mocks.reviewRsvp.mock.calls.at(-1)![0].responseStatus }));
   mocks.prepare.mockResolvedValue({ actionId: "action", senderToken: "sender" });
-  mocks.send.mockResolvedValue(undefined);
+  mocks.send.mockResolvedValue({ outcomeUnknown: false });
+  mocks.unlocked = true;
 });
 afterEach(cleanup);
 
@@ -118,6 +124,31 @@ describe("Yes, No or Maybe", () => {
     expect(mocks.prepare).toHaveBeenCalledWith(expect.objectContaining({ draft: expect.objectContaining({ proposalId: expect.stringMatching(/^gmod_/) }) }));
   });
 
+  it("sends nothing when the connected Gmail is not the address that was invited", async () => {
+    mocks.prepare.mockResolvedValue({ actionId: "action", senderToken: "sender", senderLabel: "other@example.com" });
+    render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Gmail here is other@example.com.");
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("never calls an unconfirmed send Sent, and locks the answers while one is on its way", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.send.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+    expect(screen.getByRole("radio", { name: "No" })).toBeDisabled();
+    await act(async () => { finish({ outcomeUnknown: true }); });
+    expect(screen.getByRole("status")).toHaveTextContent("Not confirmed. Check Sent Mail.");
+    expect(screen.queryByText("Sent")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  });
+
   it("keeps the answer and offers to connect Gmail when there is no mailbox for that account", async () => {
     mocks.privateOwner = true;
     mocks.podRequest.mockResolvedValue({ ok: true, json: async () => ({ calendar: "accepted" }) });
@@ -168,6 +199,29 @@ describe("overlaps", () => {
     await expect(removeMeeting(target(second), "Kept another meeting")).resolves.toBe("declined");
     expect(mocks.reviewRsvp).toHaveBeenCalledWith(expect.objectContaining({ responseStatus: "declined", eventId: "b" }));
     expect(mocks.executeProposal).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("locking the vault", () => {
+  it("takes the reminder off the screen and forgets the meetings and sent notes", async () => {
+    render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Sent");
+    const body = "Yes, I'll be there. See you then.";
+    await expect(noteState("owner", invite.id!, "accepted", body)).resolves.toBe("sent");
+
+    const meeting = { key: "work:a", title: "Planning", startAt: Date.now() + 5 * 60_000, joinUrl: null, accountEmail: "me@example.com" };
+    rememberMeetings("owner", [meeting]);
+    const host = render(<CalendarReminderHost />);
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Planning");
+
+    mocks.unlocked = false;
+    host.rerender(<CalendarReminderHost />);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(dueReminder("owner", Date.now())).toBeNull();
+    await expect(noteState("owner", invite.id!, "accepted", body)).resolves.toBeNull();
   });
 });
 

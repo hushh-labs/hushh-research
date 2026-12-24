@@ -42,6 +42,8 @@ export function applyReply(
     events: account.events.map(event => event.id !== reply.eventId ? event : {
       ...event,
       self_response: reply.answer,
+      // Coming back from No clears the mark that said the owner declined.
+      decline_view: reply.answer !== "declined" && event.decline_view?.kind === "self" ? null : event.decline_view,
       attendees: event.attendees?.map(guest => guest.email?.toLowerCase() === email ? { ...guest, response_status: reply.answer } : guest),
     } as CalendarEventSummary),
   });

@@ -105,18 +105,36 @@ export function replyNote(answer: MeetingAnswer, title: string): { subject: stri
   return { subject: `${note.subject}: ${title.trim() || "Meeting"}`.slice(0, 200), body: note.body };
 }
 
-/** Notes already sent from this tab, so reopening a meeting never offers to send the same one again. */
-const sentNotes = new Set<string>();
-export const noteKey = (eventId: string, answer: MeetingAnswer, body: string) => JSON.stringify([eventId, answer, body]);
-export const noteWasSent = (key: string) => sentNotes.has(key);
+export type NoteState = "sent" | "unconfirmed";
+
+/**
+ * Notes this tab has sent, or could not confirm, so a reopened meeting never offers the same one again.
+ * Held as one owner's hashes, never as the words, and dropped when the vault locks.
+ */
+const sentNotes = new Map<string, NoteState>();
+export const forgetSentNotes = () => sentNotes.clear();
 
 export class MailNotConnectedError extends Error {
   constructor() { super("Connect Gmail to send this."); this.name = "MailNotConnectedError"; }
 }
 
+export class OtherMailboxError extends Error {
+  constructor(mailbox: string, invited: string) {
+    super(`Gmail here is ${mailbox}. The invite went to ${invited}, so nothing was sent.`);
+    this.name = "OtherMailboxError";
+  }
+}
+
 async function digest(value: string): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+const noteHash = (userId: string, eventId: string, answer: MeetingAnswer, body: string) =>
+  digest(JSON.stringify([userId, eventId, answer, body]));
+
+export async function noteState(userId: string, eventId: string, answer: MeetingAnswer, body: string): Promise<NoteState | null> {
+  return sentNotes.get(await noteHash(userId, eventId, answer, body)) ?? null;
 }
 
 /** The owner's mailbox with the same address as the calendar that was invited, never a default one. */
@@ -138,12 +156,12 @@ async function senderMailbox(accountEmail: string) {
 export async function sendReplyNote(input: {
   userId: string; accountEmail: string; eventId: string; answer: MeetingAnswer; to: string; subject: string; body: string;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null;
-}): Promise<void> {
-  const key = noteKey(input.eventId, input.answer, input.body);
-  if (sentNotes.has(key)) return;
+}): Promise<NoteState> {
+  const hash = await noteHash(input.userId, input.eventId, input.answer, input.body);
+  const earlier = sentNotes.get(hash);
+  if (earlier) return earlier;
   const current = sessionGuard(input.userId);
   const privateOwner = await ownerUsesPrivateConnectorCustody(input.userId);
-  const hash = await digest(key);
   const draft: EmailDraft = {
     to: input.to.trim().toLowerCase(), cc: "", bcc: "", subject: input.subject, body: input.body,
     ...(privateOwner ? { proposalId: `gmod_${hash.slice(0, 40)}`, senderMailbox: await senderMailbox(input.accountEmail) } : {}),
@@ -151,13 +169,20 @@ export async function sendReplyNote(input: {
   const auth = { firebaseIdToken: await input.getIdToken(), vaultOwnerToken: input.getVaultOwnerToken?.() ?? "" };
   if (!privateOwner && !auth.vaultOwnerToken) throw new Error("Unlock your vault to send this.");
   if (!current()) throw new Error("Your signed-in account changed. Try again.");
+  let state: NoteState;
   try {
     const prepared = await EmailDeliveryService.prepare({ ...auth, draft, idempotencyKey: `calendar-reply-${hash.slice(0, 48)}`, intent: "send" });
     if (!current()) throw new Error("Your signed-in account changed. Try again.");
-    await EmailDeliveryService.send({ ...auth, actionId: prepared.actionId, draft, senderToken: prepared.senderToken });
+    // A shared send goes from whichever Gmail is connected, so it must be the address that was invited.
+    const from = prepared.senderLabel?.trim().toLowerCase();
+    const invited = input.accountEmail.trim().toLowerCase();
+    if (!privateOwner && from && invited && from !== invited) throw new OtherMailboxError(from, invited);
+    const sent = await EmailDeliveryService.send({ ...auth, actionId: prepared.actionId, draft, senderToken: prepared.senderToken });
+    state = sent.outcomeUnknown ? "unconfirmed" : "sent";
   } catch (failure) {
     if (failure instanceof EmailDeliveryError && /connect|reconnect|permission|scope|allow/i.test(failure.message)) throw new MailNotConnectedError();
     throw failure;
   }
-  sentNotes.add(key);
+  sentNotes.set(hash, state);
+  return state;
 }

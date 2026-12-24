@@ -1494,6 +1494,8 @@ tests/test_pod_calendar_invitation_offers.py
 tests/services/test_pod_calendar_holds.py
 tests/services/test_calendar_invitation_decision.py
 tests/services/test_calendar_invitation_reply.py
+tests/services/test_calendar_board_booking.py
+tests/services/test_calendar_rsvp_service.py
 
 tests/test_personal_agent_notification_checkpoint.py
 tests/test_personal_agent_notification_account_limit.py

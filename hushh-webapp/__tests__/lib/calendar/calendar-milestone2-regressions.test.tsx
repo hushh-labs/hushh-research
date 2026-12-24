@@ -140,7 +140,6 @@ describe("Calendar Milestone 2 regressions", () => {
             userId="owner-1"
             event={recurringEvent}
             account={{ account_id: "default", google_email: "me@example.test", connection_status: "connected", status: "complete", events: [recurringEvent], free_windows: [], unreadable_calendars: [] }}
-            accountIds={["default"]}
             zone="UTC"
             now={Date.parse("2030-10-14T09:00:00Z")}
             board={null}
