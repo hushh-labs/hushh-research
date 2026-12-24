@@ -1304,7 +1304,8 @@ async def test_active_schedule_renews_its_claim_without_extending_the_approved_d
 
     from hushh_mcp.services import pod_scheduled_lease
 
-    monkeypatch.setattr(pod_scheduled_lease, "RENEW_SECONDS", 0.001)
+    # Every renewal is a durable append. Leave the reader time to finish on a slow disk.
+    monkeypatch.setattr(pod_scheduled_lease, "RENEW_SECONDS", 0.05)
     world = scheduled_tasks
     world.capability.max_active_seconds = 300
     await world.runtime.create(schedule_request(), grant={"subject_id": "browser", "version": 1})
