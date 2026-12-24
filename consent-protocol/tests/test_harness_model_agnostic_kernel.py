@@ -646,6 +646,56 @@ async def test_pod_chat_memory_prepare_runs_catch_up_review_off_critical_path(
 
 
 @pytest.mark.asyncio
+async def test_revoking_a_device_ends_the_catch_up_review_it_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.services.pod_subject_work import end_subject_work
+
+    started, ended = asyncio.Event(), asyncio.Event()
+
+    async def _review(**_kwargs: Any) -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.set()
+
+    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._catch_up_memory_review", _review)
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.text_runtime._memory_digest", AsyncMock(return_value="Digest line")
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.wiki_recall_tools.read_fenced_pod_wiki_hot_digest",
+        AsyncMock(return_value=""),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.wiki_recall_tools.read_pod_wiki_migration_state",
+        AsyncMock(return_value=None),
+    )
+    context = SimpleNamespace(
+        owner="owner-rev",
+        subject_id="tdv_lost",
+        hushh_id="ha1_owner_rev",
+        claims={},
+        require_access=AsyncMock(return_value=None),
+        sessions=SimpleNamespace(get_session=AsyncMock(return_value=None)),
+    )
+    memory = pod_chat_memory.PodChatMemory(context, SimpleNamespace(unreviewed_count=lambda: 3))
+    await memory.prepare(
+        SimpleNamespace(thread_id="thr-rev", state={}),
+        model="m",
+        provider="gemini",
+        model_id="gemini-4-hydrogen",
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+        end_subject_work("tdv_lost")
+        await asyncio.wait_for(ended.wait(), 1)
+    finally:
+        await pod_chat_memory.cancel_pending_catch_up_reviews()
+
+
+@pytest.mark.asyncio
 async def test_track_consent_access_parallelizes_lookups_and_fails_closed_on_timeout() -> None:
     bundles = [f"00000000-0000-4000-8000-00000000000{i}" for i in range(4)]
     state: dict[str, Any] = {consent_invocations_state_key(bid): ["inv-prev"] for bid in bundles}
