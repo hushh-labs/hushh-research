@@ -95,10 +95,10 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       const files = page.getByRole("radio", { name: "Files" });
       const vault = page.getByRole("radio", { name: "Vault & Secrets" });
       await expect(files).toHaveAttribute("aria-checked", "true");
-      for (const tab of [files, vault]) {
-        expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
-        await expectInsideViewport(page, tab);
-      }
+      // The canonical 36px segmented strip, the same as every other tab strip.
+      const strip = page.getByRole("radiogroup", { name: "Memory sections" });
+      expect((await strip.boundingBox())!.height).toBeGreaterThanOrEqual(35.5);
+      for (const tab of [files, vault]) await expectInsideViewport(page, tab);
       const folderRows = page.getByRole("button", { name: /^Open folder / });
       await expect(folderRows).toHaveCount(12);
       for (const row of await folderRows.all()) {
@@ -112,6 +112,11 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await page.getByRole("button", { name: "Open folder people" }).click();
       await page.getByRole("button", { name: "Open folder family" }).click();
       await expect(page.getByText("Nothing here yet")).toBeVisible();
+      // Back and the folder path meet the 44px touch target.
+      expect((await page.getByTestId("memory-files-back").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      for (const crumb of await page.getByRole("navigation", { name: "Folder path" }).getByRole("button").all()) {
+        expect((await crumb.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
       await page.getByRole("button", { name: "Files", exact: true }).click();
       await expect(folderRows).toHaveCount(12);
 

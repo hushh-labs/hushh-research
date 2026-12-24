@@ -141,7 +141,7 @@ export function memoryFileEntries(
 function FolderTile() {
   return (
     <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-[color:var(--app-accent-tint)]">
-      <FolderSimpleIcon weight="fill" className="size-6 text-[#3b82f6]" />
+      <FolderSimpleIcon weight="fill" className="size-6 text-[color:var(--app-accent)]" />
     </span>
   );
 }
@@ -150,7 +150,7 @@ function FileTile() {
   return (
     <span
       aria-hidden
-      className="mx-1 flex h-10 w-8 shrink-0 items-end justify-center rounded-[6px] bg-[#e9e9ee] pb-1 text-[9px] font-bold tracking-wide text-[#6b6b73]"
+      className="mx-1 flex h-10 w-8 shrink-0 items-end justify-center rounded-[6px] bg-[color:var(--app-neutral-fill)] pb-1 text-[9px] font-bold tracking-wide text-[color:var(--app-secondary-label)]"
     >
       MD
     </span>
@@ -239,8 +239,7 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
       {menu}
       <SegmentedControl
         variant="sliding"
-        size="lg"
-        className="h-[52px] w-full"
+        className="w-full"
         ariaLabel="Memory sections"
         value={tab}
         onValueChange={(next) => update((current) => ({ ...current, tab: next === "vault" ? "vault" : "files" }))}
@@ -257,12 +256,12 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
       ) : (
         <section aria-label="Files" data-testid="memory-files-tab" className="space-y-3">
           {path.length > 0 ? (
-            <div className="flex min-h-10 items-center gap-2 px-1">
+            <div className="flex min-h-11 items-center gap-2 px-1">
               <button
                 type="button"
                 onClick={() => update((current) => ({ ...current, path: current.path.slice(0, -1) }))}
                 aria-label={`Back to ${path.length > 1 ? path[path.length - 2] : "Files"}`}
-                className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill)] text-foreground transition-opacity hover:opacity-80"
+                className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill)] text-foreground transition-opacity hover:opacity-80"
                 data-testid="memory-files-back"
               >
                 <ArrowLeft className="size-4" />
@@ -278,7 +277,7 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
                       ) : (
                         <button
                           type="button"
-                          className="hover:text-foreground"
+                          className="inline-flex min-h-11 items-center px-1 hover:text-foreground"
                           onClick={() => update((current) => ({ ...current, path: current.path.slice(0, index) }))}
                         >
                           {segment}
