@@ -414,6 +414,21 @@ def test_an_empty_search_keeps_a_barrier_another_tool_set():
     assert boundary.untrusted_external_read_active(context)
 
 
+def test_an_empty_search_keeps_the_barrier_old_addresses_set_beside_it():
+    from hushh_mcp.agents.email.chat_tools import gmail_search_mail
+    from hushh_mcp.one_adk import external_read_boundary as boundary
+
+    search = FunctionTool(gmail_search_mail)
+    context = SimpleNamespace(
+        invocation_id="turn", state={STATE_EXECUTION_SURFACE: "typed_chat"}, user_id="owner"
+    )
+    assert before_external_read_tool(search, {"intent": "x"}, context) is None
+    people = {"people": [{"past_addresses": ["sam@example.com"]}]}
+    boundary.after_external_read_tool(SimpleNamespace(name="find"), {}, context, people)
+    boundary.after_external_read_tool(search, {"intent": "x"}, context, {"status": "no_match"})
+    assert boundary.untrusted_external_read_active(context)
+
+
 @pytest.mark.parametrize(
     ("name", "args"),
     [

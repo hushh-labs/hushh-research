@@ -2091,14 +2091,17 @@ async def _resolve_calendar_connection_attendees(
             "message": str(exc),
         }
     from hushh_mcp.agents.calendar.guest_resolution import guest_question
-    from hushh_mcp.one_adk.person_lookup import lookup_people, owner_said
+    from hushh_mcp.one_adk.people_context import reach
+    from hushh_mcp.one_adk.people_offers import note_people, offer_cards
+    from hushh_mcp.one_adk.person_lookup import lookup_people
     from hushh_mcp.services.spoken_name_resolver import split_spoken_names
 
     names = [part for name in spoken_names for part in split_spoken_names(name)]
-    people = await lookup_people(user_id, names, directory_names=owner_said(tool_context, names))
+    people = await lookup_people(user_id, names, **reach(tool_context, user_id, names))
+    note_people(tool_context, user_id, people)
     question = guest_question(people)
     if question is not None:
-        return [], question
+        return [], offer_cards(tool_context, user_id, question, resume=True)
     resolved_to = [person.address for person in people if person.address is not None]
     merged = list(dict.fromkeys([*literal_emails, *resolved_to]))
     return merged, None
@@ -2406,6 +2409,10 @@ async def propose_calendar_event(
 ) -> dict[str, Any]:
     """Prepare a meeting for review. It is not created until the owner confirms.
 
+    When the owner gives a time, call this first. It looks up every guest and checks the
+    owner's calendar for conflicts itself, so no event read or people lookup comes before it.
+    "After 5" is later than 5:00: offer 5:15 or later. "Earliest 5:10" includes 5:10.
+
     If an explicitly requested booking needs its guest, call with clarification="guests"
     BEFORE asking the question. That mode asks only and creates no booking proposal.
     The next guest reply can complete this review in the same authenticated session.
@@ -2515,6 +2522,17 @@ async def propose_calendar_event(
         contact_ordinals=contact_ordinals,
         selected=calendar_guests,
         capture_only=clarification is not None and not (attendees or attendee_names),
+        draft_time={
+            key: value
+            for key, value in (
+                ("start_at", start_at or start_date),
+                ("end_at", end_at or end_date),
+                ("time_zone", time_zone),
+            )
+            if value
+        }
+        if (start_at and end_at) or (start_date and end_date)
+        else None,
     )
     if check.question is not None:
         return check.question
