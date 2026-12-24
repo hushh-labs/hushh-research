@@ -189,12 +189,13 @@ export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, o
     if (error && answer === "retry") { void refresh(); return true; }
     if (error) return false;
     if (locationReviewDecision(reply) === "cancel") { setFeedback("Kept your public links active."); return true; }
-    if (active.length > 1 && ["stop all", "revoke all", "yes", "yes stop all", "revoke all links"].includes(answer)) {
+    const confirmed = locationReviewDecision(reply) === "confirm";
+    if (active.length > 1 && (confirmed || ["stop all", "revoke all", "yes stop all", "revoke all links"].includes(answer))) {
       stopAllActive();
       return true;
     }
     if (!target) return false;
-    if (!["yes", "yes please", "confirm", "yes, stop it", "yes stop it", "revoke", "revoke link", "stop link", "stop it"].includes(answer)) return false;
+    if (!confirmed && !["yes, stop it", "yes stop it", "revoke", "revoke link", "stop link", "stop it"].includes(answer)) return false;
     void act(target, "stop");
     return true;
   });

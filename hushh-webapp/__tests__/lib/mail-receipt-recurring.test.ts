@@ -1,0 +1,72 @@
+/** Payments that keep coming back, found by fixed rules. Every shop and amount is made up. */
+import { describe, expect, it } from "vitest";
+
+import type { MonthReceipt } from "@/lib/mail/mail-receipt-month";
+import { findRecurring, whenCopy } from "@/lib/mail/mail-receipt-recurring";
+
+const box = { account: "work", connection: "work", address: "work@example.test" };
+const NOW = new Date(2026, 11, 24, 12);
+let made = 0;
+const paid = (shop: string, on: string, minor: number, over: Partial<MonthReceipt> = {}): MonthReceipt => ({
+  source: `ms1.receipt-${String(++made).padStart(12, "0")}`, thread_ref: `t${made}`, shop, sender: shop, subject: "Your receipt", received_at: `${on}T15:00:00Z`,
+  refund: false, money: { currency: "USD", minor }, emails: 1, not_counted: null, box, ...over,
+});
+const monthly = (shop: string, amounts: readonly number[], date = "12") =>
+  amounts.map((minor, index) => paid(shop, `2026-${String(12 - amounts.length + index + 1).padStart(2, "0")}-${date}`, minor));
+const find = (...rows: MonthReceipt[]) => findRecurring({ rows }, NOW);
+
+describe("a payment that repeats", () => {
+  it("is found after three, with its rhythm and next day", () => {
+    const [one, ...rest] = find(...monthly("Notely", [999, 999, 999]));
+    expect(rest).toEqual([]);
+    expect(one).toMatchObject({ shop: "Notely", every: "monthly", last: { currency: "USD", minor: 999 }, up: null, rise: null, nextOn: "2027-01-12" });
+    expect(whenCopy(one!, NOW)).toBe("Monthly · next Jan 12");
+    expect(one!.payments.map((row) => row.received_at.slice(0, 10))).toEqual(["2026-12-12", "2026-11-12", "2026-10-12"]);
+  });
+
+  it("says how much it went up, and when that is more than 20% over the usual", () => {
+    expect(find(...monthly("Streambox", [1599, 1599, 1599, 1999]))[0]).toMatchObject({ up: { minor: 400 }, rise: { percent: "25.0", baselineMinor: 1599 } });
+    const small = find(...monthly("Streambox", [1599, 1599, 1599, 1699]))[0]!;
+    expect(small.up).toEqual({ currency: "USD", minor: 100 });
+    expect(small.rise).toBeNull();
+    expect(find(...monthly("Streambox", [1999, 1999, 1999, 1599]))[0]!.up).toBeNull();
+  });
+
+  it("may cost a little more or less each time, like electricity", () => {
+    expect(find(...monthly("Metro Power", [8410, 9125, 7630, 8890])).map(({ shop }) => shop)).toEqual(["Metro Power"]);
+  });
+
+  it("lists what went up first, then what is due soonest", () => {
+    const rows = [...monthly("Late", [500, 500, 500], "20"), ...monthly("Early", [500, 500, 500], "02"), ...monthly("Up", [500, 500, 600], "22")];
+    expect(find(...rows).map(({ shop }) => shop)).toEqual(["Up", "Early", "Late"]);
+  });
+
+  it("tells two plans at one shop apart, beside ordinary purchases there", () => {
+    const rows = [...monthly("Cloudbase", [1000, 1000, 1000]), ...monthly("Cloudbase", [299, 299, 299]), paid("Cloudbase", "2026-11-03", 4500)];
+    expect(find(...rows).map(({ last }) => last.minor).sort((a, b) => a - b)).toEqual([299, 1000]);
+  });
+
+  it("reads one shop written two ways as one", () => {
+    const rows = monthly("Notely", [999, 999, 999]);
+    rows[1] = { ...rows[1]!, shop: "Notely, Inc." };
+    expect(find(...rows)).toHaveLength(1);
+  });
+});
+
+describe("what is not a repeating payment", () => {
+  it.each([
+    ["two payments", monthly("Notely", [999, 999])],
+    ["purchases on no rhythm", ["2026-09-01", "2026-09-19", "2026-11-30", "2026-12-04"].map((on) => paid("Oak Lane", on, 2500))],
+    ["a weekly shop that costs something else each time", ["2026-12-01", "2026-12-08", "2026-12-15", "2026-12-22"].map((on, index) => paid("Green Basket", on, 5000 + index * 731))],
+    ["amounts that have nothing in common", monthly("Oak Lane", [500, 18_900, 2400, 700])],
+    ["one that stopped", ["2026-06-12", "2026-07-12", "2026-08-12", "2026-09-12"].map((on) => paid("Old Gym", on, 3000))],
+    ["refunds", monthly("Notely", [999, 999, 999]).map((row) => ({ ...row, refund: true, money: { currency: "USD", minor: -999 } }))],
+    ["emails that do not say they were paid", monthly("Notely", [999, 999, 999]).map((row) => ({ ...row, not_counted: "amount" as const }))],
+  ])("%s", (_, rows) => expect(find(...rows)).toEqual([]));
+
+  it("a price in one currency is never compared with another", () => {
+    const rows = monthly("Notely", [999, 999, 999]);
+    rows[2] = { ...rows[2]!, money: { currency: "EUR", minor: 999 } };
+    expect(find(...rows)).toEqual([]);
+  });
+});

@@ -42,6 +42,12 @@ from hushh_mcp.one_adk.request_secrets import consume_request_secret, store_requ
 
 # A device with nothing saved yet syncs first, for up to 45 s (RECEIPT_SYNC_BUDGET_MS).
 RECEIPT_READ_TIMEOUT = 60
+_RECURRING_RULE = (
+    ' For subscriptions, bills that repeat or price rises, use group_by "recurring" with a '
+    "limit of 25: it always covers the past year and gives the same list as Recurring in Mail "
+    "receipts. next_date is an estimate from past dates. went_up compares with previous_amount. "
+    "A null last_date is a cost the owner added themselves."
+)
 _MAX_READS = 4
 _UNAVAILABLE = {"status": "unavailable", "content_redacted": True}
 
@@ -200,6 +206,7 @@ class NativeReceiptTool(BaseTool):
             if name == ACCOUNT_CONTEXT_TOOL
             else RECEIPT_FUNCTION_DESCRIPTIONS[name]
             + " Updated clients use the Inbox receipt calculation for dates within the last 12 months, including owner-confirmed amounts and refunds. Use merchant grouping for totals and request the entire range in one call. Say when coverage is partial. If still_reading is true, older receipts are still being read: say the total is not complete yet and to ask again in a while. Category, product and attention details may be unavailable."
+            + (_RECURRING_RULE if name == "receipt_spending" else "")
         )
         super().__init__(name=name, description=description)
         self._context = context
@@ -211,7 +218,7 @@ class NativeReceiptTool(BaseTool):
             parameters_json_schema=(
                 ACCOUNT_CONTEXT_PARAMETERS
                 if self.name == ACCOUNT_CONTEXT_TOOL
-                else receipt_parameters(self.name, attention=True)
+                else receipt_parameters(self.name, attention=True, recurring=True)
             ),
         )
 

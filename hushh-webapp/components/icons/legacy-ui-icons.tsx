@@ -65,6 +65,7 @@ export const ArrowRight = createCanonicalIcon(Phosphor.ArrowRight, "regular");
 export const ArrowRightLeft = createCanonicalIcon(Phosphor.ArrowsLeftRight, "regular");
 export const ArrowsInLineVertical = createCanonicalIcon(Phosphor.ArrowsInLineVertical, "regular");
 export const ArrowsOutLineVertical = createCanonicalIcon(Phosphor.ArrowsOutLineVertical, "regular");
+export const ArrowUp = createCanonicalIcon(Phosphor.ArrowUp, "bold");
 export const ArrowUpDown = createCanonicalIcon(Phosphor.ArrowsDownUp, "regular");
 export const ArrowUpRight = createCanonicalIcon(Phosphor.ArrowUpRight, "regular");
 export const AudioLines = createCanonicalIcon(Phosphor.Waveform);

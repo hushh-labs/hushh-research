@@ -124,7 +124,9 @@ def validate_request(name: str, value: Any) -> dict:
         grouped
         and (
             not isinstance(result.get("group_by"), str)
-            or result["group_by"] not in {"merchant", "category", "product"}
+            or result["group_by"]
+            not in {"merchant", "category", "product"}
+            | ({"recurring"} if name == "receipt_spending" else set())
         )
     ) or (not grouped and "group_by" in result):
         raise ValueError("Invalid receipt grouping.")
