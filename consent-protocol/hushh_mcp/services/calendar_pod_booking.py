@@ -149,8 +149,9 @@ class PrivateCalendarProvider(GoogleLinkProvider):
 _Ledger = tuple[dict[str, dict], dict[str, dict]]
 _LEDGER_KINDS = frozenset({GRANT_KIND, CLAIM_KIND})
 _CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
-# How long one request waits for a first read of the booking ledger.
-_LEDGER_WAIT_SECONDS = 25.0
+# How long one request waits for a first read of the booking ledger. Shorter than the
+# relay's 25 second transport limit, so "still loading" arrives as an answer.
+_LEDGER_WAIT_SECONDS = 18.0
 
 
 def _encode_ledger(ledger: _Ledger) -> dict[str, Any]:
@@ -186,14 +187,19 @@ class PodBookingGrants:
         # records added since the last read; the head is still the global log
         # head, so append(expected_seq=...) keeps fencing concurrent claims.
         def decode(saved: Any, _cursor: Any) -> _Ledger:
-            grants, claims = saved["grants"], saved["claims"]
-            if any(
-                not isinstance(value, dict) or value.get("owner") != owner
-                for rows in (grants, claims)
-                for value in rows.values()
-            ):
+            # Anything malformed is a ValueError, which the checkpoint answers with a full fold.
+            if not isinstance(saved, dict):
                 raise ValueError("Calendar booking checkpoint")
-            return dict(grants), dict(claims)
+            ledger = (saved.get("grants"), saved.get("claims"))
+            for rows, identity in zip(ledger, ("link_id", "reservation_id"), strict=True):
+                if not isinstance(rows, dict) or any(
+                    not isinstance(value, dict)
+                    or value.get("owner") != owner
+                    or value.get(identity) != key
+                    for key, value in rows.items()
+                ):
+                    raise ValueError("Calendar booking checkpoint")
+            return dict(ledger[0] or {}), dict(ledger[1] or {})
 
         ledger: _Ledger
         try:

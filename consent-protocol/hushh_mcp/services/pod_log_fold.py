@@ -54,11 +54,13 @@ class FoldStillRunning(RuntimeError):
     """A first read of the history has not finished; ask again shortly."""
 
 
-# First folds in progress. The task holds its log, so ``id(log)`` stays unique.
-_FIRST_FOLDS: dict[tuple[int, Hashable], asyncio.Task[Any]] = {}
+# First folds in progress. The task holds its log, so ``id(log)`` stays unique. The read
+# epoch is part of the slot, so a fold begun before an invalidation is never joined again.
+_FirstFold = tuple[int, int, Hashable]
+_FIRST_FOLDS: dict[_FirstFold, asyncio.Task[Any]] = {}
 
 
-def _first_fold_done(slot: tuple[int, Hashable], task: asyncio.Task[Any]) -> None:
+def _first_fold_done(slot: _FirstFold, task: asyncio.Task[Any]) -> None:
     if _FIRST_FOLDS.get(slot) is task:
         del _FIRST_FOLDS[slot]
     if not task.cancelled():
@@ -66,12 +68,14 @@ def _first_fold_done(slot: tuple[int, Hashable], task: asyncio.Task[Any]) -> Non
 
 
 class _Entry(Generic[T]):
-    __slots__ = ("cursor", "epoch", "value")
+    __slots__ = ("checkpoint", "cursor", "epoch", "value")
 
-    def __init__(self, cursor: Any, epoch: int, value: T) -> None:
+    def __init__(self, cursor: Any, epoch: int, value: T, checkpoint: Any = None) -> None:
         self.cursor = cursor
         self.epoch = epoch
         self.value = value
+        # The slot handle of the cold fold; later folds keep saving through it.
+        self.checkpoint = checkpoint
 
 
 _CACHE: weakref.WeakKeyDictionary[Any, dict[Hashable, _Entry[Any]]] = weakref.WeakKeyDictionary()
@@ -82,6 +86,19 @@ def _entries(log: Any) -> Optional[dict[Hashable, _Entry[Any]]]:
         return _CACHE.setdefault(log, {})
     except TypeError:  # an object that cannot be weakly referenced is never cached
         return None
+
+
+def stop_first_folds(log: Any) -> None:
+    """Stop the reads still walking ``log``, for a log this process is done with.
+
+    Not part of ``forget``: a fold that finds tampering invalidates its own log, and
+    cancelling it there would swallow that refusal.
+    """
+    for slot in [slot for slot in _FIRST_FOLDS if slot[0] == id(log)]:
+        task = _FIRST_FOLDS.pop(slot)
+        loop = task.get_loop()
+        if not loop.is_closed():
+            loop.call_soon_threadsafe(task.cancel)
 
 
 def forget(log: Any) -> None:
@@ -119,10 +136,9 @@ async def fold_kinds(
     if wait_seconds is not None and callable(getattr(log, "fold_since", None)):
         cached_entries = _entries(log)
         held = cached_entries.get((kinds, key)) if cached_entries is not None else None
-        if cached_entries is not None and (
-            held is None or held.epoch != int(getattr(log, "read_epoch", 0))
-        ):
-            slot_id = (id(log), (kinds, key))
+        read_epoch = int(getattr(log, "read_epoch", 0))
+        if cached_entries is not None and (held is None or held.epoch != read_epoch):
+            slot_id = (id(log), read_epoch, (kinds, key))
             loop = asyncio.get_running_loop()
             task = _FIRST_FOLDS.get(slot_id)
             if task is None or task.done() or task.get_loop() is not loop:
@@ -142,7 +158,12 @@ async def fold_kinds(
             finished, _ = await asyncio.wait({task}, timeout=wait_seconds)
             if not finished:
                 raise FoldStillRunning("the history is still being read")
-            task.result()
+            if task.cancelled():
+                raise FoldStillRunning("the history is being read again")
+            task.result()  # A refusal such as tampering or a closed fence surfaces here.
+            # Invalidated while waiting: the next call starts again, still bounded.
+            if int(getattr(log, "read_epoch", 0)) != read_epoch:
+                raise FoldStillRunning("the history is being read again")
             # Fall through: an ordinary fold adds anything committed meanwhile.
 
     fold_since = getattr(log, "fold_since", None)
@@ -161,8 +182,9 @@ async def fold_kinds(
     start_cursor = cached.cursor if cached is not None else None
     base: T = cached.value if cached is not None else initial
     if cached is not None:
-        checkpoint = None  # Only a cold fold reads or writes the sealed slot.
-    if checkpoint is not None:
+        # Only a cold fold reads the sealed slot. Its handle keeps saving as the log grows.
+        checkpoint = cached.checkpoint
+    elif checkpoint is not None:
         start_cursor, saved = await checkpoint.start()
         base = saved if start_cursor is not None else initial
 
@@ -193,7 +215,7 @@ async def fold_kinds(
             or current.epoch != epoch
             or (_cursor_seq(cursor) >= _cursor_seq(current.cursor))
         ):
-            entries[slot] = _Entry(cursor, epoch, value)
+            entries[slot] = _Entry(cursor, epoch, value, checkpoint)
     return value, _cursor_seq(cursor)
 
 
@@ -216,4 +238,4 @@ def keep_records(
     return _reduce
 
 
-__all__ = ["FoldStillRunning", "fold_kinds", "forget", "keep_records"]
+__all__ = ["FoldStillRunning", "fold_kinds", "forget", "keep_records", "stop_first_folds"]

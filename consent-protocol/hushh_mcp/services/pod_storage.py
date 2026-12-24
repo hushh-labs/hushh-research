@@ -235,6 +235,7 @@ def resolve_pod_storage(*, log_key: bytes | None = None) -> PodStorage:
         return NullPodStorage()
     if selected == BACKEND_COMMIT_LOG:
         from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
+        from hushh_mcp.services.pod_custody_port import pod_log_key_epoch
 
         # The TIER-AGNOSTIC resolver, deliberately. `log_key_from_env()` here was
         # the defect that made every BYOC pod forget: a BYOC pod is provisioned
@@ -245,9 +246,9 @@ def resolve_pod_storage(*, log_key: bytes | None = None) -> PodStorage:
         # `resolve_pod_log_key` reads the env key for managed pods and unwraps
         # from the user's KMS for BYOC pods -- one call, both custody models.
         # Role-aware: a standby's log refuses every append but a sync import (E1).
-        return CommitLogPodStorage(
-            _shared_commit_log(resolve_pod_log_key() if log_key is None else log_key)
-        )
+        epoch = pod_log_key_epoch()
+        key = resolve_pod_log_key() if log_key is None else log_key
+        return CommitLogPodStorage(_shared_commit_log(key, epoch))
     raise NotImplementedError(f"pod storage backend {selected!r} is not wired yet")
 
 
@@ -259,7 +260,8 @@ _shared_log_guard = threading.Lock()
 _shared_logs: dict[str, Any] = {}
 
 
-def _shared_commit_log(key: bytes) -> Any:
+def _shared_commit_log(key: bytes, epoch: int) -> Any:
+    from hushh_mcp.services.pod_custody_port import pod_log_key_epoch
     from hushh_mcp.services.pod_role_log import RoleAwareCommitLog
 
     owner_id = (os.getenv("HUSSH_ID") or "").strip() or None
@@ -272,6 +274,11 @@ def _shared_commit_log(key: bytes) -> Any:
         _AZURE_BLOB_URL_ENV,
         _S3_URI_ENV,
         _PREFIX_TOKEN_URL_ENV,
+        # The store reads these once, when it is built.
+        "POD_STORAGE_PREFIX_BEARER_TOKEN",
+        "HUSSH_HUB_BASE_URL",
+        "AWS_ENDPOINT_URL",
+        "FLOCI_ENDPOINT_URL",
     ):
         identity.update(b"\0" + (os.getenv(name) or "").strip().encode())
     digest = identity.hexdigest()
@@ -279,6 +286,9 @@ def _shared_commit_log(key: bytes) -> Any:
         log = _shared_logs.get(digest)
         if log is None:
             log = RoleAwareCommitLog(_object_store(), key, owner_id=owner_id)
+            # A key cleared while this one was being resolved serves this caller only.
+            if pod_log_key_epoch() != epoch:
+                return log
             # A different key, owner or store replaces the old log.
             _release_shared_logs()
             _shared_logs[digest] = log

@@ -1184,6 +1184,8 @@ tests/test_pod_capability_wiring_is_closed_loop.py
 tests/test_pod_cold_resume_state.py
 tests/test_pod_commit_log.py
 tests/test_pod_history_checkpoint.py
+tests/test_pod_shared_log.py
+tests/test_mail_meeting_settlement.py
 tests/test_pod_completion_judge.py
 tests/test_pod_config.py
 tests/test_pod_connector_keypair_service.py

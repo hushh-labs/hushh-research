@@ -2,10 +2,13 @@
 
 import asyncio
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from hushh_mcp.services import mail_meeting_settlement as settlement
+from hushh_mcp.services.calendar_read_runtime import invalidate_calendar_reads
+from hushh_mcp.services.pod_custody_port import clear_pod_log_key_cache
 
 NOW = datetime(2026, 12, 24, 12, tzinfo=timezone.utc).timestamp()
 ASKED = "2026-12-14T09:00:00+00:00"
@@ -66,6 +69,7 @@ def event(start="2026-12-16T14:30:00+00:00", end="2026-12-16T15:25:00+00:00", **
         "start": {"dateTime": start},
         "end": {"dateTime": end},
         "created": "2026-12-10T09:00:00+00:00",
+        "updated": "2026-12-15T09:00:00+00:00",
         "organizer": {"email": "owner@example.com"},
         "attendees": [
             {"email": "owner@example.com", "response_status": "accepted"},
@@ -168,6 +172,8 @@ def test_an_unrelated_meeting_with_the_same_person_keeps_the_request(asked, unre
         event(attendees=[{"email": "someone@example.com", "response_status": "accepted"}]),
         # They were in a meeting about something else that was already booked.
         event(title="Team standup"),
+        # Booked before they asked, never moved, and now past: it was missed, not answered.
+        event(updated="2026-12-10T09:00:00+00:00"),
     ],
 )
 def test_other_meetings_leave_the_request_open(still_open):
@@ -225,26 +231,106 @@ def test_an_unreadable_calendar_keeps_the_request():
     assert asyncio.run(settlement.settle(frame, lookup, now=NOW)) == frame
 
 
-def test_reopening_mail_reads_the_calendar_once(monkeypatch):
-    reads = []
+@pytest.fixture
+def remembered(monkeypatch):
+    """The real cache over a stubbed Calendar, with the grant in force open to change."""
+    held = SimpleNamespace(grants=(("default", "grant-1"),), reads=[])
 
-    async def read(owner, mailbox, sender, since):
-        reads.append(sender)
+    async def grants(owner, mailbox):
+        return held.grants
+
+    async def read(owner, accounts, sender, since):
+        held.reads.append(sender)
         return [event()]
 
+    monkeypatch.setattr(settlement, "_grants", grants)
     monkeypatch.setattr(settlement, "_read", read)
     settlement.forget()
-
-    async def twice():
-        for _ in range(2):
-            lookup = settlement.calendar_lookup("owner", "Owner@example.com")
-            result = await settlement.settle(brief(request()), lookup, now=NOW)
-            assert result["attention"] == []
-
-    asyncio.run(twice())
+    yield held
     settlement.forget()
 
-    assert reads == ["parth@example.com"]
+
+def _open_mail(*between):
+    """Open Mail once, then once more after each change."""
+
+    async def read():
+        for change in (lambda: None, *between):
+            change()
+            lookup = settlement.calendar_lookup("owner", "Owner@example.com")
+            await settlement.settle(brief(request()), lookup, now=NOW)
+
+    asyncio.run(read())
+
+
+def test_reopening_mail_reads_the_calendar_once(remembered):
+    _open_mail(lambda: None)
+
+    assert remembered.reads == ["parth@example.com"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        clear_pod_log_key_cache,
+        lambda: invalidate_calendar_reads("owner"),
+    ],
+    ids=["key-clear-or-erase", "calendar-write"],
+)
+def test_nothing_remembered_outlives_a_key_clear_or_a_calendar_write(remembered, change):
+    _open_mail(change)
+
+    assert len(remembered.reads) == 2
+
+
+def test_a_new_grant_reads_again_and_no_grant_reads_nothing(remembered):
+    def reconnect():
+        remembered.grants = (("default", "grant-2"),)
+
+    def disconnect():
+        remembered.grants = ()
+
+    _open_mail(reconnect, disconnect)
+
+    assert len(remembered.reads) == 2
+
+
+def test_one_shared_word_in_a_group_description_is_not_enough():
+    group = later(
+        title="Weekly planning",
+        description="Includes the clearance update",
+        attendees=[
+            {"email": "owner@example.com"},
+            {"email": "parth@example.com"},
+            {"email": "lee@example.com"},
+        ],
+    )
+    frame = brief(request(title="Meet about clearance"))
+
+    assert settle(frame, group)[0] == frame
+
+
+def test_a_met_request_is_taken_out_of_the_cards_wording_and_weight():
+    documents = request(
+        "obl_docs",
+        title="Send Parth the clearance form",
+        request_type="document_or_information",
+        summary="Parth asks for the clearance form.",
+        priority={"level": "normal"},
+    )
+    meet = request(priority={"level": "urgent"})
+    frame = brief(documents, meet)
+    frame["attention"][0].update(
+        title="Send the form and reschedule the interview",
+        summary="Parth asks for the form and a new time.",
+        priority={"level": "urgent"},
+    )
+
+    card = settle(frame, event())[0]["attention"][0]
+
+    assert card["title"] == "Send Parth the clearance form"
+    assert card["summary"] == "Parth asks for the clearance form."
+    assert card["priority"] == {"level": "normal"}
+    assert card["action"]["draft"] == "Sure."
 
 
 def test_every_streamed_frame_is_checked_and_the_stream_is_closed():
@@ -274,7 +360,17 @@ def test_the_calendar_of_the_mailbox_is_read_for_that_person(monkeypatch):
 
     reads = []
 
+    class Grant:
+        def __init__(self, account_id):
+            self.account_id = account_id
+
+        async def read_grant_binding(self, *, user_id, service):
+            return (user_id, service, "credential-" + self.account_id)
+
     class Connections:
+        def for_calendar_account(self, account_id):
+            return Grant(account_id)
+
         async def calendar_accounts_status(self, *, user_id):
             return {
                 "accounts": [

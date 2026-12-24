@@ -13,7 +13,7 @@ from typing import Optional
 
 import pytest
 
-from hushh_mcp.services import pod_fold_checkpoint, pod_storage
+from hushh_mcp.services import pod_fold_checkpoint, pod_log_fold, pod_storage
 from hushh_mcp.services.calendar_insights_memory import HISTORY_LOADING, CalendarInsightsMemory
 from hushh_mcp.services.calendar_pod_booking import GRANT_KIND, PodBookingGrants
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
@@ -158,3 +158,39 @@ async def test_history_still_loading_is_said_plainly(pod, monkeypatch):
     assert failure.value.status_code == 503
     await asyncio.sleep(1.5)
     assert [row["text"] for row in await _memory().read()] == ["kept"]
+
+
+async def test_a_warm_log_keeps_saving_its_checkpoint(pod):
+    await _history(80)
+    pod_storage.forget_shared_pod_log()
+    await _memory().read()  # the cold read saves the slot
+    await _history(pod_fold_checkpoint.INTERVAL + 1)
+    await _memory().read()  # warm: only the newer records, and the slot moves on
+    pod_storage.forget_shared_pod_log()  # a new process
+    pod.record_reads = 0
+
+    assert [row["text"] for row in await _memory().read()] == ["kept"]
+    assert pod.record_reads <= 2
+
+
+async def test_a_fold_begun_before_a_key_clear_is_never_joined_again(pod):
+    await _history()
+    pod_storage.forget_shared_pod_log()
+    pod.delay = 0.01
+    log = _resolve_log()
+    reading = dict(
+        kinds=frozenset({"unrelated_noise_v1"}),
+        key="stale",
+        initial=0,
+        reducer=lambda total, rows: total + len(rows),
+        wait_seconds=0.001,
+    )
+    with pytest.raises(FoldStillRunning):
+        await fold_kinds(log, **reading)
+    (stale,) = [task for slot, task in pod_log_fold._FIRST_FOLDS.items() if slot[0] == id(log)]
+
+    clear_pod_log_key_cache()
+    await asyncio.sleep(0.05)
+
+    assert stale.cancelled()
+    assert not [slot for slot in pod_log_fold._FIRST_FOLDS if slot[0] == id(log)]

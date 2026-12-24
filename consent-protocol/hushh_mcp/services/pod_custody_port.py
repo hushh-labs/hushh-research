@@ -804,13 +804,22 @@ def resolve_cached_log_key(port: KeyCustodyPort) -> bytes:
         return key
 
 
+def pod_log_key_epoch() -> int:
+    """Moves on every key clear, so work begun before one can tell that it is out of date."""
+    return _log_key_epoch
+
+
 def clear_pod_log_key_cache() -> None:
     """Forget every cached log key (erasure, rotation, warm-spare claim, tests)."""
+    from hushh_mcp.services.mail_meeting_settlement import (  # noqa: PLC0415
+        forget as forget_meetings,
+    )
     from hushh_mcp.services.pod_storage import forget_shared_pod_log  # noqa: PLC0415
 
     global _log_key_epoch
     with _log_key_guard:
         _log_key_epoch += 1
         _log_key_cache.clear()
-    # The shared log holds that key, so it goes with it.
+    # The shared log holds that key, so it goes with it; so do meetings read for Mail.
     forget_shared_pod_log()
+    forget_meetings()

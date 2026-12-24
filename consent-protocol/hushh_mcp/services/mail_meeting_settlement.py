@@ -23,6 +23,7 @@ from typing import Any, NamedTuple
 
 from hushh_mcp.services import mail_card_copy
 from hushh_mcp.services.calendar_email_followup_relevance import title_tokens
+from hushh_mcp.services.mail_priority import tier_of
 
 logger = logging.getLogger(__name__)
 
@@ -115,19 +116,20 @@ def answers(ask: Ask, event: dict[str, Any], now: datetime) -> bool:
     if not organised and not any(row.get("response_status") != "declined" for row in them):
         return False
     held = end <= now
-    created = _moment(event.get("created"))
+    created, updated = _moment(event.get("created")), _moment(event.get("updated"))
     booked_since = bool(created and created >= ask.asked_at)
-    # A meeting that was already booked when they asked, and has not happened, is the one they
-    # want moved.
-    if not held and not booked_since:
+    # An older booking counts only once it has happened at a time it was given after they asked.
+    # Still ahead, it is the meeting they want moved; passed and untouched, it was missed.
+    if not booked_since and not (held and updated and updated >= ask.asked_at):
         return False
     names = title_tokens(ask.person) | title_tokens(ask.sender.split("@")[0])
     topic = title_tokens(ask.title) - names - _GENERIC
     # About what they asked: every word of a one-word topic, otherwise at least two.
     needed = min(2, len(topic))
+    # One shared word in a group invite's long description shows too little.
+    fields = ("title",) if needed == 1 and len(people) > 2 else ("title", "description")
     if needed and any(
-        len(topic & title_tokens(str(event.get(field) or "")[:2000])) >= needed
-        for field in ("title", "description")
+        len(topic & title_tokens(str(event.get(field) or "")[:2000])) >= needed for field in fields
     ):
         return True
     # Otherwise only a one-to-one, on the day they named or answering a request with no topic.
@@ -144,30 +146,34 @@ def _without(card: dict[str, Any], met: set[str]) -> dict[str, Any] | None:
     kept = [item for item in obligations if item.get("id") not in met]
     if len(kept) == len(obligations):
         return card
-    lead = next((item for item in kept if item.get("status") == "open"), None)
-    if lead is None:
+    waiting = [item for item in kept if item.get("status") == "open"]
+    if not waiting:
         return None
-    if obligations[0].get("id") == lead.get("id"):
-        return {**card, "obligations": kept}
-    # The card led with a request that is over: the next open one leads it now.
-    source: dict[str, Any] = next(iter(lead.get("evidence") or []), {})
-    led: dict[str, Any] = mail_card_copy.finish_card(
+    lead = waiting[0]
+    # The card's title, summary and weight were written for every request it had, so they are
+    # written again from the ones still open.
+    led = {key: value for key, value in card.items() if key != "summary"}
+    led.update(
         {
-            **card,
-            **{
-                key: lead[key]
-                for key in ("kind", "title", "reason", "summary", "due", "term", "evidence")
-                if key in lead
-            },
-            "action": {
-                "kind": "draft_reply" if lead.get("kind") == "reply" else "draft_followup",
-                "source_id": source.get("source_id") or card["action"]["source_id"],
-                "draft": None,
-            },
-            "obligations": kept,
+            key: lead[key]
+            for key in ("kind", "title", "reason", "summary", "due", "term", "evidence")
+            if key in lead
         }
     )
-    return led
+    ranked = [item for item in waiting if item.get("priority")]
+    if ranked:
+        led["priority"] = min(ranked, key=tier_of)["priority"]
+    if obligations[0].get("id") != lead.get("id"):
+        source: dict[str, Any] = next(iter(lead.get("evidence") or []), {})
+        action = card.get("action") if isinstance(card.get("action"), dict) else {}
+        led["action"] = {
+            "kind": "draft_reply" if lead.get("kind") == "reply" else "draft_followup",
+            "source_id": source.get("source_id") or action.get("source_id"),
+            "draft": None,
+        }
+    led["obligations"] = kept
+    finished: dict[str, Any] = mail_card_copy.finish_card(led)
+    return finished
 
 
 async def settle(frame: dict[str, Any], lookup: Lookup, *, now: float) -> dict[str, Any]:
@@ -212,22 +218,46 @@ async def settle_frames(
 _seen: OrderedDict[tuple, tuple[float, asyncio.Task]] = OrderedDict()
 
 
-def forget() -> None:
-    _seen.clear()
+def forget(owner: str | None = None) -> None:
+    """Drop meetings read for Mail: on a Calendar write, a key clear or an erase."""
+    for key in [key for key in _seen if owner is None or key[0] == owner]:
+        del _seen[key]
 
 
-async def _read(owner: str, mailbox: str, sender: str, since: datetime) -> list[dict[str, Any]]:
+def _consume(task: asyncio.Task) -> None:
+    if not task.cancelled():
+        task.exception()  # Retrieved: the screen may have stopped waiting.
+
+
+async def _grants(owner: str, mailbox: str) -> tuple[tuple[str, ...], ...]:
+    """The live Calendar grants to read, each led by its account id. Empty when none."""
     from hushh_mcp.services.pod_google_connections import pod_calendar_service
 
     root = pod_calendar_service()
     if root is None:
-        return []
+        return ()
     status = await root.connections.calendar_accounts_status(user_id=owner)
     connected = [row for row in status.get("accounts") or [] if row.get("connected")]
+    if not connected:
+        return ()
     same = [row for row in connected if str(row.get("google_email") or "").lower() == mailbox]
-    events: list[dict[str, Any]] = []
+    grants: list[tuple[str, ...]] = []
     # The calendar of the mailbox the request came to; the default one when none matches.
     for account_id in [row["account_id"] for row in same] or ["default"]:
+        connection = root.connections.for_calendar_account(account_id)
+        binding = await connection.read_grant_binding(user_id=owner, service="calendar")
+        if binding:
+            grants.append((account_id, *binding))
+    return tuple(grants)
+
+
+async def _read(
+    owner: str, accounts: list[str], sender: str, since: datetime
+) -> list[dict[str, Any]]:
+    from hushh_mcp.services.pod_google_connections import pod_calendar_service
+
+    events: list[dict[str, Any]] = []
+    for account_id in accounts:
         service = pod_calendar_service(account_id)
         cursor = None
         for _ in range(_MAX_PAGES):
@@ -251,16 +281,26 @@ def calendar_lookup(owner: str, mailbox: str | None) -> Lookup:
     address = str(mailbox or "").strip().lower()
 
     async def lookup(sender: str, since: datetime) -> list[dict[str, Any]]:
-        key = (owner, address, sender, since.date())
+        # Named by the grant in force now, so a reconnect or disconnect never reuses a read.
+        grants = await asyncio.wait_for(_grants(owner, address), WAIT_SECONDS)
+        if not grants:
+            return []
+        # From the start of that day, so every request made on it is covered by one read.
+        day = since.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        key = (owner, sender, day, grants)
         now = time.monotonic()
+        for old in [old for old, (at, _) in _seen.items() if now - at > CACHE_SECONDS]:
+            del _seen[old]
+        loop = asyncio.get_running_loop()
         kept = _seen.get(key)
         if (
             kept is None
-            or now - kept[0] > CACHE_SECONDS
+            or kept[1].get_loop() is not loop
             or (kept[1].done() and (kept[1].cancelled() or kept[1].exception()))
         ):
-            kept = (now, asyncio.ensure_future(_read(owner, address, sender, since)))
-            _seen[key] = kept
+            task = loop.create_task(_read(owner, [grant[0] for grant in grants], sender, day))
+            task.add_done_callback(_consume)
+            kept = _seen[key] = (now, task)
             while len(_seen) > _CACHE_LIMIT:
                 _seen.popitem(last=False)
         # The read is not cancelled when this screen stops waiting: the next one finds it done.

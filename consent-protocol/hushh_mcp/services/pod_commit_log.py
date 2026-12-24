@@ -66,6 +66,7 @@ try:
 except ImportError:  # pragma: no cover - Windows dev hosts lack POSIX fcntl
     fcntl = None  # type: ignore[assignment]
 from hushh_mcp.services.pod_log_fold import forget as forget_log_folds
+from hushh_mcp.services.pod_log_fold import stop_first_folds
 from hushh_mcp.services.pod_log_replay import (
     replay_chain,
 )
@@ -1154,6 +1155,7 @@ class PodCommitLog:
 
     def release_read_caches(self) -> None:
         """Drop cached bytes and folded values when this process is done with the log."""
+        stop_first_folds(self)
         self._invalidate_read_caches()
 
     def _record_open_verified(self) -> None:
