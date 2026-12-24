@@ -75,7 +75,7 @@ export function PuppyChatMessage({ turn, live, stage, elapsedSeconds, machine, o
               {waiting && (stage !== "thinking" || !turn.thinking) ? (
                 <PuppyTurnStatus stage={stage} elapsedSeconds={elapsedSeconds} machine={machine} />
               ) : null}
-              {turn.text ? <div data-agent-streaming-cursor={live ? "true" : undefined}><AgentMarkdown text={turn.text} /></div> : null}
+              {turn.text ? <div data-agent-streaming-cursor={live ? "true" : undefined}><AgentMarkdown text={turn.text} isStreaming={live} /></div> : null}
             </OneChatBubble>
             {!live && turn.text ? (
               <div data-agent-response-actions="inline" className="mt-1 flex min-w-0 items-center gap-2">
