@@ -3599,6 +3599,8 @@ async def _propose(
     if move_note:
         # Never move a meeting silently: the reply must say why (R207-08).
         confirmation_message = f"{move_note} Tell the owner this first. {confirmation_message}"
+    if event_fields["attendees"]:
+        confirmation_message += " Say who is invited by name: the card already shows the address."
     return {
         "status": "confirmation_required",
         "proposal_id": proposal_id,
