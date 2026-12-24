@@ -1,5 +1,6 @@
 "use client";
 
+import { afterFrame } from "@/lib/perf/idle-scheduler";
 import {
   getAgentChatHistory,
   listAgentChatConversations,
@@ -99,6 +100,7 @@ if (typeof window !== "undefined") {
     const staleOwners = new Set([
       ...entriesByUser.keys(),
       ...warmupsByUser.keys(),
+      ...hydrationsByUser.keys(),
     ]);
     for (const userId of staleOwners) {
       if (userId !== owner.userId) {
@@ -200,11 +202,17 @@ export function hydrateAgentChatHistoryFromEncryptedCache(input: {
   if (inFlight) return inFlight;
 
   const generation = generationFor(input.userId);
-  const task = readEncryptedOwnerUiRecord<PersistedAgentChatHistoryEntry>({
-    ownerId: input.userId,
-    vaultKey: input.vaultKey,
-    namespace: CHAT_HISTORY_IDB_NAMESPACE,
-  })
+  // Reserve the flight immediately, but let the unlock surface paint before
+  // opening storage or deriving keys. A lock during that frame cancels the read.
+  const task = new Promise<void>(afterFrame)
+    .then(() => {
+      if (generationFor(input.userId) !== generation) return null;
+      return readEncryptedOwnerUiRecord<PersistedAgentChatHistoryEntry>({
+        ownerId: input.userId,
+        vaultKey: input.vaultKey,
+        namespace: CHAT_HISTORY_IDB_NAMESPACE,
+      });
+    })
     .then((stored) => {
       if (generationFor(input.userId) !== generation) {
         return peekAgentChatHistoryCache(input.userId);
@@ -419,15 +427,25 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
   // Synchronous forced callers share a batch. After dispatch, a mutation
   // needs a newer list. Keep just one trailing read and never publish its
   // predecessor to RAM, encrypted storage, prefetch, or any waiting caller.
+  let dispatched = false;
   let batching = !!input.force;
   if (batching) queueMicrotask(() => { batching = false; });
   let pending: HistoryWarmupInput | undefined;
   const refresh = (next: HistoryWarmupInput) => {
-    if (!batching) pending = next;
+    if (!dispatched) input = next;
+    else if (!batching) pending = next;
   };
 
   const run = async () => {
     try {
+      // A stale device snapshot triggers a forced workspace revalidation.
+      // Let it join this warmup before dispatch instead of queuing a second GET.
+      if (!input.force) {
+        await hydrationPromise;
+        await new Promise<void>(afterFrame);
+        assertCurrentGeneration(input.userId, generation);
+      }
+      dispatched = true;
       let conversations: AgentChatConversationList;
       for (;;) {
         try {
@@ -593,19 +611,35 @@ export async function loadAgentChatConversationHistory(input: {
   if (existing) return existing;
 
   const generation = generationFor(input.userId);
-  const request = getAgentChatHistory({
+  // A direct transcript open can beat drawer hydration after a reload. Join
+  // the device read before publishing so a partial entry cannot shadow the list.
+  const hydration = !entry && canSealOwnerUiCache(input.vaultKey)
+    ? hydrateAgentChatHistoryFromEncryptedCache(input).catch(() => null)
+    : null;
+  const fetchPage = () => getAgentChatHistory({
     conversationId: input.conversationId,
     vaultOwnerToken: input.vaultOwnerToken,
     vaultKey: input.vaultKey,
     limit: MESSAGE_LIMIT,
-  })
-    .then((messages: AgentChatHistoryList) => {
+  });
+  // A switch sets the opening placeholder immediately. Give it a paint
+  // before starting cold work. List prefetch and warm reads already yielded.
+  const page = input.force && !cached
+    ? new Promise<void>(afterFrame).then(() => {
+        assertCurrentGeneration(input.userId, generation);
+        return fetchPage();
+      })
+    : fetchPage();
+  const request = page
+    .then(async (messages: AgentChatHistoryList) => {
+      if (hydration) await hydration;
       assertCurrentGeneration(input.userId, generation);
       const current = entriesByUser.get(input.userId) || {
         conversations: [],
         messagesByConversation: new Map<string, AgentChatMessage[]>(),
         paginationByConversation: new Map<string, ConversationPaginationState>(),
-        cachedAt: Date.now(),
+        // Only a list response can establish an authoritative empty list.
+        cachedAt: 0,
       };
       const overlays = current.locationRepliesByConversation ?? new Map<string, AgentChatMessage[]>();
       const local = discardRedactedLocationReplies(collectLocationReplies(input.conversationId,

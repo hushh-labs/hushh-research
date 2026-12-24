@@ -855,7 +855,7 @@ export const AgentBubble = memo(function AgentBubble({
             data-testid="agent-thought-process-sheet"
             className="mt-1 ml-1 max-h-[min(34dvh,22rem)] overflow-y-auto overscroll-contain border-l border-foreground/[0.09] pl-3.5 pr-1 text-[12.5px] leading-[1.6] text-muted-foreground/85 dark:border-white/[0.1]"
           >
-            <AgentMarkdown text={thinkingSummary} />
+            <AgentMarkdown text={thinkingSummary} isStreaming={isThinkingStreaming} />
           </div>
         </CollapsibleContent>
       </Collapsible>
@@ -1187,6 +1187,7 @@ export const AgentBubble = memo(function AgentBubble({
                   >
                     <AgentMarkdown
                       text={assistantText}
+                      isStreaming={!isUser && (writing || animated.tailSettling)}
                       onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
                     />
                     {hoverResponseActionsNode}
@@ -1206,6 +1207,7 @@ export const AgentBubble = memo(function AgentBubble({
               >
                 <AgentMarkdown
                   text={assistantText}
+                  isStreaming={!isUser && (writing || animated.tailSettling)}
                   onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
                 />
               </div>

@@ -46,8 +46,9 @@ vi.mock("@/lib/services/email-delivery-service", async (importOriginal) => {
   return { ...actual, EmailDeliveryService: { trashOverviewMessage: trash } };
 });
 const panel = vi.hoisted(() => ({ props: undefined as undefined | { cardActions: CardActions; onDraft: (request: { key: string; sourceId: string; draft: string | null }) => void; onWhy: (target: unknown) => void; onOpenIntent?: (sourceId: string) => void; onDraftIntent?: (request: { key: string; sourceId: string; draft: string | null }) => void } }));
-vi.mock("@/components/gmail/mail-brief-panel", () => ({
-  MailBriefPanel: (props: NonNullable<typeof panel.props>) => {
+vi.mock("@/components/gmail/mail-brief", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/gmail/mail-brief")>()),
+  MailBriefSections: (props: NonNullable<typeof panel.props>) => {
     panel.props = props;
     return <div data-testid="brief-stub" />;
   },
@@ -75,7 +76,7 @@ function mount(onDraft = vi.fn()) {
       mailbox={mailbox}
       onDraft={onDraft}
       onOpenFollowups={vi.fn()}
-      onOpenReceipt={vi.fn()}
+     
       onReconnect={vi.fn()}
       onUnlock={vi.fn()}
     />,
@@ -509,7 +510,7 @@ describe("the owner's decisions about the Overview", () => {
     });
     const { rerender } = mount();
     await waitFor(() => expect(decide).toHaveBeenCalledOnce());
-    rerender(<PrivateMailOverview mailbox={mailbox} onDraft={vi.fn()} onOpenFollowups={vi.fn()} onOpenReceipt={vi.fn()} onReconnect={vi.fn()} onUnlock={vi.fn()} />);
+    rerender(<PrivateMailOverview mailbox={mailbox} onDraft={vi.fn()} onOpenFollowups={vi.fn()} onReconnect={vi.fn()} onUnlock={vi.fn()} />);
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(decide).toHaveBeenCalledOnce();
     decide.mockResolvedValue({ success: true });

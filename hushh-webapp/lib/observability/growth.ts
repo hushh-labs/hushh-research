@@ -20,8 +20,16 @@ import type {
 } from "@/lib/observability/events";
 import { getLocalItem, setLocalItem } from "@/lib/utils/session-storage";
 import { resolveClientVersion } from "@/lib/observability/client-version";
+import {
+  clearBrowserCookie,
+  DEFAULT_PENDING_ATTRIBUTION_TTL_MS,
+  readBrowserCookie,
+  writeBrowserCookie,
+} from "@/lib/referral/pending-attribution";
 
 const GROWTH_CONTEXT_STORAGE_KEY = "hushh_growth_context_v1";
+export const CAMPAIGN_ATTRIBUTION_COOKIE_NAME = "hussh_campaign_attribution";
+const CROSS_SURFACE_ATTRIBUTION_COOKIE_NAME = "hussh_attribution";
 
 interface GrowthJourneyContext {
   entrySurface?: GrowthEntrySurface;
@@ -35,6 +43,8 @@ interface GrowthAttributionContext {
   referrerHost?: string;
   landingPath?: string;
   capturedAt: string;
+  expiresAt?: number;
+  boundUserIds?: string[];
   /**
    * First-touch campaign values. Held here rather than read from the URL at
    * emit time because the One auth gate (sign-in, phone verification, vault
@@ -46,6 +56,18 @@ interface GrowthAttributionContext {
   utmMedium?: string;
   utmCampaign?: string;
   utmContent?: string;
+  utmTerm?: string;
+}
+
+export interface PendingCampaignAttribution {
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  utmContent?: string;
+  utmTerm?: string;
+  referrerHost?: string;
+  landingPath?: string;
+  capturedAt: string;
 }
 
 interface GrowthContextState {
@@ -103,9 +125,17 @@ function nowIso(): string {
 }
 
 function readGrowthContext(): GrowthContextState {
-  const raw = getLocalItem(GROWTH_CONTEXT_STORAGE_KEY);
+  let raw = getLocalItem(GROWTH_CONTEXT_STORAGE_KEY);
+  if (!raw && typeof window !== "undefined") {
+    try {
+      raw = window.sessionStorage.getItem(GROWTH_CONTEXT_STORAGE_KEY);
+    } catch {
+      raw = null;
+    }
+  }
   if (!raw) {
-    return { version: 1 };
+    const cookieAttribution = readCampaignCookieFallback();
+    return cookieAttribution ? { version: 1, attribution: cookieAttribution } : { version: 1 };
   }
 
   try {
@@ -118,7 +148,7 @@ function readGrowthContext(): GrowthContextState {
       investor: parsed.investor,
       ria: parsed.ria,
       location: parsed.location,
-      attribution: parsed.attribution,
+      attribution: parsed.attribution ?? readCampaignCookieFallback(),
       emittedSteps: Array.isArray(parsed.emittedSteps)
         ? parsed.emittedSteps
         : undefined,
@@ -128,8 +158,81 @@ function readGrowthContext(): GrowthContextState {
   }
 }
 
+function readCampaignCookieFallback(): GrowthAttributionContext | undefined {
+  const raw = readBrowserCookie(CAMPAIGN_ATTRIBUTION_COOKIE_NAME);
+  if (!raw) return undefined;
+  try {
+    const params = new URLSearchParams(raw);
+    const expiresAtRaw = Number(params.get("exp"));
+    if (Number.isFinite(expiresAtRaw) && expiresAtRaw > 0 && expiresAtRaw <= Date.now()) {
+      clearBrowserCookie(CAMPAIGN_ATTRIBUTION_COOKIE_NAME);
+      return undefined;
+    }
+    const utmSource = sanitizeCampaignValue(params.get("utm_source"));
+    const utmMedium = sanitizeCampaignValue(params.get("utm_medium"));
+    const utmCampaign = sanitizeCampaignValue(params.get("utm_campaign"));
+    const utmContent = sanitizeCampaignValue(params.get("utm_content"));
+    const utmTerm = sanitizeCampaignValue(params.get("utm_term"));
+    const referrerHost = normalizeReferrerHost(params.get("ref_host") ? `https://${params.get("ref_host")}` : "");
+    const landingPath = params.get("landing") || undefined;
+    const capturedAt = params.get("at") || nowIso();
+    if (!utmSource && !utmMedium && !utmCampaign && !utmContent && !utmTerm && !referrerHost) {
+      return undefined;
+    }
+    return {
+      campaignTagged: Boolean(utmSource || utmMedium || utmCampaign || utmContent || utmTerm),
+      referrerHost,
+      landingPath,
+      capturedAt,
+      expiresAt: Number.isFinite(expiresAtRaw) && expiresAtRaw > 0 ? expiresAtRaw : undefined,
+      utmSource,
+      utmMedium,
+      utmCampaign,
+      utmContent,
+      utmTerm,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function mirrorCampaignAttributionCookie(attribution?: GrowthAttributionContext): void {
+  if (!attribution) return;
+  const hasSignal = Boolean(
+    attribution.utmSource ||
+      attribution.utmMedium ||
+      attribution.utmCampaign ||
+      attribution.utmContent ||
+      attribution.utmTerm ||
+      attribution.referrerHost,
+  );
+  if (!hasSignal) return;
+  const params = new URLSearchParams();
+  if (attribution.utmSource) params.set("utm_source", attribution.utmSource);
+  if (attribution.utmMedium) params.set("utm_medium", attribution.utmMedium);
+  if (attribution.utmCampaign) params.set("utm_campaign", attribution.utmCampaign);
+  if (attribution.utmContent) params.set("utm_content", attribution.utmContent);
+  if (attribution.utmTerm) params.set("utm_term", attribution.utmTerm);
+  if (attribution.referrerHost) params.set("ref_host", attribution.referrerHost);
+  if (attribution.landingPath) params.set("landing", attribution.landingPath.slice(0, 128));
+  if (attribution.capturedAt) params.set("at", attribution.capturedAt);
+  const expiresAt = attribution.expiresAt ?? Date.now() + DEFAULT_PENDING_ATTRIBUTION_TTL_MS;
+  params.set("exp", String(expiresAt));
+  const remainingSeconds = Math.max(60, Math.floor((expiresAt - Date.now()) / 1000));
+  writeBrowserCookie(CAMPAIGN_ATTRIBUTION_COOKIE_NAME, params.toString(), remainingSeconds);
+}
+
 function writeGrowthContext(context: GrowthContextState): void {
-  setLocalItem(GROWTH_CONTEXT_STORAGE_KEY, JSON.stringify(context));
+  const serialized = JSON.stringify(context);
+  setLocalItem(GROWTH_CONTEXT_STORAGE_KEY, serialized);
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.setItem(GROWTH_CONTEXT_STORAGE_KEY, serialized);
+    } catch {
+      // Ignore sessionStorage write failure in private contexts.
+    }
+  }
+  mirrorCampaignAttributionCookie(context.attribution);
 }
 
 function updateJourneyContext(
@@ -166,11 +269,43 @@ function hasAttributionTag(searchParams: URLSearchParams): boolean {
     "utm_source",
     "utm_medium",
     "utm_campaign",
+    "utm_content",
+    "utm_term",
     "utm_id",
     "gclid",
     "fbclid",
     "msclkid",
   ].some((key) => searchParams.has(key));
+}
+
+function extractEffectiveCampaignSearchParams(rawSearch: string): URLSearchParams {
+  const merged = new URLSearchParams(rawSearch.startsWith("?") ? rawSearch.slice(1) : rawSearch);
+
+  // If a signed-out visitor was redirected to `/login?redirect=%2Fone%3Futm_source%3Dig`,
+  // unwrap the internal redirect query so campaign attribution is not lost.
+  const redirect = merged.get("redirect");
+  if (redirect && redirect.startsWith("/") && !redirect.startsWith("//")) {
+    const q = redirect.indexOf("?");
+    if (q >= 0) {
+      const nested = new URLSearchParams(redirect.slice(q + 1));
+      nested.forEach((value, key) => {
+        if (!merged.has(key)) merged.set(key, value);
+      });
+    }
+  }
+
+  // Also read the cross-subdomain cookie written by www.hussh.si as a fallback.
+  const wwwCookie = readBrowserCookie(CROSS_SURFACE_ATTRIBUTION_COOKIE_NAME);
+  if (wwwCookie) {
+    const fromCookie = new URLSearchParams(wwwCookie);
+    fromCookie.forEach((value, key) => {
+      if (key.startsWith("utm_") || key === "gclid" || key === "fbclid" || key === "msclkid") {
+        if (!merged.has(key)) merged.set(key, value);
+      }
+    });
+  }
+
+  return merged;
 }
 
 export function resolveGrowthJourneyForPath(pathname: string): GrowthJourney | null {
@@ -262,9 +397,14 @@ export function captureGrowthAttribution(pathname: string): void {
   }
 
   const context = readGrowthContext();
-  const searchParams = new URLSearchParams(window.location.search);
+  const searchParams = extractEffectiveCampaignSearchParams(window.location.search);
   const campaignTagged = hasAttributionTag(searchParams);
-  const referrerHost = normalizeReferrerHost(document.referrer);
+  const currentHost = window.location.hostname.trim().toLowerCase();
+  const rawReferrerHost = normalizeReferrerHost(document.referrer);
+  // Ignore self-referrers from the exact same app host so internal reloads never
+  // look like external acquisition sources.
+  const referrerHost =
+    rawReferrerHost && rawReferrerHost !== currentHost ? rawReferrerHost : undefined;
   const nextEntrySurface = resolveGrowthEntrySurface(pathname);
   const journey = resolveGrowthJourneyForPath(pathname);
 
@@ -274,38 +414,55 @@ export function captureGrowthAttribution(pathname: string): void {
   // Any campaign field counts as first touch, not just utm_source. Keying on
   // source alone meant a link tagged with only medium/campaign was wiped by the
   // next navigation -- precisely the loss this persistence exists to prevent.
+  const previousNotExpired =
+    context.attribution &&
+    (!context.attribution.expiresAt || context.attribution.expiresAt > Date.now())
+      ? context.attribution
+      : undefined;
+
   const alreadyAttributedToCampaign = Boolean(
-    context.attribution?.utmSource ||
-      context.attribution?.utmMedium ||
-      context.attribution?.utmCampaign ||
-      context.attribution?.utmContent,
+    previousNotExpired?.utmSource ||
+      previousNotExpired?.utmMedium ||
+      previousNotExpired?.utmCampaign ||
+      previousNotExpired?.utmContent ||
+      previousNotExpired?.utmTerm,
   );
 
   if (
     campaignTagged ||
     referrerHost ||
-    !context.attribution ||
-    context.attribution.landingPath !== pathname
+    !previousNotExpired ||
+    previousNotExpired.landingPath !== pathname
   ) {
-    const previous = context.attribution;
+    const previous = previousNotExpired;
+    const utmSource = alreadyAttributedToCampaign
+      ? previous?.utmSource
+      : sanitizeCampaignValue(searchParams.get("utm_source"));
+    const utmMedium = alreadyAttributedToCampaign
+      ? previous?.utmMedium
+      : sanitizeCampaignValue(searchParams.get("utm_medium"));
+    const utmCampaign = alreadyAttributedToCampaign
+      ? previous?.utmCampaign
+      : sanitizeCampaignValue(searchParams.get("utm_campaign"));
+    const utmContent = alreadyAttributedToCampaign
+      ? previous?.utmContent
+      : sanitizeCampaignValue(searchParams.get("utm_content"));
+    const utmTerm = alreadyAttributedToCampaign
+      ? previous?.utmTerm
+      : sanitizeCampaignValue(searchParams.get("utm_term"));
+
     context.attribution = {
       campaignTagged: campaignTagged || Boolean(previous?.campaignTagged),
-      referrerHost: referrerHost || previous?.referrerHost,
+      referrerHost: previous?.referrerHost || referrerHost,
       landingPath: previous?.landingPath || pathname,
       capturedAt: previous?.capturedAt || nowIso(),
-      ...(alreadyAttributedToCampaign
-        ? {
-            utmSource: previous?.utmSource,
-            utmMedium: previous?.utmMedium,
-            utmCampaign: previous?.utmCampaign,
-            utmContent: previous?.utmContent,
-          }
-        : {
-            utmSource: sanitizeCampaignValue(searchParams.get("utm_source")),
-            utmMedium: sanitizeCampaignValue(searchParams.get("utm_medium")),
-            utmCampaign: sanitizeCampaignValue(searchParams.get("utm_campaign")),
-            utmContent: sanitizeCampaignValue(searchParams.get("utm_content")),
-          }),
+      expiresAt: previous?.expiresAt ?? Date.now() + DEFAULT_PENDING_ATTRIBUTION_TTL_MS,
+      boundUserIds: previous?.boundUserIds,
+      utmSource,
+      utmMedium,
+      utmCampaign,
+      utmContent,
+      utmTerm,
     };
   }
 
@@ -318,6 +475,71 @@ export function captureGrowthAttribution(pathname: string): void {
   }
 
   writeGrowthContext(context);
+}
+
+export function getFirstTouchCampaignParams(
+  nowMs: number = Date.now(),
+): PendingCampaignAttribution | null {
+  const attribution = readGrowthContext().attribution;
+  if (!attribution) return null;
+  if (attribution.expiresAt && attribution.expiresAt <= nowMs) return null;
+  const hasSignal = Boolean(
+    attribution.utmSource ||
+      attribution.utmMedium ||
+      attribution.utmCampaign ||
+      attribution.utmContent ||
+      attribution.utmTerm ||
+      attribution.referrerHost,
+  );
+  if (!hasSignal) return null;
+  return {
+    utmSource: attribution.utmSource,
+    utmMedium: attribution.utmMedium,
+    utmCampaign: attribution.utmCampaign,
+    utmContent: attribution.utmContent,
+    utmTerm: attribution.utmTerm,
+    referrerHost: attribution.referrerHost,
+    landingPath: attribution.landingPath,
+    capturedAt: attribution.capturedAt,
+  };
+}
+
+export function readPendingCampaignAttribution(
+  userId?: string | null,
+  nowMs: number = Date.now(),
+): PendingCampaignAttribution | null {
+  const attribution = readGrowthContext().attribution;
+  if (!attribution) return null;
+  if (attribution.expiresAt && attribution.expiresAt <= nowMs) return null;
+  if (userId && attribution.boundUserIds?.includes(userId)) return null;
+  return getFirstTouchCampaignParams(nowMs);
+}
+
+export function markCampaignAttributionBound(userId: string): void {
+  const trimmed = String(userId || "").trim();
+  if (!trimmed) return;
+  const context = readGrowthContext();
+  if (!context.attribution) {
+    clearBrowserCookie(CAMPAIGN_ATTRIBUTION_COOKIE_NAME);
+    return;
+  }
+  const existing = context.attribution.boundUserIds ?? [];
+  if (!existing.includes(trimmed)) {
+    context.attribution = {
+      ...context.attribution,
+      boundUserIds: [...existing, trimmed],
+    };
+    const serialized = JSON.stringify(context);
+    setLocalItem(GROWTH_CONTEXT_STORAGE_KEY, serialized);
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage.setItem(GROWTH_CONTEXT_STORAGE_KEY, serialized);
+      } catch {
+        // Ignore sessionStorage errors.
+      }
+    }
+  }
+  clearBrowserCookie(CAMPAIGN_ATTRIBUTION_COOKIE_NAME);
 }
 
 export function rememberGrowthJourneyContext(

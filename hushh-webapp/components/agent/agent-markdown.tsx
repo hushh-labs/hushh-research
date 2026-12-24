@@ -648,8 +648,10 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   text,
   className,
   onChatAction,
+  isStreaming = false,
 }: {
   text: string;
+  isStreaming?: boolean;
   className?: string;
   onChatAction?: (prompt: string) => void;
 }) {
@@ -658,13 +660,13 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   const clobberPrefix = `am-${useId().replace(/[^a-zA-Z0-9]/g, "")}-`;
 
   const { segments, unclosedMermaid } = useMemo(() => {
-    const unclosed = getUnclosedFenceInfo(text);
-    const stabilized = stabilizeStreamingMarkdown(text);
+    const unclosed = isStreaming ? getUnclosedFenceInfo(text) : null;
+    const stabilized = isStreaming ? stabilizeStreamingMarkdown(text) : text;
     return {
       segments: splitMarkdownCollapsibles(stabilized),
       unclosedMermaid: unclosed?.lang === "mermaid" ? unclosed.content : null,
     };
-  }, [text]);
+  }, [text, isStreaming]);
 
   return (
     <AgentChatActionContext.Provider value={onChatAction}>

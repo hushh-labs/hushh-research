@@ -37,8 +37,14 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from db.connection import get_pool
-from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA, run_email_gene
-from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats, mail_roles
+from hushh_mcp.agents.email.runtime import (
+    EMAIL_OVERVIEW_BRIEF_SCHEMA,
+    load_email_gene,
+    run_email_gene,
+)
+from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
+from hushh_mcp.runtime_providers.dependency_health import AI_CREDIT_EXHAUSTED, is_out_of_credit
+from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats, mail_roles, mail_rules
 from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
@@ -239,6 +245,10 @@ class Message:
     cc: str | None = None
     sender_is_owner: bool = False
     automated: bool = False
+    # How a machine sent it and the dated events it marks up, for the rules that settle automated mail
+    # before the model is asked. Neither is sent to the model.
+    machine: str | None = None
+    events: list[dict[str, str]] = field(default_factory=list)
     # Who the owner wrote to, for the owner's own contact counts. Never shown, never sent to the model.
     to_addresses: list[str] = field(default_factory=list)
 
@@ -371,6 +381,8 @@ def build_packet(
                 cc=str(row["cc"])[:120] if isinstance(row.get("cc"), str) and row["cc"] else None,
                 sender_is_owner=row.get("sender_is_owner") is True,
                 automated=row.get("automated") is True,
+                machine=row.get("machine"),
+                events=row.get("events") or [],
                 to_addresses=[str(a) for a in row.get("to_addresses") or []][:8],
             )
         )
@@ -445,6 +457,8 @@ def model_prompt(
     packet: Packet,
     others: dict[str, dict[str, Any]] | None = None,
     corrections: dict[str, list[str]] | None = None,
+    *,
+    mail_last: bool = False,
 ) -> str:
     shown: dict[str, int] = {}
     for message in packet.messages:
@@ -558,6 +572,10 @@ def model_prompt(
             {"thread": alias, "earlier_messages_not_shown": count}
             for alias, count in sorted(omitted.items())
         ]
+    if mail_last:
+        # The unchanging text first and the mail last, so a provider can reuse the repeated part.
+        messages = payload.pop("messages")
+        payload = {"note": payload.pop("note"), **payload, "messages": messages}
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -583,6 +601,15 @@ def _quote(raw: Any, packet: Packet, thread: Any) -> tuple[Message, str]:
     if norm(quote) not in message.haystack:
         raise Reject("quote_not_in_message")
     return message, quote
+
+
+def _proven_numbers(evidence: list[tuple[Message, str]]) -> set[str]:
+    """The numbers a title or line may hold: those in its quotes, and in the subject of a cited email.
+
+    A reply or a forward carries the subject of an earlier email, so only its quotes count.
+    """
+    subjects = [m.subject or "" for m, _ in evidence if not _SUBJECT_PREFIX.match(m.subject or "")]
+    return _numbers(" ".join([*(quote for _, quote in evidence), *subjects]))
 
 
 _GREETING_LINE = re.compile(
@@ -689,6 +716,7 @@ def _evidence_out(
                     else {}
                 ),
                 "on": message.at.date().isoformat(),
+                "at": message.at.isoformat(),
                 "direction": message.direction,
                 "quote": quote,
             }
@@ -937,7 +965,7 @@ def _verify_obligation(
         title = mail_card_copy.without_relative_day(title)
         if not title:
             raise Reject("copy")
-    quoted = _numbers(" ".join(quote for _m, quote in evidence))
+    quoted = _proven_numbers(evidence)
     if not (_numbers(title) | _numbers(reason)) <= quoted:
         raise Reject("number_not_in_quote")
     # A signature or correction can fall outside a short evidence span. Accept only
@@ -1290,7 +1318,7 @@ def _verify_update(
     line = _plain_clip(raw.get("line"), _LINE_MAX)
     if not title or not line:
         raise Reject("copy")
-    quoted = _numbers(" ".join(quote for _m, quote in pairs))
+    quoted = _proven_numbers(pairs)
     if not (_numbers(title) | _numbers(line)) <= quoted:
         raise Reject("number_not_in_quote")
     priority, downgraded = clean_priority(
@@ -1312,6 +1340,7 @@ def _verify_update(
             ),
             "draft": _safe_draft(raw.get("draft"), "\n".join(m.text for m in members)),
         }
+    topic = mail_rules.topic_of(after)
     return {
         "id": "upd_"
         + hashlib.sha256(
@@ -1324,6 +1353,8 @@ def _verify_update(
         "_downgraded": downgraded,
         "_unproven_change": unproven_change,
         "person": after.person,
+        # An order, a delivery or a payment has its own place in the app. Left out for anything else.
+        **({"topic": topic} if topic else {}),
         "on": after.at.date().isoformat(),
         "action": action,
         "evidence": _evidence_out(
@@ -1415,7 +1446,7 @@ def _verify_reminder(
         raise Reject("date_past")
     if (stated - packet.today).days > _REMINDER_HORIZON_DAYS:
         raise Reject("date_far")
-    quoted = _numbers(" ".join(quote for _m, quote in evidence))
+    quoted = _proven_numbers(evidence)
     if not (_numbers(title) | _numbers(reason)) <= quoted:
         raise Reject("number_not_in_quote")
     return {
@@ -1752,8 +1783,44 @@ def verify_brief(
 # --- the model call ----------------------------------------------------------------
 
 
+_ATTENTION_LIST = re.compile(r'"attention"\s*:\s*\[')
+_ITEM_THREAD = re.compile(r'"thread"\s*:\s*"([^"\\]*)"')
+
+
+def finished_attention(text: str) -> list[dict[str, Any]]:
+    """The attention items an answer still being written has finished with.
+
+    A conversation can have several items, so its items count only once the answer has moved on to
+    another conversation or closed the list. Each is checked like any other before it is shown.
+    """
+    start = _ATTENTION_LIST.search(text)
+    if start is None:
+        return []
+    items: list[dict[str, Any]] = []
+    at, decoder = start.end(), json.JSONDecoder()
+    while True:
+        while at < len(text) and text[at] in " \r\n\t,":
+            at += 1
+        if text[at : at + 1] == "]":
+            return items
+        try:
+            item, at = decoder.raw_decode(text, at)
+        except ValueError:
+            break
+        if isinstance(item, dict):
+            items.append(item)
+    begun = _ITEM_THREAD.search(text, at)
+    current = begun[1] if begun else items[-1].get("thread") if items else None
+    return [item for item in items if item.get("thread") != current]
+
+
 async def _run_gene(
-    prompt: str, user_id: str, consent_token: str, *, model: Any | None = None
+    prompt: str,
+    user_id: str,
+    consent_token: str,
+    *,
+    model: Any | None = None,
+    on_partial_text: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     try:
         async with asyncio.timeout(_BRIEF_DEADLINE_SECONDS):
@@ -1764,6 +1831,7 @@ async def _run_gene(
                 consent_token=consent_token,
                 output_schema=EMAIL_OVERVIEW_BRIEF_SCHEMA,
                 **({"model": model} if model is not None else {}),
+                **({"on_partial_text": on_partial_text} if on_partial_text else {}),
                 timeout_seconds=_MODEL_TIMEOUT_SECONDS,
             )
         if not all(isinstance(answer.get(key), list) for key in ("attention", "updates")):
@@ -1777,7 +1845,76 @@ async def _run_gene(
         raise MailOverviewError(
             "BRIEF_INVALID", "One got an unusable answer. Try again.", 502
         ) from None
-    except Exception:
+    except Exception as exc:
+        if is_out_of_credit(exc):
+            raise MailOverviewError(
+                AI_CREDIT_EXHAUSTED, "Your AI key has no credit left.", 402
+            ) from None
+        raise MailOverviewError(
+            "BRIEF_UNAVAILABLE", "One can't check your mail right now. Try again.", 503
+        ) from None
+
+
+# One request for a whole window of mail needs more room than one small batch. The fleet model
+# (gemini-4-hydrogen) shares 1,048,576 tokens between prompt and answer and returns at most 65,536 in
+# one answer, thinking included. Half of that is asked for, so a runaway answer stays bounded. The
+# wait allows the whole cap at about 140 tokens a second and, after the 35 second Gmail budget, still
+# ends inside a 300 second request.
+GROUP_MAX_OUTPUT_TOKENS = 32_768
+GROUP_TIMEOUT_SECONDS = 240.0
+
+
+async def run_group_gene(
+    prompt: str,
+    user_id: str,
+    consent_token: str,
+    *,
+    model: Any | None = None,
+    usage: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """One request, never repeated, for many conversations. `usage` collects the token counts."""
+    gene = load_email_gene(_GENE_ID)
+    gene = gene.model_copy(
+        update={
+            "performance": gene.performance.model_copy(
+                update={"max_output_tokens": GROUP_MAX_OUTPUT_TOKENS}
+            )
+        }
+    )
+
+    def count(callback_context: Any, llm_response: Any) -> None:
+        meta = getattr(llm_response, "usage_metadata", None)
+        if usage is None or meta is None or getattr(llm_response, "partial", False):
+            return
+        usage["in"] += int(getattr(meta, "prompt_token_count", 0) or 0)
+        usage["out"] += int(getattr(meta, "candidates_token_count", 0) or 0) + int(
+            getattr(meta, "thoughts_token_count", 0) or 0
+        )
+
+    try:
+        agent = build_single_turn_agent(
+            gene,
+            output_schema=EMAIL_OVERVIEW_BRIEF_SCHEMA,
+            **({"model": model} if model is not None else {}),
+        )
+        agent.after_model_callback = count
+        answer = await run_single_turn(
+            agent,
+            prompt_parts=prompt,
+            user_id=user_id,
+            consent_token=consent_token,
+            timeout_seconds=GROUP_TIMEOUT_SECONDS,
+        )
+        answer = answer.model_dump(mode="json") if hasattr(answer, "model_dump") else answer
+        if not all(isinstance(answer.get(key), list) for key in ("attention", "updates")):
+            raise ValueError("Invalid brief sections")
+        normalized: dict[str, Any] = json.loads(json.dumps(answer))
+        return normalized
+    except Exception as exc:
+        if is_out_of_credit(exc):
+            raise MailOverviewError(
+                AI_CREDIT_EXHAUSTED, "Your AI key has no credit left.", 402
+            ) from None
         raise MailOverviewError(
             "BRIEF_UNAVAILABLE", "One can't check your mail right now. Try again.", 503
         ) from None
