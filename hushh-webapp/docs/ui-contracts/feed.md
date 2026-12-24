@@ -260,14 +260,14 @@ or mobile downward drag returns to Feed without changing access.
 | State / CTA | Current behavior |
 | --- | --- |
 | Loading files / No files yet | Initial loading or valid empty list. |
-| Unlock One to see these files | Locked explanation, with no local unlock CTA. |
+| Unlock your vault to see these files | Locked explanation, with no local unlock CTA. |
 | Couldn't load files · Retry | Repeats owner-bound list read. |
 | File status | Shared, Kept, Already had access, Removing access, Access removed, Couldn't remove access. Only server-removable Shared rows offer removal. |
 | Load more / Loading | Cursor paging; failure preserves rows and reports Couldn't load more files. Try again. |
 | Tap / keyboard / hold / context menu | Opens **Remove access?**, file name, **Keep**, **Remove access**. |
 | Swipe left | Queues access removal directly; swipe right keeps. Gesture geometry/edge exclusion matches history. |
 | Keep | Per-device request-bound kept-file set, at most 500 references; no server permission change. |
-| Remove access | Optimistic Removing access, then server queue. Access remains until the drain executes. Missing token reports Unlock One to remove access. |
+| Remove access | Optimistic Removing access, then server queue. Access remains until the drain executes. Missing token reports Unlock your vault to remove access. |
 | Undo | Toast and row offer Undo while server permits it; five-second window when returned as undoable. Restore failure says access is being removed and retires Undo. |
 | Remove failure | Restores previous status/removability; Couldn't remove access. Try again. |
 
@@ -631,9 +631,9 @@ Sources: [price sheet](../../components/consent/document-request-price-sheet.tsx
 | Bank descriptions | `Bank status unavailable`; `Update your bank`; `Bank needed`; `Bank check unavailable`; `Verification needed`; `{masked bank} · Default for deposits`; `Test payouts`; `US payouts`; `Finish setup to receive payouts.` |
 | Bank failures | `Couldn't check your bank. Try again.`; `Couldn't open bank setup. Try again.`; `Bank setup is unavailable. Hussh needs to turn on payouts.`; `Your payout account needs support.` |
 | Files heading/hint | `One sent {N} file` / `One sent {N} files`, optional ` to {recipient}`; `Swipe left to remove access. Swipe right to keep.` |
-| Files list | `Loading files`; `Unlock One to see these files.`; `Couldn't load files.`; `Retry`; `No files yet.`; `Load more`; busy `Loading`; `Couldn't load more files. Try again.` |
+| Files list | `Loading files`; `Unlock your vault to see these files.`; `Couldn't load files.`; `Retry`; `No files yet.`; `Load more`; busy `Loading`; `Couldn't load more files. Try again.` |
 | File statuses | `Shared`; `Kept`; `Already had access`; `Removing access`; `Access removed`; `Couldn't remove access` |
-| File remove | `Remove access?`; filename; `Keep`; `Remove access`; `Undo`; `Unlock One to remove access.`; `Couldn't remove access. Try again.`; `Couldn't undo. Access is being removed.` |
+| File remove | `Remove access?`; filename; `Keep`; `Remove access`; `Undo`; `Unlock your vault to remove access.`; `Couldn't remove access. Try again.`; `Couldn't undo. Access is being removed.` |
 | Files accessibility | `Tap for options. Swipe left to remove access, swipe right to keep.`; `Undo removing access to {filename}`; `Close detail panel`; phone `Drag down to close` |
 
 Price purpose appears in quotation marks. Price sheet hides X; idle Cancel/

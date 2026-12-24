@@ -78,7 +78,7 @@ it("keeps the message workspace context stable across renders and closes it on s
   expect(mocks.capture).toHaveBeenCalledTimes(1);
   mocks.session = "next-session";
   view.rerender(<AdvisorReviewMessage id="request" />);
-  expect(screen.getByText("Unlock One to open this request")).toBeVisible();
+  expect(screen.getByText("Unlock your vault to open this request")).toBeVisible();
   expect(mocks.capture).toHaveBeenCalledTimes(1);
 });
 

@@ -707,7 +707,7 @@ final class AppUITests: XCTestCase {
             // never select an unrelated alert or submit a device passcode.
             let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
             let biometric = system.descendants(matching: .any).matching(NSPredicate(
-                format: "label CONTAINS[c] %@ OR label == %@", "Face ID", "Unlock One"
+                format: "label CONTAINS[c] %@ OR label == %@", "Face ID", "Unlock your vault"
             )).firstMatch.exists
             let passkey = system.descendants(matching: .any).matching(NSPredicate(
                 format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "Scan QR Code", "passkey"

@@ -1,3 +1,4 @@
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import type { LocalActionPreparation } from "@/lib/agent/local-onboarding-actions";
 import type {
   OneLocationPublicInvite,
@@ -29,7 +30,7 @@ export async function preparePublicLink(input: {
     return {
       status: "blocked",
       gate: "input",
-      summary: "Unlock One to use your public location links.",
+      summary: vaultUnlockPrompt("to use your public location links."),
     };
   const links = (await input.read()).filter(
     (link) =>

@@ -878,7 +878,7 @@ export function DirectMessageLocationShareDialog({
               </p>
             ) : !recipientReady ? (
               <p role="status" className="text-sm text-muted-foreground">
-                {peerDisplayName} needs to open and unlock One before you can share your location.
+                {peerDisplayName} needs to open One and unlock their vault before you can share your location.
               </p>
             ) : (
               <fieldset disabled={submitting} className="space-y-1.5">
