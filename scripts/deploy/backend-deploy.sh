@@ -268,12 +268,24 @@ if [[ "${_DEPLOY_ENV}" == "uat" && "$PROJECT_ID" == "hushh-pda-uat" && -f deploy
 fi
 [[ "${calendar_followups_gate}" != "true" ]] || secrets="${secrets},CALENDAR_EMAIL_FOLLOWUP_KEY=CALENDAR_EMAIL_FOLLOWUP_KEY:latest"
 # Omnichannel proactive push gates ride in the deployed commit (Cloud Build has no spare substitution, #11810).
+# Keep proactive and background push strictly Dev-only and hard-blocked on dark-stage revisions.
 one_proactive_push_enabled="" one_proactive_daily_slots="" one_proactive_min_spacing_minutes=""
 one_proactive_collapse_tray="" one_proactive_quiet_hours="" one_feed_attention_push_enabled=""
-hushh_schedule_run_notifications_enabled=""
+hushh_schedule_run_notifications_enabled="" one_background_push_disabled=""
+one_push_scheduler_sa="" one_push_scheduler_audience=""
 if [[ -z "${commerce_preview_prefix:-}" && -f deploy/notifications/proactive-push-gates.json && -f deploy/notifications/read_proactive_push_gates.py ]]; then
   proactive_push_gates="$(python3 deploy/notifications/read_proactive_push_gates.py deploy/notifications/proactive-push-gates.json --env "${_DEPLOY_ENV}")" || exit 1
   read -r one_proactive_push_enabled one_proactive_daily_slots one_proactive_min_spacing_minutes one_proactive_collapse_tray one_proactive_quiet_hours one_feed_attention_push_enabled hushh_schedule_run_notifications_enabled <<< "${proactive_push_gates}"
+fi
+if [[ -n "${_DARK_EDGE_ROUTE:-}" || "${_CLOUD_RUN_TAG:-}" == *dark* || ( "${_CLOUD_RUN_NO_TRAFFIC:-false}" == "true" && "${_DEPLOY_ENV}" == "production" ) ]]; then
+  one_background_push_disabled="true"
+  one_proactive_push_enabled="false"
+  one_feed_attention_push_enabled="false"
+  hushh_schedule_run_notifications_enabled="false"
+fi
+if [[ "${_DEPLOY_ENV}" == "dev" && -z "${commerce_preview_prefix:-}" && -z "${one_background_push_disabled}" ]]; then
+  one_push_scheduler_sa="one-push-lifecycle-sched@${PROJECT_ID}.iam.gserviceaccount.com"
+  one_push_scheduler_audience="${_CONSENT_API_PUBLIC_ORIGIN}"
 fi
 # One adoption uses release-pinned UAT settings and stays off without the opt-in file.
 metrics_uat_adoption=""
@@ -568,6 +580,9 @@ append_optional_env "ONE_PROACTIVE_COLLAPSE_TRAY" "${one_proactive_collapse_tray
 append_optional_env "ONE_PROACTIVE_QUIET_HOURS" "${one_proactive_quiet_hours}"
 append_optional_env "ONE_FEED_ATTENTION_PUSH_ENABLED" "${one_feed_attention_push_enabled}"
 append_optional_env "HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED" "${hushh_schedule_run_notifications_enabled}"
+append_optional_env "ONE_BACKGROUND_PUSH_DISABLED" "${one_background_push_disabled}"
+append_optional_env "ONE_PUSH_LIFECYCLE_SCHEDULER_SERVICE_ACCOUNT_EMAIL" "${one_push_scheduler_sa}"
+append_optional_env "ONE_PUSH_LIFECYCLE_SCHEDULER_AUDIENCE" "${one_push_scheduler_audience}"
 # One switch for every text agent (constants.GEMINI_MODEL). Empty keeps the proven
 # default. Ported from main 2026-09-02: the workflow passes it, this lane dropped it.
 append_optional_env "HUSSH_GEMINI_TEXT_MODEL" "${_HUSSH_GEMINI_TEXT_MODEL}"
