@@ -32,7 +32,7 @@ export function useCalendarSyncFeed(options: {
     const alive = () => snapshotValidatedAuthSessionOwner()?.userId === options.userId && !controller.signal.aborted
       && getAuthSessionGeneration() === generation && current.current.userId === options.userId
       && current.current.connectionRevision === options.connectionRevision;
-    const checkAll = (baselineOnly = false) => {
+    const checkAll = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void (async () => {
         for (const accountId of accounts) {
@@ -40,21 +40,19 @@ export function useCalendarSyncFeed(options: {
           await runCalendarSync({
             userId: options.userId, accountId, getIdToken: current.current.getIdToken,
             onChanged: () => notifyCalendarChanged(options.userId),
-            baselineOnly,
             signal: controller.signal, isCurrent: alive,
           });
         }
       })();
     };
-    const onVisibility = () => checkAll(false);
-    const start = setTimeout(() => checkAll(true), SYNC_START_DELAY_MS);
-    const poll = setInterval(() => checkAll(false), SYNC_POLL_MS);
-    document.addEventListener("visibilitychange", onVisibility);
+    const start = setTimeout(checkAll, SYNC_START_DELAY_MS);
+    const poll = setInterval(checkAll, SYNC_POLL_MS);
+    document.addEventListener("visibilitychange", checkAll);
     return () => {
       controller.abort();
       clearTimeout(start);
       clearInterval(poll);
-      document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("visibilitychange", checkAll);
     };
   }, [options.userId, accountKey, options.connectionRevision]);
 }
