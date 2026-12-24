@@ -406,21 +406,21 @@ def test_managed_profiles_match_deploy_compiler_and_reject_drift(monkeypatch):
     from hushh_mcp.runtime_settings import managed_ai_settings
 
     root = Path(__file__).resolve().parents[2]
+    command = [sys.executable, str(root / "scripts/ops/managed_ai_config.py")]
     for environment in ("dev", "uat", "production"):
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
         profile = load_profile(environment)
         actual = managed_ai_settings()
+        args = [*command, "--environment", environment]
         compiled = json.loads(
-            subprocess.check_output(  # noqa: S603 - fixed local compiler and authored environments
-                [
-                    sys.executable,
-                    str(root / "scripts/ops/managed_ai_config.py"),
-                    "--environment",
-                    environment,
-                ],
-                text=True,
-            )
+            subprocess.check_output(args, text=True)  # noqa: S603 - fixed local compiler
         )
+        substitutions = subprocess.check_output(  # noqa: S603 - fixed local compiler
+            [*args, "--format", "substitutions"], text=True
+        )
+        prefix = "_HUSSH_GEMINI_TEXT_MODEL="
+        fields = substitutions.strip().split("##")
+        assert [item for item in fields if item.startswith(prefix)] == [prefix + actual.text_model]
         assert compiled == profile
         assert actual.config_hash == profile_hash(compiled)
         assert actual.project == profile["project"]
@@ -432,7 +432,6 @@ def test_managed_profiles_match_deploy_compiler_and_reject_drift(monkeypatch):
     # process carries the diagnostic pins used by candidate verification.
     monkeypatch.setenv("HUSHH_UAT_MANAGED_AI_PROVIDER", "azure_openai")
     monkeypatch.setenv("HUSHH_UAT_MANAGED_TEXT_PROVIDER", "azure_openai")
-    command = [sys.executable, str(root / "scripts/ops/managed_ai_config.py")]
     assert (
         subprocess.check_output(  # noqa: S603 - fixed local compiler
             [*command, "--environment", "uat", "--format", "provider"], text=True
