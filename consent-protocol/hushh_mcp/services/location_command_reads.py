@@ -299,6 +299,11 @@ class LocationCommandReadService:
                     if kind == "connections"
                     else row.get("relationship", "unknown"),
                     "role": row.get("role"),
+                    **(
+                        {"mutualConnections": int(row["mutualConnectionCount"])}
+                        if kind == "directory" and row.get("mutualConnectionCount") is not None
+                        else {}
+                    ),
                 }
             items.append(item)
         return {
