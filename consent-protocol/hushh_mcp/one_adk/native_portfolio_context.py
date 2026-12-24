@@ -467,13 +467,14 @@ class NativePortfolioContext:
         )
         tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
         optimizer_call_id: str | None = None
+        optimizer_history_meta: dict[str, Any] | None = None
         if isinstance(in_pod, dict) and in_pod.get("status") == "ok":
             cache_ephemeral_portfolio_mirror(self.owner, self.thread, in_pod)
             merged_mirror = get_ephemeral_portfolio_mirror(self.owner, self.thread) or dict(in_pod)
             tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = merged_mirror
             # Tool call IDs can be absent or reused across simultaneous turns.
             # Keep the receipt ID intact and give each live card its own lookup key.
-            optimizer_call_id = _maybe_stage_optimizer_surface(
+            optimizer_call_id, optimizer_history_meta = _stage_optimizer_surface_with_meta(
                 tool_context, merged_mirror, token_hex(24)
             )
         record_finance_stage("portfolio_bounce", 0.0)
@@ -487,6 +488,8 @@ class NativePortfolioContext:
         }
         if optimizer_call_id:
             resp["optimizer_surface_call_id"] = optimizer_call_id
+        if optimizer_history_meta:
+            resp["optimizer_history_meta"] = optimizer_history_meta
         return resp
 
     async def read_portfolio_context(
@@ -572,14 +575,15 @@ class NativePortfolioContext:
             )
             tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
             device_optimizer_call_id: str | None = None
+            device_optimizer_history_meta: dict[str, Any] | None = None
             if isinstance(result, dict) and result.get("status") == "ok":
                 cache_ephemeral_portfolio_mirror(self.owner, self.thread, result)
                 merged_mirror = get_ephemeral_portfolio_mirror(self.owner, self.thread) or dict(
                     result
                 )
                 tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = merged_mirror
-                device_optimizer_call_id = _maybe_stage_optimizer_surface(
-                    tool_context, merged_mirror, token_hex(24)
+                device_optimizer_call_id, device_optimizer_history_meta = (
+                    _stage_optimizer_surface_with_meta(tool_context, merged_mirror, token_hex(24))
                 )
             resp_out: dict[str, Any] = {
                 "status": "read_complete",
@@ -588,35 +592,43 @@ class NativePortfolioContext:
             }
             if device_optimizer_call_id:
                 resp_out["optimizer_surface_call_id"] = device_optimizer_call_id
+            if device_optimizer_history_meta:
+                resp_out["optimizer_history_meta"] = device_optimizer_history_meta
             return resp_out
         finally:
             self.close()
 
 
-def _maybe_stage_optimizer_surface(
+def _stage_optimizer_surface_with_meta(
     tool_context: ToolContext, mirror_payload: dict[str, Any], call_id: str
-) -> str | None:
-    """Stage a RAM-only PortfolioOptimizerSurface when the optimizer asked for this read."""
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Stage a RAM-only PortfolioOptimizerSurface and return PII-free history metadata."""
     state = getattr(tool_context, "state", None)
     getter = getattr(state, "get", None)
     if not callable(getter) or getter(STATE_PORTFOLIO_OPTIMIZER_REQUESTED) is not True:
-        return None
+        return None, None
     try:
         from hushh_mcp.one_adk.finance_domain_toolset import (
             _compute_portfolio_optimizer_payload,
+            _infer_observed_risk_profile,
             _normalize_financial_mirror,
         )
         from hushh_mcp.one_adk.morphy_a2ui import build_portfolio_optimizer_surface
 
         normalized = _normalize_financial_mirror(mirror_payload)
-        opt = _compute_portfolio_optimizer_payload(normalized, risk_profile="balanced")
+        inferred_profile = _infer_observed_risk_profile(normalized)
+        opt = _compute_portfolio_optimizer_payload(normalized, risk_profile=inferred_profile)
         if opt.get("status") != "ok":
-            return None
+            return None, None
+        overall_score = int(opt.get("overall_score") or 0)
+        resolved_profile = str(opt.get("risk_profile") or inferred_profile)
+        resolved_currency = str(opt.get("currency") or "USD")
+        resolved_obs_date = str(opt.get("observation_date") or "") or None
         surface = build_portfolio_optimizer_surface(
-            overall_score=int(opt.get("overall_score") or 0),
-            risk_profile=str(opt.get("risk_profile") or "balanced"),
-            currency=str(opt.get("currency") or "USD"),
-            observation_date=str(opt.get("observation_date") or "") or None,
+            overall_score=overall_score,
+            risk_profile=resolved_profile,
+            currency=resolved_currency,
+            observation_date=resolved_obs_date,
             health_radar=opt.get("health_radar") or (),
             losers=opt.get("losers") or (),
             plans=opt.get("plans") or (),
@@ -625,9 +637,23 @@ def _maybe_stage_optimizer_surface(
             else None,
         )
         stage_ephemeral_optimizer_surface(call_id, surface)
-        return call_id
+        history_meta: dict[str, Any] = {
+            "overall_score": overall_score,
+            "risk_profile": resolved_profile,
+            "currency": resolved_currency,
+            "observation_date": resolved_obs_date,
+        }
+        return call_id, history_meta
     except Exception:  # noqa: BLE001 - fall back to normal SavedPortfolio card on any error
-        return None
+        return None, None
+
+
+def _maybe_stage_optimizer_surface(
+    tool_context: ToolContext, mirror_payload: dict[str, Any], call_id: str
+) -> str | None:
+    """Stage a RAM-only PortfolioOptimizerSurface when the optimizer asked for this read."""
+    staged_id, _ = _stage_optimizer_surface_with_meta(tool_context, mirror_payload, call_id)
+    return staged_id
 
 
 def resolve_native_portfolio(

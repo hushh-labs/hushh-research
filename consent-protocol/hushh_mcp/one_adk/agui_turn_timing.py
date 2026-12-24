@@ -989,7 +989,13 @@ class TimedADKAgent(ADKAgent):
             process_turn=next(_PROCESS_TURNS),
             path_warmed=_TURN_PATH_WARMED.is_set(),
         )
+        from hushh_mcp.one_adk.finance_market_tools import (
+            enter_turn_quote_snapshot,
+            reset_turn_quote_snapshot,
+        )
+
         timing_context = _CURRENT_TURN.set(timing)
+        quote_snapshot_context = enter_turn_quote_snapshot()
         # Set before the bridge starts its background task, which copies this
         # context and so shares the same watch object.
         detach_watch = self._detach_watch(input)
@@ -1108,6 +1114,7 @@ class TimedADKAgent(ADKAgent):
                 detach_watch.resolved.set()
             # A finalizer may close this generator from another Context; one
             # failed reset must not skip the other.
+            reset_turn_quote_snapshot(quote_snapshot_context)
             with contextlib.suppress(ValueError):
                 _CURRENT_TURN_IDENTITY.reset(turn_identity_context)
             with contextlib.suppress(ValueError):
@@ -1286,7 +1293,13 @@ def native_turn_timing(run_id: str) -> Iterator[TurnTiming]:
         process_turn=next(_PROCESS_TURNS),
         path_warmed=_TURN_PATH_WARMED.is_set(),
     )
+    from hushh_mcp.one_adk.finance_market_tools import (
+        enter_turn_quote_snapshot,
+        reset_turn_quote_snapshot,
+    )
+
     token = _CURRENT_TURN.set(timing)
+    quote_token = enter_turn_quote_snapshot()
     try:
         yield timing
     except (asyncio.CancelledError, GeneratorExit):
@@ -1304,6 +1317,7 @@ def native_turn_timing(run_id: str) -> Iterator[TurnTiming]:
         except Exception:
             logger.warning("one_agent_chat_turn_timing_failed")
         # A finalizer may close the stream from another Context.
+        reset_turn_quote_snapshot(quote_token)
         with contextlib.suppress(ValueError):
             _CURRENT_TURN.reset(token)
 
