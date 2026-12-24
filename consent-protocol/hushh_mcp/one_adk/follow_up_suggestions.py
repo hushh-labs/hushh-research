@@ -262,19 +262,107 @@ def _clean_ticker_label(raw: Any) -> str | None:
     return text
 
 
+_WATCH_PRICE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b(?:watch|pullback(?:\s+price)?|dip(?:\s+near)?|entry(?:\s+price)?|alert(?:\s+at)?)\s+"
+        r"(?:around\s+|near\s+|at\s+)?\$([1-9]\d{0,4}(?:,\d{3})*(?:\.\d{1,2})?)\b"
+        r".{0,80}?\bfor\s+([A-Z]{1,5}(?:[.-][A-Z]{1,2})?)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b([A-Z]{1,5}(?:[.-][A-Z]{1,2})?)\b.{0,80}?"
+        r"\b(?:watch|pullback|dip|entry|alert)\b.{0,40}?"
+        r"\$([1-9]\d{0,4}(?:,\d{3})*(?:\.\d{1,2})?)\b",
+        re.IGNORECASE,
+    ),
+)
+
+_WATCH_PRICE_STOPWORDS = frozenset(
+    {
+        "A",
+        "AN",
+        "AT",
+        "AS",
+        "BY",
+        "DO",
+        "IF",
+        "IN",
+        "IS",
+        "IT",
+        "MY",
+        "NO",
+        "OF",
+        "ON",
+        "OR",
+        "SO",
+        "TO",
+        "UP",
+        "US",
+        "USD",
+        "BUY",
+        "SELL",
+        "HOLD",
+        "FOR",
+        "THE",
+        "AND",
+        "NOT",
+        "PRICE",
+        "WATCH",
+        "ALERT",
+        "STOCK",
+    }
+)
+
+
+def extract_watch_price_alert_from_text(answer_text: str) -> tuple[str, float] | None:
+    """Detect an explicit stock watch/pullback price in Finance prose for one-tap alert chips."""
+    text = (answer_text or "").strip()
+    if "$" not in text:
+        return None
+    lowered = text.casefold()
+    if not any(cue in lowered for cue in ("watch", "pullback", "dip", "alert")):
+        return None
+    for idx, pattern in enumerate(_WATCH_PRICE_PATTERNS):
+        match = pattern.search(text)
+        if not match:
+            continue
+        raw_price, raw_ticker = (
+            (match.group(1), match.group(2)) if idx == 0 else (match.group(2), match.group(1))
+        )
+        ticker = _clean_ticker_label(raw_ticker)
+        if not ticker or ticker in _WATCH_PRICE_STOPWORDS or raw_ticker != raw_ticker.upper():
+            continue
+        try:
+            price = round(float(raw_price.replace(",", "")), 2)
+        except ValueError:
+            continue
+        if 0 < price < 1e9:
+            return ticker, price
+    return None
+
+
 def synthesize_finance_follow_ups(
     finance_tools: Sequence[tuple[str, Mapping[str, Any]]],
     *,
     answer_text: str = "",
 ) -> list[str]:
     """Deterministic, zero-PII 2-chip fallback when a completed Finance turn omits suggest_follow_ups."""
-    if not finance_tools:
-        return []
     text_clean = (answer_text or "").strip()
     if len(text_clean) < 24:
         return []
     lowered = text_clean.casefold()
     if any(marker in lowered for marker in _SKIP_FOLLOW_UP_PATTERNS):
+        return []
+    text_watch = extract_watch_price_alert_from_text(text_clean)
+    if not finance_tools:
+        if text_watch is not None:
+            t1, price = text_watch
+            return normalize_follow_ups(
+                [
+                    f"Set a price alert for {t1} at ${price:,.2f}",
+                    f"Run a full analysis on {t1}",
+                ]
+            )[:2]
         return []
 
     tool_names = [name for name, _ in finance_tools]
@@ -363,11 +451,16 @@ def synthesize_finance_follow_ups(
         elif len(non_index) == 1:
             t1 = non_index[0]
             peer = peers[0] if peers else None
-            if watch_price is not None and any(
+            effective_watch = (
+                watch_price
+                if watch_price is not None
+                else (text_watch[1] if text_watch is not None and text_watch[0] == t1 else None)
+            )
+            if effective_watch is not None and any(
                 cue in lowered for cue in ("watch", "alert", "dip", "pullback", "wait")
             ):
                 candidates = [
-                    f"Set a price alert for {t1} at ${watch_price:,.2f}",
+                    f"Set a price alert for {t1} at ${effective_watch:,.2f}",
                     f"Compare {t1} vs {peer}"
                     if peer
                     else f"Prepare my advisor review brief for {t1}",
@@ -421,20 +514,34 @@ def synthesize_finance_follow_ups(
                 f"Should I buy or hold {tickers[0]}?",
             ]
         elif len(tickers) == 1:
-            candidates = [
-                f"Should I buy or hold {tickers[0]}?",
-                f"What are the latest news catalysts for {tickers[0]}?",
-            ]
+            t1 = tickers[0]
+            if text_watch is not None and text_watch[0] == t1:
+                candidates = [
+                    f"Set a price alert for {t1} at ${text_watch[1]:,.2f}",
+                    f"Run a full analysis on {t1}",
+                ]
+            else:
+                candidates = [
+                    f"Should I buy or hold {t1}?",
+                    f"What are the latest news catalysts for {t1}?",
+                ]
         else:
             candidates = [
                 "What's moving in the market today?",
                 "Show my portfolio holdings",
             ]
     else:
-        candidates = [
-            "Show my portfolio holdings",
-            "Prepare my advisor review brief",
-        ]
+        if text_watch is not None:
+            t1, price = text_watch
+            candidates = [
+                f"Set a price alert for {t1} at ${price:,.2f}",
+                f"Run a full analysis on {t1}",
+            ]
+        else:
+            candidates = [
+                "Show my portfolio holdings",
+                "Prepare my advisor review brief",
+            ]
 
     return normalize_follow_ups(candidates)[:2]
 
