@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field, StrictBool, validator
+from pydantic import BaseModel, Field, StrictBool, model_validator, validator
 
 from api.middleware import require_firebase_auth
 from api.middlewares.rate_limit import RateLimits, get_rate_limit_key, limiter
@@ -59,10 +59,31 @@ def _handle(exc: Exception) -> HTTPException:
 
 class CreateRequestBody(BaseModel):
     addressee_user_id: str | None = None
+    # A chat profile card names the person by a sealed reference made for this owner and chat.
+    person_ref: str | None = Field(None, max_length=1024)
+    conversation_id: str | None = Field(None, max_length=256)
     query: str | None = None
     message: str | None = Field(None, max_length=1000)
     requested_scope_handles: list[str] = Field(default_factory=list, max_length=25)
     offered_scope_handles: list[str] = Field(default_factory=list, max_length=25)
+
+    @model_validator(mode="after")
+    def one_way_to_name_the_person(self) -> CreateRequestBody:
+        if self.person_ref is None and self.conversation_id is None:
+            return self
+        self.person_ref = (self.person_ref or "").strip()
+        self.conversation_id = (self.conversation_id or "").strip()
+        if not self.person_ref or not self.conversation_id:
+            raise ValueError("A profile card needs both person_ref and conversation_id.")
+        if (
+            self.addressee_user_id is not None
+            or self.query is not None
+            or self.message is not None
+            or self.requested_scope_handles
+            or self.offered_scope_handles
+        ):
+            raise ValueError("A profile card request takes only person_ref and conversation_id.")
+        return self
 
 
 class AcceptConnectionRequestBody(BaseModel):
@@ -475,6 +496,14 @@ def create_connection_request(
     firebase_uid: str = Depends(require_firebase_auth),
 ):
     try:
+        if body.person_ref is not None:
+            return {
+                "request": _service().request_from_ref(
+                    firebase_uid,
+                    person_ref=body.person_ref,
+                    conversation_id=body.conversation_id or "",
+                )
+            }
         return {
             "request": _service().create_request(
                 firebase_uid,
