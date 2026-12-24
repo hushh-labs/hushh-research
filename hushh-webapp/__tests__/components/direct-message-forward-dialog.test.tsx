@@ -155,7 +155,7 @@ describe("forward a People message", () => {
     show({ vaultKey: null });
     await choose();
     fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
-    expect(screen.getByRole("alert").textContent).toContain("Unlock One");
+    expect(screen.getByRole("alert").textContent).toContain("Unlock your vault");
     expect(receipts.size).toBe(0);
     expect(DirectMessagesService.sendMessage).not.toHaveBeenCalled();
   });

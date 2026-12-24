@@ -99,9 +99,9 @@ export function formatAdvisorRatingState(
     return `★ ${advisor.rating.toFixed(1)} (${count} ${count === 1 ? "review" : "reviews"})`;
   }
   if (notCurrentlyRegistered) {
-    return "IAPD record only · No client reviews yet";
+    return "IAPD record only";
   }
-  return "SEC/FINRA verified · No client reviews yet";
+  return "SEC/FINRA verified";
 }
 
 /**

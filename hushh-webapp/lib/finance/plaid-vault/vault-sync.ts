@@ -740,7 +740,11 @@ export async function revokeAllVaultPlaidAtPlaid(params: {
     }
   }
   assertCurrent();
-  const pending = await recoverPendingSeals({ ...params, sealedItemIds: new Set(Object.keys(connections)) });
+  const pending = await recoverPendingSeals({
+    ...params,
+    sealedItemIds: new Set(Object.keys(connections)),
+    persist: false,
+  });
   return { revoked: revoked + pending.disconnected, failed: failed + pending.failed };
 }
 
