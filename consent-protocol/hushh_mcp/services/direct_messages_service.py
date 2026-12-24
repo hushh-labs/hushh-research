@@ -1881,7 +1881,11 @@ class DirectMessagesService:
                     deleted_error_message="A deleted message cannot be edited.",
                 )
                 previous_content, attachment = _opened_message_content(self._cipher.open(current))
-                read_only_prefixes = self._OPAQUE_SHARE_PREFIXES + ("[wallet-access:",)
+                read_only_prefixes = self._OPAQUE_SHARE_PREFIXES + (
+                    "[wallet-access:",
+                    "[advisor-review:",
+                    "[finance-share:",
+                )
                 read_only_document = (
                     attachment
                     and attachment.get("kind") == "document"

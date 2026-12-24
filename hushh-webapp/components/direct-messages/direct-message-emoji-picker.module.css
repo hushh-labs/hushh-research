@@ -42,21 +42,20 @@
 }
 
 .content {
-  --emoji-picker-columns: 7;
+  --emoji-picker-columns: 9;
   position: relative;
   z-index: var(--z-transient, 10100);
   isolation: isolate;
   display: flex;
   flex-direction: column;
-  width: min(22rem, calc(100vw - 1rem));
-  max-height: min(22rem, var(--radix-popover-content-available-height, 100dvh));
-  padding: 0.625rem;
+  width: min(28.5rem, calc(100vw - 1rem));
+  max-height: min(26rem, var(--radix-popover-content-available-height, 100dvh));
+  padding: 0.5rem;
   border: 1px solid color-mix(in oklab, var(--foreground) 10%, transparent);
   border-radius: 1.125rem;
   background: var(--app-card-surface-default-solid, var(--popover));
   box-shadow: 0 8px 28px rgb(0 0 0 / 0.16);
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 .search {
@@ -93,18 +92,14 @@
   font-weight: 600;
 }
 
-.recentList,
 .grid,
 .content .categories {
   display: grid;
   grid-template-columns: repeat(var(--emoji-picker-columns), minmax(0, 1fr));
   gap: 0.125rem;
   padding: 0.125rem;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
 }
 
-.recentList,
 .content .categories {
   overflow: hidden;
 }
@@ -149,11 +144,13 @@
 }
 
 .grid {
+  flex: 1 1 auto;
   min-height: 2.75rem;
-  max-height: min(12rem, 35vh);
+  max-height: min(16rem, 40vh);
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .emojiButton {
@@ -209,6 +206,8 @@
 
 .recentList {
   display: flex;
+  gap: 0.125rem;
+  padding: 0.125rem;
   overflow-x: auto;
   overflow-y: hidden;
 }
