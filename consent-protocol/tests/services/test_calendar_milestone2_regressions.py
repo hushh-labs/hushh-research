@@ -162,6 +162,7 @@ async def test_booking_links_releases_db_lock_before_google_io_and_compensates_o
 
 @pytest.mark.asyncio
 async def test_guest_booking_submit_reads_schedule_time_zone_and_releases_db_lock() -> None:
+
     from hushh_mcp.services import calendar_booking_links as booking_mod
     from hushh_mcp.services.calendar_availability_rules import AvailabilitySchedule
     from hushh_mcp.services.calendar_booking_store import capability
@@ -459,6 +460,7 @@ async def test_concurrent_cancel_and_approve_race_leaves_zero_orphaned_google_ev
 async def test_booking_move_429_and_503_recover_using_original_provider_id_with_zero_duplicate_create() -> (
     None
 ):
+
     from hushh_mcp.services.calendar_availability_rules import AvailabilitySchedule
     from hushh_mcp.services.calendar_booking_store import capability
     from hushh_mcp.services.google_connection_service import GoogleConnectionError
@@ -773,6 +775,269 @@ async def test_booking_move_429_and_503_recover_using_original_provider_id_with_
     assert retried5["status"] == "confirmed"
     assert retried5["manage_token"] == orig_manage5
     assert writes5 == ["move"]
+
+
+@pytest.mark.asyncio
+async def test_private_booking_concurrent_hold_buffer_and_single_use_lock_rechecks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    from hushh_mcp.services.calendar_availability_rules import AvailabilitySchedule
+    from hushh_mcp.services.calendar_booking_store import capability
+    from hushh_mcp.services.google_connection_service import GoogleConnectionError
+
+    class LockedBookingStore(_TrackingBookingStore):
+        def __init__(self, initial: dict[tuple[str, str], dict]) -> None:
+            super().__init__(initial)
+            self._write_lock = asyncio.Lock()
+
+        @asynccontextmanager
+        async def session(self, owner: str, *, write: bool = False):
+            if write:
+                async with self._write_lock:
+                    async with super().session(owner, write=True) as db:
+                        yield db
+            else:
+                async with super().session(owner, write=False) as db:
+                    yield db
+
+    now = datetime.now(UTC)
+    slot_a = (now + timedelta(days=2)).replace(hour=10, minute=0, second=0, microsecond=0)
+    while slot_a.weekday() >= 5:
+        slot_a += timedelta(days=1)
+    slot_b = slot_a + timedelta(minutes=30)
+    slot_c = slot_a + timedelta(hours=4)
+
+    schedule = AvailabilitySchedule(
+        time_zone="UTC",
+        weekly={d: [{"start": "09:00", "end": "17:00"}] for d in range(5)},
+    ).model_dump()
+
+    def _make_private_link(
+        *,
+        link_id: str,
+        before_buffer_minutes: int = 0,
+        after_buffer_minutes: int = 0,
+        daily_booking_limit: int | None = None,
+        max_uses: int | None = None,
+    ) -> dict:
+        return {
+            "id": link_id,
+            "revision": "rev-1",
+            "uses": 0,
+            "grants": {"default": "gen-1"},
+            "private_booking": {"schedule": dict(schedule), "pod_id": "pod-1"},
+            "event": {
+                "title": "Private Coffee",
+                "description": "",
+                "duration_minutes": 30,
+                "location_config": {"kind": "in_person", "value": "Cafe"},
+                "destination_account_id": "default",
+                "conflict_account_ids": ["default"],
+                "requires_owner_confirmation": False,
+                "custom_questions": [],
+                "schedule_id": "default",
+                "max_uses": max_uses,
+                "expires_at": None,
+                "before_buffer_minutes": before_buffer_minutes,
+                "after_buffer_minutes": after_buffer_minutes,
+                "minimum_notice_minutes": 0,
+                "booking_window_days": 30,
+                "daily_booking_limit": daily_booking_limit,
+                "slot_interval_minutes": None,
+                "is_active": True,
+            },
+        }
+
+    class DummyProvider:
+        async def admit(self, owner: str) -> None:
+            return None
+
+    class BarrierPrivateRelay:
+        def __init__(self, expected_waiters: int) -> None:
+            self.expected = expected_waiters
+            self.arrived = 0
+            self.barrier = asyncio.Event()
+            self.write_calls = 0
+
+        async def openings(self, owner, link, start, end, tz, restrictions):
+            self.arrived += 1
+            if self.arrived >= self.expected:
+                self.barrier.set()
+            await asyncio.wait_for(self.barrier.wait(), timeout=2.0)
+            return {
+                "slots": [
+                    {
+                        "date": start.date().isoformat(),
+                        "start_at": start.isoformat(),
+                        "end_at": end.isoformat(),
+                    }
+                ],
+                "day_counts": {start.date().isoformat(): 1},
+                "first_available_date": start.date().isoformat(),
+            }
+
+        async def write(self, owner, snapshot, row, action):
+            self.write_calls += 1
+            return {"id": f"pod-evt-{self.write_calls}", "etag": '"pod-etag-1"', "meet": None}
+
+    # 1. Two concurrent `action="hold"` claimants on the exact same slot T: both cross the
+    #    unlocked peek barrier before acquiring the write lock -> exactly 1 succeeds, 1 gets 409.
+    link1 = _make_private_link(link_id="privhold1")
+    store1 = LockedBookingStore(
+        {("schedule", "default"): dict(schedule), ("link", "privhold1"): dict(link1)}
+    )
+    relay1 = BarrierPrivateRelay(expected_waiters=2)
+    svc1 = booking_mod.BookingLinks(store=store1, provider=DummyProvider())
+    monkeypatch.setattr(svc1, "private_relay", lambda: relay1)
+    tok1 = capability("owner-1", "privhold1")
+
+    res1 = await asyncio.gather(
+        svc1.act(tok1, booking_mod.PublicAction(action="hold", start_at=slot_a)),
+        svc1.act(tok1, booking_mod.PublicAction(action="hold", start_at=slot_a)),
+        return_exceptions=True,
+    )
+    ok1 = [x for x in res1 if isinstance(x, dict)]
+    err1 = [x for x in res1 if isinstance(x, GoogleConnectionError)]
+    assert len(ok1) == 1 and "hold_id" in ok1[0]
+    assert len(err1) == 1
+    assert err1[0].status_code == 409 and err1[0].reason_code == "booking_conflict"
+
+    # 2. Buffer enforcement under the write lock: slot_a (10:00-10:30) vs slot_b (10:30-11:00)
+    #    with before_buffer_minutes=15 -> exactly 1 succeeds, 1 gets 409 booking_conflict.
+    link2 = _make_private_link(link_id="privbuf1", before_buffer_minutes=15)
+    store2 = LockedBookingStore(
+        {("schedule", "default"): dict(schedule), ("link", "privbuf1"): dict(link2)}
+    )
+    relay2 = BarrierPrivateRelay(expected_waiters=2)
+    svc2 = booking_mod.BookingLinks(store=store2, provider=DummyProvider())
+    monkeypatch.setattr(svc2, "private_relay", lambda: relay2)
+    tok2 = capability("owner-1", "privbuf1")
+
+    res2 = await asyncio.gather(
+        svc2.act(tok2, booking_mod.PublicAction(action="hold", start_at=slot_a)),
+        svc2.act(tok2, booking_mod.PublicAction(action="hold", start_at=slot_b)),
+        return_exceptions=True,
+    )
+    ok2 = [x for x in res2 if isinstance(x, dict)]
+    err2 = [x for x in res2 if isinstance(x, GoogleConnectionError)]
+    assert len(ok2) == 1
+    assert len(err2) == 1
+    assert err2[0].status_code == 409 and err2[0].reason_code == "booking_conflict"
+
+    # 3. Daily booking limit enforcement under the write lock: non-overlapping slot_a vs slot_c
+    #    same day with daily_booking_limit=1 -> exactly 1 succeeds, 1 gets 409 booking_conflict.
+    link3 = _make_private_link(link_id="privlim1", daily_booking_limit=1)
+    store3 = LockedBookingStore(
+        {("schedule", "default"): dict(schedule), ("link", "privlim1"): dict(link3)}
+    )
+    relay3 = BarrierPrivateRelay(expected_waiters=2)
+    svc3 = booking_mod.BookingLinks(store=store3, provider=DummyProvider())
+    monkeypatch.setattr(svc3, "private_relay", lambda: relay3)
+    tok3 = capability("owner-1", "privlim1")
+
+    res3 = await asyncio.gather(
+        svc3.act(tok3, booking_mod.PublicAction(action="hold", start_at=slot_a)),
+        svc3.act(tok3, booking_mod.PublicAction(action="hold", start_at=slot_c)),
+        return_exceptions=True,
+    )
+    ok3 = [x for x in res3 if isinstance(x, dict)]
+    err3 = [x for x in res3 if isinstance(x, GoogleConnectionError)]
+    assert len(ok3) == 1
+    assert len(err3) == 1
+    assert err3[0].status_code == 409 and err3[0].reason_code == "booking_conflict"
+
+    # 4. Single-use (`max_uses=1`) concurrent submit lock recheck: two different held slots cross
+    #    the unlocked peek barrier; `active(link, manage)` under write lock rejects the 2nd with 410.
+    link4 = _make_private_link(link_id="privone1", max_uses=1)
+    until = (now + timedelta(minutes=10)).isoformat()
+    hold_a = {
+        "id": "holdone1",
+        "status": "held",
+        "link": "privone1",
+        "revision": "rev-1",
+        "original": None,
+        "source_version": None,
+        "date": slot_a.date().isoformat(),
+        "start_at": slot_a.isoformat(),
+        "end_at": (slot_a + timedelta(minutes=30)).isoformat(),
+        "until": until,
+    }
+    hold_c = {
+        "id": "holdone2",
+        "status": "held",
+        "link": "privone1",
+        "revision": "rev-1",
+        "original": None,
+        "source_version": None,
+        "date": slot_c.date().isoformat(),
+        "start_at": slot_c.isoformat(),
+        "end_at": (slot_c + timedelta(minutes=30)).isoformat(),
+        "until": until,
+    }
+    store4 = LockedBookingStore(
+        {
+            ("schedule", "default"): dict(schedule),
+            ("link", "privone1"): dict(link4),
+            ("reservation", "holdone1"): dict(hold_a),
+            ("reservation", "holdone2"): dict(hold_c),
+        }
+    )
+    relay4 = BarrierPrivateRelay(expected_waiters=2)
+    svc4 = booking_mod.BookingLinks(store=store4, provider=DummyProvider())
+    monkeypatch.setattr(svc4, "private_relay", lambda: relay4)
+    tok4 = capability("owner-1", "privone1")
+    guest_payload = {
+        "guest_name": "Alex",
+        "guest_email": "alex@example.test",
+        "guest_notes": "",
+        "custom_answers": [],
+    }
+
+    res4 = await asyncio.gather(
+        svc4.act(
+            tok4, booking_mod.PublicAction(action="submit", hold_id="holdone1", guest=guest_payload)
+        ),
+        svc4.act(
+            tok4, booking_mod.PublicAction(action="submit", hold_id="holdone2", guest=guest_payload)
+        ),
+        return_exceptions=True,
+    )
+    ok4 = [x for x in res4 if isinstance(x, dict)]
+    err4 = [x for x in res4 if isinstance(x, GoogleConnectionError)]
+    assert len(ok4) == 1 and ok4[0]["status"] == "confirmed"
+    assert len(err4) == 1 and err4[0].status_code == 410
+    assert store4._data[("link", "privone1")]["uses"] == 1
+    assert relay4.write_calls == 1
+
+    # 5. Revision drift on fresh hold (`r is None`) between peek and write lock raises 409.
+    link5 = _make_private_link(link_id="privrev1")
+    store5 = LockedBookingStore(
+        {("schedule", "default"): dict(schedule), ("link", "privrev1"): dict(link5)}
+    )
+
+    class RevBumpingRelay:
+        async def openings(self, owner, link, start, end, tz, restrictions):
+            store5._data[("link", "privrev1")]["revision"] = "rev-2"
+            return {
+                "slots": [
+                    {
+                        "date": start.date().isoformat(),
+                        "start_at": start.isoformat(),
+                        "end_at": end.isoformat(),
+                    }
+                ],
+                "day_counts": {start.date().isoformat(): 1},
+                "first_available_date": start.date().isoformat(),
+            }
+
+    svc5 = booking_mod.BookingLinks(store=store5, provider=DummyProvider())
+    monkeypatch.setattr(svc5, "private_relay", lambda: RevBumpingRelay())
+    tok5 = capability("owner-1", "privrev1")
+    with pytest.raises(GoogleConnectionError) as rev_err:
+        await svc5.act(tok5, booking_mod.PublicAction(action="hold", start_at=slot_a))
+    assert rev_err.value.status_code == 409 and rev_err.value.reason_code == "booking_conflict"
 
 
 @pytest.mark.asyncio

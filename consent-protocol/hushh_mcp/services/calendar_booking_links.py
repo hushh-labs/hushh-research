@@ -1,6 +1,7 @@
 """Calendar booking links. Public capabilities never convey owner authority."""
 
 import logging
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
@@ -581,7 +582,16 @@ class BookingLinks:
     @staticmethod
     def _is_active_reservation(row: dict, now: datetime) -> bool:
         status = row.get("status")
-        if status in {"held", "pending", "confirmed"}:
+        if status == "held":
+            until = row.get("until")
+            if isinstance(until, str) and until:
+                try:
+                    if instant(until) <= now:
+                        return False
+                except ValueError:
+                    pass
+            return True
+        if status in {"pending", "confirmed"}:
             return True
         if status == "creating":
             creating_at = row.get("creating_at")
@@ -632,17 +642,45 @@ class BookingLinks:
     def _compute_slots_from_busy(
         self, link, schedule, rows, busy_result, tz, exclude=(), manage=False, approval=False
     ):
-        kind, payload = busy_result
-        if kind in {"private", "empty"}:
-            return payload
         event = active(link, manage)
         if approval:
             event = event.model_copy(update={"minimum_notice_minutes": 0})
-        busy, clamped_start, clamped_end = payload
+        kind, payload = busy_result
+        if kind == "empty":
+            return payload
         now = datetime.now(UTC)
         reserved = [
             span(r) for r in rows if r["id"] not in exclude and self._is_active_reservation(r, now)
         ]
+        if kind == "private":
+            sched_tz = ZoneInfo(schedule.time_zone)
+            guest_tz = ZoneInfo(zone(tz))
+            before = timedelta(minutes=event.before_buffer_minutes)
+            after = timedelta(minutes=event.after_buffer_minutes)
+            blocked = [(a - before, b + after) for a, b in reserved]
+            limits = Counter(a.astimezone(sched_tz).date() for a, _ in reserved)
+            counts: Counter[str] = Counter()
+            filtered_slots = []
+            for slot in payload.get("slots") or []:
+                point = instant(slot["start_at"])
+                finish = instant(slot["end_at"])
+                if any(b_start < finish and b_end > point for b_start, b_end in blocked):
+                    continue
+                if (
+                    event.daily_booking_limit
+                    and limits[point.astimezone(sched_tz).date()] >= event.daily_booking_limit
+                ):
+                    continue
+                day = slot.get("date") or point.astimezone(guest_tz).date().isoformat()
+                counts[day] += 1
+                filtered_slots.append(slot)
+            return {
+                **payload,
+                "slots": filtered_slots,
+                "day_counts": dict(counts),
+                "first_available_date": next(iter(counts), None),
+            }
+        busy, clamped_start, clamped_end = payload
         return candidate_slots(schedule, event, clamped_start, clamped_end, now, busy, reserved, tz)
 
     async def decide(self, owner, reservation_id, *, approve):
@@ -699,7 +737,7 @@ class BookingLinks:
                     await self.release_use(db, link, row)
                     await db.remove("reservation", row["id"])
                     return {"status": "declined"}
-                if row["revision"] != link["revision"]:
+                if link["revision"] != link_peek["revision"] or row["revision"] != link["revision"]:
                     raise refusal()
                 if link.get("private_booking") and not await self.private_schedule_current(
                     db, link
@@ -1154,6 +1192,8 @@ class BookingLinks:
                         for x in await db.list("reservation")
                     ):
                         raise refusal()
+                    if link["revision"] != link_peek["revision"]:
+                        raise refusal()
                     if r and r["revision"] != link["revision"]:
                         raise refusal()
                     if link.get("private_booking") and not await self.private_schedule_current(
@@ -1200,7 +1240,7 @@ class BookingLinks:
                     link["event"]["custom_questions"]
                 ):
                     raise refusal(status=422)
-                if r["revision"] != link["revision"]:
+                if link["revision"] != link_peek["revision"] or r["revision"] != link["revision"]:
                     raise refusal()
                 if link.get("private_booking") and not await self.private_schedule_current(
                     db, link
