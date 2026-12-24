@@ -105,5 +105,7 @@ export function useReceiptMonth(boxes: readonly FollowupMailbox[], open: boolean
     earlier: back < OLDEST ? () => void show(back + 1) : undefined,
     later: back > 0 ? () => void show(back - 1) : undefined,
     answer: store && answer, unsaved,
+    /** This month, not one before it. */
+    current: back === 0, answers,
   };
 }

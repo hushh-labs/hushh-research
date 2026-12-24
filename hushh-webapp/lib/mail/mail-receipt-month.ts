@@ -46,8 +46,12 @@ export const monthStart = (now: Date, away = 0) => new Date(now.getFullYear(), n
 export const monthName = (start: Date) => start.toLocaleDateString(undefined, { month: "long", ...(start.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
 
 export type Money = { currency: string; minor: number };
-export type MonthReceipt = Omit<ReceiptMonth["rows"][number], "amount" | "currency"> & {
+export type MonthReceipt = Omit<ReceiptMonth["rows"][number], "amount" | "currency" | "not_counted"> & {
   money: Money | null;
+  /** "same": a cost the owner added that may be one of the receipts. */
+  not_counted: ReceiptMonth["rows"][number]["not_counted"] | "same";
+  /** Not an email: a cost the owner added, and the shop whose receipt may be the same payment. */
+  added?: { key: string; maybe?: string };
   box: FollowupMailbox;
   /** Settled by the owner, not by the rules. */
   answer?: "paid" | "left_out";
@@ -124,29 +128,18 @@ export function addMailboxes(read: readonly { box: FollowupMailbox; month: Recei
 }
 
 export const signedMoney = ({ currency, minor }: Money) => `${minor < 0 ? "−" : ""}${formatMinor(Math.abs(minor), currency)}`;
-const receipts = (count: number) => `${count.toLocaleString()} ${count === 1 ? "receipt" : "receipts"}`;
-
-/** What the line above the list says: the sum, and how sure it is. */
-export function receiptMonthCopy(month: ReceiptMonthTotal, mailboxes = 1): { total: string; detail: string } {
-  return {
-    total: month.net.length ? month.net.map(signedMoney).join(", ") : "Nothing yet",
-    detail: [
-      month.counted ? `From ${receipts(month.counted)}${mailboxes > 1 ? `, ${mailboxes} mailboxes added together` : ""}.` : "",
-      month.not_counted ? `${month.not_counted.toLocaleString()} unclear, not counted.` : "",
-      month.partial ? "Some receipts weren’t read." : "",
-    ].filter(Boolean).join(" "),
-  };
-}
+/** The sum above the list. See the math says which receipts are in it, and which are unclear. */
+export const monthTotalCopy = ({ net }: ReceiptMonthTotal) => net.map(signedMoney).join(", ") || "Nothing yet";
 
 /** Purchases, less refunds, is the total. One set of lines per currency. */
 export function receiptMath({ net, rows }: ReceiptMonthTotal): { label: string; amount: string; total?: true }[] {
   return net.flatMap(({ currency, minor }) => {
     const counted = rows.filter((row) => !row.not_counted && row.money?.currency === currency);
-    const part = (label: string, refund: boolean) => {
-      const those = counted.filter((row) => row.refund === refund);
-      return those.length ? [{ label: `${those.length.toLocaleString()} ${label}${those.length === 1 ? "" : "s"}`, amount: signedMoney({ currency, minor: those.reduce((sum, row) => sum + row.money!.minor, 0) }) }] : [];
+    const own = counted.filter((row) => row.added), bought = counted.filter((row) => !row.added);
+    const part = (label: string, refund: boolean, those = bought.filter((row) => row.refund === refund)) => {
+      return those.length ? [{ label: `${those.length.toLocaleString()} ${label}${those.length === 1 || those === own ? "" : "s"}`, amount: signedMoney({ currency, minor: those.reduce((sum, row) => sum + row.money!.minor, 0) }) }] : [];
     };
-    return [...part("purchase", false), ...part("refund", true), { label: "Total", amount: signedMoney({ currency, minor }), total: true as const }];
+    return [...part("purchase", false), ...part("added by you", false, own), ...part("refund", true), { label: "Total", amount: signedMoney({ currency, minor }), total: true as const }];
   });
 }
 
@@ -162,6 +155,7 @@ const notCountedCopy: Record<NonNullable<MonthReceipt["not_counted"]>, string> =
   amount: "Doesn’t say you paid",
   repeat: "May repeat another email",
   cancelled: "Cancelled or not paid",
+  same: "May be a receipt you have",
 };
 
 export const whyNotCounted = ({ not_counted, money }: MonthReceipt) =>

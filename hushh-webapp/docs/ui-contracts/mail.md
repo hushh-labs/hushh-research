@@ -44,6 +44,21 @@ The page starts 12px below the tabs, so the banner is never cut off; `mail-inbox
   their heading (**All mailboxes**, **2 mailboxes** or an address). It opens the same switches. Any mix can be
   on and one always is. Mail follows each switch at once and the menu stays open. What was already read
   is not asked for again. A long address is shortened before the @. The Inbox's menu button is blue while one is off.
+- The month's total in **Receipts** has **View recurring costs** above **See the math**. Each opens a
+  window, so the emails stay right under the total. The total says **Some receipts weren’t read.** when
+  that is so. How many receipts are in it, and which are unclear, is in **See the math**.
+- **Recurring costs** lists payments that repeat at one shop, found by fixed rules in the past year of
+  receipts, with no AI call. An arrow and the difference say when a payment went up. The color changes
+  above 20% over its usual amount, and those come first. A payment opens its past payments and **Not
+  recurring**, which moves it to **Taken off** under the others with **Undo**. One lists the same payments in private
+  chat. A next date is an estimate. Nothing is paid or cancelled here.
+- **Add a cost** in the same window keeps a payment that sends no receipt. It counts in the total once its day has
+  come, on its own line in **See the math**. A receipt for the same payment is counted instead of it. When only the
+  amount matches, **Same payment** or **Count both** is asked, and it is not counted until then. A change or a removal
+  leaves earlier months as they were.
+- A recurring payment has **Remind me**, one reminder kept with the others on Overview, and **Change date**.
+- An opened receipt offers a category, kept for every receipt from that shop, and **File**. Both
+  are in the owner's encrypted records and change nothing in Gmail.
 - A tab never has a second row of tabs under it. The list menu offers **Snoozed**
   with its count while something is. Sent has
   **Any time**, **Has attachment** and **To**. Drafts has the first two. Results have
