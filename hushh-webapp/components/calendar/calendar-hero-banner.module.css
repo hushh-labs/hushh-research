@@ -23,6 +23,12 @@
   font: 500 14px/21px var(--font-app-body), sans-serif; cursor: pointer;
 }
 .trailing button svg { color: currentColor; }
+.count { min-height: 32px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 34%, transparent); text-underline-offset: 4px; cursor: pointer; }
+.count:hover { text-decoration-color: currentColor; }
+.holiday { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; margin-top: 6px; padding: 2px 10px; border: 0; border-radius: 999px; background: #fff; color: #8a3b12; font: 600 12px/18px var(--font-app-body), sans-serif; text-align: start; cursor: pointer; }
+.trailing button.today { min-height: 40px; padding: 0 16px; border-radius: 999px; background: #fff; font-weight: 600; }
+:global(.dark) .holiday { background: #2b4a40; color: #ffd9c2; }
+:global(.dark) .trailing button.today { background: #2b4a40; }
 .pending { display: inline-block; width: 1.4em; border-radius: 4px; background: currentColor; opacity: .14; }
 :global(.dark) .banner { background: #193b32; color: #ebfaf4; --banner-link: #a4d5ff; }
 @media (max-width: 540px) {

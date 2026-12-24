@@ -606,8 +606,9 @@ export class GoogleCalendarService {
     return scheduleRequest("attendance/workspace/review", null, this.attendanceReviewBody(params), params);
   }
 
-  static reviewRsvp(params: { firebaseIdToken: string; eventId: string; calendarId: string; accountId?: string; expectedAccountEmail?: string; responseStatus: "accepted" | "declined" | "tentative"; timeZone: string; isEffectCurrent?: () => boolean }): Promise<CalendarAttendanceReview> {
+  static reviewRsvp(params: { firebaseIdToken: string; eventId: string; calendarId: string; accountId?: string; expectedAccountEmail?: string; responseStatus: "accepted" | "declined" | "tentative"; timeZone: string; allowChange?: boolean; isEffectCurrent?: () => boolean }): Promise<CalendarAttendanceReview> {
     return scheduleRequest("attendance/rsvp/review", null, {
+      ...(params.allowChange ? { allow_change: true } : {}),
       event_id: params.eventId, calendar_id: params.calendarId,
       ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}),
       ...(params.expectedAccountEmail ? { expected_account_email: params.expectedAccountEmail } : {}),

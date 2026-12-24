@@ -5,12 +5,14 @@ import { openFixture, qaNow, registerCalendarConnectedFixture, screenshotDirecto
 
 registerCalendarConnectedFixture();
 
-/** Free time is a card on the Schedule; a Book button is one opening to review a booking from. */
+/** Find free time opens the list; one opening is one booking to review. */
 async function chooseAccount(page: Page, email: string) {
   await page.getByRole("button", { name: /^Show schedule for/ }).click();
   await page.getByRole("menuitemradio", { name: new RegExp(email) }).click();
 }
 async function openFirstSlot(page: Page) {
+  const toggle = page.getByRole("button", { name: "Find free time" });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   await page.getByRole("region", { name: "Free time" }).locator("button[data-opening]").first().click();
 }
 
@@ -25,15 +27,15 @@ test("booking dropdown arrows have a consistent responsive inset", async ({ page
   const dialog = page.getByRole("dialog", { name: "Schedule meeting" });
   await expect(dialog).toHaveAttribute("data-connect-type-scale", "page");
   const titleHeading = dialog.getByRole("heading", { name: "Schedule meeting" });
-  await expect(titleHeading).toHaveCSS("font-size", "20px");
+  await expect(titleHeading).toHaveCSS("font-size", "16px");
   await expect(titleHeading).toHaveCSS("font-weight", "600");
-  await expect(titleHeading).toHaveCSS("line-height", "28px");
+  await expect(titleHeading).toHaveCSS("line-height", "24px");
   await expect(dialog.getByRole("button", { name: "Schedule meeting" })).toHaveCSS("font-weight", "550");
   await expect(dialog.getByPlaceholder("Project planning meeting").locator("..")).toHaveCSS("font-size", "14px");
   for (const width of [320, 393, 480, 481, 620, 621, 767, 768, 1440]) {
     await page.setViewportSize({ width, height: 950 });
     await page.screenshot({ animations: "disabled" });
-    for (const label of ["Calendar account and destination", "Duration", "Where"]) {
+    for (const label of ["Calendar", "Where"]) {
       const select = dialog.getByRole("combobox", { name: label, exact: true });
       await select.scrollIntoViewIfNeeded();
       await expect(select).toHaveCSS("font-family", /Google Sans Flex/);
@@ -59,12 +61,10 @@ test("booking dropdown arrows have a consistent responsive inset", async ({ page
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   }
-  await chooseBookingOption(page, dialog, "Calendar account and destination", /qa-work@example\.com/);
-  await chooseBookingOption(page, dialog, "Duration", "30 min");
+  await chooseBookingOption(page, dialog, "Calendar", /qa-work@example\.com/);
   await chooseBookingOption(page, dialog, "Where", "In person");
   await expect(dialog.getByLabel("Location", { exact: true })).toBeVisible();
-  await expect(dialog.getByRole("combobox", { name: "Duration" })).toHaveText("30 min");
-  await expect(dialog.locator("p").filter({ hasText: "qa-work@example.com" })).toBeVisible();
+  await expect(dialog.getByRole("combobox", { name: "Calendar", exact: true })).toContainText("qa-work@example.com");
   for (const width of [393, 1440]) {
     await page.setViewportSize({ width, height: 950 });
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `calendar-booking-dropdowns-${testInfo.project.name}-${width}.png`) });
@@ -128,10 +128,10 @@ test("Schedule books account B in one click and refreshes its event and free tim
   await chooseAccount(page, "qa-work@example.com");
   await openFirstSlot(page);
   const dialog = page.getByRole("dialog", { name: "Schedule meeting" });
-  await expect(dialog.getByLabel("Calendar account and destination")).toHaveCount(0);
+  await expect(dialog.getByRole("combobox", { name: "Calendar", exact: true })).toHaveCount(0);
   await expect(dialog.getByRole("combobox", { name: "Time zone" })).toHaveCount(0);
   await expect.poll(() => dialog.locator("[data-photo-source=hussh] img").evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
-  await expect(dialog.getByRole("combobox", { name: "Duration" })).toHaveText("30 min");
+  await expect(dialog.getByRole("combobox", { name: "End" })).toBeVisible();
   // The full-width date sits above Start on mobile, and both remain inside the dialog.
   const dialogBox = (await dialog.boundingBox())!;
   const dateBox = (await dialog.getByLabel("Date", { exact: true }).boundingBox())!;
@@ -139,8 +139,9 @@ test("Schedule books account B in one click and refreshes its event and free tim
   expect(dateBox.y + dateBox.height).toBeLessThanOrEqual(startBox.y);
   expect(startBox.x + startBox.width).toBeLessThanOrEqual(dialogBox.x + dialogBox.width);
   await dialog.getByLabel("Title").fill("Bug Bash");
-  await dialog.getByLabel("Guests", { exact: true }).fill("guest@example.com");
-  await dialog.getByRole("button", { name: "Add" }).click();
+  await dialog.getByRole("button", { name: "Add guests" }).click();
+  await dialog.getByRole("combobox", { name: "Add guests" }).fill("guest@example.com");
+  await dialog.getByRole("combobox", { name: "Add guests" }).press("Enter");
   const schedule = dialog.getByRole("button", { name: "Schedule meeting", exact: true });
   const mobileBounds = (await dialog.boundingBox())!;
   expect(mobileBounds.x).toBeGreaterThanOrEqual(0);
@@ -168,8 +169,9 @@ for (const width of [320, 393]) {
     const dialog = page.getByRole("dialog", { name: "Schedule meeting" });
     await expect.poll(() => dialog.evaluate(element => element.getAnimations().filter(animation => animation.playState === "running").length)).toBe(0);
     const guest = `${"calendar-guest-".repeat(4)}@a-long-guest-domain.example.test`;
-    await dialog.getByLabel("Guests", { exact: true }).fill(guest);
-    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await dialog.getByRole("button", { name: "Add guests" }).click();
+    await dialog.getByRole("combobox", { name: "Add guests" }).fill(guest);
+    await dialog.getByRole("combobox", { name: "Add guests" }).press("Enter");
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     const body = dialog.locator("[data-calendar-booking-body]");
     const actions = dialog.locator("[data-calendar-booking-actions]");
@@ -194,7 +196,7 @@ for (const width of [320, 393]) {
       expect(frame.y).toBeGreaterThanOrEqual(16);
       expect(frame.y + frame.height).toBeLessThanOrEqual(620 - keyboardHeight);
       await assertHitTarget(dialog.getByRole("button", { name: `Remove ${guest}` }));
-      await dialog.getByText("Description (optional)", { exact: true }).click();
+      await dialog.getByRole("button", { name: /^(Add description|Description)$/ }).click();
       await dialog.locator("textarea").fill("Meeting notes.\n".repeat(12));
       await assertHitTarget(dialog.locator("textarea"));
       const lastField = (await dialog.locator("textarea").boundingBox())!;
@@ -206,14 +208,14 @@ for (const width of [320, 393]) {
       await body.evaluate(element => { element.scrollTop = 0; });
       expect((await header.boundingBox())!.y).toBe(headerBeforeScroll.y);
       expect((await actions.boundingBox())!.y).toBe(actionsBeforeScroll.y);
-      for (const field of [dialog.getByLabel("Date", { exact: true }), dialog.getByLabel("Start", { exact: true }), dialog.getByLabel("Duration")]) {
+      for (const field of [dialog.getByLabel("Date", { exact: true }), dialog.getByLabel("Start", { exact: true }), dialog.getByLabel("End", { exact: true })]) {
         await assertHitTarget(field);
         const box = (await field.boundingBox())!;
         expect(box.x).toBeGreaterThanOrEqual(frame.x);
         expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width);
       }
       expect(await body.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-      await dialog.getByText("Description (optional)", { exact: true }).click();
+      await dialog.getByRole("button", { name: /^(Add description|Description)$/ }).click();
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `calendar-booking-short-${width}.png`) });

@@ -113,7 +113,7 @@ for (const width of [390, 1440]) {
     for (const event of ["QA Design Review", "QA Client Call", "QA Project Focus"]) await expect(page.getByRole("button", { name: new RegExp(`^${event}`) })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.getByRole("button", { name: /^QA Design Review/ }).click();
-    await page.getByRole("button", { name: "Resolve these overlaps" }).click();
+    await page.getByRole("button", { name: "Decline with a note" }).click();
     await page.getByRole("button", { name: "Keep this instead" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("checkbox").check();
@@ -508,7 +508,7 @@ for (const width of [390, 820, 1200]) {
         const toggle = page.getByRole("button", { name: "Find free time" });
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
         await toggle.click();
-        await expect(page.getByText("All calendars checked")).toBeVisible();
+        await expect(page.getByRole("group", { name: "Meeting length" })).toBeVisible();
         await page.getByRole("button", { name: /^QA Design Review/ }).click();
         const dialog = page.getByRole("dialog");
         await dialog.getByRole("button", { name: "View brief" }).click();
@@ -809,9 +809,14 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
   await review.getByRole("button", { name: "Schedule", exact: true }).click();
   const booking = page.getByRole("dialog", { name: "Schedule meeting", exact: true });
   await expect(booking).toHaveAttribute("data-connect-type-scale", "page");
-  await expect(booking.getByRole("combobox", { name: "Duration" })).toHaveText("60 min");
+  // The chosen hour arrives as an end one hour after the start.
+  const minutes = async (name: string) => {
+    const [, hour, minute, half] = /(\d+):(\d+) (AM|PM)/.exec(await booking.getByRole("combobox", { name }).inputValue())!;
+    return (Number(hour) % 12 + (half === "PM" ? 12 : 0)) * 60 + Number(minute);
+  };
+  expect(((await minutes("End")) - (await minutes("Start")) + 1440) % 1440).toBe(60);
   await expect(booking.getByRole("heading", { name: "Schedule meeting" })).toBeVisible();
-  await expect(booking.getByRole("heading", { name: "Schedule meeting" })).toHaveCSS("line-height", "28px");
+  await expect(booking.getByRole("heading", { name: "Schedule meeting" })).toHaveCSS("line-height", "24px");
   await booking.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(booking).toBeHidden();
 

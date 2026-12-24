@@ -33,6 +33,10 @@ export type CalendarBoardBookingInput = {
   meetingType: "google_meet" | "external_link" | "in_person" | "phone";
   reviewFirst?: boolean;
   change?: { kind: "reschedule" | "cancel"; id: string; calendarId: string; date: string };
+  /** The fields an edit changed besides the time. Anything left out stays as it is in Google. */
+  edits?: { title?: string; description?: string; location?: string; attendees?: string[] };
+  /** The time is unchanged: send only the edited fields, so an existing overlap never blocks a new title. */
+  keepTime?: boolean;
   cancelReason?: string;
   meetingLink: string;
   location: string;
@@ -76,7 +80,8 @@ async function reviewPrivateBooking(params: CalendarBoardBookingInput): Promise<
       time_zone: params.timeZone,
       ...(change ? {
         event_ref: change.id, event_date: change.date,
-        ...(change.kind === "cancel" ? { cancel_reason: params.cancelReason } : { start_at: params.startAt, end_at: params.endAt }),
+        ...(change.kind === "cancel" ? { cancel_reason: params.cancelReason }
+          : { ...(params.keepTime ? {} : { start_at: params.startAt, end_at: params.endAt }), ...params.edits }),
       } : {
         title: params.title, start_at: params.startAt, end_at: params.endAt, attendees: params.attendees,
         description: params.description, meeting_type: params.meetingType, meeting_link: params.meetingLink, location: params.location,
@@ -110,9 +115,9 @@ export function boardBookingPayload(params: Omit<CalendarBoardBookingInput, "vau
       return {
         user_id: params.userId, account_id: params.accountId, action: change.kind,
         event_id: change.id, calendar_id: change.calendarId, time_zone: params.timeZone, send_updates: true,
-        ...(change.kind === "cancel" ? { cancel_reason: params.cancelReason } : {
+        ...(change.kind === "cancel" ? { cancel_reason: params.cancelReason } : params.keepTime ? { ...params.edits } : {
           booking_source: "board", named_conflicts: true, checked_account_ids: params.checkedAccountIds,
-          selected_date: params.selectedDate, start_at: params.startAt, end_at: params.endAt,
+          selected_date: params.selectedDate, start_at: params.startAt, end_at: params.endAt, ...params.edits,
         }),
       };
     }

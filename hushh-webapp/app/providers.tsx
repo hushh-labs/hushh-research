@@ -96,6 +96,7 @@ import { AgentDockProvider } from "@/components/agent/agent-dock";
 import { AmbientChromeController } from "@/components/app-ui/ambient-chrome-mask";
 import { resolveRiaRouteTabSet } from "@/lib/navigation/top-shell-tabs";
 import { Toaster } from "@/components/ui/sonner";
+import { CalendarReminderHost } from "@/components/calendar/calendar-reminder-host";
 import { StatusBarManager } from "@/components/status-bar-manager";
 import { KeyboardInsetManager } from "@/components/keyboard-inset-manager";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -263,6 +264,7 @@ const AppDomainProviders = memo(function AppDomainProviders({
               <AccountLifecycleStepBridge />
               <NativePrivateGoogleConnectorHandoff />
               <LiveActivityBridge />
+              <CalendarReminderHost />
             </AgentRuntimeStateProvider>
           </OneLocationInteractionSurfaceProvider>
           </PrivateMailSessionProvider>

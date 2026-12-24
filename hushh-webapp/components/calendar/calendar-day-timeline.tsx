@@ -2,6 +2,9 @@
 
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
+import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { ownsMeeting } from "@/lib/calendar/calendar-meeting-reply";
 import { declineLabel } from "@/lib/calendar/calendar-decline-label";
 import { meetingPhase, occurrenceKey, overlappingEvents, rangeLabel, type MeetingPhase } from "@/lib/calendar/calendar-schedule-model";
 import { ACCOUNT_DOTS, accountSlot, hourLabel, timelineFocusMinute, timelineScrollTop, type TimelineBlock, type TimelineLayout, type TimelineVariant } from "@/lib/calendar/calendar-timeline-model";
@@ -31,10 +34,12 @@ function blockFacts({ event, events, account, now, zone, nextKey, multiAccount, 
   return { label, status };
 }
 
-function Block({ block, startHour, hours, events, accounts, accountIds, now, zone, nextKey, multiAccount, selected, onOpen }: {
+function Block({ block, startHour, hours, events, accounts, accountIds, now, zone, nextKey, multiAccount, selected, onOpen, onRemove, canRemove }: {
   block: TimelineBlock; startHour: number; hours: number; events: CalendarEventSummary[]; accounts: CalendarBoardAccount[]; accountIds: string[]; now: number; zone: string;
   nextKey: string | null; multiAccount: boolean; selected: boolean;
   onOpen: (event: CalendarEventSummary, trigger: HTMLButtonElement) => void;
+  onRemove?: (event: CalendarEventSummary) => Promise<void>;
+  canRemove?: (event: CalendarEventSummary) => boolean;
 }) {
   const { event } = block;
   const phase = meetingPhase(event, now);
@@ -46,19 +51,33 @@ function Block({ block, startHour, hours, events, accounts, accountIds, now, zon
   const range = rangeLabel(Date.parse(event.start!.dateTime!), Date.parse(event.end!.dateTime!), zone);
   const width = 100 / block.lanes;
   const { label, status } = blockFacts({ event, events, account, now, zone, nextKey, multiAccount, phase });
-  return <li className={styles.item} data-stack={block.lanes > 1 && block.minutes >= 55 || undefined} data-event={occurrenceKey(event)} data-phase={phase} data-variant={variant} data-selected={selected || undefined}
-    data-ended={phase === "ended" || undefined} data-declined={dimmed || undefined}
-    style={{
+  const rowProps = {
+    "data-stack": block.lanes > 1 && block.minutes >= 55 || undefined, "data-event": occurrenceKey(event), "data-phase": phase, "data-variant": variant,
+    "data-selected": selected || undefined, "data-ended": phase === "ended" || undefined, "data-declined": dimmed || undefined,
+    style: {
       top: `${(block.startMinute - startHour * 60) / (hours * 60) * 100}%`, height: `${block.minutes / (hours * 60) * 100}%`,
       left: `calc(${block.lane * width}% + var(--tl-gutter))`, width: `calc(${width}% - var(--tl-gutter) - 2px)`,
       "--dot": ACCOUNT_DOTS[accountSlot(accountIds, event.account_id)],
-    } as React.CSSProperties}>
-    <button type="button" className={styles.block} aria-haspopup="dialog" aria-pressed={selected} title={[multiAccount ? event.account_email : "", status].filter(Boolean).join(" · ") || undefined}
-      aria-label={label} onClick={click => onOpen(event, click.currentTarget)}>
-      <strong className={styles.title}>{event.title?.trim() || "Untitled meeting"}</strong>
-      <span className={styles.meta}><span className={styles.range}>{range}</span>{status ? <span className={styles.status}>{status}</span> : null}</span>
-    </button>
+    } as React.CSSProperties,
+  };
+  const name = event.title?.trim() || "Untitled meeting";
+  const tooltip = [multiAccount ? event.account_email : "", status].filter(Boolean).join(" · ") || undefined;
+  const content = <>
+    <strong className={styles.title}>{name}</strong>
+    <span className={styles.meta}><span className={styles.range}>{range}</span>{status ? <span className={styles.status}>{status}</span> : null}</span>
     {multiAccount && <i className={styles.dot} aria-hidden="true" />}
+  </>;
+  // Swipe or hold, as in Feed: one way removes (after asking), the other keeps the meeting as it is.
+  if (onRemove && canRemove?.(event)) {
+    const own = ownsMeeting(event, email);
+    return <SwipeKeepRemoveRow className={styles.item} surfaceClassName={styles.block} rowProps={rowProps} label={label}
+      surfaceProps={{ title: tooltip, "aria-haspopup": "dialog", "aria-pressed": selected }} onOpen={trigger => onOpen(event, trigger)}
+      confirmTitle={own ? "Cancel this meeting?" : "Decline this meeting?"} confirmDetail={`${name}, ${range}`} confirmAction={own ? "Cancel meeting" : "Decline"}
+      onRemove={() => onRemove(event)} onKeep={() => morphyToast.success("Kept.")}>{content}</SwipeKeepRemoveRow>;
+  }
+  return <li className={styles.item} {...rowProps}>
+    <button type="button" className={styles.block} aria-haspopup="dialog" aria-pressed={selected} title={tooltip}
+      aria-label={label} onClick={click => onOpen(event, click.currentTarget)}>{content}</button>
   </li>;
 }
 
@@ -84,10 +103,12 @@ export function CalendarDayTimelineSkeleton() {
   </div>;
 }
 
-export function CalendarDayTimeline({ layout, accounts, accountIds, now, zone, date, today, nextKey, multiAccount, selectedKey, onOpen, emptyText }: {
+export function CalendarDayTimeline({ layout, accounts, accountIds, now, zone, date, today, nextKey, multiAccount, selectedKey, onOpen, onRemove, canRemove, emptyText }: {
   layout: TimelineLayout; accounts: CalendarBoardAccount[]; accountIds: string[]; now: number; zone: string; date: string; today: string; nextKey: string | null;
   multiAccount: boolean; selectedKey: string | null; emptyText: string;
   onOpen: (event: CalendarEventSummary, trigger: HTMLButtonElement) => void;
+  onRemove?: (event: CalendarEventSummary) => Promise<void>;
+  canRemove?: (event: CalendarEventSummary) => boolean;
 }) {
   const { startHour, endHour, blocks } = layout;
   const hours = endHour - startHour;
@@ -117,7 +138,7 @@ export function CalendarDayTimeline({ layout, accounts, accountIds, now, zone, d
           {layout.nowOffset !== null ? <div className={styles.now} style={{ top: `${layout.nowOffset}%` }} data-now-line aria-hidden="true"><i /></div> : null}
           <ol className={styles.blocks} aria-label="Meetings">
             {blocks.map(block => <Block key={block.key} block={block} startHour={startHour} hours={hours} events={events} accounts={accounts} accountIds={accountIds} now={now} zone={zone}
-              nextKey={nextKey} multiAccount={multiAccount} selected={selectedKey === block.key} onOpen={onOpen} />)}
+              nextKey={nextKey} multiAccount={multiAccount} selected={selectedKey === block.key} onOpen={onOpen} onRemove={onRemove} canRemove={canRemove} />)}
           </ol>
         </div>
       </div>

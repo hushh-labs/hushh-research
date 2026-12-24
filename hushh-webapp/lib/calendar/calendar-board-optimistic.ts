@@ -30,3 +30,20 @@ export function applyConfirmedChange(
   });
   return touched ? { ...board, accounts } : board;
 }
+
+/** The owner's Yes, No or Maybe, shown on the day at once. The re-read that follows replaces it. */
+export function applyReply(
+  board: CalendarBoardDay,
+  reply: { accountId: string; eventId: string; email: string; answer: "accepted" | "declined" | "tentative" },
+): CalendarBoardDay {
+  const email = reply.email.toLowerCase();
+  const accounts = board.accounts.map(account => account.account_id !== reply.accountId ? account : {
+    ...account,
+    events: account.events.map(event => event.id !== reply.eventId ? event : {
+      ...event,
+      self_response: reply.answer,
+      attendees: event.attendees?.map(guest => guest.email?.toLowerCase() === email ? { ...guest, response_status: reply.answer } : guest),
+    } as CalendarEventSummary),
+  });
+  return { ...board, accounts };
+}

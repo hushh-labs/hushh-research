@@ -3,8 +3,12 @@
 import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { CalendarFollowupsService, FollowupRequestError } from "@/lib/services/calendar-followups-service";
 import presentationStyles from "./calendar-presentation.module.css";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Calendar as CalendarIcon, ChevronDown, ChevronUp } from "@/components/icons";
+import { CalendarTimeField, minutesOf, timeOfMinutes } from "./calendar-time-field";
+import { CalendarGuestPicker, guestEmail } from "./calendar-guest-picker";
+import { zoneAbbreviation } from "@/lib/calendar/calendar-insights-library-model";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -14,7 +18,7 @@ import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner }
 import { trackEvent } from "@/lib/observability/client";
 import type { EventResult } from "@/lib/observability/events";
 import type { CalendarBoardBookingInput, CalendarBoardBookingReview } from "@/lib/calendar/calendar-board-booking";
-import { bookingDefaultDuration, bookingInstant, bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
+import { bookingInstant, bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
@@ -34,27 +38,42 @@ export type BookingOpening = CalendarOpening & {
   personal?: boolean;
   /** A cancellation reason the owner already wrote in the inspector. */
   cancelReason?: string;
+  /** What the meeting says now. Present when the owner is editing it, so only what they change is sent. */
+  original?: { title: string; description: string; location: string; attendees: string[] };
 };
 type Draft = {
-  accountId: string; title: string; date: string; time: string; duration: 15 | 30 | 45 | 60;
+  accountId: string; title: string; date: string; time: string; end: string;
   timeZone: string; guests: string[]; description: string;
   meetingType: CalendarBoardBookingInput["meetingType"]; meetingLink: string; location: string;
 };
 
+/** The length a new meeting opens with: the slot that was picked when it is a meeting's length, else 30 minutes. */
+function openingMinutes(opening: BookingOpening): number {
+  const minutes = Math.round((Date.parse(opening.end_at) - Date.parse(opening.start_at)) / 60_000);
+  return opening.change || (minutes >= 5 && minutes <= 180) ? minutes : 30;
+}
+
+/** An end at or before the start only makes sense when it is midnight, which closes that day. */
+function lengthOf(draft: { time: string; end: string }): number {
+  const start = minutesOf(draft.time), end = minutesOf(draft.end);
+  if (start === null || end === null) return 0;
+  return (end === 0 ? 1440 : end) - start;
+}
+
 function initialDraft(opening: BookingOpening, timeZone: string): Draft {
   const local = bookingLocalFields(opening.start_at, timeZone);
+  const original = opening.original;
   return {
-    accountId: opening.accountId || "", title: opening.titleHint || "", date: local.date, time: local.time,
-    duration: bookingDefaultDuration(opening), timeZone: calendarTimeZone(timeZone), guests: [], description: "",
+    accountId: opening.accountId || "", title: original?.title ?? opening.titleHint ?? "", date: local.date, time: local.time,
+    end: timeOfMinutes((minutesOf(local.time) ?? 0) + openingMinutes(opening)), timeZone: calendarTimeZone(timeZone),
+    guests: original?.attendees ?? [], description: original?.description ?? "",
     // A call with no number adds nothing to the event, so it stays a plain entry.
-    meetingType: opening.personal ? "phone" : "google_meet", meetingLink: "", location: "",
+    meetingType: opening.personal ? "phone" : "google_meet", meetingLink: "", location: original?.location ?? "",
   };
 }
 
-function emailAddress(value: string) {
-  const email = value.trim().toLowerCase();
-  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) && email.length <= 320 ? email : null;
-}
+const sameGuests = (left: string[], right: string[]) =>
+  left.length === right.length && left.every(email => right.includes(email));
 
 export function CalendarBookingDialog({ opening, accounts, people, accountPeople, userId, token, getIdToken, timeZone, alternatives, privateOwner = false, clashFor, onClose, onConfirmed, onConflict, onRequireWrite }: {
   opening: BookingOpening;
@@ -77,7 +96,10 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
   const [draft, setDraft] = useState(() => initialDraft(opening, timeZone));
   const change = opening.change;
   const cancelling = change?.kind === "cancel";
-  const title = cancelling ? "Cancel meeting" : change ? "Move meeting" : opening.personal ? "Add to calendar" : "Schedule meeting";
+  const original = change?.kind === "reschedule" ? opening.original : undefined;
+  const title = cancelling ? "Cancel meeting" : original ? "Edit meeting" : change ? "Move meeting" : opening.personal ? "Add to calendar" : "Schedule meeting";
+  const [guestsOpen, setGuestsOpen] = useState(false);
+  const [descriptionOpen, setDescriptionOpen] = useState(false);
   const [reason, setReason] = useState(opening.cancelReason ?? "");
   const [review, setReview] = useState<{ value: CalendarBoardBookingReview; accountKey: string; token: string | null; epoch: ReturnType<typeof snapshotVaultSessionEpoch> } | null>(null);
   const [liveAlternatives, setLiveAlternatives] = useState<CalendarOpening[]>([]);
@@ -92,7 +114,6 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
   const [guestInput, setGuestInput] = useState("");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const contactsId = useId();
   const account = accounts.find(item => item.account_id === draft.accountId);
   const accountEmail = account?.google_email || "Google account";
   const accountPhoto = verifiedCalendarAccountPhoto(account, accountEmail, accountPeople);
@@ -109,13 +130,6 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
   const close = () => { if (!busyRef.current) onClose(); };
   useBackLayer(opening.personal ? ROUTES.GMAIL : ROUTES.CALENDAR, 2, () => { close(); return true; });
 
-  const addGuest = () => {
-    const email = emailAddress(guestInput);
-    if (!email) { setError("Enter a valid guest email address."); return; }
-    if (!draft.guests.includes(email)) edit({ guests: [...draft.guests, email] });
-    setGuestInput("");
-  };
-  const contacts = [...people].filter(([, person]) => person.userId !== userId);
   const checkedAlternatives = alternatives.filter(window => {
     if (Date.parse(window.start_at) <= Date.now()) return false;
     try { return bookingLocalFields(window.start_at, draft.timeZone).date === draft.date; }
@@ -127,7 +141,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
     try {
       const zone = calendarTimeZone(draft.timeZone);
       const start = Date.parse(bookingInstant(draft.date, draft.time, zone));
-      return clashFor({ start, end: start + draft.duration * 60_000 }, draft.date, zone) ?? [];
+      return clashFor({ start, end: start + lengthOf(draft) * 60_000 }, draft.date, zone) ?? [];
     } catch { return []; }
   })();
   const displayTime = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: draft.timeZone });
@@ -142,7 +156,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
     if (!draft.title.trim()) { setError("Enter a meeting title."); return; }
     if (draft.meetingType === "external_link" && !draft.meetingLink.trim()) { setError("Enter your existing meeting link."); return; }
     if (draft.meetingType === "in_person" && !draft.location.trim()) { setError("Enter the in-person location."); return; }
-    const pendingGuest = guestInput.trim() ? emailAddress(guestInput) : null;
+    const pendingGuest = guestInput.trim() ? guestEmail(guestInput) : null;
     if (guestInput.trim() && !pendingGuest) { setError("Enter a valid guest email address."); return; }
     const guests = pendingGuest ? [...new Set([...draft.guests, pendingGuest])] : draft.guests;
     if (pendingGuest) { setDraft(current => ({ ...current, guests })); setGuestInput(""); }
@@ -150,9 +164,19 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
     const nextZone = calendarTimeZone(draft.timeZone);
     try { startAt = cancelling ? opening.start_at : bookingInstant(draft.date, draft.time, nextZone); }
     catch (failure) { setError(failure instanceof Error ? failure.message : "Choose a valid time."); return; }
-    if (!cancelling && Date.parse(startAt) <= Date.now()) { setError("Choose a future time."); return; }
-    const minutes = change ? (Date.parse(opening.end_at) - Date.parse(opening.start_at)) / 60_000 : draft.duration;
+    const minutes = cancelling ? (Date.parse(opening.end_at) - Date.parse(opening.start_at)) / 60_000 : lengthOf(draft);
+    if (minutes <= 0) { setError("End must be after start."); return; }
     const endAt = new Date(Date.parse(startAt) + minutes * 60_000).toISOString();
+    // Only what changed is sent, so an edit never rewrites the fields the owner left alone.
+    const edits = original ? {
+      ...(draft.title.trim() !== original.title.trim() ? { title: draft.title.trim() } : {}),
+      ...(draft.description.trim() !== original.description.trim() ? { description: draft.description.trim() } : {}),
+      ...(draft.location.trim() !== original.location.trim() ? { location: draft.location.trim() } : {}),
+      ...(sameGuests(guests, original.attendees) ? {} : { attendees: guests }),
+    } : undefined;
+    const keepTime = Boolean(original) && Date.parse(startAt) === Date.parse(opening.start_at) && Date.parse(endAt) === Date.parse(opening.end_at);
+    if (keepTime && !Object.keys(edits ?? {}).length) { setError("Nothing has changed."); return; }
+    if (!cancelling && !keepTime && Date.parse(startAt) <= Date.now()) { setError("Choose a future time."); return; }
     busyRef.current = true;
     setBusy(true);
     setError(null);
@@ -182,7 +206,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         attendees: guests, description: draft.description.trim(), meetingType: draft.meetingType,
         meetingLink: draft.meetingType === "external_link" ? draft.meetingLink.trim() : "",
         location: opening.personal ? "" : draft.meetingType === "phone" ? "Phone" : draft.meetingType === "in_person" ? draft.location.trim() : "",
-        reviewFirst: opening.reviewFirst, change, cancelReason: cancelling ? reason.trim() : undefined,
+        reviewFirst: opening.reviewFirst, change, cancelReason: cancelling ? reason.trim() : undefined, edits, keepTime,
       };
       const idToken = followup ? await getIdToken!() : null;
       if (!current()) return;
@@ -196,7 +220,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         : await GoogleCalendarService.reviewBoardBooking({ ...input, vaultOwnerToken: token ?? "" }));
       if (!current()) return;
       if (proposed.plan.account_id !== draft.accountId ||
-          (!cancelling && (Date.parse(proposed.plan.start_at) !== Date.parse(startAt) ||
+          (!cancelling && !keepTime && (Date.parse(proposed.plan.start_at) !== Date.parse(startAt) ||
           Date.parse(proposed.plan.end_at) !== Date.parse(endAt))) ||
           !(Date.parse(proposed.expires_at) > Date.now())) {
         observe("expected_error");
@@ -212,7 +236,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         onConflict();
         return;
       }
-      if (!review && !followup && (opening.reviewFirst || change)) {
+      if (!review && !followup && !original && (opening.reviewFirst || change)) {
         setReview({ value: proposed, accountKey, token, epoch: vaultEpoch });
         return;
       }
@@ -268,35 +292,51 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
 
   const chooseAlternative = (window: CalendarOpening) => {
     const local = bookingLocalFields(window.start_at, draft.timeZone);
-    edit({ date: local.date, time: local.time, duration: bookingDefaultDuration(window) });
+    edit({ date: local.date, time: local.time, end: timeOfMinutes((minutesOf(local.time) ?? 0) + lengthOf(draft)) });
   };
 
   return <Dialog modal open onOpenChange={open => { if (!open) close(); }}>
     <DialogContent className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
-      <DialogHeader className={styles.header}><DialogTitle className={styles.title}>{title}</DialogTitle><DialogDescription>{change ? draft.title : opening.personal ? "Check the date and time." : "Review the date, time and guests."}</DialogDescription></DialogHeader>
+      <DialogHeader className={styles.header}><DialogTitle className={styles.title}>{title}</DialogTitle><DialogDescription>{original ? (draft.guests.length ? "Guests get an update." : "Change what you need.") : change ? draft.title : opening.personal ? "Check the date and time." : "Review the date, time and guests."}</DialogDescription></DialogHeader>
       <div className={styles.body} data-calendar-booking-body aria-busy={busy}>
       <fieldset className={styles.fields} disabled={busy || Boolean(review)}>
         {cancelling ? <label>Cancellation reason<Input autoFocus value={reason} onChange={event => setReason(event.target.value)} maxLength={240} required /></label> : null}
-        {!change ? <label>Title<Input autoFocus required maxLength={512} value={draft.title} onChange={event => edit({ title: event.target.value })} placeholder="Project planning meeting" disabled={busy} /></label> : null}
-        {!change && opening.scope === "all" ? <label>Calendar account and destination<CalendarSelect value={draft.accountId} onChange={event => edit({ accountId: event.target.value })} disabled={busy}>
-          <option value="">Choose a writable account</option>
+        {!change || original ? <label>Title<span className={styles.titleField}><CalendarIcon aria-hidden /><Input autoFocus required maxLength={512} value={draft.title} onChange={event => edit({ title: event.target.value })} placeholder="Project planning meeting" disabled={busy} /></span></label> : null}
+        {!change && opening.scope === "all" ? <label>Calendar<CalendarSelect value={draft.accountId} onChange={event => edit({ accountId: event.target.value })} disabled={busy}>
+          <option value="">Choose an account</option>
           {accounts.map(item => <option key={item.account_id} value={item.account_id}>{item.google_email || "Google account"}{item.access_level === "manage" ? "" : " · Allow scheduling"}</option>)}
-        </CalendarSelect></label> : null}
-        {account ? <p className={styles.accountIdentity}><CalendarPersonAvatar name={accountEmail} photoUrl={accountPhoto} source="hussh" /><span>{accountEmail}</span></p> : null}
+        </CalendarSelect></label> : account ? <p className={styles.accountIdentity}><CalendarPersonAvatar name={accountEmail} photoUrl={accountPhoto} source="hussh" /><span>{accountEmail}</span></p> : null}
         {account && account.access_level !== "manage" ? <Button variant="outline" disabled={busy} onClick={() => onRequireWrite(account.account_id)}>Allow scheduling</Button> : null}
-        {!cancelling ? <div className={styles.timeGrid}><label>Date<Input type="date" value={draft.date} onChange={event => edit({ date: event.target.value })} disabled={busy} /></label><label>Start<Input type="time" value={draft.time} onChange={event => edit({ time: event.target.value })} disabled={busy} /></label>{!change ? <label>Duration<CalendarSelect value={draft.duration} onChange={event => edit({ duration: Number(event.target.value) as Draft["duration"] })} disabled={busy}><option value={15}>15 min</option><option value={30}>30 min</option><option value={45}>45 min</option><option value={60}>60 min</option></CalendarSelect></label> : null}</div> : null}
-        {liveClashes.length ? <p className={styles.clash} role="status" data-calendar-live-clash>{liveClashes.slice(0, 2).map(item => `Overlaps ${item.title}${item.accountEmail ? ` · ${item.accountEmail}` : ""}`).join(". ")}{liveClashes.length > 2 ? ` and ${liveClashes.length - 2} more` : ""}. Review will not book over it.</p> : null}
-        {!change && !opening.personal ? <><div className={styles.guestField}>
-          <label htmlFor={`${contactsId}-guest`}>Guests</label>
-          <div className={styles.guestEntry}><Input id={`${contactsId}-guest`} type="email" list={contactsId} value={guestInput} onChange={event => setGuestInput(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addGuest(); } }} placeholder="name@example.com" disabled={busy} /><Button type="button" variant="outline" onClick={addGuest} disabled={busy}>Add</Button></div>
-        </div>
-        <datalist id={contactsId}>{contacts.map(([email, person]) => <option key={email} value={email} label={person.displayName || email} />)}</datalist>
-        {draft.guests.length ? <ul className={styles.guests}>{draft.guests.map(email => <li key={email}><span>{email}</span><button type="button" aria-label={`Remove ${email}`} disabled={busy} onClick={() => edit({ guests: draft.guests.filter(value => value !== email) })}>×</button></li>)}</ul> : null}
-        {draft.guests.length > 0 || emailAddress(guestInput) ? <p className={presentationStyles.support}>Guests will receive an invitation.</p> : null}
-        <label>Where<CalendarSelect value={draft.meetingType} onChange={event => edit({ meetingType: event.target.value as Draft["meetingType"] })} disabled={busy}><option value="google_meet">Google Meet</option><option value="external_link">Existing Meet, Zoom, or Teams link</option><option value="phone">Phone</option><option value="in_person">In person</option></CalendarSelect></label>
-        {draft.meetingType === "external_link" ? <label>Meeting link<Input type="url" value={draft.meetingLink} onChange={event => edit({ meetingLink: event.target.value })} placeholder="https://zoom.us/j/123456789" disabled={busy} /></label> : null}
-        {draft.meetingType === "in_person" ? <label>Location<Input value={draft.location} onChange={event => edit({ location: event.target.value })} placeholder="Where to meet" disabled={busy} /></label> : null}
-        <details className={styles.description}><summary>Description (optional)</summary><Textarea maxLength={8000} value={draft.description} onChange={event => edit({ description: event.target.value })} disabled={busy} /></details></> : null}
+        {!cancelling ? <div className={styles.timeGrid}>
+          <label>Date<Input type="date" value={draft.date} onChange={event => edit({ date: event.target.value })} disabled={busy} /></label>
+          {/* A new start keeps the length, so the end moves with it. */}
+          <CalendarTimeField label="Start" value={draft.time} disabled={busy || Boolean(review)} onChange={time => edit({ time, end: timeOfMinutes((minutesOf(time) ?? 0) + Math.max(15, lengthOf(draft))) })} />
+          <CalendarTimeField label="End" value={draft.end} after={draft.time} disabled={busy || Boolean(review)} onChange={end => edit({ end })} />
+        </div> : null}
+        {!cancelling ? <p className={styles.zone}>Times in {zoneAbbreviation(draft.timeZone, Date.parse(opening.start_at)) || draft.timeZone}</p> : null}
+        {liveClashes.length ? <p className={styles.clash} role="status" data-calendar-live-clash>Busy: {liveClashes[0]!.title}{liveClashes.length > 1 ? ` and ${liveClashes.length - 1} more` : ""}</p> : null}
+        {(!change || original) && !opening.personal ? <>
+          <div className={styles.disclosure}>
+            <button type="button" aria-expanded={guestsOpen} onClick={() => setGuestsOpen(value => !value)}>
+              <span>{draft.guests.length ? `${draft.guests.length} ${draft.guests.length === 1 ? "guest" : "guests"}` : "Add guests"}</span>
+              {guestsOpen ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden />}
+            </button>
+            {guestsOpen ? <CalendarGuestPicker guests={draft.guests} onChange={guests => edit({ guests })} people={people} userId={userId} ownerEmail={accountEmail} text={guestInput} onText={setGuestInput} disabled={busy || Boolean(review)} /> : null}
+            {!original && draft.guests.length ? <p className={styles.zone}>Guests get an invite.</p> : null}
+          </div>
+          {original ? <label>Location<Input value={draft.location} onChange={event => edit({ location: event.target.value })} placeholder="Where to meet" disabled={busy} /></label> : <>
+            <label>Where<CalendarSelect value={draft.meetingType} onChange={event => edit({ meetingType: event.target.value as Draft["meetingType"] })} disabled={busy}><option value="google_meet">Google Meet</option><option value="external_link">Existing Meet, Zoom, or Teams link</option><option value="phone">Phone</option><option value="in_person">In person</option></CalendarSelect></label>
+            {draft.meetingType === "external_link" ? <label>Meeting link<Input type="url" value={draft.meetingLink} onChange={event => edit({ meetingLink: event.target.value })} placeholder="https://zoom.us/j/123456789" disabled={busy} /></label> : null}
+            {draft.meetingType === "in_person" ? <label>Location<Input value={draft.location} onChange={event => edit({ location: event.target.value })} placeholder="Where to meet" disabled={busy} /></label> : null}
+          </>}
+          <div className={styles.disclosure}>
+            <button type="button" aria-expanded={descriptionOpen} onClick={() => setDescriptionOpen(value => !value)}>
+              <span>{draft.description ? "Description" : "Add description"}</span>
+              {descriptionOpen ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden />}
+            </button>
+            {descriptionOpen ? <Textarea aria-label="Description" maxLength={8000} value={draft.description} onChange={event => edit({ description: event.target.value })} disabled={busy} /> : null}
+          </div>
+        </> : null}
       </fieldset>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
       {conflicts.length ? <div className={styles.alternatives}><strong>From One</strong><ul className={styles.conflicts}>
@@ -311,7 +351,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         <Button variant="outline" onClick={close} disabled={busy}>{uncertain ? "Close" : "Cancel"}</Button>
         {review ? <Button variant="ghost" disabled={busy} onClick={() => setReview(null)}>Edit</Button> : null}
         <Button onClick={() => void schedule()} disabled={busy || uncertain || !draft.accountId}>
-          {busy ? (review ? (cancelling ? "Cancelling…" : change ? "Moving…" : opening.personal ? "Adding…" : "Scheduling…") : opening.reviewFirst || change ? "Checking Calendar…" : "Scheduling…") : review ? (cancelling ? "Confirm cancellation" : change ? "Confirm move" : opening.personal ? "Add to calendar" : "Confirm meeting") : opening.reviewFirst || change ? "Review" : title}
+          {original ? (busy ? "Saving…" : "Save") : busy ? (review ? (cancelling ? "Cancelling…" : change ? "Moving…" : opening.personal ? "Adding…" : "Scheduling…") : opening.reviewFirst || change ? "Checking Calendar…" : "Scheduling…") : review ? (cancelling ? "Confirm cancellation" : change ? "Confirm move" : opening.personal ? "Add to calendar" : "Confirm meeting") : opening.reviewFirst || change ? "Review" : title}
         </Button>
       </div>
     </DialogContent>

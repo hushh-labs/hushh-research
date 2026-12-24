@@ -1,6 +1,6 @@
 .dialog { --foundation-title2-size: var(--profile-type-dialog-title-size, 28px); --foundation-title2-line: var(--profile-type-dialog-title-line, 36px); --foundation-title2-weight: var(--profile-type-dialog-title-weight, 600); --foundation-title3-size: var(--profile-type-dialog-title-size, 28px); --foundation-title3-line: var(--profile-type-dialog-title-line, 36px); --foundation-title3-weight: var(--profile-type-dialog-title-weight, 600); width: min(calc(100vw - 1.5rem), 36rem); max-height: min(48rem, calc(100dvh - 2rem - var(--app-safe-area-top-effective, 0px) - env(safe-area-inset-bottom, 0px))); overflow: hidden; gap: .8rem; padding: 1.2rem; font-family: var(--font-app-body); }
 .header { flex: none; gap: .2rem; padding-right: 1.5rem; text-align: left; }
-.title { --one-type-title-size: 20px; --one-type-title-line: 28px; --one-type-title-weight: 600; font-size: 20px; line-height: 28px; font-weight: 600; }
+.title { --one-type-title-size: 16px; --one-type-title-line: 24px; --one-type-title-weight: 600; font-size: 16px; line-height: 24px; font-weight: 600; }
 .body { flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: .5rem; }
 .fields { display: grid; min-width: 0; gap: .7rem; }
 .fields label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; min-width: 0; font-size: var(--type-form-label-size); font-weight: var(--type-form-label-weight); color: var(--app-label); line-height: var(--type-form-label-line); }
@@ -34,3 +34,13 @@
 /* A live warning when the typed time overlaps a meeting on any connected calendar. */
 .clash { margin: 0; padding: 8px 10px; border: 1px solid #fde68a; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: var(--one-type-caption-size, 12px); line-height: 1.4; }
 :global(.dark) .clash { border-color: #5c4a17; background: #33290f; color: #fcd34d; }
+
+/* Three sizes on this dialog: 16px title field, 14px controls, 12px captions. */
+.titleField { position: relative; display: block; }
+.titleField > svg { position: absolute; left: 12px; top: 50%; width: 18px; height: 18px; translate: 0 -50%; color: var(--app-accent); pointer-events: none; }
+.fields .titleField input { padding-left: 38px; font-size: 16px; }
+.zone { margin: -.35rem 0 0; font-size: 12px; line-height: 18px; color: var(--app-secondary-label); }
+.disclosure { display: grid; gap: .4rem; min-width: 0; }
+.disclosure > button { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--app-label); font-size: 14px; font-weight: 600; text-align: left; }
+.disclosure > button svg { width: 18px; height: 18px; opacity: .7; }
+.disclosure textarea { field-sizing: fixed; min-height: 6rem; max-height: 10rem; resize: vertical; }
