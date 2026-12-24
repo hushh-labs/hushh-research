@@ -29,8 +29,8 @@ if [[ -z "${BACKEND_URL}" ]]; then
   exit 1
 fi
 
-if ! [[ "${BACKEND_URL}" =~ ^https://[A-Za-z0-9._-]+(:[0-9]+)?(/.*)?$ ]]; then
-  echo "BACKEND_URL must be an https:// origin" >&2
+if ! [[ "${BACKEND_URL}" =~ ^https://[A-Za-z0-9._-]+(:[0-9]+)?/?$ ]]; then
+  echo "BACKEND_URL must be an https:// origin without a path" >&2
   exit 1
 fi
 
