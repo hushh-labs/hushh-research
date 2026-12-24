@@ -132,7 +132,7 @@ class ImageParser:
             portfolio.total_unrealized_gain_loss += h.unrealized_gain_loss
             portfolio.ending_value += h.market_value
 
-        logger.info(f"Image Parser: {len(holdings)} holdings, ${portfolio.ending_value:,.2f}")
+        logger.info("Image Parser: %d holdings", len(holdings))
         return portfolio
 
     def extract_text(self, image_bytes: bytes) -> str:

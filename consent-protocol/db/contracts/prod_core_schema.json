@@ -3955,6 +3955,19 @@
       "last_activity_date",
       "longest_streak"
     ],
+    "one_signup_campaign_attributions": [
+      "bound_at",
+      "first_seen_at",
+      "landing_route",
+      "referral_attribution_id",
+      "referrer_host",
+      "user_id",
+      "utm_campaign",
+      "utm_content",
+      "utm_medium",
+      "utm_source",
+      "utm_term"
+    ],
     "one_voice_conversations": [
       "audio_in_seconds",
       "audio_out_seconds",

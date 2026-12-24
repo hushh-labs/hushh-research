@@ -131,6 +131,7 @@ function ThoughtProcessBody({
         {displayedText.trim() ? (
           <AgentMarkdown
             text={displayedText}
+            isStreaming={isStreaming || animated.tailSettling}
             className="text-[14px] leading-6 text-foreground/90"
           />
         ) : (

@@ -26,6 +26,7 @@ from hushh_mcp.operons.pod_workspace.ring_buffer import (
     DEFAULT_STREAM_RING_BYTES,
     BoundedStreamRingBuffer,
 )
+from hushh_mcp.services.pod_subject_work import ends_on_revoke
 
 TERMINAL_NOT_FOUND = "TERMINAL_NOT_FOUND"
 TERMINAL_OWNER_TAKEOVER_ACTIVE = "TERMINAL_OWNER_TAKEOVER_ACTIVE"
@@ -57,6 +58,7 @@ class _ManagedProcess:
     suppress_model_output: bool
     ended_at_ms: int | None = None
     exit_code: int | None = None
+    subject_id: str = ""
     state: ProcessState = "running"
     reader_tasks: list[asyncio.Task[None]] = field(default_factory=list)
     watchdog_task: asyncio.Task[None] | None = None
@@ -161,6 +163,7 @@ class SandboxProcessSessionManager:
         timeout_seconds: float = 120.0,
         extra_public_env: dict[str, str] | None = None,
         surrogate_env: dict[str, str] | None = None,
+        subject_id: str = "",
     ) -> ProcessSessionSnapshot:
         if actor == "agent" and self.control_mode == "owner":
             raise TerminalSessionRefused(TERMINAL_OWNER_TAKEOVER_ACTIVE, status=409)
@@ -202,6 +205,7 @@ class SandboxProcessSessionManager:
             started_at_ms=int(time.time() * 1000),
             timeout_seconds=max(1.0, min(900.0, float(timeout_seconds))),
             suppress_model_output=(actor == "owner" and self.control_mode == "owner"),
+            subject_id=subject_id,
         )
         session.reader_tasks = [
             asyncio.create_task(self._pump(proc.stdout, session.stdout_ring)),
@@ -222,8 +226,16 @@ class SandboxProcessSessionManager:
             ring.append(chunk)
 
     async def _watch_lifetime(self, session: _ManagedProcess) -> None:
+        stopping: list[asyncio.Task[Any]] = []
+
+        def stop() -> bool:
+            # The process outlives the turn, so ending the turn does not end it.
+            stopping.append(asyncio.create_task(self.stop_process(session.proc_id)))
+            return True
+
         try:
-            rc = await asyncio.wait_for(session.proc.wait(), timeout=session.timeout_seconds)
+            with ends_on_revoke(session.subject_id, stop):
+                rc = await asyncio.wait_for(session.proc.wait(), timeout=session.timeout_seconds)
             for task in session.reader_tasks:
                 await task
             if session.state == "running":
