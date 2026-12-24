@@ -8,6 +8,17 @@
   :global(.profile-pane-scroll-root) .paneGmail,
   :global(.profile-pane-scroll-root) .paneVaultMethods {
     font-family: var(--font-app-body);
+    --type-input-value-size: var(--one-type-body-size);
+  }
+
+  @media (max-width: 767px), (any-pointer: coarse) {
+    :global(.profile-pane-scroll-root) .paneReferrals,
+    :global(.profile-pane-scroll-root) .paneDevices,
+    :global(.profile-pane-scroll-root) .paneAccess,
+    :global(.profile-pane-scroll-root) .paneGmail,
+    :global(.profile-pane-scroll-root) .paneVaultMethods {
+      --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
+    }
   }
 
   :global(.profile-pane-scroll-root) .paneDevices .status {

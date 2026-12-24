@@ -3995,7 +3995,7 @@ function ProfilePageContent({
             variant="none"
             effect="fill"
             showRipple={false}
-            className="h-[52px] w-full rounded-[16px] bg-[color:var(--app-accent)] text-one-label font-semibold text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+            className="min-h-[52px] h-auto w-full whitespace-normal rounded-[16px] bg-[color:var(--app-accent)] py-3 text-one-label font-semibold text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
             onClick={() => {
               setSupportComposerState({ status: "editing" });
               updateProfileView({ panel: null, detail: null }, "replace");
@@ -4106,7 +4106,7 @@ function ProfilePageContent({
             effect="fill"
             showRipple={false}
             loading={sendingSupportMessage}
-            className="mt-5 h-[52px] w-full rounded-[16px] bg-[color:var(--app-accent)] text-one-label font-semibold text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
+            className="mt-5 min-h-[52px] h-auto w-full whitespace-normal rounded-[16px] bg-[color:var(--app-accent)] py-3 text-one-label font-semibold text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
             aria-describedby={
               supportComposerState.status === "error"
                 ? supportSendStatusId

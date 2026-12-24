@@ -287,7 +287,7 @@ function TopShellTabsBody({
               //
               // Wallet joined 2026-12 and no longer has a wider rail of its own:
               // its shell, its top bar and this strip are all the agent column.
-              "h-9 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+              "min-h-11 h-auto w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
             : "h-full w-full",
         )}
         role="tablist"
@@ -316,9 +316,11 @@ function TopShellTabsBody({
               tabIndex={isActive ? 0 : -1}
               className={cn(
                 "relative z-10 flex min-w-0 flex-1 items-center justify-center px-3 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-inset",
-                usesModuleSegmentedTabs ? "h-11 self-center" : "h-full",
+                usesModuleSegmentedTabs ? "min-h-11 h-auto self-center" : "h-full",
                 usesCompactLabels && "px-0.5 sm:px-3",
-                (tabSet.id === "consent" || tabSet.id === "connect-views") && "px-0.5 sm:px-3",
+                tabSet.id === "consent" && "px-0.5 sm:px-3",
+                tabSet.id === "connect-views" &&
+                  "px-1 tracking-[-0.01em] [--type-agent-tab-label-size:0.75rem] sm:px-3 sm:tracking-normal sm:[--type-agent-tab-label-size:0.875rem]",
                 tabSet.id === "calendar" && "px-1 sm:px-3",
               )}
               onPointerDown={(event) => {
@@ -365,8 +367,11 @@ function TopShellTabsBody({
                 className={cn(
                   "ui-text-agent-tab-label relative transition-colors duration-150",
                   tabSet.id === "consent" ? "whitespace-normal overflow-visible text-center" : "truncate",
-                  usesCompactLabels &&
-                    "[--type-agent-tab-label-size:11px] min-[360px]:[--type-agent-tab-label-size:12px] min-[400px]:[--type-agent-tab-label-size:14px] sm:[--type-agent-tab-label-size:15px]",
+                  usesCompactLabels
+                    ? "[--type-agent-tab-label-size:0.6875rem] min-[360px]:[--type-agent-tab-label-size:0.75rem] min-[400px]:[--type-agent-tab-label-size:0.875rem] sm:[--type-agent-tab-label-size:0.875rem]"
+                    : usesModuleSegmentedTabs && tabSet.id !== "connect-views"
+                      ? "[--type-agent-tab-label-size:0.875rem]"
+                      : undefined,
                   usesModuleSegmentedTabs
                     ? isActive
                       ? "font-semibold text-[color:var(--app-accent)]"

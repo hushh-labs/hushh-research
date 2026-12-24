@@ -52,14 +52,25 @@ test.beforeAll(async () => {
     "text-lg",
     "text-xl",
   ]);
-  const connectCss = fs
-    .readFileSync(
-      path.join(root, "packages/morphy/src/ui/connect-type-scale.module.css"),
-      "utf8",
-    )
-    .replace(/^\s*composes:\s*[^;]+;\s*$/gm, "")
-    .replace(/:global\(([^)]+)\)/g, "$1");
-  css = `${baseCss}\n${connectCss}`;
+  const loadCssModule = (relPath: string) =>
+    fs
+      .readFileSync(path.join(root, relPath), "utf8")
+      .replace(/^\s*composes:\s*[^;]+;\s*$/gm, "")
+      .replace(/:global\(([^)]+)\)/g, "$1");
+  const connectCss = loadCssModule("packages/morphy/src/ui/connect-type-scale.module.css");
+  const profileModulesCss = [
+    "components/profile/communication-preferences-pane.module.css",
+    "components/profile/profile-preference-details.module.css",
+    "components/profile/profile-secondary-typography.module.css",
+    "components/profile/profile-your-account.module.css",
+    "components/profile/profile-auxiliary-tabs.module.css",
+    "components/vault/vault-setup-v10.module.css",
+    "app/register-phone/page.module.css",
+    "components/auth/country-picker.module.css",
+  ]
+    .map(loadCssModule)
+    .join("\n");
+  css = `${baseCss}\n${connectCss}\n${profileModulesCss}`;
 });
 
 const FIXTURE_HTML = `<!doctype html>
@@ -111,8 +122,75 @@ const FIXTURE_HTML = `<!doctype html>
       <textarea id="portal-textarea" class="text-[14px]">portal</textarea>
       <div id="portal-ce-true" contenteditable="true" role="textbox" class="text-[15px]">Portal draft</div>
     </div>
+
+    <div class="profile-pane-scroll-root" id="profile-pane-root">
+      <div class="app-page-shell" data-app-density="compact">
+        <div class="paneTypography">
+          <input id="profile-comm-input" data-slot="input" value="style" />
+        </div>
+        <div class="geminiRoot">
+          <input id="profile-gemini-input" data-slot="input" value="key" />
+        </div>
+      </div>
+      <div class="paneReferrals">
+        <input id="profile-referrals-input" class="field" value="code" />
+      </div>
+      <div class="paneEditor">
+        <input id="profile-account-input" value="Name" />
+      </div>
+      <div class="managedContent">
+        <input id="profile-managed-input" value="Email" />
+      </div>
+      <div class="connectors">
+        <div data-social-profile-form>
+          <input id="profile-social-input" value="@handle" />
+        </div>
+        <div data-connector-detail>
+          <input id="profile-connector-input" value="token" />
+        </div>
+      </div>
+      <div class="support">
+        <textarea id="support-message">Need help</textarea>
+      </div>
+    </div>
+
+    <div class="setupDialog">
+      <div data-vault-password-field>
+        <input id="vault-setup-input" type="password" value="secret" />
+      </div>
+    </div>
+
+    <form class="phoneForm">
+      <input id="register-phone-input" data-slot="input-group-control" value="5551234" />
+    </form>
+
+    <div class="surface">
+      <div class="search">
+        <input id="country-search-input" value="US" />
+      </div>
+    </div>
+    <div class="inlinePanel">
+      <div class="inlineSearch">
+        <input id="country-inline-search-input" value="US" />
+      </div>
+    </div>
   </body>
 </html>`;
+
+const PROFILE_AND_FORM_SELECTORS = [
+  "#profile-comm-input",
+  "#profile-gemini-input",
+  "#profile-referrals-input",
+  "#profile-account-input",
+  "#profile-managed-input",
+  "#profile-social-input",
+  "#profile-connector-input",
+  "#support-message",
+  "#vault-setup-input",
+  "#register-phone-input",
+  "#country-search-input",
+  "#country-inline-search-input",
+];
 
 const FLOOR_SELECTORS = [
   "#global-input",
@@ -136,6 +214,7 @@ const FLOOR_SELECTORS = [
   "#portal-select",
   "#portal-textarea",
   "#portal-ce-true",
+  ...PROFILE_AND_FORM_SELECTORS,
 ];
 
 async function mountFixture(page: Page, rootFontSizePx?: number) {
@@ -253,18 +332,31 @@ for (const width of [768, 1280]) {
   });
 }
 
-test("never shrinks larger 20px root Dynamic Type size on mobile and coarse-pointer viewports", async ({
+test("never shrinks larger 20px or 32px (200% zoom) root Dynamic Type size on mobile, coarse-pointer, and desktop viewports", async ({
   browser,
 }) => {
-  for (const vp of [
-    { label: "621px fine", width: 621, height: 800, hasTouch: false, isMobile: false },
-    { label: "844px coarse", width: 844, height: 390, hasTouch: true, isMobile: true },
-  ]) {
-    await withViewport(browser, vp, async (page) => {
-      await mountFixture(page, 20);
-      const { sizes } = await measureFontSizes(page, FLOOR_SELECTORS);
-      for (const sel of FLOOR_SELECTORS) {
-        expect(sizes[sel], `${sel} at ${vp.label} with html=20px`).toBeGreaterThanOrEqual(20);
+  for (const rootPx of [20, 32]) {
+    for (const vp of [
+      { label: "621px fine", width: 621, height: 800, hasTouch: false, isMobile: false },
+      { label: "844px coarse", width: 844, height: 390, hasTouch: true, isMobile: true },
+    ]) {
+      await withViewport(browser, vp, async (page) => {
+        await mountFixture(page, rootPx);
+        const { sizes } = await measureFontSizes(page, FLOOR_SELECTORS);
+        for (const sel of FLOOR_SELECTORS) {
+          expect(sizes[sel], `${sel} at ${vp.label} with html=${rootPx}px`).toBeGreaterThanOrEqual(rootPx);
+        }
+      });
+    }
+    await withViewport(browser, { width: 1280, height: 800, hasTouch: false }, async (page) => {
+      await mountFixture(page, rootPx);
+      const { sizes } = await measureFontSizes(page, PROFILE_AND_FORM_SELECTORS);
+      const expectedDesktopBody = rootPx * 0.875;
+      for (const sel of PROFILE_AND_FORM_SELECTORS) {
+        expect(
+          sizes[sel],
+          `${sel} at 1280px fine with html=${rootPx}px (200% zoom must not freeze at 17px)`,
+        ).toBeCloseTo(expectedDesktopBody, 1);
       }
     });
   }

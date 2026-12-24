@@ -313,13 +313,13 @@
   font-weight: var(--one-type-title-weight);
   line-height: var(--one-type-title-line);
 }
-@media (max-width: 620px) {
+@media (max-width: 767px), (any-pointer: coarse) {
   .workspace {
     --page-inline-gutter-standard: 16px;
   }
   .workspace,
   .circleCreateDetails {
-    --type-input-value-size: var(--one-type-input-mobile-floor);
+    --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
   }
   .workspace :global([data-row-layout="person-compact"]) {
     min-height: 70px;
@@ -332,7 +332,7 @@
   .workspace :global([data-testid="connect-search-row"] input),
   .rosterSearch input,
   .circleSearch input {
-    font-size: var(--one-type-input-mobile-floor);
+    font-size: max(16px, var(--one-type-input-mobile-floor));
   }
 }
 @media (max-width: 350px) {
@@ -558,7 +558,7 @@
   --type-compact-button-label-weight: var(--one-type-action-weight);
   --type-compact-button-label-line: var(--one-type-action-line);
 }
-@media (max-width: 620px) {
+@media (max-width: 767px), (any-pointer: coarse) {
   .utilityAction,
   .utilityLabel {
     --type-compact-button-label-size: var(--one-type-action-size);

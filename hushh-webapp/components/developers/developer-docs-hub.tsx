@@ -314,7 +314,7 @@ function SnippetCard({
         data-slot="developer-code-editor"
         className="min-w-0 max-w-full w-full overflow-hidden rounded-2xl border border-black/30 bg-[#272822] shadow-sm"
       >
-        <div className="flex min-h-10 [@media(pointer:coarse)]:min-h-11 items-center justify-between gap-2 border-b border-white/10 bg-black/15 px-3">
+        <div className="flex min-h-10 [@media(max-width:767px),(any-pointer:coarse)]:min-h-11 items-center justify-between gap-2 border-b border-white/10 bg-black/15 px-3">
           <div className="flex min-w-0 items-center gap-2" aria-hidden="true">
             <span className="size-2 shrink-0 rounded-full bg-[#f92672]" />
             <span className="size-2 shrink-0 rounded-full bg-[#fd971f]" />
@@ -327,7 +327,7 @@ function SnippetCard({
             variant="none"
             effect="fade"
             size="sm"
-            className="size-7 min-h-0 [@media(pointer:coarse)]:size-11 shrink-0 rounded-lg p-0 text-[#f8f8f2]/75 hover:bg-white/10 hover:text-[#f8f8f2]"
+            className="size-7 min-h-0 [@media(max-width:767px),(any-pointer:coarse)]:size-11 shrink-0 rounded-lg p-0 text-[#f8f8f2]/75 hover:bg-white/10 hover:text-[#f8f8f2]"
             onClick={() => copyText(code, copyLabel)}
             aria-label={`Copy ${copyLabel}`}
             title={`Copy ${copyLabel}`}

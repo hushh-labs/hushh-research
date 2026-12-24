@@ -1,6 +1,16 @@
 /* Delegate Profile communication preferences to the single-source
    16 / 14 / 12 --one-type-* scale. */
 @layer base {
+  :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"]) .paneTypography {
+    --type-input-value-size: var(--one-type-body-size);
+  }
+
+  @media (max-width: 767px), (any-pointer: coarse) {
+    :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"]) .paneTypography {
+      --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
+    }
+  }
+
   :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"]) .paneTypography :global([data-slot="settings-group-heading"]) {
     color: var(--ios-account-secondary-label) !important;
     font-family: var(--font-app-body) !important;
