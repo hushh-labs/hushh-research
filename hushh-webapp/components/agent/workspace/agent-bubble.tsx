@@ -1193,7 +1193,7 @@ export const AgentBubble = memo(function AgentBubble({
                     <AgentMarkdown
                       text={assistantText}
                       isStreaming={!isUser && (writing || animated.tailSettling)}
-                      onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                      onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
                     />
                     <MemoryRemovalLines lines={memoryRemovals} />
                     {hoverResponseActionsNode}
@@ -1214,7 +1214,7 @@ export const AgentBubble = memo(function AgentBubble({
                 <AgentMarkdown
                   text={assistantText}
                   isStreaming={!isUser && (writing || animated.tailSettling)}
-                  onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                  onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
                 />
               </div>
               <MemoryRemovalLines lines={memoryRemovals} />
