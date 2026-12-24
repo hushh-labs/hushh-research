@@ -94,12 +94,32 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await mountBrowserFixtureModule(page, script);
       await awaitProductFont(page);
 
+      // Start on blank space near the bottom, outside any list row.
+      const pager = page.locator('[data-swipe-views-root="true"]').first();
+      await expect.poll(async () => {
+        const box = await pager.boundingBox({ timeout: 2000 });
+        return box ? box.y + box.height : 0;
+      }).toBeGreaterThanOrEqual(height - 64);
+      const bounds = (await pager.boundingBox())!;
+      if (device === "iphone") {
+        expect(bounds.x).toBeCloseTo(0, 0);
+        expect(bounds.width).toBeCloseTo(width, 0);
+      }
+      const y = Math.min(height - 16, bounds.y + bounds.height - 12);
+      await page.mouse.move(bounds.x + bounds.width - 6, y);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + bounds.width * 0.15, y, { steps: 10 });
+      await page.mouse.up();
+      await expect(page.getByTestId("memory-vault-tab")).toBeVisible();
+      await page.getByRole("tab", { name: "Files" }).click();
+      await expect(page.getByTestId("memory-vault-tab")).toHaveCount(0);
+
       // Files is the default tab, beside Vault & Secrets, across the content width.
-      const files = page.getByRole("radio", { name: "Files" });
-      const vault = page.getByRole("radio", { name: "Vault & Secrets" });
-      await expect(files).toHaveAttribute("aria-checked", "true");
+      const files = page.getByRole("tab", { name: "Files" });
+      const vault = page.getByRole("tab", { name: "Vault & Secrets" });
+      await expect(files).toHaveAttribute("aria-selected", "true");
       // The canonical 36px segmented strip, the same as every other tab strip.
-      const strip = page.getByRole("radiogroup", { name: "Memory sections" });
+      const strip = page.getByRole("tablist", { name: "Memory sections" });
       expect((await strip.boundingBox())!.height).toBeGreaterThanOrEqual(35.5);
       for (const tab of [files, vault]) await expectInsideViewport(page, tab);
       // The first screen is the owner's real memory: core files, then only the
@@ -160,14 +180,14 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       // Vault & Secrets hosts the real Vault list under this one tab strip.
       await page.goto("http://localhost/one/pkm");
       await mountBrowserFixtureModule(page, script);
-      await page.getByRole("radio", { name: "Vault & Secrets" }).click();
+      await page.getByRole("tab", { name: "Vault & Secrets" }).click();
       const vaultList = page.getByTestId("unified-pkm-vault");
       for (const text of ["example.test", "Synthetic card ····0000", "Synthetic API key"]) {
         await expect(vaultList.getByText(text, { exact: true }).first()).toBeVisible();
       }
       await expect(page.getByTestId("memory-files-tab")).toHaveCount(0);
       await expect(page.locator('[role="tablist"], [role="radiogroup"]')).toHaveCount(1);
-      await expect(page.getByRole("tab")).toHaveCount(0);
+      await expect(page.getByRole("tab")).toHaveCount(2);
       const search = page.getByTestId("vault-search-input");
       const [stripBox, searchBox, addBox] = await Promise.all([
         strip.boundingBox(), search.boundingBox(), page.getByTestId("vault-add-secret-button").boundingBox(),
