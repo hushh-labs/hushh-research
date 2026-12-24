@@ -552,20 +552,20 @@ export function DurationWheelPicker({
           same way, and the pressed button is the single place the state is
           stated. */}
       {openEnded ? null : (
-      <div
-        className="relative mx-auto flex items-center justify-center gap-6"
-        style={{ height: viewportHeight }}
-      >
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 rounded-[12px] border-y border-border/70 bg-muted/40"
-          style={{ height: ITEM_HEIGHT }}
-        />
+      <div className="mx-auto flex flex-col items-center gap-3">
         {/* Unit label sits INLINE, to the right of its column, not in a
             header row above the wheel -- matches iOS's own Timer picker.
             Static/non-scrolling, and deliberately muted rather than styled
             as part of the highlighted selection. */}
-        <div className="flex items-center gap-2">
+        <div
+          className="relative flex w-full items-center justify-center gap-2"
+          style={{ height: viewportHeight }}
+        >
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 rounded-[12px] border-y border-border/70 bg-muted/40"
+            style={{ height: ITEM_HEIGHT }}
+          />
           <WheelColumn
             items={HOURS_VALUES}
             formatLabel={(h) => String(h)}
@@ -582,7 +582,15 @@ export function DurationWheelPicker({
             hours
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div
+          className="relative flex w-full items-center justify-center gap-2"
+          style={{ height: viewportHeight }}
+        >
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 rounded-[12px] border-y border-border/70 bg-muted/40"
+            style={{ height: ITEM_HEIGHT }}
+          />
           <WheelColumn
             items={minuteItems}
             formatLabel={(m) => String(m)}
