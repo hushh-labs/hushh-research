@@ -109,12 +109,14 @@ def test_explicit_ci_control_scripts_are_controller_owned() -> None:
     )
     deletion_inputs = (
         *deletion_tests,
+        "scripts/ci/account-deletion-fence-decision.py",
         "scripts/ci/review_dark_lifecycle.py",
         "scripts/ci/verify_dark_schema.py",
         "scripts/ci/verify_dark_inventory.py",
         "scripts/ci/qualify_dark_lifecycle.py",
         "scripts/ci/verify_stranded_recovery.py",
         "scripts/ci/reconcile_stranded_recovery.py",
+        "scripts/ops/dark_stage_schema.py",
     )
     for path in (
         *deletion_inputs,

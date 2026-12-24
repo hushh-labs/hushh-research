@@ -197,7 +197,7 @@ const ISSUE_COPY: Record<DriveBulkReasonCode, { reason: string; action: string }
   source_changed: { reason: "The file changed after review.", action: "Review it again before sharing." },
   source_not_shareable: { reason: "Your Google account cannot share this file.", action: "Open it in Google Drive and ask its owner or shared drive manager to check sharing permissions." },
   recipient_changed: { reason: "The recipient's Google account changed.", action: "Verify their linked account before making a new request." },
-  connection_changed: { reason: "The Drive connection changed.", action: "Reconnect Drive before making a new request." },
+  connection_changed: { reason: "The Drive connection changed.", action: "Reconnect Google Drive before making a new request." },
   stopped: { reason: "Sharing was stopped.", action: "These files were not shared." },
   sharing_unavailable: { reason: "Sharing is disabled.", action: "Enable Drive sharing before making a new request." },
   date_range_required: { reason: "This request needs exact dates.", action: "Make a new request with a start and end date." },
@@ -282,7 +282,7 @@ function errorCopy(cause: unknown): string {
   if (code === "connection_required")
     return "Connect with this person first, then retry.";
   if (code === "reconnect_required" || code === "connection_changed")
-    return "Reconnect Drive in Connections, then retry.";
+    return "Reconnect Google Drive in Connections, then retry.";
   if (code === "date_range_required")
     return "Ask the requester to send a new request with exact start and end dates.";
   if (code === "request_unavailable")
@@ -2483,7 +2483,7 @@ function UnlockedDocumentReview({
                 ) : null}
               </SettingsGroup>
               <HelperText>
-                Disconnecting Drive doesn&apos;t remove Google access. Other
+                Disconnecting Google Drive doesn&apos;t remove Google access. Other
                 access may remain after removal.
               </HelperText>
         </>

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { StrictMode } from "react";
+import { Activity, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   OnePresenceAvatar,
@@ -360,6 +360,34 @@ describe("One mascot video", () => {
     expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/connected.png");
     expect(view.videos()).toHaveLength(0);
     expect(play).not.toHaveBeenCalled();
+  });
+
+  it("pauses a retained tab without a viewport event and resumes the same video on reveal", async () => {
+    const tab = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}><OnePresenceAvatar state="thinking" /></Activity>
+    );
+    const view = render(tab("visible"));
+    const current = () => view.container.querySelector<HTMLVideoElement>(
+      'video[data-one-presence-artwork="thinking"]',
+    )!;
+    setViewport(true);
+    await advance();
+    const video = current();
+    expect(playing(video)).toBe(true);
+
+    pause.mockClear();
+    play.mockClear();
+    view.rerender(tab("hidden"));
+    await advance();
+    expect(current()).toBe(video);
+    expect(pause).toHaveBeenCalledWith(video);
+    expect(play).not.toHaveBeenCalled();
+
+    view.rerender(tab("visible"));
+    setViewport(true);
+    await advance();
+    expect(current()).toBe(video);
+    expect(playing(video)).toBe(true);
   });
 
   it("pauses every layer while offscreen and resumes only the current pose", async () => {

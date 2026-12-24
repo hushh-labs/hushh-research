@@ -115,6 +115,10 @@ jobs:
       name: production
       deployment: false
     timeout-minutes: 50
+    outputs:
+      play_upload: ${{ steps.play_upload.outcome }}
+      version_name: ${{ steps.versioning.outputs.version_name }}
+      version_code: ${{ steps.versioning.outputs.next_version_code }}
 
     steps:
       - name: Require current-attempt deployment security
@@ -995,3 +999,17 @@ jobs:
             fi
             printf -- '- **Play Console**: [Google Play Console Releases](https://play.google.com/console)\n'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  release-control-center:
+    name: Sync Release Control Center
+    needs: ship
+    if: always()
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/release-control-center-sync.yml
+    with:
+      play_track: ${{ needs.ship.outputs.play_upload == 'success' && inputs.track || '' }}
+      play_version: ${{ needs.ship.outputs.play_upload == 'success' && needs.ship.outputs.version_name || '' }}
+      play_version_code: ${{ needs.ship.outputs.play_upload == 'success' && needs.ship.outputs.version_code || '' }}

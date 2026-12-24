@@ -49,7 +49,7 @@ export type PendingEmailDraftContext = {
 
 export function buildPendingEmailDraftContext(
   draft: EmailDraft | null,
-  sourceBoundEnvelope: { to: string; subject: string } | null,
+  sourceBoundEnvelope: { to: string; cc?: string; subject: string } | null,
   sourceBound: boolean,
   /** Maps a reply reference to its newest renewal, if Mail has renewed it. */
   currentSourceMailRef: (ref: string) => string = (ref) => ref,
@@ -62,7 +62,7 @@ export function buildPendingEmailDraftContext(
       !/^rs1\.[A-Za-z0-9_-]{16,2044}$/.test(draft.sourceMailRef))) return null;
   const context: PendingEmailDraftContext = {
     to: (sourceBound ? sourceBoundEnvelope?.to ?? "" : draft.to).trim(),
-    cc: sourceBound ? "" : draft.cc.trim(),
+    cc: (sourceBound ? sourceBoundEnvelope?.cc ?? "" : draft.cc).trim(),
     bcc: sourceBound ? "" : draft.bcc.trim(),
     subject: (sourceBound ? sourceBoundEnvelope?.subject ?? "" : draft.subject).trim(),
     body: draft.body.trim(),

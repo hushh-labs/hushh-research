@@ -16,7 +16,7 @@ describe("ConsentSharingRevokeDialog", () => {
 
     expect(screen.getByText("Stop sharing with Alex?")).toBeInTheDocument();
     expect(
-      screen.getByText(/They lose this access right away\./),
+      screen.getByText(/You have 5 seconds to undo before their access ends\./),
     ).toBeInTheDocument();
     expect(screen.queryByText(/earnings below zero/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/unused calendar time is refunded/i)).not.toBeInTheDocument();
@@ -60,7 +60,7 @@ describe("ConsentSharingRevokeDialog", () => {
     ).toBeInTheDocument();
   });
 
-  it("names what they lose, that it stops at once, and that past use stays in History", () => {
+  it("names what they lose, the Undo window, and that past use stays in History", () => {
     render(
       <ConsentSharingRevokeDialog
         open
@@ -73,7 +73,7 @@ describe("ConsentSharingRevokeDialog", () => {
 
     expect(
       screen.getByText(
-        /Everything in your memory stops being shared with them right away\. Past use stays in History\./,
+        /Everything in your memory will stop being shared after 5 seconds\. You can undo during that time\. Past use stays in History\./,
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Keep sharing" })).toBeInTheDocument();

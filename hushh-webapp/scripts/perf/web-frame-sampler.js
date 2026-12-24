@@ -44,7 +44,7 @@
     async start(name) {
       label = name || "window";
       const raw = await probeHz();
-      hz = [30, 60, 90, 120].reduce((best, r) => (Math.abs(r - raw) < Math.abs(best - raw) ? r : best), 60);
+      hz = [30, 60, 80, 90, 120, 144, 165, 240].reduce((best, r) => (Math.abs(r - raw) < Math.abs(best - raw) ? r : best), 60);
       budget = Math.round((1000 / hz) * 10) / 10;
       frames = 0; sum = 0; max = 0; over50 = 0; overBudgetMs = 0; hist.fill(0); last = 0;
       startAt = performance.now();

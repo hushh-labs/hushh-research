@@ -2004,7 +2004,8 @@
         "one_referral_scoring_jobs",
         "one_referral_scoring_periods",
         "one_referral_streak_state",
-        "one_referral_weekly_awards"
+        "one_referral_weekly_awards",
+        "one_signup_campaign_attributions"
       ],
       "id": "one_referral_program",
       "lifecycle_status": "current",
@@ -2763,6 +2764,9 @@
         "action_ids": [
           "analysis.confirm_preview",
           "calendar.invitation.review",
+          "chat.switch_model",
+          "chat.switch_to_one",
+          "chat.switch_to_puppy",
           "onboarding.claim_one",
           "wallet.add",
           "wallet.list",
@@ -3488,6 +3492,7 @@
           "auth.open_terms",
           "auth.sign_in_apple",
           "auth.sign_in_google",
+          "auth.sign_in_microsoft",
           "onboarding.back_to_intro"
         ],
         "delegate_agent_ids": [],
@@ -7502,8 +7507,8 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
-        "policy": "none",
-        "refresh_trigger": "none",
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
         "resource_classes": [
           "unknown"
         ]
@@ -7513,7 +7518,7 @@
       "native_surface_id": null,
       "page_file": "app/r/[slug]/page.tsx",
       "pathname": "/r/[slug]",
-      "route_mode": "redirect",
+      "route_mode": "hidden",
       "semantic_routes": [],
       "voice": {
         "action_ids": [],
@@ -8045,21 +8050,21 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "9fdff5e474533974c9dcff52e82545eadfac34f59df09681c149a466ecd5d9f9",
-    "agent_registry": "6ab7b2a4924e7a57b6e197565a0463f0b63bac66d5c8f98a8406ac482a4564a6",
-    "cache_manifest": "c7d8f234f747152fe673331fb3f0f23e73ba4e7da24342fad12144c4b85129d5",
-    "data_plane": "9e20dd6ee701fb0522044dc3791f389f54c24089254ef0001df623f6487fad6a",
+    "action_gateway": "f6e80a6d636bede3ce171230dac05a98130b3385e885657af763aeb432e14624",
+    "agent_registry": "5e4cd2c2d45344d9f1b23bb2c09337c324a94c0150611f448c7a4c4b497176e6",
+    "cache_manifest": "581207e54bb816e38dc7b7dd5404a0f27e70226e0cf5601643fcb66c59783b3e",
+    "data_plane": "d1624b38e383ff33638794b04d6bd9c08f5bcdba8814154703c78991c33c72a4",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
-    "one_specialist_tools": "98ef625f101f92fc984dbe3f0f094f80cedec786fead4d7a14762fd0a69bd4b6",
-    "route_index": "554baea374b55c5cce8270b99c1d53c91a9011843f594276310afbff73c165f5",
-    "route_layout": "938d2d7382e7a66531ffddb57804429b58008af77d2524ae258a5396135c9ee7",
-    "surface_map": "241c20e1424657e8f51915f4083babc31928d30a5f3ebcda514fc94df0bb7ea1",
+    "one_specialist_tools": "d1efec2b12b770c23d5e78a28137fc82d6192883e3a6c5e6d56d3c6d5a2552f4",
+    "route_index": "5397cfd139695deb35161a45d48fd710e09af4ec0036e2a4ba4ab8c0be2f37e7",
+    "route_layout": "5a97e0b289f6e230dd0a1b2db2d7420d5ce8c4eee378be022ee11076ca60104f",
+    "surface_map": "ffa2ed35e60ee7e19e65542090451ccb074fed21b3478d4f60a9f8e5189c2158",
     "topology_contract": "f308ff6ee829c0b50d16bed353809d0f5a3339854235af4f57794079e1261f69",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
   "summary": {
     "a2a_scope_gated_agents": 5,
-    "actions": 373,
+    "actions": 378,
     "agents": 24,
     "aliases": 4,
     "decision_required": 2,

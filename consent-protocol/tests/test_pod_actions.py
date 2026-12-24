@@ -253,6 +253,38 @@ async def _propose_lunch() -> str:
     return str(result["proposal_id"])
 
 
+async def test_a_cancelled_calendar_review_can_never_be_confirmed(agent):
+    _log, _tokens, google = agent
+    proposal_id = await _propose_lunch()
+    client = _client()
+    door = f"/api/one/pod/actions/{proposal_id}"
+    assert client.post(f"{door}/cancel").status_code in {401, 403}
+    for _ in range(2):  # Asking twice is the same answer.
+        cancelled = client.post(f"{door}/cancel", headers=OWNER_SESSION)
+        assert cancelled.status_code == 200
+        assert cancelled.json() == {
+            "proposalId": proposal_id,
+            "kind": "calendar",
+            "status": "expired",
+        }
+    assert client.post(f"{door}/confirm", headers=OWNER_SESSION).status_code == 409
+    assert google.calls("POST", EVENTS) == []
+    for unknown in (f"gcal_{'x' * 24}", f"gmod_{'x' * 24}"):
+        refused = client.post(f"/api/one/pod/actions/{unknown}/cancel", headers=OWNER_SESSION)
+        assert refused.status_code == 404
+
+
+async def test_cancelling_a_finished_change_says_it_already_happened(agent):
+    _log, _tokens, google = agent
+    proposal_id = await _propose_lunch()
+    client = _client()
+    door = f"/api/one/pod/actions/{proposal_id}"
+    assert client.post(f"{door}/confirm", headers=OWNER_SESSION).status_code == 200
+    late = client.post(f"{door}/cancel", headers=OWNER_SESSION)
+    assert late.status_code == 200 and late.json()["status"] == "executed"
+    assert len(google.calls("POST", EVENTS)) == 1
+
+
 async def test_a_calendar_change_runs_once_on_the_owners_own_confirmation(agent):
     _log, tokens, google = agent
     proposal_id = await _propose_lunch()
@@ -402,7 +434,7 @@ async def test_other_contacts_fallback_uses_its_separate_scope(agent, granted):
         assert ("contacts", "read_other") not in tokens.asks
 
 
-async def test_multiple_contact_names_require_one_choice_per_guest(agent):
+async def test_multiple_contact_names_require_one_choice_per_guest(agent, calendar_participants):
     _log, _tokens, google = agent
 
     def lookup(request):
@@ -426,6 +458,8 @@ async def test_multiple_contact_names_require_one_choice_per_guest(agent):
     google.on("GET", PEOPLE_SEARCH, lookup)
     context = h.tool_context()
     context.invocation_id = "multi-guest"
+    context.user_content = types.UserContent("Plan with Priya and Sam")
+    calendar_participants.people["Plan with Priya and Sam"] = ["Priya", "Sam"]
     contact_tool = FunctionTool(search_my_contacts)
     proposal_tool = FunctionTool(calendar_tools.propose_calendar_event)
     lookup_args = {"queries": ["Priya", "Sam"], "for_calendar": True}
@@ -459,6 +493,16 @@ async def test_multiple_contact_names_require_one_choice_per_guest(agent):
         context, title="Plan", contact_ordinals=[1, 2], **window
     )
     assert rejected["reason_code"] == "contact_selection_unavailable"
+    # Priya has two addresses, so the number One chose is a question for the owner.
+    asked = await calendar_tools.propose_calendar_event(context, **proposal_args)
+    assert {p["name"]: p["status"] for p in asked["people"]} == {
+        "Priya": "ambiguous",
+        "Sam": "matched_unique",
+    }
+    context = h.tool_context(**context.state)
+    context.invocation_id = "owner-answer"
+    context.user_content = types.UserContent("the second one for Priya")
+    calendar_participants.chosen["the second one for Priya"] = ["the second one"]
     review = await calendar_tools.propose_calendar_event(context, **proposal_args)
     assert review["directive"]["payload"]["attendees"] == ["Priya2@example.com", "Sam@example.com"]
     assert google.calls("POST", EVENTS) == []
@@ -703,7 +747,9 @@ async def test_linked_calendar_and_gmail_review_settles_each_provider_once(
         "contacts_during_calendar_token_exchange",
     ],
 )
-async def test_contact_lookup_to_reviewed_calendar_invite(agent, binding_change, monkeypatch):
+async def test_contact_lookup_to_reviewed_calendar_invite(
+    agent, binding_change, monkeypatch, calendar_participants
+):
     _log, tokens, google = agent
     # Offered openings must remain future appointments whenever CI runs.
     day = (datetime.now(UTC) + timedelta(days=1)).date().isoformat()
@@ -761,6 +807,8 @@ async def test_contact_lookup_to_reviewed_calendar_invite(agent, binding_change,
             STATE_OPENING_OFFER: lookup_context.state[STATE_OPENING_OFFER],
         }
     )
+    context.user_content = types.UserContent("Planning with Priya Example")
+    calendar_participants.people["Planning with Priya Example"] = ["Priya Example"]
     if binding_change == "conversation":
         context.state["hussh:conversation_id"] = "other-conversation"
     if binding_change in {"contacts_grant", "calendar_grant"}:
@@ -1833,6 +1881,68 @@ async def test_selected_mailbox_send_and_exact_sent_reconciliation(agent, monkey
         assert client.get(route + "/status", headers=OWNER_SESSION).json() == receipt
         assert len(google.calls("GET", f"{h.GMAIL}/messages")) == 2
     assert client.post(route + "/confirm", headers=OWNER_SESSION, json=review).status_code == 409
+    assert len(google.calls("POST", url)) == 1
+
+
+async def test_a_lost_ordinary_send_is_settled_from_sent_and_never_repeated(agent, monkeypatch):
+    """The chat card names its draft. A lost answer blocks the draft until Sent proves it."""
+    from dataclasses import replace
+
+    _, _, google = agent
+    credentials.set_active_connector_credentials(
+        {
+            "gmail": replace(
+                h.credential("gmail", h.SCOPES["gmail_manage"]), account_email="b@example.test"
+            )
+        }
+    )
+    monkeypatch.setattr(pod_actions, "_require_reply_runtime", AsyncMock())
+    monkeypatch.setattr(
+        "hushh_mcp.services.byoc_key_custody.resolve_pod_log_key", lambda: b"k" * 32
+    )
+    client = _client()
+    review = {
+        "action": "send_email",
+        "draft": {"to": "recipient@example.test", "subject": "Dinner", "body": "Friday?"},
+        "draft_key": "gmod_" + "d" * 32,
+    }
+
+    def prepare():
+        return client.post(
+            "/api/one/pod/actions/gmail/proposals", headers=OWNER_SESSION, json=review
+        )
+
+    route = f"/api/one/pod/actions/{prepare().json()['proposal_id']}"
+    url = f"{h.GMAIL}/messages/send"
+    google.on("POST", url, {})
+    assert client.post(route + "/confirm", headers=OWNER_SESSION).status_code == 502
+    (write,) = google.calls("POST", url)
+    message = BytesParser(policy=policy.default).parsebytes(
+        base64.urlsafe_b64decode(h.body(write)["raw"])
+    )
+    refused = prepare()
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "EMAIL_ACTION_OUTCOME_UNKNOWN"
+
+    google.on("GET", f"{h.GMAIL}/messages", {"messages": []})
+    assert client.get(route + "/status", headers=OWNER_SESSION).json()["state"] == "outcome_unknown"
+    google.on("GET", f"{h.GMAIL}/messages", {"messages": [{"id": "provider1"}]})
+    google.on(
+        "GET",
+        f"{h.GMAIL}/messages/provider1",
+        {
+            "id": "provider1",
+            "labelIds": ["SENT"],
+            "payload": {
+                "headers": [
+                    {"name": "From", "value": "b@example.test"},
+                    {"name": "Message-ID", "value": str(message["Message-ID"])},
+                ]
+            },
+        },
+    )
+    assert client.get(route + "/status", headers=OWNER_SESSION).json()["state"] == "sent"
+    assert prepare().json()["detail"]["code"] == "EMAIL_ACTION_ALREADY_USED"
     assert len(google.calls("POST", url)) == 1
 
 

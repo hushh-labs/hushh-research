@@ -707,7 +707,7 @@ final class AppUITests: XCTestCase {
             // never select an unrelated alert or submit a device passcode.
             let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
             let biometric = system.descendants(matching: .any).matching(NSPredicate(
-                format: "label CONTAINS[c] %@ OR label == %@", "Face ID", "Unlock One"
+                format: "label CONTAINS[c] %@ OR label == %@", "Face ID", "Unlock your vault"
             )).firstMatch.exists
             let passkey = system.descendants(matching: .any).matching(NSPredicate(
                 format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "Scan QR Code", "passkey"
@@ -9345,6 +9345,27 @@ final class AppUITests: XCTestCase {
             if hosts.count == 1 && navigation.exists && oneTab.exists && oneTab.isHittable && !vaultField.exists && !privacyCover.exists {
                 return
             }
+            // Fresh installs can present post-unlock onboarding prompts
+            // ("Enable quicker unlock?" or "Allow notifications?") before the
+            // signed-in bottom bar becomes hittable. Dismiss them explicitly
+            // without touching generic Continue/Skip product actions.
+            let continueWithPassword = host.buttons["Not now, continue with password"].firstMatch
+            if hosts.count == 1 && !privacyCover.exists && continueWithPassword.exists && continueWithPassword.isHittable {
+                continueWithPassword.tap()
+                NSLog("PERF_UNLOCK dismissed=quicker-unlock-prompt")
+                perfSettle(0.8)
+                continue
+            }
+            let allowNotificationsHeading = host.staticTexts["Allow notifications?"].firstMatch
+            if hosts.count == 1 && !privacyCover.exists && allowNotificationsHeading.exists {
+                let notNow = host.buttons["Not now"].firstMatch
+                if notNow.exists && notNow.isHittable {
+                    notNow.tap()
+                    NSLog("PERF_UNLOCK dismissed=notifications-prompt")
+                    perfSettle(0.8)
+                    continue
+                }
+            }
             if !failHard {
                 let signIn = app.webViews.buttons.matching(NSPredicate(
                     format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "Continue with Apple", "Continue with Google"
@@ -9369,6 +9390,19 @@ final class AppUITests: XCTestCase {
                 if close.exists {
                     close.tap()
                     NSLog("PERF_UNLOCK dismissed=passkey-sheet")
+                    perfSettle(0.8)
+                    continue
+                }
+            }
+            // A physical iPhone can present iOS's "Low Battery" alert over the
+            // app, blocking oneTab.isHittable. Dismiss it cleanly without ever
+            // tapping Low Power Mode (which alters frame pacing and refresh rate).
+            let lowBatteryAlert = springboard.alerts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Low Battery")).firstMatch
+            if lowBatteryAlert.exists {
+                let dismiss = lowBatteryAlert.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "Dismiss", "OK"])).firstMatch
+                if dismiss.exists && dismiss.isHittable {
+                    dismiss.tap()
+                    NSLog("PERF_UNLOCK dismissed=low-battery-alert")
                     perfSettle(0.8)
                     continue
                 }

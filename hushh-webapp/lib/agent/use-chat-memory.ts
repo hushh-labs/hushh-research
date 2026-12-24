@@ -3,7 +3,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
   createChatMemoryRuntime,
-  EXPLICIT_MEMORY_DELETE_CUE_RE,
   hasImmediateMemoryMutationCue,
   type ChatMemoryMessage,
 } from "./chat-memory-runtime";
@@ -15,7 +14,6 @@ const EXPLICIT_REMEMBER_OR_SAVE_CUE_RE =
 export function hasExplicitChatMemoryCue(text: string): boolean {
   return (
     EXPLICIT_REMEMBER_OR_SAVE_CUE_RE.test(text) ||
-    EXPLICIT_MEMORY_DELETE_CUE_RE.test(text) ||
     hasImmediateMemoryMutationCue(text)
   );
 }

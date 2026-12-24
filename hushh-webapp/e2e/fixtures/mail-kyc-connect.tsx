@@ -27,7 +27,7 @@ function Fixture() {
   const statusPanel = (
     <MailConnectionStatus
       statusSummary={statusSummary}
-      primaryActionLabel={revoked ? "Reconnect Mail" : "Connect Mail"}
+      primaryActionLabel={revoked ? "Reconnect Gmail" : "Connect Gmail"}
       onConnect={() => setConnects((count) => count + 1)}
     />
   );
@@ -49,12 +49,11 @@ function Fixture() {
             onValueChange={setWorkspace}
             panels={{
               overview: statusPanel,
-              followups: statusPanel,
-              receipts: (
+              followups: (
                 <div className="space-y-4">
                   {statusPanel}
-                  <div data-testid="receipt-rail" className="overflow-x-auto">
-                    <div className="w-[1000px] py-6">Synthetic wide receipt table</div>
+                  <div data-testid="wide-rail" className="overflow-x-auto">
+                    <div className="w-[1000px] py-6">Synthetic wide table</div>
                   </div>
                 </div>
               ),

@@ -151,14 +151,14 @@ const ROUTE_TEMPLATE_SEGMENT = /\[[^\]]+\]/;
 
 /**
  * The owner's Profile family. The root opens as the pane over the current
- * screen (like the chat avatar). Details use Profile routes; the legacy
- * Access route is resolved to its canonical pane URL below.
+ * screen (like the chat avatar). Access opens its own workspace. Privacy
+ * keeps the sharing controls inside the Profile pane.
  */
 const PROFILE_ACTION_DETAIL: Readonly<
   Record<string, ProfileOpenDetail | null>
 > = {
   "route.profile": null,
-  "route.profile_privacy": "access",
+  "route.profile_privacy": "privacy",
   "route.profile_access_panel": "access",
   "route.voice_settings": "preferences/voice",
 };
@@ -278,11 +278,8 @@ function resolveProfileTarget(
     ...(detail ? { detail } : { presentation: "pane" as const }),
   });
   if (decision.kind === "pane") return { kind: "profile_pane" };
-  if (detail === "access") {
-    // /one/profile/access is a legacy route alias. The web proxy would turn
-    // its path segment into profile_panel=access, which the pane normalizes to
-    // its root. Address the actual Memory > Sharing location on both web and
-    // native, preserving the same origin that decideProfileOpen supplied.
+  if (detail === "privacy") {
+    // Privacy still opens the Memory sharing controls inside Profile.
     const location = { panel: "my-data" as const, detail: "sharing" as const };
     const query = new URLSearchParams(decision.href.split("?")[1] ?? "");
     return {

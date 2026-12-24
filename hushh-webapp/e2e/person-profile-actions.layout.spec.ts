@@ -25,6 +25,11 @@ test.beforeAll(async () => {
 
 test.afterAll(() => fixture?.dispose());
 
+test.afterEach(async ({ page }) => {
+  // Surface initialization errors alongside any subsequent missing-element failure.
+  expect(await page.pageErrors()).toEqual([]);
+});
+
 async function openFixture(page: Page, width: number, theme = "light") {
   await page.setViewportSize({ width, height: 900 });
   await setFixtureContent(page, `<html class="${theme}"><head><style>${css}</style></head><body><div id="root"></div></body></html>`);
@@ -33,7 +38,7 @@ async function openFixture(page: Page, width: number, theme = "light") {
   await awaitProductFont(page);
 }
 
-const taskIds = ["request-files", "ask-about-files", "request-scope", "request-cards"];
+const taskIds = ["request-files", "ask-about-files", "request-scope", "request-cards"] as const;
 
 async function boxes(page: Page) {
   return page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>("[data-id]")].map((el) => {
@@ -65,7 +70,7 @@ for (const width of [320, 393, 768, 1024, 1440]) {
         return { title: style(title), section: style(section), hero: style(hero), cover: rect(cover), avatar: rect(avatar),
           footerBorder: getComputedStyle(footer).borderTopWidth,
           empty: rect(empty), shell: rect(root.parentElement!), heroBox: rect(hero), titleBox: rect(title),
-          historyTitle: rect(root.querySelector('[data-consent-role="row-title"]')!),
+          historyTitle: rect(root.querySelector('[class*="history"] [data-consent-role="row-title"]')!),
           pagination: style(root.querySelector('[class*="pagination"] > span')!),
           search: style(root.querySelector('input[placeholder="Search categories"]')!) };
       });
@@ -84,15 +89,15 @@ for (const width of [320, 393, 768, 1024, 1440]) {
       expect(geometry.pagination).toMatchObject({ size: "12px", line: "18px" });
       expect(geometry.shell.width).toBeLessThanOrEqual(880);
       const rect = await boxes(page);
-      expect(rect.connected.height).toBeGreaterThanOrEqual(44);
-      expect(rect.connected.top).toBeGreaterThanOrEqual(geometry.cover.bottom);
-      expect(rect.connected.right).toBeLessThanOrEqual(geometry.heroBox.left + geometry.heroBox.width);
-      expect(rect.request.height).toBe(44);
-      expect(rect.share.height).toBe(44);
-      expect(Math.abs(rect.request.top - rect.share.top)).toBeLessThan(1);
+      expect(rect.connected!.height).toBeGreaterThanOrEqual(44);
+      expect(rect.connected!.top).toBeGreaterThanOrEqual(geometry.cover.bottom);
+      expect(rect.connected!.right).toBeLessThanOrEqual(geometry.heroBox.left + geometry.heroBox.width);
+      expect(rect.request!.height).toBe(44);
+      expect(rect.share!.height).toBe(44);
+      expect(Math.abs(rect.request!.top - rect.share!.top)).toBeLessThan(1);
       for (const id of taskIds) {
-        expect(rect[id].height).toBeGreaterThanOrEqual(60);
-        expect(rect[id].width).toBeCloseTo(rect[taskIds[0]].width, 0);
+        expect(rect[id]!.height).toBeGreaterThanOrEqual(60);
+        expect(rect[id]!.width).toBeCloseTo(rect[taskIds[0]]!.width, 0);
         const task = await page.locator(`[data-id="${id}"]`).evaluate(el => ({
           radius: getComputedStyle(el).borderRadius,
           size: getComputedStyle(el).fontSize,
@@ -102,13 +107,13 @@ for (const width of [320, 393, 768, 1024, 1440]) {
         expect(task.size).toBe(width >= 768 && width < 1024 ? "13px" : "12px");
         expect(task.icon).toBe(17);
       }
-      expect(Math.abs(rect[taskIds[0]].top - rect[taskIds[1]].top)).toBeLessThan(1);
-      if (width >= 1024) expect(Math.abs(rect[taskIds[0]].top - rect[taskIds[3]].top)).toBeLessThan(1);
-      else expect(rect[taskIds[2]].top).toBeGreaterThanOrEqual(rect[taskIds[0]].bottom);
-      expect(rect.manage.top - rect[taskIds[3]].bottom).toBeGreaterThanOrEqual(12);
-      expect(rect.manage.height).toBeGreaterThanOrEqual(44);
-      expect(rect.review.height).toBe(44);
-      expect(rect.review.width).toBeLessThan(250);
+      expect(Math.abs(rect[taskIds[0]]!.top - rect[taskIds[1]]!.top)).toBeLessThan(1);
+      if (width >= 1024) expect(Math.abs(rect[taskIds[0]]!.top - rect[taskIds[3]]!.top)).toBeLessThan(1);
+      else expect(rect[taskIds[2]]!.top).toBeGreaterThanOrEqual(rect[taskIds[0]]!.bottom);
+      expect(rect.manage!.top - rect[taskIds[3]]!.bottom).toBeGreaterThanOrEqual(12);
+      expect(rect.manage!.height).toBeGreaterThanOrEqual(44);
+      expect(rect.review!.height).toBe(44);
+      expect(rect.review!.width).toBeLessThan(250);
       expect(await page.locator('[data-id="review"]').evaluate(el => getComputedStyle(el.parentElement!).position)).toBe("static");
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
       if ([393, 1440].includes(width) && theme === "light") await page.screenshot({ path: testInfo.outputPath("profile-v16.png") });
@@ -157,14 +162,14 @@ for (const width of [320, 393]) {
   });
 }
 
-for (const [width, height] of [[320, 568], [390, 844]]) {
+for (const [width, height] of [[320, 568], [390, 844]] as const) {
   test(`information review choices and long labels fit ${width}x${height}`, async ({ page }) => {
     await openFixture(page, width);
     await page.setViewportSize({ width, height });
     await page.locator('[data-id="review"]').click();
     const dialog = page.getByRole("dialog", { name: "Request information from Aarav Sharma" });
     await expect(dialog).toBeVisible();
-    await expect.poll(() => dialog.evaluate((node) => node.getBoundingClientRect().width / node.offsetWidth)).toBe(1);
+    await expect.poll(() => dialog.evaluate((node: HTMLElement) => node.getBoundingClientRect().width / node.offsetWidth)).toBe(1);
     await expect(dialog.getByRole("group", { name: "Access duration" })).toBeVisible();
     const selected = dialog.getByRole("radio", { name: "7 days" });
     await expect(selected).toBeChecked();
@@ -208,8 +213,8 @@ test("long mixed-direction details, sparse actions and focus remain usable at 32
   await page.locator('[data-id="request-cards"] [data-tone] > span:nth-child(2)').evaluate(el => { el.textContent = "Card request sent — طلب مشاركة البطاقة"; });
   await page.locator('[data-id="request-files"], [data-id="ask-about-files"]').evaluateAll(elements => elements.forEach(el => el.remove()));
   let rect = await boxes(page);
-  expect(Math.abs(rect["request-scope"].top - rect["request-cards"].top)).toBeLessThan(1);
-  expect(rect.manage.top).toBeGreaterThanOrEqual(rect["request-cards"].bottom);
+  expect(Math.abs(rect["request-scope"]!.top - rect["request-cards"]!.top)).toBeLessThan(1);
+  expect(rect.manage!.top).toBeGreaterThanOrEqual(rect["request-cards"]!.bottom);
   expect(await page.locator('[data-id="request-cards"]').evaluate(el => {
     const label = el.querySelector('[data-tone] > span:nth-child(2)')!;
     const range = document.createRange(); range.selectNodeContents(label);
@@ -232,7 +237,7 @@ test("long mixed-direction details, sparse actions and focus remain usable at 32
     el.parentElement!.querySelector('[data-id="request"]')!.remove();
   });
   rect = await boxes(page);
-  expect(rect.share.width).toBeCloseTo(await page.locator('[data-id="share"]').evaluate(el => el.parentElement!.getBoundingClientRect().width), 0);
+  expect(rect.share!.width).toBeCloseTo(await page.locator('[data-id="share"]').evaluate(el => el.parentElement!.getBoundingClientRect().width), 0);
 });
 
 
@@ -255,7 +260,7 @@ const requestIntents = [
   { trigger: "Request scope", title: "Ask a question", intent: "question" },
   { trigger: "Request cards", title: "Request a card", intent: "card" },
 ];
-for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [1440, 900], [844, 390]]) {
+for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [1440, 900], [844, 390]] as const) {
   for (const theme of ["light", "dark"]) {
     test(`v18 real request dialogs fit ${width}x${height} in ${theme}`, async ({ page }, testInfo) => {
       await openRequests(page, width, height, theme, width === 390 && theme === "light");
@@ -286,15 +291,18 @@ for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [1440, 900],
         expect(state.right).toBeLessThanOrEqual(width + 1);
         expect(state.top).toBeGreaterThanOrEqual(-1);
         expect(state.bottom).toBeLessThanOrEqual(height + 1);
-        expect(state.width).toBeCloseTo(width < 768 ? width : 480, 0);
+        const form = intent === "files" || intent === "card";
+        expect(state.width).toBeCloseTo(width < 768 ? width : form ? 560 : 480, 0);
         expect(state.consentPresentation).toBe(intent !== "card");
         expect(state).toMatchObject({
-          size: "20px",
-          line: "28px",
+          // Wallet cards use the One section heading, the others use consent titles.
+          size: intent === "card" ? "14px" : "20px",
+          line: intent === "card" ? "21px" : "28px",
           weight: "600",
           duplicateIds: false,
         });
-        expect(state.blur).toBe(width < 640 ? "blur(4px)" : "blur(12px)");
+        // The shared dialog scrim uses the same 4px blur on desktop and mobile.
+        expect(state.blur).toBe("blur(4px)");
         expect(state.surface).toMatch(/^rgb\(/);
         expect(state.overflow).toBeLessThanOrEqual(1);
         for (const control of state.controls) {
@@ -334,7 +342,7 @@ test("v18 320px open date calendar retains 44px targets without clipping", async
     const r = node.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, height: r.height, top: r.top };
   }));
   for (let i = 1; i < layout.length; i++) {
-    if (layout[i].top === layout[i - 1].top) expect(layout[i - 1].right).toBeLessThanOrEqual(layout[i].left + 0.1);
+    if (layout[i]!.top === layout[i - 1]!.top) expect(layout[i - 1]!.right).toBeLessThanOrEqual(layout[i]!.left + 0.1);
   }
   for (const r of layout) {
     expect(r.left).toBeGreaterThanOrEqual(0);
@@ -396,248 +404,8 @@ test("v18 phone keyboard and acknowledged native overlay seats keep actions reac
     document.documentElement.style.setProperty("--native-overlay-top", "60px");
     document.documentElement.style.setProperty("--native-overlay-bottom", "100px");
   });
-  const seat = await dialog.evaluate(el => ({ top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom }));
-  expect(seat.top).toBeGreaterThanOrEqual(60);
-  expect(seat.bottom).toBeLessThanOrEqual(544);
+  // Wait for the dialog to finish resizing into the acknowledged native seat.
+  await expect.poll(() => dialog.evaluate(el => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(60);
+  expect(await dialog.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(544);
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeInViewport();
-});
-
-test.describe("Connected profile preview and network return", () => {
-  let fixture: PersonProfileBrowserFixture;
-  let css: string;
-  test.beforeAll(async () => {
-    test.setTimeout(120_000);
-    fixture = await buildPersonProfileBrowserFixture({ includePresentation: false, includeRequests: false, includePreview: true });
-    css = fixture.css;
-  });
-  test.afterAll(() => fixture?.dispose());
-  for (const width of [393, 1280]) {
-    test(`connected avatar preserves the source sheet, choices and search at ${width}px @feature_connected_profiles @loop_smoke`, async ({ page }, testInfo) => {
-      test.setTimeout(90_000);
-      const errors: string[] = [];
-      page.on("pageerror", error => { errors.push(error.message); console.error("Preview fixture:", error.message); });
-      await page.setViewportSize({ width, height: 900 });
-      await page.route("http://localhost:41839/**", route => route.fulfill({ contentType: "text/html", body: `<html><head><title>Connected profile return verification</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>` }));
-      await page.goto("http://localhost:41839/one/location?action=share&step=people");
-      await mountBrowserFixtureModule(page, fixture.previewScript!);
-      const source = page.getByRole("dialog", { name: "Add people to circle", exact: true });
-      await expect(source).toBeVisible();
-      await source.getByRole("textbox", { name: "Search connections" }).fill("Aar");
-      await source.getByRole("button", { name: "Select Aarav for circle" }).click();
-      const before = await source.boundingBox();
-      await source.getByRole("button", { name: "View Aarav Sharma's profile" }).click();
-      const profile = page.locator("[data-person-profile-preview]");
-      await expect(profile.getByRole("heading", { name: "Aarav Sharma" })).toBeVisible();
-      const badge = profile.getByRole("button", { name: "RIA verified" });
-      await badge.click();
-      const explanation = page.getByRole("dialog", { name: "RIA verified" });
-      await expect(explanation).toContainText("This person is verified as a registered investment adviser (RIA).");
-      await page.keyboard.press("Escape");
-      await expect(explanation).toBeHidden();
-      await expect(badge).toBeFocused();
-      await expect(page.locator("button button, a button")).toHaveCount(0);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-      await page.screenshot({ path: testInfo.outputPath("connected-profile-open.png") });
-      await profile.getByRole("button", { name: "Back to previous screen" }).evaluate(element => {
-        // Both taps arrive before the asynchronous history pop completes.
-        (element as HTMLButtonElement).click();
-        (element as HTMLButtonElement).click();
-      });
-      await expect(profile).toHaveCount(0);
-      await expect(source).toBeVisible();
-      await expect(page).toHaveURL("http://localhost:41839/one/location?action=share&step=people");
-      await expect(source.getByRole("textbox", { name: "Search connections" })).toHaveValue("Aar");
-      await expect(source.getByRole("button", { name: "Select Aarav for circle" })).toHaveAttribute("aria-pressed", "true");
-      expect(await source.boundingBox()).toEqual(before);
-      await expect(source.getByRole("button", { name: "View Aarav Sharma's profile" })).toBeFocused();
-      await source.getByRole("button", { name: "View Maya Singh's profile" }).click();
-      await expect(profile.getByRole("heading", { name: "Maya Singh" })).toBeVisible();
-      await expect(profile.getByRole("heading", { name: "Aarav Sharma" })).toHaveCount(0);
-      await page.keyboard.press("Escape");
-      await expect(profile).toHaveCount(0);
-      await expect(source).toBeVisible();
-      await source.getByRole("button", { name: "View Aarav Sharma's profile" }).click();
-      await profile.getByRole("button", { name: "Request information" }).click();
-      await expect(page.getByRole("dialog", { name: "Review information request", exact: true })).toBeVisible();
-      // Back may be consumed by the dialog without a navigation/load event.
-      await page.evaluate(() => history.back());
-      await expect(page.getByRole("dialog", { name: "Review information request", exact: true })).toHaveCount(0);
-      await expect(profile).toBeVisible();
-      await page.evaluate(() => history.back());
-      await expect(profile).toHaveCount(0);
-      await expect(source).toBeVisible();
-      await expect(source.getByRole("textbox", { name: "Search connections" })).toHaveValue("Aar");
-      await expect(source.getByRole("button", { name: "Select Aarav for circle" })).toHaveAttribute("aria-pressed", "true");
-      expect(errors).toEqual([]);
-      await page.screenshot({ path: testInfo.outputPath("connected-profile-return.png") });
-    });
-  }
-
-  for (const width of [320, 393, 768, 1440]) {
-    test(`network journey retraces mutuals of mutuals, shared lists and degrees at ${width}px @feature_mutual_connections @loop_smoke`, async ({ page }, testInfo) => {
-      const errors: string[] = [];
-      page.on("pageerror", error => errors.push(error.message));
-      await page.setViewportSize({ width, height: 900 });
-      await page.route("http://localhost:41839/**", route => route.fulfill({ contentType: "text/html", body: `<html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>` }));
-      await page.goto("http://localhost:41839/one/location?action=share&step=people");
-      await mountBrowserFixtureModule(page, fixture.previewScript!);
-      const source = page.getByRole("dialog", { name: "Add people to circle", exact: true });
-      await source.getByRole("textbox", { name: "Search connections" }).fill("Aar");
-      await source.getByRole("button", { name: "Select Aarav for circle" }).click();
-      await source.getByRole("button", { name: "View Aarav Sharma's profile" }).click();
-      const preview = page.locator("[data-person-profile-preview]");
-      const back = () => preview.getByRole("button", { name: "Back to previous screen" }).click();
-      await preview.getByRole("button", { name: "2 mutual connections", exact: true }).click();
-      await preview.getByRole("button", { name: "Open Maya Singh's profile" }).click();
-      await expect(preview.getByRole("heading", { name: "Maya Singh", exact: true })).toBeVisible();
-      await preview.getByRole("button", { name: "Request information" }).click();
-      await page.evaluate(() => history.back());
-      await expect(page.getByRole("dialog", { name: "Review information request", exact: true })).toHaveCount(0);
-      await expect(preview.getByRole("heading", { name: "Maya Singh", exact: true })).toBeVisible();
-      await preview.getByRole("button", { name: "2 mutual connections", exact: true }).click();
-      await preview.getByRole("button", { name: "Open Aarav Sharma's profile" }).click();
-      await expect(preview.getByRole("heading", { name: "Aarav Sharma", exact: true })).toBeVisible();
-      const count = preview.getByRole("button", { name: "3 connections", exact: true });
-      await expect(count).toBeVisible();
-      const [contactBounds, countBounds] = await Promise.all([
-        preview.getByRole("link", { name: "profile@example.com" }).boundingBox(), count.boundingBox(),
-      ]);
-      expect(countBounds!.y).toBeGreaterThanOrEqual(contactBounds!.y + contactBounds!.height);
-      expect(countBounds!.x).toBeCloseTo(contactBounds!.x, 0);
-      expect(countBounds!.height).toBeGreaterThanOrEqual(44);
-      await page.screenshot({ path: testInfo.outputPath(`profile-connection-count-${width}.png`) });
-      await count.click();
-      const connected = preview.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Open Maya Singh's profile" }) });
-      await expect(connected.getByText("Connected", { exact: true })).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath(`profile-connections-${width}.png`) });
-      await preview.getByRole("textbox", { name: "Search network by name" }).fill("Second");
-      const connect = preview.getByRole("button", { name: "Connect with Second Degree Person" });
-      await expect(connect).toBeVisible();
-      await preview.getByRole("button", { name: "Open Second Degree Person's profile" }).click();
-      await expect(preview.getByRole("heading", { name: "Second Degree Person", exact: true })).toBeVisible();
-      const readsBeforeReturning = await page.locator("html").getAttribute("data-network-list-reads");
-      await back();
-      await expect(preview.getByRole("button", { name: "Open Second Degree Person's profile" })).toBeFocused();
-      await expect(page.locator("html")).toHaveAttribute("data-network-list-reads", readsBeforeReturning!);
-      await expect.poll(async () => {
-        const [connectBounds, profileBounds] = await Promise.all([
-          connect.boundingBox(),
-          preview.getByRole("button", { name: "Open Second Degree Person's profile" }).boundingBox(),
-        ]);
-        return Boolean(connectBounds && profileBounds && (
-          profileBounds.x + profileBounds.width <= connectBounds.x ||
-          profileBounds.y + profileBounds.height <= connectBounds.y
-        ));
-      }).toBe(true);
-      expect(await connect.evaluate(button => {
-        const row = button.closest("li")!;
-        return row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight) - button.getBoundingClientRect().right;
-      })).toBeCloseTo(0, 0);
-      await expect(preview.getByTestId("mutual-avatar-stack")).toHaveCount(1);
-      await page.screenshot({ path: testInfo.outputPath(`network-connect-action-${width}.png`) });
-      await connect.click();
-      await expect(preview.getByText("Request sent", { exact: true })).toBeVisible();
-      await expect(preview.getByRole("heading", { name: "Second Degree Person", exact: true })).toHaveCount(0);
-      await page.screenshot({ path: testInfo.outputPath(`network-connect-row-${width}.png`) });
-      await preview.getByRole("button", { name: "Open Second Degree Person's profile" }).click();
-      await expect(preview.getByText("2nd connection", { exact: true })).toHaveCount(0);
-      await preview.getByRole("button", { name: "1 mutual connection", exact: true }).click();
-      await expect(preview.getByRole("heading", { name: "Maya Singh", exact: true })).toBeVisible();
-      await page.evaluate(() => history.back());
-      await expect(preview.getByRole("heading", { name: "Second Degree Person", exact: true })).toBeVisible();
-      await back();
-      await expect(preview.getByRole("textbox", { name: "Search network by name" })).toHaveValue("Second");
-      await expect(preview.getByRole("button", { name: "Open Second Degree Person's profile" })).toBeFocused();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`network-shared-list-${width}.png`) });
-      await back(); // Aarav's revisited profile
-      await expect(preview.getByRole("heading", { name: "Aarav Sharma", exact: true })).toBeVisible();
-      await expect(count).toBeFocused();
-      await back(); // Maya's mutual list
-      await expect(preview.getByRole("button", { name: "Open Aarav Sharma's profile" })).toBeVisible();
-      await back(); // Maya
-      await expect(preview.getByRole("heading", { name: "Maya Singh", exact: true })).toBeVisible();
-      await back(); // Aarav's mutual list
-      await expect(preview.getByRole("button", { name: "Open Maya Singh's profile" })).toBeVisible();
-      await back(); // Aarav
-      await expect(preview.getByRole("heading", { name: "Aarav Sharma", exact: true })).toBeVisible();
-      await back(); // original picker
-      await expect(preview).toHaveCount(0);
-      await expect(source.getByRole("textbox", { name: "Search connections" })).toHaveValue("Aar");
-      await expect(source.getByRole("button", { name: "Select Aarav for circle" })).toHaveAttribute("aria-pressed", "true");
-      await expect(source.getByRole("button", { name: "View Aarav Sharma's profile" })).toBeFocused();
-      await page.evaluate(() => history.forward());
-      await expect(preview.getByRole("heading", { name: "Aarav Sharma", exact: true })).toBeVisible();
-      await back();
-      await expect(preview).toHaveCount(0);
-      await source.getByRole("button", { name: "Explore the network", exact: true }).click();
-      await expect(preview.getByRole("button", { name: "Open Aarav Sharma's profile" })).toBeVisible();
-      await expect(preview.getByTestId("mutual-avatar-stack")).toHaveCount(4);
-      await expect(preview).toHaveCSS("opacity", "1");
-      const filters = preview.getByRole("group", { name: "Network filters" });
-      expect(await filters.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`network-discovery-${width}.png`) });
-      await preview.getByRole("button", { name: "Extended network", exact: true }).click();
-      const extended = preview.getByRole("list", { name: "Extended network people" });
-      await expect(extended.getByRole("listitem")).toHaveCount(1);
-      await expect(extended.getByRole("listitem").nth(0)).toContainText("Third Degree Person");
-      await expect(extended.getByText("Suggested · Verified advisor")).toHaveCount(0);
-      expect(await extended.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`extended-network-established-${width}.png`) });
-      await preview.getByRole("button", { name: "Open Third Degree Person's profile" }).click();
-      await expect(preview.getByText("3rd connection", { exact: true })).toHaveCount(0);
-      await expect(preview.getByRole("button", { name: /mutual connection/ })).toHaveCount(0);
-      await expect(preview.locator('[data-voice-control-id="person-network-connections"]')).toHaveCount(0);
-      await back();
-      await expect(preview.getByRole("button", { name: "Extended network", exact: true })).toHaveAttribute("aria-pressed", "true");
-      await expect(preview.getByRole("button", { name: "Open Third Degree Person's profile" })).toBeFocused();
-      await back();
-      await expect(preview).toHaveCount(0);
-      await expect(source.getByRole("button", { name: "Explore the network", exact: true })).toBeFocused();
-      expect(errors).toEqual([]);
-    });
-  }
-
-  for (const width of [320, 393, 1440]) {
-    test(`extended network guides a new user to Find people at ${width}px`, async ({ page }, testInfo) => {
-      const errors: string[] = [];
-      page.on("pageerror", error => errors.push(error.message));
-      await page.setViewportSize({ width, height: width < 480 ? 780 : 900 });
-      await page.route("http://localhost:41839/**", route => route.fulfill({ contentType: "text/html", body: `<html><head><title>Extended network discovery</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>` }));
-      await page.goto("http://localhost:41839/one/connect?newNetwork=1");
-      await mountBrowserFixtureModule(page, fixture.previewScript!);
-      await expect(page).toHaveTitle("Extended network discovery");
-      const explore = page.getByRole("button", { name: "Explore the network", exact: true });
-      await explore.click();
-      const preview = page.getByRole("dialog", { name: "Your network" });
-      await preview.getByRole("button", { name: "My connections", exact: true }).click();
-      await expect(preview.getByText("No profiles to show right now.")).toBeVisible();
-      await preview.getByRole("button", { name: "Extended network", exact: true }).click();
-      const results = preview.getByRole("list", { name: "Extended network people" });
-      const guidance = preview.getByText("No extended network profiles to show yet. Connect with people you know to grow your network.");
-      await expect(guidance).toBeVisible();
-      await expect(results).toHaveCount(0);
-      await preview.getByRole("button", { name: "My connections", exact: true }).click();
-      await expect(preview.getByText("No profiles to show right now.")).toBeVisible();
-      await preview.getByRole("button", { name: "Extended network", exact: true }).click();
-      await expect(guidance).toBeVisible();
-      await expect(preview.getByText("Loading connections…")).toHaveCount(0);
-      const scroller = preview.locator("[data-network-scroll-owner]");
-      expect((await preview.evaluate(node => node.clientWidth))).toBeLessThan(width);
-      expect(await scroller.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
-      await page.screenshot({ path: testInfo.outputPath(`extended-network-new-${width}.png`) });
-      const search = preview.getByRole("textbox", { name: "Search people by name" });
-      await search.fill("Priya");
-      await expect(preview.getByText("No profiles to show for this name.")).toBeVisible();
-      await expect(results).toHaveCount(0);
-      await search.fill("");
-      await expect(guidance).toBeVisible();
-      await preview.getByRole("button", { name: "Back to Find people" }).click();
-      await expect(preview).toHaveCount(0);
-      await expect(explore).toBeFocused();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      expect(errors).toEqual([]);
-    });
-  }
 });

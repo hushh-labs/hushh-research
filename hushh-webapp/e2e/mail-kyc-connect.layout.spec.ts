@@ -5,7 +5,7 @@ import path from "node:path";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
 
 /** Production Mail status card and retained pager: equal typography, padding,
- * connection action and status tone in Overview, Follow-ups and Receipts. */
+ * connection action and status tone in Overview and Follow-ups. */
 let script: string;
 let css: string;
 
@@ -108,7 +108,7 @@ for (const theme of ["light", "dark"] as const)
         page.on("pageerror", (error) => errors.push(error.message));
         await open(page, theme, revoked);
         await expect(page.getByRole("tab", { name: "Overview", exact: true })).toHaveAttribute("aria-selected", "true");
-        const action = revoked ? "Reconnect Mail" : "Connect Mail";
+        const action = revoked ? "Reconnect Gmail" : "Connect Gmail";
         const overview = page.getByRole("tabpanel", { name: "Overview", exact: true });
         // Selected state precedes Embla positioning its retained initial pane.
         expect(await page.evaluate(() => innerWidth)).toBe(width);
@@ -119,10 +119,10 @@ for (const theme of ["light", "dark"] as const)
         expect(baseline.buttonHeight).toBeGreaterThanOrEqual(44);
         expect(baseline.buttonCenter).toBeLessThanOrEqual(0.5);
         expect(Math.abs(baseline.x - (width - baseline.x - baseline.width))).toBeLessThanOrEqual(0.5);
-        await expect(overview.getByRole("heading", { name: revoked ? "Reconnect Mail" : "Mail not connected", exact: true })).toBeVisible();
-        if (revoked) await expect(overview).toContainText("Refresh access to keep receipts syncing.");
+        await expect(overview.getByRole("heading", { name: revoked ? "Reconnect Gmail" : "Gmail not connected", exact: true })).toBeVisible();
+        if (revoked) await expect(overview).toContainText("Refresh access to keep reading your mail.");
 
-        for (const view of ["Follow-ups", "Receipts", "Overview"]) {
+        for (const view of ["Follow-ups", "Overview"]) {
           await page.getByRole("tab", { name: view, exact: true }).click();
           const panel = page.getByRole("tabpanel", { name: view, exact: true });
           const card = panel.getByTestId("mail-connection-status");
@@ -154,19 +154,19 @@ test("leaving Overview retains its pane and limits Connect to the active tab", a
   const inactive = page.locator("#top-shell-gmail-workspace-panel-overview");
   await expect(inactive).toHaveAttribute("inert", "");
   await expect(inactive).toHaveAttribute("aria-hidden", "true");
-  await expect(page.getByRole("button", { name: "Connect Mail", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Connect Gmail", exact: true })).toHaveCount(1);
   await expect(page.getByTestId("kyc-connects")).toHaveText("0");
 });
 
-test("Mail keeps explicit tab selection during sideways drag and receipt scrolling", async ({ page }) => {
+test("Mail keeps explicit tab selection during sideways drag and scrolling", async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 852 });
   await open(page, "light");
-  const receipts = page.getByRole("tab", { name: "Receipts", exact: true });
-  await receipts.click();
-  await expect(receipts).toHaveAttribute("aria-selected", "true");
-  const pane = page.getByRole("tabpanel", { name: "Receipts" });
+  const followups = page.getByRole("tab", { name: "Follow-ups", exact: true });
+  await followups.click();
+  await expect(followups).toHaveAttribute("aria-selected", "true");
+  const pane = page.getByRole("tabpanel", { name: "Follow-ups" });
   await expect(pane).toBeVisible();
-  const rail = page.getByTestId("receipt-rail");
+  const rail = page.getByTestId("wide-rail");
   await rail.scrollIntoViewIfNeeded();
   const bounds = await box(rail);
   const y = bounds.y + bounds.height / 2;
@@ -174,16 +174,16 @@ test("Mail keeps explicit tab selection during sideways drag and receipt scrolli
   await page.mouse.down();
   await page.mouse.move(bounds.x + 30, y, { steps: 12 });
   await page.mouse.up();
-  await expect(receipts).toHaveAttribute("aria-selected", "true");
+  await expect(followups).toHaveAttribute("aria-selected", "true");
 
   await rail.evaluate((element) => { element.scrollLeft = 200; });
   await expect.poll(() => rail.evaluate((element) => element.scrollLeft)).toBe(200);
-  await expect(receipts).toHaveAttribute("aria-selected", "true");
+  await expect(followups).toHaveAttribute("aria-selected", "true");
 
-  await receipts.press("Home");
+  await followups.press("Home");
   await expect(page.getByRole("tabpanel", { name: "Overview" })).toBeVisible();
   await expect(page.getByTestId("kyc-connects")).toHaveText("0");
-  await expect(page.getByText("Connect Mail to set up receipts and KYC requests.")).toHaveCount(0);
+  await expect(page.getByText("Connect Gmail to set up receipts and KYC requests.")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--top-shell-tab-swipe-gmail-workspace-position"))).toBe("");
 });

@@ -86,7 +86,7 @@ export function WebsiteLoginSharing({
     } catch {
       if (current()) {
         const msg = approve
-          ? "Sharing was not confirmed. Check Consent Center before trying again."
+          ? "Sharing was not confirmed. Check Access before trying again."
           : "That connected app could not be found. Check its identifier and try again.";
         setError(msg);
         morphyToast.error(msg);
@@ -113,7 +113,7 @@ export function WebsiteLoginSharing({
       if (current()) onClose();
     } catch {
       if (current()) {
-        const msg = "The pending request could not be cancelled. Check Consent Center before trying again.";
+        const msg = "The pending request could not be cancelled. Check Access before trying again.";
         setError(msg);
         morphyToast.error(msg);
       }
@@ -167,7 +167,7 @@ export function WebsiteLoginSharing({
         ) : receipt ? (
           <SurfaceInset className="space-y-1 p-3.5 text-sm" role="status">
             <p className="font-semibold text-foreground">Access approved (up to 24 hours)</p>
-            <HelperText>You can revoke this grant anytime in Consent Center.</HelperText>
+            <HelperText>You can stop sharing anytime in Access.</HelperText>
           </SurfaceInset>
         ) : review ? (
           <SurfaceInset className="space-y-3 p-3.5 text-sm">

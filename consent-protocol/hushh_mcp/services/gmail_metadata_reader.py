@@ -18,9 +18,11 @@ import hashlib
 import json
 import re
 import ssl
+from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from email.utils import getaddresses
+from itertools import zip_longest
 from typing import Any, Literal
 from urllib.parse import quote
 from weakref import WeakKeyDictionary
@@ -126,8 +128,13 @@ def _shared_http_client() -> httpx.AsyncClient:
     return client
 
 
+_PLAIN_WORDS = re.compile(r"[\w'()\s]+")
+# "from:target.com" or "after:123", and the OR between them: what is left are words to look for.
+_OPERATOR = re.compile(r"""-?\b(?!subject:)\w+:(?:"[^"]*"|\([^)]*\)|\S+)|\b(?:OR|AND)\b""")
+_ORDINARY_MAIL = "-category:promotions -category:social"
 _BODY_OPERATIONS = frozenset({"read_message", "read_thread", "read_message_by_id", "analyze_mail"})
 MAX_BODY_MESSAGES = 5
+MAX_ALSO_FIND = 3
 # Analysis examines actual text across a smart 7-day Primary & Important sweep.
 MAX_ANALYSIS_MESSAGES = 45
 # A thread answer reads its newest messages; older ones are reported as omitted.
@@ -151,8 +158,8 @@ MailOperation = Literal[
 _OPERATIONS: dict[str, frozenset[str]] = {
     "list_needs_reply": frozenset({"limit", "mailbox", "min_age_days"}),
     "list_recent": frozenset({"limit", "mailbox"}),
-    "search_inbox": frozenset({"limit", "query", "mailbox"}),
-    "read_message": frozenset({"limit", "query", "mailbox"}),
+    "search_inbox": frozenset({"limit", "query", "mailbox", "also_find"}),
+    "read_message": frozenset({"limit", "query", "mailbox", "also_find"}),
     "read_thread": frozenset({"query", "mailbox"}),
     # Reads exactly the messages named, with no listing and so no search. The
     # ids come from an offer this server minted, never from a model.
@@ -322,6 +329,24 @@ def _arguments(operation: str, arguments: dict[str, Any]) -> tuple[int, str, str
     if message_ids:
         limit = len(message_ids)
     return limit, query.strip(), mailbox, message_ids
+
+
+def _also_find(arguments: dict[str, Any]) -> tuple[str, ...]:
+    """Further searches answered by the same read, checked like the first one."""
+    queries = arguments.get("also_find", ())
+    if (
+        not isinstance(queries, list | tuple)
+        or len(queries) > MAX_ALSO_FIND
+        or any(
+            not isinstance(query, str)
+            or not query.strip()
+            or len(query.encode("utf-8")) > 512
+            or any(ord(char) < 32 for char in query)
+            for query in queries
+        )
+    ):
+        raise GmailMetadataError("invalid_argument")
+    return tuple(query.strip() for query in queries)
 
 
 def _recipient_label(value: str) -> str:
@@ -529,9 +554,12 @@ class GmailMetadataReader:
 
     async def read(self, operation: MailOperation, arguments: dict[str, Any]) -> dict[str, Any]:
         limit, query, mailbox, message_ids = _arguments(operation, arguments)
+        also_find = _also_find(arguments)
 
         async def body(client: httpx.AsyncClient, token: str) -> dict[str, Any]:
-            return await self._read(client, token, operation, limit, query, mailbox, message_ids)
+            return await self._read(
+                client, token, operation, limit, query, mailbox, message_ids, also_find
+            )
 
         return await self._session(body, reads_bodies=operation in _BODY_OPERATIONS)
 
@@ -1624,6 +1652,8 @@ class GmailMetadataReader:
         limit: int,
         query: str,
         mailbox: str,
+        *,
+        recheck: bool = True,
     ) -> tuple[list[str], dict[str, Any]]:
         """One page of ids, newest first, deduplicated. No content."""
         is_threads = operation in {"list_needs_reply", "read_thread"}
@@ -1643,7 +1673,7 @@ class GmailMetadataReader:
             params["q"] = f"{_NUDGE_QUERY} {query}".strip() if query else _NUDGE_QUERY
         elif operation != "list_recent" and query:
             params["q"] = query
-        listing = await self._get(client, token, "/messages", params)
+        listing = await self._get(client, token, "/messages", params, recheck=recheck)
         entries = listing.get("messages", [])
         if not isinstance(entries, list) or len(entries) > maximum:
             raise GmailMetadataError("invalid_response")
@@ -1683,6 +1713,7 @@ class GmailMetadataReader:
         query: str,
         mailbox: str = "inbox",
         message_ids: tuple[str, ...] = (),
+        also_find: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         is_threads = operation in {"list_needs_reply", "read_thread"}
         reads_bodies = operation in _BODY_OPERATIONS
@@ -1693,7 +1724,55 @@ class GmailMetadataReader:
             # these ids were offered. That is the point of the operation.
             ids = list(message_ids)
         else:
-            ids, listing = await self._listing(client, token, operation, limit, query, mailbox)
+            # Newest first, a few promotions that share its words would fill the page
+            # and push out the one email the person is looking for. "The latest from Target"
+            # names no words, so there the newest is the right one, promotion or not.
+
+            async def search(words: str) -> tuple[list[str], dict[str, Any]]:
+                page = (client, token, operation, limit)
+                if (
+                    operation != "read_message"
+                    or "category:" in words
+                    or not re.search(r"\w", _OPERATOR.sub("", words))
+                ):
+                    return await self._listing(*page, words, mailbox)
+                found, more = await self._listing(*page, f"({words}) {_ORDINARY_MAIL}", mailbox)
+                if len(found) < limit:
+                    every, more = await self._listing(*page, words, mailbox)
+                    found = list(dict.fromkeys([*found, *every]))[:limit]
+                if not found and _PLAIN_WORDS.fullmatch(words):
+                    # Gmail wants every word, and people use words an email may not. Ask
+                    # for each word alone: the email that matches the most words wins,
+                    # not the newest one that happens to share a single word.
+                    some = dict.fromkeys(re.findall(r"[\w']+", _OPERATOR.sub("", words)))
+                    pages = await asyncio.gather(
+                        *(
+                            self._listing(client, token, operation, 50, w, mailbox, recheck=False)
+                            for w in list(some)[:6]
+                            if len(some) > 1
+                        )
+                    )
+                    hits = Counter(
+                        i for rank in zip_longest(*(p[0] for p in pages)) for i in rank if i
+                    )
+                    found = [i for i, _ in hits.most_common(limit)]
+                return found, more
+
+            ids, listing = await search(query)
+            if also_find:
+                # Best of each search first, so no search crowds out another.
+                pages = [ids]
+                for other in also_find:
+                    more_ids, more_listing = await search(other)
+                    pages.append(more_ids)
+                    listing = {
+                        "nextPageToken": listing.get("nextPageToken")
+                        or more_listing.get("nextPageToken")
+                    }
+                ranked = dict.fromkeys(i for rank in zip_longest(*pages) for i in rank if i)
+                ids = list(ranked)[: MAX_BODY_MESSAGES if reads_bodies else 25]
+                if len(ids) < len(ranked):
+                    listing["nextPageToken"] = listing["nextPageToken"] or "dropped"
         if not is_threads:
             self._message_ids = ids
 
@@ -2446,7 +2525,7 @@ class GmailMetadataReader:
             or not re.fullmatch(r"[^\s@<>,]+@[^\s@<>,]+", account)
         ):
             return None
-        return f"https://mail.google.com/mail/u/{quote(account, safe='')}/#all/{thread_id}"
+        return f"https://mail.google.com/mail/?authuser={quote(account, safe='')}#all/{thread_id}"
 
     def _message_item(
         self,

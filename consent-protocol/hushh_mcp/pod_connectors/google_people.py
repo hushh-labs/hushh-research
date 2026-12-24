@@ -57,6 +57,22 @@ class ContactsUnavailable(RuntimeError):
         self.code = code
 
 
+class ContactMatches(list[dict[str, Any]]):
+    """People found, plus every connected account this search could not read.
+
+    An empty result with ``unread_accounts`` is not "no such contact": it only covers the
+    accounts that answered. Each entry is ``{"account_email", "code"}``.
+    """
+
+    def __init__(
+        self,
+        people: list[dict[str, Any]] | None = None,
+        unread_accounts: list[dict[str, str]] | None = None,
+    ) -> None:
+        super().__init__(people or [])
+        self.unread_accounts = unread_accounts or []
+
+
 def _text(value: Any, limit: int = 200) -> str:
     raw = value if isinstance(value, str) else ""
     return " ".join("".join(ch for ch in raw if ch.isprintable()).split())[:limit]
@@ -87,7 +103,7 @@ def _person(raw: Any, *, emails_only: bool) -> dict[str, Any]:
     return result
 
 
-def _connected_contacts_credentials(level: str = "read") -> list[credentials.ConnectorCredential]:
+def _held_contacts_credentials() -> list[credentials.ConnectorCredential]:
     if not (pod_mode() and owner_cloud_agent()):
         raise ContactsOutsideOwnerAgent("Contacts are available only in the owner's cloud")
     try:
@@ -98,6 +114,11 @@ def _connected_contacts_credentials(level: str = "read") -> list[credentials.Con
         primary = credentials.active_connector_credential("contacts")
         if primary is not None:
             all_creds = [primary]
+    return all_creds
+
+
+def _connected_contacts_credentials(level: str = "read") -> list[credentials.ConnectorCredential]:
+    all_creds = _held_contacts_credentials()
     if not all_creds:
         raise ContactsUnavailable("NOT_CONNECTED")
     connected = [item for item in all_creds if item.status == credentials.STATUS_CONNECTED]
@@ -177,7 +198,7 @@ async def search_contacts(
     other: bool = False,
     token_source: Any = None,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> list[dict[str, Any]]:
+) -> ContactMatches:
     """The owner's contacts matching ``query`` (or the most recently changed when empty)."""
     from hushh_mcp.services.pod_connector_tokens import google_token_source
 
@@ -254,20 +275,35 @@ async def search_contacts(
                 p["account_email"] = cred.account_email
         return parsed
 
+    # An account whose login has lapsed is skipped above, so it has to be named here.
+    unread = [
+        {"account_email": item.account_email or "", "code": "NEEDS_REAUTH"}
+        for item in _held_contacts_credentials()
+        if item.status == credentials.STATUS_NEEDS_REAUTH
+    ]
     if len(eligible) == 1:
-        return await _query_one(eligible[0])
+        return ContactMatches(await _query_one(eligible[0]), unread)
 
     results = await asyncio.gather(*(_query_one(cred) for cred in eligible), return_exceptions=True)
     merged: list[dict[str, Any]] = []
     seen_keys: set[str] = set()
-    first_err: BaseException | None = None
-    any_ok = False
+    failures = [
+        (cred, res)
+        for cred, res in zip(eligible, results, strict=True)
+        if isinstance(res, BaseException)
+    ]
+    if len(failures) == len(results):
+        raise failures[0][1]
+    unread.extend(
+        {
+            "account_email": cred.account_email or "",
+            "code": exc.code if isinstance(exc, ContactsUnavailable) else "PROVIDER_UNREACHABLE",
+        }
+        for cred, exc in failures
+    )
     for res in results:
         if isinstance(res, BaseException):
-            if first_err is None:
-                first_err = res
             continue
-        any_ok = True
         for person in res:
             dedupe = (
                 "|".join(sorted(e.casefold() for e in person.get("emails", [])))
@@ -279,14 +315,13 @@ async def search_contacts(
                 seen_keys.add(dedupe)
             merged.append(person)
             if len(merged) >= size:
-                return merged
-    if not any_ok and first_err is not None:
-        raise first_err
-    return merged
+                return ContactMatches(merged, unread)
+    return ContactMatches(merged, unread)
 
 
 __all__ = [
     "MAX_PEOPLE",
+    "ContactMatches",
     "ContactsOutsideOwnerAgent",
     "ContactsUnavailable",
     "contacts_grant_binding",

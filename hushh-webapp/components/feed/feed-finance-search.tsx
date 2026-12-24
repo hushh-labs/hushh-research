@@ -44,6 +44,10 @@ type FinanceSearchOptions = {
 
 export function FeedFinanceSearch(options: FinanceSearchOptions = {}) {
   const { capture, ready, session } = useFinanceShareContext();
+  const { onResultCount } = options;
+  useEffect(() => {
+    if (!ready) onResultCount?.(0);
+  }, [ready, onResultCount]);
   return ready ? <UnlockedFinanceSearch key={session} capture={capture} {...options} /> : null;
 }
 
@@ -84,7 +88,7 @@ function UnlockedFinanceSearch({ capture, initialRecords, onRecords, scope, quer
         .map(([id, item]) => {
           const connectionName = item.institution_name || "Linked institution";
           const status = item.status === "active" ? "Active" :
-            item.status === "needs_relink" ? "Sign-in needed" : "Check connection";
+            item.status === "needs_relink" ? "Reconnect needed" : "Check connection";
           return {
             kind: "institution" as const,
             href: feedInstitutionHref(id),

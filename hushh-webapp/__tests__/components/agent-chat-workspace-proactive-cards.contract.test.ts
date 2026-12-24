@@ -112,9 +112,9 @@ describe("Agent One chat workspace wiring contract", () => {
     expect(source).toContain("setIsLoadingHistory(true);");
     expect(source).toContain("setIsLoadingHistory(false);");
     expect(source).toContain("warmAgentChatHistoryCache({");
-    expect(source).toContain(
-      'loading={isPuppySurface ? false : (isLoadingHistory && conversations.length === 0)}',
-    );
+    expect(source).toContain("loading={sidebarHistoryLoading}");
+    expect(source).toContain("loading: sidebarHistoryLoading,");
+    expect(source).toContain("isLoadingHistory || waitingForHistory || restoringHistoryList || refreshingHistoryList");
   });
 
   it("keeps the One connector catalog owned by Profile Pane instead of duplicating it in Chat Sidebar", () => {

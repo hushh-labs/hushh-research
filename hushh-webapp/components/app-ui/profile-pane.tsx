@@ -30,6 +30,7 @@ import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surfac
 import { ArrowLeftIcon as ArrowLeft, XIcon as X } from "@/components/icons";
 import { usePathname, useSearchParams } from "next/navigation";
 
+import { PROFILE_LABELS } from "@/components/profile/profile-menu-model";
 import { ProfilePage } from "@/components/profile/profile-workspace-page";
 import { resolveProfilePaneHeaderIcon } from "@/components/profile/profile-pane-header-icon";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -55,7 +56,7 @@ const PROFILE_DETAIL_TITLES: Record<string, string> = {
   phone: "Phone number",
   "hosting-details": "Hosting details",
   "update-details": "Version details",
-  sharing: "Access & sharing",
+  sharing: "Memory sharing",
   "kai-preferences": "Finance preferences",
   gemini: "Gemini",
   voice: "Voice",
@@ -428,7 +429,9 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
         panel.dataset.profilePull = "spring";
         scrim.dataset.profilePull = "spring";
       }
-      const handle = runCompositorSpring({
+      // Reduce Motion finishes inside the call, before a const would be assigned.
+      let handle: SpringDriverHandle | null = null;
+      handle = runCompositorSpring({
         tracks: [
           { element: panel, property: "transform", format: (value) => `translate3d(${value}px,0,0)` },
           { element: scrim, property: "opacity", format: (value) => coverage(value) },
@@ -439,7 +442,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
         onComplete: () => {
           if (spring !== null && spring !== handle) return;
           spring = null;
-          releaseSurfaceSpring(panel, handle);
+          if (handle) releaseSurfaceSpring(panel, handle);
           done();
         },
       });
@@ -566,7 +569,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
       : location.panel === "my-data"
       ? "Memory"
       : location.panel === "world-model"
-        ? "Personal World Model"
+        ? PROFILE_LABELS.worldModel
       : location.panel === "payouts"
         ? "Payouts"
         : location.panel === "request-pricing"

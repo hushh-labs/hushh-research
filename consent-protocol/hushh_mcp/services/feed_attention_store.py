@@ -333,8 +333,11 @@ class FeedAttentionStore:
             if clear_quiet_hours
             else (quiet_hours_end if quiet_hours_end is not None else current.quiet_hours_end)
         )
-        if (next_start is not None and not _HHMM.match(next_start)) or (
-            next_end is not None and not _HHMM.match(next_end)
+        if (
+            (next_start is not None and not _HHMM.match(next_start))
+            or (next_end is not None and not _HHMM.match(next_end))
+            or ((next_start is None) != (next_end is None))
+            or (next_start is not None and next_start == next_end)
         ):
             raise ValueError("Invalid quiet hours")
         next_focus = current.focus_mode if focus_mode is None else bool(focus_mode)

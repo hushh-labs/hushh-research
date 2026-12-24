@@ -1,0 +1,68 @@
+[
+  {
+    "name": "apostrophe and quotes",
+    "html": "<p style=\"margin:0 0 16px;line-height:1.6\">I&#39;m free &amp; \"ready\"</p>",
+    "delivered": "<p style=\"margin:0 0 16px;line-height:1.6\">I&#x27;m free &amp; &quot;ready&quot;</p>",
+    "text": "I'm free & \"ready\""
+  },
+  {
+    "name": "dictated spaces",
+    "html": "<p>See&nbsp;you<br>at&nbsp;noon</p>",
+    "delivered": "<p>See\u00a0you<br>at\u00a0noon</p>",
+    "text": "See you\nat noon"
+  },
+  {
+    "name": "browser bold and italic",
+    "html": "<p style=\"margin:0 0 16px;line-height:1.6\"><b>Hi</b> <i>there</i></p>",
+    "delivered": "<p style=\"margin:0 0 16px;line-height:1.6\"><strong>Hi</strong> <em>there</em></p>",
+    "text": "Hi there"
+  },
+  {
+    "name": "typed lines are divs",
+    "html": "Hello<div>World</div><div><br></div><div>Bye</div>",
+    "delivered": "Hello<p>World</p><p><br></p><p>Bye</p>",
+    "text": "Hello\n\nWorld\n\nBye"
+  },
+  {
+    "name": "a wrapping div",
+    "html": "<div><p>One</p><p>Two</p></div>",
+    "delivered": "<p>One</p><p>Two</p>",
+    "text": "One\n\nTwo"
+  },
+  {
+    "name": "styles rewritten by the browser",
+    "html": "<p style=\"margin: 0px 0px 16px; line-height: 1.6; text-align: center;\"><span style=\"font-size: 15px;\">Centre</span></p>",
+    "delivered": "<p style=\"margin:0 0 16px;line-height:1.6;text-align:center\">Centre</p>",
+    "text": "Centre"
+  },
+  {
+    "name": "lists",
+    "html": "<ul style=\"margin:0 0 16px;padding-left:24px\"><li style=\"margin:0 0 8px\">a</li><li><p>b</p></li></ul><ol><li>c</li><li>d</li></ol>",
+    "delivered": "<ul style=\"margin:0 0 16px;padding-left:24px\"><li style=\"margin:0 0 8px\">a</li><li><p>b</p></li></ul><ol><li>c</li><li>d</li></ol>",
+    "text": "- a\n- b\n\n1. c\n2. d"
+  },
+  {
+    "name": "links",
+    "html": "<p><a href=\"https://a.example/?x=1&amp;y=2\" target=\"_blank\" rel=\"noreferrer\">link</a> <a href=\"javascript:alert(1)\">bad</a></p>",
+    "delivered": "<p><a href=\"https://a.example/?x=1&amp;y=2\">link</a> bad</p>",
+    "text": "link bad"
+  },
+  {
+    "name": "discarded content",
+    "html": "<p>Keep</p><script>alert(1)</script><style>p{}</style><!-- note -->",
+    "delivered": "<p>Keep</p>",
+    "text": "Keep"
+  },
+  {
+    "name": "angle brackets as text",
+    "html": "<p>a &lt;b&gt; &amp;amp; c</p>",
+    "delivered": "<p>a &lt;b&gt; &amp;amp; c</p>",
+    "text": "a <b> &amp; c"
+  },
+  {
+    "name": "nothing",
+    "html": "  ",
+    "delivered": "",
+    "text": ""
+  }
+]

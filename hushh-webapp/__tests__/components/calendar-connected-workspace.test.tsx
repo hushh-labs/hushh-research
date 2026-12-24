@@ -429,7 +429,7 @@ describe("CalendarConnectedWorkspace", () => {
     mocks.today.mockRejectedValueOnce(new GoogleCalendarError("Reconnect Calendar to read events.", "calendar_reauthorization_required", 401));
     render(workspace());
 
-    fireEvent.click(await screen.findByRole("button", { name: /Reconnect Calendar/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Reconnect Google Calendar/i }));
 
     expect(mocks.onConnect.mock.calls[0][0]).toBe("manage");
     expect(mocks.onConnect.mock.calls[0][1]).toBe(true);
@@ -1246,7 +1246,7 @@ describe("CalendarConnectedWorkspace", () => {
 
     // The page no longer ends with a "Try Calendar Agent with One" button; only the disconnect action remains.
     expect(screen.queryByRole("button", { name: "Try Calendar Agent with One" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect Calendar", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect Google Calendar", exact: true }));
 
     expect(mocks.onChat).not.toHaveBeenCalled();
     expect(mocks.onDisconnect).toHaveBeenCalledOnce();

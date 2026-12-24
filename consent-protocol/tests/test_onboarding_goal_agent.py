@@ -85,6 +85,26 @@ def test_explicit_apple_request_selects_the_apple_action() -> None:
     assert goal.missing_input is None
 
 
+def test_explicit_microsoft_request_selects_the_microsoft_action_only_when_offered() -> None:
+    def resolve(available: list[str]):
+        return resolve_onboarding_goal(
+            OnboardingJourneyContext(
+                phase="anonymous_auth",
+                assessment=OnboardingAssessmentV1(
+                    intent="execute_visible_action", provider="microsoft"
+                ),
+                available_action_ids=available,
+            )
+        )
+
+    phone = ["auth.sign_in_google", "auth.sign_in_apple"]
+    assert resolve([*phone, "auth.sign_in_microsoft"]).selected_action_id == (
+        "auth.sign_in_microsoft"
+    )
+    # The phone app has no Microsoft sign-in, so its screen never offers one.
+    assert resolve(phone).selected_action_id is None
+
+
 def test_root_claim_is_selected_before_provider_choice() -> None:
     goal = resolve_onboarding_goal(
         OnboardingJourneyContext(

@@ -33,6 +33,7 @@ from hushh_mcp.services.pod_chat_task_journal import (
     now_ms,
 )
 from hushh_mcp.services.pod_fold_checkpoint import fold_matching
+from hushh_mcp.services.pod_memory_document import current_deletion_fence
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
 
 
@@ -180,7 +181,8 @@ class ChatTasks:
                 if not 1 <= len(sources) <= 6 or len(set(sources)) != len(sources):
                     raise Refused()
                 # Further turns may have pushed reviewed messages out of the excerpt window.
-                visible = [row["id"] for row in _visible_chat_rows(child, child.events)]
+                fence = await current_deletion_fence(self.owner.owner)
+                visible = [row["id"] for row in _visible_chat_rows(child, child.events, fence)]
                 if any(visible.count(mid) != 1 for mid in sources):
                     raise Refused()
 
@@ -188,6 +190,9 @@ class ChatTasks:
         if task.state != "proposed" or not enabled():
             raise Refused()
         model = owner_model(command)
+        fence = None if task.new_chat else await current_deletion_fence(self.owner.owner)
+        if fence is not None and fence.unreadable:
+            raise Refused()  # Before the task starts, so the owner can confirm it again.
         task = await self.log.advance(
             task,
             state="running",
@@ -200,7 +205,9 @@ class ChatTasks:
             )
             await self.check(task)
             # New chats grant instructions only, even after independently added turns.
-            excerpts = {"messages": [], "truncated": False} if task.new_chat else _excerpts(child)
+            excerpts = (
+                {"messages": [], "truncated": False} if task.new_chat else _excerpts(child, fence)
+            )
             if not task.new_chat and not excerpts["messages"]:
                 return await self.log.advance(task, state="failed")
             answer = await run_chat_task(

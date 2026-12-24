@@ -137,6 +137,21 @@ def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
 
         default_mem = _default_core_file_markdown("memory.md", style={}, timezone_name="UTC")
         assert "Automatic memory capture is on by default" in default_mem
+
+        default_soul = _default_core_file_markdown("soul.md", style={}, timezone_name="UTC")
+        default_style = _default_core_file_markdown("style.md", style={}, timezone_name="UTC")
+        for doc in (default_soul, default_style):
+            assert "executive synthesis" in doc
+            assert "governing principles" in doc
+            assert "override" in doc.lower()
+            assert "\u2014" not in doc and "\u2013" not in doc
+        custom_style = _default_core_file_markdown(
+            "style.md",
+            style={"tone": "executive", "owner_style_note": "Keep briefs under 5 bullets."},
+            timezone_name="UTC",
+        )
+        assert "Keep briefs under 5 bullets." in custom_style
+        assert "- Tone: Executive" in custom_style
     finally:
         consume_request_secret(pkm_ref)
         consume_request_secret(style_ref)

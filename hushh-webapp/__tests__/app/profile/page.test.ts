@@ -35,7 +35,7 @@ describe("resolveGmailSyncFeedback", () => {
       }),
     ).toEqual({
       kind: "message",
-      message: "We're still syncing your receipts.",
+      message: "We're still syncing your mail.",
     });
   });
 
@@ -70,7 +70,7 @@ describe("resolveGmailSyncFeedback", () => {
       }),
     ).toEqual({
       kind: "success",
-      message: "Receipts updated.",
+      message: "Mail updated.",
     });
   });
 });
@@ -232,9 +232,9 @@ describe("sanitizeGmailUserMessage", () => {
 });
 
 describe("resolveGmailStatusSummary", () => {
-  it("explains the purchase-signal benefit before Gmail is connected", () => {
+  it("says what Mail shows before Gmail is connected", () => {
     expect(resolveGmailStatusSummary({ status: null }).detail).toBe(
-      "Syncs receipts into a private shopping summary.",
+      "Shows what needs you, what is coming up and what you are waiting on.",
     );
   });
 
@@ -270,12 +270,12 @@ describe("resolveGmailStatusSummary", () => {
       }),
     ).toMatchObject({
       tone: "success",
-      title: "Receipts are up to date",
+      title: "Gmail connected",
       detail: "Connected to dev@hushh.ai",
     });
   });
 
-  it("keeps saved receipts healthy after an interrupted background worker", () => {
+  it("stays calm after an interrupted background worker", () => {
     expect(
       resolveGmailStatusSummary({
         status: {
@@ -308,7 +308,7 @@ describe("resolveGmailStatusSummary", () => {
       }),
     ).toMatchObject({
       tone: "success",
-      title: "Receipts are up to date",
+      title: "Gmail connected",
     });
   });
 

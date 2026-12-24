@@ -1,3 +1,4 @@
+import { ACCOUNT_CONTEXT_TOOL } from "../services/account-chat-context";
 import { parseSSEBlocks } from "../streaming/sse-parser";
 import { boundedAgentEvents } from "../services/agent-event-boundary";
 import { parseMainLocationProposal, type MainLocationProposal } from "../agent/main-chat-location-contract";
@@ -21,12 +22,16 @@ const MAIL_DRAFT_TOOLS = new Set([
   "open_gmail_reply_draft",
   "open_gmail_forward_draft",
   "open_gmail_information_request_reply",
+  "gmail_manage_drafts",
 ]);
+// "draft_opened" opens the card. The others say that draft was sent, or saved in Gmail, by typing.
+const MAIL_DRAFT_STATUSES = new Set(["draft_opened", "sent", "already_sent", "outcome_unknown", "draft_saved"]);
 export type NativeMailDraftToolName =
   | "open_gmail_email_draft"
   | "open_gmail_reply_draft"
   | "open_gmail_forward_draft"
-  | "open_gmail_information_request_reply";
+  | "open_gmail_information_request_reply"
+  | "gmail_manage_drafts";
 export type NativeMailDraftToolEvent = {
   id: string;
   callId: string;
@@ -81,9 +86,16 @@ export type NativeAdkTurnOutput = {
   /** The runner has closed, but session persistence can still fail. */
   settling?: boolean;
   errorCode?: NativeErrorCode;
+  /** The stream closed after settled text without saying the turn was done. */
+  endedEarly?: true;
   sessionId?: string;
+  /** Names this one run, so a reader that rejoins knows the turn is its own. */
+  turnId?: string;
   serverMessageId?: string;
   activity?: string[];
+  openToolCalls?: string[];
+  /** A tool has run and the text that answers with its result has not settled yet. */
+  awaitingAnswer?: boolean;
   locationChatProposal?: MainLocationProposal;
   locationChatProposals?: MainLocationProposal[];
   goalPlanProposal?: GoalChatProposal;
@@ -99,7 +111,7 @@ export type NativeAdkTurnOutput = {
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
   plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
   /** Every read this turn asked for: reads asked for together can share one update. */
-  receiptContexts?: Array<{ requestId: string; tool: ReceiptFunction; request: unknown }>;
+  receiptContexts?: Array<{ requestId: string; tool: ReceiptFunction | typeof ACCOUNT_CONTEXT_TOOL; request: unknown }>;
 };
 
 export function createNativeAdkTurnOutput(): NativeAdkTurnOutput {
@@ -170,7 +182,7 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
       MAIL_DRAFT_TOOLS.has(response.name)
     ) {
       const payload = object(response.response);
-      if (payload && payload.status === "draft_opened") {
+      if (payload && MAIL_DRAFT_STATUSES.has(String(payload.status))) {
         const toolName = response.name as NativeMailDraftToolName;
         const entryId = `${rawEventId}:${toolName}:${partIdx}`;
         const callId =
@@ -314,7 +326,13 @@ export function consumeNativeAdkFrames(
       continue;
     }
     if (event === "message") {
-      next = applyNativeAdkEvent(next, value, locationChatReview);
+      const applied = applyNativeAdkEvent(next, value, locationChatReview);
+      // The model step that calls a tool repeats its own text, so only text that
+      // settles with no tool open is the answer.
+      next = applied.awaitingAnswer && !applied.openToolCalls?.length &&
+        applied.settledText !== next.settledText
+        ? { ...applied, awaitingAnswer: false }
+        : applied;
       continue;
     }
     const payload = object(value);
@@ -329,9 +347,18 @@ export function consumeNativeAdkFrames(
       if (directive) onClientDirective?.(directive, next.sessionId);
       continue;
     }
+    if (event === "activity" && typeof payload.callId === "string" &&
+        (payload.phase === "start" || payload.phase === "result")) {
+      const open = (next.openToolCalls ?? []).filter(id => id !== payload.callId);
+      next = payload.phase === "start"
+        ? { ...next, openToolCalls: [...open, payload.callId], awaitingAnswer: true }
+        : { ...next, openToolCalls: open };
+    }
     if (event === "start" && !next.sessionId && typeof payload.sessionId === "string" &&
         /^[A-Za-z0-9_.:-]{1,200}$/.test(payload.sessionId)) {
-      next = { ...next, sessionId: payload.sessionId };
+      const turnId = typeof payload.turnId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(payload.turnId)
+        ? payload.turnId : undefined;
+      next = { ...next, sessionId: payload.sessionId, ...(turnId ? { turnId } : {}) };
     } else if (event === "activity" && typeof payload.label === "string" &&
         /^[A-Za-z0-9_. -]{1,80}$/.test(payload.label) && (next.activity?.length ?? 0) < 32) {
       next = { ...next, activity: [...(next.activity ?? []), payload.label] };
@@ -352,11 +379,11 @@ export function consumeNativeAdkFrames(
       } };
     } else if (event === "receipt_context" && next.sessionId &&
         typeof payload.requestId === "string" && /^[a-f0-9]{48}$/.test(payload.requestId) &&
-        RECEIPT_FUNCTIONS.includes(payload.tool as ReceiptFunction) &&
+        (payload.tool === ACCOUNT_CONTEXT_TOOL || RECEIPT_FUNCTIONS.includes(payload.tool as ReceiptFunction)) &&
         (next.receiptContexts?.length ?? 0) < 4) {
       next = { ...next, receiptContexts: [...(next.receiptContexts ?? []), {
         requestId: payload.requestId,
-        tool: payload.tool as ReceiptFunction,
+        tool: payload.tool as ReceiptFunction | typeof ACCOUNT_CONTEXT_TOOL,
         request: payload.request,
       }] };
     } else if (event === "settling" && next.sessionId && next.serverMessageId &&
@@ -432,11 +459,12 @@ export async function readNativeAdkTurn(
       const hasSettledAnswer =
         Boolean(output.sessionId) &&
         !output.partialText &&
+        (!output.awaitingAnswer || output.settling === true) &&
         (output.settledText.trim().length > 0 ||
           output.surfaces.size > 0 ||
           output.settling === true);
       if (hasSettledAnswer) {
-        output = { ...output, settling: false, status: "complete" };
+        output = { ...output, settling: false, status: "complete", endedEarly: true };
         onOutput(output);
         return output;
       }

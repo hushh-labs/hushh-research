@@ -2124,7 +2124,7 @@ final class NativeSupportTests: XCTestCase {
             "connector-calendar", "connector-contacts", "connector-stripe", "connector-hubspot",
             "connector-instagram", "connector-linkedin", "connector-slack"]
         let accentedArtwork: Set<String> = ["hosting", "software-updates", "account", "payouts", "request-pricing", "my-data", "world-model",
-            "preferences", "security", "devices", "connectors", "invite", "support", "privacy", "terms", "sign-out",
+            "preferences", "security", "consent", "devices", "connectors", "invite", "support", "privacy", "terms", "sign-out",
             "account-name", "account-mail", "account-phone", "account-wallet", "account-reset", "vault-methods", "vault-password", "appearance", "accent", "voice",
             "payout-receipt", "payout-warning", "payout-progress", "payout-review",
             "style-name", "style-tone", "style-length", "style-language", "style-punctuation",
@@ -2335,6 +2335,29 @@ final class NativeSupportTests: XCTestCase {
         model.settle(sequence: 2, success: true)
         state = projection(4, "latest", enabled: false)
         XCTAssertFalse(state.allows(action: "row", row: "history-query", text: "private"))
+    }
+
+    @MainActor
+    func testMainChatClearRequiresTheCurrentPinnedRowAndConfirmation() throws {
+        let main = NativeDrawerRow(id: "one-stream", label: "One", detail: "Main chat", symbol: nil,
+            enabled: true, destructive: nil, selected: true, pending: false, clearMainActionId: "clear-handle")
+        let misplaced = privateDrawerState(family: "history", sampleRow: main)
+        XCTAssertFalse(misplaced.valid)
+        var payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(misplaced)) as! [String: Any]
+        payload["sections"] = [["id": "pinned", "rows": [try JSONSerialization.jsonObject(with: JSONEncoder().encode(main))]]]
+        let state = try JSONDecoder().decode(NativeDrawerProjection.self, from: JSONSerialization.data(withJSONObject: payload))
+        XCTAssertTrue(state.valid)
+        XCTAssertTrue(state.allows(action: "row", row: "clear-handle"))
+        XCTAssertFalse(state.allows(action: "row", row: "clear-handle", text: "override"))
+        let model = NativeDrawerModel(state)
+        model.interactionEnabled = true
+        var confirmations = 0
+        model.requestChatConfirmation = { _, _ in confirmations += 1 }
+        model.showDetails(main, mode: "delete", from: state)
+        XCTAssertEqual(confirmations, 0)
+        model.showDetails(main, mode: "clear", from: state)
+        XCTAssertEqual(confirmations, 1)
+        XCTAssertFalse(model.choicePending)
     }
 
     func testPrivateDrawerRenameBindsTheExactEmittedTextAndRejectsUnboundedInput() throws {
@@ -2587,7 +2610,7 @@ final class NativeSupportTests: XCTestCase {
         model.showDetails(oldState.sections[0].rows[0], mode: "rename", from: oldState)
         XCTAssertNil(model.detailRow, "An old menu cannot open a replacement owner's editor")
         var confirmations = 0
-        model.requestDelete = { _, _ in confirmations += 1 }
+        model.requestChatConfirmation = { _, _ in confirmations += 1 }
         model.showDetails(editable, mode: "delete", from: oldState)
         XCTAssertEqual(confirmations, 0, "An old menu cannot present a destructive confirmation")
         model.showDetails(editable, mode: "delete", from: model.projection)

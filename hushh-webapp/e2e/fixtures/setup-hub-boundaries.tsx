@@ -21,9 +21,9 @@ const authSnapshot = { user: { uid: "fixture", displayName: "Kushal" }, userId: 
 export const useAuth = () => authSnapshot;
 export const VaultContext = React.createContext<unknown>(null);
 export const useVault = () => ({ isVaultUnlocked: false, vaultKey: null, vaultOwnerToken: null, getVaultOwnerToken: () => null });
-export const useInitialContacts = () => ({ ownerId: null, status: "idle", source: null, result: null });
+export const useInitialContacts = () => ({ ownerId: "fixture", status: "deferred", source: "google", result: null });
 export const InitialContactsOnboardingService = { getSnapshot: () => ({ ownerId: null }), startSource: noop };
-export const VaultUnlockDialog = ({ open }: { open: boolean }) => (open ? <div role="dialog">Set a lock</div> : null);
+export const VaultUnlockDialog = ({ open }: { open: boolean }) => (open ? <div role="dialog">Create your vault</div> : null);
 export const NativeTestBeacon = () => null;
 export const usePublishVoiceSurfaceMetadata = noop;
 export const getVoiceSurfaceMetadata = () => null;

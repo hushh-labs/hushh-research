@@ -1,0 +1,31 @@
+# Release owner only. Pre-create Docker repository "ci" in us-central1,
+# grant a dedicated publisher write access and the lane worker read access.
+# From a reviewed checkout, stage only the four required files (.gcloudignore
+# excludes shell scripts and Android). Never grant lane jobs publisher rights.
+#
+# ( set -eu; context=$(mktemp -d); trap 'rm -rf "$context"' EXIT
+#   cp deploy/ci-base.Dockerfile scripts/ci/cloudbuild-lane-bootstrap.sh \
+#     hushh-webapp/android/gradle/wrapper/gradle-wrapper.{jar,properties} "$context/"
+#   gcloud builds submit "$context" --project=hussh-ci-compute --region=us-central1 \
+#     --service-account="projects/hussh-ci-compute/serviceAccounts/${CI_IMAGE_PUBLISHER:?}" \
+#     --config=deploy/ci-base-image.cloudbuild.yaml --format='value(results.images[0].digest)' )
+#
+# After a successful build and lane smoke checks, set only
+# config/ci-governance.json ci_compute_backend.lane_image to
+# us-central1-docker.pkg.dev/hussh-ci-compute/ci/ci-base@sha256:<64 hex digits>.
+# Roll back to mirror.gcr.io/library/ubuntu:24.04.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --pull
+      - -f
+      - ci-base.Dockerfile
+      - -t
+      - us-central1-docker.pkg.dev/hussh-ci-compute/ci/ci-base:$BUILD_ID
+      - .
+images:
+  - us-central1-docker.pkg.dev/hussh-ci-compute/ci/ci-base:$BUILD_ID
+options:
+  logging: CLOUD_LOGGING_ONLY
+timeout: 1800s

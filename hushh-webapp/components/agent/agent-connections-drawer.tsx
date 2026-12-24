@@ -238,16 +238,30 @@ export function AgentConnectionsDrawer({
   useEffect(() => {
     if (!historyOpen) return;
     const escape = (event: globalThis.KeyboardEvent) => {
+      if (!historyActive.current || event.defaultPrevented || modalActive.current) return;
+      const target = event.target;
+      if (event.key === "Escape") {
+        // Yield to higher-layer Radix portals and to the drawer's own React
+        // onKeyDown handler (e.g., clearing a non-empty search query first).
+        if (
+          target instanceof Element &&
+          (target.closest(
+            '[data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="alert-dialog-content"], [data-radix-popper-content-wrapper], [role="menu"], [role="listbox"]',
+          ) ||
+            drawer.current?.contains(target))
+        ) {
+          return;
+        }
+        event.preventDefault();
+        onOpenChange(false);
+        return;
+      }
       // Recover only the brief focus gap while entering/switching views. Some
       // engines retain the authored trigger until the body's entry completes.
-      // An Escape originating in a provider/Radix portal must not also close
-      // this drawer when that portal disposes itself during the same event.
-      if (!historyActive.current || event.defaultPrevented || modalActive.current) return;
-      const inFocusGap = event.target === document.body ||
-        event.target === document.documentElement ||
-        event.target === triggerRef.current || event.target === returnFocus.current;
+      const inFocusGap = target === document.body ||
+        target === document.documentElement ||
+        target === triggerRef.current || target === returnFocus.current;
       if (!inFocusGap) return;
-      if (event.key === "Escape") onOpenChange(false);
       if (event.key === "Tab") {
         event.preventDefault();
         const elements = focused();

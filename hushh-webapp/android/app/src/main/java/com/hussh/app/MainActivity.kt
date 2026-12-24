@@ -24,6 +24,7 @@ import android.widget.FrameLayout
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -264,6 +265,7 @@ class MainActivity : BridgeActivity() {
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         sessionPrivacyShielded =
             savedInstanceState?.getBoolean(SESSION_PRIVACY_SHIELDED_KEY, false) == true
         sessionPrivacyGeneration =
@@ -713,8 +715,9 @@ class MainActivity : BridgeActivity() {
             })
         }
         val overlay = FrameLayout(this).apply {
-            // The same opaque splash drawn at launch protects the background snapshot.
-            setBackgroundResource(R.drawable.splash)
+            // Use the aspect-ratio-safe centered splash layer-list so the privacy
+            // shield never stretches or squinches across tall phones or foldables.
+            setBackgroundResource(R.drawable.launch_splash)
             isClickable = true
             isFocusable = true
             contentDescription = "Private view hidden"

@@ -82,6 +82,8 @@ class GmailProposalRequest(BaseModel):
     reply: GmailReplySelection | None = None
     mailbox: MailSender | None = None
     source_mail_ref: str | None = Field(default=None, pattern=r"^rs1\.[A-Za-z0-9_-]{16,2044}$")
+    # The chat draft this card shows, so a typed confirmation of it cannot send a second copy.
+    draft_key: str | None = Field(default=None, pattern=r"^gmod_[A-Za-z0-9_-]{16,64}$")
     message: GmailMessageSelection | None = None
 
 
@@ -299,6 +301,7 @@ class _GmailProposalPort(Protocol):
         action: str,
         draft_payload: dict[str, Any],
         require_access: Callable[[], Awaitable[dict[str, Any]]],
+        draft_key: str | None = None,
     ) -> dict[str, Any]: ...
 
 
@@ -366,6 +369,7 @@ async def run_gmail_proposal(
                     require_access=require_access,
                     mailbox=payload.mailbox.model_dump() if payload.mailbox else None,
                     source_mail_ref=payload.source_mail_ref,
+                    draft_key=payload.draft_key,
                 )
                 return email_proposal
         if payload.action == "trash":
@@ -433,6 +437,7 @@ async def run_gmail_proposal(
             action=payload.action,
             draft_payload=payload.draft,
             require_access=require_access,
+            **({"draft_key": payload.draft_key} if payload.draft_key else {}),
         )
     except HTTPException:
         raise
@@ -942,7 +947,6 @@ async def run_email_send_status(
             store is None
             and result
             and result.get("state") == "outcome_unknown"
-            and result.get("review_hash")
             and proposal_id.startswith("gmod_")
         ):
             from hushh_mcp.services.pod_mail_delivery import sent_copy
@@ -1026,4 +1030,60 @@ async def pod_action_confirm_route(
     )
 
 
-__all__ = ["SCOPE_POD_ACT", "router", "run_action_confirm"]
+async def run_calendar_cancel(
+    proposal_id: str,
+    *,
+    consent_token: str,
+    verifier: Any = None,
+    session: Optional[dict] = None,
+    store: Any = None,
+) -> dict:
+    """Expire one prepared Calendar change the owner rejected, so nothing can claim it later.
+
+    The answer is the final status. Only ``expired`` means it was cancelled: a change
+    already running or finished is reported as it is and never touched.
+    """
+    from hushh_mcp.services.pod_action_proposals import kind_of, pod_action_proposals
+    from hushh_mcp.services.pod_owner_cloud import (
+        personal_sandbox_workspace_runtime,
+        pod_owner_user_id,
+    )
+
+    if not personal_sandbox_workspace_runtime():
+        raise HTTPException(status_code=404, detail="not found")
+    claims = await admit_owner_local(
+        consent_token, verifier=verifier, session=session, scope=SCOPE_POD_ACT
+    )
+    owner = str(claims.get("user_id") or "")
+    if not owner or owner != pod_owner_user_id():
+        raise _refused(403, "OWNER_MISMATCH")
+    if not _PROPOSAL_ID.fullmatch(proposal_id or "") or kind_of(proposal_id) != "calendar":
+        raise _refused(404, "ACTION_UNKNOWN")
+    try:
+        ledger = store if store is not None else pod_action_proposals()
+        status = await ledger.supersede(proposal_id=proposal_id, owner_id=owner, kind="calendar")
+    except Exception as exc:  # noqa: BLE001 - every failure becomes one authored answer
+        refused = _explain(exc)
+        logger.info("pod_actions.cancel_refused code=%s", refused.detail)
+        raise refused from None
+    if status is None:
+        raise _refused(404, "ACTION_UNKNOWN")
+    logger.info("pod_actions.cancelled kind=calendar status=%s", status)
+    return {"proposalId": proposal_id, "kind": "calendar", "status": status}
+
+
+@router.post("/actions/{proposal_id}/cancel")
+async def pod_action_cancel_route(
+    proposal_id: str,
+    x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    from hushh_mcp.services.pod_owner_cloud import personal_sandbox_workspace_runtime
+
+    if not personal_sandbox_workspace_runtime():
+        raise HTTPException(status_code=404, detail="not found")
+    door = await owner_local_door(x_consent_token, authorization, scope=SCOPE_POD_ACT, held=True)
+    return await run_calendar_cancel(proposal_id, **door)
+
+
+__all__ = ["SCOPE_POD_ACT", "router", "run_action_confirm", "run_calendar_cancel"]

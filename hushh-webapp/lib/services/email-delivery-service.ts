@@ -3,6 +3,7 @@ import { confirmPrivateGoogleAction, PrivateGoogleUnsupportedError } from './pri
 import { AuthService } from './auth-service';
 import { ApiService } from "@/lib/services/api-service";
 import { mailReviewHash } from "@/lib/mail/mail-attachments";
+import { deliverableEmailHtml, emailHtmlToText } from "@/lib/mail/email-html";
 import { mailboxSchema, type FollowupMailbox } from "@/lib/mail/mail-followup-model";
 
 /**
@@ -28,6 +29,11 @@ export type EmailDraft = {
    * and send; only the body here is the person's.
    */
   sourceMailRef?: string;
+  /**
+   * The draft One prepared with this card. Typing "Confirm and send" sends the
+   * same draft, so the private agent uses this to send only one copy.
+   */
+  proposalId?: string;
   /** The explicit Mail selection. An unavailable account must never fall back to the default. */
   senderMailbox?: FollowupMailbox;
 };
@@ -244,10 +250,10 @@ function emailHeaders(auth: EmailDeliveryAuth): HeadersInit {
 
 function safeErrorMessage(code: string | null, status: number): string {
   if (code === "GMAIL_SEND_PERMISSION_REQUIRED") {
-    return "Reconnect Mail to grant mail sending permission.";
+    return "Reconnect Gmail to grant mail sending permission.";
   }
   if (code === "GMAIL_SEND_DISABLED" || code === "GMAIL_REAUTH_REQUIRED") {
-    return "Reconnect Mail to continue. Your draft is still here.";
+    return "Reconnect Gmail to continue. Your draft is still here.";
   }
   if (code === "GMAIL_COMPOSE_PERMISSION_REQUIRED") {
     return "Enable Gmail drafts to save drafts directly to Gmail.";
@@ -296,7 +302,7 @@ function safeErrorMessage(code: string | null, status: number): string {
     return "Gmail may have applied some or all of this change. Check Gmail before preparing another change.";
   }
   if (code === "REPLY_SOURCE_CHANGED" || code === "REPLY_ACCOUNT_CHANGED") {
-    return "The original email or your Mail connection changed. Ask One to prepare the reply again.";
+    return "The original email or your Gmail connection changed. Ask One to prepare the reply again.";
   }
   if (code === "REPLY_SOURCE_REF_EXPIRED" || code === "REPLY_SOURCE_REF_INVALID") {
     return "This reply expired. Ask One to prepare it again.";
@@ -319,13 +325,13 @@ function safeErrorMessage(code: string | null, status: number): string {
     return "Replying from One is switched off right now. Nothing was sent.";
   }
   if (code === "GMAIL_READ_PERMISSION_REQUIRED") {
-    return "Reconnect Mail to continue. Nothing was sent.";
+    return "Reconnect Gmail to continue. Nothing was sent.";
   }
   if (code === "SOURCE_BOUND_ATTACHMENT_UNSUPPORTED") {
     return "A reply can't include an attachment. Nothing was sent.";
   }
   if (gmailAuthorizationFailed(code, status)) {
-    return "Reconnect Mail to continue.";
+    return "Reconnect Gmail to continue.";
   }
   if (status === 401 || status === 403) {
     return "Unlock your vault and try again.";
@@ -343,6 +349,19 @@ async function readFailure(response: Response): Promise<EmailDeliveryError> {
   return new EmailDeliveryError(safeErrorMessage(code, response.status), response.status, code);
 }
 
+/**
+ * The draft as it leaves the app: the HTML delivery keeps, and words in the plain part. An edit
+ * in the rich editor stores the same markup as both `body` and `htmlBody`.
+ */
+function outgoing<T extends { draft: EmailDraft }>(input: T): T {
+  const { draft } = input;
+  if (!draft.htmlBody) return input;
+  const edited = draft.body === draft.htmlBody && draft.body.trimStart().startsWith("<");
+  return { ...input, draft: {
+    ...draft, htmlBody: deliverableEmailHtml(draft.htmlBody), body: edited ? emailHtmlToText(draft.body) : draft.body,
+  } };
+}
+
 // A reviewed-draft fingerprint is held only in memory, never mail contents.
 const privateSends = new Map<string, { owner: string; draftHash: string; expiresAt: number; reviewHash?: string }>();
 function privateEmailBody(draft: EmailDraft): Record<string, unknown> {
@@ -357,19 +376,24 @@ async function preparePrivateEmail(draft: EmailDraft, action: 'save_draft' | 'se
   const owner = AuthService.getCurrentUser()?.uid;
   if (!owner) throw new Error('Sign in to connect your private agent.');
   const body = privateEmailBody(draft);
-  const response = await ApiService.ownerPodRequest('actions/gmail/proposals', {
+  const draftKey = action === 'send_email' && !draft.sourceMailRef ? draft.proposalId : undefined;
+  const propose = (key?: string) => ApiService.ownerPodRequest('actions/gmail/proposals', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
       action, draft: body,
       ...sourceBinding(draft),
+      ...(key ? { draft_key: key } : {}),
       ...(draft.senderMailbox ? { mailbox: { ...draft.senderMailbox, owner } } : {}),
     }),
   });
+  let response = await propose(draftKey);
+  // An agent that is not updated yet refuses the field before it prepares anything.
+  if (response.status === 422 && draftKey) response = await propose();
   if (!response.ok) throw await readFailure(response);
   const value = asRecord(await response.json());
   const preview = asRecord(value?.preview);
   // Only plain address lists whose exact envelope was already displayed are
   // supported here. Rich normalization requires a new explicit preview UI.
-  const addresses = (raw: string) => raw.trim() ? raw.split(',').map(item => item.trim().toLowerCase()) : [];
+  const addresses = (raw: string) => raw.trim() ? raw.split(',').map(item => item.trim().toLowerCase()).filter(Boolean) : [];
   const exact = preview && ['to', 'cc', 'bcc'].every(field => JSON.stringify(preview[field]) === JSON.stringify(addresses(String(body[field])))) &&
     preview.subject === draft.subject && preview.body === draft.body && (preview.html_body ?? '') === (draft.htmlBody ?? '');
   const proposalId = stringValue(value, 'proposal_id');
@@ -494,6 +518,7 @@ export class EmailDeliveryService {
     draft: EmailDraft;
     idempotencyKey?: string;
   }): Promise<void> {
+    input = outgoing(input);
     if (await ownerUsesPrivateConnectorCustody()) {
       const prepared = await preparePrivateEmail(input.draft, 'save_draft');
       const result = await confirmPrivateMail(prepared.proposalId, prepared.reviewHash);
@@ -585,6 +610,7 @@ export class EmailDeliveryService {
       recipientDisplay?: string;
     },
   ): Promise<ScheduledEmailSummary> {
+    input = outgoing(input);
     if (await ownerUsesPrivateConnectorCustody()) {
       throw new EmailDeliveryError(
         "Scheduled send is not available on your private agent yet. Send now or save a draft instead.",
@@ -785,6 +811,7 @@ export class EmailDeliveryService {
     draftRef?: string;
     revision?: number;
   }): Promise<PreparedEmailSend> {
+    input = outgoing(input);
     if (await ownerUsesPrivateConnectorCustody()) {
       const prepared = await preparePrivateEmail(input.draft, input.intent === "save_draft" ? "save_draft" : "send_email");
       for (const [id, held] of privateSends) if (held.expiresAt <= Date.now() || held.owner !== prepared.owner) privateSends.delete(id);
@@ -834,6 +861,7 @@ export class EmailDeliveryService {
     draftRef?: string;
     revision?: number;
   }): Promise<SentEmailResult> {
+    input = outgoing(input);
     if (await ownerUsesPrivateConnectorCustody()) {
       const held = privateSends.get(input.actionId);
       if (!held || held.owner !== AuthService.getCurrentUser()?.uid || held.expiresAt <= Date.now() || input.attachmentToken || held.draftHash !== await reviewedDraftHash(input.draft)) throw new EmailDeliveryError('This message needs a new review before sending.', 409, 'PRIVATE_EMAIL_REVIEW_REQUIRED');

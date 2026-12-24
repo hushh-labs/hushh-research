@@ -32,17 +32,22 @@ scale.
   evidence, moving and dismissal available. In an unlocked foreground session,
   automatic tracking can run without opening Overview. All Mail uses readable
   accounts only. The shared suggestions view never writes Tasks.
-- Receipts shows verified net amounts per currency, a monthly breakdown and
-  evidence-backed insights. All receipts, Recurring and History share a mailbox
-  boundary. An owner can open a supported invoice PDF from its matched receipt.
-  A failed read cannot establish zero spending. An invoice amount alone cannot
-  establish payment.
-- Overview can use the sealed pod summary. Task and receipt values come from
+- Mail has two tabs, Overview and Follow-ups. See [Receipts are shelved](#receipts-are-shelved).
+- Overview can use the sealed pod summary. Task values come from
   their existing owner-scoped snapshots. Empty banner shells preserve layout
   during a cold read. Never infer a completed check from an empty snapshot.
 
-The Chromium layout specs for mail-overview, mail-overview-next, mail-followups,
-mail-review and receipts-workspace exercise this contract with synthetic mail.
+The Chromium layout specs for mail-overview, mail-overview-next, mail-followups
+and mail-review exercise this contract with synthetic mail.
+
+## Receipts are shelved
+
+Mail has no Receipts tab, and opening Mail reads no receipts, because scanning
+them was most of what Mail spent on AI. Unlocking the vault and connecting Gmail
+start no receipt sync either. An old `?workspace=receipts` link opens the
+Overview, and Overview and To-Do show no receipt cards. The receipt screens, the
+server routes and receipts already saved on a device are kept. Every Receipts
+line in this file describes that retained source, not a mounted screen.
 
 ## Visual Context
 
@@ -134,11 +139,11 @@ destination mounts and performs its own read.
 | --- | --- | --- |
 | Setup introduction | **One · Mail**, **Your mail, made useful.**, **Connected only with your yes.**, **Continue**. Continue marks the session introduction seen and focuses setup. Back follows the authored setup graph. | Local session flag; no provider consent or completion write. |
 | Setup prerequisite/loading | Vault create/unlock keeps the shared private-vault flow. **Preparing Mail setup…** and **Opening setup…** preserve their current recovery routes; setup skeleton exposes accessible progress. | Vault and setup owners; no Mail typography applied to shared vault credentials. |
-| Disconnected setup | Status card gives source-owned title/detail/helper and **Connect Mail** or **Reconnect Mail**; optional **Retry Mail status** rechecks status. Footer **Skip Mail setup** and its explanatory copy are separate from a verified connection. | Status GET/reconcile as selected by caller; Connect starts consent, Retry only rechecks, Skip settles setup without claiming a grant. |
+| Disconnected setup | Status card gives source-owned title/detail/helper and **Connect Gmail** or **Reconnect Gmail**; optional **Retry Mail status** rechecks status. Footer **Skip Mail setup** and its explanatory copy are separate from a verified connection. | Status GET/reconcile as selected by caller; Connect starts consent, Retry only rechecks, Skip settles setup without claiming a grant. |
 | Connected setup | Status/header **Sync receipts**, **Syncing receipts…** or **Sync unavailable**, shared **Disconnect** confirmation, footer **Finish Mail setup**. Busy/disabled states retain caller guards. | Existing receipt resource and connector service; Finish verifies readiness then writes setup completion, Disconnect alone calls connector disconnect. |
 | Google popup/native/callback | Waiting, cancellation, blocked popup, timeout, verified/unverified success and failed return keep their exact [OAuth outcome table](#oauth-each-affirmative-negative-and-uncertain-outcome). The return route owns its genuine full-page title and loader; provider/OS captions belong to Google/OS. | Attempt/source/origin/owner correlation, native server code and status verification. Opening a provider window is not completion. |
-| Connected workspace shell | Shared Back + **Mail** breadcrumb/avatar; connected account/email, **Manage**, and **Overview / Follow-ups / Receipts**. A hidden H1 preserves document semantics. Tabs retain swipe/keyboard/inactive-pane behavior. | Shell/tab selection local; connection status comes from shared connector store. |
-| Manage menu | **Reconnect** opens a deliberate new authorization. **Disconnect** opens **Disconnect Mail?**; **Keep connected** cancels; confirm disconnect closes reads, aborts scan and calls the service. Escape/outside restores Manage focus; nested confirmation takes focus when selected. | Reconnect OAuth or connector disconnect only after the explicit action. Existing success/failure copy and retained encrypted snapshot distinctions are in [Overview](#overview-and-connection-management). |
+| Connected workspace shell | Shared Back + **Mail** breadcrumb/avatar; connected account/email, **Manage**, and **Overview / Follow-ups**. A hidden H1 preserves document semantics. Tabs retain swipe/keyboard/inactive-pane behavior. | Shell/tab selection local; connection status comes from shared connector store. |
+| Manage menu | **Reconnect** opens a deliberate new authorization. **Disconnect** opens **Disconnect Gmail?**; **Keep connected** cancels; confirm disconnect closes reads, aborts scan and calls the service. Escape/outside restores Manage focus; nested confirmation takes focus when selected. | Reconnect OAuth or connector disconnect only after the explicit action. Existing success/failure copy and retained encrypted snapshot distinctions are in [Overview](#overview-and-connection-management). |
 | Overview | **Needs your attention**, **Reminders** and **Recent updates**, in that order, and on a shared connection one **Compose** action. The **Recent mail** list, the **Search mail** field with **Search**, **View more**, and the **Updated {time}** and **Refresh** line were removed from the Overview on purpose (see [Overview simplification](#overview-simplification)). See [Overview and connection management](#overview-and-connection-management). | The brief and its saved findings. Compose/Reply open One's reviewed draft card. Nothing is sent or changed by reading or opening. |
 | KYC intake check/vault | **KYC requests / Getting your KYC workspace ready.** skeleton; locked state **Set up KYC**, vault explanation and **Open private vault**. | Existing intake display read and vault unlock; no disclosed profile in skeleton. |
 | KYC profile | **Build your KYC profile**, supporting copy and decorative Name/Address/Employment preview; **Paste details** opens the controlled dialog. The preview is not editable information. | Opening is local. |
@@ -229,7 +234,7 @@ are not finite app-owned English copy.
 | Product boundary | Current truth |
 | --- | --- |
 | Mail capability | `gmail`, title **Mail**, specialist `agent_email`, description **Receipt sync and purchase-memory review.**, preview **Receipt & purchase memory**. It requires the private vault. |
-| Three workspace tabs | **Overview**, **Follow-ups**, **Receipts**; values `overview`, `followups`, `receipts`. KYC is not a tab: it is its own screen at `/one/kyc`. There is no current Chat or Nudges tab. |
+| Two workspace tabs | **Overview** and **Follow-ups**; values `overview`, `followups`. The old value `receipts` opens the Overview. KYC is not a tab: it is its own screen at `/one/kyc`. There is no current Chat or Nudges tab. |
 | Personal Gmail | Current connection and provider approval are owned by `GmailReceiptsService`; the stored connection is `kai_gmail_connections`. Personal Gmail KYC requests use the person's inbox. |
 | One | The private agent owns conversation. Overview **Compose** and **Reply** hand an explicit Mail intent to One and open its existing reviewed draft card directly. Entering it starts no model turn and sends nothing. |
 | KYC screen | `/one/kyc` (`ROUTES.ONE_KYC`) is the KYC request-and-review screen: the setup tile, the Feed, To-dos, Memory and chat open it. It runs on the one Mail connection and shows the same connect, reconnect and vault states, but none of Mail's tabs, brief or receipts. It has no native presentation of its own; the web screen shows. |
@@ -251,9 +256,9 @@ Sources: [capability registry](../../lib/onboarding/one-capabilities.ts),
 | `/one/setup/gmail` | Setup-scoped introduction and the same connector workspace; finish/skip return through setup authority. This route has no tab rail. |
 | `?workspace=kyc` / `?workspace=followups` / `?workspace=receipts` | Explicit deep link takes precedence over remembered view. Only the tab value belongs in the URL. Sensitive prefills travel in memory. `kyc` is not a Mail tab: the Mail page forwards it, replacing its own history entry, to the KYC screen (`/one/kyc`), so every existing link still lands on the KYC requests and Back does not return to the forwarding link. Memory's older offer link uses it. |
 | Default/invalid query | `gmailDeepLinkWorkspace` accepts only `kyc`, `followups` or `receipts`; otherwise the page uses remembered owner/path workspace, then `overview`. A literal `workspace=overview` is not an explicit force override. |
-| Tab tap/swipe | Shared `SegmentedTabs`/`SwipeViews`, tab-set `gmail-workspace`, accessible name **Gmail workspace**, three tabs in this order: **Overview**, **Follow-ups**, **Receipts**. Changes local selection and owner/path-scoped session key `hushh.gmail.workspace.v1:{userId}:{pathname}`. No tab-selection API or history entry. |
+| Tab tap/swipe | Shared `SegmentedTabs`/`SwipeViews`, tab-set `gmail-workspace`, accessible name **Gmail workspace**, two tabs in this order: **Overview**, **Follow-ups**. Changes local selection and owner/path-scoped session key `hushh.gmail.workspace.v1:{userId}:{pathname}`. No tab-selection API or history entry. |
 | Inactive pane | Retained pager pane is inert and `aria-hidden`; it cannot publish active voice controls. The KYC requests are not part of any Mail pane; their owner mounts only on the KYC screen. |
-| `/one/email` | **Mail Agent**; skeleton while connection resolves; disconnected **Connect Mail** routes to `/one/gmail`; connected **Ask One about Mail** opens One. |
+| `/one/email` | **Mail Agent**; skeleton while connection resolves; disconnected **Connect Gmail** routes to `/one/gmail`; connected **Ask One about Mail** opens One. |
 | Compatibility redirects | `/gmail`, `/one/profile/gmail`, `/one/profile/gmail/connection`, `/one/profile/gmail/actions`, and old receipt entries resolve through existing route owners to canonical Mail. Profile connector details remain the connection/recovery owner described in [Connectors](./profile-connectors.md). |
 | OAuth return | `/one/profile/gmail/oauth/return`, shared implementation under `app/profile/gmail/oauth/return`; signed provider state and current owner determine setup versus Mail continuation. |
 | Shell | Profile avatar, authored Back, Chat/One/Connect/Feed bottom controls and any shared account/vault actions use [Navigation](./navigation.md). Opening Mail does not create new shell actions. |
@@ -278,8 +283,8 @@ connected badge, Firebase session or provider scope is not vault authority.
 | --- | --- |
 | Authentication unresolved | **Redirecting to sign in…**; missing user replaces with `/login?redirect={encoded routeKey}`. No protected workspace mounts. |
 | Presence checking | Safe workspace skeleton or **Preparing Mail…**. Existing in-memory owner token immediately admits content; otherwise `VaultService.checkVault(userId)` determines create/unlock. |
-| No vault / existing locked vault | Automatically opens shared `VaultUnlockDialog` once with title **Set a lock** / **Unlock One**, description **Continue Mail setup once you're unlocked.** The dialog owns passphrase/generated-lock/biometric recovery; Mail does not reimplement these credential controls. |
-| Check failed → **Try again** | **We couldn't confirm your lock yet.** Resets automatic-presentation guard and repeats presence check. No Gmail or receipt read. |
+| No vault / existing locked vault | Automatically opens shared `VaultUnlockDialog` once with title **Create your vault** / **Unlock your vault**, description **Continue Mail setup once your vault is unlocked.** The dialog owns passphrase/generated-lock/biometric recovery; Mail does not reimplement these credential controls. |
+| Check failed → **Try again** | **We couldn't confirm your vault yet.** Resets automatic-presentation guard and repeats presence check. No Gmail or receipt read. |
 | Shared dialog closes | No Mail write or connection. Underlying capability remains inert until owner authority arrives; the wrapper does not itself grant authority on close. |
 | Successful lock setup/unlock | **Opening Mail…** until memory-only token publication settles. Success callback alone does not mount protected content before that authority exists. |
 | Workspace **Set up vault** | Opens dialog **Set up your private vault** / **Set up your private vault to view synced receipt records.** Info toast **Set up or open your private vault to view synced receipts.** Success **Private vault is ready.** |
@@ -324,11 +329,11 @@ The Overview shows only **Needs your attention**, **Reminders** and **Recent upd
 | Mail header | Product mark and **Mail**, the one connected mailbox (**{google_email}**) with a badge of how many things need the owner, a chevron menu, and the owner's initial. The header appears on every tab when connected; it is shared connector status, not a read per label. Without an active connection but with stored records: **Saved receipts are still available here.** On Overview and Follow-ups the header names the mailbox, so the page description **Connected to {google_email}** appears only on **Receipts**. |
 | Mailbox menu (**{google_email}**) | Opens end-aligned dropdown with **Reconnect** and **Disconnect**; busy status/action disables trigger and items. Opening/closing/outside/Escape makes no API call and returns focus to the trigger. |
 | **Reconnect** | Starts deliberate Google authorization; no confirmation dialog before opening provider. It preserves existing modify permission where applicable. Provider cancellation does not equal disconnect. |
-| **Disconnect** menu item | Opens **Disconnect Mail?** confirmation. Focus restoration from menu is suppressed so confirmation owns focus. No disconnect call yet. |
+| **Disconnect** menu item | Opens **Disconnect Gmail?** confirmation. Focus restoration from menu is suppressed so confirmation owns focus. No disconnect call yet. |
 | Confirmation body | **Stops Mail access and receipt sync, and deletes Mail receipts and summaries from Hussh. Information saved to private memory stays.** |
 | **Keep connected** | Closes confirmation without disconnect API. Buttons disable during disconnect; the root open-state callback itself is not a universal busy dismissal guard. |
 | Confirm **Disconnect** | Immediately closes local receipt-read admission, aborts scanning, invalidates read sequence, then calls connector disconnect. Requires response with `connected:false`; otherwise **Mail could not be disconnected.** Success closes dialog, empties live collection/page/cursors, and releases busy. Failure reopens local read admission and releases busy; no successful-disconnect claim. |
-| Disconnect feedback | **Disconnecting Mail...**; if encrypted snapshot revision exists: **Mail disconnected. Saved receipts remain available; reconnect to open their original emails.** Otherwise **Mail disconnected and Mail receipt information was deleted.** Failure fallback **We couldn't disconnect Mail right now. Please try again in a moment.** |
+| Disconnect feedback | **Disconnecting Gmail...**; if encrypted snapshot revision exists: **Gmail disconnected. Saved receipts remain available; reconnect to open their original emails.** Otherwise **Gmail disconnected and Mail receipt information was deleted.** Failure fallback **We couldn't disconnect Gmail right now. Please try again in a moment.** |
 | **Needs your attention** | One card per conversation from `POST /api/one/mail/overview/brief` for the connected mailbox, nearest promised or needed-by date first; the first four are shown initially, with **Show all N** or **All N in Follow-ups** using the real count. The Overview lays out three cards per row from 1024px and two from 768px. Below 768px, a horizontal row scrolls with native momentum, snaps near a card edge, and shows part of the next card. The card face has one sender line, room for a two-line title, a divider, avatars, one metadata line, **Why this?**, and **Review follow-up** or **Draft reply**. Opening the card reveals the full sender, title, summary, due date, amount in the summary, checklist, and badge in a bottom sheet on a phone or a centered dialog on larger screens. **Why this?** and the draft action also open directly from the card. Where additional actions are available, **…** in the detail opens **Snooze**, **View email**, **Dismiss** and, for a dated item, **Remind me about the due date**. One small grey badge in the detail shows the strongest signal: **Urgent**, **Important** (both the product's own judgement, each with its reason in **Why this?**), then what the mailbox itself says, **Starred**, **Marked important**, **{name} reacted {emoji}**, in that order. **Important** and **Marked important** appear individually, by precedence. Tapping the badge opens **Why this?**, which names every fact behind it, including the ones the badge did not need. A mark only ranks and explains the card, and never sends, changes or completes anything. The shared and private Overview use the same badge and card component as shared Follow-ups. A conversation with several independent requests is still one card: its detail lists each request with its own due date and **Done** state, **Why this?** shows the proof behind the ones still open, and settling one request never removes the others (a request counts as settled only when a later message that really does the thing is quoted). Each card shows who it is with (the message header's sender, or **{context} · Follow-up**/**Reply** when the mail names an organization), a short task title, the date the email states (**Promised 20 November**, **Needed by 28 November**) or the term it states exactly (**30 to 45 days**), and one action. Below the title in the detail, the summary includes who asked, the amount and the date the email states (**Asked by Acme Billing · Rs. 8,400 · Due 15 December**); a mail that states no amount or date says so (**Asked by Sharuk · No amount or date stated**) instead of hiding it. The model may write that line, but it is kept only when it is grounded in the mail and names the sender, each stated amount and the stated date; otherwise it is written from what the mail proved. **Why this?** opens with who asked whom, what is owed and the date counted from the day it is opened (**Needed by 9 December. That was yesterday.**), so a sentence saved with a card never goes stale. Nothing on a card comes from the model's own words except the title, the summary and one reason line; people, dates, ids and targets are read from the messages. |
 | **Repeated asks** | The same ask arriving more than once is one card, not several: a resend in the same conversation, a copy in another conversation (a reply that broke its thread, a new compose) or a forwarded copy shows one card with **Repeated {n} times** in its detail. The card drafts against the newest message, keeps the strongest priority and the oldest card's identity (so a snooze or dismissal the owner already made still holds), and lists the proof from each copy, newest first. Two different asks that only share a subject (a different date, a different kind of request, different words, a different mailbox) stay two cards, a card that lists several requests is never merged, and when in doubt nothing is merged. Both tabs and both the shared and the private mailbox read the same cards; the saved findings are never rewritten, so a conversation that changes later is still read on its own. |
 | Brief verification | The `agent_email_overview_brief` gene proposes items from a bounded window of received and sent mail (the owner's own choice of 1, 7, 30 or 90 days, 21 days for a mailbox that was scanned before the choice existed); the service keeps an item only when its message refs, thread, exact quotes, dates and numbers are in that mail. A reply need must be unanswered; a follow-up must still be unresolved; a date must be stated in the quote and agree with its ISO day; a number in an update must appear in its quotes; an approval needs the owner's own earlier message and the other person's words. Anything else is discarded, never softened. The packet carries aliases, never Gmail ids; message text is hidden-instruction-stripped and untrusted. |
@@ -426,7 +431,6 @@ Sources: [Follow-ups](../../components/gmail/mail-followups.tsx),
 [Why this? sheet](../../components/gmail/mail-brief-why.tsx),
 [email links](../../components/gmail/mail-linked-text.tsx),
 [link labels](../../lib/mail/email-links.ts),
-[brief and Receipts panel](../../components/gmail/mail-brief-panel.tsx),
 [header](../../components/gmail/mail-header.tsx),
 [brief client](../../lib/mail/mail-brief-client.ts),
 [brief state](../../lib/mail/use-mail-brief.ts),
@@ -450,7 +454,7 @@ Sources: [Follow-ups](../../components/gmail/mail-followups.tsx),
 | No current saved account | **No current-account receipts are saved on this device yet.** after successful empty restore with no verified scan. |
 | Completed empty | **No receipts were found in the Mail checked.** after a verified empty scan. The source-owned partial/limit and still-finishing notices qualify scan coverage without fabricating an empty purchase history. |
 | Failed scan | **Couldn’t finish scanning your receipts.** / **Try again** retries recorded failed page; keep existing records when available. No unconditional reset of saved receipts. |
-| Lost provider authorization | **Mail needs to be reconnected before it can sync your receipts.** / **Reconnect Mail**; another ordinary read is not offered as the repair. |
+| Lost provider authorization | **Mail needs to be reconnected before it can sync your receipts.** / **Reconnect Gmail**; another ordinary read is not offered as the repair. |
 | More provider pages | **Load older receipts** / **Check older Mail** JSX remains for compatibility, but current `hasMore` stays false and the resource owns signed-cursor continuation. The manual provider-page control is unmounted at this baseline. |
 | Unavailable scan | **Receipt sync is not available for this account right now.** or **Open your private vault before scanning Mail receipts.** |
 | Setup sync action | **Sync receipts**, **Syncing receipts…**, and **Sync unavailable** are shown in setup as applicable. The Mail workspace refreshes automatically and offers contextual recovery when needed. Disconnect is available in **Manage mailboxes** on every tab. |
@@ -561,12 +565,12 @@ do not equate displayed rows with a durable write or a completed provider pass.
 | First setup introduction | Eyebrow **One · Mail**; heading **Your mail, made useful.**; promise **Connected only with your yes.**; **Continue** marks session key `one_capability_intro_seen_v1:gmail="1"`, mounts actual setup body and focuses it. No consent or completion API from Continue. |
 | Preparing | **Preparing Mail setup…**; disabled-capability recovery **Opening setup…** replaces to `/one/setup`. |
 | Connected setup | Header sync action and **Disconnect** confirmation; footer **Finish Mail setup**. Footer disabled during connector action and busy during coordinator settlement. |
-| Disconnected setup | **Skip Mail setup**; **You can connect Mail from setup whenever you are ready.** Skipping does not record verified Gmail completion or disconnect an existing grant. |
+| Disconnected setup | **Skip Mail setup**; **You can connect Gmail from setup whenever you are ready.** Skipping does not record verified Gmail completion or disconnect an existing grant. |
 | Finish | Revalidate current setup journey/version, verify connector readiness, settle `gmail` completed and mark explored. Root onboarding returns `/one/setup`; independent post-onboarding entry can return `/one`. |
 | Skip | Root journey settles callback state `none` without completed Gmail; independent setup records declined capability. No Gmail send or new provider consent. |
 | Setup conflicts/failures | **This setup could not be prepared. Please try again.**; **Setup could not be saved. Please try again.**; **Setup changed in another session. Please try again.** |
 | Local action guards | **Sign in to continue setup.**; **This setup is already being settled.**; **This setup is still saving. Wait for it to finish.**; **Complete the required gmail step before finishing setup.**; **A different setup is active. Returning to setup.** |
-| Connect action guards | **Open Mail setup before connecting Mail.**; **Mail connection is already being prepared.**; **Use the Connect Mail button to open the secure Mail connection window.**; **Mail connection is open in its secure window. Finish setup after it verifies.** These are local/voice action summaries, not additional rendered buttons. |
+| Connect action guards | **Open Mail setup before connecting Gmail.**; **Gmail connection is already being prepared.**; **Use the Connect Gmail button to open the secure Gmail connection window.**; **Gmail connection is open in its secure window. Finish setup after it verifies.** These are local/voice action summaries, not additional rendered buttons. |
 
 Sources: [Gmail setup route](../../app/one/setup/gmail/gmail-onboarding-setup-client.tsx),
 [cinematic introduction](../../components/onboarding/setup/capability-cinematic-intro.tsx),
@@ -583,19 +587,19 @@ Sources: [Gmail setup route](../../app/one/setup/gmail/gmail-onboarding-setup-cl
 | OAuth start inputs | Current owner, Google-provider email as optional login hint, `include_granted_scopes` true for send or Google sign-in; validated environment-derived redirect ending `/one/profile/gmail/oauth/return`. |
 | Setup provider departure | Bootstrap only onboarding, verify active unresolved Gmail capability, version-write external-connector journey and callback-attempt ID before persisting browser intent. Provider opening is not setup completion. |
 | Native | Start → `HushhAuth.connectGmail({serverClientId,purpose,preserveModify})` → server-auth-code completion → force-refresh status. Retain already granted modify permission. Missing config/code: **Mail OAuth is not configured for this environment.** / **Google did not return a Mail authorization code.** |
-| Native success/failure | **Mail connected. You can read and send after reviewing each email.**; fallback **We couldn't connect Mail right now. Please try again in a moment.** |
-| Web start failure | Close popup, clear correlation/busy; sanitized fallback **We couldn't start Mail connection right now. Please try again in a moment.** |
+| Native success/failure | **Gmail connected. You can read and send after reviewing each email.**; fallback **We couldn't connect Gmail right now. Please try again in a moment.** |
+| Web start failure | Close popup, clear correlation/busy; sanitized fallback **We couldn't start Gmail connection right now. Please try again in a moment.** |
 | Popup callback | Accept settlement only from same origin, exact popup and attempt. Storage fallback is attempt-bound too. Send-purpose success additionally requires `send_permission_granted:true`, not just Google returning successfully. |
-| Verified popup success | **Mail connected. You can finish setup when ready.** |
+| Verified popup success | **Gmail connected. You can finish setup when ready.** |
 | Google success, unverified connection | **Google authorization finished, but Mail is still connecting. Check again in a moment.** |
-| Provider cancellation/failure | **Mail connection was cancelled.** / **Mail connection could not be completed.**; no disconnect or completed-setup claim. Provider-owned captions are not authored Yes/No buttons. |
+| Provider cancellation/failure | **Gmail connection was cancelled.** / **Gmail connection could not be completed.**; no disconnect or completed-setup claim. Provider-owned captions are not authored Yes/No buttons. |
 | Popup manually closed | Force-check actual connection and reconcile setup attempt before settling. If still unverified: **The Mail window closed. You can try again whenever you are ready.** |
 | Popup two-minute timeout | Close popup, reconcile: **Mail is taking longer than expected. Check your connection and try again.** |
 | Callback pending | **Connecting your Gmail…**; after routing **Opening Gmail…**. BYOC callback displays **Setting up your cloud. This can take a few minutes…**. Missing authenticated owner goes to login; mismatched popup owner closes. |
-| Callback missing code/state | **Missing OAuth code or state. Start Connect Mail again from Mail.** |
-| Explicit provider error | **Mail connection needs attention**; provider `error_description` or `error`, fallback **Google OAuth authorization was denied.** Access denied is cancellation. |
+| Callback missing code/state | **Missing OAuth code or state. Start Connect Gmail again from Mail.** |
+| Explicit provider error | **Gmail connection needs attention**; provider `error_description` or `error`, fallback **Google OAuth authorization was denied.** Access denied is cancellation. |
 | Direct callback completion | Exchange can continue after immediate Mail navigation. At 35s timeout reconcile status up to five times, two seconds apart. Recoverable replay/used-code errors check actual status before another claim. Reload/cold callback does not preserve memory-only unlocked vault authority. |
-| Completion validation | **Mail authorization did not grant sending permission.** / **Mail authorization did not create an active connection.**; generic **Mail connection could not be completed.**; store fallback **Mail connection could not be completed. Try again from Mail.** |
+| Completion validation | **Mail authorization did not grant sending permission.** / **Mail authorization did not create an active connection.**; generic **Gmail connection could not be completed.**; store fallback **Gmail connection could not be completed. Try again from Mail.** |
 | Callback recovery | **Back to setup** for correlated setup, else **Back to Mail**; route replace only. Starting another OAuth attempt requires a fresh Connect click. |
 
 Sources: [connect and popup lifecycle](../../components/gmail/gmail-receipts-page.tsx),
@@ -611,20 +615,20 @@ of the same connector status, not another endpoint.
 
 | State | Title / detail / helper |
 | --- | --- |
-| Loading | Eyebrow **Gmail**; **Checking your Gmail status**; **Your Mail connection details will appear here when ready.** Busy accessible label **Checking your Gmail status**. |
-| OAuth pending | **Finishing Gmail connection**; **Your Mail connection is being verified.** |
+| Loading | Eyebrow **Gmail**; **Checking your Gmail status**; **Your Gmail connection details will appear here when ready.** Busy accessible label **Checking your Gmail status**. |
+| OAuth pending | **Finishing Gmail connection**; **Your Gmail connection is being verified.** |
 | Unconfigured | **Mail isn't available here**; **Receipt sync is not enabled for this workspace.** |
-| Needs reauthorization | **Reconnect Mail**; **Refresh access to keep receipts syncing.**; optional last-updated helper. |
+| Needs reauthorization | **Reconnect Gmail**; **Refresh access to keep receipts syncing.**; optional last-updated helper. |
 | Backfill | **Loading older receipts**; **Recent receipts are ready.** |
 | Bootstrap/active sync | **Syncing receipts**; **Fetching your latest purchases…** |
 | Failed connected sync | **Sync failed**; sanitized error or **Please try again in a moment.** |
-| Settled connected | **Receipts are up to date** when timestamp exists, else **Mail connected**. Helper **Last updated {relative}.**, **Last updated {absolute}.**, or **Sync when you want the latest receipts.** Connected-address detail is suppressed here when page header already shows it. |
-| Status error | **Couldn't check Mail**; fallback **We couldn't check your Mail connection right now. Please try again in a moment.** |
-| Disconnected | **Mail not connected**; **Syncs receipts to build your private shopping memory.** |
+| Settled connected | **Receipts are up to date** when timestamp exists, else **Gmail connected**. Helper **Last updated {relative}.**, **Last updated {absolute}.**, or **Sync when you want the latest receipts.** Connected-address detail is suppressed here when page header already shows it. |
+| Status error | **Couldn't check Mail**; fallback **We couldn't check your Gmail connection right now. Please try again in a moment.** |
+| Disconnected | **Gmail not connected**; **Syncs receipts to build your private shopping memory.** |
 | Optional count | **{n} receipt** / **{n} receipts**, only current connected owner/account projection. |
 | Scan helper | **Scanning Mail for receipts. Your list will refresh here when it finishes.** |
 | Stale helper | **Mail is still running in the background. This status may lag behind for a bit.** |
-| Recovery controls | **Connect Mail**, **Reconnect Mail**, **Retry Mail status**. Retry only with status error; force-refreshes metadata without Google consent. Busy/loading disables applicable controls. |
+| Recovery controls | **Connect Gmail**, **Reconnect Gmail**, **Retry Mail status**. Retry only with status error; force-refreshes metadata without Google consent. Busy/loading disables applicable controls. |
 
 Timestamp precedence is run `completed_at`, `started_at`, `requested_at`, then
 status `last_sync_at`. Auth-like errors map to **Reconnect Mail to continue
@@ -805,9 +809,9 @@ Sources: [request UI and state owner](../../components/gmail/gmail-information-r
 | Surface/control | Complete literal copy and action |
 | --- | --- |
 | Handoff page | **Mail Agent**; **Use Mail context to classify receipts and inbox activity, then draft mail with One. Every mail message stays editable and needs your final Send click.** |
-| Loading | Busy **Loading Mail connection**, skeleton, no CTA. |
-| Connected | **Mail connected**; **One can use your Mail connection for receipt and inbox context, and help draft a mail message. Review each draft, then click Send when you are ready.**; **Ask One about Mail** opens empty One composer. |
-| Disconnected | **Connect Mail**; **Connect Mail once to classify receipts and inbox context, and to prepare approval-gated mail drafts. One will never send from a chat reply.**; **Connect Mail** routes to `/one/gmail`. |
+| Loading | Busy **Loading Gmail connection**, skeleton, no CTA. |
+| Connected | **Gmail connected**; **One can use your Gmail connection for receipt and inbox context, and help draft a mail message. Review each draft, then click Send when you are ready.**; **Ask One about Mail** opens empty One composer. |
+| Disconnected | **Connect Gmail**; **Connect Gmail once to classify receipts and inbox context, and to prepare approval-gated mail drafts. One will never send from a chat reply.**; **Connect Gmail** routes to `/one/gmail`. |
 | Selected KYC mail in One | Inline toggle **Mail Selected Gmail message View** / **Mail Selected Gmail message Hide**, `aria-expanded`. Open explicitly fetches source preview; closed does not. |
 | Source loading/content | **Loading Gmail message…**; conditional **From**, **Subject**; fallback **This email has no readable text.** |
 | Source error | **Couldn’t load this Gmail message. Please try again.** Retry is collapse→open; no separate retry button. |
@@ -851,7 +855,7 @@ projection bounds, not editor/server validation limits.
 | Send readiness | `EmailDraftGmailNotice` above Send: **Connect Gmail to send this.** + **Connect Gmail** for a mailbox never connected, **Reconnect Gmail to send this.** + **Reconnect Gmail** for live `needs_reauth` or `gmail_send: reconnect_required`, or **Allow One to send from Gmail.** + **Allow sending**; busy **Waiting for Google…**. A gap the live connector status shows wins. Its all-clear counts only once a status is read after the card opened, so a cached status never hides a gap the server's draft-time `gmail_send` hint reported. The hint covers a switched-off send until a connect from the card is confirmed; a cancelled or denied consent keeps it. Status is re-read once on open when Send looks blocked and again when the connect attempt ends. Unknown shows nothing; the server still checks every Send. |
 | Generation error | **Try drafting again** only ordinary `autoDraft` mode; repeats generation, never sends. |
 | First-connect recovery | **Connect Gmail** opens existing connections drawer when callback provided, otherwise `/one/gmail`. |
-| Send-grant recovery | **Reconnect Mail** links `/one/gmail`; connection itself does not retry Send. |
+| Send-grant recovery | **Reconnect Gmail** links `/one/gmail`; connection itself does not retry Send. |
 | Body | Rich textbox **Message**, formatting controls below. Edits clear missing-detail state, saved flag and attachment review, invalidate reviewed send synchronously. |
 | **Save to Gmail Drafts** | Ordinary compose only, hidden for source-bound or Drive-attached draft. **Saving…** → **Saved in Gmail Drafts**. Does not close editor or send mail. Known permission/400 rejection allows retry; unknown result blocks another save until edit. **Gmail may have saved this draft. Check Gmail Drafts before trying again.** |
 | Drive attachment preparation | One optional supplied Drive ID, no generic upload/file-picker/remove-attachment widget in this card. **Review attachment** prepares exact envelope/file before showing review; no send yet. Status **Checking the selected Drive file…**. |
@@ -905,7 +909,7 @@ Sources: [draft card and all action handlers](../../components/agent/email-draft
 | Unknown warning | **We cannot confirm whether Gmail sent it. Check Sent Mail before sending again.** |
 | **Check status** / **Checking…** | Sending/unknown with action ID; POST same action status, no provider resend. Confirmed sent→sent; failed/expired/cancelled→failure **Mail was not sent.**; unresolved **Check Gmail Sent Mail before sending again.**; read failure **Could not check Mail right now.** |
 | **Edit and retry** | Only definite failed item with retained in-memory draft. Reopens exact draft/instruction/binding at original turn; no immediate send. Unknown/restored-only cannot retry this way. |
-| **Connect Gmail** / **Reconnect Mail** / **Waiting for Google…** | **Connect Gmail** for a never-connected mailbox (`GMAIL_NOT_CONNECTED`); **Reconnect Mail** for a send-permission, switched-off send or revoked/expired grant failure. In-place Google connect or upgrade; **Cancel sign-in** cancels waiting. Verified connect reopens review; still needs Send. |
+| **Connect Gmail** / **Reconnect Gmail** / **Waiting for Google…** | **Connect Gmail** for a never-connected mailbox (`GMAIL_NOT_CONNECTED`); **Reconnect Gmail** for a send-permission, switched-off send or revoked/expired grant failure. In-place Google connect or upgrade; **Cancel sign-in** cancels waiting. Verified connect reopens review; still needs Send. |
 | Restored sent | **Gmail confirmed this earlier send. Draft details are not saved here.** |
 | Restored failed | **Gmail did not send this email. Draft details are not saved here.** |
 | Restored unknown | **This earlier send attempt has no draft saved here. Check Gmail Sent Mail before sending it again.** |
@@ -939,8 +943,8 @@ code without a mapping falls through to the ordinary safe fallback.
 
 | Condition/code family | Exact mapped copy |
 | --- | --- |
-| Send permission required | **Reconnect Mail to grant mail sending permission.** |
-| Send disabled, or Google grant revoked/expired (`GMAIL_REAUTH_REQUIRED`) | **Reconnect Mail to continue. Your draft is still here.** Activity offers **Reconnect Mail**. |
+| Send permission required | **Reconnect Gmail to grant mail sending permission.** |
+| Send disabled, or Google grant revoked/expired (`GMAIL_REAUTH_REQUIRED`) | **Reconnect Gmail to continue. Your draft is still here.** Activity offers **Reconnect Gmail**. |
 | Compose permission required | **Enable Gmail drafts in Connectors, then review this draft again.** |
 | Not connected | **Connect Gmail to continue. Your draft is still here.** |
 | Missing recipient | **Add a recipient before sending.** |
@@ -955,15 +959,15 @@ code without a mapping falls through to the ordinary safe fallback.
 | Mailbox proposal unavailable | **That mailbox change expired or was already used. Ask One to prepare it again.** |
 | Mailbox account/source changed | **Your mail changed since this review. Ask One to prepare the change again.** |
 | Mailbox unavailable | **Gmail's response was interrupted. Check the mailbox before making this change again.** |
-| Reply source/account changed | **The original email or your Mail connection changed. Ask One to prepare the reply again.** |
+| Reply source/account changed | **The original email or your Gmail connection changed. Ask One to prepare the reply again.** |
 | Reply reference expired/invalid | **This reply expired. Ask One to prepare it again.** |
 | Reply unavailable source | **The original email can't be found now, so this reply wasn't sent.** |
 | Reply target/header/recipient invalid | **This email can't be replied to from here. Write a new email instead.** |
 | Reply transient source read | **Mail couldn't check the original email just now. Nothing was sent. Try again.** |
 | Reply disabled | **Replying from One is switched off right now. Nothing was sent.** |
-| Reply read permission | **Reconnect Mail to continue. Nothing was sent.** |
+| Reply read permission | **Reconnect Gmail to continue. Nothing was sent.** |
 | Reply attachment | **A reply can't include an attachment. Nothing was sent.** |
-| Gmail auth | **Reconnect Mail to continue.** |
+| Gmail auth | **Reconnect Gmail to continue.** |
 | Other401/403 | **Unlock your vault and try again.** |
 | Default | **Mail could not be completed. Please review the draft and try again.** |
 | Save with Drive hint | **Gmail draft attachments are not available yet.** |
@@ -1040,7 +1044,7 @@ not caller-supplied Gmail message IDs.
 
 | Open failure | Exact safe copy |
 | --- | --- |
-| Missing auth | `Unlock Hushh to open your mail.` (copy-sensitive runtime string) |
+| Missing auth | `Unlock your vault to open your mail.` (copy-sensitive runtime string) |
 | Disabled | **Opening mail isn't available right now.** |
 | Unauthorized | **Mail didn't allow that.** |
 | Superseded | **This list has been replaced. Ask again to see the current one.** |
@@ -1366,7 +1370,7 @@ root and each actual portal; it does not opt the whole app into this scale.
 | Meaning/placement | Source-derived size / line height / weight and use |
 | --- | --- |
 | Shared top bar | Visible Mail breadcrumb 17 / 22 / 600; the accessible workspace PageHeader H1 remains visually hidden. Back/avatar keep the shared shell owner. |
-| Agent-top tabs | Overview/Follow-ups/Receipts 15 / 20 / 550. |
+| Agent-top tabs | Overview/Follow-ups 15 / 20 / 550. |
 | Full flow title | Setup/callback genuine full-page title 28 / 36 / 600 where the owning route uses that role; no giant Overview hero. |
 | In-page section | Recent mail, KYC profile/requests, Receipts/Overview/Categories/history/recent headings 14 / 22 / 600. Semantic heading variables win the base-layer locks. |
 | Source group | Gmail/status eyebrow and receipt month/evidence labels 12 / 18 / 600 with normal tracking; month `h3` has a narrowly scoped global base rule. |
@@ -1575,7 +1579,7 @@ Sources: [setup state service](../../lib/services/pre-vault-user-state-service.t
 | Direct KYC review | Errors outside open modal; no universal busy dismissal guard, no displayed expiry, unavailable private-field labels ignored, partial scan counters not surfaced, incomplete direct-section race/dedupe protection. These are source findings, not fixes delivered by this contract. |
 | Disconnect wording | Server artifacts are cleared; verified encrypted device snapshot can remain, with distinct success text. Private-memory statements are separate. |
 | Native compose | Service type declares compose purpose but native-start parser accepts read/send; native compose is not verified supported merely from the type. |
-| Draft send consent closed without an answer | The draft card offers no **Cancel sign-in**, and the popup wait ignores a closed window, so the attempt ends at expiry (about 10 minutes). The connector status cannot see a switched-off send, so that path can report sending allowed until Send is refused with `GMAIL_SEND_DISABLED`, which offers **Reconnect Mail**. Adding `send_enabled` to the status payload closes it. |
+| Draft send consent closed without an answer | The draft card offers no **Cancel sign-in**, and the popup wait ignores a closed window, so the attempt ends at expiry (about 10 minutes). The connector status cannot see a switched-off send, so that path can report sending allowed until Send is refused with `GMAIL_SEND_DISABLED`, which offers **Reconnect Gmail**. Adding `send_enabled` to the status payload closes it. |
 | Receipt attention filter | The hub admits the list filter `attention`, but clients keep declaring the pre-attention schema until every hub and owner pod admits it; overdue or due items come from each row's status, newest 25 at most. |
 | Font/AlertDialog cascade | Source values and conflicts are documented. Definitive compiled max-width, full-product wrapping, long-content keyboard access, screen-reader and physical Dynamic Type need runtime proof. |
 | Founder Wiki | No authenticated Founder Wiki refresh/read capability was available in this task. No private wiki content was copied or future-state claim promoted. Current-source documentation does not depend on a wiki implementation claim. |

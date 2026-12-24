@@ -74,7 +74,7 @@ def search_history(
         "from_at": from_at,
         "before_at": before_at,
     }
-    if query.strip() and not values["query"]:
+    if (query.strip() and not values["query"]) or (person.strip() and not values["person"]):
         return {"items": [], "next_cursor": None, "top_hit": None, "suggestion": None}
     key = criteria_key(user_id, values)
     boundary = decode_cursor(cursor, key)

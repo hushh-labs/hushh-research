@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -16,47 +17,72 @@ _LAST_WIKI_HYGIENE_AT: dict[str, float] = {}
 _CATCH_UP_REVIEW_TASK_TIMEOUT_SECONDS = 45.0
 _FRESH_INCARNATION_CATCH_UP_WAIT_SECONDS = 4.0
 _GOALS_GROUNDING_TIMEOUT_SECONDS = 1.5
+# Goals reads still running, by log identity and owner. The running task holds its
+# log, so an identity cannot be reused while its entry exists.
+_GOALS_READS: dict[tuple[int, str, str], asyncio.Task[Any]] = {}
 _BACKGROUND_REVIEW_TASKS: set[asyncio.Task[Any]] = set()
 _ACTIVE_OWNER_REVIEW_TASKS: dict[str, asyncio.Task[Any]] = {}
 _CAUGHT_UP_INCARNATIONS: set[tuple[str, Any]] = set()
 
 
+def _memory_store(context: Any) -> dict[str, Any]:
+    """Whose memory this turn uses and the log that keeps it."""
+    return {
+        "owner_user_id": str(getattr(context, "owner", "") or "").strip(),
+        "hushh_id": str(getattr(context, "hushh_id", "") or "").strip(),
+        "log": getattr(getattr(getattr(context, "authority", None), "_store", None), "log", None),
+    }
+
+
 async def _hydrate_memory_deletion_fence(context: Any) -> Any:
-    """Warm the owner's durable encrypted deletion fence on a cold pod incarnation."""
-    from hushh_mcp.services.pod_memory_document import (
-        get_cached_deletion_fence,
-        load_memory_deletion_fence,
+    """Load the owner's deletions before anything older can reach the turn."""
+    from hushh_mcp.services.pod_memory_document import current_deletion_fence
+
+    return await current_deletion_fence(**_memory_store(context))
+
+
+def _shared_goals_read(log: Any, *, hushh_id: str, owner: str) -> asyncio.Task[Any]:
+    """Join this owner's running goals read, or start one that outlives the turn.
+
+    A first read folds the whole log and saves its verified place only at the end.
+    Cancelling it at the turn's time limit discards that work, so every later turn
+    starts from zero and times out again. A goals save waits for the same snapshot
+    lock, so a joined read never misses a save that has already completed.
+    """
+    from hushh_mcp.services.pod_goals_projection import read_pod_goals_projection
+
+    key = (id(log), hushh_id, owner)
+    running = _GOALS_READS.get(key)
+    if running is not None and not running.done():
+        return running
+    started = time.monotonic()
+    task: asyncio.Task[Any] = asyncio.create_task(
+        read_pod_goals_projection(log, hushh_id=hushh_id, owner_user_id=owner, background=False),
+        name="pod_goals_grounding_read",
     )
+    _GOALS_READS[key] = task
 
-    owner = str(getattr(context, "owner", "") or "").strip()
-    hushh_id = str(getattr(context, "hushh_id", "") or "").strip()
-    if not owner:
-        return None
-    cached = get_cached_deletion_fence(owner_user_id=owner, hushh_id=hushh_id or None)
-    if cached is not None:
-        return cached
-    if not hushh_id:
-        return None
-    try:
-        from hushh_mcp.services.pod_memory_service import _resolve_log
+    def _settle(done: asyncio.Task[Any]) -> None:
+        if _GOALS_READS.get(key) is done:
+            _GOALS_READS.pop(key, None)
+        # Reading the exception here also covers a read whose turn already moved on.
+        failed = asyncio.CancelledError() if done.cancelled() else done.exception()
+        elapsed_ms = (time.monotonic() - started) * 1000
+        if elapsed_ms >= _GOALS_GROUNDING_TIMEOUT_SECONDS * 1000:
+            logger.info(
+                "pod_chat.goals_read_finished_late elapsed_ms=%d outcome=%s",
+                elapsed_ms,
+                "ok" if failed is None else type(failed).__name__,
+            )
 
-        log = getattr(getattr(getattr(context, "authority", None), "_store", None), "log", None)
-        if log is None:
-            log = await asyncio.to_thread(_resolve_log)
-        if log is None:
-            return None
-        return await load_memory_deletion_fence(log, hushh_id=hushh_id, owner_user_id=owner)
-    except Exception:  # noqa: BLE001 - cold-pod fence lookup must never fail a turn
-        return None
+    task.add_done_callback(_settle)
+    return task
 
 
 async def _hydrate_pod_goals_grounding(context: Any) -> str:
     """Read the owner's projected Goals and Tasks plan for foreground pod chat turns."""
     from hushh_mcp.services.pod_commit_log import PodLogFenced
-    from hushh_mcp.services.pod_goals_projection import (
-        format_pod_goals_grounding,
-        read_pod_goals_projection,
-    )
+    from hushh_mcp.services.pod_goals_projection import format_pod_goals_grounding
 
     owner = str(getattr(context, "owner", "") or "").strip()
     hushh_id = str(getattr(context, "hushh_id", "") or "").strip()
@@ -68,15 +94,14 @@ async def _hydrate_pod_goals_grounding(context: Any) -> str:
     if log is None:
         return ""
     try:
-        plan, _ = await asyncio.wait_for(
-            read_pod_goals_projection(
-                log,
-                hushh_id=hushh_id,
-                owner_user_id=owner,
-                background=False,
-            ),
-            timeout=_GOALS_GROUNDING_TIMEOUT_SECONDS,
-        )
+        read = _shared_goals_read(log, hushh_id=hushh_id, owner=owner)
+        # Unlike ``wait_for``, ``wait`` leaves the read running at the time limit.
+        await asyncio.wait({read}, timeout=_GOALS_GROUNDING_TIMEOUT_SECONDS)
+        if not read.done():
+            raise TimeoutError
+        if read.cancelled():
+            raise RuntimeError("goals read cancelled")
+        plan, _ = read.result()
         return format_pod_goals_grounding(plan) or ""
     except PodLogFenced:
         raise
@@ -155,23 +180,25 @@ class PodChatMemory(BaseMemoryService):
 
         from api.routes.one.pod_memory import review_policy_for_session
         from hushh_mcp.one_adk.text_runtime import _catch_up_memory_review
+        from hushh_mcp.services.pod_subject_work import ends_on_revoke
 
         review_policy = review_policy_for_session(getattr(self.context, "claims", None))
 
         async def _run_catch_up() -> None:
             try:
                 await self.context.require_access()
-                await asyncio.wait_for(
-                    _catch_up_memory_review(
-                        memory_service=self.service,
-                        model=model,
-                        runtime_provider=provider,
-                        runtime_model=model_id,
-                        session_owner_id=self.context.hushh_id,
-                        review_policy=review_policy,
-                    ),
-                    timeout=_CATCH_UP_REVIEW_TASK_TIMEOUT_SECONDS,
-                )
+                with ends_on_revoke(getattr(self.context, "subject_id", "")):
+                    await asyncio.wait_for(
+                        _catch_up_memory_review(
+                            memory_service=self.service,
+                            model=model,
+                            runtime_provider=provider,
+                            runtime_model=model_id,
+                            session_owner_id=self.context.hushh_id,
+                            review_policy=review_policy,
+                        ),
+                        timeout=_CATCH_UP_REVIEW_TASK_TIMEOUT_SECONDS,
+                    )
             except asyncio.CancelledError:
                 raise
             except TimeoutError:
@@ -486,7 +513,11 @@ class PodSingleMemoryChat(PodChatMemory):
         from hushh_mcp.one_adk.agent_tree import STATE_MEMORY_AVAILABLE, STATE_MEMORY_DIGEST
         from hushh_mcp.one_adk.chat_memory import MEMORY_DELETION_EPOCH_KEY, SHARED_CHAT_KEY
         from hushh_mcp.one_adk.state_keys import STATE_GOALS_GROUNDING, STATE_SINGLE_MEMORY
-        from hushh_mcp.one_adk.wiki_recall_tools import STATE_WIKI_HOT_DIGEST
+        from hushh_mcp.one_adk.wiki_recall_tools import (
+            STATE_WIKI_CLIENT_READY,
+            STATE_WIKI_HOT_DIGEST,
+            STATE_WIKI_RESULT,
+        )
 
         await self.context.require_access()
         fence, goals_grounding = await asyncio.gather(
@@ -500,6 +531,8 @@ class PodSingleMemoryChat(PodChatMemory):
             STATE_MEMORY_AVAILABLE: False,
             STATE_MEMORY_DIGEST: "",
             STATE_WIKI_HOT_DIGEST: "",
+            STATE_WIKI_CLIENT_READY: False,
+            STATE_WIKI_RESULT: "",
             STATE_GOALS_GROUNDING: goals_grounding,
         }
         if fence is not None and fence.epoch > 0:

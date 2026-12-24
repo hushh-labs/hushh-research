@@ -143,7 +143,8 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     const composer = puppy.getByRole("textbox", { name: "Message Puppy One" });
     await expect(composer).toBeEnabled();
     expect(await composer.evaluate(typeMetrics)).toEqual(await opening.getByRole("textbox").evaluate(typeMetrics));
-    expect((await composer.evaluate(typeMetrics)).size).toBe("16px");
+    // The shared composer is 0.9375rem on desktop, 16px on phones to prevent focus zoom.
+    expect((await composer.evaluate(typeMetrics)).size).toBe(width < 640 ? "16px" : "15px");
     await composer.fill("Compare the chat spacing.");
     await composer.press("Enter");
     await expect(puppy.getByRole("button", { name: "Copy answer" })).toBeVisible();
@@ -159,7 +160,10 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     expect(await assistant.evaluate(insets)).toEqual(await page.getByTestId("opening-assistant").evaluate(insets));
     const assistantFill = await assistant.evaluate(element => getComputedStyle(element).backgroundColor);
     expect(assistantFill).toBe(await page.getByTestId("opening-assistant").evaluate(element => getComputedStyle(element).backgroundColor));
-    expect(assistantFill).not.toBe("rgba(0, 0, 0, 0)");
+    // Both assistants use the shared, unboxed document canvas.
+    expect(assistantFill).toBe("rgba(0, 0, 0, 0)");
+    await expect(assistant).toHaveCSS("background-image", "none");
+    await expect(assistant).toHaveCSS("box-shadow", "none");
     expect(await user.locator("..").locator("..").evaluate(element => getComputedStyle(element).rowGap)).toBe("20px");
     const paragraphs = (element: Element) => Array.from(element.querySelectorAll("p,li"), child => {
       const style = getComputedStyle(child);
@@ -176,7 +180,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
 async function mount(
   page: Page,
   width: number,
-  { theme = "light", accent = "blue", soul = false, activity = false, puppy = false, showcase = false }: { theme?: Theme; accent?: "blue" | "gold"; soul?: boolean; activity?: boolean; puppy?: boolean; showcase?: boolean } = {},
+  { theme = "light", accent = "blue", soul = false, activity = false, puppy = false, showcase = false, secondary = false }: { theme?: Theme; accent?: "blue" | "gold"; soul?: boolean; activity?: boolean; puppy?: boolean; showcase?: boolean; secondary?: boolean } = {},
 ) {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -192,7 +196,7 @@ async function mount(
   page.on("request", (request) => {
     if (!request.url().startsWith("http://localhost/")) remoteRequests.push(request.url());
   });
-  await page.goto(`http://localhost/agent-markdown${soul ? "?document=soul" : activity ? "?document=activity" : puppy ? "?document=puppy" : showcase ? "?document=showcase" : ""}`);
+  await page.goto(`http://localhost/agent-markdown${soul ? "?document=soul" : activity ? "?document=activity" : puppy ? "?document=puppy" : showcase ? "?document=showcase" : secondary ? "?document=secondary" : ""}`);
   await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   await expect(page.getByTestId("transcript"), JSON.stringify(errors)).toBeVisible();
@@ -217,9 +221,9 @@ for (const width of [375, 1440]) {
           scrollWidth: window.document.documentElement.scrollWidth };
       });
       expect(metrics.font).toContain("Google Sans Flex");
-      expect(metrics.bodySize).toBe(17);
+      expect(metrics.bodySize).toBe(14);
       expect(metrics.lineHeight).toBe(22);
-      expect(metrics.headingSize).toBe(17);
+      expect(metrics.headingSize).toBe(metrics.bodySize);
       expect(metrics.headingWeight).toBe("600");
       expect(metrics.titleWeight).toBe("600");
       expect(metrics.headingInk).toBe(metrics.bodyInk);
@@ -240,7 +244,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
   test(`Activity stays plain through live and completed turns at ${width}px in ${theme}`, async ({ page }, info) => {
     const { errors } = await mount(page, width, { theme, activity: true });
     const region = page.getByRole("region", { name: "One activity" });
-    const activity = () => region.getByRole("button", { name: /^Activity 1$/ });
+    const activity = () => region.getByRole("button", { name: /^Activity\b/ });
     const section = () => activity().locator("..");
     await expect(section()).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(section()).toHaveCSS("background-image", "none");
@@ -255,7 +259,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     for (const dimension of ["x", "y", "width", "height"] as const) {
       expect(rippleBox[dimension]).toBeCloseTo(controlBox[dimension], 1);
     }
-    expect((await activity().boundingBox())!.height + 0.001).toBeGreaterThanOrEqual(44);
+    expect((await activity().boundingBox())!.height + 0.001).toBeGreaterThanOrEqual(28);
     await expect(activity()).toHaveAttribute("aria-expanded", "false");
     await page.keyboard.press("Tab");
     await activity().focus();
@@ -266,9 +270,12 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     await activity().click();
     await expect(region.getByRole("list", { name: "Activity events" })).toBeVisible();
     await expect(region.getByText("Calendar checked.")).toBeVisible();
+    await activity().click();
+    await expect(activity()).toHaveAttribute("aria-expanded", "false");
     await page.getByRole("button", { name: "Start stream", exact: true }).click();
-    await expect(activity()).toHaveAttribute("aria-expanded", "true");
-    await expect(region.getByText("Reading calendar events.")).toBeVisible();
+    // Single running tool uses compact single-line focus rather than echoing an expanded list.
+    await expect(activity()).toHaveAttribute("aria-expanded", "false");
+    await expect(activity().getByText("Reading calendar events.")).toBeVisible();
     await expect(section()).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await page.getByRole("button", { name: "Finish stream", exact: true }).click();
     await expect(activity()).toHaveAttribute("aria-expanded", "false");
@@ -356,6 +363,27 @@ for (const width of [320, 393]) {
       expect(errors).toEqual([]);
     });
   }
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test("Location and Marketplace contain rich replies at 390px in " + theme, async ({ page }) => {
+    const { errors, remoteRequests } = await mount(page, 390, { theme, secondary: true });
+    for (const name of ["location-chat-log", "marketplace-chat-log"]) {
+      const chat = page.getByTestId(name);
+      for (const selector of ["[data-agent-table-scroll]", "[data-agent-code-scroll]"]) {
+        const box = chat.locator(selector).first();
+        await expect(box).toBeVisible();
+        expect(await box.evaluate((el) => el.scrollWidth > el.clientWidth), name + selector).toBe(true);
+      }
+      expect(await chat.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
+        await chat.evaluate((el) => el.clientWidth),
+      );
+      await expect(chat.locator('a[href^="javascript:"], img[src*="tracker.example.com"]')).toHaveCount(0);
+    }
+    expect((await measure(page)).pageScrollWidth).toBeLessThanOrEqual(390);
+    expect(remoteRequests).toEqual([]);
+    expect(errors).toEqual([]);
+  });
 }
 
 test("unsafe links stay inert and images never load", async ({ page }) => {
@@ -663,42 +691,44 @@ for (const [label, width, theme] of [
     await expect(full.locator('[data-agent-math-rendered="block"] math')).toBeVisible({ timeout: 10000 });
     await expect(full.locator('[data-agent-mermaid-canvas] svg')).toBeVisible({ timeout: 10000 });
 
-    // H1 through H6 hierarchy with descending sizes and 4px-grid line heights.
-    const headingSizes = await full.evaluate((el) =>
+    // The first six levels introduce a title, prose, lists and a scrollable table.
+    const headings = await full.evaluate((el) =>
       [1, 2, 3, 4, 5, 6].map((level) => {
         const node = el.querySelector<HTMLElement>(`[data-md-heading-level="${level}"]`)!;
         const style = getComputedStyle(node);
+        const box = node.getBoundingClientRect();
+        const next = node.nextElementSibling!.getBoundingClientRect();
         return {
-          level,
-          fontSize: parseFloat(style.fontSize),
-          lineHeight: parseFloat(style.lineHeight),
+          size: parseFloat(style.fontSize),
+          leading: parseFloat(style.lineHeight),
+          top: parseFloat(style.marginTop),
+          rule: parseFloat(style.borderBottomWidth),
+          gap: next.top - box.bottom,
+          height: box.height,
         };
       }),
     );
-    for (let i = 0; i < headingSizes.length; i += 1) {
-      expect(headingSizes[i]!.lineHeight % 4, `H${i + 1} line-height on 4px grid`).toBe(0);
-      if (i > 0) {
-        expect(headingSizes[i - 1]!.fontSize, `H${i} larger than H${i + 1}`).toBeGreaterThan(
-          headingSizes[i]!.fontSize,
-        );
-      }
-    }
+    expect(headings.map((h) => h.size)).toEqual([18, 16, 15, 14, 13, 12]);
+    expect(headings.map((h) => h.leading)).toEqual([24, 24, 24, 20, 20, 16]);
+    expect(headings.map((h) => h.top)).toEqual([0, 24, 16, 16, 12, 12]);
+    expect(headings.map((h) => h.rule)).toEqual([1, 1, 0, 0, 0, 0]);
+    expect(headings.map((h) => h.gap)).toEqual([24, 12, 12, 12, 12, 12]);
+    expect(headings[1]!.height).toBe(29); // One 24px line, 4px padding and a hairline.
+    expect(headings[2]!.height).toBe(24);
+    await expect(full.locator("[data-md-heading-accent]")).toHaveCount(0);
 
-    // Multi-line wrapped H2 heading stretches its left accent bar cleanly across all wrapped lines.
-    const wrappedHeading = full.getByRole("heading", {
-      name: /Multi-Account Rebalancing Strategy/,
-    });
-    const wrappedMetrics = await wrappedHeading.evaluate((heading) => {
-      const bar = heading.querySelector<HTMLElement>("[data-md-heading-accent]")!;
-      const hBox = heading.getBoundingClientRect();
-      const bBox = bar.getBoundingClientRect();
-      return { headingHeight: hBox.height, barHeight: bBox.height };
-    });
-    expect(wrappedMetrics.barHeight).toBeCloseTo(wrappedMetrics.headingHeight - 8, 1);
-    if (width === 390) {
-      expect(wrappedMetrics.headingHeight).toBeGreaterThanOrEqual(48);
-      expect(wrappedMetrics.barHeight).toBeGreaterThanOrEqual(40);
-    }
+    const wrappedHeading = full.getByRole("heading", { name: /Multi-Account Rebalancing Strategy/ });
+    const wrapped = await wrappedHeading.evaluate((heading) => ({
+      height: heading.getBoundingClientRect().height,
+      overflow: heading.scrollWidth - heading.clientWidth,
+    }));
+    expect(wrapped.overflow).toBeLessThanOrEqual(0);
+    if (width === 390) expect(wrapped.height).toBeGreaterThanOrEqual(53);
+
+    await expect(full.getByRole("checkbox", { checked: true })).toHaveCount(2);
+    await expect(full.getByRole("checkbox", { checked: false })).toHaveCount(1);
+    await expect(full.locator("blockquote").first()).toHaveCSS("border-left-width", "3px");
+    await expect(full.getByRole("separator")).toHaveCSS("height", "1px");
 
     // Explicit GFM table column alignment (`:---`, `:---:`, `---:`, `---:`).
     const cellAlignments = await full.locator("tbody tr").first().locator("td").evaluateAll((cells) =>

@@ -60,7 +60,8 @@ _UNCLOSED_TRAILING_PAREN_ADDRESS = re.compile(
     r"[^\s()]+@[^\s()]+(?:\s*[,;:/-]?\s*(?:organizer|host|owner|attendee|invitee))?\s*$",
     re.IGNORECASE,
 )
-_EMAIL_TOKEN = re.compile(r"[^\s()<>[\],;:\"'`]+@[^\s()<>[\],;:\"'`]+")
+# An apostrophe counts only inside the name (o'neil), so quotes around an address stay out.
+_EMAIL_TOKEN = re.compile(r"[^\s()<>[\],;:\"'`]+(?:'[^\s()<>[\],;:\"'`]+)*@[^\s()<>[\],;:\"'`]+")
 _ADDRESS_ROLE_WORDS = frozenset(
     {"organizer", "host", "owner", "attendee", "invitee", "from", "to", "cc", "bcc", "via", "email"}
 )
@@ -195,13 +196,15 @@ class MailAnalysisOutcome:
     items: list[dict[str, Any]]
     cited: list[str]
     brief: dict[str, Any]
+    # Where each row now shown came from in the read, so the offer can follow the same order.
+    order: list[int]
 
 
 def _display_name(value: Any) -> str | None:
     """A sender's display name. An address, or a label holding one, is no name."""
     if not isinstance(value, str):
         return None
-    name = " ".join(value.split())[:160]
+    name = _plain(value)[:160]
     return None if not name or _ADDRESS.search(name) else name
 
 
@@ -267,8 +270,19 @@ def _sender_line(senders: list[dict[str, Any]], unnamed: int) -> str | None:
     return f"Mail in this page came from {listing}."
 
 
-def _safe_link_label(text: str) -> str:
-    return text.replace("[", "(").replace("]", ")").strip()
+_MARKDOWN = str.maketrans({"[": "(", "]": ")", "<": "", ">": "", "*": "", "`": "", "\\": ""})
+
+
+def _plain(text: str) -> str:
+    """Mail text without Markdown, so a sender cannot write One's own buttons or bold text.
+
+    A web address stays, in full, so the person sees where it goes.
+    """
+    return " ".join(text[:2_000].translate(_MARKDOWN).split())
+
+
+def _mail_text(value: Any, limit: int) -> str | None:
+    return _without_addresses(_plain(value), limit) if isinstance(value, str) else None
 
 
 _ITEM_LABELS: dict[AnalysisCategory, str] = {
@@ -285,9 +299,9 @@ _NO_DATE = datetime.max.replace(tzinfo=datetime_timezone.utc)
 def _finding_line(finding: dict[str, Any], row: dict[str, Any]) -> str:
     ordinal = finding["source_ref"].split(":")[1]
     sender = _display_name(row.get("sender"))
-    subject = _without_addresses(row.get("subject"), 120)
-    detail = _without_addresses(finding.get("detail"), 280) or subject or "Needs attention"
-    link = f"[{_safe_link_label(subject or sender or 'Open email')}](#one-mail-read-{ordinal})"
+    subject = _mail_text(row.get("subject"), 120)
+    detail = _mail_text(finding.get("detail"), 280) or subject or "Needs attention"
+    link = f"[{subject or sender or 'Open email'}](#one-mail-read-{ordinal})"
     source = f"**{sender}** · {link}" if sender else link
     state = finding.get("state")
     state_tag = f" [{state}]" if state in {"completed", "cancelled", "rescheduled"} else ""
@@ -387,16 +401,14 @@ def _compact_quiet_senders(senders: list[dict[str, Any]], unnamed: int) -> str |
     return f"Checked mail was routine updates or informational messages from {listing}."
 
 
-def _next_step(finding: dict[str, Any], row: dict[str, Any], *, rank: int = 1) -> str:
-    ordinal = finding["source_ref"].split(":")[1]
-    label = (
-        _display_name(row.get("sender")) or _without_addresses(row.get("subject"), 120) or "Email"
-    )
+def _next_step(findings: list[dict[str, Any]], row: dict[str, Any]) -> str:
+    ordinal = findings[0]["source_ref"].split(":")[1]
+    label = _display_name(row.get("sender")) or _mail_text(row.get("subject"), 120) or "Email"
     actions = [f"[Draft reply](#one-mail-reply-{ordinal})"]
-    if finding["category"] in {"action_items", "payments_due"}:
+    if any(finding["category"] in {"action_items", "payments_due"} for finding in findings):
         actions.append(f"[Add to tasks](#one-mail-todo-{ordinal})")
-    prefix = f"{rank}. **Start first** · " if rank == 1 else f"{rank}. "
-    return f"{prefix}{_safe_link_label(label)}: {' · '.join(actions)}"
+    prefix = f"{ordinal}. **Start first** · " if ordinal == "1" else f"{ordinal}. "
+    return f"{prefix}{label}: {' · '.join(actions)}"
 
 
 def _when(finding: dict[str, Any]) -> datetime:
@@ -459,14 +471,17 @@ def _answer_text(
         lead = f"Nothing urgent needs your attention {scope_phrase}."
     sections: list[str] = [lead]
     if open_items:
+        # One number per email, the same number its links and the saved offer use, so
+        # "do the first thing" can only mean the first email shown.
+        by_mail: dict[str, list[dict[str, Any]]] = {}
+        for item in open_items:
+            by_mail.setdefault(item["source_ref"], []).append(item)
         ranked = (
-            f"{rank}. {_finding_line(item, by_ref.get(item['source_ref'], {}))}"
-            for rank, item in enumerate(open_items, 1)
+            f"{ref.split(':')[1]}. "
+            + "\n   - ".join(_finding_line(item, by_ref.get(ref, {})) for item in items)
+            for ref, items in by_mail.items()
         )
-        steps = (
-            _next_step(item, by_ref.get(item["source_ref"], {}), rank=rank)
-            for rank, item in enumerate(open_items, 1)
-        )
+        steps = (_next_step(items, by_ref.get(ref, {})) for ref, items in by_mail.items())
         sections.append("\n".join(["**Priorities**", *ranked]))
         sections.append("\n".join(["**Next steps**", *steps]))
     rest: list[str] = []
@@ -530,8 +545,8 @@ def _brief_item(finding: dict[str, Any], row: dict[str, Any]) -> MailBriefItem:
         source_ref=finding["source_ref"],
         category=finding["category"],
         sender_name=_display_name(row.get("sender")),
-        subject=_without_addresses(row.get("subject"), 320),
-        detail=_without_addresses(finding["detail"], 280),
+        subject=_mail_text(row.get("subject"), 320),
+        detail=_mail_text(finding["detail"], 280),
         state=finding["state"],
         received_at=received,
         due_at=finding.get("due_at"),
@@ -592,13 +607,35 @@ def mail_analysis_outcome(
         for category in ANALYSIS_CATEGORIES
         if category in requested and category not in failed
     }
+    findings = sorted(findings, key=_priority)
+    senders, unnamed = _senders(rows)
+    # The most urgent email becomes number 1, then the rest as they were read.
+    urgent = list(dict.fromkeys(item["source_ref"] for item in findings))
+    order = sorted(
+        range(len(rows)),
+        key=lambda i: urgent.index(ref) if (ref := rows[i]["source_ref"]) in urgent else len(rows),
+    )
+    renumbered = {rows[index]["source_ref"]: f"mail:{n}" for n, index in enumerate(order, 1)}
+    rows = [{**rows[index], "source_ref": f"mail:{n}"} for n, index in enumerate(order, 1)]
+    findings = [
+        {
+            **finding,
+            "source_ref": renumbered[finding["source_ref"]],
+            "update_refs": [renumbered[ref] for ref in finding["update_refs"]],
+        }
+        for finding in findings
+    ]
     cited = list(
         dict.fromkeys(
             ref for finding in findings for ref in [finding["source_ref"], *finding["update_refs"]]
         )
     )
-    window_label = checked_window_label(query=checked_query, rows=rows, zone=zone)
     coverage = dict(reader_coverage or {})
+    # The search window was only covered when nothing was left out. Otherwise name the days read.
+    left_out = coverage.get("matches_beyond_page") or coverage.get("items_omitted")
+    window_label = checked_window_label(
+        query="" if left_out else checked_query, rows=rows, zone=zone
+    )
     coverage.update(
         assessed=analyzed,
         analysis_unassessable=len(rows) - analyzed,
@@ -627,14 +664,12 @@ def mail_analysis_outcome(
     if failed:
         reasons.append("analysis_failed")
     coverage.update(may_be_partial=bool(reasons), partial_reasons=reasons)
-    findings = sorted(findings, key=_priority)
     if window_label:
         coverage["checked_window"] = window_label
     coverage.update({f"findings_{category}": count for category, count in counts.items()})
     by_ref: dict[str, list[dict[str, Any]]] = {}
     for finding in findings:
         by_ref.setdefault(finding["source_ref"], []).append(finding)
-    senders, unnamed = _senders(rows)
     rows_by_ref = {row["source_ref"]: row for row in rows}
     text = _answer_text(
         requested=requested,
@@ -663,6 +698,7 @@ def mail_analysis_outcome(
         items=[{**row, "analysis": by_ref.get(row["source_ref"], [])} for row in rows],
         cited=cited,
         brief=brief,
+        order=order,
     )
 
 

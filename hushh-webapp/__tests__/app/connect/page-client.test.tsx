@@ -521,6 +521,25 @@ beforeEach(() => {
   });
 });
 
+it("observes the Connect header border box without synchronous header reads", async () => {
+  const observe = vi.fn();
+  vi.stubGlobal("ResizeObserver", class {
+    observe = observe;
+    unobserve = vi.fn();
+    disconnect = vi.fn();
+  });
+  const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+  try {
+    render(<ConnectPageClient />);
+    const header = await screen.findByTestId("connect-sticky-header");
+    expect(observe).toHaveBeenCalledWith(header, { box: "border-box" });
+    expect(measure.mock.contexts).not.toContain(header);
+  } finally {
+    measure.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("P0 connection reconciliation", () => {
   it("repairs idle connections without spending directory searches, but retains graph refreshes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -3259,7 +3278,7 @@ describe("Connect — inviting someone who is not on One yet", () => {
     // Presentation only: no token, no code, no pending connection. Nobody is added to
     // anything by receiving this, and consent is still asked for later through
     // the normal request flow.
-    expect(sent.url).toBe("https://one.hushh.ai/?invite=one");
+    expect(sent.url).toBe("https://one.hussh.si/?invite=one");
     expect([...new URL(sent.url).searchParams.entries()]).toEqual([["invite", "one"]]);
     // The link lives in `url` only -- WhatsApp and Messages append it to
     // `text`, and a link in both is delivered twice.
@@ -3969,7 +3988,7 @@ describe("My connections before the first page answers", () => {
     render(<ConnectPageClient />);
     fireEvent.click(await screen.findByRole("tab", { name: "Connections", exact: true }), { button: 0, ctrlKey: false });
     expect(screen.queryByRole("tab", { name: /Connections 0/ })).toBeNull();
-    expect(screen.queryByText("No connections yet")).toBeNull();
+    expect(screen.queryByText("Build your connections")).toBeNull();
     // Negative control: no empty-state actions while the list is still unknown.
     expect(screen.queryByTestId("connect-connections-empty")).toBeNull();
 
@@ -3982,7 +4001,7 @@ describe("My connections before the first page answers", () => {
         audience: "all",
       }),
     );
-    expect(await screen.findByText("No connections yet")).toBeVisible();
+    expect(await screen.findByText("Build your connections")).toBeVisible();
     expect(screen.getByRole("tab", { name: /^Connections$/ })).toBeTruthy();
     // An empty list is a starting point, not a dead end: one way forward, no Refresh, no "0".
     const empty = screen.getByTestId("connect-connections-empty");

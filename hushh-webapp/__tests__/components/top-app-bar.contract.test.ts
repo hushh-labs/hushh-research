@@ -52,7 +52,8 @@ describe("Top app bar responsive contract", () => {
     expect(source).toContain(
       'pathname === ROUTES.RIA_ONBOARDING && target === "investor"',
     );
-    expect(source).toContain("router.push(nextRoute);");
+    expect(source).toContain("openPersonaRoute(nextRoute);");
+    expect(source).not.toContain("router.push(");
   });
 
   it("owns route-provided tabs inside the single AppTopShell", () => {

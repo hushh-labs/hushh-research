@@ -968,7 +968,8 @@ async def test_owner_bound_read_projects_safe_links_and_refuses_changed_mailbox_
     result = await reader.read("read_message", {"query": "subject:Summit", "limit": 1})
     item = result["untrusted_external_content"][0]
     assert (
-        item["gmail_web_link"] == "https://mail.google.com/mail/u/owner%40example.com/#all/thread-1"
+        item["gmail_web_link"]
+        == "https://mail.google.com/mail/?authuser=owner%40example.com#all/thread-1"
     )
     assert item["rfc822_message_id"] == "<event@example.test>"
     assert item["extracted_links"] == [{"text": "here", "url": "https://summit.example/register"}]

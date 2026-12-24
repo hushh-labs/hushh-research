@@ -25,29 +25,6 @@ import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
 import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
 import { useVault } from "@/lib/vault/vault-context";
 
-/**
- * The folder layout every owner sees. Only `memory/` holds real files; the
- * rest is the shape One grows into, so each of those folders opens empty.
- */
-export type MemoryFolderNode = { name: string; children?: readonly MemoryFolderNode[] };
-
-export const MEMORY_FOLDER = "memory";
-
-export const MEMORY_FOLDER_TREE: readonly MemoryFolderNode[] = [
-  { name: "agents", children: [{ name: "one" }, { name: "specialists" }] },
-  { name: "channels", children: [{ name: "chat" }, { name: "voice" }, { name: "mail" }] },
-  { name: "documents", children: [{ name: "ids" }, { name: "receipts" }, { name: "statements" }] },
-  { name: "finance", children: [{ name: "accounts" }, { name: "investments" }, { name: "subscriptions" }] },
-  { name: "health", children: [{ name: "records" }, { name: "fitness" }] },
-  { name: MEMORY_FOLDER },
-  { name: "people", children: [{ name: "family" }, { name: "friends" }, { name: "work" }] },
-  { name: "places", children: [{ name: "home" }, { name: "work" }, { name: "saved" }] },
-  { name: "shopping", children: [{ name: "orders" }, { name: "wishlist" }] },
-  { name: "travel", children: [{ name: "trips" }, { name: "bookings" }] },
-  { name: "work", children: [{ name: "projects" }, { name: "notes" }] },
-  { name: "logs", children: [{ name: "daily" }] },
-];
-
 export type MemoryFileEntry =
   | { kind: "folder"; name: string; detail: string }
   | { kind: "file"; name: string; detail: string; doc: string };
@@ -81,61 +58,41 @@ function fileDetail(page: MemoryV2Page | undefined): string {
   return ["Markdown", memoryPageSize(page), updated ? `Updated ${updated}` : null].filter(Boolean).join(" · ");
 }
 
-function folderAt(path: readonly string[]): MemoryFolderNode | null {
-  let level: readonly MemoryFolderNode[] = MEMORY_FOLDER_TREE;
-  let found: MemoryFolderNode | null = null;
-  for (const segment of path) {
-    found = level.find((node) => node.name === segment) ?? null;
-    if (!found) return null;
-    level = found.children ?? [];
-  }
-  return found;
-}
-
 /**
- * Rows for one folder. `memory/` lists the owner's real memory files: the
- * core files, plus one folder per group of pages One has added.
+ * Rows for one level of the owner's memory. The first level lists the core
+ * files, which are known before memory loads, then one folder per group of
+ * pages One has added. A folder is listed only when it holds a file.
  */
 export function memoryFileEntries(
   path: readonly string[],
   pages: readonly MemoryV2Page[],
   coreDocs: readonly string[],
 ): MemoryFileEntry[] {
+  const { folders } = groupMemoryPages(pages);
   if (path.length === 0) {
-    return MEMORY_FOLDER_TREE.map((node) => ({
-      kind: "folder",
-      name: node.name,
-      detail: node.name === MEMORY_FOLDER ? "Folder · What One remembers" : "Folder",
-    }));
-  }
-  if (path[0] === MEMORY_FOLDER) {
-    const grouped = groupMemoryPages(pages);
-    if (path.length === 1) {
-      const byFile = new Map(pages.map((page) => [memoryPageFilename(page), page]));
-      const folders: MemoryFileEntry[] = grouped.folders.map((group) => ({
-        kind: "folder",
-        name: group.folder,
-        detail: `Folder · ${group.pages.length} ${group.pages.length === 1 ? "file" : "files"}`,
-      }));
-      const files: MemoryFileEntry[] = coreDocs.map((doc) => ({
+    const byFile = new Map(pages.map((page) => [memoryPageFilename(page), page]));
+    return [
+      ...coreDocs.map((doc): MemoryFileEntry => ({
         kind: "file",
         name: CORE_AGENT_MARKDOWN_META[doc as keyof typeof CORE_AGENT_MARKDOWN_META]?.title ?? doc,
         detail: fileDetail(byFile.get(doc)),
         doc,
-      }));
-      return [...folders, ...files];
-    }
-    if (path.length > 2) return [];
-    const group = grouped.folders.find((candidate) => candidate.folder === path[1]);
-    return (group?.pages ?? []).map((page) => ({
-      kind: "file",
-      name: memoryPageFilename(page),
-      detail: fileDetail(page),
-      doc: memoryPageFilename(page),
-    }));
+      })),
+      ...folders.map((group): MemoryFileEntry => ({
+        kind: "folder",
+        name: group.folder,
+        detail: `Folder · ${group.pages.length} ${group.pages.length === 1 ? "file" : "files"}`,
+      })),
+    ];
   }
-  const node = folderAt(path);
-  return (node?.children ?? []).map((child) => ({ kind: "folder", name: child.name, detail: "Folder" }));
+  if (path.length > 1) return [];
+  const group = folders.find((candidate) => candidate.folder === path[0]);
+  return (group?.pages ?? []).map((page) => ({
+    kind: "file",
+    name: memoryPageFilename(page),
+    detail: fileDetail(page),
+    doc: memoryPageFilename(page),
+  }));
 }
 
 function FolderTile() {
@@ -233,7 +190,8 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
     );
   }
 
-  const inMemoryFolder = path[0] === MEMORY_FOLDER;
+  const pagesPending = memoryFormat === "v2" && loading;
+  const pagesFailed = memoryFormat === "v2" && failed;
   return (
     <div className="space-y-4" data-testid="memory-files-home">
       {menu}
@@ -251,7 +209,7 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
 
       {tab === "vault" ? (
         <div data-testid="memory-vault-tab">
-          <SecretsListGroup onUnlock={() => router.push(ROUTES.PROFILE_SECURITY_VAULT)} />
+          <SecretsListGroup singleList onUnlock={() => router.push(ROUTES.PROFILE_SECURITY_VAULT)} />
         </div>
       ) : (
         <section aria-label="Files" data-testid="memory-files-tab" className="space-y-3">
@@ -290,22 +248,7 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
             </div>
           ) : null}
 
-          {inMemoryFolder && memoryFormat === "v2" && loading ? (
-            <SurfaceInset className="px-4 py-4 text-sm text-muted-foreground">Opening your memory…</SurfaceInset>
-          ) : inMemoryFolder && memoryFormat === "v2" && failed ? (
-            <SurfaceInset className="flex items-center justify-between gap-3 px-4 py-4 text-sm text-muted-foreground">
-              <span>Your memory couldn’t be opened.</span>
-              <button type="button" className="font-medium text-foreground" onClick={retry}>Try again</button>
-            </SurfaceInset>
-          ) : entries.length === 0 ? (
-            <SurfaceInset className="flex flex-col items-center gap-2 px-4 py-10 text-center" data-testid="memory-folder-empty">
-              <FolderSimpleIcon className="size-8 text-[color:var(--app-tertiary-label)]" />
-              <p className="font-semibold text-foreground">Nothing here yet</p>
-              <p className="max-w-[18rem] text-sm text-muted-foreground">
-                One adds files to this folder as it learns about you.
-              </p>
-            </SurfaceInset>
-          ) : (
+          {entries.length > 0 ? (
             <SettingsGroup separatorInset testId="memory-files-list">
               {entries.map((entry) => (
                 <SettingsRow
@@ -324,15 +267,25 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
                 />
               ))}
             </SettingsGroup>
-          )}
+          ) : null}
+
+          {pagesPending ? (
+            <SurfaceInset className="px-4 py-4 text-sm text-muted-foreground">Opening your memory…</SurfaceInset>
+          ) : pagesFailed ? (
+            <SurfaceInset className="flex items-center justify-between gap-3 px-4 py-4 text-sm text-muted-foreground">
+              <span>Your memory couldn’t be opened.</span>
+              <button type="button" className="min-h-11 px-1 font-medium text-foreground" onClick={retry}>Try again</button>
+            </SurfaceInset>
+          ) : entries.length === 0 ? (
+            <SurfaceInset className="flex flex-col items-center gap-2 px-4 py-10 text-center" data-testid="memory-folder-empty">
+              <FolderSimpleIcon className="size-8 text-[color:var(--app-tertiary-label)]" />
+              <p className="font-semibold text-foreground">This folder is empty</p>
+            </SurfaceInset>
+          ) : null}
 
           {path.length === 0 ? (
             <p className="px-4 text-xs text-[color:var(--app-tertiary-label)]">
-              Encrypted with your vault key. Open <span className="font-medium">memory</span> to see what One remembers about you.
-            </p>
-          ) : inMemoryFolder && path.length === 1 ? (
-            <p className="px-4 text-xs text-[color:var(--app-tertiary-label)]">
-              One reads these files at the start of every chat. Open one to read it or edit it with One.
+              Encrypted with your vault key. Open a file to read it or edit it with One.
             </p>
           ) : null}
         </section>

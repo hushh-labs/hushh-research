@@ -192,7 +192,7 @@ export function openGmailOAuthPopup(
   }
 
   try {
-    popup.document.title = "Connecting Mail";
+    popup.document.title = "Connecting Gmail";
     if (popup.document.body) {
       popup.document.body.textContent = "Opening secure Google sign-in…";
       popup.document.body.style.cssText =

@@ -250,7 +250,7 @@ export class InteractionIntentCoordinator {
       completedAtMs: null,
     };
     this.actionRuns = [...this.actionRuns, run].slice(-MAX_FINISHED_INTENTS);
-    this.publish();
+    this.publish("actionRuns");
     return run;
   }
 
@@ -282,7 +282,7 @@ export class InteractionIntentCoordinator {
       };
       return updated;
     });
-    if (updated) this.publish();
+    if (updated) this.publish("actionRuns");
     return updated;
   }
 
@@ -311,7 +311,7 @@ export class InteractionIntentCoordinator {
    */
   resetActionRunsForTests(): void {
     this.actionRuns = [];
-    this.publish();
+    this.publish("actionRuns");
   }
 
   cancelActiveActionRuns(message = "Action cancelled"): void {
@@ -328,7 +328,7 @@ export class InteractionIntentCoordinator {
         completedAtMs: now,
       };
     });
-    if (changed) this.publish();
+    if (changed) this.publish("actionRuns");
   }
 
   requestNavigation(input: {
@@ -531,7 +531,7 @@ export class InteractionIntentCoordinator {
       reason: null,
     };
     this.intents = [...this.intents, intent].slice(-MAX_FINISHED_INTENTS);
-    this.publish();
+    this.publish("intents");
     return intent;
   }
 
@@ -546,7 +546,7 @@ export class InteractionIntentCoordinator {
     if (active?.intent.id === intentId) {
       active.intent = { ...active.intent, status };
     }
-    this.publish();
+    this.publish("intents");
   }
 
   private finish(intentId: string, status: Extract<InteractionIntentStatus, "settled" | "superseded" | "cancelled" | "rejected">, reason: string | null): void {
@@ -555,14 +555,19 @@ export class InteractionIntentCoordinator {
         ? { ...intent, status, reason, completedAtMs: Date.now() }
         : intent,
     );
-    this.publish();
+    this.publish("intents");
   }
 
-  private publish(): void {
-    this.snapshot = immutableSnapshot(this.intents);
-    this.actionRunSnapshot = Object.freeze(
-      this.actionRuns.map((run) => Object.freeze({ ...run })),
-    );
+  private publish(changed: "intents" | "actionRuns"): void {
+    // Subscribers share notifications, but useSyncExternalStore compares snapshot
+    // identity. A tab switch must leave the chat action history stable.
+    if (changed === "intents") {
+      this.snapshot = immutableSnapshot(this.intents);
+    } else {
+      this.actionRunSnapshot = Object.freeze(
+        this.actionRuns.map((run) => Object.freeze({ ...run })),
+      );
+    }
     for (const listener of this.listeners) listener();
   }
 }
@@ -574,6 +579,32 @@ export function useInteractionIntents(): readonly InteractionIntent[] {
     appInteractionCoordinator.subscribe,
     appInteractionCoordinator.getSnapshot,
     appInteractionCoordinator.getSnapshot,
+  );
+}
+
+// Only the newest unresolved navigation can change the optimistic selection.
+// A stable target keeps action progress and accepted -> committing out of React.
+function getPendingNavigationTargetSnapshot(): string | null {
+  const intents = appInteractionCoordinator.getSnapshot();
+  for (let index = intents.length - 1; index >= 0; index -= 1) {
+    const intent = intents[index];
+    if (
+      intent &&
+      intent.kind === "navigation" &&
+      (intent.status === "accepted" || intent.status === "committing") &&
+      intent.target
+    ) {
+      return intent.target;
+    }
+  }
+  return null;
+}
+
+export function usePendingNavigationTarget(): string | null {
+  return useSyncExternalStore(
+    appInteractionCoordinator.subscribe,
+    getPendingNavigationTargetSnapshot,
+    getPendingNavigationTargetSnapshot,
   );
 }
 

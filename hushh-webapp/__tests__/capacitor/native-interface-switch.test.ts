@@ -51,11 +51,3 @@ it("promotes only the current document after withdrawal and reconciles an uncert
   expect(customNativePresentationEnabled()).toBe(false);
   expect(interfacePresentationSnapshot()).toBeGreaterThan(0);
 });
-
-it("keeps Memory on its Files / Vault & Secrets web home when the native interface is on", async () => {
-  vi.resetModules();
-  const policy = await import("@/lib/capacitor/native-presentation-policy");
-  vi.stubGlobal("__HUSHH_NATIVE_DRAWER_BOOTSTRAP__", { contractVersion: 1, documentId: "current", enabled: true, coherentShell: true });
-  expect(policy.customNativePresentationEnabled()).toBe(true);
-  expect(policy.memoryNativeOverviewEnabled()).toBe(false);
-});

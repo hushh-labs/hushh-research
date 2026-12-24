@@ -31,9 +31,9 @@ describe("canonical workspace hierarchy", () => {
     expect(backGraph).toContain('id: "consent-center"');
     expect(backGraph).toContain('{ label: "Consent Center" }');
     expect(topShellTabs).not.toContain("if (pathname === ROUTES.CONSENTS)");
-    expect(topShellTabs).toContain('label: "Consent Center"');
+    expect(topShellTabs).toContain('label: "Access"');
     expect(topShellTabs).toContain('label: "Requests"');
-    expect(topShellTabs).toContain('label: "Active"');
+    expect(topShellTabs).toContain('label: "Shared"');
     expect(topShellTabs).toContain('label: "History"');
     expect(topShellTabs).toContain('label: "Connections"');
     expect(consent).not.toContain('title="Your decision"');

@@ -623,6 +623,7 @@ export default function ConnectPageClient() {
       new URLSearchParams(window.location.search).get(CONNECT_SURFACE_PARAM),
     )) return;
     if (
+      requestedSurfaceTimerRef.current !== null &&
       requestedSurfaceRef.current !== null &&
       routeSurface !== requestedSurfaceRef.current
     ) {
@@ -726,7 +727,6 @@ export default function ConnectPageClient() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const nativeInterface = customNativePresentationEnabled();
   const connectStackRef = useRef<HTMLDivElement | null>(null);
-  const [stickyHeader, setStickyHeader] = useState<HTMLDivElement | null>(null);
   const directoryMenuRef = useRef<HTMLDivElement | null>(null);
   const directoryMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
@@ -874,39 +874,23 @@ export default function ConnectPageClient() {
   const [pendingRemoveTarget, setPendingRemoveTarget] = useState<{ ownerId: string; generation: number; connection: ConnectionSummaryEntry } | null>(null);
   const pendingRemoveId = pendingRemoveTarget?.connection.connectionId ?? null;
   const [isSelectionMode, setIsSelectionMode] = useState(false);
-  /**
-   * Publish the pinned header's height so the search row can sit under it.
-   *
-   * Measured rather than assumed: the strip's own height moves with the type
-   * scale and the breakpoint. A hard-coded offset is right at exactly one
-   * width.
-   *
-   * Written to the page's own stack, not `documentElement`, so it inherits down
-   * to the search row and to nothing else, and leaves with the page.
-   */
-  useEffect(() => {
-    const header = stickyHeader;
-    const stack = connectStackRef.current;
-    if (!header || !stack) return;
-    const toolbar = stack.querySelector<HTMLElement>(`[data-testid="${connectionView === "connections" ? "connect-my-connections-group" : "connect-directory-group"}"] > div:first-child`);
-    const publish = () => {
-      const bands = [
-        ["--connect-sticky-header-height", header],
-        ["--connect-list-toolbar-height", toolbar],
-      ] as const;
-      const measurements = bands.map(([name, node]) => [
-        name,
-        `${Math.ceil(node?.getBoundingClientRect().height ?? 0)}px`,
-      ] as const);
-      for (const [name, value] of measurements) {
-        if (stack.style.getPropertyValue(name) !== value) stack.style.setProperty(name, value);
+  // The Circles search sticks beneath the header. Observe its actual portal
+  // lifetime so retained tab reveals need no state update or forced layout.
+  const observeStickyHeader = useCallback((header: HTMLDivElement | null) => {
+    if (!header) return;
+    const publish = ([entry]: ResizeObserverEntry[]) => {
+      const stack = connectStackRef.current;
+      if (!stack || !entry) return;
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? header.getBoundingClientRect().height;
+      const value = `${Math.ceil(height)}px`;
+      if (stack.style.getPropertyValue("--connect-sticky-header-height") !== value) {
+        stack.style.setProperty("--connect-sticky-header-height", value);
       }
     };
-    publish();
     const observer = new ResizeObserver(publish);
-    for (const node of [header, toolbar]) if (node) observer.observe(node);
+    observer.observe(header, { box: "border-box" });
     return () => observer.disconnect();
-  }, [stickyHeader, surface, connectionView, tab]);
+  }, []);
 
   useEffect(() => {
     if (useWebDirectoryPopover) return;
@@ -1673,15 +1657,20 @@ export default function ConnectPageClient() {
   const selectSurface = useCallback(
     (next: ConnectSurface) => {
       const committedSurface = requestedSurfaceRef.current ?? routeSurface;
-      if (next === committedSurface && next === surface) return;
+      // Selection changes at swipe snap, before the route commit. A late
+      // reverse swipe must supersede the prior request even when the visible
+      // pane and the last acknowledged URL already agree.
+      const canRetry = requestedSurfaceTimerRef.current === null && next !== routeSurface;
+      if (!canRetry && next === committedSurface && next === surface) return;
       requestedSurfaceRef.current = next;
       if (requestedSurfaceTimerRef.current !== null) {
         window.clearTimeout(requestedSurfaceTimerRef.current);
         requestedSurfaceTimerRef.current = null;
       }
       if (typeof window !== "undefined") {
+        // End stale-echo suppression, but retain the submitted destination
+        // until the route acknowledges it or another selection supersedes it.
         requestedSurfaceTimerRef.current = window.setTimeout(() => {
-          requestedSurfaceRef.current = null;
           requestedSurfaceTimerRef.current = null;
         }, 1200);
       }
@@ -3603,7 +3592,7 @@ export default function ConnectPageClient() {
                 >
                   <TopBarRouteExtension width="connect">
                     <div
-                      ref={setStickyHeader}
+                      ref={observeStickyHeader}
                       data-testid="connect-sticky-header"
                       data-top-chrome-collapse-consumer=""
                       className={CONNECT_STICKY_HEADER_CLASSNAME}
@@ -3614,9 +3603,9 @@ export default function ConnectPageClient() {
                       />
                       <div
                         className="relative min-w-0"
-                        hidden={activeUnifiedConnectTab !== "connections"}
-                        aria-hidden={activeUnifiedConnectTab !== "connections" || undefined}
-                        inert={activeUnifiedConnectTab !== "connections"}
+                        hidden={activeUnifiedConnectTab !== "connections" || connectionsEmptyForNewPerson}
+                        aria-hidden={(activeUnifiedConnectTab !== "connections" || connectionsEmptyForNewPerson) || undefined}
+                        inert={activeUnifiedConnectTab !== "connections" || connectionsEmptyForNewPerson}
                       >
                         <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 z-10 size-4 -translate-y-1/2 text-[color:var(--app-secondary-label)]" />
                         <Input
@@ -3845,13 +3834,15 @@ export default function ConnectPageClient() {
                       <SettingsGroup
                         className="bg-transparent"
                         titleControl={
-                          <span className={styles.listMeta}>
-                            {connectionsLoaded && !connectionsEmptyForNewPerson
-                              ? connectionSearch.active
-                                ? `${sortedConnections.length} of ${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}`
-                                : `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}`
-                              : "Connections"}
-                          </span>
+                          connectionsEmptyForNewPerson ? undefined : (
+                            <span className={styles.listMeta}>
+                              {connectionsLoaded
+                                ? connectionSearch.active
+                                  ? `${sortedConnections.length} of ${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}`
+                                  : `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}`
+                                : "Connections"}
+                            </span>
+                          )
                         }
                         titleAction={connectionsEmptyForNewPerson ? undefined :
                           <Button type="button" variant="plain" size="compact"
@@ -3895,21 +3886,23 @@ export default function ConnectPageClient() {
                         ) : connectionsEmptyForNewPerson ? (
                           // A new person has no network yet: offer the two ways to build one
                           // here, instead of a disabled row and a Refresh that cannot help.
-                          <div data-testid="connect-connections-empty" className="flex flex-col gap-2 py-2">
-                            <p className="text-sm font-medium text-foreground">No connections yet</p>
-                            <p className="text-sm text-muted-foreground">
-                              Find people you know on One.
-                            </p>
-                            <div className="flex flex-wrap gap-2">
+                          <div data-testid="connect-connections-empty" className="flex flex-col gap-3 py-4">
+                            <div className="space-y-1">
+                              <p className="text-[16px] font-semibold text-foreground">Build your connections</p>
+                              <p className="text-[12px] text-muted-foreground">
+                                Add people you know.
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap gap-2.5">
                               {contactSync.available ? (
-                                <Button type="button" size="compact" disabled={contactSync.syncing}
+                                <Button type="button" size="compact" className="min-h-11" disabled={contactSync.syncing}
                                   aria-busy={contactSync.syncing}
                                   onClick={() => void contactSync.sync()}>
                                   <ContactsBookIcon aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
                                   {contactSync.syncing ? "Syncing\u2026" : "Sync contacts"}
                                 </Button>
                               ) : null}
-                              <Button type="button" size="compact" variant={contactSync.available ? "muted" : undefined}
+                              <Button type="button" size="compact" className="min-h-11" variant={contactSync.available ? "muted" : undefined}
                                 data-voice-control-id="connect-empty-find-people"
                                 onClick={() => { setConnectionView("discover"); setTab("people"); commitSurface("all"); }}>
                                 Find people

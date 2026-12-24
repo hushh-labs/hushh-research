@@ -17,7 +17,7 @@ describe("One setup hub terminal action contract", () => {
       "utf8",
     );
 
-    expect(a2uiStep).toContain('data-voice-action-id="setup.hub_continue"');
+    expect(a2uiStep).toContain('voiceActionId: "setup.hub_continue"');
     expect(source).toContain("FinanceSetupDraftService.finalizeForVault");
     expect(
       source.lastIndexOf("FinanceSetupDraftService.finalizeForVault"),
@@ -37,8 +37,8 @@ describe("One setup hub terminal action contract", () => {
       "utf8",
     );
 
-    expect(a2uiStep).toContain('data-testid="one-setup-master-ack"');
-    expect(a2uiStep).toContain("disabled={!canFinish}");
+    expect(a2uiStep).toContain('testId: "one-setup-master-ack"');
+    expect(a2uiStep).toContain("ready: canFinish");
     expect(source).toContain(
       "cloudComplete && phoneVerified && runtimeChoiceComplete",
     );
@@ -68,8 +68,8 @@ describe("One setup hub terminal action contract", () => {
     );
     const tile = readFileSync(join(process.cwd(), "components/onboarding/setup/capability-setup-tile.tsx"), "utf8");
 
-    expect(a2uiStep).toContain('data-testid="one-setup-phone-guardrail"');
-    expect(a2uiStep).toContain('data-testid="one-setup-byok-guardrail"');
+    expect(a2uiStep).toContain('intent: "onboarding.verify_phone"');
+    expect(a2uiStep).toContain('title: "Finish your AI key"');
     expect(tile).toContain('statusTone === "required"');
     expect(tile).toContain("bg-[var(--app-accent-tint)]");
     expect(tile).toContain('aria-current={isCurrent ? "step" : undefined}');
@@ -265,7 +265,7 @@ describe("One setup hub terminal action contract", () => {
 
     expect(hub).not.toContain('data-testid="one-setup-master-ack-mobile"');
     expect(hub).not.toContain('<div className="hidden sm:block">');
-    expect(a2uiStep).toContain('data-testid="one-setup-master-ack"');
+    expect(a2uiStep).toContain('testId: "one-setup-master-ack"');
   });
 
   it("does not reserve header space for a duplicate mobile action", () => {
@@ -294,7 +294,7 @@ describe("One setup hub terminal action contract", () => {
     );
     const masterHandler = source.slice(source.indexOf("const handleMasterAck"));
     expect(masterHandler).not.toContain("acknowledgeOneSetupExit");
-    expect(source).toContain("Set a lock");
+    expect(source).toContain("title={VAULT_CREATE_TITLE}");
     expect(source).not.toContain("I’ll do this later");
     expect(source).not.toContain("one-setup-vault-invitation-later");
     expect(source).toContain("<VaultUnlockDialog");
@@ -438,7 +438,7 @@ describe("One setup hub terminal action contract", () => {
   });
 });
 
-describe("One setup hub reaches advanced hosting cleanly without interrogating new users", () => {
+describe("One setup hub reaches hosting settings cleanly without interrogating new users", () => {
   const a2uiSource = () =>
     readFileSync(
       join(
@@ -453,12 +453,12 @@ describe("One setup hub reaches advanced hosting cleanly without interrogating n
       "utf8",
     );
 
-  it("exposes a quiet Advanced hosting link aimed at the canonical cloud setup route", () => {
+  it("exposes a quiet Hosting settings link aimed at the canonical cloud setup route", () => {
     const src = a2uiSource();
-    expect(src).toContain('data-testid="one-setup-advanced-hosting-link"');
+    expect(src).toContain('data-testid="one-setup-hosting-settings-link"');
     expect(src).toContain("buildOneSetupCloudRoute(returnTo)");
     expect(src).toContain('data-voice-control-id="one_setup_tile_cloud"');
-    expect(src).toContain("Advanced hosting");
+    expect(src).toContain("Hosting settings");
   });
 
   it("keeps zero internal jargon and zero em/en dashes across the onboarding A2UI copy", () => {
@@ -467,7 +467,11 @@ describe("One setup hub reaches advanced hosting cleanly without interrogating n
     for (const banned of [
       "Choose your AI",
       "Choose where Agent One works for you",
+      "Advanced hosting",
+      "Personal World Model",
       "PKM",
+      "PCHP",
+      "Puppy One",
       "agent home",
     ]) {
       expect(combined).not.toContain(banned);

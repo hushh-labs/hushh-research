@@ -530,7 +530,7 @@ function AccessWorkspace({
           <SurfaceCardDescription>
             One developer app and one active credential are created for your
             Hussh account. Information access still requires a separate
-            user-by-user decision in the Consent Center.
+            user-by-user decision in Access.
           </SurfaceCardDescription>
         </SurfaceCardHeader>
         <SurfaceCardContent className="space-y-5">
@@ -599,7 +599,7 @@ function AccessWorkspace({
           <div className="space-y-1">
             <SurfaceCardTitle>Developer workspace</SurfaceCardTitle>
             <SurfaceCardDescription>
-              Manage the identity people see in the Consent Center, keep one
+              Manage the identity people see in Access, keep one
               active credential, and copy setup snippets without leaving this
               page.
             </SurfaceCardDescription>
@@ -888,7 +888,7 @@ function AccessWorkspace({
                     </FieldLabel>
                     <FieldDescription>
                       This is the app identity shown to users when they review
-                      consent in the Consent Center.
+                      requests in Access.
                     </FieldDescription>
                     <InputGroup>
                       <InputGroupInput

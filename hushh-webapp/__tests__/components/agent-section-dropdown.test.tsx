@@ -1,25 +1,34 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentSectionDropdown } from "@/components/app-ui/agent-section-dropdown";
 import { getAgentSections } from "@/lib/navigation/agent-sections";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useKaiSession } from "@/lib/stores/finance-session-store";
+import { INTERNAL_APP_NAVIGATION_REQUEST_EVENT } from "@/lib/utils/browser-navigation";
 
-const navigationMock = vi.hoisted(() => ({
-  push: vi.fn(),
-}));
-
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({
-    push: navigationMock.push,
-  }),
-}));
+const onNavigate = vi.fn();
 
 describe("AgentSectionDropdown", () => {
   beforeEach(() => {
-    navigationMock.push.mockReset();
+    onNavigate.mockReset();
     useKaiSession.getState().clear();
+    window.addEventListener(INTERNAL_APP_NAVIGATION_REQUEST_EVENT, onNavigate);
+  });
+
+  afterEach(() => {
+    window.removeEventListener(INTERNAL_APP_NAVIGATION_REQUEST_EVENT, onNavigate);
+  });
+
+  it("opens an app through the shared route transition", async () => {
+    render(<AgentSectionDropdown pathname={ROUTES.ONE_HOME} />);
+    fireEvent.click(screen.getByRole("combobox", { name: "Switch agent section" }));
+    fireEvent.click(await screen.findByTestId("top_agent_section_gmail"));
+    expect(onNavigate).toHaveBeenCalledOnce();
+    expect((onNavigate.mock.calls[0]![0] as CustomEvent).detail).toMatchObject({
+      href: ROUTES.GMAIL,
+      source: "tap",
+    });
   });
 
   it("shows the active agent section from the current route and opens the searchable list", async () => {
@@ -65,7 +74,7 @@ describe("AgentSectionDropdown", () => {
     );
     await screen.findByTestId("agent-section-search");
     expect(screen.queryByTestId("top_agent_section_email")).toBeNull();
-    expect(navigationMock.push).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
   });
 
   it("preserves the prior section label on common routes", () => {

@@ -489,8 +489,8 @@ html.native-keyboard-inset.kb-open
   --type-large-page-title-line: 34px;
   --type-large-page-title-weight: 600;
   --type-large-page-title-tracking: normal;
-  --type-page-title-size: 16px;
-  --type-page-title-line: 22px;
+  --type-page-title-size: 28px;
+  --type-page-title-line: 34px;
   --type-page-title-weight: 600;
   --type-page-title-tracking: normal;
   --type-agent-title-size: 28px;
@@ -501,8 +501,8 @@ html.native-keyboard-inset.kb-open
   --type-navigation-title-line: 22px;
   --type-navigation-title-weight: 550;
   --type-navigation-title-tracking: normal;
-  --type-major-section-title-size: 14px;
-  --type-major-section-title-line: 20px;
+  --type-major-section-title-size: 20px;
+  --type-major-section-title-line: 25px;
   --type-major-section-title-weight: 600;
   --type-major-section-title-tracking: normal;
   --type-section-title-weight: 600;
@@ -557,8 +557,8 @@ html.native-keyboard-inset.kb-open
   --type-eyebrow-line: 16px;
   --type-eyebrow-weight: 400;
   --type-eyebrow-tracking: 0.04em;
-  --type-tab-label-size: 12px;
-  --type-tab-label-line: 16px;
+  --type-tab-label-size: 11px;
+  --type-tab-label-line: 13px;
   --type-tab-label-weight: 550;
   --type-tab-label-tracking: 0;
   --type-agent-tab-label-size: 15px;
@@ -1236,9 +1236,8 @@ html.native-keyboard-inset.kb-open
   --motion-popover-enter-duration: 150ms;
   --motion-popover-exit-duration: 110ms;
 
-  /* Tier 2: Inner stack push/pop (ProfileStackNavigator) & Cloud/Local stage. */
-  --motion-stack-duration: 220ms;
-  --motion-stack-ease: var(--motion-curve-enter);
+  /* Tier 2: Inner stack push/pop (ProfileStackNavigator) & Cloud/Local stage
+   * use the generated --morphy-spring-route-push/pop-* tokens directly. */
 
   /* Tier 3: Outer side panes (History, Profile) & bottom sheets. */
   --motion-sheet-enter-duration: 240ms;
@@ -2880,7 +2879,7 @@ html.kb-open [data-agent-history-drawer]:has([data-agent-history-search-controls
 
 [data-agent-history-drawer] [data-agent-history-row] {
   background: transparent;
-  transition: color 160ms ease;
+  transition: color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
 }
 
 [data-agent-history-drawer] [data-agent-history-row] > :is(div, form) {
@@ -3026,8 +3025,8 @@ html.kb-open [data-agent-history-drawer]:has([data-agent-history-search-controls
   background: var(--profile-pane-surface-soft) !important;
   color: var(--foreground) !important;
   transition:
-    background-color 160ms ease,
-    color 160ms ease !important;
+    background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
+    color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease) !important;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -7600,11 +7599,7 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   --ambient-chrome-bottom-tail-wash: 0%;
 }
 
-/* Edge-to-edge bottom dim (Option A - Exponential Canvas Dissolve): exact
- * mirror of .ambient-chrome-mask--top::after for the persistent bottom bar,
- * Agent Bar, and embedded Agent Chat composer dock. Zero flat plateau, zero
- * Mach-band shelf, zero blur overhead, full Light/Dark parity, and automatic
- * fade-out to zero clutter once scrolled to the bottom. */
+/* The persistent dock and embedded Chat composer share veil geometry. */
 .ambient-chrome-mask.ambient-chrome-mask--bottom::after,
 [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
   content: "";
@@ -7613,7 +7608,6 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   z-index: 0;
   height: calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather));
   pointer-events: none;
-  opacity: var(--infinity-shell-bottom-edge, 1);
   transform: translate3d(
     0,
     calc(var(--bottom-chrome-progress, 0) * var(--bottom-nav-travel, 0px)),
@@ -7622,13 +7616,12 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
   --bottom-veil-chrome-height: var(--app-bottom-shell-height, 96px);
   --bottom-veil-feather: clamp(
-    var(--bottom-veil-feather-min, 52px),
-    calc(var(--bottom-veil-chrome-height) * 0.55),
-    var(--bottom-veil-feather-max, 72px)
+    var(--top-veil-feather-min, 52px),
+    calc(var(--bottom-veil-chrome-height) * 0.85),
+    var(--top-veil-feather-max, 72px)
   );
-  --bottom-chrome-dim: var(--bottom-veil-dim, 0.11);
-  --bottom-chrome-matte: var(--bottom-veil-matte, 92%);
-  --bottom-veil-surface: var(--app-layout-surface, var(--background));
+  --bottom-chrome-dim: var(--top-veil-dim, 0.11);
+  --bottom-chrome-matte: var(--top-veil-matte, 92%);
   --bottom-veil-matte-color: color-mix(
     in srgb,
     var(--bottom-veil-surface) var(--bottom-chrome-matte),
@@ -7659,10 +7652,16 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
     );
 }
 
+.ambient-chrome-mask.ambient-chrome-mask--bottom::after {
+  /* Pinned bottom-only routes have no scroll stage to drive the veil. */
+  opacity: var(--infinity-shell-bottom-edge, 1);
+  --bottom-veil-surface: var(--app-layout-surface, var(--background));
+}
+
 .dark .ambient-chrome-mask.ambient-chrome-mask--bottom::after,
 .dark [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
-  --bottom-chrome-dim: var(--bottom-veil-dim-dark, 0.42);
-  --bottom-chrome-matte: var(--bottom-veil-matte-dark, 94%);
+  --bottom-chrome-dim: var(--top-veil-dim-dark, 0.42);
+  --bottom-chrome-matte: var(--top-veil-matte-dark, 94%);
 }
 
 :root:has([data-app-chat-active]) .ambient-chrome-mask.ambient-chrome-mask--bottom::after {
@@ -8522,9 +8521,9 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
     0 16px 36px -26px color-mix(in oklab, var(--foreground) 48%, transparent),
     inset 0 1px 0 color-mix(in oklab, var(--background) 16%, var(--foreground));
   transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    box-shadow 150ms ease;
+    background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
+    border-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
+    box-shadow var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
 }
 
 .dark .agent-chat-composer-surface {
@@ -8630,7 +8629,7 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
   inset: 0.25rem;
   border-radius: 50%;
   background: var(--app-accent);
-  transition: opacity 150ms ease;
+  transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
 }
 .agent-chat-composer-actions .shell-action-surface:not([data-agent-composer-action="send"]):not([data-agent-composer-action="stop"]):not([data-agent-composer-primary="true"]):not([data-voice-unavailable="true"])::before {
   background: transparent;
@@ -8704,7 +8703,7 @@ html.native-keyboard-inset.kb-open:not(.kb-resizes) :is([data-agent-dock-chat], 
  * double-transition stutter or dead gap underneath. */
 html:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-navigation-slot] {
   opacity: 1;
-  transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
 }
 @starting-style {
   html:not(.native-keyboard-inset):not(.kb-open) :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-navigation-slot] {
@@ -9052,7 +9051,7 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
     width: max-content;
     opacity: 0;
     pointer-events: none;
-    transition: opacity 140ms var(--ease-out, ease-out);
+    transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
   }
 
   [data-one-chat-surface] .one-chat-hover-actions-user {
@@ -9075,7 +9074,7 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 
   [data-one-chat-surface] [data-agent-response-actions="inline"][data-below-cards="true"] {
     opacity: 0;
-    transition: opacity 140ms var(--ease-out, ease-out);
+    transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
   }
 
   [data-one-chat-surface] [data-message-role="assistant"]:hover [data-agent-response-actions="inline"][data-below-cards="true"],
@@ -10592,6 +10591,13 @@ html.native-android.dark .kai-bottom-nav-pill {
   background: #18181c !important;
 }
 
+html.native-android .bottom-chrome-surface,
+html.native-android .kai-bottom-nav-pill,
+html.native-android .kai-bottom-nav-pill [data-segment-indicator] {
+  border-width: 1px;
+  box-shadow: var(--shadow-xs) !important;
+}
+
 html.native-android .chrome-glass-surface {
   background-color: var(--background);
 }
@@ -10613,24 +10619,6 @@ html.native-android [data-app-pane-material="profile"] {
   }
 }
 
-/* ==========================================================================
- * UNIFORM ROUTE TRANSITION — Native View Transitions + Direction-Aware HIG Motion
- * --------------------------------------------------------------------------
- * The single driver (packages/morphy/src/ui/hooks/use-route-transition.ts) classifies
- * every route switch into a spatial direction on <html> (`data-route-direction`:
- * `tab-forward` | `tab-back` | `push` | `pop` | `crossfade`):
- *
- *   1. Native View Transitions API (supported browsers): captures only route
- *      content while persistent chrome stays live and interactive. Outgoing
- *      and incoming snapshots cross-glide on the compositor.
- *   2. Directional CSS fallback (unsupported browsers / compatibility history
- *      writes): animates `[data-app-shell-content="true"]` with the same
- *      Apple HIG spring curve and spatial direction.
- * ========================================================================== */
-:root[data-view-transition-active="true"] {
-  view-transition-name: none;
-}
-
 @media (min-width: 768px) {
   :root {
     --route-push-enter-x: 24px;
@@ -10647,6 +10635,14 @@ html.native-android [data-app-pane-material="profile"] {
  * Zero opacity:0 pending blanking, zero OLD->OLD sync View Transitions, and
  * zero double .motion-step-enter diagonal wobble.
  * ========================================================================== */
+@layer base {
+  /* Preserve the hidden marker for scroll and route owners, overriding
+     Preflight only for panes whose visibility is managed by the deck. */
+  [data-retained-tab-pane][hidden] {
+    display: flex !important;
+  }
+}
+
 :root[data-route-transition="pending"] [data-app-shell-content="true"] {
   opacity: 1;
 }
@@ -10676,6 +10672,12 @@ html.native-android [data-app-pane-material="profile"] {
   animation: app-route-tab-back-in var(--motion-route-tab-duration)
     var(--motion-route-pop-ease) both;
   will-change: opacity, transform;
+}
+
+/* Android swaps retained panes in place without promoting a viewport layer. */
+html.native-android [data-retained-tab-pane] [data-app-shell-content="true"][data-retained-tab-glide] {
+  animation: none;
+  will-change: auto;
 }
 
 :root[data-route-transition="entering"][data-route-direction="push"]
@@ -12960,8 +12962,16 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   width: var(--one-header-artwork-size);
   height: var(--one-header-artwork-size);
 }
-.agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] p {
+.agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] p,
+.agent-chat-header[data-agent-header-layout="compact"] [data-agent-chat-identity-pill] > p {
   justify-content: center;
+}
+/* Room for every turn status ("Ready" to "Starting up…"), so the pill holds one
+   size through a reply. 232px is the compact row's portrait, buttons and gutters.
+   Puppy One shows no status line and keeps its own width. */
+.agent-chat-header [data-agent-chat-identity-pill]:has(> p) {
+  min-width: min(100vw - 232px, 8.75rem);
+  text-align: center;
 }
 /* One pill for both headers: the centered web portrait and the native compact
    row (which omits data-one-centered-header). 3px + 1px insets keep the 31px
@@ -13024,11 +13034,13 @@ html.native-android [data-agent-settled-row="true"] {
    Agent Chat and Route Stages (Feed, Vault, Portfolio, Calendar, Mail, etc.).
    Erasing the top to alpha=0 turned dark-mode routes into a black curtain;
    instead, content glides edge-to-edge to y=0 under the shared 12%/28% veil,
-   while the lower mask feathers smoothly through the bottom chrome and system bar. */
+   while the bottom veil covers the dock. Neither edge needs a mask layer. */
 [data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
 [data-one-chat-split-section="true"] :is([data-one-transcript-viewport="true"], [data-puppy-chat-viewport="true"])[data-infinity-scroll-active="true"] {
   --infinity-mask-top-edge: 0;
   --infinity-mask-bottom-edge: 0;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 [data-one-chat-split-section="true"] {
@@ -13111,7 +13123,7 @@ html.native-android [data-agent-settled-row="true"] {
 /* Desktop Chat uses the viewport header rail and the account pane's 430px frame. */
 @media (min-width: 1024px) {
   :root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
-    :is([data-native-panel-group="profile"], [data-profile-preview]) {
+    :is([data-native-panel-group="profile"], [data-profile-preview], [data-agent-history-drawer], [data-chat-detail-pane][data-app-side-pane]) {
     --app-side-pane-max-width: 430px;
   }
 }
@@ -13218,7 +13230,7 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
 
 [data-one-chat-split-section="true"]:is([data-agent-surface-mode="one"], [data-agent-surface-mode="puppy"]) > .agent-chat-header[data-one-centered-header="true"] [data-one-header-settling="true"] [data-agent-chat-brand-tile],
 [data-one-chat-split-section="true"]:is([data-agent-surface-mode="one"], [data-agent-surface-mode="puppy"]) > .agent-chat-header[data-one-centered-header="true"] [data-one-header-settling="true"] > div:last-child {
-  transition: transform 220ms var(--motion-curve-enter, cubic-bezier(0.19, 1, 0.22, 1));
+  transition: transform var(--morphy-spring-route-pop-duration) var(--morphy-spring-route-pop-ease);
 }
 
 [data-one-chat-split-section="true"]:is([data-agent-surface-mode="one"], [data-agent-surface-mode="puppy"]) > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
@@ -13367,40 +13379,6 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
     background: currentColor;
     animation: agent-stream-caret 920ms ease-in-out infinite;
   }
-}
-/* Leave 44px per radio plus the shared track's two 3px insets. */
-.agent-chat-header .agent-chat-surface-control {
-  min-width: 94px;
-}
-.agent-chat-header .agent-chat-surface-control [role="radiogroup"] {
-  min-height: 44px;
-  padding-block: 0;
-}
-@media (max-width: 1039px) {
-  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-surface-control { width: 94px; }
-  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-surface-control [role="radio"] > svg { display: block; }
-  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-surface-control [role="radio"] > span:not([data-slot="segmented-selection"]) { display: none; }
-  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-picker,
-  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-connection {
-    height: 44px;
-    min-height: 44px;
-    max-width: 7.25rem;
-    padding-inline: 0.625rem;
-    gap: 0.375rem;
-    justify-content: center;
-  }
-}
-@media (max-width: 479px) {
-  /* Keep icon-only model controls square at narrow widths. */
-  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-picker,
-  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-connection {
-    width: 44px;
-    min-width: 44px;
-    padding-inline: 0;
-  }
-  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-picker > span,
-  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-picker > svg:last-child,
-  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-connection > span { display: none; }
 }
 @media (max-width: 767px) {
   /* Mirror portrait Chat header's 8px inline gutter onto :root so body-portalled
@@ -14789,26 +14767,52 @@ input[type="password"]::-ms-clear,
   z-index: 9500 !important;
 }
 
-[data-sonner-toast][data-styled="true"] {
-  padding-right: 3.5rem !important;
+.toaster [data-sonner-toast][data-styled="true"] {
+  --sonner-toast-outer-radius: 20px;
+  --sonner-toast-close-inset: 6px;
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  border-width: 1px;
+  border-radius: var(--sonner-toast-outer-radius) !important;
+  padding-block: 5px !important;
+  padding-inline: 13px 5px !important;
 }
 
-[data-sonner-toast][data-styled="true"] [data-content] {
-  min-width: 0;
-  padding-right: 0.25rem;
+.toaster [data-sonner-toast][data-styled="true"]:not(:has(> [data-close-button])) {
+  padding-inline-end: 13px !important;
 }
 
-[data-sonner-toast][data-styled="true"] [data-close-button] {
-  left: unset !important;
-  right: 0.375rem !important;
-  top: 50% !important;
-  transform: translateY(-50%) !important;
-  width: 40px !important;
-  height: 40px !important;
-  min-width: 40px !important;
-  min-height: 40px !important;
-  border: none !important;
+.toaster [data-sonner-toast][data-styled="true"] > [data-content] {
+  flex: 1 1 auto !important;
+  min-inline-size: 0 !important;
+  padding: 0 !important;
+}
+
+.toaster [data-sonner-toast][data-styled="true"] > [data-close-button] {
+  order: 99 !important;
+  position: static !important;
+  inset: auto !important;
+  translate: none !important;
+  transform: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  flex: 0 0 44px !important;
+  inline-size: 44px !important;
+  block-size: 44px !important;
+  min-inline-size: 44px !important;
+  min-block-size: 44px !important;
+  display: grid !important;
+  place-items: center !important;
+  border-radius: max(6px, calc(var(--sonner-toast-outer-radius) - var(--sonner-toast-close-inset))) !important;
+  border: 0 !important;
   background: transparent !important;
+  color: inherit;
+}
+
+.toaster [data-sonner-toast][data-styled="true"] > [data-close-button] svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* Agent start edge on the One identity pill. A warm trail circles the border
@@ -14935,17 +14939,6 @@ input[type="password"]::-ms-clear,
     letter-spacing: var(--one-type-title-tracking) !important;
   }
 
-  html:has([data-feed-page]:not([data-retained-tab-pane][hidden] *))
-    [data-app-bottom-shell]
-    :is(
-      .agent-bar-voice-launcher,
-      .agent-bar-voice-launcher > span,
-      .kai-bottom-nav-pill [role="radio"] > span:last-of-type
-    ) {
-    font-size: var(--one-type-caption-size) !important;
-    line-height: var(--one-type-caption-line) !important;
-  }
-
   :is([data-feed-page], [data-feed-surface="true"], .feed-surface-sheet)
     :is(h1, [data-profile-role="header"]) {
     font-size: var(--one-type-title-size) !important;
@@ -15003,4 +14996,9 @@ input[type="password"]::-ms-clear,
       line-height: var(--one-type-caption-line) !important;
     }
   }
+}
+
+/* Reset only appears in destructive rows, so its arrowhead takes the row's red. */
+[data-profile-motion="reset"] {
+  --account-accent: currentColor;
 }

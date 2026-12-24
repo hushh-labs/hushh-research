@@ -22,10 +22,7 @@ const harness = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({ usePathname: () => harness.pathname }));
 vi.mock("@/lib/navigation/use-profile-pane-presentation", () => ({ useProfilePanePresentation: () => ({ open: false }) }));
 vi.mock("@/lib/navigation/profile-pane", () => ({ openProfilePane: vi.fn() }));
-// The Memory overview port is switched off in product; these tests keep its
-// native ownership contract working for a later native version.
-vi.mock("@/lib/capacitor/native-presentation-policy", () => ({ customNativePresentationEnabled: () => harness.enabled,
-  memoryNativeOverviewEnabled: () => harness.enabled }));
+vi.mock("@/lib/capacitor/native-presentation-policy", () => ({ customNativePresentationEnabled: () => harness.enabled }));
 vi.mock("@/lib/capacitor/session-privacy", () => ({
   nativePrivacyObservation: () => ({ state: harness.privacy }),
   nativePrivacyCanInteract: (state: typeof harness.privacy | undefined) => !!state && state.appIsActive && !state.shielded,

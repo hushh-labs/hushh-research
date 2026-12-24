@@ -13,15 +13,15 @@ const COPY: Record<
   { title: string; body: string; cta: string; route: string }
 > = {
   mail: {
-    title: "Connect your Mail connector",
-    body: "Connect your Mail account in Connectors so Calendar can draft follow-ups, decline notes, and rescheduling emails automatically.",
-    cta: "Connect Mail",
+    title: "Connect Gmail",
+    body: "Connect your Gmail account in Connectors so Calendar can draft follow-ups, decline notes, and rescheduling emails automatically.",
+    cta: "Connect Gmail",
     route: "/one/connected-systems",
   },
   drive: {
-    title: "Connect your Drive connector",
-    body: "Connect your Drive account in Connectors so Calendar can load meeting recordings, transcripts, and notes docs.",
-    cta: "Connect Drive",
+    title: "Connect Google Drive",
+    body: "Connect your Google Drive account in Connectors so Calendar can load meeting recordings, transcripts, and notes docs.",
+    cta: "Connect Google Drive",
     route: "/one/connected-systems",
   },
 };

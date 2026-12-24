@@ -13,7 +13,7 @@ import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { AGENT_CHAT_HISTORY_INVALIDATED_EVENT } from "@/lib/agent/agent-chat-history-events";
 vi.mock("@/lib/services/agent-chat-client", () => ({ searchAgentChatHistory: vi.fn(), AgentChatSearchUnavailableError: class extends Error {} }));
 
-const conversations: AgentChatConversation[] = [
+const conversations: [AgentChatConversation] = [
   {
     id: "conv_1",
     is_main_chat: false,
@@ -120,21 +120,34 @@ describe("AgentHistorySidebar", () => {
     expect(puppy.actions.rows.has(first.deleteActionId!)).toBe(false);
   });
   it("pins the main stream and keeps focused One chats chronological without smart category pills", async () => {
-    const selectMain = vi.fn();
+    const selectMain = vi.fn(), clear = vi.fn();
     const port = { owner: "test-owner", vaultEpoch: 1, ready: true, open: true, surface: "one" as const,
       conversations: [{ ...conversations[0], id: "pinned", is_main_chat: true }, { ...conversations[0], id: "legacy", title: "One", is_main_chat: null },
         { ...conversations[0], category: "Travel", category_source: "custom" as const }], selected: null, pending: null, loading: false,
       create: vi.fn(), select: vi.fn(), rename: vi.fn(), remove: vi.fn(), setOpen: vi.fn(),
-      pinnedOne: { id: "pinned", selected: true, waiting: 2, select: selectMain } };
-    const { sections, actions } = nativeHistoryProjection(port);
+      pinnedOne: { id: "pinned", selected: true, waiting: 2, select: selectMain, clear } };
+    const handles = new Map<string, string>();
+    const { sections, actions } = nativeHistoryProjection(port, handles);
     const state = { documentId: "test", ownerEpoch: "epoch", ownerGeneration: 1, revision: 1, family: "history" as const,
       updateSequence: 1, privacyGeneration: 0, appearance: "light" as const, accentHex: "#112233", foregroundHex: "#112233",
       title: "Chats", open: true, enabled: true, backEnabled: false, sections };
     const event = { ...state, action: "row" as const, interactionGeneration: 1, sequence: 1 };
     expect(validNativeDrawerProjection(state)).toBe(true);
-    const pin = sections[0].rows[0];
+    const pin = sections[0]!.rows[0]!;
     expect(pin).toMatchObject({ label: "One", selected: true, trailing: "2" });
     expect(pin.deleteActionId).toBeUndefined();
+    expect(pin.clearMainActionId).toMatch(/^clear-/);
+    const choice = { ...event, rowId: pin.clearMainActionId };
+    expect(nativeDrawerChoiceAllowed(choice, state)).toBe(true);
+    expect(nativeDrawerChoiceAllowed({ ...choice, text: "override" }, state)).toBe(false);
+    expect(nativeDrawerChoiceAllowed(choice, { ...state, sections: nativeHistoryProjection({ ...port, pending: "pinned" }, handles).sections })).toBe(false);
+    expect(validNativeDrawerProjection({ ...state, sections: [{ id: "pinned", rows: [{ ...pin, deleteActionId: "delete" }] }] })).toBe(false);
+    await actions.rows.get(pin.clearMainActionId!)?.(choice);
+    expect(clear).toHaveBeenCalledWith("pinned");
+    expect(port.remove).not.toHaveBeenCalled();
+    expect(nativeHistoryProjection({ ...port, conversations: [] }).sections[0]!.rows[0]!.clearMainActionId).toBeUndefined();
+    const conflict = [...port.conversations, { ...port.conversations[0]!, id: "another-main" }];
+    expect(nativeHistoryProjection({ ...port, conversations: conflict }).sections[0]!.rows[0]!.clearMainActionId).toBeUndefined();
     const legacy = sections.flatMap(section => section.rows).find(row => row !== pin && row.label === "One");
     expect(legacy).toBeDefined();
     expect(legacy?.deleteActionId).toBeUndefined();
@@ -465,6 +478,23 @@ describe("AgentHistorySidebar", () => {
     expect(screen.getByRole("button", { name: "Expand chat history" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create new chat" })).toBeInTheDocument();
     expect(screen.queryByRole("searchbox", { name: "Search chats" })).not.toBeInTheDocument();
+  });
+
+  it("keeps focused rows stable while refreshing and waits for a settled list before showing empty", () => {
+    const main = { ...conversations[0], id: "main", is_main_chat: true, title: "Main" };
+    const props = { activeConversationId: "main", pinnedOneConversationId: "main", onSelectOneStream: vi.fn(),
+      onSelectConversation: vi.fn(), onCreateNew: vi.fn(), onRenameConversation: vi.fn(), onDeleteConversation: vi.fn() };
+    const view = render(<AgentHistorySidebar {...props} conversations={[]} loading />);
+    expect(screen.getByRole("status", { name: "Loading chats" })).toBeInTheDocument();
+    view.rerender(<AgentHistorySidebar {...props} conversations={[main]} loading />);
+    expect(screen.queryByText("No chats yet")).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Loading chats" })).toBeInTheDocument();
+    view.rerender(<AgentHistorySidebar {...props} conversations={[main, ...conversations]} loading />);
+    expect(screen.getByText(conversations[0].title!)).toBeVisible();
+    expect(screen.queryByRole("status", { name: "Loading chats" })).not.toBeInTheDocument();
+    expect(screen.queryByText("No chats yet")).not.toBeInTheDocument();
+    view.rerender(<AgentHistorySidebar {...props} conversations={[main]} loading={false} />);
+    expect(screen.getByText("No chats yet")).toBeInTheDocument();
   });
 
   it("renders friendly empty state when there are no conversations", () => {

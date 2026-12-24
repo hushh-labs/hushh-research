@@ -11,7 +11,7 @@
  *   shell's transient PANE, so the Live session and the screen underneath
  *   stay mounted and the person can keep talking.
  * - When the person is already inside Profile, or asked for a specific detail
- *   (the Account editor, Access & sharing, Voice preferences), the pane cannot
+ *   (the Account editor, Access, Voice preferences), the pane cannot
  *   deep-link, so the app navigates to the canonical Profile route instead.
  *
  * The decision is a pure function (`decideProfileOpen`) so it can be unit
@@ -19,6 +19,7 @@
  * path, and it settles on what actually showed.
  */
 
+import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
 import {
   buildProfileRoute,
   type ProfileDetail,
@@ -29,7 +30,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 export type ProfileOpenPresentation = "route" | "pane";
 
 /** The Profile screens the voice tool catalog can name. */
-export type ProfileOpenDetail = "account" | "access" | "preferences/voice";
+export type ProfileOpenDetail = "account" | "access" | "privacy" | "preferences/voice";
 
 export type OpenProfileFromVoiceInput = {
   /** The current `window.location.pathname` (or router pathname). */
@@ -44,11 +45,11 @@ export type ProfileOpenDecision =
   { kind: "pane"; source: "tap" } | { kind: "route"; href: string };
 
 const PROFILE_DETAIL_TARGETS: Record<
-  ProfileOpenDetail,
+  Exclude<ProfileOpenDetail, "access">,
   { panel: ProfilePanel; detail: ProfileDetail | null }
 > = {
   account: { panel: "account", detail: null },
-  access: { panel: "my-data", detail: "sharing" },
+  privacy: { panel: "my-data", detail: "sharing" },
   "preferences/voice": { panel: "preferences", detail: "voice" },
 };
 
@@ -93,6 +94,13 @@ export function decideProfileOpen(
 
   // Keep the origin so the shared top-bar back control retraces to the
   // screen the person was on, the same way an avatar tap does.
+  if (input.detail === "access") {
+    return {
+      kind: "route",
+      href: buildConsentCenterHref("pending", onProduct ? { from: pathname } : undefined),
+    };
+  }
+
   const searchParams = onProduct
     ? new URLSearchParams({ from: pathname })
     : undefined;

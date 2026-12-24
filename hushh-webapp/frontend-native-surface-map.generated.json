@@ -147,8 +147,8 @@
       "file": "app/api/consent/history/route.ts"
     },
     {
-      "template": "/api/consent/history/clear-system-logs",
-      "file": "app/api/consent/history/clear-system-logs/route.ts"
+      "template": "/api/consent/history/clear",
+      "file": "app/api/consent/history/clear/route.ts"
     },
     {
       "template": "/api/consent/logout",
@@ -817,7 +817,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/c/[token]",
+        "classification": "excluded-web-only",
+        "reason": "Wallet QR codes open a public card for any scanner, including people without the app. The browser resolves the card token and its expiry or revocation."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -1385,7 +1389,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/email/unsubscribe/[token]",
+        "classification": "excluded-web-only",
+        "reason": "Email recipients can unsubscribe without signing in or installing the app. Native deep-link handling explicitly leaves this token in the browser."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -2265,6 +2273,7 @@
         "auth.open_terms",
         "auth.sign_in_apple",
         "auth.sign_in_google",
+        "auth.sign_in_microsoft",
         "onboarding.back_to_intro"
       ],
       "api_dependencies": [],
@@ -5938,7 +5947,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/location/invite/[token]",
+        "classification": "excluded-compatibility-redirect",
+        "reason": "Both native shells translate the shared invite URL to /circle/join?invite=<token>. The native-required /circle/join surface owns review and acceptance."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -6096,7 +6109,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/location/request/[token]",
+        "classification": "excluded-compatibility-redirect",
+        "reason": "Older shared links forward the token to /one/location/view/[token]. The web proxy and static export forwarder preserve the same recipient destination."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -6145,7 +6162,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/location/view/[token]",
+        "classification": "excluded-web-only",
+        "reason": "Recipients open a shared location link in the browser without joining a circle or installing the app. The public token grants access to that view only."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -9614,9 +9635,9 @@
           "playbook_id": "route.one.setup",
           "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
           "screen": "one_setup_hub",
-          "entry_cue": "Choose your setup options, then Continue to the optional memory import.",
+          "entry_cue": "Name your agent, connect what helps today, pick a style, then finish setup.",
           "proactivity": "on_entry",
-          "primary_action_id": "setup.open_cloud",
+          "primary_action_id": "setup.hub_continue",
           "happy_path_action_ids": [
             "setup.open_cloud",
             "setup.open_gmail",
@@ -11327,7 +11348,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/products/hushh-tech/launch",
+        "classification": "excluded-web-only",
+        "reason": "The external product starts a browser sign-in handoff. Its same-origin Research web proxy issues a single-use code for the validated HTTPS callback."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -11395,8 +11420,8 @@
       "page_file": "app/r/[slug]/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "redirect",
-        "exemption_reason": "Public referral landing route. It records the attribution on the server before anyone signs in, keeps the opaque id it is given, and hands off to the normal sign-in journey; it owns no signed-in app shell of its own and never reveals who the referrer is.",
+        "mode": "hidden",
+        "exemption_reason": "The public invite owns its welcome and introduction. Only an opaque referral handle crosses sign-in.",
         "shell_verification_file": null,
         "shell_verification_includes": [],
         "interaction_layer_policy": {
@@ -11404,7 +11429,7 @@
         },
         "voice_playbook": {
           "playbook_id": "route.r.slug",
-          "purpose": "Explain that the referral link is being opened and the person is being taken into sign-in.",
+          "purpose": "Introduce One and let the visitor explore the introduction or sign in.",
           "screen": "app",
           "entry_cue": "",
           "proactivity": "ambient",
@@ -11425,9 +11450,13 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/r/[slug]",
+        "classification": "excluded-web-only",
+        "reason": "A public referral link introduces One before sign-in or app installation. The browser resolves the slug and carries only an opaque attribution handle through sign-in."
+      },
       "shell": {
-        "app_page_shell": true,
+        "app_page_shell": false,
         "page_header": false,
         "settings_ui": false,
         "shared_loader": false,
@@ -12677,5 +12706,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "86b7b8729af688c961334b1a59b3747bb7875cf54490a4441f76872958568d14"
+  "content_sha256": "b97be6f595ebf33ce03f190dbbd19c65ac8ddae49b3858de7b3c5afad6981a0e"
 }

@@ -9,11 +9,13 @@ Use this playbook when resolving a person's contact details, scheduling meetings
 
 ## Hussh Connections vs Google Contacts
 - For people connected with the owner on Hussh ("Who am I connected with?", "What is my Hussh connection's email?"), call `list_my_connections` and answer strictly from active Hussh connections.
+- A named lookup returns `people`, one status per name. Follow it exactly: several matches means show every choice; on Hussh but not connected means say so and offer a request; similar means ask "Did you mean <Name>?"; a source in `unavailable` was not checked, so never call that person missing.
+- When Connections has no match, say which sources were searched and ask one question about where to look next. Read Gmail, Google Contacts or another source only when the owner names it or agrees. Keep the same person in mind until the owner corrects the name.
 - For the owner's personal or work address book in Google Contacts, use `search_my_contacts` when available in an owner-cloud (`Deploy to Your Own Cloud`) pod.
 
 ## Owner-Cloud Custody Boundary
 - Google Contacts (`search_my_contacts`) runs exclusively inside `Deploy to Your Own Cloud` pods so directory entries remain inside the owner's cloud project.
-- If the owner asks to use or connect Google Contacts on a `Private Sandbox` pod (or before Contacts is connected on an owner-cloud pod), call `manage_connector(provider="contacts", operation="status")` so the inline A2UI Connector card renders the exact connection or owner-cloud deployment guidance. Never claim Contacts was searched when the tool is absent or disconnected.
+- Only when the owner names Google Contacts or an address book: if they ask to use or connect it on a `Private Sandbox` pod (or before Contacts is connected on an owner-cloud pod), call `manage_connector(provider="contacts", operation="status")` so the inline A2UI Connector card renders the exact connection or owner-cloud deployment guidance. Show that card at most once in a conversation. Never claim Contacts was searched when the tool is absent or disconnected.
 
 ## Ordinal-Sealed Scheduling and Addressing
 - When scheduling a Calendar event with someone from Google Contacts, call `search_my_contacts(query=<name>, for_calendar=True)` first, then pass the returned `contact_ordinals` into `propose_calendar_event` (after checking `calendar_free_slots` when open times are needed). Never copy raw contact email addresses into `attendees` strings after a Contacts lookup.

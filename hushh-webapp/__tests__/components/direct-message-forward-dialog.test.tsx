@@ -155,7 +155,7 @@ describe("forward a People message", () => {
     show({ vaultKey: null });
     await choose();
     fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
-    expect(screen.getByRole("alert").textContent).toContain("Unlock One");
+    expect(screen.getByRole("alert").textContent).toContain("Unlock your vault");
     expect(receipts.size).toBe(0);
     expect(DirectMessagesService.sendMessage).not.toHaveBeenCalled();
   });
@@ -212,5 +212,40 @@ describe("forward a People message", () => {
     show({ message: { ...message, content: "opaque:grant" } });
     expect(screen.getByRole("alert").textContent).toContain("can no longer be forwarded");
     expect(ConnectionsService.listConnectionsPage).not.toHaveBeenCalled();
+  });
+
+  it("closes on unhandled Escape when idle and yields to higher-layer portals, defaultPrevented, or in-flight sends", async () => {
+    const { props } = show();
+    await screen.findByRole("button", { name: "Choose Alex" });
+
+    const prevented = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+    prevented.preventDefault();
+    window.dispatchEvent(prevented);
+    expect(props.onClose).not.toHaveBeenCalled();
+
+    const portal = document.createElement("div");
+    portal.setAttribute("data-slot", "dialog-content");
+    const nestedButton = document.createElement("button");
+    portal.appendChild(nestedButton);
+    document.body.appendChild(portal);
+    try {
+      fireEvent.keyDown(nestedButton, { key: "Escape" });
+      expect(props.onClose).not.toHaveBeenCalled();
+    } finally {
+      portal.remove();
+    }
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+
+    let finish!: (value: typeof result) => void;
+    vi.mocked(DirectMessagesService.sendMessage).mockImplementation(() => new Promise(resolve => { finish = resolve as typeof finish; }));
+    props.onClose.mockClear();
+    await choose();
+    fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+    await waitFor(() => expect(DirectMessagesService.sendMessage).toHaveBeenCalledTimes(1));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onClose).not.toHaveBeenCalled();
+    await act(async () => finish(result));
   });
 });

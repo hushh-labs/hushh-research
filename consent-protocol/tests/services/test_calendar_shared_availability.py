@@ -389,3 +389,12 @@ def test_invitation_availability_uses_same_holiday_selection_as_free_time(
     )
     assert result["openings"]
     assert all("#holiday@" not in item["id"] for item in result["calendars"])
+
+
+def test_a_cancelled_proposal_is_refused_by_the_execute_route(journey):
+    result, _context = propose()
+    proposal_id = result["proposal_id"]
+    cancelled = journey.client.delete(f"/api/one/calendar/proposals/{proposal_id}")
+    assert cancelled.status_code == 200
+    assert cancelled.json() == {"proposal_id": proposal_id, "status": "expired"}
+    assert confirm(journey, proposal_id).status_code == 409

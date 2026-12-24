@@ -1,6 +1,7 @@
 """Private Pod task lifecycle against the encrypted log and the real ADK runner."""
 
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -596,7 +597,7 @@ async def test_reconfirm_new_chat_never_inherits_later_messages(owner, monkeypat
     child = await service.session(proposal.child_conversation_id)
     await owner.sessions.append_event(child, _message("later", "user", "private unrelated answer"))
     current = await service.session(proposal.child_conversation_id)
-    assert "private unrelated answer" in str(tasks._excerpts(current))
+    assert "private unrelated answer" in str(tasks._excerpts(current, None))
     [revised] = await service.execute(
         Steer(**key, operation="steer", revision=review.revision, request="Make a shorter note")
     )
@@ -945,7 +946,7 @@ async def test_approval_preserves_reviewed_sources_after_later_turns(owner, monk
     for i in range(7):
         await owner.sessions.append_event(child, _message(f"later{i}", "user", "Later"))
     current = await service.session(review.child_conversation_id)
-    assert "first-user" not in str(tasks._excerpts(current))
+    assert "first-user" not in str(tasks._excerpts(current, None))
     [saved] = await service.execute(
         Approve(
             **key,
@@ -955,6 +956,62 @@ async def test_approval_preserves_reviewed_sources_after_later_turns(owner, monk
         )
     )
     assert saved.state == "completed" and saved.verified and saved.source_message_ids == sources
+
+
+async def test_a_task_never_reads_or_saves_what_the_owner_deleted(owner, monkeypatch):
+    from hushh_mcp.services import pod_memory_document as memory
+
+    child = await tasks.ChatTasks(owner, "A").session("B")
+    await owner.sessions.append_event(
+        child, _message("later", "user", "Zephyrine launches Tuesday")
+    )
+
+    def delete(fact):
+        fence = memory._compute_next_deletion_fence(
+            hushh_id="pod",
+            owner_user_id="owner",
+            previous_record={"markdown": f"- {fact}"},
+            next_markdown=None,
+        )
+        memory._cache_deletion_fence(fence)
+
+    service = tasks.ChatTasks(owner, "A")
+    try:
+        delete("Zephyrine launches Tuesday")
+        model = fixture_model(monkeypatch, ["first-user"])
+        key = dict(task_id=uuid4(), conversation_id="A")
+        await service.execute(
+            Propose(
+                **key,
+                operation="propose",
+                child_conversation_id="B",
+                request="private request",
+                scope="save_note",
+            )
+        )
+        # While the deletions cannot be read the task waits, and the owner can confirm it again.
+        known = memory.get_cached_deletion_fence(owner_user_id="owner")
+        memory._cache_deletion_fence(replace(known, unreadable=True))
+        with pytest.raises(Refused):
+            await service.execute(Confirm(**key, operation="confirm", revision=1))
+        assert not model._user_texts
+        memory._cache_deletion_fence(known)
+        [review] = await service.execute(Confirm(**key, operation="confirm", revision=1))
+        assert "question in B" in model._user_texts[0]
+        assert "Zephyrine" not in model._user_texts[0]
+        # Its source is deleted between the review and the approval.
+        delete("question in B")
+        with pytest.raises(Refused):
+            await service.execute(
+                Approve(
+                    **key,
+                    operation="approve",
+                    revision=review.revision,
+                    proposal_id=review.pending_review.proposal_id,
+                )
+            )
+    finally:
+        memory.clear_deletion_fence_cache()
 
 
 async def test_exact_task_lookup_reads_only_requested_owner_row_after_history_limit(

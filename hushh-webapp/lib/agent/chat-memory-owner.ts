@@ -15,6 +15,7 @@ import {
   type ChatMemoryTrigger,
 } from "./chat-memory-runtime";
 import { rewriteChatMemory } from "./chat-memory-rewrite";
+import { reportMemoryRemoval, startMemoryRemoval } from "./memory-removal-receipt";
 import { resolveMemoryFormat, resolveMemoryFormatForSaving } from "@/lib/pkm/memory-format";
 import type { SharedFilesAccess } from "@/lib/files/shared/store";
 import type { SynthesisBatchItemInput } from "@/lib/files/wiki/library";
@@ -623,6 +624,8 @@ export function ownerChatMemory(input: {
         ? "Your memory is full, so One couldn't save something from your chat. Remove what you no longer need in Memory."
         : "One couldn't save something from your recent chat to memory. Say \"remember\" and the detail to try again."));
     },
+    onV2RemovalStarted: startMemoryRemoval,
+    onV2Removal: (result) => reportMemoryRemoval(input.userId, result, current),
     onV2Saved: async ({ previousMarkdown, markdown, changedPages }) => {
       const session = getSession();
       if (!session) return;

@@ -60,7 +60,7 @@ describe("2-beat chat onboarding sequence", () => {
     const welcome = started.state.turns[0]!;
     expect(welcome.role).toBe("assistant");
     expect(welcome.text).toBe(
-      "Hi Kushal, I'm One. I do your daily work for you, with a team of agents: mail, meetings, money, files.",
+      "Hi Kushal, I'm One. I help with your daily work: mail, meetings, money, and files.",
     );
     expect(welcome.text).not.toMatch(/[—–]/);
     expect(welcome.text.toLowerCase()).not.toContain("sandbox");
@@ -159,7 +159,7 @@ describe("custom name and tone saving", () => {
 describe("legacy focus & durable progress compatibility", () => {
   it("retains legacy focus action definitions without write scopes", () => {
     expect(CHAT_ONBOARDING_FOCUS_PLAN.email.action).toEqual({ kind: "connector", provider: "gmail", label: "Connect Gmail" });
-    expect(CHAT_ONBOARDING_FOCUS_PLAN.calendar.action).toEqual({ kind: "connector", provider: "calendar", label: "Connect Calendar" });
+    expect(CHAT_ONBOARDING_FOCUS_PLAN.calendar.action).toEqual({ kind: "connector", provider: "calendar", label: "Connect Google Calendar" });
     expect(CHAT_ONBOARDING_FOCUS_PLAN.money.action).toMatchObject({ kind: "route", href: ROUTES.KAI_PORTFOLIO_SOURCES });
     expect(CHAT_ONBOARDING_FOCUS_PLAN.memory.action).toMatchObject({ kind: "route", href: ROUTES.PKM });
     expect(CHAT_ONBOARDING_FOCUS_PLAN.location.action).toMatchObject({ kind: "route", href: ROUTES.ONE_SETUP_LOCATION });

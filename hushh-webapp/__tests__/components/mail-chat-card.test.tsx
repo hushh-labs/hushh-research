@@ -5,6 +5,7 @@ const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ usePathname: () => "/", useRouter: () => ({ push }) }));
 
 import { MailChatCard, summarizeMailBrief } from "@/components/agent/mail-chat-card";
+import { AgentBubble } from "@/components/agent/workspace/agent-bubble";
 import { parseAgentToolResultExperience } from "@/lib/agent/agui-structured-experiences";
 import {
   MAIL_BRIEF_CATEGORIES,
@@ -132,14 +133,15 @@ describe("Mail brief in chat", () => {
     expect(summarizeMailBrief(withDone)).toBe("No open meetings in the mail checked.");
   });
 
-  it("turns a receipt read the device could not answer into Connect or Open receipts", () => {
+  it("turns a receipt read the device could not answer into Connect or a plain note", () => {
     expect(receiptSetupExperience("connect_required")).toEqual({
       type: "one.workspace_connector_setup.v1", provider: "gmail", status: "connect_required",
     });
     const sync = receiptSetupExperience("sync_required");
     render(<MailChatCard experience={sync as never} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open receipts" }));
-    expect(push).toHaveBeenCalledWith("/one/gmail?workspace=receipts");
+    // Mail has no receipts screen to open.
+    expect(screen.getByText("Receipts aren't synced on this device yet.")).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
     cleanup();
     // A sync this turn started replaces the hint; there is nothing to open while it runs.
     render(<MailChatCard experience={receiptSetupExperience("syncing") as never} />);
@@ -157,6 +159,35 @@ describe("Mail brief in chat", () => {
     expect(parseInAppMailActionHref("#one-mail-read-51")).toBeNull();
     expect(parseInAppMailActionHref("#one-mail-delete-2")).toBeNull();
     expect(parseInAppMailActionHref("https://mail.google.com/mail/#all/abc")).toBeNull();
+  });
+
+  it.each([
+    ["words alone", undefined],
+    // The Email agent's receipt names no emails, so the page gives the reply no Mail action.
+    ["the Email agent's receipt", [{ id: "turn:mail", experience: {
+      type: "one.connector_read.v1" as const, connector: "mail" as const, status: "ok" as const,
+      sourceRefs: ["mail:1"], truncated: false, metadataOnly: false,
+    } }]],
+  ])("opens an email link in the newest reply and shows words in an older one, with %s", (_, structuredExperiences) => {
+    const ask = vi.fn();
+    const reply = (onA2uiFollowUpPrompt?: (prompt: string) => void) => (
+      <AgentBubble
+        message={{
+          id: "reply-1", role: "assistant", timestamp: "10:00", status: "done", structuredExperiences,
+          text: "Booked ([Biscuit's visit](#one-mail-read-1)). [Open in Gmail](https://mail.google.com/mail/u/0/#all/abc123)",
+        }}
+        onA2uiFollowUpPrompt={onA2uiFollowUpPrompt}
+      />
+    );
+    const { rerender } = render(reply(ask));
+    fireEvent.click(screen.getByRole("link", { name: "Biscuit's visit" }));
+    expect(ask).toHaveBeenCalledExactlyOnceWith("Read email #1 in full.");
+
+    // Negative control: this stayed a blue link that did nothing.
+    rerender(reply());
+    expect(screen.getByText("Biscuit's visit")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Biscuit's visit" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open in Gmail" })).toBeVisible();
   });
 
   it("drops a running receipt sync card when its turn is stopped, and keeps every other card", () => {

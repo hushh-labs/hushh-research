@@ -169,7 +169,7 @@ export function CommandAgentBar({
           data-testid="one-voice-agent-bar-start-icon"
           data-agent-action="voice"
           className={cn(
-            "agent-bar-voice-launcher group relative flex h-11 min-w-0 flex-1 touch-none select-none items-center gap-2.5 rounded-full pl-0 pr-2 text-left text-[15.5px] font-normal tracking-[-0.01em] text-[color:var(--app-secondary-label)] transition-colors duration-150 hover:text-[color:var(--app-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)] disabled:opacity-65",
+            "agent-bar-voice-launcher group relative flex h-11 min-w-0 flex-1 touch-none select-none items-center gap-2.5 rounded-full pl-0 pr-2 text-left text-[15.5px] font-normal tracking-[-0.01em] text-[color:var(--app-secondary-label)] transition-colors hover:text-[color:var(--app-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)] disabled:opacity-65",
             recording && "text-[color:var(--app-label)]",
           )}
           disabled={Boolean(unavailableLabel) && !active}
@@ -287,7 +287,7 @@ export function CommandAgentBar({
             type="button"
             onClick={onOpenHosting}
             aria-label="Open Hosting settings"
-            className="mr-1 flex h-9 shrink-0 touch-manipulation items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.06] px-3.5 text-xs font-semibold text-foreground transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:opacity-[0.84] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.11] dark:border-white/[0.08] dark:bg-white/[0.09] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
+            className="mr-1 flex h-9 shrink-0 touch-manipulation items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.06] px-3.5 text-xs font-semibold text-foreground transition-[background-color,opacity] motion-reduce:transition-none active:opacity-[0.84] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.11] dark:border-white/[0.08] dark:bg-white/[0.09] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
           >
             Hosting
           </button>
@@ -318,7 +318,7 @@ export function CommandAgentBar({
           >
             <span
               aria-hidden="true"
-              className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color] duration-150 group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
+              className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color] group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
             >
               <X className="h-4 w-4" />
             </span>
@@ -333,7 +333,7 @@ export function CommandAgentBar({
           >
             <span
               aria-hidden="true"
-              className="pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color] duration-150 group-hover:bg-foreground/[0.06] dark:group-hover:bg-white/[0.09]"
+              className="pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color] group-hover:bg-foreground/[0.06] dark:group-hover:bg-white/[0.09]"
             >
               <ChevronUp className="h-4 w-4" />
             </span>

@@ -12,6 +12,7 @@ import {
   ToolResultCard,
   locationStatusRows,
   mailCoverageLine,
+  mailOpenMessage,
   sosHeadline,
   sosReasonLine,
   toneForResult,
@@ -23,6 +24,11 @@ import type { ToolResultPublic } from "@/lib/one-voice/protocol";
 afterEach(() => cleanup());
 
 describe("ToolResultCard", () => {
+  it("distinguishes a locked vault from expired Gmail access", () => {
+    expect(mailOpenMessage({ reason: "auth_missing" })).toBe("Unlock your vault to open your mail.");
+    expect(mailOpenMessage({ reason: "reconnect_required" })).toContain("Reconnect Gmail");
+  });
+
   it("shows Calendar reads only on the owner's card with ordered, ID-free details", () => {
     expect(toolResultFamily("read_calendar", "ok")).toBe("calendar");
     const { rerender } = render(

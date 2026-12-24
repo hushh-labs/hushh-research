@@ -22,6 +22,8 @@ for (const width of [393, 1280]) {
     await expect(source).toBeVisible();
     await source.getByRole("textbox", { name: "Search connections" }).fill("Aar");
     await source.getByRole("button", { name: "Select Aarav for circle" }).click();
+    // Compare settled picker geometry on both sides of the preview transition.
+    await expect(source).toHaveCSS("opacity", "1");
     const before = await source.boundingBox();
     await source.getByRole("button", { name: "View Aarav Sharma's profile" }).click();
     const profile = page.locator("[data-person-profile-preview]");
@@ -30,8 +32,13 @@ for (const width of [393, 1280]) {
     await badge.click();
     const explanation = page.locator('[data-slot="tooltip-content"]').filter({ hasText: "Verified Advisor" });
     await expect(explanation).toBeVisible();
+    // WebKit does not focus buttons on pointer activation. Exercise keyboard
+    // dismissal from the trigger after verifying the pointer opened the tooltip.
+    await badge.focus();
+    await expect(explanation).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(explanation).toBeHidden();
+    await expect(badge).toBeFocused();
     await expect(page.locator("button button, a button")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: testInfo.outputPath("connected-profile-open.png") });
@@ -45,6 +52,7 @@ for (const width of [393, 1280]) {
     await expect(page).toHaveURL("http://localhost:41839/one/location?action=share&step=people");
     await expect(source.getByRole("textbox", { name: "Search connections" })).toHaveValue("Aar");
     await expect(source.getByRole("button", { name: "Select Aarav for circle" })).toHaveAttribute("aria-pressed", "true");
+    await expect(source).toHaveCSS("opacity", "1");
     expect(await source.boundingBox()).toEqual(before);
     await expect(source.getByRole("button", { name: "View Aarav Sharma's profile" })).toBeFocused();
     await source.getByRole("button", { name: "View Maya Singh's profile" }).click();
@@ -88,6 +96,7 @@ for (const width of [320, 393, 768, 1440]) {
     await preview.getByRole("button", { name: "Open Maya Singh's profile" }).click();
     await expect(preview.getByRole("heading", { name: "Maya Singh", exact: true })).toBeVisible();
     await preview.getByRole("button", { name: "Request information" }).click();
+    await expect(page.getByRole("dialog", { name: "Review information request", exact: true })).toBeVisible();
     await page.evaluate(() => history.back());
     await expect(page.getByRole("dialog", { name: "Review information request", exact: true })).toHaveCount(0);
     await expect(preview.getByRole("heading", { name: "Maya Singh", exact: true })).toBeVisible();
@@ -101,7 +110,7 @@ for (const width of [320, 393, 768, 1440]) {
       preview.getByRole("link", { name: "profile@example.com" }).boundingBox(), count.boundingBox(),
     ]);
     expect(countBounds!.y).toBeGreaterThanOrEqual(contactBounds!.y + contactBounds!.height);
-    expect(Math.abs(countBounds!.x - contactBounds!.x)).toBeLessThanOrEqual(1);
+    expect(countBounds!.x).toBeCloseTo(contactBounds!.x, 0);
     expect(countBounds!.height).toBeGreaterThanOrEqual(44);
     await page.screenshot({ path: testInfo.outputPath(`profile-connection-count-${width}.png`) });
     await count.click();

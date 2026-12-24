@@ -193,7 +193,7 @@ it("lets only the owner's app session with pod.act change an invitation, an offe
   const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
     session: { session: "synthetic", role: "device", scopes: ["pod.act"] } };
   pod.currentPodConnection.mockResolvedValue(connection);
-  const routes = ["actions/calendar/invitation-response", "actions/calendar/invitation-offer", "actions/calendar/holds", "actions/calendar/holds/release"];
+  const routes = ["actions/calendar/invitation-response", "actions/calendar/invitation-offer", "actions/calendar/holds", "actions/calendar/holds/release", `actions/gcal_${"a".repeat(24)}/cancel`];
   for (const route of routes) {
     connection.session.role = "device"; connection.session.scopes = ["pod.act"];
     await expect(ownerPodRequest(route, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_ACTION_REQUEST_REFUSED");

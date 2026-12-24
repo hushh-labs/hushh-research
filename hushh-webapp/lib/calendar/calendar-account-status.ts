@@ -23,6 +23,36 @@ export function calendarAccountStatus(status: GoogleCalendarStatus, accountId = 
   return accountId === "default" ? status : null;
 }
 
+/**
+ * What a screen says about Calendar as a whole. It works while any account works; lapsed accounts are noted beside
+ * that. Reads and actions bound to the main account keep checking the main account itself.
+ */
+export function calendarConnection(status: GoogleCalendarStatus | null | undefined) {
+  const accounts = status?.accounts ?? [];
+  const mainWorks = status?.connected === true && status.status !== "needs_reauth";
+  const working = accounts.filter(account => account.connected && account.status !== "needs_reauth");
+  const lapsed = accounts.filter(account => account.status === "needs_reauth").map(account => account.google_email);
+  if (status?.status === "needs_reauth" && !accounts.some(account => account.account_id === "default")) {
+    lapsed.unshift(status.google_email ?? null);
+  }
+  const connected = mainWorks || working.length > 0;
+  return {
+    connected,
+    needsReconnect: !connected && lapsed.length > 0,
+    email: (mainWorks ? status?.google_email : working[0]?.google_email)?.trim() || null,
+    workingCount: working.length,
+    lapsed,
+    lapsedNote: connected ? lapsedAccountsNote(lapsed) : null,
+  };
+}
+
+/** Names the one account to reconnect, or counts them. */
+export function lapsedAccountsNote(emails: readonly (string | null | undefined)[]): string | null {
+  if (!emails.length) return null;
+  if (emails.length > 1) return `${emails.length} accounts need reconnecting`;
+  return `${emails[0]?.trim() || "1 account"} needs reconnecting`;
+}
+
 /** Missing IDs support legacy default cards; explicit malformed IDs never do. */
 export function calendarDirectiveAccountId(payload: Record<string, unknown>): string | null {
   const value = payload.accountId;

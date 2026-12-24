@@ -53,11 +53,10 @@ function SlowNoticeGlyph({ state }: { state: SlowNoticeState }) {
  * sits 13 px in, and line heights fall off the grid.
  */
 const SLOW_NOTICE_CLASS_NAMES = {
-  toast: "p-[15px]! pe-[39px]! gap-2!",
   icon: "m-0! size-4! [&>svg]:m-0!",
   title: "leading-5!",
   closeButton:
-    "left-auto! right-[7px]! top-1/2! size-8! -translate-y-1/2! transform-none! rounded-full! border-0! bg-transparent! text-muted-foreground hover:bg-muted! hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+    "text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
 } as const;
 
 export function createSlowNoticeToastPort(onPersonDismiss: () => void): SlowNoticePort {

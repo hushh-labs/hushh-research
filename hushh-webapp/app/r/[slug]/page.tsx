@@ -1,8 +1,11 @@
+import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { AppPageShell } from "@/components/app-ui/app-page-shell";
+import { oneShareMetadata } from "@/lib/seo/one-share";
 
 import ReferralLandingPageClient from "./page-client";
+
+export const metadata: Metadata = oneShareMetadata("invite");
 
 const nativeStaticExportSlug =
   process.env.ONE_REFERRAL_NATIVE_TEST_SLUG || "native-test-referral";
@@ -21,10 +24,8 @@ export default async function ReferralLandingPage({
 }) {
   const { slug } = await params;
   return (
-    <AppPageShell>
-      <Suspense fallback={null}>
-        <ReferralLandingPageClient slug={slug} />
-      </Suspense>
-    </AppPageShell>
+    <Suspense fallback={null}>
+      <ReferralLandingPageClient key={slug} slug={slug} />
+    </Suspense>
   );
 }

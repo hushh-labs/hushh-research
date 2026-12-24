@@ -1,9 +1,11 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { WAKE_LINE_FIRST, WAKE_LINE_ROTATE_MS } from "@/lib/agent/use-rotating-wake-line";
+import { AGENT_WAKE_MESSAGES } from "@/lib/boot/boot-sequence";
 import { ApiService } from "@/lib/services/api-service";
 import { __resetProactiveWakeForTests } from "@/lib/feed/use-proactive-agent-wake";
-import { OneAgentPresence } from "@/components/dashboard/one-agent-presence";
+import { OneAgentPresence, OneAgentPresenceForOwner } from "@/components/dashboard/one-agent-presence";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
 // The status read moved from a bare `apiJson` to a service method, because
@@ -100,8 +102,8 @@ describe("OneAgentPresence", () => {
   });
 
   it("shows a fault on the edge and in words", async () => {
-    mockStatus.mockResolvedValue({ state: "active", health: "unreachable" });
-    vi.mocked(ApiService.wakePod).mockResolvedValue({ state: "gone", etaMs: 0 } as any);
+    mockStatus.mockResolvedValue({ state: "active", health: "healthy" });
+    vi.mocked(ApiService.wakePod).mockResolvedValue({ state: "gone", etaMs: 0 });
     render(<OneAgentPresence compact />);
     expect(await screen.findByText("Not responding")).toBeTruthy();
     expect(screen.getByTestId("one-agent-presence")).toHaveAttribute("data-agent-state", "error");
@@ -132,12 +134,17 @@ describe("OneAgentPresence", () => {
   // through them told the person their agent was idle while it was mid-flight.
   it.each([
     ["provisioning", "Setting up"],
-    ["connecting", "Connecting"],
+    ["connecting", WAKE_LINE_FIRST],
     ["failed", "Not ready"],
   ])("renders the '%s' state as '%s'", async (state, badge) => {
     mockStatus.mockResolvedValue({ state });
     render(<OneAgentPresence />);
     expect(await screen.findByText(badge)).toBeTruthy();
+    if (state !== "provisioning") {
+      expect(screen.getByTestId("one-agent-presence")).toHaveAttribute(
+        "data-agent-state", state === "failed" ? "error" : "starting",
+      );
+    }
     // Never claims a live pod while one is still being stood up.
     expect(screen.queryByText("Online")).toBeNull();
   });
@@ -156,6 +163,7 @@ describe("OneAgentPresence", () => {
       mockStatus.mockResolvedValue({ state: "active", health });
       render(<OneAgentPresence />);
       expect(await screen.findByText("Not responding")).toBeTruthy();
+      expect(screen.getByTestId("one-agent-presence")).toHaveAttribute("data-agent-state", "starting");
       expect(screen.queryByText("Online")).toBeNull();
     },
   );
@@ -178,6 +186,24 @@ describe("OneAgentPresence", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…"));
     expect(screen.getByTestId("one-agent-presence")).toHaveAttribute("data-agent-state", "starting");
     expect(screen.queryByText("Not responding")).toBeNull();
+  });
+
+  it("rotates the shared amber lineup after a timeout even while work is pending", async () => {
+    vi.useFakeTimers();
+    try {
+      mockStatus.mockResolvedValue({ state: "active", health: "healthy" });
+      vi.mocked(ApiService.wakePod).mockRejectedValueOnce(new Error("timeout"));
+      await act(async () => {
+        render(<OneAgentPresenceForOwner userId="presence-owner" compact working />);
+      });
+      const status = screen.getByRole("status");
+      expect(status).toHaveTextContent("Reconnecting…");
+      await act(async () => { await vi.advanceTimersByTimeAsync(WAKE_LINE_ROTATE_MS); });
+      expect(AGENT_WAKE_MESSAGES.slice(1)).toContain(status.textContent);
+      expect(screen.getByTestId("one-agent-presence")).toHaveAttribute("data-agent-state", "starting");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps a failed foreground check on amber reconnecting and recovers promptly on foreground return", async () => {

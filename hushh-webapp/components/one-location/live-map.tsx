@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { useGoogleMaps } from "@/lib/one-location/use-google-maps";
 import { createWebAvatarOverlay } from "@/lib/one-location/web-self-avatar-overlay";
 import type { PlainLocationPoint } from "@/lib/one-location/types";
+import { resolvedAccentHex } from "@/lib/theme/accent";
 import { cn } from "@/lib/utils";
 import styles from "./live-map.module.css";
 
@@ -52,16 +53,6 @@ function initialsOfLabel(name: string | null | undefined): string {
   );
 }
 
-/** Marker SVGs render outside the app's CSS cascade, so resolve the token here. */
-function readAccentColor(): string {
-  if (typeof document === "undefined") return "#007aff";
-  return (
-    getComputedStyle(document.documentElement)
-      .getPropertyValue("--app-accent")
-      .trim() || "#007aff"
-  );
-}
-
 /** Minimal XML-attribute escaping for a URL embedded inside the marker's SVG. */
 function escapeSvgAttribute(value: string): string {
   return value
@@ -82,7 +73,7 @@ function buildAvatarFallbackIcon(
   const height = AVATAR_MARKER_HEIGHT_PX;
   const cx = width / 2;
   const cy = width / 2;
-  const accentColor = escapeSvgAttribute(readAccentColor());
+  const accentColor = escapeSvgAttribute(resolvedAccentHex());
   const initials = escapeSvgAttribute(initialsOfLabel(displayName));
   const fontSize = initials.length >= 3 ? 13 : 16;
   const body =
@@ -297,7 +288,7 @@ export function LiveMap({
       return;
     }
     const center = { lat: target.lat, lng: target.lng };
-    const accent = readAccentColor();
+    const accent = resolvedAccentHex();
     if (!accuracyCircleRef.current) {
       accuracyCircleRef.current = new google.maps.Circle({
         map,

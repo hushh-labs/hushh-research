@@ -72,7 +72,7 @@ export function useRouter() {
 }
 
 export function useVault() {
-  return { vaultOwnerToken: "synthetic-owner", isVaultUnlocked: true };
+  return { vaultKey: "synthetic-vault", vaultOwnerToken: "synthetic-owner", isVaultUnlocked: true, getVaultOwnerToken: () => "synthetic-owner" };
 }
 
 /**
@@ -119,7 +119,8 @@ export function ProfilePage({ paneLocation }: { paneLocation?: ProfilePaneLocati
   }
   return (
     <SettingsPresentationProvider density="compact">
-      <AppPageShell as="div" width="reading" fitContent>
+      <AppPageShell as="div" width="reading" fitContent
+        className={`relative isolate profile-pane-page ${location.panel ? "profile-pane-page--inner" : ""}`}>
       <ProfileStackNavigator
         resetScroll={false}
         entries={entries}

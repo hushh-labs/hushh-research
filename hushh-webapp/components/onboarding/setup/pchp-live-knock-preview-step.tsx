@@ -18,9 +18,8 @@ const SAMPLE_REQUESTED_DETAILS = [
 ] as const;
 
 /**
- * Step 3 of the pre-chat onboarding funnel: shows why a personal Vault key
- * exists alongside Google/Apple sign-in via an interactive 0ms PCHP Live Knock
- * preview card (`R_outer = 20px`, `inset = 16px`, inner surfaces `rounded-[12px]`).
+ * Step 3 of hosting setup: a sample request the person can approve, stop or
+ * decline, so they see how sharing works before they create a lock.
  */
 export function PchpLiveKnockPreviewStep() {
   const [previewState, setPreviewState] =
@@ -60,7 +59,7 @@ export function PchpLiveKnockPreviewStep() {
               Grand Hotel Check-in
             </p>
             <p className="text-xs text-[var(--app-text-secondary)]">
-              Verified agent · Expires in 24h
+              Verified · Access ends in 24 hours
             </p>
           </div>
         </div>
@@ -93,7 +92,7 @@ export function PchpLiveKnockPreviewStep() {
               className="inline-flex h-11 items-center justify-center gap-1.5 rounded-[12px] bg-[var(--app-accent)] px-3.5 text-sm font-semibold text-[var(--app-accent-fg)] transition-colors hover:bg-[var(--app-accent-hover)] active:opacity-85"
             >
               <Icon icon={Fingerprint} size={17} aria-hidden="true" />
-              <span>Approve sample</span>
+              <span>Approve</span>
             </button>
           </div>
         ) : previewState === "approved" ? (
@@ -110,35 +109,35 @@ export function PchpLiveKnockPreviewStep() {
                 className="shrink-0"
                 aria-hidden="true"
               />
-              <span className="truncate">
-                Approved with your key. Tap to revoke.
+              <span>
+                The hotel can see both details.
               </span>
             </span>
             <span className="shrink-0 underline underline-offset-2">
-              Revoke
+              Stop sharing
             </span>
           </button>
         ) : previewState === "revoked" ? (
           <div
             data-testid="pchp-preview-revoked"
-            className="flex min-h-11 items-center justify-between gap-3 rounded-[12px] border border-black/[0.08] bg-black/[0.025] px-3.5 py-2 text-xs dark:border-white/[0.10] dark:bg-white/[0.04]"
+            className="flex min-h-11 items-center justify-between gap-3 rounded-[12px] border border-black/[0.08] bg-black/[0.025] px-3.5 text-xs dark:border-white/[0.10] dark:bg-white/[0.04]"
           >
             <span className="font-medium text-foreground">
-              Access removed immediately
+              Sharing stopped right away.
             </span>
             <button
               type="button"
               data-testid="pchp-preview-reset"
               onClick={() => setPreviewState("pending")}
-              className="inline-flex min-h-9 shrink-0 items-center text-xs font-semibold text-[color:var(--app-accent)] underline-offset-2 hover:underline"
+              className="inline-flex min-h-11 shrink-0 items-center text-xs font-semibold text-[color:var(--app-accent)] underline-offset-2 hover:underline"
             >
-              Reset preview
+              Start over
             </button>
           </div>
         ) : (
           <div
             data-testid="pchp-preview-declined"
-            className="flex min-h-11 items-center justify-between gap-3 rounded-[12px] border border-black/[0.08] bg-black/[0.025] px-3.5 py-2 text-xs dark:border-white/[0.10] dark:bg-white/[0.04]"
+            className="flex min-h-11 items-center justify-between gap-3 rounded-[12px] border border-black/[0.08] bg-black/[0.025] px-3.5 text-xs dark:border-white/[0.10] dark:bg-white/[0.04]"
           >
             <span className="font-medium text-foreground">
               Declined. Nothing was shared.
@@ -147,9 +146,9 @@ export function PchpLiveKnockPreviewStep() {
               type="button"
               data-testid="pchp-preview-reset"
               onClick={() => setPreviewState("pending")}
-              className="inline-flex min-h-9 shrink-0 items-center text-xs font-semibold text-[color:var(--app-accent)] underline-offset-2 hover:underline"
+              className="inline-flex min-h-11 shrink-0 items-center text-xs font-semibold text-[color:var(--app-accent)] underline-offset-2 hover:underline"
             >
-              Reset preview
+              Start over
             </button>
           </div>
         )}
@@ -181,8 +180,8 @@ export function PchpLiveKnockPreviewStep() {
             <strong className="font-semibold text-foreground">
               You decide who sees what.
             </strong>{" "}
-            People and agents ask for one thing at a time. You can revoke access
-            any time.
+            You see exactly what they ask for before you answer, and you can
+            stop sharing any time.
           </p>
         </div>
       </div>

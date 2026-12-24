@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
@@ -57,10 +58,19 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
     mounted.current = true;
     heading.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !singleFlight.current) {
-        event.preventDefault();
-        onClose();
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || singleFlight.current) {
+        return;
       }
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          '[data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="alert-dialog-content"], [data-radix-popper-content-wrapper], [role="menu"], [role="listbox"]',
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
@@ -98,7 +108,7 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
   const forward = async () => {
     if (singleFlight.current || !selected?.publicPersonRef || !forwardable || text === null) return;
     if (!vaultKey || !/^[a-f0-9]{64}$/i.test(vaultKey)) {
-      setError("Unlock One before forwarding, so retries stay private and safe.");
+      setError(vaultUnlockPrompt("before forwarding, so retries stay private and safe."));
       return;
     }
     const proof = snapshotValidatedAuthSessionOwner();

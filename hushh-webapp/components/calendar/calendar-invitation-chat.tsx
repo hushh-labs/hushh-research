@@ -73,7 +73,7 @@ export function CalendarInvitationChat({ owner, ownerId: applicationOwnerId, pay
   const notice = (message: string, role: "alert" | "status" = "alert", reconnect = false) => (
     <div {...scope}>
       <p role={role} className={calendarPresentation.support}>{message}</p>
-      {reconnect ? <Button disabled={busy} onClick={() => connect("calendar")}>Reconnect Calendar</Button> : null}
+      {reconnect ? <Button disabled={busy} onClick={() => connect("calendar")}>Reconnect Google Calendar</Button> : null}
       <Button variant="ghost" size="compact" className={calendarPresentation.utility} onClick={onClose}>Close invitations</Button>
     </div>
   );

@@ -250,9 +250,10 @@ def test_unlocked_single_memory_empty_turn_does_not_claim_vault_locked() -> None
         )
     )
     assert _ABSENCE_MARKER in out
-    assert "vault is unlocked; no memory entries saved yet" in out
+    assert "vault is unlocked" in out
     assert "do not tell them their vault needs to be unlocked" in out
-    assert "nothing is saved in their memory yet" in out
+    assert "nothing is saved in their memory yet" not in out
+    assert "No saved memory entries were supplied" in out
 
 
 def test_locked_single_memory_turn_without_consent_token_keeps_generic_absence() -> None:
@@ -269,7 +270,7 @@ def test_locked_single_memory_turn_without_consent_token_keeps_generic_absence()
         )
     )
     assert _ABSENCE_MARKER in out
-    assert "vault is unlocked; no memory entries saved yet" not in out
+    assert "vault is unlocked" not in out
 
 
 def test_explicit_grounding_reason_wins_over_unlocked_empty_memory_default() -> None:
@@ -289,7 +290,7 @@ def test_explicit_grounding_reason_wins_over_unlocked_empty_memory_default() -> 
     )
     assert _ABSENCE_MARKER in out
     assert "(vault unlock expired)" in out
-    assert "vault is unlocked; no memory entries saved yet" not in out
+    assert "vault is unlocked" not in out
 
 
 def test_single_memory_rule_guides_background_delete_without_erroring_tools() -> None:
@@ -302,3 +303,20 @@ def test_single_memory_rule_guides_background_delete_without_erroring_tools() ->
         SINGLE_MEMORY_GROUNDING_RULE
     )
     assert "without claiming you cannot delete facts from chat" in SINGLE_MEMORY_GROUNDING_RULE
+
+
+def test_one_never_reports_a_removal_as_done_before_it_is_stored() -> None:
+    """#11473: the removal runs after the reply, so the reply cannot say it is finished."""
+    from hushh_mcp.one_adk.prompt_kernel import SINGLE_MEMORY_GROUNDING_RULE
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+
+    playbook = next(
+        skill.instructions
+        for skill in load_one_domain_skills()
+        if skill.name == "vault-memory-and-secrets"
+    )
+    for text in (SINGLE_MEMORY_GROUNDING_RULE, playbook):
+        assert "Forgotten:" not in text
+        assert "what was forgotten" not in text
+        assert "what is being removed" in text
+        assert "already removed" in text

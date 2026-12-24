@@ -294,6 +294,18 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   return value as Record<string, unknown>;
 }
 
+/** An expired request says so: "try again" would send the person in a circle. */
+async function refusedAction(response: Response, fallback: string): Promise<Error> {
+  if (response.status !== 409) return new Error(fallback);
+  const body = await readJson(response).catch(() => null);
+  const detail = body?.detail as { code?: unknown } | null | undefined;
+  return new Error(
+    detail?.code === "ANSWER_REQUEST_EXPIRED"
+      ? "This request has expired. A new request is needed."
+      : fallback,
+  );
+}
+
 /** A question awaiting this owner's review, with the scopes validation allowed. */
 export interface PendingAnswerRequest {
   requestId: string;
@@ -568,7 +580,7 @@ export class AnswerRequestService {
         body: JSON.stringify({ scopes, amountCents, modelProcessingConsent, ...(processingRuntime ? { processingRuntime } : {}) }),
       },
     );
-    if (!response.ok) throw new Error("This request could not be approved");
+    if (!response.ok) throw await refusedAction(response, "This request could not be approved");
     const value = await readJson(response);
     dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
     return { termsDigest: String(value.termsDigest || "") };
@@ -840,7 +852,7 @@ export class AnswerRequestService {
       }),
     });
     if (!response.ok) {
-      throw new Error("Could not start fulfillment review. Please retry.");
+      throw await refusedAction(response, "Could not start fulfillment review. Please retry.");
     }
     const value = await readJson(response);
     dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
@@ -1028,7 +1040,10 @@ export class AnswerRequestService {
       if (response.status === 429) {
         throw new Error("Maximum recipient limit reached for this shared object.");
       }
-      throw new Error("Could not release this reply. Check the terms and try again.");
+      throw await refusedAction(
+        response,
+        "Could not release this reply. Check the terms and try again.",
+      );
     }
     const value = await readJson(response);
     dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
@@ -1144,7 +1159,8 @@ export class AnswerRequestService {
       body: JSON.stringify(body),
     });
     if (!response.ok) {
-      throw new Error(
+      throw await refusedAction(
+        response,
         response.status === 409
           ? "Waiting for the other person to respond to your last offer."
           : "Enter $0 or a whole-dollar offer up to $500.",
@@ -1178,7 +1194,9 @@ export class AnswerRequestService {
       cache: "no-store",
       headers: { Authorization: `Bearer ${firebaseIdToken}` },
     });
-    if (!response.ok) throw new Error("Could not accept this offer right now.");
+    if (!response.ok) {
+      throw await refusedAction(response, "Could not accept this offer right now.");
+    }
     const value = await readJson(response);
     dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
     return value as unknown as {

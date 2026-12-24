@@ -1,13 +1,17 @@
 vi.mock("@/components/wallet/wallet-entry-warmup", () => ({ WalletEntryWarmup: () => null }));
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { nativeLauncherAgent } from "@/components/dashboard/native-one-dashboard";
+import { nativeLauncherAgent, useNativeLauncherPrefetch } from "@/components/dashboard/native-one-dashboard";
 import { validNativeWorkspace, type NativeWorkspaceProjection } from "@/lib/capacitor/native-workspace";
 import type { OneAgentMode } from "@/components/dashboard/one-agent-roster";
 import { OneDashboardPage } from "@/components/dashboard/one-dashboard-page";
 import { ScheduledTasksPanel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+
+vi.mock("@/lib/consent/use-consent-pending-summary-count", () => ({
+  useConsentPendingSummaryCount: () => null,
+}));
 
 const schedule = vi.hoisted(() => ({
   owner: "owner",
@@ -181,6 +185,39 @@ describe("OneDashboardPage", () => {
     window.localStorage.clear();
   });
 
+  it("leaves the first frame free and stops warming native routes when the launcher retires", () => {
+    const frames: FrameRequestCallback[] = [];
+    const idle: IdleRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => frames.push(fn));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal("requestIdleCallback", (fn: IdleRequestCallback) => idle.push(fn));
+    vi.stubGlobal("cancelIdleCallback", vi.fn());
+    const router = { prefetch: vi.fn() };
+    const deadline = { didTimeout: false, timeRemaining: () => 10 };
+    try {
+      const { rerender, unmount } = renderHook((active: boolean) =>
+        useNativeLauncherPrefetch(router, active, [
+          { href: "/first" }, { href: "/first" }, { href: "/second" }, { href: "/third" },
+        ]), { initialProps: true });
+      expect(router.prefetch).not.toHaveBeenCalled();
+      frames.shift()!(0);
+      expect(router.prefetch).not.toHaveBeenCalled();
+      idle.shift()!(deadline);
+      expect(router.prefetch.mock.calls.map(([href]) => href)).toEqual(["/first"]);
+      rerender(true);
+      frames.shift()!(16);
+      idle.shift()!(deadline);
+      expect(router.prefetch.mock.calls.map(([href]) => href)).toEqual(["/first", "/second"]);
+      frames.shift()!(32);
+      rerender(false);
+      idle.shift()!(deadline);
+      expect(router.prefetch).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("admits the authored label-only Goals metric without inventing a count", () => {
     const mode = { id: "goals", title: "Goals", description: "Goals and tasks", tone: "pkm", paletteIndex: 0, primaryMetric: { value: "", label: "Goals and tasks" } } as OneAgentMode;
     const agent = nativeLauncherAgent(mode, "agent-goals", "#D4A574");
@@ -310,13 +347,13 @@ describe("OneDashboardPage", () => {
       financeSetupFromOne,
     );
     const rosterOrder = [
+      "consent",
       "location",
       "gmail",
       "calendar",
       "finance",
       "ria",
       "wallet",
-      "consent",
       "pkm",
       "files",
       "messages",
@@ -388,13 +425,13 @@ describe("OneDashboardPage", () => {
     expect(screen.queryByText("Ready")).toBeNull();
     expect(screen.queryByText("Explore")).toBeNull();
     // Gmail and Calendar are first-class setup capabilities; Wallet, Memory,
-    // and Consent remain direct workspaces and do not inflate setup progress.
+    // and Access remain direct workspaces and do not inflate setup progress.
     expect(container.querySelectorAll('a[aria-label^="Open "]').length).toBe(12);
     expect(
       screen.getByRole("link", { name: "Open Memory" }).getAttribute("href"),
     ).toBe(ROUTES.PKM);
     expect(
-      screen.getByRole("link", { name: "Open Consent" }).getAttribute("href"),
+      screen.getByRole("link", { name: "Open Access" }).getAttribute("href"),
     ).toContain(ROUTES.CONSENTS);
     expect(
       screen.queryByRole("link", { name: "Open Information Marketplace" }),
@@ -519,6 +556,7 @@ describe("OneDashboardPage", () => {
     expect(gridContent.isConnected).toBe(false);
     expect(screen.queryByTestId("one-agents-grid")).toBeNull();
     const list = within(screen.getByTestId("one-agents-list"));
+    expect(list.getAllByRole("link")[0]).toBe(list.getByRole("link", { name: "Open Access" }));
     expect(list.getAllByRole("link").at(-1)).toBe(list.getByRole("link", { name: "Open Goals" }));
 
     fireEvent.click(gridControl);

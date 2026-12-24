@@ -233,7 +233,7 @@ export function useNativeConnectors(model: ConnectorsPanelPresentation | undefin
         ...(rule.purpose.periodStart && rule.purpose.periodEnd ? text("trust-rule-period", `${rule.purpose.periodStart} to ${rule.purpose.periodEnd}`) : []),
         ...text("trust-rule-exact", "Same request purpose and these exact files while their contents stay unchanged:"),
         ...pageRows(`trust-files:${rule.ruleId}`, rule.fileNames, (name, file) => text(`trust-file:${rule.ruleId}:${file}`, name)),
-      ]), ...text("trust-rule-readiness", rule.readiness === "background_off" ? "Enable background preparation to handle requests while away." : rule.readiness === "reconnect_required" ? "Reconnect Drive to resume." : ""),
+      ]), ...text("trust-rule-readiness", rule.readiness === "background_off" ? "Enable background preparation to handle requests while away." : rule.readiness === "reconnect_required" ? "Reconnect Google Drive to resume." : ""),
       bind(`trust-revoke:${rule.ruleId}`, "Revoke document trust", () => change(value => ({ ...value, revoke: rule.ruleId })), { enabled: !trust.busy, destructive: true }),
     ] }] });
     if (rule && local.revoke === rule.ruleId) pages.push({ id: "connector-trust-confirm", title: "Revoke document trust?", sections: [{ id: "trust-confirm-content", rows: [

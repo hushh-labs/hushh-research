@@ -71,6 +71,7 @@ export type NativeDrawerRow = {
   historyTopic?: { label: string; custom: boolean; actionId?: string };
   renameActionId?: string;
   deleteActionId?: string;
+  clearMainActionId?: string;
 };
 export type NativeDrawerSection = { id: string; title?: string; rows: readonly NativeDrawerRow[]; layout?: "cards" | "tiles" | "metrics" | "toolbar" };
 /** Bounded native destinations, not URLs or another routing authority. */
@@ -367,7 +368,7 @@ export function validNativeDrawerProjection(value: NativeDrawerProjection): bool
         !Array.isArray(section.rows)) return false;
     ids.add(section.id);
     for (const row of section.rows) {
-      if (++rows > 500 || !row || !closedShape(row, ["id", "label", "detail", "symbol", "iconHex", "chevron", "trailing", "progress", "options", "toggle", "enabled", "destructive", "selected", "pending", "renameActionId", "deleteActionId", "historyTopic", "readOnly", "artworkId", "portrait", "portraitData"]) ||
+      if (++rows > 500 || !row || !closedShape(row, ["id", "label", "detail", "symbol", "iconHex", "chevron", "trailing", "progress", "options", "toggle", "enabled", "destructive", "selected", "pending", "renameActionId", "deleteActionId", "clearMainActionId", "historyTopic", "readOnly", "artworkId", "portrait", "portraitData"]) ||
           !validIdentifier(row.id) || ids.has(row.id) ||
           !validText(row.label, 4096) || (row.detail !== undefined && !validText(row.detail, 4096)) ||
           (row.symbol !== undefined && !validIdentifier(row.symbol)) || typeof row.enabled !== "boolean" ||
@@ -396,10 +397,12 @@ export function validNativeDrawerProjection(value: NativeDrawerProjection): bool
           ids.add(option.id);
         }
       }
+      if (row.clearMainActionId !== undefined && (value.family !== "history" || section.id !== "pinned" ||
+          row.id !== "one-stream" || row.renameActionId !== undefined || row.deleteActionId !== undefined || row.readOnly)) return false;
       const topic = row.historyTopic;
       if (topic !== undefined && (!topic || typeof topic !== "object" || !closedShape(topic, ["label", "custom", "actionId"]) ||
           !categoryNames.has(topic.label) || typeof topic.custom !== "boolean" || !row.renameActionId)) return false;
-      for (const action of [row.renameActionId, row.deleteActionId, topic?.actionId]) {
+      for (const action of [row.renameActionId, row.deleteActionId, row.clearMainActionId, topic?.actionId]) {
         if (action === undefined) continue;
         if (!validIdentifier(action) || ids.has(action)) return false;
         ids.add(action);
@@ -452,7 +455,7 @@ export function nativeDrawerChoiceAllowed(choice: NativeDrawerChoice, state: Nat
     if (row.renameActionId === rowId) return validText(choice.text, 160) && choice.text.trim().length > 0;
     if (choice.text !== undefined) return false;
     if (row.options) return row.options.some(option => option.id === rowId && !option.selected);
-    return row.id === rowId || row.deleteActionId === rowId;
+    return row.id === rowId || row.deleteActionId === rowId || row.clearMainActionId === rowId;
   }));
 }
 

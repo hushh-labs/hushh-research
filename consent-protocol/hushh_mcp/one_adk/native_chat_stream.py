@@ -8,10 +8,12 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from typing import Any
+from uuid import uuid4
 
 from ag_ui.core import RunErrorEvent
 from google.adk.events import Event
 
+from hushh_mcp.one_adk.account_context_contract import ACCOUNT_CONTEXT_TOOL
 from hushh_mcp.one_adk.follow_up_suggestions import (
     FINANCE_FOLLOW_UP_TOOL_NAMES,
     FOLLOW_UP_TOOL_NAME,
@@ -188,10 +190,14 @@ async def native_chat_frames(
     portfolio_offer: Callable[[Event], bytes | None] | None = None,
     plaid_offer: Callable[[Event], bytes | None] | None = None,
     receipt_offer: Callable[[Event], bytes | None] | None = None,
+    subject_id: str = "",
 ) -> AsyncGenerator[bytes, None]:
     """Deliver read-only native output and report success after the session settles."""
 
+    account_answer = False
+
     async def projected() -> AsyncGenerator[bytes, None]:
+        nonlocal account_answer
         await require_access()
         checked_at = time.monotonic()
         opened = checked_at
@@ -242,7 +248,11 @@ async def native_chat_frames(
                 if announce_start and not started:
                     # The producer has entered the owner-bound run by its first event.
                     started = True
-                    start = json.dumps({"sessionId": conversation_id}, separators=(",", ":"))
+                    # A reader that rejoins a running turn checks this id is its own.
+                    start = json.dumps(
+                        {"sessionId": conversation_id, "turnId": uuid4().hex},
+                        separators=(",", ":"),
+                    )
                     yield f"event: start\ndata: {start}\n\n".encode()
                 if event.long_running_tool_ids:
                     unfinished_work = True
@@ -288,8 +298,14 @@ async def native_chat_frames(
                             and resp.name not in _NEUTRAL_LOCATION_HELPER_TOOLS
                         ):
                             saw_non_location_domain_tool = True
-                if announce_start and (
-                    activity := encode_native_activity_frames(event, seen_thoughts=seen_thoughts)
+                if (
+                    announce_start
+                    and not account_answer
+                    and (
+                        activity := encode_native_activity_frames(
+                            event, seen_thoughts=seen_thoughts
+                        )
+                    )
                 ):
                     yield activity
                 if portfolio_offer is not None and (offer := portfolio_offer(event)):
@@ -297,6 +313,12 @@ async def native_chat_frames(
                 if plaid_offer is not None and (p_offer := plaid_offer(event)):
                     yield p_offer
                 if receipt_offer is not None and (r_offer := receipt_offer(event)):
+                    # Only the device that opened the read marks this answer private.
+                    # Exclude the handoff and subsequent content from observers and replay.
+                    if any(
+                        call.name == ACCOUNT_CONTEXT_TOOL for call in event.get_function_calls()
+                    ):
+                        account_answer = True
                     yield r_offer
                 if frame := encode_native_chat_output(
                     event, location_chat_review=location_chat_review
@@ -387,11 +409,13 @@ async def native_chat_frames(
                 (b"event: done\n", b"event: review\n", b"event: error\n")
             ),
             is_settling=lambda frame: frame.startswith(b"event: settling\n"),
+            primary_only=lambda: account_answer,
             busy_frame=lambda: _BUSY,
             error_frame=_exception_frame,
             transport=NATIVE_CHAT_TRANSPORT,
             restart_frame=lambda: SERVER_RESTARTING_NATIVE_FRAME,
             stop_frame=lambda: _FINISHED,
+            subject_id=subject_id,
         )
     ) as stream:
         async for frame in stream:

@@ -1,6 +1,6 @@
 {
   "name": "hushh-webapp",
-  "version": "26.12.8",
+  "version": "26.12.9",
   "license": "Apache-2.0",
   "private": true,
   "scripts": {
@@ -122,9 +122,9 @@
     "android:release:playstore": "node ../scripts/release/dispatch-android-playstore.mjs",
     "ios:verify-archive-symbols": "./scripts/native/verify-ios-archive-symbols.sh",
     "android:run": "npm run cap:build && npm run cap:sync:android && npx cap run android",
-    "ios:test": "node ./scripts/native/assert-destructive-native-audit.mjs && npm run sync:native-firebase-configs && npm run ios:prepare:uat && ./scripts/native/ios-test.sh",
+    "ios:test": "node ./scripts/native/assert-destructive-native-audit.mjs && npm run ios:prepare:uat && ./scripts/native/ios-test.sh",
     "ios:cold:audit": "HUSHH_ALLOW_DESTRUCTIVE_NATIVE_AUDIT=true npm run ios:test",
-    "android:test": "node ./scripts/native/assert-destructive-native-audit.mjs && npm run sync:native-firebase-configs && node ./scripts/native/android-route-audit.mjs",
+    "android:test": "node ./scripts/native/assert-destructive-native-audit.mjs && node ./scripts/native/android-route-audit.mjs",
     "android:cold:audit": "HUSHH_ALLOW_DESTRUCTIVE_NATIVE_AUDIT=true npm run android:test",
     "ios:background-share:test": "bash ./scripts/native/test-background-location-publisher.sh",
     "verify:first-run-admission": "vitest run __tests__/components/onboarding-journey-guard.test.tsx __tests__/components/session-chrome-quiescence.test.tsx __tests__/app/one/one-auth-gate.test.tsx",
@@ -188,8 +188,10 @@
     "gsap": "^3.15.1",
     "jose": "^6.2.17",
     "jspdf": "^4.2.1",
+    "katex": "0.18.10",
     "libphonenumber-js": "^1.13.16",
     "lucide-react": "^0.577.0",
+    "mermaid": "12.2.0",
     "next": "^16.4.6",
     "next-themes": "^0.4.6",
     "pdf-lib": "1.17.1",
@@ -225,7 +227,6 @@
     "eslint-config-next": "16.4.6",
     "fake-indexeddb": "^6.2.8",
     "jsdom": "^25.0.0",
-    "mermaid": "12.2.0",
     "playwright": "^1.59.1",
     "rolldown": "1.1.5",
     "tailwindcss": "^4",
@@ -315,7 +316,8 @@
       ".": "14.0.6",
       "minimatch": "11.0.10"
     },
-    "websocket-driver": "0.8.3"
+    "websocket-driver": "0.8.3",
+    "es-toolkit": "1.53.1"
   },
   "engines": {
     "node": ">=22.12.0"

@@ -43,6 +43,9 @@
       "action_ids": [
         "analysis.confirm_preview",
         "calendar.invitation.review",
+        "chat.switch_model",
+        "chat.switch_to_one",
+        "chat.switch_to_puppy",
         "onboarding.claim_one",
         "wallet.add",
         "wallet.list",
@@ -1269,6 +1272,7 @@
         "auth.open_terms",
         "auth.sign_in_apple",
         "auth.sign_in_google",
+        "auth.sign_in_microsoft",
         "onboarding.back_to_intro"
       ],
       "action_coverage": "inherited",
@@ -6579,9 +6583,9 @@
         "playbook_id": "route.one.setup",
         "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
         "screen": "one_setup_hub",
-        "entry_cue": "Choose your setup options, then Continue to the optional memory import.",
+        "entry_cue": "Name your agent, connect what helps today, pick a style, then finish setup.",
         "proactivity": "on_entry",
-        "primary_action_id": "setup.open_cloud",
+        "primary_action_id": "setup.hub_continue",
         "happy_path_action_ids": [
           "setup.open_cloud",
           "setup.open_gmail",
@@ -7813,13 +7817,13 @@
     {
       "route_pattern": "/r/[slug]",
       "page_file": "app/r/[slug]/page.tsx",
-      "route_mode": "redirect",
+      "route_mode": "hidden",
       "orchestration_class": "transitional",
       "instruction_id": "route.r.slug",
       "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.r.slug",
-        "purpose": "Explain that the referral link is being opened and the person is being taken into sign-in.",
+        "purpose": "Introduce One and let the visitor explore the introduction or sign in.",
         "screen": "app",
         "entry_cue": "",
         "proactivity": "ambient",
@@ -7847,7 +7851,7 @@
       "action_ids": [],
       "action_coverage": "none",
       "delegation_policy": {
-        "mode": "block_delegation",
+        "mode": "no_delegation",
         "allowed_delegate_agent_ids": []
       },
       "trust_boundary": "none",

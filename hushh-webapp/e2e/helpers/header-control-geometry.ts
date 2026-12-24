@@ -39,7 +39,7 @@ export async function verifyChatHeaderControls(page: Page, theme: "light" | "dar
   await expect(trigger).toBeFocused();
 }
 
-/** Profile's smaller circle and ripple retain their full touch target. */
+/** Profile's 36px circle and ripple, matching the menu and avatar, retain their full touch target. */
 export async function expectProfileHeaderControl(control: Locator, page: Page) {
   const geometry = await control.evaluate(node => {
     const rect = node.getBoundingClientRect();
@@ -54,8 +54,8 @@ export async function expectProfileHeaderControl(control: Locator, page: Page) {
   expect(geometry.height).toBe(44);
   expect(geometry.background).toBe("rgba(0, 0, 0, 0)");
   expect(geometry.border).toBe("0px");
-  expect(geometry.diameter).toBeCloseTo(44 * 0.78, 1);
-  expect(geometry.rippleWidth).toBeCloseTo(44 * 0.78, 1);
+  expect(geometry.diameter).toBeCloseTo(36, 1);
+  expect(geometry.rippleWidth).toBeCloseTo(36, 1);
   expect(geometry.radius).toBe("50%");
   const glyph = (await control.locator("svg").boundingBox())!;
   expect(glyph.width).toBeCloseTo(22, 2);

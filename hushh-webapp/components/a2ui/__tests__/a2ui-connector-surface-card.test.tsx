@@ -302,7 +302,7 @@ describe("A2uiConnectorSurfaceCard", () => {
         await act(async () => { notifyCalendarConnectionChanged("owner"); });
         await act(async () => { notifyCalendarConnectionChanged("owner"); });
         expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(3);
-        expect(screen.getByText(mode === "persistent" ? "Reconnect needed" : "2 connected")).toBeVisible();
+        expect(screen.getAllByText(mode === "persistent" ? "Reconnect needed" : "2 connected")[0]).toBeVisible();
         expect(trigger).not.toHaveBeenCalled();
       },
     );
@@ -332,7 +332,7 @@ describe("A2uiConnectorSurfaceCard", () => {
       await act(async () => { notifyCalendarConnectionChanged("owner"); });
       await act(async () => { notifyPrivateGoogleConnectorChanged("calendar"); });
       await act(async () => { finish(); });
-      expect(screen.getByText("Reconnect needed")).toBeVisible();
+      expect(screen.getAllByText("Reconnect needed")[0]).toBeVisible();
       expect(screen.queryByText("Connected")).toBeNull();
       expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(3);
     });
@@ -566,7 +566,7 @@ describe("A2uiConnectorSurfaceCard", () => {
     const { surface, root } = buildConnectorSurface();
     const onTrigger = vi.fn();
     render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={onTrigger} />);
-    expect(await screen.findByText("Sign in again")).toBeVisible();
+    expect((await screen.findAllByText("Reconnect needed"))[0]).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Reconnect Gmail" }));
     expect(onTrigger).toHaveBeenCalledWith("connector.open_hub:gmail");
   });

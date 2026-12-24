@@ -16,8 +16,8 @@ const base = () => {
   const career = spliceMemoryV2Page(emptyMemoryV2(), "career", "# Career\n\n- Wants to build AI tools\n- Lives in Mumbai", { folder: "career", now });
   return spliceMemoryV2Page(career, "health", "# Health\n\n- Runs daily", { folder: "health", owner: false, now });
 };
-const check = (proposed: string, said: string, ownerRequests: MemoryV2OwnerRequest[] = [], mode: "chat" | "edit" | "import" = "chat") => {
-  const verdict = validateMemoryV2Rewrite({ previous: base(), proposed, mode, ownerText: [said], ownerRequests, now });
+const check = (proposed: string, said: string, ownerRequests: MemoryV2OwnerRequest[] = [], mode: "chat" | "edit" | "import" = "chat", previous = base()) => {
+  const verdict = validateMemoryV2Rewrite({ previous, proposed, mode, ownerText: [said], ownerRequests, now });
   if (!verdict.ok) throw new Error(verdict.reason);
   return verdict;
 };
@@ -176,6 +176,17 @@ describe("rewrite safety check", () => {
     expect(verdict.changedPages).toContain("career");
     expect(verdict.markdown).not.toContain("Lives in Mumbai");
     expect(verdict.markdown).toContain("Wants to build AI tools");
+  });
+
+  it.each(["Stop remembering my home address", "Bhool jao mera home address",
+    "You no longer need to keep my home address", "Drop my home address from what you know",
+  ])("lets %j remove a line from a hand-edited page when its quote is paraphrased", (said) => {
+    const previous = base().replace("- Lives in Mumbai", "- Home address is 12 Example Street");
+    expect(previous).toContain("12 Example Street");
+    const verdict = check(previous.replace("\n- Home address is 12 Example Street", ""), said,
+      [{ page: "career", action: "remove", quote: "forget the home address" }], "chat", previous);
+    expect(verdict.restoredPages).toEqual([]);
+    expect(verdict.markdown).not.toContain("12 Example Street");
   });
 
   it("fails closed instead of silently resurrecting lines when explicit edit or delete targets an unverified hand-edited page", () => {

@@ -55,6 +55,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
     before_external_read_model,
     before_external_read_tool,
 )
+from hushh_mcp.one_adk.prompt_kernel import _LIFE_NEWS_FOLLOW_UP_RULE
 from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
 from hushh_mcp.runtime_providers import adk_model, factory, owner_gemini
 from hushh_mcp.services.pod_agent_chat_store import PodAgentChatStore
@@ -110,6 +111,7 @@ def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
         "never redirect to another tab",
         "pluggable connectors",
         "# Rich text and A2UI formatting",
+        "Styling core (owner style overrides base):",
         "aligned GFM tables",
         ":::details Summary",
         "```mermaid",
@@ -188,6 +190,8 @@ def test_strengthened_single_source_domain_skills_cover_required_playbooks() -> 
     assert "Open in Gmail" in gmail
     assert "gmail_read_attachment" in gmail
     assert "account picker" in gmail
+    assert "Outbound Craft and Executive Brief Formatting" in gmail
+    assert "Executive Synthesis" in gmail
 
     # Calendar: TZ label + duration, earliest slot across all calendars, overlaps, Meet, copy parity.
     cal = skills["calendar-scheduling"]
@@ -645,6 +649,56 @@ async def test_pod_chat_memory_prepare_runs_catch_up_review_off_critical_path(
 
 
 @pytest.mark.asyncio
+async def test_revoking_a_device_ends_the_catch_up_review_it_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.services.pod_subject_work import end_subject_work
+
+    started, ended = asyncio.Event(), asyncio.Event()
+
+    async def _review(**_kwargs: Any) -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.set()
+
+    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._catch_up_memory_review", _review)
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.text_runtime._memory_digest", AsyncMock(return_value="Digest line")
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.wiki_recall_tools.read_fenced_pod_wiki_hot_digest",
+        AsyncMock(return_value=""),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.wiki_recall_tools.read_pod_wiki_migration_state",
+        AsyncMock(return_value=None),
+    )
+    context = SimpleNamespace(
+        owner="owner-rev",
+        subject_id="tdv_lost",
+        hushh_id="ha1_owner_rev",
+        claims={},
+        require_access=AsyncMock(return_value=None),
+        sessions=SimpleNamespace(get_session=AsyncMock(return_value=None)),
+    )
+    memory = pod_chat_memory.PodChatMemory(context, SimpleNamespace(unreviewed_count=lambda: 3))
+    await memory.prepare(
+        SimpleNamespace(thread_id="thr-rev", state={}),
+        model="m",
+        provider="gemini",
+        model_id="gemini-4-hydrogen",
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+        end_subject_work("tdv_lost")
+        await asyncio.wait_for(ended.wait(), 1)
+    finally:
+        await pod_chat_memory.cancel_pending_catch_up_reviews()
+
+
+@pytest.mark.asyncio
 async def test_track_consent_access_parallelizes_lookups_and_fails_closed_on_timeout() -> None:
     bundles = [f"00000000-0000-4000-8000-00000000000{i}" for i in range(4)]
     state: dict[str, Any] = {consent_invocations_state_key(bid): ["inv-prev"] for bid in bundles}
@@ -742,3 +796,24 @@ async def test_pod_agent_chat_store_replays_once_per_turn_and_folds_concurrent_w
         "second message",
         "peer reply",
     ]
+
+
+def _life_news_blocks(surface: str):
+    context = SimpleNamespace(
+        state={"temp:one_execution_surface": surface, agent_tree.STATE_USER_ID: "owner-1"}
+    )
+    return agent_tree.build_one_instruction_blocks(context, split_clock=True)
+
+
+def test_life_news_rule_reaches_typed_chat_once_and_never_voice() -> None:
+    typed = _life_news_blocks("typed_chat")
+
+    assert typed.volatile.count(_LIFE_NEWS_FOLLOW_UP_RULE) == 1
+    # The stable prefix and the context layer have no budget left for it.
+    assert _LIFE_NEWS_FOLLOW_UP_RULE not in typed.stable + typed.context
+    assert _LIFE_NEWS_FOLLOW_UP_RULE not in _life_news_blocks("voice").instruction
+
+
+def test_life_news_rule_stays_short() -> None:
+    # Every typed message pays for this text.
+    assert 0 < len(_LIFE_NEWS_FOLLOW_UP_RULE) <= 1_200

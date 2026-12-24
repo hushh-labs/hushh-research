@@ -53,17 +53,9 @@ def cancel_pending_summaries_for_owner(owner_id: str) -> int:
 
 
 def _active_deletion_fence(session: Any, state: Any = None) -> tuple[int, Any]:
-    from hushh_mcp.services.pod_memory_document import get_cached_deletion_fence
+    from hushh_mcp.one_adk.rolling_horizon import _active_memory_deletion_fence
 
-    owner_id = str(getattr(session, "user_id", "") or "")
-    fence = get_cached_deletion_fence(owner_user_id=owner_id) if owner_id else None
-    epoch = fence.epoch if fence is not None else 0
-    for container in (state, getattr(session, "state", None)):
-        if container is not None and hasattr(container, "get"):
-            raw = container.get(MEMORY_DELETION_EPOCH_KEY)
-            if isinstance(raw, int) and not isinstance(raw, bool) and raw > epoch:
-                epoch = raw
-    return epoch, fence
+    return _active_memory_deletion_fence(session.state if state is None else state, session=session)
 
 
 # Typed chat for owners on the one memory.md. The hub route sets this flag on
@@ -186,9 +178,16 @@ def estimate_request_tokens(request: Any) -> int:
     return len(_json(material).encode("utf-8"))
 
 
+def _is_gemini(model: Any) -> bool:
+    return isinstance(model, str) and model.rsplit("/", 1)[-1].startswith("gemini-")
+
+
 def _calibration_ratio(request: Any, state: Any) -> float:
     prior = state.get(_CALIBRATION_KEY)
-    if not isinstance(prior, dict) or prior.get("model") != request.model:
+    if not isinstance(prior, dict):
+        return 1.0
+    switched = prior.get("model") != request.model
+    if switched and not (_is_gemini(prior.get("model")) and _is_gemini(request.model)):
         return 1.0
     byte_count, tokens = prior.get("bytes"), prior.get("tokens")
     if (
@@ -200,7 +199,11 @@ def _calibration_ratio(request: Any, state: Any) -> float:
         return 1.0
     # Density can change. Keep a margin, label this an estimate, and reconcile
     # against authoritative provider usage after every completed model call.
-    return min(1.0, max(0.25, tokens / byte_count * 1.15))
+    # After a switch between Gemini models the density is still a close guide.
+    # Counting every byte as a token instead would drop most of a long chat on
+    # the switch alone, so use the same estimate with a wider margin.
+    margin = 1.15 * (1.25 if switched else 1.0)
+    return min(1.0, max(0.25, tokens / byte_count * margin))
 
 
 def _event_identity(event: Any) -> str:

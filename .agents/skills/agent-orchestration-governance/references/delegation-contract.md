@@ -14,6 +14,7 @@ Product-agent delegation (One delegating to Kai/Nav/KYC/email/location specialis
 4. Subagent use is explicit at the repo-policy level. Do not add unbounded fan-out, but repo workflows inherit a global read-only evidence-lane policy so the parent does not need to ask again for obvious specialist review.
 5. The sweet spot is a small fleet of broad evidence lanes. Do not create one agent per skill; add an agent only when a recurring high-risk family crosses multiple skills and cannot be reliably covered by the current baseline.
 6. Premise verification happens before delegation and before synthesis. Agents exist to gather evidence against concrete claims, not to reinforce the prompt's assumption.
+7. Coordinate disjoint claims across hosts. On verified handoff, refill free slots immediately with authorized verification, adversarial review or implementation. Apply the [shared host gate](../../../instructions.md#project-wide-local-resource-and-process-lifecycle-gate) separately to local tests and builds.
 
 ## Shared Root Inheritance
 

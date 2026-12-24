@@ -294,6 +294,29 @@ export async function confirmPrivateGoogleAction(proposalId: string, kind: 'cale
   return value.result as Record<string, unknown>;
 }
 
+/** Turn a cancelled review's final status into success or an honest error. */
+export function requireCalendarReviewCancelled(status: unknown): void {
+  if (status === 'expired') return;
+  if (status === 'executing') {
+    throw new Error('This Calendar change is being saved right now, so it could not be cancelled. Check Google Calendar in a moment.');
+  }
+  if (status === 'executed') {
+    throw new Error('This Calendar change already went ahead. Check Google Calendar.');
+  }
+  if (status === 'failed' || status === 'unknown') {
+    throw new Error('This Calendar review is no longer open. Check Google Calendar to see whether anything changed.');
+  }
+  throw new Error('Could not cancel this Calendar review. It may still be open for a few minutes.');
+}
+
+/** Expire a rejected Calendar review on the owner's agent, so nothing can confirm it later. */
+export async function cancelPrivateCalendarAction(proposalId: string): Promise<void> {
+  if (!/^gcal_[A-Za-z0-9_-]{16,64}$/.test(proposalId)) return requireCalendarReviewCancelled(null);
+  const response = await ApiService.ownerPodRequest(`actions/${proposalId}/cancel`, { method: 'POST' });
+  const value = response.ok ? await response.json().catch(() => null) : null;
+  requireCalendarReviewCancelled(value?.proposalId === proposalId ? value.status : null);
+}
+
 export async function readPrivateCalendarReplyStatus(proposalId: string): Promise<{
   calendar: 'created' | 'prepared' | 'expired' | 'outcome_unknown';
   gmail: 'sent' | 'not_sent' | 'outcome_unknown';

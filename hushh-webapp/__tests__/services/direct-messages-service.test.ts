@@ -18,7 +18,7 @@ import {
   FORWARDED_MESSAGE_PREFIX,
   normalizeDirectMessageContent,
 } from "@/lib/services/direct-messages-service";
-import { inspectVoiceMessage } from "@/lib/direct-messages/voice-message";
+import { appendVoiceMessage, inspectVoiceMessage } from "@/lib/direct-messages/voice-message";
 import { DirectMessagePreferencesService } from "@/lib/services/direct-message-preferences-service";
 
 describe("People notification preferences", () => {
@@ -160,6 +160,43 @@ describe("DirectMessagesService", () => {
       expect(result.message.attachment?.kind).toBe(durationMs ? "audio" : "document");
       expect(result.message.attachment?.name).toBe("Voice message.wav");
     }
+  });
+
+  it("joins paused audio in sample order without including RIFF metadata or paused silence", () => {
+    const first = voiceWav();
+    const second = voiceWav();
+    const metadata = new Uint8Array(second.length + 12);
+    metadata.set(second.subarray(0, 36));
+    metadata.set(new TextEncoder().encode("JUNK"), 36);
+    const metadataView = new DataView(metadata.buffer);
+    metadataView.setUint32(40, 3, true);
+    metadata.set([1, 2, 3], 44);
+    metadata.set(second.subarray(36), 48);
+    metadataView.setUint32(4, metadata.length - 8, true);
+    metadataView.setInt16(56, -8192, true);
+    const combined = appendVoiceMessage(first, metadata);
+    const expected = new Uint8Array(64000);
+    expected.set(first.subarray(44));
+    expected.set(metadata.subarray(56), 32000);
+    expect(combined.durationMs).toBe(2000);
+    expect(combined.bytes.subarray(44)).toEqual(expected);
+    expect(inspectVoiceMessage(combined.bytes).durationMs).toBe(2000);
+    const invalid = new Uint8Array(second);
+    new DataView(invalid.buffer).setUint32(24, 48000, true);
+    expect(() => appendVoiceMessage(first, invalid)).toThrow("valid voice recording");
+  });
+
+  it("bounds resumed audio to one minute and retains sub-millisecond sample durations", () => {
+    const combined = appendVoiceMessage(voiceWav(59999), voiceWav());
+    expect(combined.durationMs).toBe(60000);
+    expect(inspectVoiceMessage(combined.bytes).durationMs).toBe(60000);
+    expect(combined.bytes.length).toBe(44 + 60000 * 32);
+    const sample = voiceWav().slice(0, 46);
+    const view = new DataView(sample.buffer);
+    view.setUint32(4, 38, true);
+    view.setUint32(40, 2, true);
+    expect(appendVoiceMessage(null, sample).durationMs).toBe(0.0625);
+    expect(appendVoiceMessage(sample, sample).durationMs).toBe(0.125);
   });
 
   it("sends bounded delivery acknowledgment with the owner fence and rejects unverified counts", async () => {
