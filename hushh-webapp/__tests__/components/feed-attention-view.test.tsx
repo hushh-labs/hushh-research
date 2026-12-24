@@ -599,3 +599,58 @@ it("reveals strictly +1 card across server and pending boundaries, does not infl
   await waitFor(() => expect(mocks.attentionPage).toHaveBeenLastCalledWith(expect.anything(), "for_you", null, 50));
   largeView.unmount();
 });
+
+it("keeps 15-second auto-refresh polling active after tapping Show more and preserves expanded budget for incoming urgent/SOS cards", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const item1 = {
+      id: "1".repeat(64), material_version: "a".repeat(64), intent: "information_request",
+      agent: "drive", state: "pending", why: "Initial action", child_count: 1, needs_you: true,
+      at: "2026-12-24T09:00:00Z", children: [],
+    };
+    const item2 = {
+      id: "2".repeat(64), material_version: "b".repeat(64), intent: "information_request",
+      agent: "drive", state: "pending", why: "Expanded action", child_count: 1, needs_you: true,
+      at: "2026-12-24T08:00:00Z", children: [],
+    };
+    const urgentSos = {
+      id: "9".repeat(64), material_version: "z".repeat(64), intent: "emergency_alert",
+      agent: "location", state: "active", why: "Emergency alert active", child_count: 1,
+      needs_you: true, protected: true, is_urgent: true, at: "2026-12-24T09:05:00Z", children: [],
+    };
+    mocks.attentionPage
+      .mockResolvedValueOnce({
+        items: [item1], live: [], next_cursor: "cursor-2", remaining_count: 1,
+        covered_operation_keys: [], view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+      })
+      .mockResolvedValueOnce({
+        items: [item2], live: [], next_cursor: null, remaining_count: 0,
+        covered_operation_keys: [], view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+      })
+      .mockResolvedValueOnce({
+        items: [item1, item2], live: [urgentSos], next_cursor: null, remaining_count: 0,
+        covered_operation_keys: [], view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+      });
+
+    const view = render(
+      <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+        isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+    );
+    expect(await screen.findByText("Initial action")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("feed-attention-show-more"));
+    expect(await screen.findByText("Expanded action")).toBeInTheDocument();
+    expect(mocks.attentionPage).toHaveBeenCalledTimes(2);
+
+    // 15-second auto-refresh poll must still run with expanded limit=6 and surface new urgent/SOS cards.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000);
+    });
+    await waitFor(() => expect(mocks.attentionPage).toHaveBeenCalledTimes(3));
+    expect(mocks.attentionPage).toHaveBeenLastCalledWith(expect.anything(), "for_you", null, 6);
+    expect(await screen.findByText("Emergency alert active")).toBeInTheDocument();
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
