@@ -1981,6 +1981,7 @@ tests/test_finance_qa_21dec_regressions.py
 tests/test_finance_wave2_alphaagents_and_commit.py
 tests/test_one_chat_continuous_history_and_wave0.py
 tests/test_one_chat_fuzzy_intelligence_and_location_wave2.py
+tests/test_location_chat_10x_fixes.py
 tests/services/test_mail_rules.py
 tests/test_pod_mail_inbox.py
 tests/test_pod_mail_reply_window.py
