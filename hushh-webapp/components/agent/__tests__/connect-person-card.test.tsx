@@ -57,8 +57,8 @@ function show(people: ConnectCardPerson[], outcome: ConnectCardOutcome = { kind:
       <ConnectPersonCard
         people={people}
         statusOf={(person) => connectCardStatus(statuses, CARD, person)}
-        onSend={async (person) => { if (move(person, { kind: "sending" })) move(person, await onSend()); }}
-        onDecline={(person) => { move(person, { kind: "declined" }); }}
+        onSend={(list) => list.forEach(async (person) => { if (move(person, { kind: "sending" })) move(person, await onSend()); })}
+        onDecline={(list) => list.forEach((person) => move(person, { kind: "declined" }))}
         onOpenConnect={onOpenConnect}
       />
     );
@@ -86,10 +86,10 @@ describe("connection card slots", () => {
     expect(nativeActionReview("connect.send_request", { person: "Menasri" })?.summary).toContain("Menasri");
   });
 
-  it("never lets a typed yes send a connection request", () => {
-    expect(typedYesAllowed("connect.send_request", {
-      trustedActivationRequired: false, requireTapConfirmation: false,
-    })).toBe(false);
+  it("takes a typed yes unless the owner always wants to tap", () => {
+    const allowed = (requireTapConfirmation: boolean) =>
+      typedYesAllowed("connect.send_request", { trustedActivationRequired: false, requireTapConfirmation });
+    expect([allowed(false), allowed(true)]).toEqual([true, false]);
   });
 
   it("tells the server only who was declined", () => {
@@ -134,12 +134,18 @@ describe("ConnectPersonCard", () => {
     expect(onOpenConnect).toHaveBeenCalledOnce();
   });
 
-  it("answers two people separately and settles after both", async () => {
-    const { progress } = show([menasri, pema]);
-    const [first, second] = screen.getAllByTestId("connect-person-card-row");
-    await tap(within(first!).getByTestId("connect-person-send"));
+  it("asks once for everyone, after leaving out anyone skipped", async () => {
+    const { onSend, progress } = show([menasri, pema]);
+    expect(screen.getAllByTestId("connect-person-send")).toHaveLength(1);
+    expect(screen.getByTestId("connect-person-send").textContent).toBe("Send all 2");
+    const [, second] = screen.getAllByTestId("connect-person-card-row");
+    await tap(within(second!).getByTestId("connect-person-skip"));
     expect(progress().settled).toBe(false);
-    await tap(within(second!).getByTestId("connect-person-decline"));
+    // One person left: nothing to skip, and the button says so.
+    expect(screen.queryByTestId("connect-person-skip")).toBeNull();
+    expect(screen.getByTestId("connect-person-send").textContent).toBe("Send request");
+    await tap(screen.getByTestId("connect-person-send"));
+    expect(onSend).toHaveBeenCalledOnce();
     expect(progress()).toMatchObject({ sent: [menasri], declined: [pema], settled: true });
   });
 

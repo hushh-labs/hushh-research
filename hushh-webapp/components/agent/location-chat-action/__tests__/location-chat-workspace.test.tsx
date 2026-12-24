@@ -141,14 +141,17 @@ describe("inline Location workspace", () => {
     const expiresAt = new Date(Date.parse(enabledAt) + 3 * 3_600_000).toISOString();
     mock.getState.mockResolvedValue({ autoApprovePreference: { enabled: false, ruleVersion: 1 } });
     mock.updateAutoApprovePreference.mockResolvedValue({ enabled: true, scope, ruleVersion: 2, enabledAt, expiresAt });
-    let reply: (text: string, question?: string) => boolean = () => false;
+    let reply: LocationConversationReply = () => false;
     const transcript = vi.fn();
     render(<LocationChatSettings token="token" ownerId="owner" autoApprovalIntent="enable" autoApprovalHours={3}
       suggestedCircles={["Family"]} onConversationText={transcript}
       onConversationReply={(handler) => { reply = handler ?? (() => false); }} />);
     await waitFor(() => expect(transcript).toHaveBeenLastCalledWith(expect.stringContaining("for the next 3 hours")));
     expect(mock.updateAutoApprovePreference).not.toHaveBeenCalled();
-    await act(async () => { reply("yes", transcript.mock.lastCall?.[0]); });
+    const button = screen.getByTestId("location-chat-confirm");
+    expect(reply("yes", transcript.mock.lastCall?.[0])).toEqual({ tap: button.textContent });
+    expect(mock.updateAutoApprovePreference).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(button); });
     expect(mock.updateAutoApprovePreference).toHaveBeenCalledExactlyOnceWith({ vaultOwnerToken: "token", enabled: true, scope, durationHours: 3 });
     expect(transcript).toHaveBeenLastCalledWith(expect.stringContaining("Shares approved under this rule end by then."));
   });
@@ -195,7 +198,10 @@ describe("inline Location workspace", () => {
     await waitFor(() => expect(transcript).toHaveBeenLastCalledWith(expect.stringContaining("new requests from Family")));
     expect(reply("yes, but use all contacts")).toBeFalsy();
     expect(mock.updateAutoApprovePreference).not.toHaveBeenCalled();
-    await act(async () => { reply("yes"); });
+    const button = screen.getByTestId("location-chat-confirm");
+    expect(reply("yes")).toEqual({ tap: button.textContent });
+    expect(mock.updateAutoApprovePreference).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(button); });
     expect(mock.updateAutoApprovePreference).toHaveBeenCalledExactlyOnceWith({ vaultOwnerToken: "token", enabled: true, scope });
     expect(transcript).toHaveBeenLastCalledWith(expect.stringContaining("Automatic approval is on"));
   });
@@ -206,6 +212,22 @@ describe("inline Location workspace", () => {
     render(<LocationChatSettings token="owner-token" ownerId="owner" autoApprovalIntent="enable" suggestedCircles={names} />);
     expect(await screen.findByRole("button", { name: "Review scope" })).toBeDisabled();
     expect(screen.getAllByRole("checkbox").every((checkbox) => !(checkbox as HTMLInputElement).checked)).toBe(true);
+    expect(mock.updateAutoApprovePreference).not.toHaveBeenCalled();
+  });
+
+  it("turns automatic approval off at once when the owner asked for that, and never turns it on", async () => {
+    mock.getState.mockResolvedValue({ autoApprovePreference: { enabled: true, scope: { kind: "all_contacts" }, ruleVersion: 2 } });
+    mock.updateAutoApprovePreference.mockResolvedValue({ enabled: false, scope: null, ruleVersion: 3 });
+    const text = vi.fn();
+    const conversation = { onConversationText: text, onConversationReply: vi.fn() };
+    const { unmount } = render(<LocationChatSettings token="owner-token" ownerId="owner" autoApprovalIntent="disable" autoExecute {...conversation} />);
+    await waitFor(() => expect(text).toHaveBeenLastCalledWith(expect.stringContaining("Automatic approval is off")));
+    expect(mock.updateAutoApprovePreference).toHaveBeenCalledExactlyOnceWith({ vaultOwnerToken: "owner-token", enabled: false, scope: null });
+    unmount();
+    mock.updateAutoApprovePreference.mockClear();
+    mock.getState.mockResolvedValue({ autoApprovePreference: { enabled: false, ruleVersion: 3 } });
+    render(<LocationChatSettings token="owner-token" ownerId="owner" autoApprovalIntent="enable" suggestedCircles={["Family"]} autoExecute {...conversation} />);
+    await screen.findByTestId("location-chat-confirm");
     expect(mock.updateAutoApprovePreference).not.toHaveBeenCalled();
   });
 

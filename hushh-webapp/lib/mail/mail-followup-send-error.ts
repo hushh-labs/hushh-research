@@ -7,6 +7,8 @@ const REFUSALS: Readonly<Record<string, string>> = {
   SCHEDULE_GMAIL_MANAGE_REQUIRED: "Allow One to send from this Gmail account, then try again.",
   SCHEDULE_MAIL_APPROVAL_INVALID: "This email changed. Open the follow-up again.",
   SCHEDULE_MAIL_ENVELOPE_CHANGED: "This email changed. Open the follow-up again.",
+  SCHEDULE_DRAFT_ALREADY_SCHEDULED: "This email is already scheduled. Cancel the scheduled email first to choose another time.",
+  SCHEDULE_DRAFT_ALREADY_SENT: "This email was already sent, so it was not scheduled.",
   SCHEDULE_LIMIT_REACHED: "Too many sends are waiting. Try again when one has gone.",
   SCHEDULE_OUTCOME_UNCERTAIN: "The last send could not be confirmed. Check your Sent mail first.",
   SCHEDULE_OWNER_POD_REQUIRED: "Sending is not available right now. Try again soon.",

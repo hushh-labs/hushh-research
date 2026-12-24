@@ -78,6 +78,7 @@ async def test_a_pod_handoff_asks_once_and_does_not_claim_it_is_done() -> None:
         "actionId": "feed.dismiss_item",
         "type": "feed.item_dismissed",
         "itemId": 7,
+        "needsConfirmation": True,
     }
 
 

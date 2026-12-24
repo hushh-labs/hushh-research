@@ -31,6 +31,7 @@ from hushh_mcp.one_adk.account_context_contract import (
 )
 from hushh_mcp.one_adk.action_lifecycle import PAST_ACTIONS_RULE
 from hushh_mcp.one_adk.agent_memory_instruction import agent_memory_instruction
+from hushh_mcp.one_adk.card_answer import card_answer_instruction
 from hushh_mcp.one_adk.chat_task_state import chat_task_instruction
 from hushh_mcp.one_adk.consent_continuation import consent_continuation_instruction
 from hushh_mcp.one_adk.core_files_tools import core_files_tail_instruction
@@ -132,8 +133,9 @@ ONE_HARNESS_EXECUTION_KERNEL: str = (
 )
 
 SPENDING_GROUNDING_RULE: str = (
-    "\nSPENDING: Live Gmail receipts and invoices use gmail_scan_receipts or ask_email_agent; "
-    "use saved receipts only for requested receipt records, purchases or spending. "
+    "\nSPENDING: Purchases, receipts and spending totals use the receipt functions, whose figures "
+    "match the Inbox. Use gmail_scan_receipts only for what they cannot cover, such as unpaid "
+    "invoices or over a year ago, and never mix the two totals. "
     "For bank or card cash flow, "
     "income, or recurring bills, use precomputed summaries in Financial > Derived V1. Never "
     "add up individual transactions from the packet to produce a total when Coverage notes "
@@ -956,6 +958,7 @@ def build_one_instruction_blocks(
         + style_instruction
         + consent_continuation_block
         + pending_draft_instruction
+        + card_answer_instruction(state_getter)
         + chat_task_instruction(state_getter)
         + voice_off_note
     )

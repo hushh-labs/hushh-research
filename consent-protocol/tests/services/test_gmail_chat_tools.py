@@ -503,6 +503,17 @@ async def test_mailbox_change_and_todo_resolve_offered_ordinals_without_searchin
     )
     assert oob["status"] == "invalid_argument"
 
+    # Negative control: another mailbox's email is never changed through the main one.
+    state["hussh:mail_read_offer"]["ordinal_accounts"] = ["default", "acct-home", "default"]
+    for propose in (
+        mailbox_tools.propose_gmail_mailbox_change(ctx, action="archive", ordinals=[1, 2]),
+        mailbox_tools.propose_gmail_todo(tool_context=ctx, ordinals=[2]),
+    ):
+        other = await propose
+        assert other["status"] == "invalid_argument"
+        assert "Email 2 is in another connected mailbox" in other["message"]
+    del state["hussh:mail_read_offer"]["ordinal_accounts"]
+
     # Negative control: expired offer refuses cleanly.
     state["hussh:mail_read_offer"]["created_at_ms"] = 1
     expired = await mailbox_tools.propose_gmail_mailbox_change(
@@ -2585,3 +2596,51 @@ async def test_only_the_mailbox_that_lost_access_is_named_for_reconnect(
     assert result["status"] == "reconnect_required"
     assert result["account_email"] == named
     assert named in result["message"] and other not in result["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_scan_of_several_mailboxes_names_the_main_ones_receipts_too(monkeypatch):
+    """The main mailbox's receipts used to be the only ones without a mailbox."""
+    work, home = "work@example.test", "home@example.test"
+    services = {
+        "main": _FakeGmailService(account="sub-work", email=work),
+        "other": _FakeGmailService(account="sub-home", email=home),
+    }
+
+    class _ScanReader:
+        def __init__(self, *, gmail: Any, **_: Any) -> None:
+            self._shop = "Uber" if gmail is services["main"] else "Lyft"
+            self.account = "sub"
+
+        async def scan_messages_multipage(self, **_: Any) -> dict[str, Any]:
+            text = f"Your {self._shop} receipt. Total paid: $20.00"
+            return {
+                "messages": [
+                    {
+                        "source_ref": "mail:1",
+                        "sender": self._shop,
+                        "sender_email": "receipts@shop.example",
+                        "subject": text,
+                        "snippet": text,
+                        "body": text,
+                        "received_at": "2026-12-10T10:00:00+00:00",
+                        "attachments": [],
+                    }
+                ],
+                "message_ids": [self._shop],
+                "thread_ids": [self._shop],
+                "all_matches_scanned": True,
+            }
+
+    extra = {"account_id": "acct-home", "google_email": home}
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: services["main"])
+    monkeypatch.setattr(chat_tools, "_additional_gmail_accounts", AsyncMock(return_value=[extra]))
+    monkeypatch.setattr(chat_tools, "_make_additional_gmail_service", lambda *_: services["other"])
+    monkeypatch.setattr(chat_tools, "GmailMetadataReader", _ScanReader)
+    result = await chat_tools.gmail_scan_receipts(_make_ctx(_owner_state("conv-named")))
+    assert {(i["merchant"], i["account_email"]) for i in result["items"]} == {
+        ("Uber", work),
+        ("Lyft", home),
+    }
+    assert {card["account_email"] for card in result["live_sources"]} == {work, home}
+    assert result["accounts_checked"] == [work, home]

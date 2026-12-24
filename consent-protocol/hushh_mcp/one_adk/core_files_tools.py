@@ -21,6 +21,7 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.approval_policy import runs_note, runs_when_asked
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.owner_style import (
     LANGUAGES,
@@ -668,10 +669,11 @@ async def propose_core_file_edit(
     summary: str,
     tool_context: ToolContext,
 ) -> dict[str, Any]:
-    """Prepare a confirmation-gated edit proposal for soul.md, identity.md, or style.md.
+    """Prepare an edit to soul.md, identity.md, or style.md.
 
-    Never edits memory.md (use add_to_pkm for durable owner facts) and never applies
-    changes directly until the owner confirms the staged review card.
+    Never edits memory.md (use add_to_pkm for durable owner facts). When the owner asked for
+    this edit in their own message the app saves it as your reply finishes. Otherwise a card
+    asks them first.
     """
     owner, err = _admit_core_files_owner(tool_context)
     if err is not None or owner is None:
@@ -717,6 +719,7 @@ async def propose_core_file_edit(
 
     proposal_id = f"corefile_{secrets.token_hex(12)}"
     confirm_label = f"Update {doc_id}"
+    runs_now = runs_when_asked(tool_context, "core_files.apply_edit")
     directive = {
         "kind": "action",
         "payload": {
@@ -727,11 +730,12 @@ async def propose_core_file_edit(
             "summary": clean_summary,
             "contentOrPatch": clean_content,
             "confirmLabel": confirm_label,
+            "needsConfirmation": not runs_now,
         },
     }
     tool_context.state[f"{STATE_PENDING_DIRECTIVE}:core_file_edit"] = directive
     return {
-        "status": "confirmation_required",
+        "status": "running_after_reply" if runs_now else "confirmation_required",
         "type": "core_file.edit_proposal",
         "proposal_id": proposal_id,
         "file_name": doc_id,
@@ -741,8 +745,10 @@ async def propose_core_file_edit(
         "confirm_label": confirm_label,
         "directive": directive,
         "message": (
-            f"Review the proposed update to {doc_id}: {clean_summary}. "
-            f"Nothing changes until you tap {confirm_label}."
+            runs_note(f"update {doc_id} with {clean_summary}")
+            if runs_now
+            else f"Review the proposed update to {doc_id}: {clean_summary}. "
+            f"Nothing changes until you tap {confirm_label} or reply yes."
         ),
     }
 

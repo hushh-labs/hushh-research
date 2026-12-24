@@ -32,7 +32,7 @@ export function calendarMailRequests(accounts: readonly Account[], lanes: readon
     const { mailbox, brief } = lane;
     const box = { account: mailbox.accountId, connection: mailbox.credentialId, address };
     checking ||= lane.updating && !brief;
-    incomplete ||= lane.error || Boolean(brief?.incomplete?.includes("attention") || brief?.scanPaused);
+    incomplete ||= Boolean(lane.error || brief?.incomplete?.includes("attention") || brief?.scanPaused);
     const tracked = tasks.filter(task => task.sourceAgent === "gmail" && task.mailFollowup?.account === box.account
       && task.mailFollowup.connection === box.connection);
     const pending = mailboxTasks(tracked, [box]).filter(row => row.task.status === "pending");
