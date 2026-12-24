@@ -23,6 +23,7 @@ from typing import Any
 import httpx
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 
+from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.gmail_receipt_scanner import format_local_timestamp
 from hushh_mcp.services.gmail_receipts_service import (
     _GMAIL_COMPOSE_SCOPE,
@@ -141,7 +142,10 @@ class GmailLabelsDraftsSettingsService:
             row = await pod_creds.read_login(self._gmail._fetch_connection_row, user_id=user_id)
         else:
             row = await asyncio.to_thread(self._gmail._fetch_connection_row, user_id=user_id)
-        if not row or self._gmail._derive_connection_state(row) != "connected":
+        state = self._gmail._derive_connection_state(row) if row else "not_connected"
+        if state == "needs_reauth":
+            raise _err("GMAIL_REAUTH_REQUIRED", "Reconnect Gmail in Connections to continue.")
+        if not row or state != "connected":
             raise _err("GMAIL_NOT_CONNECTED", "Connect Gmail in Connections first.")
         scopes = self._gmail._granted_scopes(row)
         if required_scope not in scopes:
@@ -169,7 +173,21 @@ class GmailLabelsDraftsSettingsService:
             if not isinstance(token, str) or not token:
                 raise _err("GMAIL_REAUTH_REQUIRED", "Reconnect Gmail in Connections to continue.")
             return token
-        token, refreshed_row = await self._gmail._ensure_access_token(user_id=user_id)
+        try:
+            token, refreshed_row = await self._gmail._ensure_access_token(user_id=user_id)
+        except GmailMetadataError as exc:
+            # The agent's own login reports a value-free code: keep the cause it names.
+            if exc.code == "reconnect_required":
+                raise _err(
+                    "GMAIL_REAUTH_REQUIRED", "Reconnect Gmail in Connections to continue."
+                ) from None
+            if exc.code == "connect_required":
+                raise _err("GMAIL_NOT_CONNECTED", "Connect Gmail in Connections first.") from None
+            raise _err(
+                "GMAIL_PROVIDER_UNAVAILABLE",
+                "Gmail is temporarily unavailable. Please try again.",
+                503,
+            ) from None
         if (
             not isinstance(token, str)
             or not token
@@ -220,10 +238,20 @@ class GmailLabelsDraftsSettingsService:
             raise _err("GMAIL_NOT_FOUND", "That Gmail item could not be found.", 404)
         if resp.status_code == 409:
             raise _err("GMAIL_CONFLICT", "A Gmail item with that name already exists.", 409)
+        if resp.status_code == 429 or resp.status_code >= 500:
+            # A refused request changed nothing; a server error on a write proves nothing.
+            unconfirmed = method != "GET" and resp.status_code >= 500
+            raise _err(
+                "GMAIL_PROVIDER_UNAVAILABLE",
+                "Gmail did not confirm this change. Check it in Gmail before trying again."
+                if unconfirmed
+                else "Gmail is temporarily unavailable. Please try again.",
+                resp.status_code,
+            )
         if not 200 <= resp.status_code < 300:
             raise _err(
                 "GMAIL_API_ERROR",
-                f"Gmail returned HTTP {resp.status_code} for this request.",
+                "Gmail couldn't complete that request.",
                 resp.status_code,
             )
         if resp.status_code == 204 or (not resp.content and method == "DELETE"):

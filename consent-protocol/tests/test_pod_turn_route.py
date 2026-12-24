@@ -1496,3 +1496,47 @@ async def test_the_turn_and_the_memory_doors_refuse_a_sessionless_local_token_al
             "message": "an app-role session is required",
         }
     )
+
+
+@pytest.mark.parametrize("streamed", [True, False])
+async def test_revoking_a_device_ends_its_direct_turn(
+    enabled, monkeypatch, local_authority, streamed
+):
+    import asyncio
+
+    token, _ = await local_authority["admit"]("tdv_app_lost", "web")
+    running, ended = asyncio.Event(), asyncio.Event()
+
+    async def _run(*_args, **_kwargs):
+        running.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.set()
+
+    monkeypatch.setattr(pod_turn, "_run_direct_turn", _run)
+
+    async def ask():
+        if not streamed:
+            return await pod_turn.pod_turn_route(
+                payload=_payload(), x_consent_token=None, authorization=f"Bearer {token}"
+            )
+        payload = PodTurnRequest(
+            message="hello", runtime_provider="puppy", puppy_device_id="tdv_mac"
+        )
+        response = await pod_turn.pod_turn_stream_route(payload, authorization=f"Bearer {token}")
+        return "".join([str(frame) async for frame in response.body_iterator])
+
+    turn = asyncio.create_task(ask())
+    try:
+        await asyncio.wait_for(running.wait(), 5)
+        await local_authority["authority"].revoke_subject("tdv_app_lost")
+        await asyncio.wait_for(ended.wait(), 2)
+        if streamed:
+            assert "event: done" not in await asyncio.wait_for(turn, 2)
+        else:
+            with pytest.raises(HTTPException) as refused:
+                await asyncio.wait_for(turn, 2)
+            assert refused.value.status_code == 403
+    finally:
+        turn.cancel()

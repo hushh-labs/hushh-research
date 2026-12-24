@@ -79,14 +79,20 @@ export function hasExplicitMemoryOrDeleteAsk(text: string): boolean {
 
 /** What became of an owner's request to forget something. Null markdown: it was not saved. */
 export type MemoryRemovalResult = {
+  /** The chat that asked. */
+  conversationId: string;
   clear: boolean;
   /** The owner's words that asked for it, and the pages the rewrite says they were about. */
   request: string; removalPages: readonly string[];
   previousMarkdown: string; markdown: string | null;
+  /** Why it was not saved: a code, never shown as it is. */
+  failure?: { code: string; retrying: boolean };
 };
 
 const asksToForget = (message: ChatMemoryMessage) =>
   message.role === "user" && forgetRequest(message.content) !== null;
+const byConversation = (messages: readonly ChatMemoryMessage[]) =>
+  [...new Set(messages.map(message => message.conversationId))].map(id => messages.filter(message => message.conversationId === id));
 const clearlyAsksToForget = (message: ChatMemoryMessage) =>
   message.role === "user" && forgetRequest(message.content) === "clear";
 
@@ -166,6 +172,8 @@ export function createChatMemoryRuntime(deps: {
   onV2Saved?: (input: { previousMarkdown: string; markdown: string; changedPages: readonly string[] }) => Promise<void>;
   /** v2: the owner asked One to forget something, and this is what became of it. */
   onV2Removal?: (result: MemoryRemovalResult) => Promise<void>;
+  /** v2: a clear request to forget is being carried out in this chat. Returns what ends it. */
+  onV2RemovalStarted?: (conversationId: string) => () => void;
   tokenThreshold?: number; idleMs?: number; maxTokens?: number;
 }) {
   let pending = emptyPending();
@@ -186,6 +194,10 @@ export function createChatMemoryRuntime(deps: {
   let backsOff = false;
   // Removals not to report as failed: saved already, or reported once and still being retried.
   const settledRemovals = new Set<string>();
+  /** Told "will try again", so they are owed the outcome. */
+  const promisedRetries = new Set<string>();
+  /** Removals the chat shows as running, until the owner is told or nothing more will be said. */
+  const shownRemovals = new Set<{ conversationId: string; end: () => void; reporting: boolean }>();
   let rewriteAbort: AbortController | null = null;
   let inFlightConversations = new Set<string>();
   let runningReason: ChatMemoryTrigger = "idle";
@@ -284,6 +296,10 @@ export function createChatMemoryRuntime(deps: {
     const messageCount = pending.messages.length, requestCount = pending.requests.length;
     const previousGeneration = pending.editGeneration;
     if (pending.editGeneration !== checkpoint.editGeneration) {
+      // The owner edited memory by hand, so nothing waiting is tried again.
+      reportFailedRemoval(pending.messages.filter(message =>
+        !checkpoint.conversations[message.conversationId]?.includes(message.id) &&
+        (promisedRetries.has(key(message)) || !settledRemovals.has(key(message)))), "MEMORY_EDITED_BY_OWNER", false);
       pending.withdrawn = [...new Set([...pending.withdrawn, ...pending.messages.map(key)])];
       pending.messages = [];
       pending.editGeneration = checkpoint.editGeneration;
@@ -463,12 +479,39 @@ export function createChatMemoryRuntime(deps: {
     return { ok: false, reason: "conflict" };
   }
 
-  /** A clear request to forget that did not reach the saved memory. */
-  function reportFailedRemoval(messages: readonly ChatMemoryMessage[]): void {
-    const untold = messages.filter(message => clearlyAsksToForget(message) && !settledRemovals.has(key(message)));
-    if (!untold.length || !backsOff || !current()) return;
-    for (const message of untold) settledRemovals.add(key(message));
-    void deps.onV2Removal?.({ clear: true, request: "", removalPages: [], previousMarkdown: "", markdown: null }).catch(() => undefined);
+  /** Not for "maybe", which may not be about memory, nor for a retry, which may end without a word. */
+  function showRemovals(messages: readonly ChatMemoryMessage[]): void {
+    const asks = messages.filter(message => clearlyAsksToForget(message) && !settledRemovals.has(key(message)));
+    for (const conversationId of new Set(asks.map(message => message.conversationId))) {
+      if ([...shownRemovals].some(shown => shown.conversationId === conversationId && !shown.reporting)) continue;
+      const end = deps.onV2RemovalStarted?.(conversationId);
+      if (end) shownRemovals.add({ conversationId, end, reporting: false });
+    }
+  }
+  function endShownRemovals(which: (shown: { reporting: boolean }) => boolean = () => true): void {
+    for (const shown of [...shownRemovals].filter(which)) { shownRemovals.delete(shown); shown.end(); }
+  }
+  /** Not awaited: the next message must not wait for the private agent to answer. */
+  function reportRemoval(result: MemoryRemovalResult): void {
+    const shown = [...shownRemovals].find(item => item.conversationId === result.conversationId && !item.reporting);
+    if (shown) shown.reporting = true;
+    void Promise.resolve(deps.onV2Removal?.(result)).catch(() => undefined)
+      .finally(() => endShownRemovals(item => item === shown));
+  }
+
+  /** Requests to forget that did not reach the saved memory. True when the owner is told. */
+  function reportFailedRemoval(messages: readonly ChatMemoryMessage[], code: string, retrying = true): boolean {
+    // The owner was told it would be tried again, so giving up is news.
+    const untold = messages.filter(message => asksToForget(message) && !(retrying && settledRemovals.has(key(message))));
+    if (!untold.length || !backsOff || !current()) return false;
+    for (const message of untold) {
+      settledRemovals.add(key(message));
+      if (retrying) promisedRetries.add(key(message)); else promisedRetries.delete(key(message));
+    }
+    for (const asks of byConversation(untold))
+      reportRemoval({ conversationId: asks[0]!.conversationId, clear: asks.some(clearlyAsksToForget),
+        request: asks.map(message => message.content).join("\n"), removalPages: [], previousMarkdown: "", markdown: null, failure: { code, retrying } });
+    return true;
   }
 
   async function consolidate(reason: ChatMemoryTrigger): Promise<boolean> {
@@ -509,6 +552,7 @@ export function createChatMemoryRuntime(deps: {
         rerun ||= !snapshot.coversWindow;
         return false;
       }
+      if (format === "v2") showRemovals(snapshot.messages);
       const currentAbort = new AbortController();
       rewriteAbort = currentAbort;
       inFlightConversations = new Set(snapshot.messages.map(message => message.conversationId));
@@ -580,7 +624,7 @@ export function createChatMemoryRuntime(deps: {
           // then is the batch given up, so it cannot hold back newer messages.
           if (v2Rejections < 2) continue;
           rejectedRuns += 1;
-          if (rejectedRuns < MAX_REJECTED_RUNS) throw new Error("Memory rewrite was not usable.");
+          if (rejectedRuns < MAX_REJECTED_RUNS) throw new Error(`MEMORY_REWRITE_REJECTED:${verdict.reason.split(":")[0]}`);
           nextMarkdown = currentMarkdown;
           dropped = verdict.reason;
         } else {
@@ -606,11 +650,12 @@ export function createChatMemoryRuntime(deps: {
         beforeEffect: assertCurrent });
       await assertCurrent();
       if (result.conflict) continue;
-      if (!result.success) { reportFailedRemoval(pending.messages); return false; }
+      if (!result.success) { reportFailedRemoval(pending.messages, "MEMORY_NOT_SAVED"); return false; }
       rejectedRuns = 0;
       if (dropped) {
-        reportFailedRemoval(snapshot.messages);
-        deps.onV2Dropped?.(dropped);
+        // Its notice says "say remember to try again", which is the wrong advice after a request to forget.
+        if (!reportFailedRemoval(snapshot.messages, `MEMORY_REWRITE_REJECTED:${dropped.split(":")[0]}`, false))
+          deps.onV2Dropped?.(dropped);
       } else {
         for (const message of snapshot.messages.filter(asksToForget)) settledRemovals.add(key(message));
       }
@@ -620,11 +665,12 @@ export function createChatMemoryRuntime(deps: {
           await deps.onV2Saved({ previousMarkdown: currentMarkdown, markdown: nextMarkdown, changedPages })
             .catch(() => undefined);
         }
-        // Not awaited: the next message must not wait for the private agent to answer.
-        const asks = snapshot.messages.filter(asksToForget);
-        if (!dropped && asks.length)
-          void deps.onV2Removal?.({ clear: asks.some(clearlyAsksToForget),
-            request: asks.map(message => message.content).join("\n"), removalPages, previousMarkdown: currentMarkdown, markdown: nextMarkdown }).catch(() => undefined);
+        const chats = byConversation(snapshot.messages.filter(asksToForget));
+        if (!dropped) for (const asks of chats)
+          reportRemoval({ conversationId: asks[0]!.conversationId, clear: asks.some(message => promisedRetries.delete(key(message)) || clearlyAsksToForget(message)),
+            // The rewrite does not say which chat a page was about, so with two chats it vouches for neither.
+            request: asks.map(message => message.content).join("\n"), removalPages: chats.length === 1 ? removalPages : [],
+            previousMarkdown: currentMarkdown, markdown: nextMarkdown });
       } else if (deps.onConsolidated && (markdownChanged || reason === "remember")) {
         try {
           await deps.onConsolidated({
@@ -646,7 +692,7 @@ export function createChatMemoryRuntime(deps: {
       rerun ||= !snapshot.coversWindow;
       return true;
     }
-    reportFailedRemoval(pending.messages);
+    reportFailedRemoval(pending.messages, "MEMORY_CHANGED_ELSEWHERE");
     return false;
   }
 
@@ -692,10 +738,11 @@ export function createChatMemoryRuntime(deps: {
         retryAt = Date.now() + Math.min(MAX_RETRY_MS, backoffBaseMs * 2 ** (failures - 1));
       }
       if (current()) console.warn("[ChatMemory] rewrite_not_committed");
-      reportFailedRemoval(pending.messages);
+      reportFailedRemoval(pending.messages, error instanceof Error ? error.message : "");
       throw error;
     }).finally(() => {
       running = null;
+      endShownRemovals(shown => !shown.reporting);
       // A failed explicit/token run must not consume its one idle retry.
       if (current() && pending.messages.length && !timer) {
         scheduleIdle(Math.max(deps.idleMs ?? DEFAULT_CHAT_MEMORY_IDLE_MS, retryAt - Date.now()));
@@ -782,6 +829,7 @@ export function createChatMemoryRuntime(deps: {
 
   function clear(): void {
     disposed = true;
+    endShownRemovals();
     rewriteAbort?.abort(); rewriteAbort = null;
     inFlightConversations = new Set();
     withdrawnConversations.clear();

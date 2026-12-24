@@ -426,6 +426,8 @@
     "496_calendar_booking_short_links.sql",
     "497_gmail_request_monitor_grant.sql",
     "498_calendar_followup_same_subject_mail.sql",
+    "500_one_signup_campaign_attributions.sql",
+    "501_one_signup_campaign_attributions_erasure_safe.sql",
     "501_consent_history_cleared_at.sql"
   ],
   "environment_overlays": {
@@ -612,7 +614,9 @@
       "468_browser_credential_fill_authority.sql",
       "489_one_location_circle_trip_duration_720h.sql",
       "497_gmail_request_monitor_grant.sql",
-      "498_calendar_followup_same_subject_mail.sql"
+      "498_calendar_followup_same_subject_mail.sql",
+      "500_one_signup_campaign_attributions.sql",
+      "501_one_signup_campaign_attributions_erasure_safe.sql"
     ],
     "pkm": [
       "030_pkm_cutover.sql",
@@ -919,6 +923,8 @@
     "497_gmail_request_monitor_grant.sql": "rollback/497_gmail_request_monitor_grant.rollback.sql",
     "498_calendar_followup_same_subject_mail.sql": "rollback/498_calendar_followup_same_subject_mail.rollback.sql",
     "499_feed_attention_settings.sql": "rollback/499_feed_attention_settings.rollback.sql",
+    "500_one_signup_campaign_attributions.sql": "rollback/500_one_signup_campaign_attributions.rollback.sql",
+    "501_one_signup_campaign_attributions_erasure_safe.sql": "rollback/501_one_signup_campaign_attributions_erasure_safe.rollback.sql",
     "501_consent_history_cleared_at.sql": "rollback/501_consent_history_cleared_at.rollback.sql"
   }
 }

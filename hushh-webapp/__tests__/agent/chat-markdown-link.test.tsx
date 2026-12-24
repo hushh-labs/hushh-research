@@ -25,6 +25,9 @@ describe("ChatMarkdownLink", () => {
     const link = screen.getByRole("link", { name: "Profile" });
     expect(link).toHaveAttribute("href", "/one/profile?profile_pane=1");
     expect(link).not.toHaveAttribute("target", "_blank");
+    // Without a page reload, which would lock the vault.
+    expect(fireEvent.click(link)).toBe(false);
+    expect(push).toHaveBeenCalledExactlyOnceWith("/one/profile?profile_pane=1");
   });
 
   it("routes same-origin absolute links without a page reload", () => {
@@ -85,6 +88,8 @@ describe("chat link policy", () => {
     expect(classifyChatHref("mailto:maya@example.org")).toBe("mailto");
     expect(classifyChatHref("tel:+16505550142")).toBe("tel");
     expect(classifyChatHref("/one/profile")).toBe("internal");
+    expect(classifyChatHref("/one/files?folder=personal-wiki&from=https://example.com//a")).toBe("internal");
+    expect(classifyChatHref("https://example.com//a")).toBe("external");
     expect(classifyChatHref("#am-r1-fn-1")).toBe("anchor");
     for (const hostile of [
       "javascript:alert(1)",
@@ -97,6 +102,16 @@ describe("chat link policy", () => {
       "file:///etc/passwd",
       "//evil.example.com",
       "/\\evil.example.com",
+      "/.//evil.example.com/login",
+      "/a/..//evil.example.com",
+      "/.\\\\evil.example.com",
+      "/a/..\\/evil.example.com",
+      "/%2e//evil.example.com",
+      "/a/%2E%2e//evil.example.com",
+      "/.%2f/evil.example.com",
+      "/%2Fevil.example.com",
+      "/%5Cevil.example.com",
+      "/.//evil.example.com/..%2f..%2flogin",
       "",
     ]) {
       expect(classifyChatHref(hostile), hostile).toBe("unsafe");
