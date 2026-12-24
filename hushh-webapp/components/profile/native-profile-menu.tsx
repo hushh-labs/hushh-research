@@ -22,7 +22,7 @@ export function projectNativeProfileMenu(name: string, email: string | null, rea
     ...groups.map(group => ({ id: group.id, title: group.title, rows: group.entries.map(entry => ({
       id: entry.id, label: entry.label, symbol: entry.symbol, chevron: true,
       ...("destructive" in entry ? { destructive: entry.destructive } : {}),
-      ...("localOnly" in entry ? { trailing: "Local" } : {}), enabled: ready,
+      ...(entry.trailing ? { trailing: entry.trailing } : {}), enabled: ready,
     })) })),
   ], actions: { rows, open: () => undefined, close: onClose } };
 }

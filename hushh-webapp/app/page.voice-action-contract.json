@@ -52,7 +52,7 @@
         "slot_schema": {
           "deferred_action_id": {
             "type": "string",
-            "enum": ["auth.sign_in_google", "auth.sign_in_apple"]
+            "enum": ["auth.sign_in_google", "auth.sign_in_apple", "auth.sign_in_microsoft"]
           }
         },
         "workflow_steps": [
@@ -70,7 +70,7 @@
             "type": "choice",
             "label": "Choose a sign-in provider",
             "failure_behavior": "stop",
-            "action_ids": ["auth.sign_in_google", "auth.sign_in_apple"],
+            "action_ids": ["auth.sign_in_google", "auth.sign_in_apple", "auth.sign_in_microsoft"],
             "carry_explicit_choice": true,
             "requires_fresh_context": true
           }

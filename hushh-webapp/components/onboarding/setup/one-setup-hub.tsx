@@ -89,7 +89,7 @@ import { ValueFirstA2uiOnboarding } from "./value-first-a2ui-onboarding";
  *
  * Silently provisions default Private Sandbox + managed Gemini Helium in the
  * background while keeping custom hosting / Own Cloud / BYOK one quiet tap away
- * via "Advanced hosting". Preserves every security, phone verification, and
+ * via "Hosting settings". Preserves every security, phone verification, and
  * mandatory Vault Lock boundary.
  */
 export function OneSetupHub() {
@@ -123,6 +123,8 @@ export function OneSetupHub() {
   const handleUpdateDraft = useCallback(
     (patch: Partial<ValueFirstOnboardingDraft>) => {
       const next = updateValueFirstOnboardingDraft(ownerId, patch);
+      // Finish can run in the same tap that records the last choice.
+      draftRef.current = next;
       setDraft(next);
     },
     [ownerId],
@@ -174,11 +176,11 @@ export function OneSetupHub() {
       memoryImportDraft.current = null;
       return true;
     }
-    if (draftRef.current.step === "connectors") {
-      handleUpdateDraft({ step: "style" });
+    if (draftRef.current.step === "style") {
+      handleUpdateDraft({ step: "connectors" });
       return true;
     }
-    if (draftRef.current.step === "style") {
+    if (draftRef.current.step === "connectors") {
       handleUpdateDraft({ step: "name" });
       return true;
     }
@@ -589,7 +591,7 @@ export function OneSetupHub() {
     (typeof PreVaultUserStateService.markOneRuntimeChoice === "function" ||
       runtimeChoiceComplete);
 
-  const canFinishStep3 =
+  const canFinishSetup =
     !dismissing &&
     phoneVerified &&
     !byokKeyRequired &&
@@ -600,7 +602,7 @@ export function OneSetupHub() {
     title: memoryImportOpen ? "Import memory" : "Set up One",
     purpose: memoryImportOpen
       ? "Optionally bring memory from another AI. Copy the prompt, paste its reply, then Finish setup or Skip."
-      : "Guided setup for One: choose a name, pick your conversation style, connect optional apps, and finish setup.",
+      : "Guided setup for One: choose a name, connect optional apps, pick your conversation style, and finish setup.",
     actions: dismissing
       ? []
       : memoryImportOpen
@@ -619,7 +621,7 @@ export function OneSetupHub() {
               purpose: "Continue without importing this draft.",
             },
           ]
-        : canFinishStep3
+        : canFinishSetup
           ? [
               {
                 id: "master_ack",
@@ -679,7 +681,7 @@ export function OneSetupHub() {
         !(await hasStoredAiKey(ownerId, vaultKey, vaultOwnerToken))
       ) {
         throw new Error(
-          "Your selected AI key was not saved. Open Advanced hosting to update it.",
+          "Your selected AI key was not saved. Open Hosting settings to update it.",
         );
       }
 
@@ -757,7 +759,7 @@ export function OneSetupHub() {
       notifyGeminiRuntimeConfigurationChanged(ownerId);
 
       // Prepare tailored Turn-1 Suggested Prompts for Home Chat based on
-      // connected apps and Step 3 selections.
+      // connected apps and the ones they chose to connect.
       const connectedForPrompts = [
         ...connectedCapabilityIds,
         ...activeDraft.selectedConnectors,
@@ -1166,16 +1168,19 @@ export function OneSetupHub() {
             onRetryProvisioning={() =>
               void ensureDefaultPrivateSandboxProvisioned()
             }
-            canFinish={canFinishStep3}
+            canFinish={canFinishSetup}
             finishing={dismissing}
-            onFinish={() => void handleMasterAck("")}
+            onFinish={() => handleMasterAck("")}
             onOpenMemoryImport={() => {
               if (ownerId) setMemoryImportOwner(ownerId);
             }}
             onNavigateConnector={(href) => {
               router.push(href);
             }}
-            initialContactsAvailable={initialContacts.ownerId === ownerId}
+            initialContactsAvailable={
+              initialContacts.ownerId === ownerId &&
+              initialContacts.source !== "none"
+            }
             initialContactsStatus={initialContacts.status}
             initialContactsConnectedCount={
               initialContacts.result?.autoConnectedCount ?? 0

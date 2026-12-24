@@ -3,6 +3,7 @@ import { clearAgentChatHistoryCache } from "@/lib/agent/agent-chat-history-cache
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { useVoiceSessionStore } from "@/lib/one-voice/session-store";
 import * as connections from "@/lib/connections/google-connect-in-place";
+import * as watchdog from "@/lib/agent/chat-finalization-watchdog";
 import result from "../../../consent-protocol/tests/fixtures/calendar/chat_proposal_result.json";
 import { calendarChatStream as sse } from "../fixtures/calendar-chat-stream";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -21,6 +22,8 @@ import { reduceChatOnboarding } from "@/lib/agent/chat-onboarding/chat-onboardin
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import type { ChatMemoryMessage } from "@/lib/agent/chat-memory-runtime";
+import { WAKE_LINE_FIRST } from "@/lib/agent/use-rotating-wake-line";
+import { AGENT_WAKE_MESSAGES } from "@/lib/boot/boot-sequence";
 import { calendarDaySearchRequest } from "@/lib/calendar/calendar-day-search-request";
 
 beforeEach(() => resetCalendarChatFixture());
@@ -264,6 +267,55 @@ it.each([
     vi.unstubAllEnvs();
   }
 }, 15000);
+
+it("keeps waiting for the answer when it takes longer than the finalize timer after a tool", async () => {
+  vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+  const createWatchdog = watchdog.createChatFinalizationWatchdog;
+  vi.spyOn(watchdog, "createChatFinalizationWatchdog")
+    .mockImplementation(options => createWatchdog({ ...options, timeoutMs: 150 }));
+  let channel!: ReadableStreamDefaultController<Uint8Array>;
+  const encoder = new TextEncoder();
+  const push = (event: string, payload: unknown) => act(() => {
+    channel.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
+  });
+  const pause = () => act(() => new Promise<void>(resolve => setTimeout(resolve, 450)));
+  vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+    if (path === "agent-chat/capabilities") return Response.json({
+      nativeAdkChatVersion: 1, nativeLocationChatReview: true, nativeLocationChatConversation: true,
+    });
+    if (path !== "agent-chat") return Response.json({});
+    const { threadId } = JSON.parse(String(init?.body));
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        channel = controller;
+        controller.enqueue(encoder.encode(`event: start\ndata: ${JSON.stringify({ sessionId: threadId })}\n\n`));
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+  });
+  try {
+    workspace();
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "What's in my inbox?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(channel).toBeDefined());
+    // The server announces a tool before it repeats the text of the step that called it.
+    const tool = { label: "ask_email_agent", callId: "mail", tool: "ask_email_agent" };
+    const lead = { author: "one", content: { parts: [{ text: "Let me check your inbox." }] } };
+    push("message", { ...lead, id: "lead-partial", partial: true });
+    push("activity", { ...tool, phase: "start" });
+    push("message", { ...lead, id: "lead" });
+    await screen.findByText("Let me check your inbox.", { exact: false });
+    push("activity", { ...tool, phase: "result" });
+    await pause();
+    expect(screen.getByRole("button", { name: "Stop One" })).toBeVisible();
+    push("message", { id: "answer", author: "one", content: { parts: [{ text: "You have 3 urgent emails." }] } });
+    await screen.findByText("You have 3 urgent emails.", { exact: false });
+    // A stream that stalls after the real answer still ends on its own.
+    await pause();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop One" })).toBeNull());
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 15_000);
 
 it.each(["first answer", "retry", "new chat", "new owner", "manual rename", "rename receipt", "stale receipt", "cross-chat rename", "token renewal"] as const)(
   "saves a reviewed draft title only on its first successful answer (%s)",
@@ -521,14 +573,25 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
   });
 
   it.each([
-    ["opening", "connecting", "Connecting"],
+    ["opening", "connecting", "wake lineup"],
     ["done", "answering", "Done"],
     ["milestone", "milestone", "Done"],
-  ] as const)("shows the %s moment as the %s pose with one %s label", async (moment, pose, label) => {
+  ] as const)("shows the %s moment as the %s pose with one %s label", async (moment, pose, expected) => {
     fixture.presenceMoments = { opening: moment === "opening", done: moment === "done", milestone: moment === "milestone" };
     const view = workspace();
     const avatar = () => view.container.querySelector("[data-agent-chat-one-profile-trigger] [data-one-presence-state]");
     await waitFor(() => expect(avatar()).toHaveAttribute("data-one-presence-state", pose));
+    const wakeLines = new Set<string>([WAKE_LINE_FIRST, ...AGENT_WAKE_MESSAGES.slice(1)]);
+    const label = expected === "wake lineup"
+      ? await waitFor(() => {
+          const pill = view.container.querySelector("[data-agent-chat-identity-pill]");
+          expect(pill).toHaveAttribute("data-agent-state", "starting");
+          const statusId = pill?.getAttribute("aria-describedby");
+          const text = statusId ? document.getElementById(statusId)?.textContent?.trim() ?? "" : "";
+          expect(wakeLines.has(text)).toBe(true);
+          return text;
+        })
+      : expected;
     expect(await screen.findAllByText(label)).toHaveLength(1);
     // The label is the header's job. The transcript carries no status text.
     const transcript = view.container.querySelector("[data-one-transcript-viewport]");

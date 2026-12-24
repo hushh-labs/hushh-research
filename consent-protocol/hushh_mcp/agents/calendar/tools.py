@@ -650,7 +650,7 @@ async def _run_calendar_read(
                     private_attendees = projected.get("private_attendees") or []
                     if private_attendees and "attendee_visibility_note" not in projected:
                         projected["attendee_visibility_note"] = _attendee_visibility_note(
-                            private_attendees
+                            projected["attendee_availability"]
                         )
                 return projected
             if shared_accounts:
@@ -1050,6 +1050,28 @@ def _creator_email(event: dict[str, Any]) -> str | None:
 _ACCOUNT_READ_TIMEOUT_SECONDS = 15.0
 
 
+_RECONNECT_CALENDAR_REASONS = frozenset(
+    {
+        "calendar_reauthorization_required",
+        "google_reauthorization_required",
+        "calendar_not_connected",
+        "google_not_connected",
+        "needs_reauth",
+    }
+)
+
+
+def _unread_accounts_note(unread: list[tuple[str, str | None]]) -> str:
+    """Which accounts are missing from a schedule, and what the owner can do about each."""
+    parts = [
+        f"{name} was not checked because it needs to be reconnected."
+        if reason in _RECONNECT_CALENDAR_REASONS
+        else f"{name} could not be read just now. Offer to try again."
+        for name, reason in unread
+    ]
+    return " ".join([*parts, "Say so, and never call the whole schedule free or empty."])
+
+
 async def _events_across_accounts(
     tool_context: ToolContext,
     user_id: str,
@@ -1065,7 +1087,12 @@ async def _events_across_accounts(
     async def read(account: dict[str, Any]) -> dict[str, Any]:
         account_id = account["account_id"]
         if account.get("status") != "connected":
-            return {"account_id": account_id, "status": "unavailable", "events": []}
+            return {
+                "account_id": account_id,
+                "status": "unavailable",
+                "reason_code": "calendar_reauthorization_required",
+                "events": [],
+            }
         try:
             async with asyncio.timeout(_ACCOUNT_READ_TIMEOUT_SECONDS):
                 calendar = (
@@ -1097,8 +1124,11 @@ async def _events_across_accounts(
                 "status": "unavailable",
                 "events": [],
             }
-            if exc.reason_code:
-                entry["reason_code"] = exc.reason_code
+            reason = exc.reason_code or (
+                "calendar_reauthorization_required" if exc.status_code == 401 else None
+            )
+            if reason:
+                entry["reason_code"] = reason
             return entry
         return {
             "account_id": account_id,
@@ -1133,6 +1163,24 @@ async def _events_across_accounts(
             )
             continue
         results.append(raw)
+    unread = [
+        (str(account.get("account_email") or "one connected account"), result.get("reason_code"))
+        for account, result in zip(accounts, results, strict=True)
+        if result["status"] == "unavailable"
+    ]
+    if len(unread) == len(results):
+        # Nothing was read, so there is no schedule to report: never an empty "ok".
+        if all(reason in _RECONNECT_CALENDAR_REASONS for _, reason in unread):
+            raise GoogleConnectionError(
+                "Reconnect Calendar before checking your accounts.",
+                status_code=401,
+                reason_code="calendar_reauthorization_required",
+            )
+        raise GoogleConnectionError(
+            "None of the connected Calendar accounts answered",
+            status_code=503,
+            reason_code="calendar_unavailable",
+        )
     return {
         "status": "ok",
         "range_start": start_at,
@@ -1163,6 +1211,7 @@ async def _events_across_accounts(
             ),
         ),
         "complete": all(result["status"] == "checked" for result in results),
+        **({"coverage_note": _unread_accounts_note(unread)} if unread else {}),
         "note": "To change a meeting, list its account or select it in Schedule.",
     }
 
@@ -1677,13 +1726,25 @@ def _project_attendee_availability_local(
     return projected
 
 
-def _attendee_visibility_note(private_attendees: list[str]) -> str:
-    joined = ", ".join(private_attendees)
-    noun = "calendar is" if len(private_attendees) == 1 else "calendars are"
-    return (
-        f"Could not see busy times for {joined} because their {noun} private or not shared "
-        "with your Google Calendar account."
-    )
+def _attendee_visibility_note(attendees: list[dict[str, Any]]) -> str:
+    """Say why busy times are missing. A failed check is never called a private calendar."""
+    unseen = [a for a in attendees if a["status"] != "calendar_visible"]
+    failed = [a["email"] for a in unseen if a.get("reason") == "unavailable"]
+    private = [a["email"] for a in unseen if a.get("reason") != "unavailable"]
+    notes: list[str] = []
+    if private:
+        noun = "calendar is" if len(private) == 1 else "calendars are"
+        notes.append(
+            f"Could not see busy times for {', '.join(private)} because their {noun} private or "
+            "not shared with your Google Calendar account."
+        )
+    if failed:
+        noun = "calendar" if len(failed) == 1 else "calendars"
+        notes.append(
+            f"Could not check busy times for {', '.join(failed)} because their {noun} couldn't be "
+            "checked right now."
+        )
+    return " ".join(notes)
 
 
 async def calendar_availability(
@@ -1743,7 +1804,7 @@ async def calendar_availability(
             "private_attendees": private,
         }
         if private:
-            response["attendee_visibility_note"] = _attendee_visibility_note(private)
+            response["attendee_visibility_note"] = _attendee_visibility_note(projected_attendees)
         return response
 
     def _calendar_read_payload() -> dict[str, Any]:
@@ -1953,7 +2014,9 @@ async def calendar_free_slots(
             response["readable_attendees"] = readable
             response["private_attendees"] = private
             if private:
-                response["attendee_visibility_note"] = _attendee_visibility_note(private)
+                response["attendee_visibility_note"] = _attendee_visibility_note(
+                    projected_attendees
+                )
         if not include_calendars:
             response["calendar_list_note"] = (
                 "Checked your primary calendar because secondary calendar list access is not "

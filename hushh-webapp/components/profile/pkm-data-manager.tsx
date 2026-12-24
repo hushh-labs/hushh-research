@@ -815,7 +815,7 @@ export function PkmAccessConnectionDetailPanel({
               </p>
             </div>
             <ActionButton type="button" variant="danger" size="action" onClick={() => void onRevokeAccess(grant.scope, grant.requestId)}>
-              Revoke
+              Stop sharing
             </ActionButton>
           </div>
         ))}

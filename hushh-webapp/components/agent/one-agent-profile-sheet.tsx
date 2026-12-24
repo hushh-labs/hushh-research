@@ -9,6 +9,7 @@ import { RetainedSidePane } from "@/components/app-ui/retained-side-pane";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { humanizeToolBadge } from "@/components/app-ui/stream-progress-panel";
 import headerStyles from "@/components/app-ui/profile-pane-header-controls.module.css";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LiveMirrorPreview } from "@/components/profile/live-mirror-preview";
 import { SettingsGroup } from "@/components/app-ui/settings-ui";
@@ -921,67 +922,78 @@ function ApprovalActionRow({
   const primaryActions = (item.phoneActions ?? item.actions).slice(0, 2);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  return (
-    <div
-      data-testid={`one-approval-row-${item.id}`}
-      className="flex flex-col gap-2 px-3.5 py-3 text-left"
-    >
-      <div className="flex items-start gap-3">
-        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
-          <Icon className="size-4 shrink-0" aria-hidden="true" />
+  const canExpand = Boolean(item.description || item.href || primaryActions.length);
+  const summary = (
+    <>
+      <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+        <Icon className="size-4 shrink-0" aria-hidden="true" />
+      </span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <span className="block text-[13.5px] font-medium leading-[1.3] text-foreground">
+          {item.title}
         </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-medium leading-[1.3] text-foreground">
-            {item.title}
-          </p>
+        {item.sourceLabel ? (
+          <span className="mt-0.5 block text-[11px] font-medium text-muted-foreground">
+            {item.sourceLabel}
+          </span>
+        ) : null}
+      </span>
+      {canExpand && <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+    </>
+  );
+
+  return (
+    <Collapsible data-testid={`one-approval-row-${item.id}`} className="min-w-0 px-3">
+      {canExpand ? (
+        <CollapsibleTrigger className={styles.approvalSummary}>{summary}</CollapsibleTrigger>
+      ) : (
+        <div className={styles.approvalSummary}>{summary}</div>
+      )}
+      <CollapsibleContent className={styles.approvalDetails}>
+        <div className="flex min-w-0 flex-col gap-3 pb-3">
           {item.description ? (
-            <p className="mt-0.5 line-clamp-2 text-[12px] leading-[1.35] text-muted-foreground">
+            <p className="text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
               {item.description}
             </p>
           ) : null}
-          {item.sourceLabel ? (
-            <p className="mt-1 text-[11px] font-medium text-muted-foreground/80">
-              {item.sourceLabel}
-            </p>
+          {item.href && primaryActions.length === 0 ? (
+            <Link
+              href={item.href}
+              onClick={onNavigate}
+              className="inline-flex min-h-9 items-center justify-center gap-0.5 rounded-full bg-[color:var(--app-neutral-fill)] px-3 text-xs font-medium"
+            >
+              Review
+              <ChevronRight className="size-3.5" aria-hidden />
+            </Link>
+          ) : null}
+          {primaryActions.length > 0 ? (
+            <div className="grid auto-cols-fr grid-flow-col gap-2">
+              {primaryActions.map((action) => (
+                <button
+                  key={action.key}
+                  type="button"
+                  disabled={action.disabled || busyKey !== null}
+                  onClick={() => {
+                    setBusyKey(action.key);
+                    void Promise.resolve(action.run()).finally(() => setBusyKey(null));
+                  }}
+                  className={cn(
+                    "inline-flex min-h-9 min-w-0 items-center justify-center rounded-full px-3 py-1 [overflow-wrap:anywhere] text-[12px] font-medium transition-opacity duration-[120ms] disabled:opacity-50",
+                    action.tone === "success" || action.tone === "primary"
+                      ? "bg-[color:var(--app-accent)] text-white"
+                      : action.tone === "danger"
+                        ? "bg-destructive/10 text-destructive"
+                        : "bg-[color:var(--app-neutral-fill)] text-foreground",
+                  )}
+                >
+                  {action.label}
+                </button>
+              ))}
+            </div>
           ) : null}
         </div>
-        {item.href && primaryActions.length === 0 ? (
-          <Link
-            href={item.href}
-            onClick={onNavigate}
-            className="inline-flex min-h-8 shrink-0 items-center gap-0.5 rounded-full px-2 text-[12px] font-medium text-[color:var(--app-accent-deep)] hover:bg-foreground/[0.04] dark:text-[color:var(--app-accent-bright)]"
-          >
-            Review
-            <ChevronRight className="size-3.5" aria-hidden="true" />
-          </Link>
-        ) : null}
-      </div>
-      {primaryActions.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-end gap-1.5 pl-11">
-          {primaryActions.map((action) => (
-            <button
-              key={action.key}
-              type="button"
-              disabled={action.disabled || busyKey !== null}
-              onClick={() => {
-                setBusyKey(action.key);
-                void Promise.resolve(action.run()).finally(() => setBusyKey(null));
-              }}
-              className={cn(
-                "inline-flex h-8 items-center justify-center rounded-full px-3 text-[12px] font-medium transition-opacity duration-[120ms] disabled:opacity-50",
-                action.tone === "success" || action.tone === "primary"
-                  ? "bg-[color:var(--app-accent)] text-white"
-                  : action.tone === "danger"
-                    ? "bg-destructive/10 text-destructive"
-                    : "bg-[color:var(--app-neutral-fill)] text-foreground",
-              )}
-            >
-              {action.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -1025,7 +1037,7 @@ function OneApprovalsWorkspace({
               onClick={onNavigate}
               className="ui-text-trailing-action inline-flex min-h-11 items-center rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              Consent Center
+              Access
             </Link>
           }
           testId="one-approvals-group"
@@ -1130,6 +1142,7 @@ function OneProfileContent({
   if (open && tab === "approvals" && user && userId) {
     approvals = (
       <OneApprovalsWorkspace
+        key={userId}
         active={open && tab === "approvals"}
         onNavigate={() => onOpenChange(false)}
       />

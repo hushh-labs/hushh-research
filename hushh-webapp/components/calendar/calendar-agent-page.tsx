@@ -49,7 +49,7 @@ import {
   clearCalendarSetupOAuthReturn,
   markCalendarSetupOAuthReturn,
 } from "@/lib/calendar/calendar-oauth-journey";
-import { calendarDisconnectReview } from "@/lib/calendar/calendar-account-status";
+import { calendarConnection, calendarDisconnectReview } from "@/lib/calendar/calendar-account-status";
 import {
   GoogleCalendarService,
   type CalendarDisconnectReview,
@@ -233,10 +233,8 @@ export function CalendarAgentPage({
     }
   }, []);
 
-  const connected = Boolean(
-    (status?.connected === true && status.status !== "needs_reauth") ||
-    status?.accounts?.some(account => account.connected),
-  );
+  const connection = calendarConnection(status);
+  const { connected } = connection;
 
   useEffect(() => {
     onConnectionStateChange?.(connected);
@@ -653,10 +651,9 @@ export function CalendarAgentPage({
     : !status
       ? "Checking Calendar connection…"
       : connected
-        ? status.google_email?.trim()
-          ? `Connected as ${status.google_email.trim()}`
-          : "Account details unavailable"
-        : status.status === "needs_reauth"
+        ? [connection.email ? `Connected as ${connection.email}` : "Account details unavailable", connection.lapsedNote]
+          .filter(Boolean).join(" · ")
+        : connection.needsReconnect
           ? "Google authorization needs to be refreshed."
           : "One reads your schedule to help you plan.";
 
@@ -664,13 +661,13 @@ export function CalendarAgentPage({
     ? "Finishing connection"
     : connected
       ? "Connected"
-      : status?.status === "needs_reauth"
+      : connection.needsReconnect
         ? "Reconnect needed"
         : "Not connected";
   const permissionLabel = needsSchedulingReconnect
     ? "View events and availability with One."
     : "View availability and manage meetings with One.";
-  const needsReauth = status?.status === "needs_reauth";
+  const needsReauth = connection.needsReconnect;
   const checkingConnection = connectionPending || loading || (Boolean(user) && !status && !statusError);
   // Unknown connection evidence is a loading state, never a disconnected state.
   const showConnectHero = !connected && !checkingConnection && Boolean(status || !statusError);
@@ -889,6 +886,11 @@ export function CalendarAgentPage({
                     {connected ? (
                       <p className={`${presentationStyles.support} text-muted-foreground max-w-sm`}>
                         {permissionLabel}
+                      </p>
+                    ) : null}
+                    {connection.lapsedNote ? (
+                      <p className={`${presentationStyles.support} text-muted-foreground max-w-sm`}>
+                        {connection.lapsedNote}
                       </p>
                     ) : null}
                   </div>
