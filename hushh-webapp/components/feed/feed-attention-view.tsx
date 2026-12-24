@@ -494,21 +494,42 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     if (cursor && loadingMoreRef.current) return false;
     const generation = ++pageGeneration.current;
     const current = () => generation === pageGeneration.current && isCurrentRef.current();
-    const clampedLimit =
+    const wanted =
       typeof limit === "number" && Number.isFinite(limit) && limit >= 1
-        ? Math.min(FEED_ATTENTION_MAX_LIMIT, Math.floor(limit))
+        ? Math.floor(limit)
         : undefined;
+    const clampedLimit =
+      wanted !== undefined ? Math.min(FEED_ATTENTION_MAX_LIMIT, wanted) : undefined;
     if (cursor) {
       loadingMoreRef.current = true;
       setLoadingMore(true);
     }
     try {
-      const next = await FeedAttentionService.page(
-        { idToken: await getTokenRef.current(), isCurrent: current },
+      const scope = { idToken: await getTokenRef.current(), isCurrent: current };
+      let next = await FeedAttentionService.page(
+        scope,
         view,
         cursor,
         clampedLimit,
       );
+      // Preserve expanded server tails beyond one 50-row page while keeping each read <= 50.
+      while (
+        !cursor &&
+        wanted !== undefined &&
+        current() &&
+        next.next_cursor &&
+        (next.live?.length ?? 0) + next.items.length < wanted
+      ) {
+        const remaining = wanted - ((next.live?.length ?? 0) + next.items.length);
+        const more = await FeedAttentionService.page(
+          scope,
+          view,
+          next.next_cursor,
+          Math.min(FEED_ATTENTION_MAX_LIMIT, remaining),
+        );
+        if (!more.items.length || more.next_cursor === next.next_cursor) break;
+        next = { ...more, items: [...next.items, ...more.items] };
+      }
       if (!current()) return false;
       setPage(previous => cursor && previous?.view === view ? { ...next, items: [...previous.items, ...next.items] } : next);
       setFailed(false);
@@ -530,8 +551,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   refreshRef.current = refresh;
   const baseCap = Math.min(FEED_ATTENTION_MAX_LIMIT, page?.config?.act_today_cap ?? 5);
   const expandedLimit = useCallback((): number | undefined => {
-    const clamped = Math.min(FEED_ATTENTION_MAX_LIMIT, totalBudgetRef.current);
-    return clamped > baseCap ? clamped : undefined;
+    return totalBudgetRef.current > baseCap ? totalBudgetRef.current : undefined;
   }, [baseCap]);
   const handleResolved = useCallback((originView: AttentionView) => {
     if (originView !== viewRef.current) return;
@@ -544,8 +564,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     setTotalBudget(5);
     const reload = () => {
       if (!retired) {
-        const clamped = Math.min(FEED_ATTENTION_MAX_LIMIT, totalBudgetRef.current);
-        void refresh(null, clamped > 5 ? clamped : undefined);
+        void refresh(null, totalBudgetRef.current > 5 ? totalBudgetRef.current : undefined);
       }
     };
     const onPoll = () => {
@@ -596,14 +615,16 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   useEffect(() => retireDetail, [retireDetail]);
   const feedback = async (item: AttentionCase, operation: AttentionFeedback) => {
     if (busy) return;
+    const origin = view;
     setBusy(true);
     try {
       await FeedAttentionService.feedback({ idToken: await getToken(), isCurrent }, owner, item, operation);
-      if (isCurrent()) await refresh(null, expandedLimit());
+      // After a tab change, the active tab's own effect already owns its rows.
+      if (isCurrent() && viewRef.current === origin) await refresh(null, expandedLimit());
     } catch (error) {
       if (!isCurrent()) return;
       if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") selectLegacy();
-      else setFailed(true);
+      else if (viewRef.current === origin) setFailed(true);
     }
     finally { if (isCurrent()) setBusy(false); }
   };
