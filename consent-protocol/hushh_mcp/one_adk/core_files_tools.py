@@ -21,6 +21,7 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.approval_policy import runs_note, runs_when_asked
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.owner_style import (
     LANGUAGES,
@@ -513,7 +514,7 @@ def _default_core_file_markdown(
     if doc_id == "style.md":
         note_line = (
             standing_note
-            or "Lead with clear conclusions and prioritized action items, use scannable structure, and avoid filler."
+            or "Start multi-part briefs with a > [!NOTE] executive synthesis, anchor answers in governing principles, use scannable tables with bold lead-ins and labeled links, and close with prioritized next steps."
         )
         return (
             "# Style\n\n"
@@ -523,7 +524,10 @@ def _default_core_file_markdown(
             f"- Language: {lang_label}\n\n"
             "## Formatting & Punctuation\n"
             f"- Avoid em dashes: {avoid_em_dashes}\n"
-            f"- Standing note: {note_line}\n"
+            f"- Standing note: {note_line}\n\n"
+            "## Styling Core\n"
+            "- Default base: answer-first synthesis, governing principles before granular detail, separate-line headings, aligned scannable tables with bold lead-ins and labeled links, and prioritized next steps.\n"
+            "- Personalization wins: owner tone, length, language, punctuation, and edits here or in Settings always override this base.\n"
         )
     extra_note = f"\n- Standing note: {standing_note}" if standing_note else ""
     return (
@@ -532,8 +536,10 @@ def _default_core_file_markdown(
         f"You are {agent_name}, a discreet, loyal personal agent working exclusively for the person whose life you touch.\n"
         f"- Agent name: {agent_name}\n\n"
         "## Craft & Helpfulness\n"
-        "- Lead with clear conclusions, prioritized action items, and scannable structure.\n"
-        "- Avoid repeating details already visible on companion cards or adding robotic disclaimers.\n\n"
+        "- Lead immediately with clear conclusions, an answer-first > [!NOTE] executive synthesis on multi-part briefs, and prioritized next steps.\n"
+        "- Ground complex briefings and reports in governing principles, then organize detail into separate-line headings, scannable tables with bold lead-ins, and direct labeled links.\n"
+        "- Avoid repeating details already visible on companion cards or adding filler or robotic disclaimers.\n"
+        "- Styling core is a strong default base: owner tone, length, language, and standing preferences in Settings or soul.md always override it.\n\n"
         "## Voice & Style\n"
         f"- Tone: {tone_label}\n"
         f"- Response length: {length_label}\n"
@@ -663,10 +669,11 @@ async def propose_core_file_edit(
     summary: str,
     tool_context: ToolContext,
 ) -> dict[str, Any]:
-    """Prepare a confirmation-gated edit proposal for soul.md, identity.md, or style.md.
+    """Prepare an edit to soul.md, identity.md, or style.md.
 
-    Never edits memory.md (use add_to_pkm for durable owner facts) and never applies
-    changes directly until the owner confirms the staged review card.
+    Never edits memory.md (use add_to_pkm for durable owner facts). When the owner asked for
+    this edit in their own message the app saves it as your reply finishes. Otherwise a card
+    asks them first.
     """
     owner, err = _admit_core_files_owner(tool_context)
     if err is not None or owner is None:
@@ -712,6 +719,7 @@ async def propose_core_file_edit(
 
     proposal_id = f"corefile_{secrets.token_hex(12)}"
     confirm_label = f"Update {doc_id}"
+    runs_now = runs_when_asked(tool_context, "core_files.apply_edit")
     directive = {
         "kind": "action",
         "payload": {
@@ -722,11 +730,12 @@ async def propose_core_file_edit(
             "summary": clean_summary,
             "contentOrPatch": clean_content,
             "confirmLabel": confirm_label,
+            "needsConfirmation": not runs_now,
         },
     }
     tool_context.state[f"{STATE_PENDING_DIRECTIVE}:core_file_edit"] = directive
     return {
-        "status": "confirmation_required",
+        "status": "running_after_reply" if runs_now else "confirmation_required",
         "type": "core_file.edit_proposal",
         "proposal_id": proposal_id,
         "file_name": doc_id,
@@ -736,8 +745,10 @@ async def propose_core_file_edit(
         "confirm_label": confirm_label,
         "directive": directive,
         "message": (
-            f"Review the proposed update to {doc_id}: {clean_summary}. "
-            f"Nothing changes until you tap {confirm_label}."
+            runs_note(f"update {doc_id} with {clean_summary}")
+            if runs_now
+            else f"Review the proposed update to {doc_id}: {clean_summary}. "
+            f"Nothing changes until you tap {confirm_label} or reply yes."
         ),
     }
 

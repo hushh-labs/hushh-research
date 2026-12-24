@@ -72,6 +72,11 @@ import {
 import { ApiError, apiErrorCode } from "@/lib/services/api-client";
 import { settleMainLocationBatch } from "@/lib/agent/main-chat-location-batch";
 import { exactDirectSharePlans, exactDirectShareTargets, formatLocationClockTime, literalShareProposal, locationChoiceFromReply, locationConfirmActionLabel, locationDurationReply, locationPlanGroups, locationPlanSentence, locationReviewDecision, locationReviewText, locationTextPage, nextLocationTextPage, parseQuickAudienceReply, parseShareAudienceModeReply, sameDirectShareRecipients, stripUniqueMaskedPhone, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
+import { locationApprovalTier } from "@/lib/agent/approval-policy";
+import { AlwaysAllowToggle, AutoAllowedNote } from "@/components/agent/always-allow";
+import { isAlwaysAllowed } from "@/lib/agent/confirmation-tap-policy";
+import { locationYesNeedsTap } from "@/lib/agent/typed-confirmation";
+import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 
@@ -97,7 +102,7 @@ const titles: Record<MainLocationAction, string> = {
   sos_review: "SMS", sos_stop: "Stop SMS alert", sos_test: "Test SMS alert", emergency_share: "SMS alert", sms_contacts: "Emergency contacts",
   manage_circles: "Location Circles", manage_places: "Saved places", manage_ratings: "Place ratings", manage_contacts: "Find contacts", manage_settings: "Location settings", manage_links: "Public location links",
   enable_auto_approve: "Turn on automatic approval", disable_auto_approve: "Turn off automatic approval",
-  check_in: "Private check-in", nearby_check_in: "Nearby check-in", checkout_nearby: "Check out",
+  check_in: "Check in nearby", nearby_check_in: "Check in nearby", checkout_nearby: "Check out",
   view_self: "Your current location",
   sharing_history: "Location sharing history", forget_location_history: "Forget location history",
   set_geofence: "Arrival rule", manage_geofences: "Arrival rules", block_location_peer: "Remove from Location",
@@ -262,7 +267,6 @@ type PanelProps = {
     remainingProposals?: readonly MainLocationProposal[],
   ) => void;
   onContinuationChange?: (proposalId: string, context: MainLocationContinuation | null) => void;
-  claimEnable?: (proposalId: string) => boolean;
   claimDirectShare?: (proposal: MainLocationProposal) => DirectLocationShare | null;
   onFirstUse?: (proposal: MainLocationProposal) => Promise<boolean>;
   onOpenLocation?: () => void;
@@ -599,7 +603,7 @@ async function resolveExplicitCompanionAskAudience(
   return { targets: deduped, unmatched };
 }
 
-function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposal, companionProposals, ownerId, token, vaultKey, onUnlock, allowReview, onContinuationChange, claimEnable, claimDirectShare, onOpenLocation, afterSetup, isFreshProposal, onConversationReply, onConversationText, nearViewport, childConversation, firstObservation }: PanelProps & {
+function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposal, companionProposals, ownerId, token, vaultKey, onUnlock, allowReview, onContinuationChange, claimDirectShare, onOpenLocation, afterSetup, isFreshProposal, onConversationReply, onConversationText, nearViewport, childConversation, firstObservation }: PanelProps & {
   firstObservation: { settings: Awaited<ReturnType<typeof getLocationAccountSettings>>; observedAt: number } | null;
   nearViewport: boolean;
   childConversation: { onConversationText?: (text: string) => void; onConversationReply?: (handle: LocationConversationReply | null) => void };
@@ -966,19 +970,11 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         }
         if (proposal.action === "check_in" || proposal.action === "nearby_check_in") {
           if (!allowReview) { setStage("cancelled"); markInitialized(); return; }
-          if (proposal.action === "nearby_check_in") {
-            const settings = await preparationSettings(token).catch(() => null);
-            if (!stillCurrent(version)) return;
-            if (settings?.sharing_state === "off") { setStage("sharing-off"); markInitialized(); return; }
-            if (settings?.is_paused || readOneLocationControlState(ownerId).paused) { setStage("device-paused"); markInitialized(); return; }
-            setStage("check-in");
-            markInitialized();
-            return;
-          }
-          const settings = await preparationSettings(token);
+          const settings = await preparationSettings(token).catch(() => null);
           if (!stillCurrent(version)) return;
-          setStage(settings.sharing_state === "unset" ? "setup-offer" :
-            settings.sharing_state === "off" ? "sharing-off" : "check-in");
+          if (settings?.sharing_state === "off") { setStage("sharing-off"); markInitialized(); return; }
+          if (settings?.is_paused || readOneLocationControlState(ownerId).paused) { setStage("device-paused"); markInitialized(); return; }
+          setStage("check-in");
           markInitialized();
           return;
         }
@@ -2173,7 +2169,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         }
         if (tier3NotOnHussh.length > 0) {
           tierNotes.push(
-            `${tier3NotOnHussh.join(", ")} ${tier3NotOnHussh.length === 1 ? "isn’t" : "aren’t"} on Hussh yet — copy an invite link or create a temporary public link below.`,
+            `I couldn’t find ${tier3NotOnHussh.join(", ")} among people I can search. You can copy an invite link or create a temporary public link below.`,
           );
         }
         if (uncheckedPeople.length > 0) tierNotes.push(uncheckedPeopleNote(uncheckedPeople));
@@ -2346,7 +2342,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         : "";
       const uncheckedText = uncheckedPeople.length ? ` ${uncheckedPeopleNote(uncheckedPeople)}` : "";
       const tier3Text = tier3NotOnHussh.length
-        ? ` ${tier3NotOnHussh.join(", ")} ${tier3NotOnHussh.length === 1 ? "isn’t" : "aren’t"} on Hussh yet — copy an invite link below.`
+        ? ` I couldn’t find ${tier3NotOnHussh.join(", ")} among people I can search. You can copy an invite link below.`
         : tier2Matches.length === 0 && !uncheckedText
           ? ` You can send ${missingList} a temporary public link or copy an invite link below.`
           : "";
@@ -2410,11 +2406,18 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       });
     return () => { active = false; };
   }, [ownerId, unresolvedTierNamesKey]);
-  // Direct-in-words execution for unambiguous single-recipient stop commands (P18 / Row 77).
+  // Ending or shortening a share, or turning a request away, runs on the owner's own request.
+  // A new end time only counts once the prepared times show every share ending sooner.
+  const endsSmsAlert = selected.some((target) => Boolean(target.grant && isSmsTriggeredGrant(target.grant)));
+  const approvalFacts = { changes: plans ?? [], endsSmsAlert };
+  const [askedByItself, setAskedByItself] = useState(false);
+  const asksWithoutQuestion = intent.action === "ask" && isAlwaysAllowed(ownerId, "location.send_request");
+  const runsOnRequest = proposal.autoExecute === true && intent.action === proposal.action && !companionProposals?.length &&
+    (asksWithoutQuestion || (["stop", "decline", "set_duration"].includes(intent.action) &&
+      locationApprovalTier(intent, approvalFacts) === "auto_execute"));
   useEffect(() => {
     if (
-      proposal.autoExecute !== true ||
-      intent.action !== "stop" ||
+      !runsOnRequest ||
       stage !== "review" ||
       !allowReview ||
       !plans?.length ||
@@ -2426,9 +2429,10 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       return;
     }
     autoStopExecutedRef.current = true;
+    if (asksWithoutQuestion) setAskedByItself(true);
     void withPending((version) => commit(version));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allowReview, busy, error, intent.action, plans, proposal.autoExecute, stage, staleReview]);
+  }, [allowReview, busy, error, plans, runsOnRequest, stage, staleReview]);
   useEffect(() => {
     if (
       stage !== "review" ||
@@ -2536,10 +2540,20 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     if (paused || !conversational || stage === "setup" || stage === "workspace" || stage === "links" || stage === "public-share" ||
         stage === "check-in" || stage === "self-location" ||
         !allowReview || !ownerId || !token || !onConversationReply) return;
-    const handle: LocationConversationReply = (text, displayedQuestion) => {
+    const inOwnWords = stage === "review" && !staleReview && Boolean(reviewedText && plans?.length) && !failedLabels.length &&
+      locationApprovalTier(intent, approvalFacts) === "smart_approval" && !locationYesNeedsTap(ownerId, intent, approvalFacts);
+    const handle: LocationConversationReply = (text, displayedQuestion, answer) => {
       if (!alive.current || busyRef.current) return false;
+      if (answer) {
+        if (!inOwnWords) return false;
+        if (answer === "cancel") { dismiss(); return true; }
+        setMembersPage(null);
+        void withPending(version => commit(version));
+        return true;
+      }
       if (displayedQuestion !== undefined && displayedQuestion !== question) return false;
-      const decision = locationReviewDecision(text);
+      // A review the owner can answer in their own words is read by One, never by a word list.
+      const decision = inOwnWords ? null : locationReviewDecision(text, intent.action.startsWith("share"));
       const page = stage === "choose" ? choicePage : stage === "settled" && isReadList(intent.action) ? activityPage : null;
       if (page?.hasPages) {
         const next = nextLocationTextPage(text, page);
@@ -2690,25 +2704,22 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       }
       if (decision !== "confirm") return false;
       if (viewCanOfferAsk && currentChoice) { switchViewToAsk(currentChoice.label); return true; }
-      if (inRecovery) { void withPending(recoverConversation); return true; }
+      if (inRecovery) return recoveryConfirmLabel ? { tap: recoveryConfirmLabel } : false;
       // Same as Try again: only prepares a fresh review, which still needs its own yes.
       if (stage === "review" && staleReview && plans?.length && !failedLabels.length) { reprepareStaleReview(); return true; }
       if (stage !== "review" || !reviewedText || !plans?.length || failedLabels.length) return false;
+      if (locationYesNeedsTap(ownerId, intent, approvalFacts)) {
+        return conversationalConfirmLabel ? { tap: conversationalConfirmLabel } : false;
+      }
       setMembersPage(null);
       void withPending(version => commit(version));
       return true;
     };
+    handle.waiting = inOwnWords
+      ? { actionId: "location.send_request", names: plans!.map((plan) => plan.personDisplayLabel || "") } : null;
     onConversationReply(proposal.id, handle);
     return () => onConversationReply(proposal.id, null);
   });
-
-  useEffect(() => {
-    if (paused || !conversational || !allowReview || !ownerId || !token || !inRecovery || stage === "device-paused" ||
-        (proposal.action !== "enable_location" && proposal.action !== "enable_device_location")) return;
-    if (!afterSetup && claimEnable?.(proposal.id)) void withPending(recoverConversation);
-    // The live composer grants one attempt. Re-mounting or refreshing cannot mint another.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allowReview, claimEnable, conversational, inRecovery, ownerId, paused, proposal.action, proposal.id, stage, token]);
 
   useEffect(() => {
     if (!allowReview || paused || !ownerId || !token || stage !== "device-permission") return;
@@ -3055,7 +3066,9 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       conversationalConfirmLabel ? <LocationChatSend host={sendHost}
         label={conversationalConfirmLabel} busy={busy}
         onSend={() => { setMembersPage(null); void withPending(version => commit(version)); }}
-        onCancel={dismiss} /> : null}
+        onCancel={dismiss}
+        footer={intent.action === "ask" ? <AlwaysAllowToggle ownerId={ownerId} category="location_requests" /> : null} /> : null}
+    {askedByItself && settled.length ? <AutoAllowedNote ownerId={ownerId} category="location_requests" /> : null}
     {!paused && allowReview && inRecovery && recoveryConfirmLabel ? (
       <LocationChatSend host={sendHost}
         label={recoveryConfirmLabel} busy={busy}
@@ -3297,6 +3310,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       onFinished={reportChildFinished}
       autoApprovalIntent={proposal.action === "enable_auto_approve" ? "enable" : proposal.action === "disable_auto_approve" ? "disable" : undefined}
       autoApprovalHours={proposal.action === "enable_auto_approve" ? proposal.durationHours : undefined}
+      autoExecute={proposal.autoExecute === true}
       suggestedAutoApprovalCircles={proposal.action === "enable_auto_approve" ? proposal.circles : undefined}
       suggestedCircleName={proposal.circles?.[0]} suggestedPersonName={proposal.people?.[0]}
       initialPlaceDraft={initialPlaceDraft}

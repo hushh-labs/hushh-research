@@ -34,6 +34,30 @@ _PRODUCT_UNAVAILABLE_CODES = frozenset(
 _PRODUCT_NOT_ON_ITEM = "PRODUCTS_NOT_SUPPORTED"
 # A snapshot for one of these returns 200 with ``item.error`` (see vault_snapshot).
 _DEAD_ACCESS_TOKEN_CODES = frozenset({"INVALID_ACCESS_TOKEN"})
+_ITEM_ALREADY_REMOVED_CODES = frozenset({"ITEM_NOT_FOUND"})
+_PLAID_TOKEN_ENVIRONMENTS = frozenset({"sandbox", "development", "production"})
+
+
+def is_already_removed_error(
+    error: PlaidApiError,
+    *,
+    access_token: str,
+    plaid_environment: str,
+) -> bool:
+    """True when Plaid confirms an Item is already gone in this environment.
+
+    ``INVALID_ACCESS_TOKEN`` counts as gone only when the token prefix matches
+    the client's Plaid environment; a mismatched environment cannot prove a
+    live Item elsewhere is removed.
+    """
+    code = error.error_code or ""
+    if code in _ITEM_ALREADY_REMOVED_CODES:
+        return True
+    effective_env = error.environment if error.environment is not None else plaid_environment
+    env = effective_env.strip().lower()
+    if code in _DEAD_ACCESS_TOKEN_CODES and env in _PLAID_TOKEN_ENVIRONMENTS:
+        return access_token.startswith(f"access-{env}-")
+    return False
 
 
 def clean_string(value: Any) -> str | None:

@@ -46,10 +46,10 @@
   color: var(--foreground);
 }
 
+.backButton,
 .skipButton {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
   min-width: 44px;
   min-height: 44px;
   padding: 0 4px;
@@ -64,14 +64,25 @@
   transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
 }
 
+.backButton {
+  justify-content: flex-start;
+}
+
+.skipButton {
+  justify-content: flex-end;
+}
+
+.backButton:hover,
 .skipButton:hover {
   opacity: 0.78;
 }
 
+.backButton:active,
 .skipButton:active {
   opacity: 0.62;
 }
 
+.backButton:focus-visible,
 .skipButton:focus-visible {
   outline: 2px solid var(--app-accent-ring);
   outline-offset: 2px;
@@ -176,6 +187,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .backButton,
   .skipButton,
   .continueButton {
     transition: none;

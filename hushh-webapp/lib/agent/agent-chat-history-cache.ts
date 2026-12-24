@@ -122,7 +122,10 @@ function assertCurrentGeneration(userId: string, generation: string): void {
 }
 
 function snapshot(entry: AgentChatHistoryCacheEntry, userId: string): AgentChatHistorySnapshot {
-  const latestConversationId = entry.conversations[0]?.id || null;
+  const latestConversationId =
+    entry.conversations.find((item) => item?.is_main_chat === true)?.id ??
+    entry.conversations[0]?.id ??
+    null;
   return {
     ownerId: userId,
     cacheGeneration: generationFor(userId),
@@ -396,6 +399,13 @@ export function evictInMemoryAgentChatHistoryForTests(userId?: string): void {
   hydrationsByUser.clear();
 }
 
+/** Join an existing owner list read without scheduling a refresh. */
+export function pendingAgentChatHistoryWarmup(
+  userId: string,
+): Promise<AgentChatHistorySnapshot> | undefined {
+  return warmupsByUser.get(userId)?.promise;
+}
+
 export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<AgentChatHistorySnapshot> {
   const existing = warmupsByUser.get(input.userId);
   if (existing) {
@@ -495,21 +505,19 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
       // Prefetch at most the single primary conversation on cold cache only.
       // Force-refreshes (for example after a settled turn) must never fire
       // parallel GET /history storms against a single-worker personal pod.
-      const primaryConversation =
-        conversations.find((item) => item?.is_main_chat === true) ??
-        conversations[0];
-      if (primaryConversation && !messagesByConversation.has(primaryConversation.id)) {
+      const result = snapshot(next, input.userId);
+      if (result.latestConversationId && !messagesByConversation.has(result.latestConversationId)) {
         // The list is usable as soon as it arrives. Slow transcripts must not
         // hold the entire sidebar in its loading state.
         void loadAgentChatConversationHistory({
           userId: input.userId,
-          conversationId: primaryConversation.id,
+          conversationId: result.latestConversationId,
           vaultOwnerToken: input.vaultOwnerToken,
           vaultKey: input.vaultKey,
           force: false,
         }).catch(() => undefined);
       }
-      return snapshot(next, input.userId);
+      return result;
     } catch (error) {
       trackWarmupCompleted({
         result: "error",

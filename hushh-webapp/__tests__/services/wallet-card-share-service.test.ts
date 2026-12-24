@@ -22,7 +22,7 @@ describe("owner-confirmed encrypted card delivery", () => {
   });
   it("does not silently downgrade a recipient without an encryption key", async () => {
     mocks.directory.mockResolvedValue({ items: [{ ...recipient, keyId: null }], page: 1, hasMore: false });
-    await expect(prepareTemporaryCardShares(context, "selected-card", [recipient.publicPersonRef!])).rejects.toThrow("unlock Hushh");
+    await expect(prepareTemporaryCardShares(context, "selected-card", [recipient.publicPersonRef!])).rejects.toThrow("unlock their vault");
     expect(mocks.getCard).not.toHaveBeenCalled();
   });
   beforeEach(() => {

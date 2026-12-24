@@ -41,6 +41,7 @@ from hushh_mcp.one_adk.account_context_contract import (
 )
 from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
 from hushh_mcp.one_adk.agui_factory import _authenticated_capabilities
+from hushh_mcp.one_adk.card_answer import STATE_WAITING_CARD, admit_waiting_card
 from hushh_mcp.one_adk.connector_continuation import (
     STATE_CONNECTOR_CONTINUATION,
     admit_connector_continuation,
@@ -485,6 +486,7 @@ def _trusted_turn_state(
         STATE_CONNECTOR_CONTINUATION: admit_connector_continuation(forwarded),
         REQUEST_MAIN_CHAT: forwarded.get("mainChat") is True,
         STATE_PENDING_EMAIL_DRAFT: admit_pending_email_draft(forwarded),
+        STATE_WAITING_CARD: admit_waiting_card(forwarded),
     }
     return state, options
 

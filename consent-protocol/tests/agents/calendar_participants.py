@@ -13,6 +13,7 @@ from hushh_mcp.agents.calendar.participant_intake import (
     Participant,
     ParticipantIntake,
     Removed,
+    Restored,
     typed_addresses,
 )
 
@@ -54,6 +55,7 @@ def intake(people=(), *, messages=(), **fields):
             "attendance": "named" if listed else "not_said",
             "operation": "none",
             "removed": [],
+            "restored": [],
             "chosen": [],
             "not_guests": [],
             "other_words": list(messages),
@@ -75,13 +77,14 @@ class Reader:
         # What a message takes, leaves out (phrase to names) or says about who comes.
         self.chosen: dict[str, list[str]] = {}
         self.removed: dict[str, dict[str, list[str]]] = {}
+        self.restored: dict[str, dict[str, list[str]]] = {}
         self.attendance: dict[str, str] = {}
         self.operation = "none"
         self.requests: list[dict] = []
 
     async def __call__(self, _context, request, *, seconds=0):
         self.requests.append(request)
-        found, chosen, removed, attendance = {}, [], [], None
+        found, chosen, removed, restored, attendance = {}, [], [], [], None
         known = [one["name"] for one in request["already_on_list"]]
         for message in request["messages"]:
             text, index = message["text"], message["index"]
@@ -102,10 +105,14 @@ class Reader:
                 Removed(phrase=phrase, message_index=index, names=names)
                 for phrase, names in out.items()
             ]
+            restored += [
+                Restored(phrase=phrase, message_index=index, names=names)
+                for phrase, names in self.restored.get(text, {}).items()
+            ]
             attendance = self.attendance.get(text, attendance)
             if attendance is None and "just me" in text:
                 attendance = "only_owner"
-        phrases = [one.phrase for one in (*found.values(), *chosen, *removed)]
+        phrases = [one.phrase for one in (*found.values(), *chosen, *removed, *restored)]
         placed = set(re.findall(r"\w+", " ".join(phrases).casefold()))
         return intake(
             found.values(),
@@ -121,9 +128,35 @@ class Reader:
             operation=self.operation,
             chosen=chosen,
             removed=removed,
+            restored=restored,
             attendance="named" if found else attendance or "not_said",
         )
 
     @staticmethod
     def _entry(one):
         return one if isinstance(one, dict) else {"phrase": one}
+
+
+def ones_question(result):
+    """What One says when it does as a refused call asks: each open person, by hint."""
+    result = result if isinstance(result, dict) else {}
+    guest = result.get("guest") or {}
+    people = [*(result.get("people") or ()), *([guest] if guest else ())]
+    asked = []
+    for person in people:
+        rows = person.get("past_addresses") or person.get("choices") or person.get("suggestions")
+        for row in rows or ([person] if person.get("mailbox_hint") else ()):
+            shown = row.get("mailbox_hint") or row.get("email") or ""
+            asked.append(f"Use {row.get('name') or person['name']} ({shown}) for {person['name']}?")
+    code = result.get("reason_code")
+    if code == "calendar_guest_removal_unconfirmed":
+        asked.append(f"Should I leave out {', '.join(result['waiting'])}?")
+    if code == "calendar_guests_not_requested":
+        asked.append(f"Should I invite {', '.join(result['not_requested'])}?")
+    return " ".join(asked)
+
+
+def spoken(text, turn):
+    """One's visible reply, as a session keeps it."""
+    content = SimpleNamespace(parts=[SimpleNamespace(text=text, thought=False)])
+    return SimpleNamespace(author="one", content=content, invocation_id=turn, partial=False)

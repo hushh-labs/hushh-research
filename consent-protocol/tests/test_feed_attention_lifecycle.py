@@ -164,7 +164,8 @@ def test_messages_reply_needed_is_grouped_by_thread():
     ]
     events = [source_event(row, "owner", CONFIG, NOW) for row in rows]
     result = select_attention(events, [], NOW, CONFIG)
-    assert len(result.visible) == 1 and len(result.needs_you) == 1
+    # Plain new message alerts group into 1 searchable thread and stay out of the action-only inbox.
+    assert len(result.visible) == 1 and len(result.needs_you) == 0
 
 
 def test_why_shown_names_an_imminent_expiry():

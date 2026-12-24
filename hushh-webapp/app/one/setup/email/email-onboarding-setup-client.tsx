@@ -220,7 +220,7 @@ export function EmailOnboardingSetupClient() {
   const content = (
     <AppPageShell ref={nativeFrame}
       as="main"
-      width="reading"
+      width="agent"
       headerContentSpacing="compact"
       className="pb-[calc(var(--app-bottom-inset)+1rem)]"
       nativeTest={{

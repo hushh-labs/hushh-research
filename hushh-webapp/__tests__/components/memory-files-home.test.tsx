@@ -1,0 +1,215 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  MemoryFilesHome,
+  memoryFileEntries,
+  rememberMemoryMoreView,
+} from "@/components/profile/memory-files-home";
+import { unwindBackLayer } from "@/lib/navigation/back-layers";
+import { ROUTES } from "@/lib/navigation/routes";
+import type { MemoryV2Page } from "@/lib/pkm/memory-v2";
+
+const push = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push, replace: vi.fn(), back: vi.fn(), prefetch: vi.fn() }),
+  usePathname: () => "/one/pkm",
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+vi.mock("@/lib/vault/vault-context", () => ({
+  useVault: () => ({ vaultKey: "vault-key", vaultOwnerToken: "vault-owner-token" }),
+}));
+
+const memoryState = vi.hoisted(() => ({
+  format: "v2" as "v1" | "v2" | null,
+  pages: [] as MemoryV2Page[],
+  loading: false,
+  failed: false,
+}));
+vi.mock("@/lib/pkm/use-memory-format", () => ({ useMemoryFormat: () => memoryState.format }));
+vi.mock("@/lib/pkm/use-memory-pages", () => ({
+  useMemoryPages: () => ({ pages: memoryState.pages, loading: memoryState.loading, failed: memoryState.failed, retry: vi.fn() }),
+}));
+
+const secretsProps = vi.hoisted(() => ({ singleList: undefined as boolean | undefined }));
+vi.mock("@/components/secrets/secrets-list-group", () => ({
+  SecretsListGroup: ({ singleList }: { singleList?: boolean }) => {
+    secretsProps.singleList = singleList;
+    return <div data-testid="mock-secrets-list">Secrets list</div>;
+  },
+}));
+
+function page(slug: string, folder: MemoryV2Page["folder"], body: string, updated = "2026-12-22"): MemoryV2Page {
+  return { slug, folder, updated, owner: false, title: slug, body } as MemoryV2Page;
+}
+
+const PAGES: MemoryV2Page[] = [
+  page("memory", null, "# memory\n\n- Lives in Mumbai."),
+  page("identity", null, "# identity\n\n- Name: Akshat"),
+  page("soul", null, "# soul\n\n- Be brief."),
+  page("career", "career", "# Career\n\n- Engineer at Hussh."),
+];
+const CORE = ["memory.md", "identity.md", "soul.md"] as const;
+
+let ownerSeq = 0;
+function renderHome() {
+  ownerSeq += 1;
+  const ownerId = `owner-${ownerSeq}`;
+  render(<MemoryFilesHome ownerId={ownerId} more={<div data-testid="more-content">Wiki, categories, earnings</div>} />);
+  return ownerId;
+}
+
+function openFolder(name: string) {
+  fireEvent.click(within(screen.getByTestId(`memory-entry-folder-${name}`)).getByRole("button"));
+}
+
+function topBarBack() {
+  let handled = false;
+  act(() => {
+    handled = unwindBackLayer(ROUTES.PKM);
+  });
+  return handled;
+}
+
+beforeEach(() => {
+  memoryState.format = "v2";
+  memoryState.pages = PAGES;
+  memoryState.loading = false;
+  memoryState.failed = false;
+  push.mockReset();
+});
+
+afterEach(() => cleanup());
+
+describe("memoryFileEntries", () => {
+  it("opens on the owner's real files, then one folder per group that holds pages", () => {
+    const entries = memoryFileEntries([], PAGES, CORE);
+    expect(entries.map((entry) => `${entry.kind}:${entry.name}`)).toEqual([
+      "file:memory.md", "file:identity.md", "file:soul.md", "folder:career",
+    ]);
+    expect(entries[0]!.detail).toMatch(/^Markdown · \d+ B · Updated /);
+    expect(entries[3]!.detail).toBe("Folder · 1 file");
+    expect(memoryFileEntries(["career"], PAGES, CORE)).toEqual([
+      expect.objectContaining({ kind: "file", name: "career.md", doc: "career.md" }),
+    ]);
+  });
+
+  it("never lists a folder that holds nothing", () => {
+    const pages = [...PAGES, page("sleep", "health", "# Sleep\n\n- Eight hours.")];
+    const folders = memoryFileEntries([], pages, CORE).filter((entry) => entry.kind === "folder");
+    expect(folders.map((entry) => entry.name)).toEqual(["career", "health"]);
+    for (const folder of folders) expect(memoryFileEntries([folder.name], pages, CORE).length).toBeGreaterThan(0);
+    expect(memoryFileEntries([], [], CORE).some((entry) => entry.kind === "folder")).toBe(false);
+  });
+
+  it("returns nothing for a folder that is gone or too deep", () => {
+    expect(memoryFileEntries(["unknown"], PAGES, CORE)).toEqual([]);
+    expect(memoryFileEntries(["career", "deeper"], PAGES, CORE)).toEqual([]);
+  });
+
+  it("still lists the core files before memory has loaded", () => {
+    expect(memoryFileEntries([], [], CORE).map((entry) => `${entry.name}:${entry.detail}`)).toEqual([
+      "memory.md:Markdown", "identity.md:Markdown", "soul.md:Markdown",
+    ]);
+  });
+});
+
+describe("MemoryFilesHome", () => {
+  it("opens on Files and switches to one Vault & Secrets list without a second tab strip", () => {
+    renderHome();
+    expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("memory-files-tab")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Vault & Secrets" }));
+    expect(screen.getByTestId("mock-secrets-list")).toBeTruthy();
+    expect(secretsProps.singleList).toBe(true);
+    expect(screen.queryByTestId("memory-files-tab")).toBeNull();
+    expect(screen.getByRole("tabpanel", { name: "Vault & Secrets" })).toContainElement(
+      screen.getByTestId("mock-secrets-list"),
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    expect(screen.queryByTestId("mock-secrets-list")).toBeNull();
+  });
+
+  it("walks into a folder and steps back with the app's back button", () => {
+    renderHome();
+    openFolder("career");
+    expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).toContain("career");
+    expect(topBarBack()).toBe(true);
+    openFolder("career");
+    fireEvent.click(screen.getByTestId("memory-files-back"));
+    expect(screen.getByTestId("memory-entry-file-memory.md")).toBeTruthy();
+    // At the top level the back button belongs to the route again.
+    expect(topBarBack()).toBe(false);
+  });
+
+  it("says a folder is empty, and promises nothing, when its last page was removed", () => {
+    const ownerId = renderHome();
+    openFolder("career");
+    cleanup();
+    memoryState.pages = PAGES.filter((entry) => entry.folder !== "career");
+    render(<MemoryFilesHome ownerId={ownerId} more={<div />} />);
+    expect(screen.getByTestId("memory-folder-empty").textContent).toBe("This folder is empty");
+  });
+
+  it("opens memory files in the existing Personal wiki viewer", () => {
+    renderHome();
+    fireEvent.click(within(screen.getByTestId("memory-entry-file-memory.md")).getByRole("button"));
+    expect(push).toHaveBeenCalledWith(`${ROUTES.ONE_FILES}?folder=personal-wiki&doc=memory.md`);
+    openFolder("career");
+    fireEvent.click(within(screen.getByTestId("memory-entry-file-career.md")).getByRole("button"));
+    expect(push).toHaveBeenLastCalledWith(`${ROUTES.ONE_FILES}?folder=personal-wiki&doc=career.md`);
+  });
+
+  it("shows the core files at once while the rest loads, and offers a retry", () => {
+    memoryState.loading = true;
+    memoryState.pages = [];
+    renderHome();
+    expect(screen.getByTestId("memory-entry-file-memory.md")).toBeTruthy();
+    expect(screen.getByText("Opening your memory…")).toBeTruthy();
+    expect(screen.queryByTestId("memory-folder-empty")).toBeNull();
+    cleanup();
+    memoryState.loading = false;
+    memoryState.failed = true;
+    renderHome();
+    expect(screen.getByText("Your memory couldn’t be opened.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("lists classic core files for owners without the single memory file", () => {
+    memoryState.format = "v1";
+    memoryState.pages = [];
+    renderHome();
+    expect(screen.getByTestId("memory-entry-file-style.md")).toBeTruthy();
+    expect(screen.getByTestId("memory-entry-file-memory.md")).toBeTruthy();
+  });
+
+  it("offers only More in the options menu, and Back leaves More", async () => {
+    renderHome();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Memory options" }), { key: "Enter" });
+    await screen.findByRole("menuitem", { name: "More" });
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual(["More"]);
+    fireEvent.click(items[0]!);
+    expect(screen.getByTestId("more-content")).toBeTruthy();
+    expect(screen.queryByTestId("memory-files-tab")).toBeNull();
+    expect(topBarBack()).toBe(true);
+    expect(screen.getByTestId("memory-files-tab")).toBeTruthy();
+  });
+
+  it("returns to More after a category was opened from it", () => {
+    ownerSeq += 1;
+    const ownerId = `owner-${ownerSeq}`;
+    rememberMemoryMoreView(ownerId);
+    render(<MemoryFilesHome ownerId={ownerId} more={<div data-testid="more-content" />} />);
+    expect(screen.getByTestId("more-content")).toBeTruthy();
+  });
+
+  it("remembers the open folder when the owner comes back", () => {
+    const ownerId = renderHome();
+    openFolder("career");
+    cleanup();
+    render(<MemoryFilesHome ownerId={ownerId} more={<div />} />);
+    expect(screen.getByTestId("memory-entry-file-career.md")).toBeTruthy();
+  });
+});

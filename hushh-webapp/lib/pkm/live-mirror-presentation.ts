@@ -417,7 +417,7 @@ export function liveMirrorPreviewRows(facts: readonly LiveMirrorFact[]): LiveMir
  * step back), consents and connections have their own workspaces, Connectors
  * is a Profile section, earnings and wallet activity are managed under
  * Payouts (/one/wallet holds payment cards, not earnings), and paid document
- * requests are the consent center's Sent documents. Every kind has a surface.
+ * requests are the consent center's Sent list. Every kind has a surface.
  */
 const SOURCE_ROUTES: Readonly<Record<LiveMirrorKind, LiveMirrorSourceRoute>> = {
   profile: { href: buildProfileRoute({ panel: "account" }), label: "Edit profile" },

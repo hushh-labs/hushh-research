@@ -106,9 +106,16 @@ describe("stabilizeStreamingMarkdown", () => {
     });
   });
 
-  it("closes unclosed display math blocks without touching interior symbols", () => {
-    const partialMath = "Formula:\n\n$$\n\\sum_{i=1}^{n} x_i";
-    expect(stabilizeStreamingMarkdown(partialMath)).toBe("Formula:\n\n$$\n\\sum_{i=1}^{n} x_i\n$$");
+  it("holds unfinished math back until it closes, and lets go when it was never math", () => {
+    expect(stabilizeStreamingMarkdown("Formula:\n\n$$\n\\sum_{i=1}^{n} x_i").trimEnd()).toBe("Formula:");
+    expect(stabilizeStreamingMarkdown("So $\\frac{a")).toBe("So");
+    const closed = "Formula:\n\n$$\n\\sum_{i=1}^{n} x_i\n$$";
+    expect(stabilizeStreamingMarkdown(closed)).toBe(closed);
+    // A stray opener must never swallow the rest of the answer.
+    const stray = "$$ is a symbol\n\nThe rest of the answer";
+    expect(stabilizeStreamingMarkdown(stray)).toBe(stray);
+    const strayInline = "Path $\\temp here\nand the next line";
+    expect(stabilizeStreamingMarkdown(strayInline)).toBe(strayInline);
   });
 
   it("completes half-streamed GFM table rows and partial separators", () => {
@@ -139,5 +146,38 @@ describe("stabilizeStreamingMarkdown", () => {
     expect(stabilizeStreamingMarkdown(partialDetails)).toBe(
       ":::details Debug trace\nLine 1\nLine 2\n:::",
     );
+  });
+
+  it.each([
+    ["a list marker", "Intro:\n\n-"],
+    ["a numbered marker", "Intro:\n\n1."],
+    ["a heading marker", "Intro:\n\n##"],
+    ["a task box", "Intro:\n\n- [ ]"],
+    ["a callout name", "Intro:\n\n> [!WARN"],
+    ["a section opener", "Intro:\n\n:::det"],
+    ["an HTML section opener", "Intro:\n\n<details>\n<summ"],
+    ["a fence language", "Intro:\n\n```ba"],
+    ["dashes under a paragraph", "Intro:\n--"],
+  ])("holds back %s until it is settled", (_name, partial) => {
+    expect(stabilizeStreamingMarkdown(partial).trimEnd()).toBe("Intro:");
+  });
+
+  it("shows a table from its first header cell and keeps escaped pipes in their cell", () => {
+    expect(stabilizeStreamingMarkdown("| Na")).toBe("| Na |\n| --- |");
+    expect(stabilizeStreamingMarkdown("| Name | Pri")).toBe("| Name | Pri |\n| --- | --- |");
+    expect(stabilizeStreamingMarkdown("| A | B |\n|---|---|\n| a \\| b | **2")).toBe(
+      "| A | B |\n|---|---|\n| a \\| b | **2** |",
+    );
+  });
+
+  it("closes a fence inside the list item or quote that opened it", () => {
+    expect(stabilizeStreamingMarkdown("1. Step\n\n   ```bash\n   npm i")).toBe(
+      "1. Step\n\n   ```bash\n   npm i\n   ```",
+    );
+    expect(stabilizeStreamingMarkdown("> ```bash\n> npm i")).toBe("> ```bash\n> npm i\n> ```");
+    expect(getUnclosedFenceInfo("1. Step\n\n   ```bash\n   npm i")).toEqual({
+      lang: "bash",
+      content: "npm i",
+    });
   });
 });

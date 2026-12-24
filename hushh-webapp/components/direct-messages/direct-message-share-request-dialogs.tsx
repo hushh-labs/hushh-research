@@ -69,16 +69,10 @@ import {
   prepareTemporaryCardShares,
   type CardShareContext,
 } from "@/lib/services/wallet-card-share-service";
-import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@hushh/morphy/ui/button";
 import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
-import {
-  TaskDialogContent,
-  TaskSurfaceBody,
-  TaskSurfaceFooter,
-  TaskSurfaceHeader,
-} from "@hushh/morphy/ui/task-surfaces";
 import {
   formatAnswerRequestReference,
   peopleShareMessageId,
@@ -855,33 +849,35 @@ export function DirectMessageLocationShareDialog({
       open={open}
       onOpenChange={(next) => !submitting && onOpenChange(next)}
     >
-      <TaskDialogContent size="form" data-one-type-scale="16-14-12" data-messages-type-scale className="consent-presentation-surface">
-        <TaskSurfaceHeader>
-          <DialogTitle>Share live location with {peerDisplayName}</DialogTitle>
-          <DialogDescription>
-            Choose how long to share your {precision === "approximate" ? "approximate" : "precise"} location. You can stop sharing anytime.
-          </DialogDescription>
-        </TaskSurfaceHeader>
-        <TaskSurfaceBody>
+      <IllustratedRequestContent
+        intent="location"
+        title="Share live location"
+        description={`To ${peerDisplayName}`}
+        showCloseButton={!submitting}
+        data-one-type-scale="16-14-12"
+        data-messages-type-scale
+        className="consent-presentation-surface"
+      >
+        <IllustratedRequestBody>
           <div className="space-y-3">
             {!isVaultUnlocked ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Unlock to share your live location.
+                Unlock your vault to share your location.
               </p>
             ) : sharingOff ? (
               <p role="alert" className="text-sm text-destructive">
-                Location sharing is turned off for your account. Turn it on in Location settings first.
+                Turn on location sharing in Location settings first.
               </p>
             ) : loadingRecipient ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Checking whether {peerDisplayName} can receive your location…
+                Checking if {peerDisplayName} can receive your location…
               </p>
             ) : !recipientReady ? (
               <p role="status" className="text-sm text-muted-foreground">
-                {peerDisplayName} needs to open and unlock One before you can share your location.
+                {peerDisplayName} needs to unlock their vault before receiving your location.
               </p>
             ) : (
-              <fieldset disabled={submitting} className="space-y-1.5">
+              <fieldset disabled={submitting} className="space-y-2">
                 <legend className="text-sm font-medium">Duration</legend>
                 <SegmentedControl
                   ariaLabel="Location share duration"
@@ -895,8 +891,8 @@ export function DirectMessageLocationShareDialog({
                   }}
                   size="sm"
                 />
-                <p className="text-xs text-muted-foreground">
-                  Precision: {precision === "approximate" ? "Approximate area" : "Precise location"}. You can stop sharing anytime from the chat card.
+                <p className="text-sm text-muted-foreground">
+                  {precision === "approximate" ? "Approximate area." : "Precise location."} You can stop sharing anytime.
                 </p>
                 <p className="text-xs text-muted-foreground">
                   Sharing again replaces your existing live share with {peerDisplayName}.
@@ -914,29 +910,35 @@ export function DirectMessageLocationShareDialog({
               </p>
             ) : null}
           </div>
-        </TaskSurfaceBody>
-        <TaskSurfaceFooter>
-          <Button
-            type="button"
-            variant="none"
-            effect="fade"
-            disabled={submitting}
-            onClick={() => onOpenChange(false)}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            variant="blue-gradient"
-            effect="fill"
-            disabled={!canSubmit}
-            onClick={() => void handleSubmit()}
-            data-testid="dm-location-share-submit"
-          >
-            {submitting ? "Sharing…" : "Share location"}
-          </Button>
-        </TaskSurfaceFooter>
-      </TaskDialogContent>
+        </IllustratedRequestBody>
+        <IllustratedRequestActions>
+          <FlowActionGroup
+            secondary={
+              <Button
+                type="button"
+                variant="none"
+                effect="fade"
+                disabled={submitting}
+                onClick={() => onOpenChange(false)}
+              >
+                Cancel
+              </Button>
+            }
+            primary={
+              <Button
+                type="button"
+                variant={canSubmit ? "blue-gradient" : "muted"}
+                effect="fill"
+                disabled={!canSubmit}
+                onClick={() => void handleSubmit()}
+                data-testid="dm-location-share-submit"
+              >
+                {submitting ? "Sharing…" : "Share location"}
+              </Button>
+            }
+          />
+        </IllustratedRequestActions>
+      </IllustratedRequestContent>
     </Dialog>
   );
 }
@@ -1159,14 +1161,16 @@ export function DirectMessageWalletShareDialog({
         if (!submitting) onOpenChange(next);
       }}
     >
-      <TaskDialogContent size="form" data-one-type-scale="16-14-12" data-messages-type-scale className="consent-presentation-surface">
-        <TaskSurfaceHeader>
-          <DialogTitle>{setupMode ? "Set up card sharing" : `Share a Wallet card with ${peerDisplayName}`}</DialogTitle>
-          <DialogDescription>
-            {setupMode ? "Nothing is sent until you choose Share card." : "Choose a card you allow for sharing. Access is encrypted and expires after the time you choose. You can stop sharing anytime."}
-          </DialogDescription>
-        </TaskSurfaceHeader>
-        <TaskSurfaceBody>
+      <IllustratedRequestContent
+        intent="card"
+        title={setupMode ? "Set up card sharing" : `Share a Wallet card with ${peerDisplayName}`}
+        description={setupMode ? "Nothing is sent until you share." : "Encrypted access. Stop sharing anytime."}
+        showCloseButton={!submitting}
+        data-one-type-scale="16-14-12"
+        data-messages-type-scale
+        className="consent-presentation-surface"
+      >
+        <IllustratedRequestBody>
           {setupMode ? <MessageWalletCardSetup initialMode={setupMode} peerPersonRef={peerPersonRef}
             onCancel={() => setSetup(null)} onRetire={() => onOpenChange(false)}
             onBusyChange={pending => {
@@ -1180,11 +1184,11 @@ export function DirectMessageWalletShareDialog({
             }} /> : <div ref={walletPicker} className="space-y-3">
             {!isVaultUnlocked ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Unlock your vault before sharing a Wallet card.
+                Unlock your vault to share a card.
               </p>
             ) : loadingCards ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Loading shareable cards…
+                Loading cards…
               </p>
             ) : shareableCards.length === 0 ? (
               <><p
@@ -1193,8 +1197,8 @@ export function DirectMessageWalletShareDialog({
                 className="text-sm text-muted-foreground"
               >
                 {totalCardCount > 0
-                  ? "Your cards are private by default. Allow sharing for a card in your vault to send it here."
-                  : "Add a card to your wallet before sharing it here."}
+                  ? "Cards are private by default. Allow sharing on one first."
+                  : "Add a card to your wallet first."}
               </p>
               {error ? <Button ref={setupTrigger} type="button" variant="none" size="compact" className="rounded-full border border-border/80 bg-background/80 px-4" onClick={() => setCardRevision(value => value + 1)}>Retry loading cards</Button>
                 : <Button ref={setupTrigger} type="button" variant="none" size="compact" className="rounded-full border border-border/80 bg-background/80 px-4" disabled={!userId || !vaultKey || !vaultOwnerToken}
@@ -1272,29 +1276,35 @@ export function DirectMessageWalletShareDialog({
               </p>
             ) : null}
           </div>}
-        </TaskSurfaceBody>
-        {!setupMode ? <TaskSurfaceFooter>
-          <Button
-            type="button"
-            variant="none"
-            effect="fade"
-            disabled={submitting}
-            onClick={() => onOpenChange(false)}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            variant={canSubmit ? "blue-gradient" : "muted"}
-            effect="fill"
-            disabled={!canSubmit}
-            onClick={() => void handleSubmit()}
-            data-testid="dm-wallet-share-submit"
-          >
-            {submitting ? "Sharing…" : "Share card"}
-          </Button>
-        </TaskSurfaceFooter> : null}
-      </TaskDialogContent>
+        </IllustratedRequestBody>
+        {!setupMode ? <IllustratedRequestActions>
+          <FlowActionGroup
+            secondary={
+              <Button
+                type="button"
+                variant="none"
+                effect="fade"
+                disabled={submitting}
+                onClick={() => onOpenChange(false)}
+              >
+                Cancel
+              </Button>
+            }
+            primary={
+              <Button
+                type="button"
+                variant={canSubmit ? "blue-gradient" : "muted"}
+                effect="fill"
+                disabled={!canSubmit}
+                onClick={() => void handleSubmit()}
+                data-testid="dm-wallet-share-submit"
+              >
+                {submitting ? "Sharing…" : "Share card"}
+              </Button>
+            }
+          />
+        </IllustratedRequestActions> : null}
+      </IllustratedRequestContent>
     </Dialog>
   );
 }

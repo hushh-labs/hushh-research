@@ -261,6 +261,14 @@ subagents:
       newest or recent mail with no other criteria. A read_message with
       an empty query and no newest target is ambiguous and will be refused.
       Never set newest for "that one" or a position in a prior list.
+      Use read_message too, with limit 3, when the answer is a detail inside
+      an email rather than the email itself: an amount, date, time, address,
+      code, number, name or what was agreed. A subject line is never enough
+      for a detail. In every query use the fewest words the email must hold,
+      correct obvious typos, and leave out words that only describe the
+      question. Senders rarely use the person's own word for a kind of thing,
+      so group it with the words such a sender would write, for example
+      (plumber OR plumbing OR repair). Keep names exactly as given.
       Use read_thread when they ask about a whole conversation or thread;
       set query to the criteria that identify it and no limit.
       Resolve relative dates such as "this week" or "since Monday" from
@@ -275,8 +283,12 @@ subagents:
       list_needs_reply is a bounded metadata heuristic: recent inbound threads
       from apparently human senders, not proof that a response is needed.
       Describe its results as possible replies, never definite obligations.
+      mailboxes lists the person's own mail addresses when they have several.
+      Every read covers all of them. Set account to one address, copied
+      exactly, only when they name that mailbox or clearly describe it; leave
+      it empty otherwise, and never put their own address in query.
       Return only operation, query, presentation_intent, limit, mailbox,
-      clarification, categories, target_origin, ordinal, also_find,
+      clarification, categories, target_origin, ordinal, account, also_find,
       and reading_is_all. Set
       reading_is_all to true when telling the person what their mail says
       answers the whole request. Leave it false when they also ask for anything
@@ -291,6 +303,7 @@ subagents:
       context_allowlist:
         - email.read.user_request
         - email.read.request_time_context
+        - email.read.owner_mailboxes
       plaintext_telemetry: false
     telemetry_namespace: agent.email.read_planner
     performance:
@@ -359,6 +372,17 @@ subagents:
       in this single bounded page, not proof that the whole mailbox is empty.
       For list_needs_reply, say possible replies: the metadata heuristic does
       not know whether the sender actually asked for a response.
+      account_email is which of the person's mailboxes an item is in. When
+      items carry it, name that mailbox for each email you give, because the
+      person has several. When two or more items could be the one they mean,
+      give each with its sender, date and mailbox instead of choosing one.
+      When the exact detail they asked for is not in the supplied text, say
+      so and name the closest email; never fill it in from a subject.
+      broader_search true means nothing matched their request as asked and
+      these items only share some of its words or fall outside its dates.
+      Answer only from items that truly fit what they are looking for, saying
+      what differs, such as the date. If none fit, return empty source_refs
+      and say it was not found.
       unread marks a message the person has not opened; recipient appears only
       for sent mail. Show dates in user_timezone. State any truncation or
       coverage limitation. Do not invent messages, URLs, provider IDs,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from google.adk.sessions import Session
@@ -96,6 +97,9 @@ _EPHEMERAL = frozenset(
         "temp:hussh:gmail_information_request_workflow_id",
         "temp:hussh:gmail_information_request_context",
         "temp:hussh:pending_email_draft",
+        "temp:hussh:waiting_card",
+        "temp:hussh:card_answer",
+        "hussh:pending_directive:chat.answer_card",
         "hussh:gmail_information_request_context",
         "hussh:pending_directive:gmail_information_request_reply",
         "hussh:pending_directive:agent_email_specialist",
@@ -178,6 +182,24 @@ def _sanitized_calendar_proposal_response(response: Any) -> dict[str, Any]:
         val = plan.get(key) if key in plan else response.get(key)
         if isinstance(val, str) and 0 < len(val) <= 128:
             safe[key] = val
+    return safe
+
+
+def _redacted_draft(response: Any) -> dict[str, Any]:
+    """Nothing of the draft but its status and the id its send receipt is filed under.
+
+    Without the status, an attempt that failed or asked a question reads later as a draft.
+    """
+    from hushh_mcp.one_adk.action_lifecycle import draft_ref
+
+    if not isinstance(response, dict):
+        return {"content_redacted": True, "status": "unknown"}
+    status, draft = response.get("status"), draft_ref(response)
+    safe: dict[str, Any] = {"content_redacted": True}
+    if isinstance(status, str) and re.fullmatch(r"[a-z_]{1,64}", status):
+        safe["status"] = status
+    if re.fullmatch(r"gmod_[\w-]{1,64}|reply_[0-9a-f]{32}", draft):
+        safe["proposal_id"] = draft
     return safe
 
 
@@ -552,5 +574,7 @@ def durable_external_read_projection(session: Session) -> Session:
                             part.function_response.response
                         )
                     else:
-                        part.function_response.response = {"content_redacted": True}
+                        part.function_response.response = _redacted_draft(
+                            part.function_response.response
+                        )
     return projected

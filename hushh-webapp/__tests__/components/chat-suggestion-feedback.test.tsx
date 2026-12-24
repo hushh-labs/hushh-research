@@ -8,6 +8,7 @@ import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface, RetainedAgentBar } from "@/components/agent/agent-bar-surface";
+import { queuePendingChatLaunch } from "@/lib/agent/pending-chat-launch";
 import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
 import * as agentVoiceSettings from "@/lib/agent/agent-voice-settings";
 import * as driveRecovery from "@/lib/agent/drive-oauth-chat-recovery";
@@ -83,6 +84,8 @@ it.each(["rejection", "voice activation"])("blocks pending starter suggestions t
     }),
   );
   fireEvent.click(first!);
+  act(() => queuePendingChatLaunch({ prompt: "Duplicate while the guard is running" }));
+  expect(screen.getByRole("textbox", { name: "Message One" })).toHaveValue("");
   expect(save).toHaveBeenCalledOnce();
   expect(first).toBeDisabled();
   expect(second).toBeDisabled();
@@ -184,6 +187,7 @@ it("explains unavailable voice before tap, live-updates when readiness resolves,
 it("explains why the paused mic cannot start voice on touch devices while chat recovery is pending", async () => {
   let resolveRecovery!: (value: null) => void;
   let recoveryPromise = new Promise<null>((resolve) => { resolveRecovery = resolve; });
+  vi.spyOn(driveRecovery, "hasPendingDriveChatRecovery").mockReturnValue(true);
   vi.spyOn(driveRecovery, "takeDriveChatRecovery").mockImplementation(() => recoveryPromise);
   vi.spyOn(readiness, "useOneVoiceLiveEnabled").mockReturnValue(true);
   vi.spyOn(readiness, "useOneVoiceReadiness").mockReturnValue({
@@ -361,4 +365,42 @@ it("keeps starter suggestions disabled while a submitted prompt waits in the war
     resolveRouting?.({ state: "active", health: "healthy" });
   });
   await waitFor(() => expect(stream).toHaveBeenCalledOnce());
+});
+
+it("restores Check with One during a busy turn without sending or overwriting a draft", async () => {
+  let finish!: (response: Response) => void;
+  const stream = vi.spyOn(ApiService, "apiFetchStream").mockImplementationOnce(
+    () => new Promise<Response>(resolve => { finish = resolve; }),
+  );
+  render(workspace());
+  const composer = await screen.findByRole("textbox", { name: "Message One" });
+  await waitFor(() => expect(composer).toBeEnabled());
+  fireEvent.change(composer, { target: { value: "Summarize my week" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(stream).toHaveBeenCalledOnce());
+  const stop = await screen.findByRole("button", { name: "Stop One" });
+  act(() => queuePendingChatLaunch({ prompt: "Check my files", requestId: "request" }));
+  expect(composer).toHaveValue("Check my files");
+  fireEvent.change(composer, { target: { value: "Keep my own words" } });
+  act(() => queuePendingChatLaunch({ prompt: "Another request" }));
+  expect(composer).toHaveValue("Keep my own words");
+  fireEvent.click(stop);
+  await act(async () => { finish(new Response("", { headers: { "Content-Type": "text/event-stream" } })); });
+  expect(stream).toHaveBeenCalledOnce();
+});
+
+it.each(["owner", "vault"])("ignores a blocked handoff after the %s changes", async change => {
+  const stream = vi.spyOn(ApiService, "apiFetchStream");
+  render(workspace());
+  const composer = await screen.findByRole("textbox", { name: "Message One" });
+  await waitFor(() => expect(composer).toBeEnabled());
+  act(() => useAgentVoiceState.getState().setStatus("listening"));
+  act(() => {
+    if (change === "owner") publishValidatedAuthSessionPrincipal(null);
+    else advanceVaultSessionEpoch();
+    queuePendingChatLaunch({ prompt: "Previous owner's request" });
+  });
+  act(() => useAgentVoiceState.getState().reset());
+  expect(screen.getByRole("textbox", { name: "Message One" })).toHaveValue("");
+  expect(stream).not.toHaveBeenCalled();
 });

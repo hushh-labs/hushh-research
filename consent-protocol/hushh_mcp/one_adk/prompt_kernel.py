@@ -29,7 +29,9 @@ from hushh_mcp.one_adk.account_context_contract import (
     ACCOUNT_INSTRUCTION,
     STATE_ACCOUNT_CONTEXT_ENABLED,
 )
+from hushh_mcp.one_adk.action_lifecycle import PAST_ACTIONS_RULE
 from hushh_mcp.one_adk.agent_memory_instruction import agent_memory_instruction
+from hushh_mcp.one_adk.card_answer import card_answer_instruction
 from hushh_mcp.one_adk.chat_task_state import chat_task_instruction
 from hushh_mcp.one_adk.consent_continuation import consent_continuation_instruction
 from hushh_mcp.one_adk.core_files_tools import core_files_tail_instruction
@@ -120,21 +122,20 @@ ONE_HARNESS_EXECUTION_KERNEL: str = (
     "- Connectors: Mail, Calendar, Drive, Contacts, Plaid, Stripe, Location, "
     "and MCP are pluggable connectors; load playbooks via load_skill.\n\n"
     "# Rich text and A2UI formatting\n"
-    "- Structure: single-line ## and ### headers with a blank line before content "
-    "and generous section spacing; numbered lists for sequences, bold lead-in "
-    "bullets for descriptions, and - [ ]/- [x] checklists for tasks.\n"
-    "- Data and code: aligned GFM tables (:---, :---:, ---:) for comparisons; "
-    "fenced code blocks with language tags.\n"
-    "- Extended blocks: > [!NOTE], > [!TIP], > [!WARNING] callouts; :::details "
-    "Summary ... ::: for long logs; $...$ and $$...$$ math; ```mermaid diagrams.\n"
-    "- A2UI efficiency: when an inline A2UI card renders data or actions, keep "
-    "Markdown to 1 to 2 crisp executive sentences instead of repeating table walls.\n"
-    "- Hygiene: never emit unsupported raw HTML or em/en dashes."
+    "- Styling core (owner style overrides base): lead briefs with > [!NOTE] synthesis, "
+    "governing principles, scannable tables (bold lead-ins, labeled links), and - [ ] next steps.\n"
+    "- Structure: single-line ##/### headers with generous spacing, numbered lists, "
+    "bold lead-in bullets, - [ ]/- [x] checklists.\n"
+    "- Data and blocks: aligned GFM tables (:---, :---:, ---:), fenced code, "
+    "> [!NOTE]/[!TIP]/[!WARNING], :::details Summary ... :::, $...$/$$...$$ math, ```mermaid.\n"
+    "- A2UI efficiency: keep Markdown to 1 to 2 crisp executive sentences when a card "
+    "renders data; never emit unsupported raw HTML or em/en dashes."
 )
 
 SPENDING_GROUNDING_RULE: str = (
-    "\nSPENDING: Live Gmail receipts and invoices use gmail_scan_receipts or ask_email_agent; "
-    "use saved receipts only for requested receipt records, purchases or spending. "
+    "\nSPENDING: Purchases, receipts and spending totals use the receipt functions, whose figures "
+    "match the Inbox. Use gmail_scan_receipts only for what they cannot cover, such as unpaid "
+    "invoices or over a year ago, and never mix the two totals. "
     "For bank or card cash flow, "
     "income, or recurring bills, use precomputed summaries in Financial > Derived V1. Never "
     "add up individual transactions from the packet to produce a total when Coverage notes "
@@ -404,8 +405,9 @@ def _build_mail_calendar_cue(
         if contacts:
             cue += ", or contact_ordinals from search_my_contacts(for_calendar=true)"
         cue += (
-            " with propose_calendar_event; never copy contact addresses into attendees. Call "
-            "load_skill('calendar-scheduling') for full scheduling rules."
+            " with propose_calendar_event; never copy contact addresses into attendees. Given a "
+            "time, call it first: it finds the guests and conflicts itself. For anything more, "
+            "load_skill('calendar-scheduling')."
         )
     return cue
 
@@ -844,7 +846,7 @@ def build_one_instruction_blocks(
             "do not treat it as exhaustive truth, and do not claim access beyond it. "
             "For an owner fact present in this packet, answer directly from the packet. "
             "Do not call read_my_pkm_domain_summary when this packet is present: that "
-            "tool is index-only metadata and cannot add private values."
+            "tool is index-only metadata and cannot add private values." + PAST_ACTIONS_RULE
         )
     elif pkm_declared:
         reason = _get(_STATE_GROUNDING_REASON)
@@ -956,6 +958,7 @@ def build_one_instruction_blocks(
         + style_instruction
         + consent_continuation_block
         + pending_draft_instruction
+        + card_answer_instruction(state_getter)
         + chat_task_instruction(state_getter)
         + voice_off_note
     )

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MessageSafetyService } from "@/lib/services/message-safety-service";
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { toast } from "sonner";
 
 import {
@@ -505,6 +506,28 @@ describe("DirectMessagesPage", () => {
     expect(mocks.deleteConversation).not.toHaveBeenCalled();
   });
 
+  it.each(["report", "block"] as const)("submits a received DM %s for the open chat", async action => {
+    const submit = vi.spyOn(MessageSafetyService, "submit").mockResolvedValue(undefined);
+    onTestFinished(() => { submit.mockRestore(); });
+    const history = { conversation: mocks.conversation, items: [visibleMessage], canSend: true, nextBefore: null };
+    mocks.getConversationMessages.mockResolvedValue(history);
+    renderConnectionThread();
+    fireEvent.contextMenu(await screen.findByText(visibleMessage.content));
+    fireEvent.click(await screen.findByRole("menuitem", { name: action === "report" ? "Report message" : "Block user" }));
+    expect(submit).not.toHaveBeenCalled();
+    const reads = mocks.getConversationMessages.mock.calls.length;
+    if (action === "block") mocks.getConversationMessages.mockResolvedValue({ ...history, canSend: false });
+    fireEvent.click(await screen.findByRole("button", { name: action === "report" ? "Submit report" : "Block" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({
+      kind: "direct", threadId: visibleMessage.conversationId, messageId: visibleMessage.id,
+      action, token: "test-token", ...(action === "report" ? { reason: "spam" } : {}),
+    }));
+    if (action === "block") {
+      await waitFor(() => expect(mocks.getConversationMessages.mock.calls.length).toBeGreaterThan(reads));
+      expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toBeDisabled();
+    }
+  });
+
   it("keeps message info current through receipt refresh and hides it when the row is removed", async () => {
     mocks.liveMessageEvents = true;
     let stream!: ReadableStreamDefaultController<Uint8Array>;
@@ -513,6 +536,8 @@ describe("DirectMessagesPage", () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [outgoing], canSend: true, nextBefore: null });
     renderConnectionThread();
     fireEvent.contextMenu(await screen.findByText(outgoing.content));
+    expect(screen.queryByRole("menuitem", { name: "Report message" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Block user" })).toBeNull();
     fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
     const dialog = screen.getByRole("dialog", { name: "Message info" });
     expect(dialog).toHaveTextContent("Awaiting receipt");

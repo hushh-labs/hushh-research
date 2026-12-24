@@ -38,6 +38,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -52,6 +53,8 @@ ARTIFACTS = Path(os.environ.get("HUSSH_CI_ARTIFACTS", "/workspace/artifacts"))
 DOCKER_SOCKET = "/var/run/docker.sock"
 CLOUDBUILD_NETWORK = "cloudbuild"
 RUNNER_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+GZIP_MAGIC = b"\x1f\x8b"
+MAX_FACTS_BYTES = 1_000_000
 CACHE_ACTIONS = {"actions/cache", "actions/cache/restore", "actions/cache/save"}
 
 
@@ -60,7 +63,27 @@ class LaneError(RuntimeError):
 
 
 def decode_facts(blob: str) -> dict[str, Any]:
-    return json.loads(base64.b64decode(blob).decode())
+    """Facts from base64 JSON, or base64 gzip JSON when the submitter had to shrink them."""
+    data = base64.b64decode(blob, validate=True)
+    if data.startswith(GZIP_MAGIC):
+        # Bounded: reuse checks also read facts from builds nobody has vetted yet.
+        stream = zlib.decompressobj(wbits=31)
+        try:
+            data = stream.decompress(data, MAX_FACTS_BYTES)
+        except zlib.error as error:
+            raise ValueError("lane facts are not valid gzip") from error
+        if not stream.eof or stream.unused_data:
+            raise ValueError("lane facts are truncated or too large")
+    facts = json.loads(data.decode())
+    if not isinstance(facts, dict):
+        raise ValueError("lane facts are not an object")
+    return facts
+
+
+def facts_from(args: argparse.Namespace) -> dict[str, Any]:
+    if args.facts_file:
+        return decode_facts(Path(args.facts_file).read_text(encoding="ascii"))
+    return decode_facts(args.facts_b64)
 
 
 def load_job(facts: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -219,6 +242,29 @@ def install_node(spec: str) -> Path:
             ["tar", "-xJf", str(archive), "-C", str(root), "--strip-components=1"], check=True
         )
     return root / "bin"
+
+
+def install_integration_postgres() -> Path:
+    """Match ubuntu-24.04's local server tools for the disposable deletion fixtures."""
+    bindir = Path("/usr/lib/postgresql/16/bin")
+    # The fixtures resolve pg_config separately and own initdb/pg_ctl. Do not
+    # substitute the shared command-postgres URL for their isolated clusters.
+    sudo = ["/usr/bin/sudo", "-n", "env", "DEBIAN_FRONTEND=noninteractive"]
+    apt = [*sudo, "apt-get", "-qq", "-o", "Acquire::Retries=6"]
+    packages = ["postgresql-16", "libpq-dev", "postgresql-16-pgvector=0.6.0-1"]
+    try:
+        subprocess.run([*apt, "update"], check=True, timeout=120)
+        subprocess.run(
+            [*apt, "install", "-y", "--no-install-recommends", *packages],
+            check=True,
+            timeout=120,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        raise LaneError("Could not install integration PostgreSQL prerequisites") from error
+    for tool in ("pg_config", "initdb", "pg_ctl"):
+        if not shutil.which(tool, path=f"{bindir}:{RUNNER_PATH}"):
+            raise LaneError(f"Missing integration PostgreSQL tool: {tool}")
+    return bindir
 
 
 def install_uv(version: str, target: Path) -> Path:
@@ -382,6 +428,15 @@ class JobRunner:
         env.update(self.exported)
         env.update(step_env)
         env["PATH"] = ":".join([*self.path_prefix, env.get("PATH", RUNNER_PATH)])
+        # Leave one of the pool's four CPUs for Postgres and lease renewals.
+        # xdist reads this only for -n auto. Keep the manifest and timeouts intact.
+        if (
+            self.job_env.get("CI_PROTOCOL_SHARD")
+            and env.get("PROTOCOL_TEST_PARTITION") == "parallel"
+            and os.cpu_count() == 4
+            and env.get("PYTEST_XDIST_AUTO_NUM_WORKERS") not in {"0", "1", "2"}
+        ):
+            env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "3"
         return env
 
     def _prepend_path(self, path: Path) -> None:
@@ -391,6 +446,13 @@ class JobRunner:
     def run(self) -> str:
         deadline = time.time() + int(self.job.get("timeout-minutes", 360)) * 60
         try:
+            # Hosted runners supply Node even in Python shards without setup-node.
+            if self.job_env.get("CI_PROTOCOL_SHARD"):
+                self._prepend_path(install_node(self.job_env["NODE_VERSION"]))
+            if self.facts["job"] == "integration-check":
+                bindir = install_integration_postgres()
+                self._prepend_path(bindir)
+                self.exported["HUSHH_TEST_PG_BIN"] = str(bindir)
             self.run_steps(self.job.get("steps") or [], self.ctx, deadline)
         except LaneError as error:
             print(f"::error::{error}", flush=True)
@@ -740,6 +802,8 @@ def forward(listen: int, target: str, port: int) -> None:
         except OSError:
             client.close()
             continue
+        # Bound connection setup only. Pooled DB connections can be idle until teardown.
+        upstream.settimeout(None)
         threading.Thread(target=_pipe, args=(client, upstream), daemon=True).start()
         threading.Thread(target=_pipe, args=(upstream, client), daemon=True).start()
 
@@ -753,9 +817,48 @@ def _policy() -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))["ci_compute_backend"]
 
 
+def bound_protocol_memory() -> None:
+    """Give workspace guards a real cgroup limit instead of the 2 GiB Pod fallback."""
+    cgroup = Path("/sys/fs/cgroup")
+    maximum = cgroup / "memory.max"
+    if not maximum.exists():
+        print("Protocol worker has no cgroup v2 memory controller", flush=True)
+        return
+    limit = maximum.read_text().strip()
+    if limit == "max":
+        # Only update this ephemeral step, before starting any service or PR command.
+        # Docker defaults its hostname to the first 12 characters of its container ID.
+        host = socket.gethostname()
+        if not re.fullmatch(r"[a-f0-9]{12}", host):
+            raise LaneError("Cannot identify protocol container from Docker hostname")
+        info = docker("GET", f"/containers/{host}/json")
+        cid = info["Id"]
+        if (
+            not re.fullmatch(host + r"[a-f0-9]{52}", cid)
+            or info["Config"]["Hostname"] != host
+            or not info["State"]["Running"]
+        ):
+            raise LaneError("Protocol container identity mismatch")
+        if info["HostConfig"]["Memory"] != 0:
+            raise LaneError("Docker and cgroup disagree on protocol memory limit")
+        # Leave a quarter of this worker for the host and separate Postgres service.
+        pages = os.sysconf("SC_PHYS_PAGES")
+        budget = (pages * 3 // 4) * os.sysconf("SC_PAGE_SIZE")
+        docker("POST", f"/containers/{cid}/update", {"Memory": budget, "MemorySwap": budget})
+        limit = maximum.read_text().strip()
+        if limit != str(budget):
+            raise LaneError("Protocol memory limit did not take effect")
+    current = (cgroup / "memory.current").read_text().strip()
+    shm = shutil.disk_usage("/dev/shm")
+    print(f"Protocol memory {current}/{limit} bytes, shm {shm.used}/{shm.total} bytes", flush=True)
+
+
 def cmd_services(args: argparse.Namespace) -> int:
-    facts = decode_facts(args.facts_b64)
+    facts = facts_from(args)
     _, job = load_job(facts)
+    # Scope the root operation to coordinator facts, never an env key in the PR.
+    if facts["job"] in {"protocol-check", "protocol-check-two", "protocol-check-three"}:
+        bound_protocol_memory()
     ctx = {"github": {"sha": facts["sha"]}, "env": {}, "inputs": {}, "vars": {}}
     for listen, target, port in start_services(job, ctx):
         subprocess.Popen(
@@ -769,11 +872,18 @@ def cmd_services(args: argparse.Namespace) -> int:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    facts = decode_facts(args.facts_b64)
+    facts = facts_from(args)
     workflow, job = load_job(facts)
     started = time.time()
     runner = JobRunner(facts, workflow, job, _policy())
     conclusion = runner.run()
+    if runner.job_env.get("CI_PROTOCOL_SHARD"):
+        for counter in ("memory.peak", "memory.events"):
+            try:
+                value = (Path("/sys/fs/cgroup") / counter).read_text().split()
+            except OSError:
+                continue
+            print(f"Protocol {counter}: {' '.join(value)}", flush=True)
     result = {
         "lane": f"{facts['job']}@{facts['shard']}" if facts.get("shard") else facts["job"],
         "job": facts["job"],
@@ -818,7 +928,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     for name, func in (("services", cmd_services), ("run", cmd_run)):
         command = sub.add_parser(name)
-        command.add_argument("--facts-b64", required=True)
+        source = command.add_mutually_exclusive_group(required=True)
+        source.add_argument("--facts-b64")
+        source.add_argument("--facts-file")
         command.add_argument("--result", default="/workspace/lane-result.json")
         command.set_defaults(func=func)
     verdict = sub.add_parser("verdict")

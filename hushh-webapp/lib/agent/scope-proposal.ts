@@ -37,6 +37,8 @@ export type ScopeProposal = {
   durationHours: number;
   /** Suggested reason, already phrased to follow "for" ("dinner planning"). */
   reasonSuggestion: string;
+  /** The server found the owner's "Always allow" for this request. The card checks its own copy too. */
+  alwaysAllowed?: true;
 };
 
 const MAX_PROPOSED = 10;
@@ -125,7 +127,10 @@ export function parseScopeProposal(content: unknown): ScopeProposal | null {
   });
   if (!proposed.length) return null;
   const reasonSuggestion = bounded(record.reason_suggestion ?? record.reasonSuggestion, 500) ?? "";
-  return { proposed, durationHours: parseProposalDurationHours(record), reasonSuggestion };
+  return {
+    proposed, durationHours: parseProposalDurationHours(record), reasonSuggestion,
+    ...(record.always_allowed === true ? { alwaysAllowed: true as const } : {}),
+  };
 }
 
 /** The ask sentence's duration: the one shared wording (`requestDurationLabel`). */

@@ -894,4 +894,14 @@ export class ConsentCenterService {
     }
     return body;
   }
+
+  /** The server takes the owner from the sign-in; userId only refreshes caches. */
+  static async clearHistory(options: { idToken: string; userId: string }) {
+    const response = await ApiService.apiFetch("/api/consent/history/clear", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${options.idToken}` },
+    });
+    if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+    CacheSyncService.onConsentMutated(options.userId);
+  }
 }

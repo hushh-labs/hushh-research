@@ -468,7 +468,7 @@ describe("market route overlays", () => {
     expect(analysis).not.toContain("openKaiCommandBar");
   });
 
-  it('labels the preview start button "Start analysis debate" on every surface', () => {
+  it('labels the preview start button "Start full analysis" on every surface', () => {
     const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
     const analysis = read("app/one/finance/analysis/page.tsx");
     const preview = read("components/finance/cards/stock-comparison-preview.tsx");
@@ -477,11 +477,11 @@ describe("market route overlays", () => {
     };
 
     for (const source of [analysis, preview]) {
-      expect(source).toContain('"Start analysis debate"');
+      expect(source).toContain('"Start full analysis"');
       expect(source).not.toContain(': "Start debate"');
     }
     // Saying the button's text reaches the same action; the id is unchanged.
     const confirm = voice.actions.find((action) => action.action_id === "analysis.confirm_preview");
-    expect(confirm?.aliases).toContain("start analysis debate");
+    expect(confirm?.aliases).toContain("start full analysis");
   });
 });

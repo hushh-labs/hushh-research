@@ -260,6 +260,13 @@ for (const width of [393, 1440]) {
     const pager = page.locator('[data-swipe-views-root="true"]').first();
     const circlePane = page.locator('[data-connect-surface="circles"]');
     await expect(connections).toHaveAttribute("aria-selected", "true");
+    if (width === 393) {
+      // A drag starting in either page gutter must still reach the pager.
+      await expect.poll(async () => {
+        const box = (await pager.boundingBox())!;
+        return Math.max(box.x, width - box.x - box.width);
+      }).toBeLessThanOrEqual(1);
+    }
     await circles.click();
     // Resize the real pager before Next's query acknowledgment arrives.
     await pager.evaluate(node => { node.style.width = "calc(100% - 8px)"; });
@@ -282,6 +289,8 @@ for (const width of [393, 1440]) {
     await page.waitForTimeout(1100);
     await expect(connections).toHaveAttribute("aria-selected", "true");
     await expect(page.locator("body")).toHaveAttribute("data-navigation-count", "4");
+    // Return from the simulated narrow layout before dragging from the phone gutter.
+    await pager.evaluate(node => node.style.removeProperty("width"));
     // Find people is the adjacent pane to Circles. Moving between the
     // two contact tabs keeps the current route and must not write history.
     await showConnectTab(page, "Find people");
@@ -289,7 +298,7 @@ for (const width of [393, 1440]) {
     const indicator = page.getByTestId("top-shell-tab-indicator");
     await expect(indicator).toHaveClass(/\btransition-transform\b/);
     const box = (await pager.boundingBox())!;
-    const startX = box.x + box.width * 0.8;
+    const startX = width === 393 ? width - 6 : box.x + box.width * 0.8;
     const swipeY = await pager.evaluate((node, x) => {
       const bounds = node.getBoundingClientRect();
       for (let y = Math.min(bounds.bottom - 20, innerHeight - 20); y > bounds.top; y -= 30) {
@@ -392,7 +401,9 @@ for (const dark of [false, true]) {
         explore.boundingBox(),
         directory.getByText("Avery Stone", { exact: true }).boundingBox(),
       ]);
-      expect(exploreBox!.height).toBeGreaterThanOrEqual(44);
+      // Morphy prominent buttons follow the input device, not the viewport width.
+      const coarse = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+      expect(exploreBox!.height).toBe(coarse ? 44 : 40);
       expect(exploreBox!.y).toBeGreaterThanOrEqual(searchBox!.y + searchBox!.height);
       expect(exploreBox!.y + exploreBox!.height).toBeLessThanOrEqual(firstResult!.y);
       expect(exploreBox!.x).toBeGreaterThanOrEqual(searchBox!.x - 1);
@@ -824,7 +835,13 @@ for (const width of [320, 393, 768]) {
     expect(await read(page, `${row} [data-slot="settings-row-description"]`)).toMatchObject({ size: "12px", weight: "400", line: "18px" });
     await showConnectTab(page, "Find people");
     expect(await read(page, '[data-testid="directory-person-row"] [data-slot="settings-row-title"]')).toMatchObject({ size: "14px", weight: "550", line: "21px" });
-    await expect(page.getByTestId("connect-directory-group").locator('[data-slot="settings-group-description"]')).toContainText("Suggested for you");
+    const directory = page.getByRole("button", { name: "Current directory: People" });
+    await expect(directory).toBeVisible();
+    expect(await directory.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    expect(await directory.locator("span").first().evaluate(node => {
+      const style = getComputedStyle(node);
+      return { size: style.fontSize, line: style.lineHeight };
+    })).toMatchObject({ size: "12px", line: "18px" });
     await page.locator("[data-connect-page]").evaluate(node => {
       const scopedClass = [...node.classList].find(name => name.includes("workspace"));
       if (!scopedClass) throw new Error("Connect typography scope is missing");

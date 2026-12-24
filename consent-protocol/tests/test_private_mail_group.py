@@ -26,8 +26,13 @@ joined = pytest.mark.skipif(
     not hasattr(batches._Run, "read_together"), reason="needs the one-request read"
 )
 
-# Noon UTC, so a few hours either way stays inside one day.
-NOON = datetime(2026, 12, 23, 12, tzinfo=timezone.utc).timestamp()
+# Noon UTC on the simulated clock's day, so a few hours either way stays inside
+# one day and stays ahead of questions(box, ...) placed 1 day before _NOW.
+_NOON_DT = datetime.fromtimestamp(_NOW, tz=timezone.utc).replace(
+    hour=12, minute=0, second=0, microsecond=0
+)
+NOON = _NOON_DT.timestamp()
+DAY = _NOON_DT.strftime("%Y-%m-%d")
 GAP = policy.GROUP_GAP_SECONDS
 
 
@@ -47,6 +52,7 @@ def _clean(monkeypatch):
 @pytest.fixture
 def switch(monkeypatch):
     monkeypatch.setenv("MAIL_ONE_REQUEST_ENABLED", "true")
+    monkeypatch.setenv("MAIL_OVERVIEW_AI_REQUESTS", "1")
 
 
 # -- the policy ----------------------------------------------------------------------------------
@@ -89,12 +95,12 @@ def test_an_automatic_read_waits(over, reason, next_at):
 
 def test_five_a_utc_day_across_mailboxes_and_read_now_is_outside_the_count():
     midnight = (NOON // 86400 + 1) * 86400
-    full = dict(record={"day": "2026-12-23", "auto": 3}, others=[{"day": "2026-12-23", "auto": 2}])
+    full = dict(record={"day": DAY, "auto": 3}, others=[{"day": DAY, "auto": 2}])
     decision = _may(**full)
     assert (decision.reason, decision.next_at) == ("daily_limit", midnight)
     assert _may(**full, read_now=True).run
     assert _may(**full, now=midnight).run  # A new day.
-    record = policy.claimed({"day": "2026-12-23", "auto": 5}, now=NOON, read_now=True)
+    record = policy.claimed({"day": DAY, "auto": 5}, now=NOON, read_now=True)
     assert record["auto"] == 5 and record["busy"] > NOON
 
 
@@ -103,7 +109,7 @@ def test_the_lock_outlasts_the_slowest_read():
 
 
 def test_a_read_that_asked_nothing_costs_nothing():
-    before = {"day": "2026-12-23", "auto": 1, "last": NOON - GAP}
+    before = {"day": DAY, "auto": 1, "last": NOON - GAP}
     claimed = policy.claimed(before, now=NOON, read_now=False)
     assert policy.released(claimed, before, now=NOON, asked=False, failed=False) == before
     failed = policy.released(claimed, before, now=NOON, asked=True, failed=True)
@@ -218,7 +224,8 @@ def look(box, store, at, **options):
 async def _ready(monkeypatch, count=1):
     group = Group(monkeypatch)
     box, (log, store) = Mailbox(), pod()
-    questions(box, count)
+    # Dated from NOON, not from today, or a later run puts them after the owner's reply.
+    questions(box, count, days=1 + (_NOW - NOON) / 86400)
     await look(box, store, NOON)
     group.requests.clear()
     group.model.prompts.clear()
@@ -404,6 +411,7 @@ async def test_several_follow_ups_cost_one_request(monkeypatch, switch):
 @joined
 @pytest.mark.asyncio
 async def test_with_the_switch_off_new_mail_is_read_at_once(monkeypatch):
+    monkeypatch.setenv("MAIL_ONE_REQUEST_ENABLED", "false")
     model = Model(monkeypatch)
     box, (_log, store) = Mailbox(), pod()
     questions(box, 1)
