@@ -869,6 +869,28 @@ or production-corpus recall.
   founder-shaped document in `consent-protocol/tests/services/test_context_transfer_is_kept.py`
   and its replay through the save job in `hushh-webapp/__tests__/services/pkm-save-job.test.ts`.
 
+### Declared: action claims in chat memory
+
+- Owning agents: `agent_chat_memory_manager` decides which facts to keep and
+  `agent_chat_stm` summarizes a long chat. Manifests under
+  `consent-protocol/hushh_mcp/agents/`. No other model is added.
+- Structured output: the review's queued facts (`one_adk/memory_review_tools.py`) and
+  `SummaryResult` (`one_adk/chat_memory.py`), both unchanged.
+- Validator (`one_adk/action_lifecycle.py`, `judged`): a line saying that One booked, sent
+  or shared something is remembered or recalled only with a source: a receipt sealed in
+  the private agent's log, or the owner saying so. The wording only decides which lines
+  need a source. A fact about the owner's own life ("completed their MBA", "flight to Goa
+  is booked") needs none, unless an unproven line of One's says the same. From a request
+  nobody finished, only the owner's facts about themselves are kept.
+- Skips are counted, never silent: `memory_claim_not_written`,
+  `memory_claim_not_recalled`, and in Calendar `guests_not_read_for_new_time` and
+  `quoted_choice_was_a_new_time`. Each is a count with no words from the chat, in the turn
+  timing record and in its own log line (`one_adk/agui_turn_timing.py`).
+- On the web, `hushh-webapp/lib/agent/action-lifecycle.ts` applies the same rule by kind
+  of action, and only while a draft in that chat is open.
+- Live eval before promotion: real Hydrogen and Helium runs of a drafted, cancelled and
+  confirmed action followed by a new chat, plus `tests/test_action_lifecycle.py`.
+
 ### Declared: keeping everything the owner stated (Phase 4)
 
 - Owning agents: `agent_memory_segmentation` selects every stated claim with

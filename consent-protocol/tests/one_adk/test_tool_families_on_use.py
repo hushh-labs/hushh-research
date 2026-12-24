@@ -30,7 +30,7 @@ from hushh_mcp.one_adk.tool_scoping import (
 _CORE_SAMPLE = ["get_current_time", "list_active_grants", LOAD_TOOLS_TOOL_NAME, "add_to_pkm"]
 _FAMILY_SAMPLE = [
     "calendar_free_slots",
-    "propose_calendar_event",
+    "propose_calendar_reschedule",
     "gmail_search_mail",
     "open_gmail_reply_draft",
     "list_my_location_shares",
@@ -107,7 +107,7 @@ def test_list_only_grows_and_each_family_appends_after_the_previous_prefix() -> 
     assert seen[-1] == [
         *sorted(_CORE_SAMPLE),
         "calendar_free_slots",
-        "propose_calendar_event",
+        "propose_calendar_reschedule",
         "list_tasks",
         "gmail_search_mail",
         "open_gmail_reply_draft",
@@ -186,10 +186,18 @@ def test_connected_connector_front_door_comes_from_declared_tools_only() -> None
     assert state.get(STATE_ACTIVE_TOOL_FAMILIES, []) == []
 
 
-def test_every_gated_connector_has_exactly_one_front_door_in_its_own_families() -> None:
+def test_a_first_meeting_request_needs_no_loading_step() -> None:
+    calendar = ["calendar_events", "propose_calendar_event", "propose_calendar_reschedule"]
+    state: dict[str, Any] = {}
+    connected = _declared_for([*_CORE_SAMPLE, *calendar], state)
+    assert connected == sorted([*_CORE_SAMPLE, "calendar_events", "propose_calendar_event"])
+    assert state.get(STATE_ACTIVE_TOOL_FAMILIES, []) == []
+
+
+def test_every_gated_connector_has_front_doors_in_its_own_families() -> None:
     for provider in tool_scoping.CONNECTION_GATED_PROVIDERS:
-        door = tool_scoping.CONNECTOR_FRONT_DOORS[provider]
-        assert tool_family(door) in tool_scoping.CONNECTOR_FAMILIES[provider]
+        for door in tool_scoping.CONNECTOR_FRONT_DOORS[provider]:
+            assert tool_family(door) in tool_scoping.CONNECTOR_FAMILIES[provider]
     assert set(tool_scoping.CONNECTOR_FRONT_DOORS) == set(tool_scoping.CONNECTION_GATED_PROVIDERS)
 
 
