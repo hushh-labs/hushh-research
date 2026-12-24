@@ -180,23 +180,25 @@ class PodChatMemory(BaseMemoryService):
 
         from api.routes.one.pod_memory import review_policy_for_session
         from hushh_mcp.one_adk.text_runtime import _catch_up_memory_review
+        from hushh_mcp.services.pod_subject_work import ends_on_revoke
 
         review_policy = review_policy_for_session(getattr(self.context, "claims", None))
 
         async def _run_catch_up() -> None:
             try:
                 await self.context.require_access()
-                await asyncio.wait_for(
-                    _catch_up_memory_review(
-                        memory_service=self.service,
-                        model=model,
-                        runtime_provider=provider,
-                        runtime_model=model_id,
-                        session_owner_id=self.context.hushh_id,
-                        review_policy=review_policy,
-                    ),
-                    timeout=_CATCH_UP_REVIEW_TASK_TIMEOUT_SECONDS,
-                )
+                with ends_on_revoke(getattr(self.context, "subject_id", "")):
+                    await asyncio.wait_for(
+                        _catch_up_memory_review(
+                            memory_service=self.service,
+                            model=model,
+                            runtime_provider=provider,
+                            runtime_model=model_id,
+                            session_owner_id=self.context.hushh_id,
+                            review_policy=review_policy,
+                        ),
+                        timeout=_CATCH_UP_REVIEW_TASK_TIMEOUT_SECONDS,
+                    )
             except asyncio.CancelledError:
                 raise
             except TimeoutError:

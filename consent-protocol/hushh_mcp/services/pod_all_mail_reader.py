@@ -11,12 +11,14 @@ import asyncio
 import json
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from itertools import zip_longest
 from typing import Any
 
 from hushh_mcp.services import pod_connector_credentials as store
 from hushh_mcp.services.gmail_metadata_reader import (
     _ANALYSIS_RESULT_JSON_BUDGET,
     _RESULT_JSON_BUDGET,
+    MAX_BODY_MESSAGES,
     GmailMetadataError,
 )
 
@@ -123,10 +125,17 @@ class AllMailReader:
                     ),
                 )
             ]
-        rows: list[tuple[dict[str, Any], str, str]] = []
+        several = bool(arguments.get("also_find"))
+        if not several:
+            # An email with every word asked for is never pushed out by a newer near match.
+            exact = [page for page in shown if not getattr(page[1], "loosely_matched", False)]
+            if any(page["untrusted_external_content"] for _, _, page in exact):
+                shown = exact
+        found: list[list[tuple[dict[str, Any], str, str]]] = []
         threads: dict[tuple[str, str], str] = {}
         for box, reader, page in shown:
             items = page["untrusted_external_content"]
+            found.append([])
             ids = reader.offered_message_ids()
             for index, item in enumerate(items):
                 row = {**item, "account_email": box.email}
@@ -134,10 +143,16 @@ class AllMailReader:
                     row["thread_ref"] = threads.setdefault(
                         (box.key, ref), f"thread:{len(threads) + 1}"
                     )
-                rows.append((row, ids[index] if len(ids) == len(items) else "", box.key))
-        if len(shown) > 1:
-            rows.sort(key=lambda entry: _received(entry[0]), reverse=True)
+                found[-1].append((row, ids[index] if len(ids) == len(items) else "", box.key))
         limit = arguments.get("limit")
+        if several:
+            # Each mailbox lists the best of every search first, so take them in turn.
+            rows = [row for turn in zip_longest(*found) for row in turn if row]
+            limit = MAX_BODY_MESSAGES if operation == "read_message" else 25
+        else:
+            rows = [row for each in found for row in each]
+            if len(shown) > 1:
+                rows.sort(key=lambda entry: _received(entry[0]), reverse=True)
         cut = isinstance(limit, int) and len(rows) > limit
         rows = rows[:limit] if cut else rows
         for ordinal, (row, _, _) in enumerate(rows, 1):

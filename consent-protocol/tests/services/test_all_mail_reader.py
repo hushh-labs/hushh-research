@@ -145,6 +145,7 @@ async def test_the_second_one_is_opened_in_the_mailbox_it_is_in():
             "account": "sub-default",
             "mailbox": "inbox",
             "ordinal_accounts": ["default", HOME],
+            "pod_credential_id": "main-credential",
         },
         owner_id="eval-owner",
         conversation_id="eval",
@@ -165,6 +166,63 @@ async def test_the_second_one_is_opened_in_the_mailbox_it_is_in():
     )
     assert port.log == [(HOME, "read_message_by_id", {"mailbox": "inbox", "message_ids": ["h6"]})]
     assert result["structured"]["status"] == "ok"
+    # The whole list stays open, still bound to the main mailbox, so "the first one" works next.
+    kept = {k: result["offer"][k] for k in ("message_ids", "account", "ordinal_accounts")}
+    assert kept == {k: offer[k] for k in kept}
+    assert result["offer"]["pod_credential_id"] == "main-credential"
+    assert result["offer"]["selected_ordinal"] == 2
+
+
+def _found_in(boxes):
+    """A port whose mailboxes answer with these (id, day) rows, and whether they only came close."""
+
+    def bound(box, *_):
+        rows, loose = boxes[box]
+        page = {
+            "untrusted_external_content": [
+                {"source_ref": f"mail:{n}", "received_at": f"2026-12-{day:02}T09:00:00Z"}
+                for n, (_, day) in enumerate(rows, 1)
+            ],
+            "metadata_only": False,
+            "truncated": False,
+            "coverage": {
+                "matches_beyond_page": False,
+                "items_omitted": False,
+                "content_shortened": False,
+            },
+        }
+        return SimpleNamespace(
+            loosely_matched=loose,
+            read=AsyncMock(return_value=page),
+            offered_message_ids=lambda: tuple(identity for identity, _ in rows),
+        )
+
+    port = _port()
+    port._addresses = {box: f"{box}@example.test" for box in boxes}
+    port.bound_reader = bound
+    return port
+
+
+async def test_an_exact_match_is_never_pushed_out_by_newer_near_matches():
+    port = _found_in(
+        {"default": ([("exact", 1)], False), HOME: ([("n1", 20), ("n2", 19), ("n3", 18)], True)}
+    )
+    reader = _reader(port)
+    await reader.read("read_message", {"query": "dentist visit", "limit": 3, "mailbox": "anywhere"})
+    assert reader.offered_message_ids() == ("exact",)
+
+
+async def test_two_things_asked_for_at_once_both_survive_the_merge():
+    port = _found_in(
+        {"default": ([("order", 2), ("visit", 1)], False), HOME: ([("h1", 20), ("h2", 19)], False)}
+    )
+    reader = _reader(port)
+    await reader.read(
+        "read_message",
+        {"query": "order", "also_find": ["visit"], "limit": 1, "mailbox": "anywhere"},
+    )
+    assert reader.offered_message_ids() == ("order", "h1", "visit", "h2")
+    assert reader.ordinal_accounts() == ("default", HOME, "default", HOME)
 
 
 async def test_nothing_found_is_said_only_after_one_wider_search():

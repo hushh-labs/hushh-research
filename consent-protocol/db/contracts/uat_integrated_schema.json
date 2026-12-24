@@ -1,7 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 500,
-  "expected_schema_head": 500,
+  "expected_migration_version": 501,
+  "expected_schema_head": 501,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
