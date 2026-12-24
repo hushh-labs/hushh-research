@@ -1440,7 +1440,7 @@ SELECT r.message_id::text AS source_row_id,r.id::text AS request_id,
             + active_incident_sql("item", self._feed_source_columns(), feed_uuid_sql)
             + ")"
             + (
-                " AND created_at<=:through_time RETURNING CAST(EXTRACT(EPOCH FROM dismissed_at)*1000000 AS BIGINT)::text AS clear_version"
+                " AND (created_at<=:through_time OR id=ANY(CAST(:surfacing_ids AS BIGINT[]))) RETURNING CAST(EXTRACT(EPOCH FROM dismissed_at)*1000000 AS BIGINT)::text AS clear_version"
                 if through_time
                 else ""
             ),

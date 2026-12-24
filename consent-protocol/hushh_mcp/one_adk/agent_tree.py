@@ -24,6 +24,7 @@ import contextvars
 import json
 import logging
 import os
+import re
 import time
 from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
@@ -167,6 +168,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
     STATE_CHAT_INSPECTION,
     STATE_CHAT_TARGETS,
     STATE_EXECUTION_SURFACE,
+    STATE_MAIL_ANSWER_FINAL,
     after_external_read_tool,
     before_external_read_tool,
 )
@@ -1626,6 +1628,10 @@ async def _specialist_turn(
     if getattr(result, "mail_brief", None):
         # Rendered as cards on the owner's screen; durable history redacts it.
         payload["mail_brief"] = result.mail_brief
+    if getattr(result, "mail_cards", None):
+        payload["mail_cards"] = result.mail_cards
+    if getattr(result, "reading_is_all", False):
+        payload["reading_is_all"] = True
     if not result.is_complete:
         # Proactive next step: an incomplete turn means the specialist is
         # waiting on the user; tell One to relay exactly that.
@@ -2110,6 +2116,12 @@ def _partial_email_answer(
     }
 
 
+def _same_words(request: str, said: Any) -> bool:
+    asked = " ".join(part.text for part in getattr(said, "parts", None) or () if part.text)
+    words = re.findall(r"\w+", request.casefold())
+    return bool(words) and words == re.findall(r"\w+", asked.casefold())
+
+
 async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Read, search, summarize or triage the owner's Gmail.
 
@@ -2153,6 +2165,17 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
 
     invocation = getattr(tool_context, "_invocation_context", None)
     handoff = _ANSWER.get()
+    if (
+        result.pop("reading_is_all", False)
+        and handoff is None
+        and invocation is not None
+        and result.get("is_complete")
+        and _sole_search(invocation, "ask_email_agent")
+        and _same_words(request, invocation.user_content)
+    ):
+        # A private pod has no managed handoff below. Only the person's own full
+        # request counts: if One passed on a part of it, One still has the rest to do.
+        tool_context.state[STATE_MAIL_ANSWER_FINAL] = invocation.invocation_id
     if (
         handoff is not None
         and handoff.email_preview

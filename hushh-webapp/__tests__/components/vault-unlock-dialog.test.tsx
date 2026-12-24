@@ -68,7 +68,7 @@ describe("VaultUnlockDialog", () => {
         setupPresentation
         onOpenChange={onOpenChange}
         onSuccess={vi.fn()}
-        title="Set a lock"
+        title="Create your vault"
         description="This password keeps your private information locked. Only you can open it."
       />,
     );
@@ -213,12 +213,12 @@ describe("VaultUnlockDialog", () => {
         setupPresentation
         onOpenChange={onOpenChange}
         onSuccess={vi.fn()}
-        title="Set a lock"
+        title="Create your vault"
         description="This password keeps your private information locked. Only you can open it."
       />,
     );
 
-    const content = screen.getByRole("dialog", { name: "Set a lock" });
+    const content = screen.getByRole("dialog", { name: "Create your vault" });
     expect(content).toHaveAttribute("data-setup-v10-vault", "true");
     expect(content).toHaveStyle({ inset: "0", transform: "none" });
     expect(screen.getByTestId("vault-flow")).toHaveAttribute("data-setup-presentation", "true");

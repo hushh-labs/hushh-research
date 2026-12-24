@@ -92,10 +92,10 @@ class PDFParser:
                     if compute_ending_from_holdings:
                         portfolio.ending_value += h.market_value
 
-                logger.info(f"PDF Parser: {len(holdings)} holdings, ${portfolio.ending_value:,.2f}")
+                logger.info("PDF Parser: %d holdings", len(holdings))
 
         except Exception as e:
-            logger.error(f"PDF parsing error: {e}")
+            logger.error("PDF parsing error: %s", type(e).__name__)
 
         return portfolio
 
@@ -351,7 +351,7 @@ class PDFParser:
             )
 
         except Exception as e:
-            logger.warning(f"Row parse error: {e}")
+            logger.warning("Row parse error: %s", type(e).__name__)
             return None
 
     def _extract_symbol(self, description: str) -> Tuple[Optional[str], str]:

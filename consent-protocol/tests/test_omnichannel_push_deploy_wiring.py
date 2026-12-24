@@ -84,6 +84,7 @@ def test_proactive_push_gate_reader_rejects_malformed_values(field: str, bad_val
 
 def test_backend_deploy_script_reads_gates_blocks_dark_stage_and_binds_push_oidc() -> None:
     script = _read("scripts/deploy/backend-deploy.sh")
+    assert 'if [[ "${_DEPLOY_ENV}" =~ ^(dev|uat|production)$' in script
     assert "deploy/notifications/read_proactive_push_gates.py" in script
     assert "deploy/notifications/proactive-push-gates.json" in script
     assert 'one_background_push_disabled="true"' in script

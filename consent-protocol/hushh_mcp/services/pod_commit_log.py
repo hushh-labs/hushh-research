@@ -1064,6 +1064,9 @@ class PodCommitLog:
         self._live_resumption_subkey = hmac.new(
             seal_key, b"hussh-pod-commit-log-live-resumption-v1", hashlib.sha256
         ).digest()
+        self._memory_fence_subkey = hmac.new(
+            seal_key, b"hussh-pod-commit-log-memory-fence-v1", hashlib.sha256
+        ).digest()
         self._max_retries = max_retries
         self._owner_id = owner_id
         remote = _is_remote_object_store(store)
@@ -1096,6 +1099,11 @@ class PodCommitLog:
     def live_resumption_subkey(self) -> bytes:
         """Domain-separated 32-byte subkey for authority-bound Live session resumption."""
         return self._live_resumption_subkey
+
+    @property
+    def memory_fence_subkey(self) -> bytes:
+        """Domain-separated 32-byte subkey for the fingerprints of deleted memory."""
+        return self._memory_fence_subkey
 
     @property
     def read_epoch(self) -> int:

@@ -427,19 +427,19 @@ class TestAgentTreeShape:
             in ONE_IDENTITY_INSTRUCTION
         )
         assert "delegate only work your tools cannot do" in ONE_IDENTITY_INSTRUCTION
-        assert "Requestable-information discovery has a mandatory tool boundary" in (
-            ONE_IDENTITY_INSTRUCTION
+        assert "Requestable-information discovery:" in ONE_IDENTITY_INSTRUCTION
+        assert "call discover_person_information this turn" in ONE_IDENTITY_INSTRUCTION
+        assert (
+            '(also "list the fields", "what can I request", "check financial information")'
+            in ONE_IDENTITY_INSTRUCTION
         )
         assert (
-            'Follow-ups such as "list the fields", "what can I request", '
-            '"check financial information"' in ONE_IDENTITY_INSTRUCTION
+            "Never answer from memory, prior prose, PKM, cached labels, or guesses"
+            in ONE_IDENTITY_INSTRUCTION
         )
         assert (
-            "Never answer this intent from memory, prior prose, PKM context, "
-            "cached labels, or guessed fields" in ONE_IDENTITY_INSTRUCTION
+            "Connected person's email: call list_my_connections first." in ONE_IDENTITY_INSTRUCTION
         )
-        assert "What is my connected person's email?" in ONE_IDENTITY_INSTRUCTION
-        assert "call list_my_connections first" in ONE_IDENTITY_INSTRUCTION
 
     def test_calendar_instruction_requires_asking_missing_scheduling_details(self):
         from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
@@ -1439,7 +1439,7 @@ class TestOpenScreen:
 
 class TestGmailEmailDraftDirective:
     def test_gmail_receipt_pause_does_not_disable_personal_drafts(self):
-        assert "Personal emails use `open_gmail_email_draft`" in ONE_IDENTITY_INSTRUCTION
+        assert "Personal emails: `open_gmail_email_draft`" in ONE_IDENTITY_INSTRUCTION
 
     def test_legacy_gmail_request_cannot_disclose_owner_memory(self):
         with pytest.raises(ValueError, match="prepare a private draft in Mail"):
@@ -5370,6 +5370,49 @@ class TestSettledActionJourneys:
         assert select["actionId"] == "location.select_share_recipient"
         assert select["needsConfirmation"] is False
         assert select["trustedActivationRequired"] is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("action_id", "slots"),
+        [
+            ("chat.switch_model", {"model": "Gemini Helium"}),
+            ("chat.switch_to_one", {}),
+            ("chat.switch_to_puppy", {}),
+        ],
+    )
+    async def test_chat_model_controls_open_chat_then_run_from_feed(self, action_id, slots):
+        """Chat is ``/``. ``/one`` is the dashboard, which has no model picker."""
+        state = {
+            _STATE_SCREEN: "one_feed",
+            "hussh:voice_context": {
+                "route_pattern": "/one/feed",
+                "screen": "one_feed",
+                "context_revision": "source-1",
+                "available_action_ids": ["route.profile"],
+            },
+        }
+
+        started = await start_app_goal(action_id, slots, _tool_context(state))
+
+        assert started["status"] == "navigation_started"
+        escort = state[f"{_STATE_PENDING_DIRECTIVE}:goal:{started['goal_id']}"]["payload"]
+        assert escort["actionId"] == "route.one_chat"
+        assert get_action_gateway_action("route.one_chat")["execution_target"]["target"] == "/"
+
+        state[_STATE_SCREEN] = "chat"
+        state["hussh:voice_context"] = {
+            "route_pattern": "/",
+            "screen": "chat",
+            "context_revision": "chat-2",
+            "available_action_ids": [action_id],
+        }
+        continued = await continue_app_goal(_tool_context(state))
+
+        assert continued["status"] == "preview_started"
+        step = state[f"{_STATE_PENDING_DIRECTIVE}:goal:{started['goal_id']}:preview"]["payload"]
+        assert step["actionId"] == action_id
+        assert step["slots"] == slots
+        assert step["needsConfirmation"] is False
 
     @pytest.mark.asyncio
     async def test_connect_spoken_search_navigates_then_runs_hands_free(self):

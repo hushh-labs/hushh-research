@@ -657,16 +657,10 @@ def bind_campaign_attribution(
     clean_landing = _sanitize_landing_route(landing_route)
     clean_referral_id = str(referral_attribution_id).strip() if referral_attribution_id else None
 
+    # The referral itself is saved by bind_attribution. A row here needs its own
+    # signal, because deleting the referral clears referral_attribution_id.
     if not any(
-        (
-            clean_source,
-            clean_medium,
-            clean_campaign,
-            clean_content,
-            clean_term,
-            clean_referrer,
-            clean_referral_id,
-        )
+        (clean_source, clean_medium, clean_campaign, clean_content, clean_term, clean_referrer)
     ):
         return {"status": "empty"}
 
@@ -724,19 +718,6 @@ def bind_campaign_attribution(
                 ).fetchone()
                 if owned is not None:
                     verified_referral_id = str(owned.id)
-
-            if not any(
-                (
-                    clean_source,
-                    clean_medium,
-                    clean_campaign,
-                    clean_content,
-                    clean_term,
-                    clean_referrer,
-                    verified_referral_id,
-                )
-            ):
-                return {"status": "empty"}
 
             inserted = connection.execute(
                 text(

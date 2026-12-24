@@ -46,7 +46,11 @@ export function queuedInputPorts(getVaultOwnerToken: () => string | null, readEr
       const returned = Array.isArray(payload.returned)
         ? payload.returned.filter((id): id is string => typeof id === "string")
         : [];
-      return { stopped: payload.stopped === true, returned };
+      return {
+        stopped: payload.stopped === true,
+        returned,
+        ...(payload.stepMayHaveFinished === true ? { stepMayHaveFinished: true } : {}),
+      };
     },
   };
 }

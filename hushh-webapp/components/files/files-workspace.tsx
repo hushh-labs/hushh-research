@@ -235,7 +235,7 @@ export function FilesWorkspace({
     setSelectedIds(new Set());
     setTrash(false);
     setSelectedWikiPageFromSearch(null);
-    setFolders(value === "wiki" ? WIKI_FOLDERS : ROOT_FOLDERS);
+    setFolders(value === "wiki" ? [...WIKI_FOLDERS] : ROOT_FOLDERS);
   }, []);
 
   const load = useCallback(
@@ -449,7 +449,8 @@ export function FilesWorkspace({
 
   useBackLayer(
     ROUTES.ONE_FILES,
-    edit ? 2 : folders.length > 1 || trash ? 1 : 0,
+    // A link straight to the wiki folder leaves the way it came, not through the Files list.
+    edit ? 2 : (folders.length > 1 && !(routeFolder === "personal-wiki" && folders === WIKI_FOLDERS)) || trash ? 1 : 0,
     () => {
       if (busy) return true;
       if (edit) setEdit(null);
@@ -1142,7 +1143,7 @@ export function FilesWorkspace({
                     onOpenFile={(entryItem) => openEntryRef.current(entryItem)}
                     onOpenWiki={(page) => {
                       setSelectedWikiPageFromSearch(page.pageId);
-                      setFolders(WIKI_FOLDERS);
+                      setFolders([...WIKI_FOLDERS]);
                     }}
                   />
                 ) : null}
@@ -1164,7 +1165,7 @@ export function FilesWorkspace({
                         onClick={() => {
                           setSelectedWikiPageFromSearch(page.pageId);
                           setQuery("");
-                          setFolders(WIKI_FOLDERS);
+                          setFolders([...WIKI_FOLDERS]);
                         }}
                       >
                         <span className="flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">

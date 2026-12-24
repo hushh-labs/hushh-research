@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => {
     attentionPage: vi.fn(),
     attentionDetail: vi.fn(),
     attentionFeedback: vi.fn(),
+    attentionPreferences: vi.fn(),
+    attentionUpdatePreferences: vi.fn(),
+    attentionDeletePreference: vi.fn(),
     feedChanged: vi.fn(),
     data: {
       items: [
@@ -114,6 +117,8 @@ vi.mock("@/lib/cache/cache-sync-service", () => ({
 vi.mock("@/lib/services/feed-attention-service", () => ({ FeedAttentionService: {
   capabilities: mocks.attentionCapabilities, page: mocks.attentionPage,
   detail: mocks.attentionDetail, feedback: mocks.attentionFeedback,
+  preferences: mocks.attentionPreferences, updatePreferences: mocks.attentionUpdatePreferences,
+  deletePreference: mocks.attentionDeletePreference,
 } }));
 
 vi.mock("@/lib/services/cache-service", async (original) => {
@@ -135,6 +140,12 @@ vi.mock("@/lib/services/feed-service", () => ({
 vi.mock("@/lib/feed/feed-events", () => ({
   FEED_STATE_CHANGED_EVENT: "hushh:feed-state-changed",
   dispatchFeedStateChanged: mocks.dispatchFeedStateChanged,
+  feedStateChangeReason: (event: Event) => {
+    const reason = (event as CustomEvent<{ reason?: string }>).detail?.reason;
+    if (reason === "read") return "read";
+    if (reason === "arrived") return "arrived";
+    return "action";
+  },
 }));
 
 vi.mock("@/lib/feed/use-feed-live-refresh", () => ({

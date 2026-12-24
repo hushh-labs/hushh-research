@@ -641,6 +641,36 @@ def build_mail_brief_surface(
     )
 
 
+def build_mail_fact_surface(card: dict[str, Any]) -> dict[str, Any]:
+    """One appointment, booking, order or delivery, as the email states it.
+
+    Chip prompts name the email by number and never carry its text: a tap sends the prompt
+    as the owner's own words, and an email must not be able to write those.
+    """
+    number = int(card["number"])
+    chips = [{"label": "Open email", "prompt": f"Read email #{number} in full."}]
+    labels = {label for label, _ in card["facts"]}
+    if card["kind"] in {"appointment", "booking"} and "Date" in labels:
+        prompt = f"Add the {card['kind']} in email #{number} to my calendar."
+        chips.insert(0, {"label": "Add to calendar", "prompt": prompt})
+    return _compose_card_surface(
+        surface_id=uuid4().hex,
+        title=card["title"],
+        subtitle=card["sender"],
+        capability_accent="mail",
+        body_ids=["facts", "next"],
+        components=[
+            {
+                "id": "facts",
+                "component": "KeyValueList",
+                "rows": [{"label": label, "value": value} for label, value in card["facts"]],
+            },
+            {"id": "next", "component": "FollowUpChips", "chips": chips},
+        ],
+        data_model={"surfaceKind": "mail_facts"},
+    )
+
+
 def build_open_ended_ask_surface(
     *,
     recipient_name: str,

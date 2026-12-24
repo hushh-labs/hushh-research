@@ -318,6 +318,7 @@ class PodAdkSessionRepository:
         app: str,
         user: str,
         chat_marker: str,
+        limit: int | None = None,
     ) -> SessionRows:
         _, entries = await self._snapshot(user)
         rows = [
@@ -326,7 +327,8 @@ class PodAdkSessionRepository:
             if owner_app == app and not value.get("deleted")
         ]
         rows.sort(key=lambda row: row["_sequence"], reverse=True)
-        return SessionRows(rows[:100], entries, total=len(rows))
+        window = 100 if limit is None else max(1, min(int(limit), 100))
+        return SessionRows(rows[:window], entries, total=len(rows))
 
     async def scan_page(
         self, *, app: str, user: str, chat_marker: str, after_session_id: str, limit: int

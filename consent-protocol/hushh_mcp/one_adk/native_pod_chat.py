@@ -265,6 +265,7 @@ async def run_native_pod_chat(
             portfolio_offer=turn.portfolio_read.offer if turn.portfolio_read else None,
             plaid_offer=turn.plaid_read.offer if turn.plaid_read else None,
             receipt_offer=turn.receipt_read.offer if turn.receipt_read else None,
+            subject_id=owner.subject_id,
         )
     ) as frames:
         async for frame in frames:

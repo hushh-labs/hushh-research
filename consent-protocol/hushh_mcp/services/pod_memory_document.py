@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import logging
 import os
 import re
@@ -48,6 +49,9 @@ _CORE_MARKERS: Final = ("<!-- PAGE: memory", "<!-- PAGE: identity", "<!-- PAGE: 
 _WRITE_ATTEMPTS: Final = 4
 # Far above real use. A full list hides everything it would check; it never drops a deletion.
 _MAX_DELETION_FENCE_ENTRIES: Final = 20_000
+# Releases before this one read keyed fingerprints as "nothing was deleted". Turn this on only
+# when no pod can run or roll back to one of them. Turning it off again is safe.
+_WRITE_KEYED_FINGERPRINTS: Final[bool] = False
 _TOKEN_RE: Final = re.compile(r"[a-z0-9]+")
 # Indic case endings join the word ("ঢাকা" becomes "ঢাকায়"), so matching also tries shorter forms.
 _INDIC_BLOCK: Final = ("\u0900", "\u0dff")
@@ -176,6 +180,14 @@ class DeletionFenceEntry:
             record["about"] = list(self.about_hashes)
         return record
 
+    def keyed(self, key: bytes) -> DeletionFenceEntry:
+        return replace(
+            self,
+            token_hashes=tuple(_keyed(key, self.token_hashes)),
+            value_hashes=tuple(_keyed(key, self.value_hashes)),
+            about_hashes=tuple(_keyed(key, self.about_hashes)),
+        )
+
     @classmethod
     def from_record(cls, raw: object) -> DeletionFenceEntry | None:
         if not isinstance(raw, dict):
@@ -227,6 +239,17 @@ class MemoryDeletionFence:
     unreadable: bool = False
     #: The owner's app has left a memory.md here, so older memories are not used.
     has_document: bool = False
+    #: Checks keyed fingerprints. Derived from the pod's sealing key, never stored.
+    key: bytes = field(default=b"", repr=False)
+
+    @cached_property
+    def key_ids(self) -> set[str]:
+        """The keys these fingerprints were made with. Empty text stands for none."""
+        return {
+            fingerprint.rpartition(":")[0]
+            for entry in self.entries
+            for fingerprint in (*entry.token_hashes, *entry.value_hashes, *entry.about_hashes)
+        }
 
     @cached_property
     def _entries_by_hash(self) -> dict[str, tuple[int, ...]]:
@@ -243,6 +266,8 @@ class MemoryDeletionFence:
         if not text or not self.entries:
             return False
         text_hashes = _hash_tokens(self.hushh_id, _extract_all_tokens(text))
+        if self.key_ids - {""}:
+            text_hashes.update(_keyed(self.key, text_hashes))
         by_hash = self._entries_by_hash
         candidates = {i for h in text_hashes for i in by_hash.get(h, ())}
         for entry in (self.entries[i] for i in candidates):
@@ -403,6 +428,23 @@ def _hash_tokens(hushh_id: str, tokens: set[str] | list[str]) -> set[str]:
     return {_hash_token(hushh_id, tok) for tok in tokens}
 
 
+def _key_id(key: bytes) -> str:
+    return hmac.digest(key, b"key-id", "sha256").hex()[:8]
+
+
+def _keyed(key: bytes, hashes: Iterable[str]) -> list[str]:
+    """The same fingerprints, useless for guessing words without ``key``.
+
+    Made from the plain fingerprint, so saved ones are converted without their words. The
+    key's id comes first: under another key they would match nothing, as if nothing was deleted.
+    """
+    key_id = _key_id(key)
+    return [
+        h if ":" in h else f"{key_id}:{hmac.digest(key, h.encode(), 'sha256').hex()[:16]}"
+        for h in hashes
+    ]
+
+
 def _content_lines(markdown: str | None) -> list[str]:
     if not markdown:
         return []
@@ -418,7 +460,7 @@ def _content_lines(markdown: str | None) -> list[str]:
 
 
 def _extract_fence_from_record(
-    record: dict[str, Any], *, hushh_id: str, owner_user_id: str
+    record: dict[str, Any], *, hushh_id: str, owner_user_id: str, key: bytes = b""
 ) -> MemoryDeletionFence:
     raw_epoch = record.get("deletion_epoch")
     epoch = (
@@ -433,13 +475,17 @@ def _extract_fence_from_record(
             parsed = DeletionFenceEntry.from_record(item)
             if parsed is not None:
                 entries.append(parsed)
-    return MemoryDeletionFence(
+    fence = MemoryDeletionFence(
         hushh_id=hushh_id,
         owner_user_id=owner_user_id,
         epoch=epoch,
         entries=tuple(entries),
         unreadable=record.get("deletion_fence_unreadable") is True,
+        key=key,
     )
+    # Fingerprints made with a key this pod does not have cannot be checked.
+    checkable = {"", _key_id(key)} if key else {""}
+    return fence if fence.key_ids <= checkable else replace(fence, unreadable=True)
 
 
 def _norm(line: str) -> str:
@@ -518,6 +564,9 @@ def _compute_next_deletion_fence(
     said_before, said = _lines_by_word(prev_lines), _lines_by_word(next_lines)
     written = _written_tokens("\n".join(next_lines))
     said_hashes = {_hash_token(hushh_id, word): ats for word, ats in said.items()}
+    if prev_fence.key_ids - {""}:
+        keyed = _keyed(prev_fence.key, said_hashes)
+        said_hashes |= dict(zip(keyed, said_hashes.values(), strict=True))
 
     def readded(entry: DeletionFenceEntry) -> bool:
         about = Counter(at for h in entry.about_hashes for at in said_hashes.get(h, ()))
@@ -583,6 +632,8 @@ def _compute_next_deletion_fence(
                 # Other facts still use these words, so only all of them together are hidden.
                 entries.append(fingerprint(line_tokens[:12], [], len(line_tokens[:12]), []))
 
+    if _WRITE_KEYED_FINGERPRINTS and prev_fence.key:
+        entries = [entry.keyed(prev_fence.key) for entry in entries]
     # Deleting the same fact again adds nothing.
     entries = list({replace(entry, epoch=0): entry for entry in entries}.values())
     full = len(entries) > _MAX_DELETION_FENCE_ENTRIES
@@ -673,7 +724,11 @@ async def _stored_fence(
     """What this owner deleted, from the second copy when the document cannot be opened."""
     from hushh_mcp.services.pod_commit_log import PodLogTampered
 
-    ids: dict[str, Any] = {"hushh_id": hushh_id, "owner_user_id": owner_user_id}
+    ids: dict[str, Any] = {
+        "hushh_id": hushh_id,
+        "owner_user_id": owner_user_id,
+        "key": log.memory_fence_subkey,
+    }
     if raw is not None and record is None:
         try:
             foreign = log._unseal(raw).get("owner_user_id") not in (None, owner_user_id)

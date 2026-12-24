@@ -145,6 +145,11 @@ class PodChatContext:
         )
         self._browser_incarnation = pod_incarnation()
 
+    @property
+    def subject_id(self) -> str:
+        """The signed-in device this request came from."""
+        return str(getattr(self, "claims", {}).get("subject_id") or "")
+
     async def _browser_access(self) -> None:
         from hushh_mcp.services.pod_session_authority import SCOPE_BROWSER_INVOKE
 
@@ -249,6 +254,7 @@ class PodChatContext:
             lease_id=lease_id,
             workspace_id=f"ws_{hushh_id[:16]}",
             credential_approval_verified=False,
+            subject_id=self.subject_id,
         )
         return terminal_session_invocation(manager, access)
 

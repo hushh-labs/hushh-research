@@ -1,5 +1,7 @@
 "use client";
 
+import { PROFILE_LABELS } from "./profile-menu-model";
+
 import type { NativeTestDataState } from "@/components/app-ui/native-test-beacon";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
 
@@ -1228,7 +1230,7 @@ function WorldModelPageView({ model, embedded = false, onManageDetails, onOpenAc
     >
       <AppPageHeaderRegion>
         <PageHeader
-          title="Personal World Model"
+          title={PROFILE_LABELS.worldModel}
           description="What public pages say about you. You confirm what’s saved."
         />
       </AppPageHeaderRegion>

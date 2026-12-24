@@ -18,6 +18,7 @@ from hushh_mcp.services.pod_files.library import FilesRefused, identifier
 from hushh_mcp.services.pod_files.runtime import files_access, operation
 from hushh_mcp.services.pod_object_version import ABSENT
 from hushh_mcp.services.pod_platform import workload_platform
+from hushh_mcp.services.pod_subject_work import CURRENT_SUBJECT
 
 _resident_tasks: set[asyncio.Task[Any]] = set()
 
@@ -36,6 +37,7 @@ def require_background_delivery() -> None:
 
 def _schedule_resident_job(job_id: str, delivery: str) -> None:
     async def _execute() -> None:
+        CURRENT_SUBJECT.set("")  # As through the cloud queue: the job has its own consent check.
         try:
             await run_job(job_id, delivery)
         except Exception:

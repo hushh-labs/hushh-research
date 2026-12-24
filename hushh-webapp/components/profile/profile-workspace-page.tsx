@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { EMAIL_UPDATES_DESCRIPTION, MarketingPreferencePanel, PRODUCT_UPDATES_TITLE } from "@/components/account/marketing-preference-panel";
 import { useMarketingPreference } from "@/components/account/use-marketing-preference";
@@ -2245,7 +2246,7 @@ function ProfilePageContent({
       ? "This permanently removes encrypted records."
       : vaultUnlockReason === "reset_account"
         ? "Saved details reset. Account and vault stay."
-        : "Unlock to continue.";
+        : vaultUnlockPrompt("to continue.");
 
   const displayedUnlockMethod = effectiveVaultMethod ?? vaultMethod;
   const recommendedQuickMethod =
@@ -2528,7 +2529,7 @@ function ProfilePageContent({
           activePanel === "account"
             ? PROFILE_LABELS.account
             : activePanel === "world-model"
-              ? "Personal World Model"
+              ? PROFILE_LABELS.worldModel
             : activePanel === "payouts"
               ? "Payments and earnings"
               : activePanel === "request-pricing"
@@ -2620,7 +2621,7 @@ function ProfilePageContent({
           ? activePanel === "account"
             ? PROFILE_LABELS.account
             : activePanel === "world-model"
-              ? "Personal World Model"
+              ? PROFILE_LABELS.worldModel
             : activePanel === "payouts"
               ? "Payments and earnings"
               : activePanel === "request-pricing"
@@ -4511,7 +4512,7 @@ function ProfilePageContent({
     // pane reads even though it is mounted beside the provider.
     profileStackEntries.push({
       key: "panel:world-model",
-      title: "Personal World Model",
+      title: PROFILE_LABELS.worldModel,
       content: (
         <div
           className={cn(

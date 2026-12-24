@@ -47,9 +47,11 @@ from hushh_mcp.one_adk.connector_continuation import (
 )
 from hushh_mcp.one_adk.conversation_identity import (
     REQUEST_MAIN_CHAT,
+    canonical_main_chat_id,
     chat_counts,
     main_chat_role,
     recent_chats,
+    resolved_main_chat_role,
 )
 from hushh_mcp.one_adk.conversation_search import (
     ConversationSearchRequest,
@@ -114,6 +116,7 @@ from hushh_mcp.one_adk.pod_chat_tool_admission import (
 from hushh_mcp.one_adk.pod_chat_transport import (
     attach_pod_chat_frames,
     conversation_owned_by_other,
+    step_may_have_finished,
     stop_active_turn,
     subscribe_owner_run_events,
     turn_is_preparing,
@@ -153,6 +156,7 @@ from hushh_mcp.one_adk.wiki_turn_admission import (
 from hushh_mcp.services.action_directive_ledger import ActionDirectiveAuthorityError
 from hushh_mcp.services.external_mcp_client import ExternalMcpError
 from hushh_mcp.services.message_feedback_service import MessageFeedbackError
+from hushh_mcp.services.pod_subject_work import subject_revoked
 
 router = APIRouter(
     prefix="/api/one/pod/agent-chat", tags=["personal-agent"], route_class=PrivateConnectorRoute
@@ -841,7 +845,9 @@ async def _legacy_chat(input: RunAgentInput, owner: PodChatContext) -> EventSour
     agent = await owner.build_agent(options)
     # Never merge client state or forward credentials into SDK/session state.
     admitted = input.model_copy(update={"state": state, "forwarded_props": {}})
-    return _stream_response(pod_chat_events(agent, admitted, owner_id=owner.owner))
+    return _stream_response(
+        pod_chat_events(agent, admitted, owner_id=owner.owner, subject_id=owner.subject_id)
+    )
 
 
 @router.post("/search")
@@ -878,12 +884,18 @@ async def conversations(
 ):
     if user_id != owner.owner:
         raise HTTPException(403, detail={"code": "POD_CHAT_OWNER_MISMATCH"})
-    response = await owner.sessions.list_sessions(app_name=ONE_APP_NAME, user_id=owner.owner)
+    try:
+        response = await owner.sessions.list_sessions(
+            app_name=ONE_APP_NAME, user_id=owner.owner, limit=limit
+        )
+    except TypeError:
+        response = await owner.sessions.list_sessions(app_name=ONE_APP_NAME, user_id=owner.owner)
     owner.prepare_first_reply()
     sessions = recent_chats(response.sessions, limit)
-    # Old clients could stamp multiple rows as Main. Keep all readable,
-    # without choosing one by recency or changing any sealed record.
-    conflict = sum(main_chat_role(item) is True for item in response.sessions) > 1
+    # Old clients could stamp multiple rows as Main. Deterministically expose the
+    # newest Main as canonical and keep older conflicting legacy Mains readable as
+    # secondary chats so Main always resolves and zero history is lost.
+    canonical_main_id = canonical_main_chat_id(response.sessions)
     return {
         "user_id": owner.owner,
         **chat_counts(response),
@@ -892,7 +904,7 @@ async def conversations(
                 "id": session.id,
                 "title": _session_title(session),
                 "title_revision": title_revision(session),
-                "is_main_chat": None if conflict and role else role,
+                "is_main_chat": resolved_main_chat_role(session, canonical_main_id),
                 "category": category,
                 "category_source": category_source,
                 "status": "active",
@@ -903,7 +915,6 @@ async def conversations(
                 "last_message_at": session.last_update_time,
             }
             for session in sessions
-            for role in [main_chat_role(session)]
             for category, category_source in [_session_category_projection(session)]
         ],
     }
@@ -1260,9 +1271,15 @@ async def enqueue_queued_input(
     payload: EnqueueQueuedInput,
     owner: PodChatContext = Depends(owner_context),
 ):
+    if subject_revoked(owner.subject_id):
+        raise HTTPException(403, detail={"code": "POD_CHAT_SESSION_CHANGED"})
     try:
         receipt = queued_input_registry.enqueue(
-            owner.owner, conversation_id, payload.client_message_id, payload.text
+            owner.owner,
+            conversation_id,
+            payload.client_message_id,
+            payload.text,
+            subject_id=owner.subject_id,
         )
     except QueuedInputError as exc:
         raise HTTPException(400, detail=str(exc)) from None
@@ -1296,7 +1313,7 @@ async def queued_input_status(
 @router.get("/events")
 async def stream_owner_run_events(owner: PodChatContext = Depends(owner_context)):
     """Lightweight per-owner turn lifecycle events for live cross-device mirroring."""
-    return _stream_response(subscribe_owner_run_events(owner.owner))
+    return _stream_response(subscribe_owner_run_events(owner.owner, subject_id=owner.subject_id))
 
 
 @router.get("/runs/{conversation_id}/stream")
@@ -1304,7 +1321,7 @@ async def attach_agent_turn_stream(
     conversation_id: str, owner: PodChatContext = Depends(owner_context)
 ):
     """Attach a live mirror observer to an in-flight turn (replays frames + live tail)."""
-    attached = attach_pod_chat_frames(owner.owner, conversation_id)
+    attached = attach_pod_chat_frames(owner.owner, conversation_id, subject_id=owner.subject_id)
     if attached is None:
         return Response(status_code=204)
     transport, frames = attached
@@ -1320,7 +1337,16 @@ async def attach_agent_turn_stream(
 
 @router.post("/runs/{conversation_id}/stop")
 async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(owner_context)):
-    """Cancel an active running or preparing turn and settle it promptly; idempotent when idle."""
+    """Cancel an active running or preparing turn and settle it promptly; idempotent when idle.
+
+    ``stepMayHaveFinished`` is present when a step was already running: what it sent
+    cannot be pulled back, so the app must not say that nothing happened.
+    """
+    uncertain = (
+        {"stepMayHaveFinished": True}
+        if step_may_have_finished(owner.owner, conversation_id)
+        else {}
+    )
     settlement = queued_input_registry.request_stop(owner.owner, conversation_id)
     if settlement is not None:
         transport_status = await stop_active_turn(owner.owner, conversation_id, cancel_active=True)
@@ -1329,10 +1355,11 @@ async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(
             "stopped": True,
             "returned": list(settlement.returned),
             "reason": reason,
+            **uncertain,
         }
     transport_status = await stop_active_turn(owner.owner, conversation_id, cancel_active=False)
     if transport_status in ("cancelled", "settling"):
-        return {"stopped": True, "returned": [], "reason": transport_status}
+        return {"stopped": True, "returned": [], "reason": transport_status, **uncertain}
     if queued_input_registry.has_settled_conversation(owner.owner, conversation_id):
         return {"stopped": True, "returned": [], "reason": "already_idle"}
     if conversation_owned_by_other(

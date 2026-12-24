@@ -225,6 +225,7 @@ tests/services/test_drive_live_query_lifecycle.py
 tests/services/test_connector_feature_admission.py
 tests/test_external_connector_oauth_routes.py
 tests/services/test_gmail_metadata_reader.py
+tests/services/test_mail_found_answer.py
 tests/services/test_gmail_chat_tools.py
 tests/test_gmail_skill_follow_up.py
 tests/services/test_email_delegated_read.py
@@ -376,6 +377,7 @@ tests/test_finance_optimize_realtime_contract.py
 tests/test_portfolio_stream_quality_rules.py
 tests/test_portfolio_import_gene_runtime.py
 tests/test_portfolio_import_incremental.py
+tests/test_portfolio_import_log_fields.py
 tests/test_stream_path_query_bounds_cwe400.py
 tests/performance/test_market_cache_instrumentation.py
 tests/test_llm_operon_stream_error_leak.py
@@ -786,6 +788,7 @@ tests/test_one_people_request_history.py
 tests/services/test_information_request_service.py
 tests/services/test_consent_export_read_dedupe.py
 tests/test_consent_handshake.py
+tests/test_consent_history_clear.py
 tests/test_consent_db_revocation_worker.py
 tests/scripts/test_eval_specialist_turns.py
 tests/test_consent_refresh_bootstrap.py
@@ -1512,6 +1515,7 @@ tests/test_feed_attention_lifecycle.py
 tests/test_feed_attention_preferences.py
 tests/test_feed_attention_intelligence.py
 tests/test_configure_feed_attention_uat.py
+tests/test_feed_search_relevance.py
 tests/test_one_location_recipient_feed_clear_migration.py
 tests/services/test_direct_messages_service.py
 tests/routes/test_direct_messages_route.py
@@ -1868,6 +1872,7 @@ tests/test_pod_prefix_storage_gateway.py
 tests/test_pod_capability_broker.py
 tests/test_pod_activation_and_upgrade_clearance.py
 tests/services/test_pod_workspace_9511.py
+tests/services/test_pod_workspace_jobs_wave2.py
 tests/test_pooled_sandbox_cutover.py
 
 # Wave 17 Dev Horizontal Umbrella Cell scale-out and 14-day two-key source-pod retirement policy.
@@ -1959,6 +1964,9 @@ tests/test_wave2b_adk_skill_toolset_and_prefix_cache.py
 tests/test_pod_mail_compose.py
 tests/test_history_replay_yields.py
 tests/test_finance_200x_logos_filters_parity.py
+
+# Omnichannel push scheduler & Dev-only deploy gate wiring (#11810).
+tests/test_omnichannel_push_deploy_wiring.py
 
 # Typed chat reliability: person statuses, task facts and the 27 journeys on both models.
 tests/test_person_lookup.py
