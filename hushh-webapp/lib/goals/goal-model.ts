@@ -111,3 +111,9 @@ export function readGoals(domain: Record<string, unknown> | null | undefined): G
     return { ...item, taskIds } as Goal;
   });
 }
+
+/** Whether two goals carry the same name, ignoring case, spacing and width. */
+export function sameGoalTitle(left: string, right: string): boolean {
+  const normal = (title: string) => title.normalize("NFKC").trim().replace(/\s+/gu, " ").toLocaleLowerCase();
+  return normal(left) === normal(right);
+}

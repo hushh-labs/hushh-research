@@ -113,6 +113,8 @@ export async function streamNativeCloudChat(input: {
   conversationId: string;
   ownerId: string;
   isCurrent: () => boolean;
+  /** Private money and receipt reads also need the exact session this answer began in. */
+  isSessionCurrent?: () => boolean;
   handlers: AgentChatStreamHandlers;
   markTiming?: (phase: "wire-start" | "response-headers") => void;
   locationChatReview?: boolean;
@@ -124,6 +126,7 @@ export async function streamNativeCloudChat(input: {
   const { request, conversationId, ownerId, isCurrent, handlers } = input;
   const signal = request.signal ?? new AbortController().signal;
   const active = () => isCurrent() && !signal.aborted;
+  const mayReadPrivate = () => active() && (input.isSessionCurrent?.() ?? true);
   // One connection at a time carries the turn. Losing it does not end the turn.
   let connection = new AbortController();
   let connected = combineAbortSignals([signal, connection.signal]);
@@ -168,12 +171,14 @@ export async function streamNativeCloudChat(input: {
   let lastFollowUpsKey = "";
   let fileScheduleDelivered = false;
   let podScheduleDelivered = false;
+  let deliveredGoal: NativeAdkTurnOutput["goalPlanProposal"];
+  const unreadableCards = new Set<string>();
   let sentPortfolioResult = false;
   const sentPlaidRequests = new Set<string>();
   const sentReceiptRequests = new Set<string>();
   const runReceiptRead = input.receipts && receiptCallRunner(
     { userId: input.receipts.userId, vaultKey: input.receipts.vaultKey,
-      vaultOwnerToken: input.receipts.vaultOwnerToken, isCurrent: active },
+      vaultOwnerToken: input.receipts.vaultOwnerToken, isCurrent: mayReadPrivate },
     state => handlers.onReceiptSetupNeeded?.(state),
   );
   let runInboxReceiptRead: ReturnType<typeof inboxReceiptChatRunner> | undefined;
@@ -366,19 +371,19 @@ export async function streamNativeCloudChat(input: {
           void readPortfolioContext(
             { userId, vaultKey, vaultOwnerToken, threadId: conversationId },
             query,
-            active,
+            mayReadPrivate,
             { allocationValues: portfolioContext.allocationValues === true },
           )
             .catch(() => ({ status: "unavailable", reason: "source_unavailable" }))
             .then(async result => {
-              if (!active() || !admittedPod || signal?.aborted) return;
+              if (!mayReadPrivate() || !admittedPod || signal?.aborted) return;
               // Decouple callback POST teardown from SSE close so completed portfolio context
               // callbacks finish cleanly without logging browser ERR_ABORTED noise on 204s.
               const reply = await ApiService.ownerPodRequest("agent-chat/portfolio-context", {
                 method: "POST", headers: request.headers, signal: AbortSignal.timeout(15_000), cache: "no-store",
                 body: JSON.stringify({ threadId: conversationId, runId,
                   requestId: portfolioContext.requestId, result }),
-              }, false, undefined, admittedPod, active);
+              }, false, undefined, admittedPod, mayReadPrivate);
               if (reply.status !== 204 && reply.status !== 205) {
                 await reply.body?.cancel().catch(() => undefined);
               }
@@ -395,12 +400,12 @@ export async function streamNativeCloudChat(input: {
               vaultKey,
               vaultOwnerToken,
               signal,
-              isCurrent: active,
+              isCurrent: mayReadPrivate,
             })
           : Promise.resolve({ status: "unavailable" as const, code: "invalid_plaid_request" }))
           .catch(() => ({ status: "unavailable" as const, code: "plaid_client_failed" }))
           .then(async result => {
-            if (!active() || !admittedPod || signal?.aborted) return;
+            if (!mayReadPrivate() || !admittedPod || signal?.aborted) return;
             const reply = await ApiService.ownerPodRequest("agent-chat/plaid-context", {
               method: "POST",
               headers: request.headers,
@@ -412,7 +417,7 @@ export async function streamNativeCloudChat(input: {
                 requestId: plaidContext.requestId,
                 result,
               }),
-            }, false, undefined, admittedPod, active);
+            }, false, undefined, admittedPod, mayReadPrivate);
             if (reply.status !== 204 && reply.status !== 205) {
               await reply.body?.cancel().catch(() => undefined);
             }
@@ -427,25 +432,25 @@ export async function streamNativeCloudChat(input: {
           if (!input.accountRunId || !parseAccountContextRequest(read.request)) continue;
           runId = input.accountRunId;
           handlers.onReceiptPrivate?.("account");
-          pending = readAccountContext(ownerId, active)
+          pending = readAccountContext(ownerId, mayReadPrivate)
             .catch(() => ({ status: "unavailable", reason: "identity_unavailable" }));
         } else {
           if (!input.receipts || !runReceiptRead) continue;
           runId = input.receipts.runId;
           handlers.onReceiptPrivate?.();
           if (read.inboxReceipts) {
-            runInboxReceiptRead ??= inboxReceiptChatRunner({ ...input.receipts, isCurrent: active }, signal);
+            runInboxReceiptRead ??= inboxReceiptChatRunner({ ...input.receipts, isCurrent: mayReadPrivate }, signal);
           }
           pending = readReceipts(read.inboxReceipts ? runInboxReceiptRead! : runReceiptRead, read.tool, read.request);
         }
         sentReceiptRequests.add(read.requestId);
         void pending
           .then(async result => {
-            if (!active() || !admittedPod || signal?.aborted) return;
+            if (!mayReadPrivate() || !admittedPod || signal?.aborted) return;
             const reply = await ApiService.ownerPodRequest("agent-chat/receipt-context", {
               method: "POST", headers: request.headers, signal: AbortSignal.timeout(15_000), cache: "no-store",
               body: JSON.stringify({ threadId: conversationId, runId, requestId: read.requestId, result }),
-            }, false, undefined, admittedPod, active);
+            }, false, undefined, admittedPod, mayReadPrivate);
             if (reply.status !== 204 && reply.status !== 205) {
               await reply.body?.cancel().catch(() => undefined);
             }
@@ -468,16 +473,26 @@ export async function streamNativeCloudChat(input: {
           handlers.onLocationProposal?.(proposal);
         }
       }
-      if (goalPlanProposal && (output.status === "complete" || output.status === "awaiting_review")) {
-        handlers.onGoalPlanProposal?.(goalPlanProposal);
+      // A draft is only a review, so it reaches the owner even if the stream then drops.
+      // A direct save writes, so it still waits for the finished turn.
+      const goalReady = goalPlanProposal && (!("directDraftId" in goalPlanProposal) ||
+        output.status === "complete" || output.status === "awaiting_review");
+      if (goalReady && goalPlanProposal !== deliveredGoal) {
+        deliveredGoal = goalPlanProposal;
+        handlers.onGoalPlanProposal?.(goalPlanProposal!, output.goalCardId);
+      }
+      for (const group of output.unreadableCards ?? []) {
+        if (unreadableCards.has(group)) continue;
+        unreadableCards.add(group);
+        handlers.onCardUnreadable?.(group);
       }
       if (fileScheduleProposal && !fileScheduleDelivered) {
         fileScheduleDelivered = true;
-        handlers.onFileScheduleProposal?.(fileScheduleProposal);
+        handlers.onFileScheduleProposal?.(fileScheduleProposal, output.scheduleCardId);
       }
       if (podScheduleProposal && !podScheduleDelivered) {
         podScheduleDelivered = true;
-        handlers.onPodScheduleProposal?.(podScheduleProposal);
+        handlers.onPodScheduleProposal?.(podScheduleProposal, output.scheduleCardId);
       }
       if (structuredToolResponses?.length) {
         for (const item of structuredToolResponses) {

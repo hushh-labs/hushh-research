@@ -47,7 +47,12 @@ import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "@/lib/agent/follo
 const A2UI_TOOL_NAME = "send_a2ui_json_to_client" as const;
 import { snapshotAuthSessionGeneration, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
-import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import {
+  isVaultSessionEpochCurrent,
+  isVaultUnlockGenerationCurrent,
+  snapshotVaultSessionEpoch,
+  snapshotVaultUnlockGeneration,
+} from "@/lib/vault/session-epoch";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import { resolveTurnLocation } from "@/lib/agent/turn-location";
 import { parseGmailReviewDirective, type PendingEmailDraftContext } from "@/lib/chat/email-agent-contract";
@@ -141,6 +146,7 @@ import { RECEIPT_FUNCTIONS, RECEIPT_TOOL_DECLARATIONS, type ReceiptAnalysisReque
 import { receiptCallRequest, receiptCallRunner, settleReceiptCalls, type ReceiptSetupState } from "./agent-chat-receipt-calls";
 
 import { parseCardAnswer, type CardAnswer } from "@/lib/agent/waiting-card";
+import { readActionCards, type ChatActionCard } from "@/lib/agent/chat-action-cards";
 import { parseMainLocationProposal, type MainLocationContinuation, type MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 
 export type AgentChatMessage = {
@@ -158,6 +164,10 @@ export type AgentChatMessage = {
     display?: string;
     locationChatProposal?: MainLocationProposal;
     locationChatProposals?: MainLocationProposal[];
+    /** Cards this answer offered that may still wait on the owner. */
+    actionCards?: ChatActionCard[];
+    /** The person asked for a file with this answer. */
+    fileOffered?: true;
     locationReplyFor?: string;
     locationConversationText?: boolean;
     structuredExperience?: {
@@ -317,9 +327,12 @@ export type AgentSource = {
 export type AgentChatStreamHandlers = {
   /** Complete projection of one live native turn. Keep surface payloads out of history. */
   onNativeOutput?: (output: import("@/lib/a2ui/native-adk-visual-stream").NativeAdkTurnOutput) => void;
-  onGoalPlanProposal?: (proposal: GoalChatProposal) => void;
-  onFileScheduleProposal?: (proposal: FileScheduleProposal) => void;
-  onPodScheduleProposal?: (proposal: PodScheduleReview) => void;
+  /** Called again when One refines the draft in the same turn. `cardId` is the id it is saved under. */
+  onGoalPlanProposal?: (proposal: GoalChatProposal, cardId?: string) => void;
+  onFileScheduleProposal?: (proposal: FileScheduleProposal, cardId?: string) => void;
+  onPodScheduleProposal?: (proposal: PodScheduleReview, cardId?: string) => void;
+  /** One offered a card this app could not read. */
+  onCardUnreadable?: (group: "goal" | "schedule") => void;
   /** Invocation metadata triggers owner-pod rediscovery, never private browser content. */
   onBrowserTaskCreated?: (taskId?: string) => void;
   /** Receipt detail/answer is current-turn only, excluded from replay and PKM. */
@@ -2656,7 +2669,14 @@ async function streamAgentChatAttempt(input: {
         recovered.approval.toolName !== recovered.reference.toolName ||
         !/^[A-Za-z0-9_-]{32,128}$/.test(recovered.approval.receipt)
       )))) throw new Error("The recovered connector review changed or expired.");
-  const turnSessionCurrent = mcpSessionCurrent;
+  // The answer itself belongs to the unlock, not to one token: a silent renewal halfway
+  // through must not cut it off. A lock or another owner still ends it at once, and
+  // connector approvals and private money reads stay with the exact session they began in.
+  const turnUnlock = snapshotVaultUnlockGeneration();
+  const turnSessionCurrent = () => Boolean(
+    mcpOwner && mcpOwner.userId === input.userId &&
+    isValidatedAuthSessionOwnerCurrent(mcpOwner) && isVaultUnlockGenerationCurrent(turnUnlock),
+  ) && !input.signal?.aborted;
   const assertTurnSessionCurrent = () => {
     input.signal?.throwIfAborted();
     if (!turnSessionCurrent()) throw new Error("Your vault session changed. Unlock and try again.");
@@ -2878,7 +2898,7 @@ async function streamAgentChatAttempt(input: {
         const output = await streamNativeCloudChat({
           markTiming,
           request: { method: "POST", headers, body, signal: transportAbort.signal },
-          conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid, receipts, accountRunId,
+          conversationId: threadId, ownerId: input.userId, isCurrent: current, isSessionCurrent: ownerSessionCurrent, portfolio, plaid, receipts, accountRunId,
           handlers: {
             ...handlers,
             onStart(start) {
@@ -5110,6 +5130,8 @@ export async function getAgentChatHistory(input: {
         display?: string;
         locationChatProposal?: unknown;
         locationChatProposals?: unknown[];
+        actionCards?: unknown;
+        fileOffered?: unknown;
         locationConversationText?: boolean;
         locationReplyFor?: string;
         queuedInput?: "joined";
@@ -5191,6 +5213,7 @@ export async function getAgentChatHistory(input: {
       const attachments = message.role === "user"
         ? parseStoredTextAttachments(message.metadata?.attachments)
         : [];
+      const actionCards = message.role === "assistant" ? readActionCards(message.metadata?.actionCards) : [];
       const consentAccess = message.role === "assistant"
         ? parseConsentAccess(message.metadata?.consentAccess, endedByBundle)
         : undefined;
@@ -5211,6 +5234,9 @@ export async function getAgentChatHistory(input: {
               display: message.metadata.display,
               ...(locationChatProposal ? { locationChatProposal } : {}),
               ...(locationChatProposals.length > 1 ? { locationChatProposals } : {}),
+              ...(actionCards.length ? { actionCards } : {}),
+              ...(message.role === "assistant" && message.metadata.fileOffered === true
+                ? { fileOffered: true as const } : {}),
               ...(message.metadata.locationConversationText === true
                 ? { locationConversationText: true } : {}),
               ...(typeof message.metadata.locationReplyFor === "string" && message.metadata.locationReplyFor
