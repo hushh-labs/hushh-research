@@ -55,7 +55,7 @@ export function IdentityVerificationPageClient() {
   return (
     <AppPageShell
       as="main"
-      width="reading"
+      width="agent"
       fitContent
       nativeTest={{
         routeId: ROUTES.ONE_IDENTITY_VERIFICATION,
