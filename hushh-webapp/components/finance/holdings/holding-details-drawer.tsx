@@ -165,6 +165,7 @@ export function HoldingDetailsDrawer({
 
   const canonicalSector = useMemo(() => {
     if (!holding) return "Unclassified";
+    if (holding.isCash) return "Cash & Cash Equivalents";
     return (
       resolveEquitySector({
         symbol: holding.symbol,
@@ -421,7 +422,16 @@ export function HoldingDetailsDrawer({
                   value={holding?.portfolioWeightPct != null ? `${holding.portfolioWeightPct.toFixed(2)}%` : "—"}
                 />
                 <DetailRow label="Sector" value={canonicalSector} />
-                <DetailRow label="Valuation source" value={holding?.source || "Not supplied by source"} />
+                <DetailRow
+                  label="Valuation source"
+                  value={
+                    liveHeadlineHolding && effectiveLatestMarketPoint && !holding?.isCash
+                      ? holding?.source === "Statement"
+                        ? "Live market quote (statement holdings)"
+                        : "Live market quote"
+                      : holding?.source || "Not supplied by source"
+                  }
+                />
                 <DetailRow label={holding?.valuationKind === "statement" ? "Statement as of" : "Price as of"} value={statementDateLabel} />
               </dl>
               {entries ? <>
