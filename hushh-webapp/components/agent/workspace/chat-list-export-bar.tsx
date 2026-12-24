@@ -125,7 +125,7 @@ function splitListItemFields(rawItem: string): { item: string; details: string }
 }
 
 const EXPLICIT_EXPORT_REQUEST_RE =
-  /\b(?:export|pdf|csv|sheet|spreadsheet|download|excel|xlsx)\b/i;
+  /\b(?:export|download|convert\s+(?:this|it|that)?\s*(?:to|into|as)|(?:give|make|create|generate|prepare|save|turn|put)\s+(?:me\s+)?(?:this|it|that|a|an|the)?\s*(?:pdf|csv|sheet|spreadsheet|excel|xlsx))\b|\b(?:as|to|into)\s+(?:a\s+)?(?:pdf|csv|sheet|spreadsheet|excel|xlsx)\b/i;
 
 /** Returns true only when the user explicitly asked to export or download data. */
 export function isExportExplicitlyRequested(prompt: string | null | undefined): boolean {

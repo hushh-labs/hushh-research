@@ -45,7 +45,10 @@ import {
 } from "@/lib/one-location/one-location-state-events";
 import { dispatchAgentChatHistoryInvalidated } from "@/lib/agent/agent-chat-history-events";
 import { advanceGoogleConnectionEpoch } from "@/lib/cache/google-connection-epoch";
-import { clearPersistedChatGoalCardsForOwner } from "@/lib/goals/chat-goal-card-persistence";
+import {
+  clearAllPersistedChatGoalCards,
+  clearPersistedChatGoalCardsForOwner,
+} from "@/lib/goals/chat-goal-card-persistence";
 
 type DomainSummaryPatch = Record<string, unknown>;
 
@@ -1069,6 +1072,7 @@ export class CacheSyncService {
     clearAllLocationWorkspaceMemory();
     discardAllLocationChatDirectories();
     clearAllOneLocationControlRuntime();
+    clearAllPersistedChatGoalCards();
     cache.clear();
     void import("@/lib/agent/agent-chat-history-cache")
       .then(({ clearAgentChatHistoryCache }) =>

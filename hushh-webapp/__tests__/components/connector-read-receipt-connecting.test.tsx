@@ -83,4 +83,25 @@ describe("WorkspaceConnectorSetupCard single-state connecting (BUG-010)", () => 
     expect(screen.getByText(/you can stop it anytime/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Connect Calendar" })).toBeInTheDocument();
   });
+
+  it("hides Cancel button on historical GoogleConnectorSetupCard when allowAction is false", () => {
+    render(
+      <AgentConnectorConnectingContext.Provider
+        value={{ connectingProvider: "calendar", cancelConnect: vi.fn() }}
+      >
+        <WorkspaceConnectorSetupCard
+          experience={{
+            kind: "workspace_connector_setup",
+            provider: "calendar",
+            status: "connect_available",
+          }}
+          allowAction={false}
+          onOpenConnections={vi.fn()}
+        />
+      </AgentConnectorConnectingContext.Provider>,
+    );
+
+    expect(screen.getAllByText(/Signing in to Calendar/i)).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
 });
