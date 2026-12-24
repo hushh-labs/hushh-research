@@ -111,7 +111,7 @@ export function OnboardingPlaceScreen({
             aria-describedby={addressSummaryId}
             disabled={busy || saved}
             onClick={() => setEditing(true)}
-            className="flex min-h-11 w-full items-center gap-3 rounded-[16px] border border-border/60 bg-[color:var(--app-primary-surface)] px-3 py-2 text-left disabled:opacity-60"
+            className="flex min-h-11 w-full items-center gap-3 rounded-[16px] border border-border/60 bg-[color:var(--app-primary-surface)] px-3 py-2.5 text-left disabled:opacity-60"
           >
             <MapPin className="h-5 w-5 shrink-0 text-[color:var(--app-accent)]" aria-hidden />
             <span className="min-w-0 flex-1">

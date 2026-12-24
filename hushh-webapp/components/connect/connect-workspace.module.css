@@ -153,7 +153,8 @@
   --type-compact-button-label-line: var(--one-type-action-line);
   min-height: 44px;
   gap: 7px;
-  padding-inline: 0;
+  padding-inline: 12px;
+  border-radius: 9999px;
   font-size: var(--one-type-action-size);
   font-weight: var(--one-type-action-weight);
   color: var(--app-accent);

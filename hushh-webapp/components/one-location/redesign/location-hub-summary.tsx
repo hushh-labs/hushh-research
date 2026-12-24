@@ -32,7 +32,6 @@ export function LocationRequestDurationHeader({
   return (
     <div className="location-request-duration-header [&_.ui-text-eyebrow]:!text-[14px] [&_.ui-text-eyebrow]:!font-medium [&_.ui-text-eyebrow]:!normal-case [&_.ui-text-eyebrow]:!tracking-normal [&_.ui-text-eyebrow]:!text-[color:var(--app-secondary-label)]">
       <TaskFlowHeader
-        eyebrow="Step 2 of 2"
         title="How long should they share?"
         description={description}
       />

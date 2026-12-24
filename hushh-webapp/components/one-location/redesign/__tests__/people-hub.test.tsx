@@ -350,41 +350,24 @@ describe("PeopleHub requests sent manage surface", () => {
     expect(within(summary).getByText("3 created · 1 joined")).toBeTruthy();
   });
 
-  it("keeps the mobile add-people sheet named without a visible People header", async () => {
-    const originalWidth = window.innerWidth;
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 390,
-    });
+  it("wires the add-people plus button directly to Invite to One and separates secondary actions", () => {
+    const onInvite = vi.fn();
+    renderPeopleHub({ onInvite });
+    const inviteButton = screen.getByRole("button", { name: "Invite to One" });
+    fireEvent.click(inviteButton);
+    expect(onInvite).toHaveBeenCalledTimes(1);
 
-    try {
-      renderPeopleHub();
-      const trigger = screen.getByRole("button", {
-        name: "Add or manage people",
-      });
-      fireEvent.click(trigger);
-
-      const sheet = await screen.findByTestId("one-location-add-people-sheet");
-      const accessibleTitle = within(sheet).getByRole("heading", {
-        name: "People",
-      });
-      expect(accessibleTitle).toHaveClass("sr-only");
-      expect(sheet.querySelector('[data-slot="sheet-header"]')).toBeNull();
-      expect(
-        within(sheet).getByRole("button", { name: "Find contacts" }),
-      ).toBeTruthy();
-      expect(
-        within(sheet).getByRole("button", { name: "Invite to One" }),
-      ).toBeTruthy();
-      expect(
-        within(sheet).getByRole("button", { name: "Manage connections" }),
-      ).toBeTruthy();
-    } finally {
-      Object.defineProperty(window, "innerWidth", {
-        configurable: true,
-        value: originalWidth,
-      });
-    }
+    const secondaryActions = screen.getByTestId(
+      "one-location-people-secondary-actions",
+    );
+    expect(
+      within(secondaryActions).getByRole("button", { name: "Find contacts" }),
+    ).toBeTruthy();
+    expect(
+      within(secondaryActions).getByRole("button", {
+        name: "Manage connections",
+      }),
+    ).toBeTruthy();
   });
 
   it("keeps pending request cancellation in the person actions sheet", () => {

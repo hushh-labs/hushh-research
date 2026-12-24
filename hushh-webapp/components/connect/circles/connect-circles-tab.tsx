@@ -1376,7 +1376,7 @@ export function ConnectCirclesTab({
             onClick={() => go({ action: "join-circle" })}
             data-testid="connect-circle-join"
           >
-            <KeyRound aria-hidden="true" className="mr-1.5 size-4" />
+            <KeyRound inheritColor aria-hidden="true" className="mr-1.5 size-4 text-current" />
             <span>Join with code</span>
           </Button>
         </div>

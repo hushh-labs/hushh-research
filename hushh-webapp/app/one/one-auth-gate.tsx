@@ -54,7 +54,6 @@ import { ScopeCommerceHostedReturn } from "@/components/consent/scope-commerce-h
  */
 const AUTH_ONLY_ROUTE_PREFIXES = [
   ROUTES.PROFILE_GMAIL_OAUTH_RETURN,
-  ROUTES.PROFILE_GOOGLE_OAUTH_RETURN,
   ROUTES.KAI_PLAID_OAUTH_RETURN,
   ROUTES.LEGACY_ONE_KAI_PLAID_OAUTH_RETURN,
   ROUTES.ONE_IDENTITY_VERIFICATION,
@@ -129,6 +128,8 @@ export function OneAuthGate({ children }: { children: ReactNode }) {
   if (
     normalizeStaticExportPathname(pathname ?? "") ===
       ROUTES.PROFILE_CONNECTOR_OAUTH_RETURN ||
+    normalizeStaticExportPathname(pathname ?? "") ===
+      ROUTES.PROFILE_GOOGLE_OAUTH_RETURN ||
     normalizeStaticExportPathname(pathname ?? "") ===
       ROUTES.PROFILE_SECURITY_DEVICE_AUTHORIZE ||
     normalizeStaticExportPathname(pathname ?? "") ===
