@@ -1340,7 +1340,21 @@ def send_referral_activity_push(
     *,
     reason: str = "joined",
 ) -> int:
-    """Zero-PII push when a referral joins, qualifies, or unlocks a reward milestone."""
+    """Zero-PII push when a referral joins, qualifies, or unlocks a reward milestone.
+
+    Respects proactive feature gate, recorded affirmative opt-in, muted subagents,
+    and local quiet hours (never bypasses user notification preferences).
+    """
+    from hushh_mcp.services.omnichannel_notification_engine import (
+        check_proactive_user_eligible_sync,
+    )
+
+    if not check_proactive_user_eligible_sync(
+        user_id,
+        category="nudges",
+        subagent_key="referrals",
+    ):
+        return 0
     clean_reason = str(reason or "joined").strip().lower()
     if "milestone" in clean_reason or "reward" in clean_reason or "award" in clean_reason:
         title = "Referral reward update in One"

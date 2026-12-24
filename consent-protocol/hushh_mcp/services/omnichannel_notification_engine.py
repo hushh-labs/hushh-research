@@ -209,7 +209,15 @@ def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
     return max(minimum, min(maximum, parsed))
 
 
+def background_push_disabled() -> bool:
+    return _env_truthy("ONE_BACKGROUND_PUSH_DISABLED", default=False) or _env_truthy(
+        "HUSHH_DARK_STAGE_REVISION", default=False
+    )
+
+
 def proactive_push_enabled() -> bool:
+    if background_push_disabled():
+        return False
     return _env_truthy("ONE_PROACTIVE_PUSH_ENABLED", default=False)
 
 
@@ -548,13 +556,20 @@ def _format_preferences_payload(
     platforms = sorted(
         {str(d.get("platform") or "").strip().lower() for d in devices if d.get("platform")}
     )
+    opt_in_raw = (row or {}).get("proactive_opt_in_at")
+    opt_in_iso = (
+        opt_in_raw.isoformat()
+        if isinstance(opt_in_raw, datetime)
+        else (str(opt_in_raw) if opt_in_raw else None)
+    )
     return {
         "messagesAndRequestsEnabled": bool((row or {}).get("messages_and_requests_enabled", True)),
         "agentActivityEnabled": bool((row or {}).get("agent_activity_enabled", True)),
-        "dailyBriefEnabled": bool((row or {}).get("daily_brief_enabled", True)),
+        "dailyBriefEnabled": bool((row or {}).get("daily_brief_enabled", False)),
         "nudgesAndUnfinishedWorkEnabled": bool(
-            (row or {}).get("nudges_and_unfinished_work_enabled", True)
+            (row or {}).get("nudges_and_unfinished_work_enabled", False)
         ),
+        "proactiveOptInAt": opt_in_iso,
         "quietHoursEnabled": bool((row or {}).get("quiet_hours_enabled", True)),
         "quietHoursStart": int((row or {}).get("quiet_hours_start", default_quiet_start)),
         "quietHoursEnd": int((row or {}).get("quiet_hours_end", default_quiet_end)),
@@ -580,6 +595,7 @@ async def get_push_notification_preferences(user_id: str) -> dict[str, Any]:
             """
             SELECT user_id, messages_and_requests_enabled, agent_activity_enabled,
                    daily_brief_enabled, nudges_and_unfinished_work_enabled,
+                   proactive_opt_in_at,
                    quiet_hours_enabled, quiet_hours_start, quiet_hours_end,
                    time_zone, time_zone_source, muted_subagents, revision, updated_at
               FROM one_push_notification_preferences
@@ -660,6 +676,7 @@ async def update_push_notification_preferences(
                 """
                 SELECT user_id, messages_and_requests_enabled, agent_activity_enabled,
                        daily_brief_enabled, nudges_and_unfinished_work_enabled,
+                       proactive_opt_in_at,
                        quiet_hours_enabled, quiet_hours_start, quiet_hours_end,
                        time_zone, time_zone_source, muted_subagents, revision
                   FROM one_push_notification_preferences
@@ -693,15 +710,27 @@ async def update_push_notification_preferences(
                 if daily_brief_enabled is not None
                 else bool(existing["daily_brief_enabled"])
                 if existing
-                else True
+                else False
             )
             next_nudges = (
                 bool(nudges_and_unfinished_work_enabled)
                 if nudges_and_unfinished_work_enabled is not None
                 else bool(existing["nudges_and_unfinished_work_enabled"])
                 if existing
-                else True
+                else False
             )
+            # Apple Guideline 4.5.4: proactive/re-engagement categories require a recorded
+            # affirmative opt-in timestamp; turning both off clears affirmative opt-in.
+            explicit_proactive_opt_in = (
+                daily_brief_enabled is True or nudges_and_unfinished_work_enabled is True
+            )
+            existing_opt_in = existing["proactive_opt_in_at"] if existing is not None else None
+            if not next_daily and not next_nudges:
+                next_opt_in_at = None
+            elif explicit_proactive_opt_in:
+                next_opt_in_at = existing_opt_in or datetime.now(timezone.utc)
+            else:
+                next_opt_in_at = existing_opt_in
             next_quiet = (
                 bool(quiet_hours_enabled)
                 if quiet_hours_enabled is not None
@@ -747,16 +776,18 @@ async def update_push_notification_preferences(
                 INSERT INTO one_push_notification_preferences (
                     user_id, messages_and_requests_enabled, agent_activity_enabled,
                     daily_brief_enabled, nudges_and_unfinished_work_enabled,
+                    proactive_opt_in_at,
                     quiet_hours_enabled, quiet_hours_start, quiet_hours_end,
                     time_zone, time_zone_source, muted_subagents, revision, updated_at
                 ) VALUES (
-                    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[], $12, NOW()
+                    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::text[], $13, NOW()
                 )
                 ON CONFLICT (user_id) DO UPDATE SET
                     messages_and_requests_enabled = EXCLUDED.messages_and_requests_enabled,
                     agent_activity_enabled = EXCLUDED.agent_activity_enabled,
                     daily_brief_enabled = EXCLUDED.daily_brief_enabled,
                     nudges_and_unfinished_work_enabled = EXCLUDED.nudges_and_unfinished_work_enabled,
+                    proactive_opt_in_at = EXCLUDED.proactive_opt_in_at,
                     quiet_hours_enabled = EXCLUDED.quiet_hours_enabled,
                     quiet_hours_start = EXCLUDED.quiet_hours_start,
                     quiet_hours_end = EXCLUDED.quiet_hours_end,
@@ -767,6 +798,7 @@ async def update_push_notification_preferences(
                     updated_at = NOW()
                 RETURNING user_id, messages_and_requests_enabled, agent_activity_enabled,
                           daily_brief_enabled, nudges_and_unfinished_work_enabled,
+                          proactive_opt_in_at,
                           quiet_hours_enabled, quiet_hours_start, quiet_hours_end,
                           time_zone, time_zone_source, muted_subagents, revision, updated_at
                 """,
@@ -775,6 +807,7 @@ async def update_push_notification_preferences(
                 next_agent,
                 next_daily,
                 next_nudges,
+                next_opt_in_at,
                 next_quiet,
                 next_q_start,
                 next_q_end,
@@ -1239,3 +1272,82 @@ async def check_push_first_email_deconflict(
     if utc_now < grace_until:
         return "defer_grace", grace_until
     return "allow", None
+
+
+def check_proactive_user_eligible_sync(
+    user_id: str,
+    *,
+    category: Literal["daily_brief", "nudges", "agent_activity"],
+    subagent_key: str,
+    now: datetime | None = None,
+) -> bool:
+    """Synchronous eligibility gate enforcing proactive feature flag, affirmative opt-in,
+    muted subagents, and local quiet hours (fail-closed on missing preferences or errors).
+    """
+    uid = str(user_id or "").strip()
+    if not uid or not proactive_push_enabled():
+        return False
+    utc_now = _ensure_utc(now or datetime.now(timezone.utc))
+    clean_subagent = str(subagent_key or "").strip().lower()
+    try:
+        from db.db_client import get_db
+
+        rows = (
+            get_db()
+            .execute_raw(
+                """
+                SELECT p.agent_activity_enabled, p.daily_brief_enabled,
+                       p.nudges_and_unfinished_work_enabled, p.proactive_opt_in_at,
+                       p.quiet_hours_enabled, p.quiet_hours_start, p.quiet_hours_end,
+                       p.time_zone AS pref_tz, p.time_zone_source, p.muted_subagents,
+                       (SELECT i.time_zone FROM user_push_installations i
+                         WHERE i.user_id = p.user_id AND i.time_zone IS NOT NULL
+                         ORDER BY i.updated_at DESC LIMIT 1) AS device_tz
+                  FROM one_push_notification_preferences p
+                 WHERE p.user_id = :user_id
+                 LIMIT 1
+                """,
+                {"user_id": uid},
+            )
+            .data
+            or []
+        )
+    except Exception as exc:  # noqa: BLE001 - fail closed when preferences cannot be verified
+        logger.debug("push.proactive_eligibility_check_failed error_type=%s", type(exc).__name__)
+        return False
+
+    if not rows:
+        return False
+    row = rows[0]
+    if clean_subagent and clean_subagent in set(row.get("muted_subagents") or []):
+        return False
+    if category == "daily_brief":
+        if not row.get("proactive_opt_in_at") or not bool(row.get("daily_brief_enabled")):
+            return False
+    elif category == "nudges":
+        if not row.get("proactive_opt_in_at") or not bool(
+            row.get("nudges_and_unfinished_work_enabled")
+        ):
+            return False
+    elif category == "agent_activity":
+        if not bool(row.get("agent_activity_enabled")):
+            return False
+
+    resolved_tz = resolve_user_timezone(
+        preferred_time_zone=row.get("pref_tz"),
+        preferred_source=row.get("time_zone_source"),
+        device_time_zone=row.get("device_tz"),
+    )
+    return not is_within_quiet_hours(
+        resolved_tz=resolved_tz,
+        now=utc_now,
+        quiet_hours_enabled=bool(
+            True if row.get("quiet_hours_enabled") is None else row.get("quiet_hours_enabled")
+        ),
+        quiet_hours_start=int(
+            row["quiet_hours_start"] if row.get("quiet_hours_start") is not None else 22
+        ),
+        quiet_hours_end=int(
+            row["quiet_hours_end"] if row.get("quiet_hours_end") is not None else 8
+        ),
+    )

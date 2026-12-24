@@ -3467,6 +3467,7 @@
       "messages_and_requests_enabled",
       "muted_subagents",
       "nudges_and_unfinished_work_enabled",
+      "proactive_opt_in_at",
       "quiet_hours_enabled",
       "quiet_hours_end",
       "quiet_hours_start",

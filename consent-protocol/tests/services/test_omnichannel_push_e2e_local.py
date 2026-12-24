@@ -374,7 +374,7 @@ def test_e2e_all_active_subagent_envelopes_preserve_zero_regression_channels():
 async def test_e2e_internal_lifecycle_drain_route(monkeypatch):
     app = FastAPI()
     app.include_router(push_prefs_route.internal_router)
-    app.dependency_overrides[push_prefs_route._require_account_deletion_cleanup_auth] = lambda: None
+    app.dependency_overrides[push_prefs_route._require_push_lifecycle_scheduler_auth] = lambda: None
     monkeypatch.setattr(push_prefs_route, "get_firebase_auth_app", lambda: None)
     monkeypatch.setattr(
         "hushh_mcp.services.one_daily_habit_push_service.drain_daily_habit_and_checkpoint_pushes",
@@ -401,6 +401,94 @@ async def test_e2e_internal_lifecycle_drain_route(monkeypatch):
     assert res.status_code == 200
     body = res.json()
     assert body["success"] is True
+    assert body["failed_drains"] == []
     assert body["habit_push"]["daypart_sent"] == 4
     assert body["winback_push"]["winback_sent"] == 3
     assert body["lifecycle_email"]["deferred"] == 2
+
+
+@pytest.mark.asyncio
+async def test_e2e_internal_lifecycle_drain_returns_503_when_drains_fail_and_requires_dedicated_oidc(
+    monkeypatch,
+):
+    # 1. Dedicated OIDC auth fails closed (503) when unconfigured
+    unconfigured_app = FastAPI()
+    unconfigured_app.include_router(push_prefs_route.internal_router)
+    monkeypatch.delenv("ONE_PUSH_LIFECYCLE_SCHEDULER_AUDIENCE", raising=False)
+    monkeypatch.delenv("ONE_PUSH_LIFECYCLE_SCHEDULER_SERVICE_ACCOUNT_EMAIL", raising=False)
+    res_unconf = TestClient(unconfigured_app).post("/api/internal/notifications/lifecycle-drain")
+    assert res_unconf.status_code == 503
+
+    # 2. Failed drains return HTTP 503 (never 200) so Cloud Scheduler alerting fires
+    app = FastAPI()
+    app.include_router(push_prefs_route.internal_router)
+    app.dependency_overrides[push_prefs_route._require_push_lifecycle_scheduler_auth] = lambda: None
+    monkeypatch.setattr(push_prefs_route, "get_firebase_auth_app", lambda: None)
+    monkeypatch.setattr(
+        "hushh_mcp.services.one_daily_habit_push_service.drain_daily_habit_and_checkpoint_pushes",
+        AsyncMock(side_effect=RuntimeError("db_down")),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.one_inactivity_winback_service.drain_inactivity_winback_pushes",
+        AsyncMock(side_effect=RuntimeError("db_down")),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.one_lifecycle_reminder_service.drain_lifecycle_reminders",
+        AsyncMock(side_effect=RuntimeError("db_down")),
+    )
+    res_fail = TestClient(app).post("/api/internal/notifications/lifecycle-drain?limit=50")
+    assert res_fail.status_code == 503
+    body = res_fail.json()
+    assert body["success"] is False
+    assert body["failed_drains"] == ["habit_push", "winback_push", "lifecycle_email"]
+
+
+def test_review_guards_opt_in_defaults_64hex_dedup_dark_stage_and_referral_gate(monkeypatch):
+    from hushh_mcp.services.feed_attention_push import feed_attention_enabled
+    from hushh_mcp.services.omnichannel_notification_engine import (
+        _format_preferences_payload,
+        proactive_push_enabled,
+    )
+    from hushh_mcp.services.one_daily_habit_push_service import (
+        build_checkpoint_dedup_key,
+        build_proactive_dedup_key,
+    )
+    from hushh_mcp.services.one_lifecycle_reminder_service import build_dedup_key
+    from hushh_mcp.services.push_notifications import send_referral_activity_push
+
+    # Apple Guideline 4.5.4: missing preference row defaults proactive categories OFF
+    defaults = _format_preferences_payload(row=None, fallback_tz="Asia/Kolkata", devices=[])
+    assert defaults["dailyBriefEnabled"] is False
+    assert defaults["nudgesAndUnfinishedWorkEnabled"] is False
+    assert defaults["proactiveOptInAt"] is None
+
+    # Full 64-hex dedup key alignment between push checkpoints and email reminders
+    cp_id = "11111111-1111-4111-8111-111111111111"
+    push_key = build_checkpoint_dedup_key(
+        subagent_key="mail", workflow_kind="draft_reply", checkpoint_id=cp_id
+    )
+    email_key = build_dedup_key(
+        trigger_key="checkpoint.mail.draft_reply", entity_id=cp_id, entity_revision=1
+    )
+    assert len(push_key) == 64
+    assert push_key == email_key
+    assert len(build_proactive_dedup_key("user-1", "habit.morning_brief", "2026-12-27")) == 64
+
+    # Dark-stage hard block overrides both proactive and feed-attention background push flags
+    monkeypatch.setenv("ONE_PROACTIVE_PUSH_ENABLED", "true")
+    monkeypatch.setenv("ONE_FEED_ATTENTION_PUSH_ENABLED", "true")
+    monkeypatch.setenv("ONE_BACKGROUND_PUSH_DISABLED", "true")
+    assert proactive_push_enabled() is False
+    assert feed_attention_enabled() is False
+    monkeypatch.delenv("ONE_BACKGROUND_PUSH_DISABLED", raising=False)
+    monkeypatch.setenv("HUSHH_DARK_STAGE_REVISION", "true")
+    assert proactive_push_enabled() is False
+    assert feed_attention_enabled() is False
+    monkeypatch.delenv("HUSHH_DARK_STAGE_REVISION", raising=False)
+
+    # Referral pushes cannot bypass proactive gate or user preferences
+    monkeypatch.setattr(
+        "hushh_mcp.services.omnichannel_notification_engine.check_proactive_user_eligible_sync",
+        lambda *_a, **_kw: False,
+    )
+    assert send_referral_activity_push("user-1", reason="joined") == 0

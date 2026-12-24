@@ -389,7 +389,7 @@ def test_scheduled_run_notice_uses_one_opaque_web_delivery_for_the_active_pod(pu
     enqueue_scheduled_run_notice(notice, user_id=owner, pod_id=pod, key_id=key, db=db)
     assert pushes.dispatch_system_pushes(db) == 1
     assert sql(db, "SELECT status FROM system_push_outbox") == [{"status": "sent"}]
-    assert [message.token for message in db.sent] == ["browser"]
+    assert {message.token for message in db.sent} == {"iphone", "android", "browser"}
     assert db.sent[0].data["occurrence_id"] == notice.occurrence_id
     assert db.sent[0].data["schedule_id"] == notice.schedule_id
     assert db.sent[0].data["user_id"] == owner

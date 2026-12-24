@@ -321,8 +321,16 @@ def select_daypart_candidate(
 
 
 def build_proactive_dedup_key(user_id: str, trigger_key: str, discriminator: str) -> str:
+    """Return a full 64-char SHA-256 hex digest matching lifecycle email dedup keys."""
     raw = f"{user_id}:{trigger_key}:{discriminator}"
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:48]
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def build_checkpoint_dedup_key(*, subagent_key: str, workflow_kind: str, checkpoint_id: str) -> str:
+    """Match `one_lifecycle_reminder_service.build_dedup_key` bit-for-bit (64-char hex)."""
+    trigger_key = f"checkpoint.{subagent_key.strip().lower()}.{workflow_kind.strip()}"
+    raw = f"{trigger_key.strip().lower()}:{checkpoint_id.strip()}:1"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _can_send_proactive_slot(
@@ -356,6 +364,69 @@ def _can_send_proactive_slot(
     return True
 
 
+async def _reverify_outbox_eligibility(
+    conn: Any,
+    *,
+    user_id: str,
+    trigger_key: str,
+    subagent_key: str,
+    now: datetime,
+) -> tuple[bool, str | None]:
+    """Re-verify recorded affirmative preferences and local quiet hours immediately before dispatch."""
+    pref = await conn.fetchrow(
+        """
+        SELECT p.agent_activity_enabled, p.daily_brief_enabled,
+               p.nudges_and_unfinished_work_enabled, p.proactive_opt_in_at,
+               p.quiet_hours_enabled, p.quiet_hours_start, p.quiet_hours_end,
+               p.time_zone AS pref_tz, p.time_zone_source, p.muted_subagents,
+               ep.time_zone AS email_tz,
+               (SELECT i.time_zone FROM user_push_installations i
+                 WHERE i.user_id = p.user_id AND i.time_zone IS NOT NULL
+                 ORDER BY i.updated_at DESC LIMIT 1) AS device_tz
+          FROM one_push_notification_preferences p
+          LEFT JOIN one_lifecycle_email_preferences ep ON ep.user_id = p.user_id
+         WHERE p.user_id = $1
+        """,
+        user_id,
+    )
+    if pref is None:
+        return False, "preference_missing"
+    if subagent_key in set(pref["muted_subagents"] or []):
+        return False, "subagent_muted"
+
+    if trigger_key.startswith("habit."):
+        if pref["proactive_opt_in_at"] is None or not bool(pref["daily_brief_enabled"]):
+            return False, "daily_brief_opt_in_required"
+    elif trigger_key.startswith(("winback.", "checkpoint.", "lifecycle.")):
+        if pref["proactive_opt_in_at"] is None or not bool(
+            pref["nudges_and_unfinished_work_enabled"]
+        ):
+            return False, "nudges_opt_in_required"
+    elif trigger_key.startswith("calendar."):
+        if not bool(pref["agent_activity_enabled"]):
+            return False, "agent_activity_disabled"
+
+    resolved_tz = resolve_user_timezone(
+        preferred_time_zone=pref["pref_tz"],
+        preferred_source=pref["time_zone_source"],
+        device_time_zone=pref["device_tz"],
+        lifecycle_email_time_zone=pref["email_tz"],
+    )
+    if is_within_quiet_hours(
+        resolved_tz=resolved_tz,
+        now=now,
+        quiet_hours_enabled=bool(
+            True if pref["quiet_hours_enabled"] is None else pref["quiet_hours_enabled"]
+        ),
+        quiet_hours_start=int(
+            pref["quiet_hours_start"] if pref["quiet_hours_start"] is not None else 22
+        ),
+        quiet_hours_end=int(pref["quiet_hours_end"] if pref["quiet_hours_end"] is not None else 8),
+    ):
+        return False, "quiet_hours"
+    return True, None
+
+
 async def _enqueue_and_dispatch_proactive_push(
     conn: Any,
     *,
@@ -373,7 +444,7 @@ async def _enqueue_and_dispatch_proactive_push(
     ttl_hours: int = 12,
     use_collapse_tag: bool = True,
 ) -> bool:
-    """Insert deduplicated outbox record and dispatch across all registered platforms."""
+    """Insert pending outbox record, re-verify preferences & fence, then dispatch without raw user_id."""
     safe_title = sanitize_lockscreen_text(title, fallback="Update from One", max_length=120)
     safe_body = sanitize_lockscreen_text(
         body, fallback="Open One to view your latest update.", max_length=240
@@ -392,7 +463,7 @@ async def _enqueue_and_dispatch_proactive_push(
             deep_link, title_safe, body_safe, notification_tag, daypart_slot,
             due_at, expires_at, state, updated_at
         ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'sending', NOW()
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'pending', NOW()
         )
         ON CONFLICT (user_id, dedup_key) DO NOTHING
         RETURNING outbox_id
@@ -415,6 +486,37 @@ async def _enqueue_and_dispatch_proactive_push(
         return False
 
     outbox_id = str(row["outbox_id"])
+    eligible, suppress_reason = await _reverify_outbox_eligibility(
+        conn,
+        user_id=user_id,
+        trigger_key=trigger_key,
+        subagent_key=subagent_key,
+        now=now,
+    )
+    if not eligible:
+        await conn.execute(
+            """
+            UPDATE one_proactive_push_outbox
+               SET state = 'suppressed', suppress_reason = $2, updated_at = NOW()
+             WHERE outbox_id = $1::uuid AND state = 'pending'
+            """,
+            outbox_id,
+            suppress_reason or "ineligible_before_dispatch",
+        )
+        return False
+
+    claimed = await conn.fetchrow(
+        """
+        UPDATE one_proactive_push_outbox
+           SET state = 'sending', claimed_at = NOW(), updated_at = NOW()
+         WHERE outbox_id = $1::uuid AND state = 'pending'
+         RETURNING outbox_id
+        """,
+        outbox_id,
+    )
+    if claimed is None:
+        return False
+
     sent_count = send_user_data_push(
         user_id,
         notification_type=trigger_key,
@@ -432,6 +534,7 @@ async def _enqueue_and_dispatch_proactive_push(
             **({"daypart_slot": str(daypart_slot)} if daypart_slot is not None else {}),
         },
         show_alert=True,
+        include_user_id=False,
     )
 
     if sent_count > 0:
@@ -478,17 +581,19 @@ async def _bridge_due_workflow_checkpoints(conn: Any, *, now: datetime, limit: i
     rows = await conn.fetch(
         """
         SELECT c.id, c.owner_user_id, c.subagent_key, c.workflow_kind, c.entity_ref, c.resume_path,
-               p.nudges_and_unfinished_work_enabled, p.quiet_hours_enabled,
-               p.quiet_hours_start, p.quiet_hours_end, p.time_zone, p.time_zone_source,
-               p.muted_subagents,
+               p.nudges_and_unfinished_work_enabled, p.proactive_opt_in_at,
+               p.quiet_hours_enabled, p.quiet_hours_start, p.quiet_hours_end,
+               p.time_zone, p.time_zone_source, p.muted_subagents,
                e.last_active_at
           FROM one_workflow_resume_checkpoints c
-          LEFT JOIN one_push_notification_preferences p ON p.user_id = c.owner_user_id
+          INNER JOIN one_push_notification_preferences p ON p.user_id = c.owner_user_id
           LEFT JOIN one_user_engagement_state e ON e.user_id = c.owner_user_id
          WHERE c.completed_at IS NULL
            AND c.dismissed_at IS NULL
            AND c.expires_at > $1
            AND c.started_at <= $1 - INTERVAL '30 minutes'
+           AND p.proactive_opt_in_at IS NOT NULL
+           AND p.nudges_and_unfinished_work_enabled = TRUE
            AND NOT EXISTS (
                SELECT 1 FROM account_deletion_tombstones t
                 WHERE t.user_id_hash = 'sha256:' || encode(digest(c.owner_user_id, 'sha256'), 'hex')
@@ -506,7 +611,9 @@ async def _bridge_due_workflow_checkpoints(conn: Any, *, now: datetime, limit: i
     )
     sent = 0
     for row in rows:
-        if row["nudges_and_unfinished_work_enabled"] is False:
+        if row["proactive_opt_in_at"] is None or not bool(
+            row["nudges_and_unfinished_work_enabled"]
+        ):
             continue
         subagent = str(row["subagent_key"] or "one").strip().lower()
         muted = set(row["muted_subagents"] or [])
@@ -537,11 +644,12 @@ async def _bridge_due_workflow_checkpoints(conn: Any, *, now: datetime, limit: i
             subagent,
             ("Pick up where you left off", "Your open task is ready in One.", "/"),
         )
-        trigger_key = f"checkpoint.{subagent}"
-        dedup_key = build_proactive_dedup_key(
-            str(row["owner_user_id"]),
-            trigger_key,
-            f"{row['workflow_kind']}:{row['entity_ref']}",
+        workflow_kind = str(row["workflow_kind"] or "resume")
+        trigger_key = f"checkpoint.{subagent}.{workflow_kind}"
+        dedup_key = build_checkpoint_dedup_key(
+            subagent_key=subagent,
+            workflow_kind=workflow_kind,
+            checkpoint_id=str(row["id"]),
         )
         dispatched = await _enqueue_and_dispatch_proactive_push(
             conn,
@@ -572,13 +680,21 @@ async def _bridge_upcoming_calendar_meetings(conn: Any, *, now: datetime, limit:
     rows = await conn.fetch(
         """
         SELECT c.user_id, c.event_id, c.start_at,
-               p.agent_activity_enabled, p.muted_subagents,
+               p.agent_activity_enabled, p.quiet_hours_enabled,
+               p.quiet_hours_start, p.quiet_hours_end,
+               p.time_zone AS pref_tz, p.time_zone_source, p.muted_subagents,
+               ep.time_zone AS email_tz,
+               (SELECT i.time_zone FROM user_push_installations i
+                 WHERE i.user_id = c.user_id AND i.time_zone IS NOT NULL
+                 ORDER BY i.updated_at DESC LIMIT 1) AS device_tz,
                e.last_active_at
           FROM calendar_event_index c
-          LEFT JOIN one_push_notification_preferences p ON p.user_id = c.user_id
+          INNER JOIN one_push_notification_preferences p ON p.user_id = c.user_id
+          LEFT JOIN one_lifecycle_email_preferences ep ON ep.user_id = c.user_id
           LEFT JOIN one_user_engagement_state e ON e.user_id = c.user_id
          WHERE c.start_at BETWEEN $1 + INTERVAL '10 minutes' AND $1 + INTERVAL '20 minutes'
            AND COALESCE(c.status, 'confirmed') <> 'cancelled'
+           AND p.agent_activity_enabled = TRUE
            AND NOT EXISTS (
                SELECT 1 FROM account_deletion_tombstones t
                 WHERE t.user_id_hash = 'sha256:' || encode(digest(c.user_id, 'sha256'), 'hex')
@@ -596,11 +712,31 @@ async def _bridge_upcoming_calendar_meetings(conn: Any, *, now: datetime, limit:
     )
     sent = 0
     for row in rows:
-        if row["agent_activity_enabled"] is False:
+        if not bool(row["agent_activity_enabled"]):
             continue
         if "calendar" in set(row["muted_subagents"] or []):
             continue
         if is_user_recently_active(row["last_active_at"], now=now):
+            continue
+        resolved_tz = resolve_user_timezone(
+            preferred_time_zone=row["pref_tz"],
+            preferred_source=row["time_zone_source"],
+            device_time_zone=row["device_tz"],
+            lifecycle_email_time_zone=row["email_tz"],
+        )
+        if is_within_quiet_hours(
+            resolved_tz=resolved_tz,
+            now=now,
+            quiet_hours_enabled=bool(
+                True if row["quiet_hours_enabled"] is None else row["quiet_hours_enabled"]
+            ),
+            quiet_hours_start=int(
+                row["quiet_hours_start"] if row["quiet_hours_start"] is not None else 22
+            ),
+            quiet_hours_end=int(
+                row["quiet_hours_end"] if row["quiet_hours_end"] is not None else 8
+            ),
+        ):
             continue
         dedup_key = build_proactive_dedup_key(
             str(row["user_id"]),
@@ -684,14 +820,15 @@ async def drain_daily_habit_and_checkpoint_pushes(
                     UNION
                     SELECT user_id FROM user_push_tokens
                    ) u
-              LEFT JOIN one_push_notification_preferences p ON p.user_id = u.user_id
+              INNER JOIN one_push_notification_preferences p ON p.user_id = u.user_id
               LEFT JOIN one_lifecycle_email_preferences ep ON ep.user_id = u.user_id
               LEFT JOIN one_user_engagement_state e ON e.user_id = u.user_id
              WHERE NOT EXISTS (
                    SELECT 1 FROM account_deletion_tombstones t
                     WHERE t.user_id_hash = 'sha256:' || encode(digest(u.user_id, 'sha256'), 'hex')
              )
-               AND COALESCE(p.daily_brief_enabled, TRUE) = TRUE
+               AND p.proactive_opt_in_at IS NOT NULL
+               AND p.daily_brief_enabled = TRUE
                AND COALESCE(e.winback_stage, 'active') = 'active'
              LIMIT $1
             """,

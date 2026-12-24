@@ -321,10 +321,11 @@ async def drain_inactivity_winback_pushes(
                      WHERE i.user_id = e.user_id AND i.time_zone IS NOT NULL
                      ORDER BY i.updated_at DESC LIMIT 1) AS device_tz
               FROM one_user_engagement_state e
-              LEFT JOIN one_push_notification_preferences p ON p.user_id = e.user_id
+              INNER JOIN one_push_notification_preferences p ON p.user_id = e.user_id
               LEFT JOIN one_lifecycle_email_preferences ep ON ep.user_id = e.user_id
              WHERE e.last_active_at <= $1 - INTERVAL '24 hours'
-               AND COALESCE(p.nudges_and_unfinished_work_enabled, TRUE) = TRUE
+               AND p.proactive_opt_in_at IS NOT NULL
+               AND p.nudges_and_unfinished_work_enabled = TRUE
                AND NOT EXISTS (
                    SELECT 1 FROM account_deletion_tombstones t
                     WHERE t.user_id_hash = 'sha256:' || encode(digest(e.user_id, 'sha256'), 'hex')
