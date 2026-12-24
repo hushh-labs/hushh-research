@@ -262,6 +262,27 @@ def _open_mail(*between):
     asyncio.run(read())
 
 
+def test_one_brief_asks_for_the_accounts_once(remembered, monkeypatch):
+    asked = []
+
+    async def grants(owner, mailbox):
+        asked.append(owner)
+        return remembered.grants
+
+    monkeypatch.setattr(settlement, "_grants", grants)
+
+    async def read():
+        lookup = settlement.calendar_lookup("owner", "owner@example.com")
+        since = datetime.fromtimestamp(NOW, timezone.utc)
+        await asyncio.gather(lookup("a@example.com", since), lookup("b@example.com", since))
+        await lookup("c@example.com", since)
+
+    asyncio.run(read())
+
+    assert asked == ["owner"]
+    assert len(remembered.reads) == 3
+
+
 def test_reopening_mail_reads_the_calendar_once(remembered):
     _open_mail(lambda: None)
 

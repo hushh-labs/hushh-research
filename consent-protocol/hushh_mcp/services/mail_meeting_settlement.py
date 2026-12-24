@@ -279,10 +279,15 @@ async def _read(
 def calendar_lookup(owner: str, mailbox: str | None) -> Lookup:
     """Reads for one brief, shared for a few minutes so reopening Mail asks Calendar nothing."""
     address = str(mailbox or "").strip().lower()
+    asked: list[asyncio.Task] = []
 
     async def lookup(sender: str, since: datetime) -> list[dict[str, Any]]:
         # Named by the grant in force now, so a reconnect or disconnect never reuses a read.
-        grants = await asyncio.wait_for(_grants(owner, address), WAIT_SECONDS)
+        # Asked once for the whole brief: on some agents this is a call to the hub.
+        if not asked:
+            asked.append(asyncio.get_running_loop().create_task(_grants(owner, address)))
+            asked[0].add_done_callback(_consume)
+        grants = await asyncio.wait_for(asyncio.shield(asked[0]), WAIT_SECONDS)
         if not grants:
             return []
         # From the start of that day, so every request made on it is covered by one read.
