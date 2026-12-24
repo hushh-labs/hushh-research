@@ -43,6 +43,9 @@
       "action_ids": [
         "analysis.confirm_preview",
         "calendar.invitation.review",
+        "chat.switch_model",
+        "chat.switch_to_one",
+        "chat.switch_to_puppy",
         "onboarding.claim_one",
         "wallet.add",
         "wallet.list",
