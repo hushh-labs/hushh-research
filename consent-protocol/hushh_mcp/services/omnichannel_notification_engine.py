@@ -1003,7 +1003,7 @@ async def record_user_presence_heartbeat(
                    SET returned_within_24h = TRUE
                  WHERE user_id = $1
                    AND returned_within_24h = FALSE
-                   AND dispatched_at >= $2 - INTERVAL '24 hours'
+                   AND dispatched_at >= $2::timestamptz - INTERVAL '24 hours'
                 """,
                 uid,
                 utc_now,
@@ -1134,7 +1134,7 @@ async def record_push_notification_clicked(
                           WHERE user_id = $1
                             AND notification_type = $3
                             AND clicked_at IS NULL
-                            AND dispatched_at >= $2 - INTERVAL '24 hours'
+                            AND dispatched_at >= $2::timestamptz - INTERVAL '24 hours'
                           ORDER BY dispatched_at DESC
                           LIMIT 1
                      )
