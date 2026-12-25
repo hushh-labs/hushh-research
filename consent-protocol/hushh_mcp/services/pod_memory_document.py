@@ -792,7 +792,7 @@ def _open(
     from hushh_mcp.services.pod_commit_log import PodLogTampered
 
     try:
-        record = log._unseal(raw)
+        record: dict[str, Any] = log._unseal(raw)
         _parse_time(record.get("updated_at"))
     except (PodLogTampered, MemoryDocumentRefused):
         record = {}
