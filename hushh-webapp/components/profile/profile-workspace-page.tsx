@@ -5601,7 +5601,7 @@ function NotificationsPreferenceGroup() {
   return (
     <SettingsGroup title="Notifications">
       {pushPrompt ? <FeedPushPromptView model={pushPrompt} /> : null}
-      <PushNotificationPreferencePanel />
+      <PushNotificationPreferencePanel showDeviceStatusRow={!pushPrompt} />
     </SettingsGroup>
   );
 }
