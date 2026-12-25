@@ -518,6 +518,24 @@ def settle_text(
     return model
 
 
+def failed_payment(text: str) -> re.Match[str] | None:
+    """The words that say a payment failed. "If your payment is unsuccessful" is not one that did, but
+    in "If you want to keep it, update your card: your payment was declined" the "if" ends first. It
+    runs on through "if, for any reason," and ", or"."""
+    return next(
+        (
+            match
+            for match in _FAILED.finditer(text)
+            if not re.search(
+                r"\bif\b(?:,[^.,:;\n]*,)?(?:[^.,:;\n]|, ?(?=or\b))*$",
+                text[max(0, match.start() - 200) : match.start()],
+                re.I,
+            )
+        ),
+        None,
+    )
+
+
 def read_rest(evidence: dict[str, Any], total_candidate: dict[str, Any] | None) -> dict[str, Any]:
     """Say what an email the strict rules left open is about. No purchase read here is ever counted."""
     subject, seen = evidence["subject"], normalize_clean_text(evidence["email_body"])
@@ -575,13 +593,7 @@ def read_rest(evidence: dict[str, Any], total_candidate: dict[str, Any] | None) 
             "attention_evidence": words,
         }
 
-    # "If your payment is unsuccessful" is not a payment that failed.
-    failures = (
-        match
-        for match in _FAILED.finditer(both)
-        if not re.search(r"\bif\b[^.\n]*$", both[max(0, match.start() - 200) : match.start()], re.I)
-    )
-    if failed := next(failures, None):
+    if failed := failed_payment(both):
         return told("purchase", "invoice", **alert("payment_failed", failed))
     if overdue := _OVERDUE.search(both):
         return told("purchase", "invoice", **alert("overdue", overdue))

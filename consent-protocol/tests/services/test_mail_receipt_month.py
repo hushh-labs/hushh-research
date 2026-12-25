@@ -1460,3 +1460,76 @@ def test_two_senders_a_day_apart_are_two_purchases():
         for n, shop in enumerate(("Oak Lane", "Red Leaf"))
     ]  # fmt: skip
     assert _sum(*gifts)[0] == {"$": "40.00"}
+
+
+NUMBERED_ORDER = "Order number: OL-88213\nTotal: $20.00\n"
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        "Payment will be captured when your order ships.",
+        "We will capture payment at dispatch.",
+        "Your card won't be touched until we ship.",
+        "Amount to pay: $20.00",
+        "You will pay $20.00 on Feb 3.",
+        "Your balance of $20.00 is due July 3.",
+        "We will email you a payment link.",
+    ],
+)
+def test_an_order_that_says_when_money_moves_is_not_spent_yet(later):
+    _, result = _sum(_mail("Order confirmed", "Oak Lane", NUMBERED_ORDER + later))
+    assert (result["counted"], result["not_counted"]) == (0, 1)
+
+
+def test_who_gets_the_parcel_is_not_the_shop():
+    parcel = "Total: $20.00\nPaid with Visa 1111\nRecipient:\nMaya Fern\n"
+    oak = _mail("Your receipt from Oak Lane", "Oak Lane", parcel)
+    leaf = _mail("Your receipt from Red Leaf", "Red Leaf", parcel, at=600)
+    assert _sum(oak, leaf)[0] == {"$": "40.00"}
+    cancelled = _mail("Your order was cancelled", "Red Leaf", "Your order was cancelled.\nTotal: $20.00\nRecipient:\nMaya Fern\n", at=9 * 86400)  # fmt: skip
+    assert _sum(oak, cancelled)[0] == {"$": "20.00"}
+
+
+@pytest.mark.parametrize("name", ["Receipts", "Customer Service"])
+def test_two_shops_with_one_general_sender_name_are_both_shown(name):
+    body = "Total: $20.00\nPaid with Visa 1111"
+    _, result = _sum(
+        _mail("Your receipt", name, body, sender=f"{name} <hello@oaklane.zz>"),
+        _mail("Your receipt", name, body, sender=f"{name} <hello@redleaf.zz>", at=600),
+    )
+    assert result["counted"] + result["not_counted"] == 2
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "If you want to keep this order, update your card: your payment was declined.",
+        "If you still want these items, note that your payment was declined.",
+    ],
+)
+def test_an_earlier_if_does_not_hide_a_declined_payment(words):
+    assert _sum(_mail("Order confirmed", "Oak Lane", NUMBERED_ORDER + words))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "If, for any reason, your payment was declined, contact us.",
+        "If your card expires, or your payment was declined, contact us.",
+        "If your bank says that your\npayment was declined, contact us.",
+    ],
+)
+def test_small_print_about_a_declined_payment_does_not_hide_a_paid_order(words):
+    paid = NUMBERED_ORDER + "Paid with Visa 1111\n" + words
+    assert _sum(_mail("Order confirmed", "Oak Lane", paid))[1]["counted"] == 1
+
+
+def test_one_shop_writing_from_two_addresses_is_counted_once_and_listed_once():
+    body = "Total: $20.00\nPaid with Visa 1111"
+    money, result = _sum(
+        _mail("Your receipt", "Oak Lane", body, sender="Oak Lane <hello@oaklane.zz>"),
+        _mail("Your receipt", "Oak Lane", body, sender="Oak Lane <hello@oakmail.zz>", at=60),
+    )
+    assert money == {"$": "20.00"}
+    assert (result["counted"], result["not_counted"]) == (1, 1)

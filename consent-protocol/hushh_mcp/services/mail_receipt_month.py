@@ -106,8 +106,8 @@ _REFUND_DONE = re.compile(
 )
 # The same, so plain that a word like "request" beside it does not matter.
 _MONEY_BACK = re.compile(
-    r"\b(?:amount refunded|refunded on \w+|(?:was|been) refunded to"
-    r"|(?<!be )issued (?:the|a|your) (?:\S+ ){0,3}refund\b(?! (?:request|label)))\b",
+    r"\b(?:amount refunded|refunded on (?:\w+ \d|\d)|(?:was|been) refunded to"
+    r"|(?<!be )issued (?:the|a|your) (?:(?:full|partial|\S*\d\S*) ){0,2}refund\b(?! (?:request|label)))\b",
     re.I,
 )
 # It says that no money came back. Nothing else in the email outweighs that.
@@ -187,6 +187,8 @@ class Reading:
     # Whether it names the card that paid, and whether the money is only held so far.
     by_card: bool = False
     held: bool = False
+    # Whether the email names the office it collected for, which several sites can do.
+    collected: bool = False
     # The one amount an unclear email states, for the owner to say whether it was paid.
     likely: tuple[Decimal, str] | None = field(default=None, compare=False)
     # What the owner is shown for this email. It decides nothing.
@@ -276,7 +278,11 @@ def read_receipt(message: dict[str, Any]) -> Reading | None:
     named = {(Decimal(str(row["amount"])), row["currency"]) for row in totals if row["amount"] > 0}
     one_total = next(iter(named)) if len(named) == 1 else None
 
+    # Many shops print who gets the parcel under "Recipient". It names the payee only when the
+    # subject names it too.
     collected = RECIPIENT.search(body)
+    if collected and " ".join(collected["shop"].casefold().split()[:2]) not in subject.casefold():
+        collected = None
 
     def told(
         kind: str,
@@ -305,6 +311,7 @@ def read_receipt(message: dict[str, Any]) -> Reading | None:
             and "paypal" in re.sub(r"\baccept[^.\n]*", "", body.casefold()),
             by_card=bool(_NAMES_CARD.search(body)),
             held=held,
+            collected=bool(collected),
             likely=None if money else only_amount(f"{subject}\n{body}") or one_total,
             part=bool(_ONE_OF_SEVERAL.search(f"{subject}\n{body}")),
             mail={
@@ -482,9 +489,15 @@ def _may_settle(reading: Reading, told: list[Reading]) -> bool:
 
 
 def _may_repeat(a: Reading, b: Reading) -> bool:
-    """A payment service and a shop tell of one price, and the shop does not say how it was paid."""
+    """A payment service and a shop tell of one price, and the shop does not say how it was paid. Or
+    two addresses use one shop's name in the same moment."""
     if _from_service(a) == _from_service(b):
-        return False
+        return (
+            a.sender != b.sender
+            and _same_shop(a, b)
+            and _near(a, b, _SAME_MOMENT_SECONDS)
+            and not _apart(a, b)
+        )
     shop = b if _from_service(a) else a
     if _same_sale(a, b):
         return True
@@ -534,10 +547,16 @@ def _apart(a: Reading, b: Reading) -> bool:
 
 
 def _told_apart(a: Reading, b: Reading) -> bool:
-    """Two receipts of one sender are two visits. Two senders can each tell of one payment."""
+    """Two receipts are two visits, unless a payment service or a second site tells of one payment."""
+    two_tellers = bool(a.sender) != bool(b.sender) or (a.collected and b.collected)
     return _apart(a, b) or (
         a.document == b.document
-        and (a.sender == b.sender or not a.shop or abs(a.at - b.at) > _SAME_MOMENT_SECONDS)
+        and (
+            not two_tellers
+            or a.sender == b.sender
+            or not a.shop
+            or abs(a.at - b.at) > _SAME_MOMENT_SECONDS
+        )
     )
 
 

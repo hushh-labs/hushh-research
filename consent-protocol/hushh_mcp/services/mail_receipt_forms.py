@@ -17,12 +17,12 @@ from hushh_mcp.operons.mail.money_normalizer import parse_locale_decimal
 from hushh_mcp.operons.mail.receipt_rules import (
     _BANK,
     _CONFIRMS,
-    _FAILED,
     _FORWARDED,
     _NOT_BOUGHT,
     _OTHER_SUBJECT,
     _SOMEBODY_PAID,
     _plain_total,
+    failed_payment,
 )
 from hushh_mcp.services.gmail_receipt_amounts import receipt_currency
 
@@ -347,13 +347,28 @@ _NEXT_DUE = re.compile(
 )
 
 
-def _owed_terms(body: str) -> str:
+def _owed_lines(body: str) -> str:
     """The email without the small print on charges that says nothing about this one."""
     text = _LATER_CLAUSE.sub(
         lambda match: match[1] if _is_small_print(match) else match[0],
         _IF.sub("", unwrapped(_NEXT_DUE.sub("", body))),
     )
-    return " ".join(_NOT_AGAIN.sub("", text).split())
+    return _NOT_AGAIN.sub("", text)
+
+
+def _owed_terms(body: str) -> str:
+    return " ".join(_owed_lines(body).split())
+
+
+# An order alone is no proof of payment, so any sentence that says when money moves leaves it unclear,
+# whatever verb the shop uses.
+_MONEY_WAITS = re.compile(
+    r"\b(?:pay(?:ments?)?(?! date)|charges?|charged|funds|debit(?:ed)?|captur\w+|collect\w*|balance|settle)\b"
+    rf"(?:[^.!?\n]|\.\d){{0,80}}?\b(?!{_JUST_ONCE})(?:{_LATER_DAY})"
+    rf"|\bcard\b[^.!?\n]{{0,60}}?\b(?!{_JUST_ONCE})(?:until|when|once|before|on dispatch|at dispatch)\b"
+    r"|\bamount to pay\b|\bpayment link\b",
+    re.I,
+)
 
 
 def _billed_after(whole: str, sent: float) -> bool:
@@ -448,7 +463,9 @@ def _paid_or_ordered(
         return "receipt"
     numbered = evidence["order_candidates"] or _NUMBERED.search(f"{subject} {flat}")
     if numbered and (_BOUGHT.search(subject) or _CONFIRMS.search(subject)):
-        return "order_confirmation"
+        settled = _SETTLED.search(so_far) or _PAID_WORDS.search(so_far)
+        waits = _MONEY_WAITS.search(_owed_lines(evidence["email_body"]))
+        return "order_confirmation" if settled or not waits else None
     return None
 
 
@@ -463,7 +480,7 @@ def stated_payment(evidence: dict[str, Any], total: dict[str, Any] | None) -> St
         or evidence["body_truncated"]  # What was cut off may say that it is not paid yet.
         or _FORWARDED.search(subject)
         or _FORWARDED.search(body)
-        or _FAILED.search(f"{subject}\n{flat}")
+        or failed_payment(f"{subject}\n{unwrapped(body)}")
         or re.search(r"\b(?:cancel\w*|refund\w*|declined)\b", subject, re.I)
     ):
         return None
