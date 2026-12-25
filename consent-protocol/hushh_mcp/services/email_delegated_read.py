@@ -1203,6 +1203,18 @@ async def run_delegated_mail_read(
                 read_mailbox = current_offer.mailbox
                 read_account = current_offer.account
                 held_in = current_offer.account_id_at(plan.ordinal) or "default"
+                if named and len(boxes) > 1:
+                    keys = ["default", *(box.key for box in boxes[1:])]
+                    held_by = dict(zip(keys, (box.email for box in boxes), strict=True)).get(
+                        held_in
+                    )
+                    if (held_by or "").casefold() != named.casefold():
+                        return _result(
+                            conversation_id,
+                            f"Number {plan.ordinal} on that list is in "
+                            f"{held_by or 'another mailbox'}, not {named}. Should I open it?",
+                            "input_required",
+                        )
                 only_mailbox = {}
                 if held_in != "default":
                     if not callable(list_mailboxes):

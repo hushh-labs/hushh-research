@@ -145,13 +145,8 @@ async def test_a_named_mailbox_is_read_alone_when_another_has_no_address_yet(ope
     assert {box for box, _, _ in port.log} == {HOME}
 
 
-async def test_the_second_one_is_opened_in_the_mailbox_it_is_in():
-    port = _port()
-    gene, _ = _gene(
-        {"operation": "read_offered", "ordinal": 2, "target_origin": "offered"},
-        {"answer": "Tickets.", "source_refs": ["mail:1"]},
-    )
-    offer = make_mail_read_offer(
+def _listed():
+    return make_mail_read_offer(
         {
             "message_ids": ["w8", "h6"],
             "account": "sub-default",
@@ -162,9 +157,12 @@ async def test_the_second_one_is_opened_in_the_mailbox_it_is_in():
         owner_id="eval-owner",
         conversation_id="eval",
     )
+
+
+async def _open_from_list(port, gene):
     from hushh_mcp.services.email_delegated_read import run_delegated_mail_read
 
-    result = await run_delegated_mail_read(
+    return await run_delegated_mail_read(
         gmail=port,
         user_id="eval-owner",
         consent_token="t",  # noqa: S106 - made-up authority
@@ -172,10 +170,48 @@ async def test_the_second_one_is_opened_in_the_mailbox_it_is_in():
         message="read the second one",
         require_access=AsyncMock(),
         receipt_reads=True,
-        read_offer=offer,
+        read_offer=_listed(),
         gene_runner=gene,
         reader_factory=port.reader,
     )
+
+
+@pytest.mark.parametrize(
+    ("named", "ordinal", "opened"),
+    [
+        ("", 2, HOME),
+        ("Sam.Home@example.test", 2, HOME),
+        ("sam.work@example.test", 1, "default"),
+        ("sam.work@example.test", 2, None),
+        ("sam.home@example.test", 1, None),
+    ],
+)
+async def test_a_listed_email_is_opened_only_in_the_mailbox_that_was_named(named, ordinal, opened):
+    port = _port()
+    gene, _ = _gene(
+        {
+            "operation": "read_offered",
+            "ordinal": ordinal,
+            "target_origin": "offered",
+            "account": named,
+        },
+        {"answer": "Tickets.", "source_refs": ["mail:1"]},
+    )
+    result = await _open_from_list(port, gene)
+    assert {box for box, _, _ in port.log} == ({opened} if opened else set())
+    if not opened:
+        assert result["structured"]["status"] == "input_required"
+        assert f"not {named}. Should I open it?" in result["response"]
+
+
+async def test_the_second_one_is_opened_in_the_mailbox_it_is_in():
+    port = _port()
+    gene, _ = _gene(
+        {"operation": "read_offered", "ordinal": 2, "target_origin": "offered"},
+        {"answer": "Tickets.", "source_refs": ["mail:1"]},
+    )
+    result = await _open_from_list(port, gene)
+    offer = _listed()
     assert port.log == [(HOME, "read_message_by_id", {"mailbox": "inbox", "message_ids": ["h6"]})]
     assert result["structured"]["status"] == "ok"
     # The whole list stays open, still bound to the main mailbox, so "the first one" works next.
