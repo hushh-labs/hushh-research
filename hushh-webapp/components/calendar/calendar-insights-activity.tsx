@@ -1,30 +1,36 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle } from "@/components/icons";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { calendarRefreshKey } from "@/lib/calendar/calendar-refresh";
 import { CacheService } from "@/lib/services/cache-service";
-import { useCalendarSplit } from "@/lib/calendar/use-calendar-split";
-import { insightKey, insightsWeek, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
+import { insightAttendees, insightKey, insightsWeek, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import {
-  buildPastRows, filterRows, groupByDay, meetingActions, rowsWith, weekSummary,
-  type MeetingAction, type PastRow,
+  buildPastRows, dueWithin, filterRows, groupByDay, meetingActions, rowsWith, weekSummary,
+  type MeetingAction, type PastRow, type TaskPeriod,
 } from "@/lib/calendar/calendar-insights-library-model";
+import { completeMailRequest, followupEmail, organiserEmail } from "@/lib/calendar/calendar-request-actions";
+import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
+import { VaultContext } from "@/lib/vault/vault-context";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { MailComposer, type MailComposerRequest } from "@/components/gmail/mail-composer";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
+import { FollowupsDialog, RequestDetail, type FollowupEntry, type FollowupTab } from "./calendar-followups-dialog";
 import { ACCOUNT_DOTS, accountSlot } from "@/lib/calendar/calendar-timeline-model";
-import { archiveDay } from "@/lib/calendar/calendar-insights-model";
 import { shiftDate } from "@/lib/calendar/calendar-schedule-model";
 import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-schedule-tasks";
 import type { MailRequest } from "@/lib/calendar/calendar-mail-requests";
-import { readMailActions } from "@/lib/calendar/calendar-mail-actions";
-import { readCalendarActivity, saveCalendarOutcome } from "@/lib/services/calendar-insights-activity-service";
+import { recentMailActions } from "@/lib/calendar/calendar-mail-actions";
+import { readCalendarActivity } from "@/lib/services/calendar-insights-activity-service";
 import { activityPageKey, readActivityPage, readActivityPair, rememberedActivityPage, type ActivityPage } from "@/lib/calendar/calendar-warm-reads";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { CalendarInsightsView, PAST_PAGE, PAST_PREVIEW, type NextStep, type PastPaging } from "./calendar-insights-view";
-import { FollowupsSheet, LibrarySheet, MeetingSheet, WeekSheet } from "./calendar-insights-sheets";
+import { InsightsFrame, LibrarySheet, MeetingSheet, WeekSheet } from "./calendar-insights-sheets";
+import sheetStyles from "./calendar-insights-sheets.module.css";
 import { CalendarConnectorRequiredDialog, type CalendarRequiredConnector } from "./calendar-connector-required-dialog";
 import { useMeetingFileIndex } from "./use-meeting-file-index";
 import palette from "./calendar-insights-palette.module.css";
@@ -39,13 +45,17 @@ type ReadSlice = {
 };
 type State = Record<string, Partial<Record<ReadMode, ReadSlice>>>;
 const needsRetry = (slice?: ReadSlice) => !!slice && !slice.complete;
+/** A "slow down" answer is never retried on its own; the owner's Retry button is the next attempt. */
+const rateLimited = (error: unknown) => (error as { status?: unknown } | null)?.status === 429;
 const failedRead: ReadSlice = {
   events: [], complete: false, next: null, updateRequired: false,
 };
 
 type Sheet =
-  | { kind: "notes" | "recordings" | "week" | "followups" | "waiting" }
-  | { kind: "meeting"; key: string; focus: "notes" | "recording" | null; from: "notes" | "recordings" | null };
+  | { kind: "notes" | "recordings" | "week" }
+  | { kind: "followups"; tab: FollowupTab }
+  | { kind: "request"; id: string }
+  | { kind: "meeting"; key: string; focus: "notes" | "recording" | null; from: "notes" | "recordings" | "followups" | null };
 
 const emptyState: State = {};
 /** How long a partial first read waits before its quiet retries. */
@@ -57,7 +67,13 @@ const sliceOf = (value: ActivityPage): ReadSlice => ({
 });
 const label = (item: Pick<Account, "google_email">) => item.google_email || "Google Calendar";
 const dueWords = (due: string | null, today: string) => !due ? "" : due === today ? "Due today" : due === shiftDate(today, 1) ? "Due tomorrow"
-  : due < today ? "Overdue" : `Due ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${due}T12:00:00Z`))}`;
+  : due < today ? "Overdue" : `Due ${shortDay(due)}`;
+/** A read this slow is surfaced with a Retry rather than repeated quietly. */
+const SLOW_READ_MS = 20_000;
+/** Sessions already told that Drive is not connected. */
+const drivePrompted = new Set<string>();
+const shortDay = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day)
+  ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`)) : "";
 
 /**
  * Insights: what needs you after meetings, your notes and recordings, this week, and past
@@ -67,7 +83,7 @@ const dueWords = (due: string | null, today: string) => !due ? "" : due === toda
  * sign-in; with Calendar alone the same page renders from Calendar and the owner's saved outcomes.
  */
 export function CalendarInsightsActivity({
-  userId, accounts, scope, today, zone, now, revision, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken,
+  userId, accounts, scope, today, zone, now, revision, getIdToken, getVaultOwnerToken,
   privateRequests, mailChecking, mailIncomplete, onPrivateRequest,
   onReconnect, files, initialFiles = false, followupsAvailable = false, coverageLimited = false,
   followups = [], followupsSettled = true, taskActions = null, privateOwner = false, onChat, onOpenMailRequest,
@@ -90,13 +106,11 @@ export function CalendarInsightsActivity({
   current.current = identity;
   const inputs = useRef({ accountList, getIdToken });
   inputs.current = { accountList, getIdToken };
-  const wide = useCalendarSplit();
   const [result, setResult] = useState<{ key: string; data: State }>({ key: "", data: {} });
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [showFiles, setShowFiles] = useState<"files" | "followups" | null>(initialFiles ? "files" : null);
   useEffect(() => {
@@ -109,7 +123,12 @@ export function CalendarInsightsActivity({
   const [mailRefresh, setMailRefresh] = useState(0);
   const [mailByAccount, setMailByAccount] = useState<{ partial?: boolean; checking?: boolean; key: string; connected: Record<string, boolean>; actions: MeetingAction[]; titles: Record<string, string> }>({ key: "", connected: {}, actions: [], titles: {} });
   const [connectorDialog, setConnectorDialog] = useState<CalendarRequiredConnector | null>(null);
-  const [pinnedSeries, setPinnedSeries] = useState<ReadonlySet<string>>(new Set());
+  const [period, setPeriod] = useState<TaskPeriod>("week");
+  /** A new email being written, and the list to come back to when it closes. */
+  const [composer, setComposer] = useState<{ request: MailComposerRequest; back: Sheet | null } | null>(null);
+  const mail = usePrivateMailSession();
+  // Read without requiring the provider: a follow-up from email can only be saved with an open vault.
+  const vault = useContext(VaultContext);
   // The first page of each account's activity and history is remembered (and warmed in the background), so
   // opening Insights again, or for the first time after Schedule, shows what was read a moment ago while the
   // read below re-checks it. Only an account never read yet shows the loading state.
@@ -142,11 +161,13 @@ export function CalendarInsightsActivity({
     lastReloadRef.current = reload;
     lastRevisionRef.current = revision;
     async function load(account: Account, mode: ReadMode, retriesLeft: number = QUIET_RETRY_DELAYS_MS.length, force = forceRefresh) {
+      const startedAt = Date.now();
       const accountId = account.account_id;
       const key = JSON.stringify([accountId, mode]);
       if (!isCurrent() || inFlight.has(key)) return;
       inFlight.add(key);
       let slice = failedRead;
+      let limited = false;
       try {
         const value = await readActivityPage({
           key: pageKeyOf.current(account, mode), accountId, accountEmail: account.google_email, today, zone, mode,
@@ -154,6 +175,7 @@ export function CalendarInsightsActivity({
         });
         slice = sliceOf(value);
       } catch (error) {
+        limited = rateLimited(error);
         if (error instanceof GoogleCalendarError && error.reasonCode === "calendar_insights_update_required") {
           slice = { ...failedRead, updateRequired: true };
         }
@@ -163,7 +185,9 @@ export function CalendarInsightsActivity({
       if (!isCurrent()) return;
       // A first read that came back partial is usually a momentary upstream or storage hiccup.
       // Retry quietly with bounded backoff before surfacing any warning banner.
-      if (retriesLeft > 0 && needsRetry(slice) && !slice.updateRequired) {
+      // A read that already took a long time is not repeated on its own: the owner sees it could not finish
+      // and can retry, instead of waiting through more of the same.
+      if (retriesLeft > 0 && !limited && needsRetry(slice) && !slice.updateRequired && Date.now() - startedAt < SLOW_READ_MS) {
         const attempt = QUIET_RETRY_DELAYS_MS.length - retriesLeft;
         const delay = QUIET_RETRY_DELAYS_MS[Math.min(attempt, QUIET_RETRY_DELAYS_MS.length - 1)]!;
         await new Promise(resolve => setTimeout(resolve, delay));
@@ -181,8 +205,10 @@ export function CalendarInsightsActivity({
       if (!isCurrent() || inFlight.has(actKey) || inFlight.has(histKey)) return;
       inFlight.add(actKey);
       inFlight.add(histKey);
+      const startedAt = Date.now();
       let activitySlice = failedRead;
       let historySlice = failedRead;
+      let limited = false;
       try {
         const pair = await readActivityPair({
           activityKey: pageKeyOf.current(account, "activity"),
@@ -194,6 +220,7 @@ export function CalendarInsightsActivity({
         activitySlice = sliceOf(pair.activity);
         historySlice = sliceOf(pair.history);
       } catch (error) {
+        limited = rateLimited(error);
         if (error instanceof GoogleCalendarError && error.reasonCode === "calendar_insights_update_required") {
           activitySlice = { ...failedRead, updateRequired: true };
           historySlice = { ...failedRead, updateRequired: true };
@@ -203,7 +230,7 @@ export function CalendarInsightsActivity({
         inFlight.delete(histKey);
       }
       if (!isCurrent()) return;
-      const retryBudget = deliberate ? 0 : QUIET_RETRY_DELAYS_MS.length;
+      const retryBudget = deliberate || limited || Date.now() - startedAt >= SLOW_READ_MS ? 0 : QUIET_RETRY_DELAYS_MS.length;
       if (retryBudget > 0 && (needsRetry(activitySlice) || needsRetry(historySlice))) {
         if (!needsRetry(activitySlice)) {
           setResult(previous => {
@@ -281,6 +308,17 @@ export function CalendarInsightsActivity({
   const notesEntries = rowsWith(rows, "notes");
   const recordingEntries = rowsWith(rows, "recording");
   const missingDrive = selected.filter(item => fileIndex.missing.has(item.account_id)).map(label);
+  // Said once per unlocked session, at the top of the screen, the moment a missing Drive connection is known.
+  const needsDrive = active && missingDrive.length > 0;
+  useEffect(() => {
+    const key = `${userId}:${epoch}`;
+    if (!needsDrive || drivePrompted.has(key)) return;
+    drivePrompted.add(key);
+    // Short enough to be read in full on a phone beside its button.
+    morphyToast.info("Connect Drive for notes.", {
+      duration: 10_000, action: { label: "Connect", onClick: () => setConnectorDialog("drive") },
+    });
+  }, [needsDrive, userId, epoch]);
   const openLibrary = (kind: "notes" | "recordings", entries: PastRow[]) => {
     if (!entries.length && !historyLoading && missingDrive.length && missingDrive.length === connectedIds.length) setConnectorDialog("drive");
     else setSheet({ kind });
@@ -292,11 +330,15 @@ export function CalendarInsightsActivity({
   useEffect(() => CacheService.getInstance().subscribe(event => {
     if (event.type === "set" && event.key === "calendar-mail-ready:" + userId) setMailRefresh(value => value + 1);
   }), [userId]);
+  // A finished scan, or coming back from the follow-ups view, reads past the remembered requests.
+  const mailAsked = useRef("");
   useEffect(() => {
     if (!followupsAvailable || privateOwner || !connectedIds.length) return;
     const controller = new AbortController();
-    void Promise.allSettled(connectedIds.map(async accountId =>
-      readMailActions(userId, accountId, await inputs.current.getIdToken(), today, controller.signal)
+    const asked = `${mailRefresh}:${showFiles}`, force = mailAsked.current !== "" && mailAsked.current !== asked;
+    mailAsked.current = asked;
+    void Promise.allSettled(connectedIds.map(accountId =>
+      recentMailActions(userId, accountId, () => inputs.current.getIdToken(), today, controller.signal, force)
     )).then(results => {
       if (controller.signal.aborted || current.current !== identity) return;
       const sources = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
@@ -321,9 +363,11 @@ export function CalendarInsightsActivity({
     ...actions,
     ...(privateOwner ? privateRequests?.map(item => item.action) ?? [] : mailStateCurrent ? mailByAccount.actions : []),
   ], [actions, privateOwner, privateRequests, mailStateCurrent, mailByAccount.actions]);
-  const waiting = allActions.filter(action => !action.done && action.mail?.waiting);
-  const open = useMemo(() => allActions.filter(action => !action.done && !action.mail?.waiting)
-    .sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || b.meetingDate.localeCompare(a.meetingDate)), [allActions]);
+  const byDue = (a: MeetingAction, b: MeetingAction) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || b.meetingDate.localeCompare(a.meetingDate);
+  // The banner, the card under it and the list behind the count all read the same span.
+  const upcoming = allActions.filter(action => !action.done && dueWithin(action.due, period, today)).sort(byDue);
+  const waiting = upcoming.filter(action => action.mail?.waiting);
+  const open = upcoming.filter(action => !action.mail?.waiting);
   const titles = useMemo(() => {
     const map = new Map(rows.flatMap(row => row.actions.map(action => [action.id, row.event.title] as const)));
     if (privateOwner) for (const item of privateRequests ?? []) map.set(item.action.id, item.person || "Mail");
@@ -337,7 +381,9 @@ export function CalendarInsightsActivity({
   // Steps due today count with those already past due: both are waiting on the owner now.
   const dueToday = open.filter(action => action.due !== null && action.due <= today).length;
   const top = open[0];
-  const next: NextStep | null = top ? { id: top.id, fromMail: Boolean(top.mail), title: top.title, detail: [titles.get(top.id), dueWords(top.due, today)].filter(Boolean).join(" · ") || "Follow-up" } : null;
+  const requestFor = (id: string) => privateOwner ? privateRequests?.find(item => item.action.id === id) : undefined;
+  const rowFor = (id: string) => rows.find(item => item.actions.some(action => action.id === id));
+  const next: NextStep | null = top ? { id: top.id, fromMail: Boolean(top.mail) && !requestFor(top.id), title: top.title, detail: [titles.get(top.id), dueWords(top.due, today)].filter(Boolean).join(" · ") || "Follow-up" } : null;
 
   const guard = () => {
     const controller = read.current;
@@ -372,67 +418,78 @@ export function CalendarInsightsActivity({
     setHistoryBusy(false);
   }
 
-  /** The owner's own outcome for a meeting, saved to their Hushh record. Returns whether it was saved. */
-  async function saveOutcome(event: InsightEvent, value: string): Promise<boolean> {
-    if (saving) return false;
-    setSaving(true);
-    setMessage("");
-    const isCurrent = guard();
-    try {
-      const saved = await saveCalendarOutcome({
-        userId, accountId: event.account_id, zone, getVaultOwnerToken, recoverVaultOwnerToken, isCurrent,
-      }, event, archiveDay(event, zone) || today, value);
-      if (!isCurrent()) return false;
-      setResult(previous => {
-        const entry = previous.data[event.account_id];
-        if (previous.key !== identity || !entry?.history) return previous;
-        const history = { ...entry.history, events: entry.history.events.map(row =>
-          insightKey(row) === insightKey(event) ? { ...row, outcome: saved } : row) };
-        return { ...previous, data: { ...previous.data, [event.account_id]: { ...entry, history } } };
-      });
-      setMessage("Outcome saved.");
-      return true;
-    } catch (error) {
-      if (isCurrent()) setMessage(error instanceof Error ? error.message : "The outcome could not be saved.");
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  }
-
   async function markDone(id: string) {
     const task = followups.find(item => item.id === id);
-    if (!task?.item.meetingFollowup) return;
-    if (!taskActions) { setMessage("Unlock your vault to save this."); return; }
+    const request = task ? undefined : requestFor(id);
+    if (!task?.item.meetingFollowup && !request) return;
+    const vaultKey = vault?.getVaultKey();
+    const vaultOwnerToken = vault?.vaultOwnerToken;
+    if (request ? !vaultKey || !vaultOwnerToken : !taskActions) { setMessage("Unlock your vault to save this."); return; }
     setBusy(id);
     setMessage("");
-    try { await taskActions.completeFollowup({ id, title: task.title, followup: task.item.meetingFollowup }); }
+    try {
+      if (request) await completeMailRequest({ userId, vaultKey: vaultKey!, vaultOwnerToken: vaultOwnerToken! }, request, read.current!.signal);
+      else await taskActions!.completeFollowup({ id, title: task!.title, followup: task!.item.meetingFollowup! });
+      setSheet(currentSheet => currentSheet?.kind === "request" && currentSheet.id === id ? null : currentSheet);
+    }
     catch (error) { setMessage(error instanceof Error ? error.message : "This could not be saved. Try again."); }
     finally { setBusy(null); }
   }
 
-  /** Draft mail uses already-connected Mail; if Mail is not connected, guides cleanly to Connectors (zero new Calendar scopes). */
-  function draftMail(subject: string, body: string, to: string[], accountId?: string) {
+  /**
+   * A new email about a meeting. With private Mail the mail window opens here, already laid out and
+   * nothing sent; otherwise One drafts it in chat, and with no Mail at all the owner is taken to
+   * connect it. No new Calendar permission is ever asked for.
+   */
+  function writeMail(draft: { subject: string; body: string }, to: string[], meeting: { title: string; day: string; event?: InsightEvent }) {
+    if (privateOwner) {
+      const lanes = mail?.readableLanes ?? [];
+      const own = meeting.event?.account_email?.trim().toLowerCase();
+      const lane = lanes.find(item => item.mailbox.email?.trim().toLowerCase() === own) ?? lanes[0];
+      if (!lane?.mailbox.email) { setConnectorDialog("mail"); return; }
+      const box = { account: lane.mailbox.accountId, connection: lane.mailbox.credentialId, address: lane.mailbox.email };
+      setComposer({ back: sheet, request: { kind: "new", box, prefill: { ...draft, to: to.join(", "), about: [meeting.title, shortDay(meeting.day)].filter(Boolean).join(" · ") } } });
+      setSheet(null);
+      return;
+    }
+    const accountId = meeting.event?.account_id;
     const accountHasMail = accountId && mailStateCurrent ? Boolean(mailByAccount.connected[accountId]) : mailConnected;
     if (accountHasMail && onChat) {
-      onChat(`Draft an email${to.length ? ` to ${to.join(", ")}` : ""} with the subject "${subject}". Say: ${body}. Show me the draft before anything is sent.`);
+      onChat(`Draft a new email${to.length ? ` to ${to.join(", ")}` : ""} with the subject "${draft.subject}". Lay it out as a greeting by name, one or two short sentences, then "Best regards," and my name. Start from this: ${draft.body} Show me the draft before anything is sent.`);
       return;
     }
     setConnectorDialog("mail");
   }
+  const draftFollowup = (id: string, title: string) => {
+    const row = rowFor(id);
+    const action = allActions.find(item => item.id === id);
+    const meeting = { title: row?.event.title ?? titles.get(id) ?? "our meeting", day: action?.meetingDate ?? row?.day ?? "", event: row?.event };
+    const guests = row ? insightAttendees(row.event) : [];
+    writeMail(followupEmail({ names: guests.map(guest => guest.label), meeting: meeting.title, day: meeting.day, step: title }), guests.map(guest => guest.key), meeting);
+  };
+  /** To the organiser when Calendar names one, otherwise to everyone else on the meeting. */
+  const askOrganizer = (row: PastRow) => {
+    const organiser = row.event.organizer?.self ? "" : row.event.organizer?.email?.trim() ?? "";
+    const guests = insightAttendees(row.event);
+    const named = guests.find(guest => guest.key === organiser.toLowerCase());
+    const names = organiser ? [row.event.organizer?.displayName?.trim() || named?.label || organiser] : guests.map(guest => guest.label);
+    const to = organiser ? [organiser] : guests.map(guest => guest.key);
+    writeMail(organiserEmail({ names, meeting: row.event.title, day: row.day }), to, { title: row.event.title, day: row.day, event: row.event });
+  };
 
   const viewRequest = (id: string) => {
-    const mail = allActions.find(item => item.id === id)?.mail;
-    if (mail) {
+    const fromMail = allActions.find(item => item.id === id)?.mail;
+    setMessage("");
+    if (fromMail) {
       setSheet(null);
       if (privateOwner) { onPrivateRequest?.(id); return; }
-      onOpenMailRequest?.(mail.accountId, mail.requestId);
-      if (scope === mail.accountId) setShowFiles("followups");
+      onOpenMailRequest?.(fromMail.accountId, fromMail.requestId);
+      if (scope === fromMail.accountId) setShowFiles("followups");
       return;
     }
-    const row = rows.find(item => item.actions.some(action => action.id === id));
-    setSheet(row ? { kind: "meeting", key: row.key, focus: null, from: null } : { kind: "followups" });
+    setSheet({ kind: "request", id });
   };
+  const openFollowups = (tab: FollowupTab) => { setMessage(""); setSheet({ kind: "followups", tab }); };
   const close = () => setSheet(null);
   const openEntry = (row: PastRow, from: "notes" | "recordings") =>
     setSheet({ kind: "meeting", key: row.key, focus: from === "notes" ? "notes" : "recording", from });
@@ -443,6 +500,26 @@ export function CalendarInsightsActivity({
   const meetingRow: PastRow | undefined = sheet?.kind === "meeting" ? sources.find(row => row.key === sheet.key) : undefined;
   const account = meetingRow ? accountList.find(item => item.account_id === meetingRow.event.account_id) : undefined;
   const dot = (id: string) => ACCOUNT_DOTS[accountSlot(accountList.map(item => item.account_id), id)] ?? "currentColor";
+  const quoteFor = (id: string) => followups.find(task => task.id === id)?.item.meetingFollowup?.quote?.trim() ?? "";
+  const entries: FollowupEntry[] = sheet?.kind === "followups" ? upcoming.map(action => {
+    const request = requestFor(action.id);
+    const row = rowFor(action.id);
+    const isWaiting = Boolean(action.mail?.waiting);
+    const source = request ? [request.person || "Email", shortDay(request.askedOn)].filter(Boolean).join(" · ")
+      : [row?.event.title ?? titles.get(action.id) ?? "Meeting", shortDay(action.meetingDate)].filter(Boolean).join(" · ");
+    return {
+      id: action.id, title: action.title, waiting: isWaiting,
+      eyebrow: [isWaiting ? request?.person || "Them" : "You", dueWords(action.due, today)].filter(Boolean).join(" · "),
+      source,
+      onOpenSource: action.mail ? () => viewRequest(action.id) : row ? () => setSheet({ kind: "meeting", key: row.key, focus: null, from: "followups" }) : undefined,
+      // Someone who asked in their own words has a request to read; a plain next step goes straight to the draft.
+      action: action.mail || quoteFor(action.id) ? { label: "View request", run: () => viewRequest(action.id) } : { label: "Draft mail", run: () => draftFollowup(action.id, action.title) },
+      canMarkDone: action.mail ? Boolean(request) : true,
+    };
+  }) : [];
+  const requested = sheet?.kind === "request" ? allActions.find(action => action.id === sheet.id && !action.done) : undefined;
+  const requestedRow = requested ? rowFor(requested.id) : undefined;
+  const requestedQuote = requested ? quoteFor(requested.id) : "";
   const banner = <>
     {failed.map(({ account: failure, slices, modes }) => {
       const missing = [
@@ -464,43 +541,41 @@ export function CalendarInsightsActivity({
 
   return <>
     <CalendarInsightsView zone={zone} next={next} nextBusy={busy === top?.id} followupsChecking={checking} partialMail={partialMail} openCount={open.length} dueToday={dueToday}
-      waitingCount={waiting.length} onOpenWaiting={() => setSheet({ kind: "waiting" })}
+      waitingCount={waiting.length} onOpenWaiting={() => openFollowups("waiting")}
+      period={period} onPeriod={setPeriod} onOpenTasks={() => openFollowups("all")}
       notesCount={notesEntries.length} recordingsCount={recordingEntries.length} filesChecking={fileIndex.state === "loading"}
       week={week} groups={groups} shown={visible.length} total={filtered.length} query={query} expanded={expanded}
       historyChecking={historyLoading} canLoadEarlier={hasOlder} earlierBusy={historyBusy} paging={paging} onPage={goToPage}
       emptyText={!historyComplete && !historyLoading ? "Some meeting history could not be checked." : query ? "No meetings match that search." : "No past meetings in this window."}
       onQuery={setQuery} onToggleAll={() => setExpanded(value => !value)} onLoadEarlier={() => void loadEarlier()}
-      onViewRequest={viewRequest} onMarkDone={id => void markDone(id)} onOpenFollowups={() => setSheet({ kind: "followups" })}
+      onViewRequest={viewRequest} onMarkDone={id => void markDone(id)} onOpenFollowups={() => openFollowups("you")}
       onOpenNotes={() => openLibrary("notes", notesEntries)} onOpenRecordings={() => openLibrary("recordings", recordingEntries)} onOpenWeek={() => setSheet({ kind: "week" })}
       onOpenMeeting={row => setSheet({ kind: "meeting", key: row.key, focus: null, from: null })} banner={banner} />
     {sheet?.kind === "notes" || sheet?.kind === "recordings" ? <LibrarySheet kind={sheet.kind}
-      rows={sheet.kind === "notes" ? notesEntries : recordingEntries} today={today} zone={zone} wide={wide}
+      rows={sheet.kind === "notes" ? notesEntries : recordingEntries} today={today} zone={zone}
       missingDrive={missingDrive} onConnect={() => setConnectorDialog("drive")} checking={fileIndex.state === "loading" || historyLoading}
       onClose={close} onOpen={openEntry} /> : null}
-    {sheet?.kind === "week" ? <WeekSheet week={week} days={weekDays} scope={scope === "all" ? "All calendars" : label(selected[0] ?? { google_email: "" })} zone={zone} now={now} wide={wide} onClose={close} /> : null}
-    {sheet?.kind === "followups" || sheet?.kind === "waiting" ? <FollowupsSheet waiting={sheet.kind === "waiting"}
-      onViewRequest={viewRequest} actions={sheet.kind === "waiting" ? waiting : open} titles={titles} wide={wide} checking={checking} busy={busy}
-      emailAvailable={mailConnected && Boolean(files)} onMarkDone={id => void markDone(id)} onOpenEmail={() => { close(); setShowFiles("followups"); }} onClose={close} /> : null}
-    {sheet?.kind === "meeting" && meetingRow ? <MeetingSheet key={meetingRow.key} row={meetingRow}
-      series={meetingRow.series ? sources.filter(row => row.series === meetingRow.series) : [meetingRow]}
-      zone={zone} today={today} userId={userId} account={account} accountDot={dot(meetingRow.event.account_id)}
-      calendarLabel={meetingRow.event.calendar_name || meetingRow.event.account_email || label(account ?? { google_email: "" })}
-      actions={meetingRow.actions} taskActions={taskActions} filesFor={row => row.files} focus={sheet.focus} busy={busy} wide={wide}
-      driveMissing={fileIndex.missing.has(meetingRow.event.account_id)}
-      pinned={pinnedSeries.has(meetingRow.series ?? meetingRow.key)}
-      onTogglePin={() => {
-        const key = meetingRow.series ?? meetingRow.key;
-        setPinnedSeries(prev => {
-          const nextSet = new Set(prev);
-          if (nextSet.has(key)) nextSet.delete(key); else nextSet.add(key);
-          return nextSet;
-        });
-      }}
-      onConnectorRequired={connector => setConnectorDialog(connector)}
-      onSaveOutcome={saveOutcome} onMarkDone={id => void markDone(id)}
-      onDraftMail={(subject, body, to) => draftMail(subject, body, to, meetingRow.event.account_id)}
+    {sheet?.kind === "week" ? <WeekSheet week={week} days={weekDays} scope={scope === "all" ? "All calendars" : label(selected[0] ?? { google_email: "" })} zone={zone} now={now} onClose={close} /> : null}
+    {sheet?.kind === "followups" ? <FollowupsDialog key={sheet.tab} initialTab={sheet.tab} entries={entries} checking={checking} busy={busy} failed={message}
+      onMarkDone={id => void markDone(id)} emailLink={mailConnected && files ? () => { close(); setShowFiles("followups"); } : undefined} onClose={close} /> : null}
+    {requested ? <InsightsFrame title={requested.title} onClose={close} plain canvas="card">
+      <RequestDetail title={requested.title} failed={message} quote={requestedQuote}
+        from={[`From ${requestedRow?.event.title ?? "a meeting"}`, shortDay(requested.meetingDate)].filter(Boolean).join(" · ")}
+        sendBy={requested.due ? `Send by ${shortDay(requested.due)}` : ""}
+        links={requestedRow ? [{ label: requestedRow.files.includes("notes") ? "View meeting notes" : "View meeting", run: () => setSheet({ kind: "meeting", key: requestedRow.key, focus: "notes", from: null }) }] : []}
+        actions={<>
+          <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheetStyles.pill} ${sheetStyles.primary}`} disabled={busy === requested.id} onClick={() => draftFollowup(requested.id, requested.title)}>{requestedQuote ? "Draft reply" : "Draft mail"}</MorphyButton>
+          <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheetStyles.pill} ${sheetStyles.soft}`} disabled={busy === requested.id} onClick={() => void markDone(requested.id)}>{busy === requested.id ? "Saving…" : "Mark done"}</MorphyButton>
+        </>} />
+    </InsightsFrame> : null}
+    {sheet?.kind === "meeting" && meetingRow ? <MeetingSheet key={meetingRow.key} row={meetingRow} zone={zone} userId={userId} account={account}
+      accountDot={dot(meetingRow.event.account_id)} driveMissing={fileIndex.missing.has(meetingRow.event.account_id)} privateOwner={privateOwner}
+      onConnectDrive={() => setConnectorDialog("drive")}
+      onAskOrganizer={() => askOrganizer(meetingRow)}
       getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken}
-      onClose={() => setSheet(sheet.from ? { kind: sheet.from } : null)} /> : null}
+      onClose={() => setSheet(sheet.from === "followups" ? { kind: "followups", tab: "all" } : sheet.from ? { kind: sheet.from } : null)} /> : null}
+    <MailComposer request={composer?.request ?? null} boxes={composer ? [composer.request.box] : []} mobilePresentation="dialog"
+      onClose={() => { setSheet(composer?.back ?? null); setComposer(null); }} />
     <CalendarConnectorRequiredDialog
       open={Boolean(connectorDialog)}
       connector={connectorDialog}

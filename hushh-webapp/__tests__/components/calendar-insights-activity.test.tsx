@@ -3,13 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CalendarInsightsActivity } from "@/components/calendar/calendar-insights-activity";
 import { HUSHH_MARK_PATH } from "@/lib/brand/hushh-mark";
 import { CacheService } from "@/lib/services/cache-service";
+import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import type { InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import type { FollowupTask } from "@/lib/calendar/use-schedule-tasks";
 
 const mocks = vi.hoisted(() => ({
-  list: vi.fn(), read: vi.fn(), change: vi.fn(), save: vi.fn(), library: vi.fn(), mail: vi.fn(), open: vi.fn(), wide: false,
+  list: vi.fn(), read: vi.fn(), change: vi.fn(), save: vi.fn(), library: vi.fn(), mail: vi.fn(), open: vi.fn(),
 }));
-vi.mock("@/lib/calendar/use-calendar-split", () => ({ useCalendarSplit: () => mocks.wide, CALENDAR_SPLIT_MIN_WIDTH: 768 }));
 vi.mock("@/lib/services/calendar-insights-activity-service", () => ({
   readCalendarActivity: mocks.read, changeCalendarActivity: mocks.change, saveCalendarOutcome: mocks.save,
 }));
@@ -48,6 +48,7 @@ const release = meeting("release", "Release review", "second", "2026-10-02T10:00
 });
 const planning = meeting("plan", "Planning", "default", "2026-10-02T12:00:00Z", "2026-10-02T12:30:00Z", {
   outcome: "Approve the workspace", attendees: [{ email: "lin@example.com", display_name: "Lin" }],
+  attachments: [{ kind: "notes", title: "Planning notes", file_url: "https://docs.google.com/document/d/plan1/edit" }],
 });
 
 const followup = (done = false): FollowupTask => ({
@@ -67,7 +68,6 @@ describe("Calendar Insights page", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     CacheService.getInstance().clear();
-    mocks.wide = false;
     vi.stubGlobal("open", mocks.open);
     mocks.read.mockImplementation(async ({ accountId, mode }) => ({
       complete: true, next_offset: null, memory_complete: true,
@@ -83,7 +83,8 @@ describe("Calendar Insights page", () => {
     expect(await screen.findByText("Weekly review")).toBeVisible();
     // The banner headline comes first; the page's own sections follow unchanged.
     expect(screen.getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual(["0 tasks for you", "Past meetings"]);
-    expect(screen.getByRole("button", { name: "This week" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getByRole("button", { name: "0 tasks for you" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getByRole("combobox", { name: "Tasks period" })).toHaveTextContent("This week");
     expect(screen.getByRole("button", { name: /^Notes,/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^Recordings,/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^0 missed/ })).toBeVisible();
@@ -135,7 +136,8 @@ describe("Calendar Insights page", () => {
 
   it("shows eight past meetings first, then opens the full list ten to a page", async () => {
     const many = Array.from({ length: 23 }, (_, index) => meeting(`m${index}`, `Sync ${index}`, "default",
-      `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:00:00Z`, `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:30:00Z`));
+      `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:00:00Z`, `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:30:00Z`,
+      { attendees: [{ email: "lin@example.com", display_name: "Lin" }] }));
     mocks.read.mockImplementation(async ({ accountId, mode }) => ({
       complete: true, next_offset: null, memory_complete: true, events: accountId === "default" && mode === "history" ? many : [],
     }));
@@ -191,6 +193,19 @@ describe("Calendar Insights page", () => {
     expect(screen.queryByText("Some meeting history could not be checked.")).toBeNull();
   });
 
+  it.each([
+    [429, "calendar_rate_limited", false],
+    [503, "calendar_unavailable", true],
+  ])("retries a %s answer on its own only when waiting can help (%s)", async (status, reason, retried) => {
+    mocks.read.mockRejectedValue(new GoogleCalendarError("Calendar is busy.", reason, status));
+    workspace();
+    await new Promise(resolve => setTimeout(resolve, 1_600));
+    // Two calendars, each read once for activity and once for history. "Slow down" is left for Retry.
+    const first = 4;
+    if (retried) expect(mocks.read.mock.calls.length).toBeGreaterThan(first);
+    else expect(mocks.read).toHaveBeenCalledTimes(first);
+  });
+
   it("puts the next follow-up in From One and closes it from the page", async () => {
     const completeFollowup = vi.fn().mockResolvedValue(undefined);
     workspace({ followups: [followup()], taskActions: { completeFollowup, trackFollowup: vi.fn(), recordFocusBlock: vi.fn() } });
@@ -207,29 +222,35 @@ describe("Calendar Insights page", () => {
     expect(await screen.findByText("Unlock your vault to save this.")).toBeVisible();
   });
 
-  it("opens the meeting a request came from", async () => {
+  it("opens a request with its meeting, and the meeting with only guests when it has no files", async () => {
+    mocks.library.mockResolvedValue({ meeting_file_access: "ready", meetings: [] });
     workspace({ followups: [followup()] });
     fireEvent.click(await screen.findByRole("button", { name: "View request" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("heading", { name: "Weekly review" })).toBeVisible();
-    expect(within(dialog).getByText("Next step")).toBeVisible();
-    expect(within(dialog).getByRole("button", { name: "Draft mail" })).toBeVisible();
+    const request = await screen.findByRole("dialog", { name: "Send Manish the final test results" });
+    expect(within(request).getByText("From Weekly review · 13 Oct")).toBeVisible();
+    expect(within(request).getByRole("button", { name: "Draft mail" })).toBeVisible();
+    fireEvent.click(within(request).getByRole("button", { name: "View meeting" }));
+    const detail = await screen.findByRole("dialog", { name: "Weekly review" });
+    expect(within(detail).getByRole("heading", { name: "2 guests" })).toBeVisible();
+    expect(within(detail).getByText("manish@hushh.ai")).toBeVisible();
   });
 
-  it("opens Notes with the owner's saved outcomes and saves a new one to the selected account", async () => {
+  it("opens notes in a new tab with a download, and keeps the meeting view to guests and files", async () => {
     workspace();
     fireEvent.click(await screen.findByRole("button", { name: "Notes, 1 meeting" }));
     const notes = await screen.findByRole("dialog", { name: "Notes" });
     expect(within(notes).getByRole("searchbox", { name: "Search notes" })).toBeVisible();
-    expect(within(notes).getByRole("button", { name: "All dates" })).toBeVisible();
-    fireEvent.click(within(notes).getByRole("button", { name: /Planning · 2 Oct 2026/ }));
+    const open = within(notes).getByRole("link", { name: /^Planning/ });
+    expect(open).toHaveAttribute("target", "_blank");
+    expect(open.getAttribute("href")).toContain("https://docs.google.com/document/d/plan1/edit");
+    expect(within(notes).getByRole("link", { name: "Download Planning notes from Planning" }).getAttribute("href")).toContain("export?format=pdf");
+    fireEvent.click(within(notes).getByRole("button", { name: "Close" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Planning, / }));
     const detail = await screen.findByRole("dialog", { name: "Planning" });
-    expect(within(detail).getByText("Approve the workspace")).toBeVisible();
-    fireEvent.click(within(detail).getByRole("button", { name: "Edit outcome" }));
-    fireEvent.change(within(detail).getByRole("textbox", { name: "Meeting outcome" }), { target: { value: "Decision recorded" } });
-    fireEvent.click(within(detail).getByRole("button", { name: "Save outcome" }));
-    await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ accountId: "default" }), planning, "2026-10-02", "Decision recorded"));
-    expect(await screen.findByText("Outcome saved.")).toBeVisible();
+    expect(within(detail).getByRole("link", { name: "Open Planning notes" })).toBeVisible();
+    expect(within(detail).getByRole("link", { name: "Download Planning notes" })).toBeVisible();
+    for (const gone of [/Approve the workspace/, /outcome/i, /Transcript/, /Shared files/, /^Pin$/, /Gmail/]) expect(within(detail).queryByText(gone)).toBeNull();
+    expect(mocks.save).not.toHaveBeenCalled();
   });
 
   it("opens This week with what Calendar can confirm and what was closed", async () => {
@@ -256,7 +277,7 @@ describe("Calendar Insights page", () => {
     const dialog = await screen.findByRole("dialog", { name: "Recordings" });
     expect(within(dialog).getByRole("searchbox", { name: "Search recordings" })).toBeVisible();
     expect(within(dialog).getByRole("button", { name: "Connect Google Drive for second@example.com" })).toBeVisible();
-    fireEvent.click(within(dialog).getByRole("button", { name: /Weekly review · 13 Oct 2026/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Weekly review/ }));
     expect(await screen.findByTestId("meeting-files-recording")).toBeVisible();
     expect(screen.queryByLabelText("Recording playback")).toBeNull();
   });
@@ -308,30 +329,24 @@ describe("Calendar Insights page", () => {
     expect(await screen.findByRole("button", { name: "Recordings, 1 meeting" })).toBeVisible();
   });
 
-  it("drafts mail in One when Mail is already connected, and shows the Connect Mail/Drive popup cleanly otherwise", async () => {
+  it("drafts a laid out mail when Mail is connected, and offers to connect Gmail otherwise", async () => {
     const onChat = vi.fn();
     mocks.mail.mockResolvedValue({ mail_connected: true, monitoring_enabled: true, scan_state: "complete" });
+    mocks.list.mockResolvedValue({ conversations: [] });
     const view = workspace({ followups: [followup()], followupsAvailable: true, onChat });
+    await waitFor(() => expect(mocks.list).toHaveBeenCalled());
     fireEvent.click(await screen.findByRole("button", { name: "View request" }));
-    await waitFor(() => expect(mocks.mail).toHaveBeenCalled());
-    const meetingDialog = await screen.findByRole("dialog");
-    // Screenshot 5 linked files + footer controls are present on Past Meeting Detail.
-    expect(within(meetingDialog).getByRole("button", { name: "Transcript" })).toBeVisible();
-    expect(within(meetingDialog).getByRole("button", { name: "Notes doc" })).toBeVisible();
-    expect(within(meetingDialog).getByRole("button", { name: "Shared files" })).toBeVisible();
-    expect(within(meetingDialog).getByRole("button", { name: "Pin" })).toBeVisible();
-    fireEvent.click(await within(meetingDialog).findByRole("button", { name: "Draft mail" }));
-    await waitFor(() => expect(onChat).toHaveBeenCalledWith(expect.stringContaining("Send Manish the final test results")));
-    // Clicking Transcript when Drive is not connected opens the Connect Google Drive popup.
-    fireEvent.click(within(meetingDialog).getByRole("button", { name: "Transcript" }));
-    const drivePopup = await screen.findByRole("dialog", { name: "Connect Google Drive" });
-    expect(within(drivePopup).getByRole("link", { name: "Connect Google Drive" })).toHaveAttribute("href", "/one/connected-systems");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Draft mail" }));
+    await waitFor(() => expect(onChat).toHaveBeenCalledWith(expect.stringContaining("Hi Manish and Chris,")));
+    expect(onChat).toHaveBeenCalledWith(expect.stringContaining("Best regards,"));
     view.unmount();
 
     mocks.mail.mockResolvedValue({ mail_connected: false, monitoring_enabled: false, scan_state: "off" });
     workspace({ followups: [followup()], followupsAvailable: true, onChat });
-    fireEvent.click(await screen.findByRole("button", { name: "View request" }));
-    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Draft mail" }));
+    // Without Drive the meeting still offers a way to ask the organiser, which needs Gmail.
+    fireEvent.click(await screen.findByRole("button", { name: /^Weekly review, / }));
+    const detail = await screen.findByRole("dialog", { name: "Weekly review" });
+    fireEvent.click(await within(detail).findByRole("button", { name: "Ask organiser" }));
     const mailPopup = await screen.findByRole("dialog", { name: "Connect Gmail" });
     expect(within(mailPopup).getByRole("link", { name: "Connect Gmail" })).toHaveAttribute("href", "/one/connected-systems");
   });

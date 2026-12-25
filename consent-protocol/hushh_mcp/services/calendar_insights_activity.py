@@ -95,6 +95,7 @@ def activity_event(
     description = str(event.get("description") or "").strip()
     conference_url = str(event.get("conference_url") or "").strip()
     location = str(event.get("location") or "").strip()
+    organizer = event.get("organizer")
     return {
         "id": event_id,
         "calendar_id": calendar_id,
@@ -125,6 +126,12 @@ def activity_event(
             else {}
         ),
         **({"attachments": attachments} if attachments else {}),
+        # Who to ask for a meeting's notes or recording; the same kind of address as an attendee.
+        **(
+            {"organizer": {key: organizer.get(key) for key in ("email", "displayName", "self")}}
+            if isinstance(organizer, dict)
+            else {}
+        ),
         "attendees": [
             {key: person.get(key) for key in ("email", "display_name", "self", "response_status")}
             for person in attendees[:100]

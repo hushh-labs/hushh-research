@@ -13,7 +13,7 @@ from api.middleware import (
     verify_user_id_match,
 )
 from api.middlewares.observability import get_request_id
-from api.middlewares.rate_limit import limiter
+from api.middlewares.rate_limit import RateLimits, limiter, person_read_budget
 from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.calendar import _http
 from api.routes.one.calendar_booking_links import router as booking_router
@@ -480,7 +480,16 @@ async def insights(
         raise _http(exc) from exc
 
 
-@router.post("/meetings")
+@router.post(
+    "/meetings",
+    dependencies=[
+        Depends(
+            person_read_budget(
+                "calendar-meetings", RateLimits.CALENDAR_READ, hub_content_firebase_read_only
+            )
+        )
+    ],
+)
 async def meeting_library(
     payload: CalendarMeetingPage,
     response: Response,
@@ -612,7 +621,18 @@ async def meeting_outcome(
         raise _http(exc) from exc
 
 
-@router.post("/meetings/detail")
+@router.post(
+    "/meetings/detail",
+    dependencies=[
+        Depends(
+            person_read_budget(
+                "calendar-meeting-detail",
+                RateLimits.CALENDAR_DETAIL_READ,
+                hub_content_firebase_read_only,
+            )
+        )
+    ],
+)
 async def meeting_detail(
     payload: CalendarMeetingSelection,
     response: Response,

@@ -19,9 +19,11 @@ straight to Redis when cross-instance precision becomes a requirement.
 
 import logging
 import os
+from collections.abc import Callable
 from functools import lru_cache
+from typing import Any
 
-from fastapi import Request
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from limits import parse
 from limits.limits import RateLimitItem
@@ -348,6 +350,14 @@ class RateLimits:
     PWM_WRITE = "30/minute"  # noqa: S105 - owner PUT/DELETE own PWM
     PWM_READ = "60/minute"  # noqa: S105 - owner GET own PWM
 
+    # Calendar display reads (Insights, meeting files, follow-ups). One person opening
+    # pages and meetings stays far below these; a client stuck in a loop does not, and
+    # would otherwise spend that person's Google quota. A meeting can read a dozen
+    # details, so those two buckets are the widest.
+    CALENDAR_READ = "120/minute"  # noqa: S105
+    CALENDAR_DETAIL_READ = "240/minute"  # noqa: S105
+    CALENDAR_BRIEF = "30/minute"  # noqa: S105
+
     # Global fallback per IP
     GLOBAL_PER_IP = "100/minute"  # noqa: S105
 
@@ -362,6 +372,36 @@ def consume_shared_rate_limit_budget(*, limit_value: str, scope: str, key: str) 
     if not limiter.enabled:
         return True
     return bool(limiter.limiter.hit(_parsed_limit(limit_value), scope, key))
+
+
+CALENDAR_RATE_LIMITED = {
+    "code": "CALENDAR_RATE_LIMITED",
+    "reason_code": "calendar_rate_limited",
+    "message": "Too many Calendar requests. Try again in a minute.",
+}
+
+
+def person_read_budget(
+    scope: str, limit_value: str, identify: Callable[..., Any]
+) -> Callable[..., Any]:
+    """A per-person ceiling on a display read, as a route dependency.
+
+    ``identify`` is the route's own sign-in dependency, so the count is kept against
+    the verified person (never an unverified token or a shared proxy address) and the
+    handler's signature stays as it is.
+    """
+
+    async def spend(user_id: str = Depends(identify)) -> None:
+        if not consume_shared_rate_limit_budget(
+            limit_value=limit_value, scope=scope, key=f"user:{user_id}"
+        ):
+            raise HTTPException(
+                status_code=429,
+                detail=dict(CALENDAR_RATE_LIMITED),
+                headers={"Retry-After": "60", "Cache-Control": "private, no-store"},
+            )
+
+    return spend
 
 
 def log_rate_limit_hit(request: Request, limit: str):

@@ -1,6 +1,6 @@
 /** Browser QA boundaries only. The production workspace and typed transport remain real. */
 export { isMarketInsightsEmptyError, MarketNewsSnapshotChangedError } from "../../lib/services/market-errors";
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore } from "react";
 import { advanceVaultSessionEpoch } from "../../lib/vault/session-epoch";
 
 const listeners = new Set<() => void>();
@@ -24,6 +24,8 @@ export function useVault() {
   const snapshot = useSyncExternalStore(listener => { listeners.add(listener); return () => listeners.delete(listener); }, () => vaultSnapshot);
   return { ...snapshot, getVaultOwnerToken, getVaultKey: () => (typeof location !== "undefined" && new URLSearchParams(location.search).has("vault") ? "synthetic-vault-key" : null) as string | null, isVaultUnlocked: Boolean(snapshot.vaultOwnerToken), retryOwnerTokenRenewal: async () => authorizeSyntheticVault() };
 }
+/** Screens that also work without the vault provider read the context itself; this fixture mounts none. */
+export const VaultContext = createContext<ReturnType<typeof useVault> | null>(null);
 export function useRouter() {
   return { push: () => {}, replace: () => {}, prefetch: () => {} };
 }

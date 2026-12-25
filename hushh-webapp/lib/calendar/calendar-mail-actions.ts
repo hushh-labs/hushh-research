@@ -1,6 +1,26 @@
+import { mailActionsSlot } from "./calendar-followup-resource";
 import { readMonitor } from "./calendar-followup-sync";
+import { coalescedInsightsRead, insightsResourceKey } from "./calendar-insights-resource";
 import { CalendarFollowupsService, type FollowupPreviewRequest } from "@/lib/services/calendar-followups-service";
 import type { MeetingAction } from "./calendar-insights-library-model";
+
+type MailActions = Awaited<ReturnType<typeof readMailActions>>;
+
+/**
+ * The same requests are not read again for a minute: switching calendars or coming back to Insights
+ * reuses them, and concurrent readers share one read. A change the owner makes drops the copy at
+ * once, `force` reads past it, and a partial or still-scanning answer is never kept.
+ */
+export async function recentMailActions(
+  userId: string, accountId: string, getIdToken: () => Promise<string>, today: string, signal: AbortSignal, force = false,
+): Promise<MailActions> {
+  const slot = mailActionsSlot<MailActions>(userId, accountId, today);
+  if (slot.fresh && !force) return slot.fresh;
+  const result = await coalescedInsightsRead(insightsResourceKey(userId, ["mail-actions", accountId, today]), signal,
+    async shared => readMailActions(userId, accountId, await getIdToken(), today, shared));
+  if (!result.partial && !result.checking) slot.store(result);
+  return result;
+}
 
 /** Keep owner requests that still need review, including overdue documents.
  * Only expand conversations where the three-item preview omitted work. */
