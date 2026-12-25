@@ -546,12 +546,9 @@ describe("Location check-in reload persistence", () => {
     sessionStorage.removeItem("unrelated-location");
   });
 
-  it("never resumes autoExecute or manage_links proposals from history while keeping waiting interactive reviews resumable", async () => {
+  it("never resumes proposals that ran by themselves while keeping waiting reviews resumable", async () => {
     expect(
       isResumableWaitingLocationProposal({ action: "manage_links", autoExecute: true }),
-    ).toBe(false);
-    expect(
-      isResumableWaitingLocationProposal({ action: "manage_links", autoExecute: false }),
     ).toBe(false);
     expect(
       isResumableWaitingLocationProposal({ action: "withdraw_request", autoExecute: true }),
@@ -562,14 +559,25 @@ describe("Location check-in reload persistence", () => {
     expect(
       isResumableWaitingLocationProposal({ action: "share_live", autoExecute: true }),
     ).toBe(false);
+    for (const action of [
+      "manage_links",
+      "withdraw_request",
+      "manage_settings",
+      "sms_contacts",
+      "manage_circles",
+      "invite_to_one",
+      "share_live",
+      "ask",
+      "share_public",
+    ]) {
+      expect(isResumableWaitingLocationProposal({ action })).toBe(true);
+      expect(isResumableWaitingLocationProposal({ action, autoExecute: false })).toBe(true);
+    }
     expect(
-      isResumableWaitingLocationProposal({ action: "share_live", autoExecute: false }),
+      isResumableWaitingLocationProposal({ action: "set_duration", autoExecute: true }),
     ).toBe(true);
     expect(
-      isResumableWaitingLocationProposal({ action: "ask" }),
-    ).toBe(true);
-    expect(
-      isResumableWaitingLocationProposal({ action: "share_public" }),
+      isResumableWaitingLocationProposal({ action: "set_duration" }),
     ).toBe(true);
 
     // Round-trip a settled manage_links revoke turn through encrypted history cache & reload.

@@ -5323,7 +5323,8 @@ export function AgentChatWorkspace({
             locationQuestion: undefined,
             locationTextScope: scope,
             ...(next.locationReplyFor ||
-              next.locationChatProposal?.autoExecute === true
+              (next.locationChatProposal?.autoExecute === true &&
+                next.locationChatProposal.action !== "set_duration")
               ? { text }
               : {}),
           };
@@ -20044,15 +20045,9 @@ export function AgentChatWorkspace({
                             "block_location_peer",
                             "refer_location_share",
                             "stop_viewing",
-                            "withdraw_request",
-                            "manage_circles",
-                            "manage_links",
-                            "public_links",
-                            "manage_settings",
-                            "sms_contacts",
-                            "invite_person",
                           ].includes(message.locationChatProposal.action) ||
-                          message.locationChatProposal.autoExecute === true ||
+                          (message.locationChatProposal.autoExecute === true &&
+                            message.locationChatProposal.action !== "set_duration") ||
                           (message.locationChatProposal.action === "stop" && message.locationChatProposal.stopAll === true)
                         )
                       ) && !(locationConversation &&

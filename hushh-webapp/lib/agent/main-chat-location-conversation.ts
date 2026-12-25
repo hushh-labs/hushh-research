@@ -274,25 +274,20 @@ const NON_RESUMABLE_HISTORY_LOCATION_ACTIONS = new Set([
   "block_location_peer",
   "refer_location_share",
   "stop_viewing",
-  "manage_links",
-  "public_links",
-  "withdraw_request",
-  "manage_settings",
-  "sms_contacts",
-  "manage_circles",
-  "invite_person",
 ]);
 
 /**
  * Whether a restored historical Location proposal may re-open as an active
- * review card after reload. Auto-executing actions and non-resumable control
- * or management actions must never re-run against live server state on reload.
+ * review card after reload. An action that ran by itself never comes back, or
+ * it would run again. A review still waiting for a tap does. A new end time
+ * (`set_duration`) carries `autoExecute` either way: the card asks unless
+ * every share ends sooner.
  */
 export function isResumableWaitingLocationProposal(
   proposal: { action?: string; autoExecute?: boolean } | null | undefined,
 ): boolean {
   if (!proposal?.action) return false;
-  if (proposal.autoExecute === true) return false;
+  if (proposal.autoExecute === true && proposal.action !== "set_duration") return false;
   return !NON_RESUMABLE_HISTORY_LOCATION_ACTIONS.has(proposal.action);
 }
 
