@@ -51,7 +51,10 @@ import {
   AppPageShell,
 } from "@/components/app-ui/app-page-shell";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
-import { PaginatedListFooter } from "@/components/app-ui/paginated-list-footer";
+import {
+  PaginatedListFooter,
+  shouldRenderPaginatedListFooter,
+} from "@/components/app-ui/paginated-list-footer";
 import {
   SettingsDetailPanel,
   SettingsGroup,
@@ -2310,10 +2313,13 @@ function ConsentSurfaceListSection({
         stopBusy={Boolean(isEntryStopBusy?.(row.entry))}
       />
     );
+  const showPagination = Boolean(
+    pagination && shouldRenderPaginatedListFooter(pagination),
+  );
   return (
     // No scroller of its own: the page scrolls, so a swipe or a scroll that
     // starts on a row, between rows or below the last one is the same gesture.
-    <div className="flex min-h-0 flex-col gap-3">
+    <div className="flex min-h-0 flex-col gap-4">
       <div data-consent-list-rows="true" className="flex flex-col gap-4">
         {items.length === 0 ? (
           loading || emptyMessage ? (
@@ -2344,16 +2350,16 @@ function ConsentSurfaceListSection({
               : items.map(renderEntry)}
           </SettingsGroup>
         )}
-        {footer}
       </div>
-      {pagination ? (
-        // Pagination rides above the Talk to One bar and the navigation while
-        // the list is on screen (QA C12: "Page 1 of 2" was hidden below the
-        // fold). The shared sticky inset is the bottom chrome the scroll root
-        // does not already reserve, so this needs no bar geometry of its own.
+      {showPagination && pagination ? (
+        // Pagination stays in normal flow beneath the list cards so it never
+        // floats over a section row (such as Earlier on History) while
+        // scrolling. The page scroll root reserves --app-scroll-bottom-pad so
+        // the footer clears the floating bottom dock at the end of the list.
         <div
-          data-consent-pagination="sticky"
-          className="sticky bottom-[var(--app-sticky-bottom-offset,0px)] z-10 shrink-0 overflow-hidden rounded-[var(--app-card-radius-compact,16px)] bg-[color:var(--app-card-surface-default-solid)] shadow-[var(--app-card-shadow-standard)]"
+          data-consent-pagination="flow"
+          data-ui-role="grouped-card"
+          className="shrink-0 overflow-hidden rounded-[var(--app-card-radius-compact,16px)] bg-[color:var(--app-card-surface-default-solid)] shadow-[var(--app-card-shadow-standard)]"
         >
           <PaginatedListFooter
             buttonSize="action"
@@ -2363,9 +2369,11 @@ function ConsentSurfaceListSection({
             hasMore={pagination.hasMore}
             onPrevious={pagination.onPrevious}
             onNext={pagination.onNext}
+            className="border-t-0"
           />
         </div>
       ) : null}
+      {footer}
     </div>
   );
 }
