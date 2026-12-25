@@ -37,7 +37,8 @@ public class HushhNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "prepareNotificationKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearNotificationKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearChatNotifications", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "setActiveChat", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "setActiveChat", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setBadgeCount", returnType: CAPPluginReturnPromise)
     ]
 
     private let TAG = "HushhNotifications"
@@ -100,6 +101,11 @@ public class HushhNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
             if user == self.emergencyOwner { self.stopEmergencyCue(grantId: grant) }
             self.retireHandoffIfSettled()
             self.notifyListeners("emergencySmsAcknowledged", data: ["userId": user, "grantId": grant])
+        })
+        emergencyObservers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.significantTimeChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.notifyListeners("timezoneChanged", data: ["timeZone": TimeZone.current.identifier])
         })
         emergencyObservers.append(NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
@@ -397,6 +403,24 @@ public class HushhNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @objc func setBadgeCount(_ call: CAPPluginCall) {
+        let count = max(0, call.getInt("count") ?? 0)
+        if #available(iOS 16.0, *) {
+            UNUserNotificationCenter.current().setBadgeCount(count) { error in
+                if let error = error {
+                    call.reject("Failed to set badge count: \(error.localizedDescription)")
+                } else {
+                    call.resolve(["ok": true, "count": count])
+                }
+            }
+        } else {
+            DispatchQueue.main.async {
+                UIApplication.shared.applicationIconBadgeNumber = count
+                call.resolve(["ok": true, "count": count])
+            }
+        }
+    }
+
     @objc func registerPushToken(_ call: CAPPluginCall) {
         guard let userId = call.getString("userId"),
               let token = call.getString("token"),
@@ -422,7 +446,8 @@ public class HushhNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
         var body: [String: Any] = [
             "user_id": userId,
             "token": token,
-            "platform": platform
+            "platform": platform,
+            "time_zone": call.getString("timeZone") ?? TimeZone.current.identifier
         ]
         body["device_id"] = call.getString("deviceId")
         body["preview_key_id"] = call.getString("previewKeyId")

@@ -1066,6 +1066,13 @@ async def _send_fcm_for_user(user_id: str, data: Dict[str, Any]):
 def _send_fcm_for_user_sync(user_id: str, data: Dict[str, Any]):
     """Fetch tokens from user_push_tokens and send FCM data message."""
     try:
+        from hushh_mcp.services.omnichannel_notification_engine import (
+            background_push_disabled,
+            check_transactional_push_allowed_sync,
+        )
+
+        if background_push_disabled():
+            return
         from db.db_client import get_db
 
         db = get_db()
@@ -1090,6 +1097,13 @@ def _send_fcm_for_user_sync(user_id: str, data: Dict[str, Any]):
         from firebase_admin import messaging
 
         title, body, message_data, show_alert = build_consent_push_content(user_id, data)
+        if not check_transactional_push_allowed_sync(
+            user_id,
+            notification_type=str(message_data.get("type") or "consent_request"),
+            data=message_data,
+            show_alert=show_alert,
+        ):
+            return
         request_url = message_data["request_url"]
         seen_tokens: set[str] = set()
         for row in result.data:

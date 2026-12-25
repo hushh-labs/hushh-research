@@ -484,7 +484,7 @@ export function AgentHistorySidebar({
           <DropdownMenuItem
             variant="destructive"
             data-testid="agent-history-clear-main-chat"
-            className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-[15px] leading-none data-[variant=destructive]:*:[svg]:!text-inherit focus:!bg-[color:var(--one-chat-row-active)] [&_svg]:!size-[18px] [&_svg]:shrink-0"
+            className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-one-label leading-none data-[variant=destructive]:*:[svg]:!text-inherit focus:!bg-[color:var(--one-chat-row-active)] [&_svg]:!size-[18px] [&_svg]:shrink-0"
             onSelect={() => {
               setOpenMenuId(null);
               setClearMainTarget(pinnedOneConversation);
@@ -556,7 +556,7 @@ export function AgentHistorySidebar({
             <Input
               value={renameValue}
               onChange={(event) => setRenameValue(event.target.value)}
-              className={cn("h-7 min-w-0 flex-1 border-0 bg-transparent px-2 text-xs font-normal text-foreground focus-visible:ring-0", isMobileMode && "h-11 text-[13px]")}
+              className={cn("h-7 min-w-0 flex-1 border-0 bg-transparent px-2 text-one-body font-normal text-foreground focus-visible:ring-0", isMobileMode && "h-11")}
               maxLength={160}
               autoFocus
               disabled={pending}
@@ -607,7 +607,7 @@ export function AgentHistorySidebar({
             >
               <span className="flex min-w-0 items-center gap-2">
               <span data-agent-history-row-title className={cn(
-                "min-w-0 text-[13.5px] leading-[1.35]",
+                "min-w-0 text-one-label",
                 isMobileMode ? "whitespace-normal [overflow-wrap:anywhere]" : "truncate",
               )}>
                 {title}
@@ -624,7 +624,7 @@ export function AgentHistorySidebar({
                       : undefined;
                   })()}
                   className={cn(
-                    "shrink-0 whitespace-nowrap text-[11px] tabular-nums font-normal text-[color:var(--one-chat-meta)]/85",
+                    "shrink-0 whitespace-nowrap text-one-caption tabular-nums font-normal text-[color:var(--one-chat-meta)]/85",
                     // Opacity preserves inline geometry on hover and focus.
                     !isMobileMode &&
                       "opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100 group-has-[[data-state=open]]:opacity-100",
@@ -699,7 +699,7 @@ export function AgentHistorySidebar({
                 >
                   {/* Concentric 11px inner radius inside 17px card with 6px padding; symmetric vertical centering keeps icon and text centered inside the hover pill. */}
                   <DropdownMenuItem
-                    className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-[15px] leading-none focus:!bg-[color:var(--one-chat-row-active)] focus:!text-foreground [&_svg]:!size-[18px] [&_svg]:shrink-0"
+                    className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-one-label leading-none focus:!bg-[color:var(--one-chat-row-active)] focus:!text-foreground [&_svg]:!size-[18px] [&_svg]:shrink-0"
                     onSelect={() => startRename(conversation)}
                   >
                     <Pencil aria-hidden="true" />
@@ -708,7 +708,7 @@ export function AgentHistorySidebar({
                   <DropdownMenuItem
                     variant="destructive"
                     // Inherit the row color even when it transitions on focus.
-                    className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-[15px] leading-none data-[variant=destructive]:*:[svg]:!text-inherit focus:!bg-[color:var(--one-chat-row-active)] [&_svg]:!size-[18px] [&_svg]:shrink-0"
+                    className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-one-label leading-none data-[variant=destructive]:*:[svg]:!text-inherit focus:!bg-[color:var(--one-chat-row-active)] [&_svg]:!size-[18px] [&_svg]:shrink-0"
                     onSelect={() => setDeleteTarget(conversation)}
                   >
                     <Trash2 inheritColor aria-hidden="true" />
@@ -747,7 +747,7 @@ export function AgentHistorySidebar({
         enterKeyHint="search"
         className={cn(
           "rounded-full border border-[color:var(--one-chat-search-border)] bg-[color:var(--one-chat-search-bg)] pl-9 pr-9 text-foreground shadow-none placeholder:text-[color:var(--one-chat-meta)] focus-visible:border-[color:var(--app-accent)]/50 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/25 [&::-webkit-search-cancel-button]:appearance-none",
-          isMobileMode ? "h-11 text-[16px]" : "h-9 text-[14px]",
+          isMobileMode ? "h-11 text-[length:var(--one-type-input-mobile-floor)]" : "h-9 text-one-body",
         )}
       />
       <SearchClearButton
@@ -760,9 +760,8 @@ export function AgentHistorySidebar({
   // Quiet list rows, as in the reference: no pill outline or glass, only a
   // hover fill. The shared control keeps its focus ring and ripple.
   const footerButtonClassName = cn(
-    "h-11 min-h-11 w-full rounded-[12px] border-transparent bg-transparent text-[14px] font-medium text-foreground shadow-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--one-chat-row-hover)] sm:text-[14px]",
+    "h-11 min-h-11 w-full rounded-[12px] border-transparent bg-transparent text-one-label font-medium text-foreground shadow-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--one-chat-row-hover)]",
     railMode ? "justify-center px-0 sm:px-0" : "justify-start gap-3 px-3 sm:gap-3 sm:px-3",
-    isMobileMode && "text-[13px] sm:text-[13px]",
   );
 
   return (
@@ -792,7 +791,7 @@ export function AgentHistorySidebar({
                 ><span aria-hidden="true" className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--profile-pane-surface-soft,var(--app-glass-surface))]"><AnimatedMenuCrossIcon isOpen /></span></ShellActionSurface>}</span>
               ) : null}
               <div className="flex min-w-0 items-center gap-2">
-                <h2 data-agent-history-title className="truncate text-[20px] font-semibold leading-[23px] tracking-[-0.025em] text-foreground">
+                <h2 data-agent-history-title className="truncate text-one-title font-semibold text-foreground">
                   {listTitle}
                 </h2>
                 {(() => {
@@ -805,7 +804,7 @@ export function AgentHistorySidebar({
                   return !searchingMessages && visibleChatCount > 0 ? (
                     <span
                       data-testid="agent-history-chat-count"
-                      className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-[color:var(--one-chat-meta)]"
+                      className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-one-action font-medium tabular-nums text-[color:var(--one-chat-meta)]"
                     >
                       {visibleChatCount}
                     </span>
@@ -841,13 +840,13 @@ export function AgentHistorySidebar({
                   >
                     <HusshOneLockup variant="drawer" active={oneStreamActive} className="relative z-10" />
                     <span className="relative z-10 flex shrink-0 items-center gap-2">
-                      <span className="text-[12px] font-normal leading-4 text-[color:var(--one-chat-meta)]">
+                      <span className="text-one-caption font-normal text-[color:var(--one-chat-meta)]">
                         Main chat
                       </span>
                       {pendingOneActionCount > 0 ? (
                         <span
                           data-testid="agent-history-pinned-one-badge"
-                          className="shrink-0 rounded-full bg-[color:var(--app-accent)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white"
+                          className="shrink-0 rounded-full bg-[color:var(--app-accent)] px-2 py-0.5 text-one-action font-semibold tabular-nums text-white"
                         >
                           {pendingOneActionCount}
                         </span>
@@ -880,7 +879,7 @@ export function AgentHistorySidebar({
                     aria-label="Puppy One (On-device)"
                   >
                     <HusshOneLockup label="Puppy One" variant="drawer" active className="relative z-10" />
-                    <span className="relative z-10 flex shrink-0 items-center gap-1.5 rounded-full border border-black/[0.06] bg-black/[0.035] px-2.5 py-0.5 text-[11px] font-medium leading-4 text-[color:var(--one-chat-meta)] dark:border-white/[0.10] dark:bg-white/[0.07]">
+                    <span className="relative z-10 flex shrink-0 items-center gap-1.5 rounded-full border border-black/[0.06] bg-black/[0.035] px-2.5 py-0.5 text-one-action font-medium text-[color:var(--one-chat-meta)] dark:border-white/[0.10] dark:bg-white/[0.07]">
                       <Laptop className="size-3 shrink-0 text-[color:var(--app-accent)]" aria-hidden="true" />
                       <span>On-device</span>
                     </span>
@@ -889,7 +888,7 @@ export function AgentHistorySidebar({
                 </div>
                 <p
                   data-testid="agent-history-puppy-subtitle"
-                  className="mt-2 px-0.5 text-[12px] leading-4 text-muted-foreground"
+                  className="mt-2 px-0.5 text-one-caption text-muted-foreground"
                 >
                   Chats stay on your device.
                 </p>
@@ -1011,7 +1010,7 @@ export function AgentHistorySidebar({
                 </div>
                 <div
                   data-agent-history-chats-label
-                  className="mt-2.5 border-t border-[color:var(--one-chat-divider)] px-1 pb-0 pt-2.5 text-[11px] font-semibold tracking-[0.02em] text-[color:var(--one-chat-meta)]"
+                  className="mt-2.5 border-t border-[color:var(--one-chat-divider)] px-1 pb-0 pt-2.5 text-one-heading font-semibold text-[color:var(--one-chat-meta)]"
                 >
                   Chats
                 </div>
@@ -1033,7 +1032,7 @@ export function AgentHistorySidebar({
                     aria-label="Puppy One (On-device)"
                   >
                     <HusshOneLockup label="Puppy One" variant="drawer" active className="relative z-10" />
-                    <span className="relative z-10 flex shrink-0 items-center gap-1 rounded-full border border-black/[0.06] bg-black/[0.035] px-2 py-0.5 text-[10.5px] font-medium leading-4 text-[color:var(--one-chat-meta)] dark:border-white/[0.10] dark:bg-white/[0.07]">
+                    <span className="relative z-10 flex shrink-0 items-center gap-1 rounded-full border border-black/[0.06] bg-black/[0.035] px-2 py-0.5 text-one-action font-medium text-[color:var(--one-chat-meta)] dark:border-white/[0.10] dark:bg-white/[0.07]">
                       <Laptop className="size-3 shrink-0 text-[color:var(--app-accent)]" aria-hidden="true" />
                       <span>On-device</span>
                     </span>
@@ -1042,13 +1041,13 @@ export function AgentHistorySidebar({
                 </div>
                 <p
                   data-testid="agent-history-puppy-subtitle"
-                  className="mt-2 px-1 text-[11.5px] leading-4 text-muted-foreground"
+                  className="mt-2 px-1 text-one-caption text-muted-foreground"
                 >
                   Chats stay on your device.
                 </p>
                 <div
                   data-agent-history-chats-label
-                  className="mt-2.5 border-t border-[color:var(--one-chat-divider)] px-1 pb-0 pt-2.5 text-[11px] font-semibold tracking-[0.02em] text-[color:var(--one-chat-meta)]"
+                  className="mt-2.5 border-t border-[color:var(--one-chat-divider)] px-1 pb-0 pt-2.5 text-one-heading font-semibold text-[color:var(--one-chat-meta)]"
                 >
                   Puppy chats
                 </div>
@@ -1080,8 +1079,8 @@ export function AgentHistorySidebar({
               <div className="mb-2.5 grid h-10 w-10 place-items-center rounded-xl bg-[color:var(--one-chat-field)] text-muted-foreground">
                 <MessageSquare className="h-5 w-5 opacity-70" aria-hidden="true" />
               </div>
-              <p className="text-[13px] font-semibold text-foreground/80">No chats yet</p>
-              <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
+              <p className="text-one-label font-semibold text-foreground/80">No chats yet</p>
+              <p className="mt-1 text-one-caption text-muted-foreground">
                 Start a new chat to begin your conversation with {surface === "puppy" ? "Puppy One" : "One"}.
               </p>
               <Button
@@ -1106,8 +1105,8 @@ export function AgentHistorySidebar({
               <div className="mb-2 grid h-9 w-9 place-items-center rounded-xl bg-[color:var(--one-chat-field)] text-muted-foreground">
                 <Search className="h-4 w-4 opacity-70" aria-hidden="true" />
               </div>
-              <p className="text-[13px] font-semibold text-foreground/80">No matches found</p>
-              <p className="mt-0.5 max-w-[210px] truncate text-[11.5px] text-muted-foreground">
+              <p className="text-one-label font-semibold text-foreground/80">No matches found</p>
+              <p className="mt-0.5 max-w-[210px] truncate text-one-caption text-muted-foreground">
                 {`No chats match “${searchQuery.trim()}”`}
               </p>
               <Button
@@ -1131,8 +1130,8 @@ export function AgentHistorySidebar({
                 <button key={`${result.conversation.id}:${result.messageId ?? "title"}`} type="button"
                   className="block min-h-11 w-full rounded-xl px-3 py-3 text-left hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-2 focus-visible:outline-[color:var(--app-accent)]"
                   disabled={disabled} onClick={() => onSelectSearchResult?.(result)}>
-                  {result.excerpt ? <p className="line-clamp-3 text-[14px] leading-relaxed"><SearchExcerpt text={result.excerpt} query={searchQuery} /></p> : null}
-                  <p className={cn("mt-1 truncate text-[12px]", result.excerpt ? "text-muted-foreground" : "text-foreground")}>
+                  {result.excerpt ? <p className="line-clamp-3 text-one-body"><SearchExcerpt text={result.excerpt} query={searchQuery} /></p> : null}
+                  <p className={cn("mt-1 truncate text-one-caption", result.excerpt ? "text-muted-foreground" : "text-foreground")}>
                     {displayConversationLabel(result.conversation)}
                     {result.createdAt ? ` · ${formatRelativeTime(parseChatTimestamp(result.createdAt)?.getTime() ?? 0)}` : ""}
                   </p>
@@ -1162,8 +1161,7 @@ export function AgentHistorySidebar({
                   <div
                     data-agent-history-section-label
                     className={cn(
-                      "px-3 pb-1 pt-1.5 font-normal text-[color:var(--one-chat-meta)]",
-                      isMobileMode ? "text-[12px]" : "text-[13.5px]",
+                      "px-3 pb-1 pt-1.5 font-normal text-one-caption text-[color:var(--one-chat-meta)]",
                     )}
                   >
                     {group.label}

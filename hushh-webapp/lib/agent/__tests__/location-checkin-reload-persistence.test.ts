@@ -1,0 +1,437 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  clearAgentChatHistoryCache,
+  loadAgentChatConversationHistory,
+  upsertAgentChatHistoryConversation,
+} from "@/lib/agent/agent-chat-history-cache";
+import {
+  agentMessagesToStoredMessages,
+  storedMessagesToAgentMessages,
+  type AgentMessage,
+} from "@/components/agent/workspace/agent-message-transforms";
+import {
+  preserveLiveLocationMessages,
+  sanitizeHistoricalLocationText,
+} from "@/lib/agent/main-chat-location-conversation";
+import type { AgentChatMessage } from "@/lib/services/agent-chat-client";
+
+const mockEncryptedStore = vi.hoisted(() => ({
+  records: new Map<string, { value: unknown; updatedAt: number }>(),
+  writeCalls: [] as Array<{ immediate: boolean; namespace: string }>,
+}));
+
+const mockChatClient = vi.hoisted(() => ({
+  getAgentChatHistory: vi.fn(),
+  listAgentChatConversations: vi.fn(),
+}));
+
+vi.mock("@/lib/storage/encrypted-owner-ui-cache", () => ({
+  canSealOwnerUiCache: (vaultKey: string | null | undefined) => Boolean(vaultKey && vaultKey.length >= 8),
+  writeEncryptedOwnerUiRecord: vi.fn(
+    async (input: {
+      ownerId: string;
+      namespace: string;
+      value?: unknown;
+      buildValue?: () => unknown;
+      updatedAt?: number;
+    }) => {
+      const immediate = !input.buildValue;
+      mockEncryptedStore.writeCalls.push({ immediate, namespace: input.namespace });
+      const resolved = input.buildValue ? input.buildValue() : input.value;
+      if (resolved != null) {
+        mockEncryptedStore.records.set(`${input.ownerId}::${input.namespace}`, {
+          value: structuredClone(resolved),
+          updatedAt: input.updatedAt ?? Date.now(),
+        });
+      }
+    },
+  ),
+  readEncryptedOwnerUiRecord: vi.fn(
+    async (input: { ownerId: string; namespace: string }) => {
+      const found = mockEncryptedStore.records.get(`${input.ownerId}::${input.namespace}`);
+      return found ? { value: structuredClone(found.value), updatedAt: found.updatedAt } : null;
+    },
+  ),
+  deleteEncryptedOwnerUiRecords: vi.fn(async (ownerId: string) => {
+    for (const key of [...mockEncryptedStore.records.keys()]) {
+      if (key.startsWith(`${ownerId}::`)) mockEncryptedStore.records.delete(key);
+    }
+  }),
+  deleteEncryptedOwnerUiRecordsExceptOwner: vi.fn(async () => undefined),
+}));
+
+vi.mock("@/lib/services/agent-chat-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/services/agent-chat-client")>()),
+  getAgentChatHistory: mockChatClient.getAgentChatHistory,
+  listAgentChatConversations: mockChatClient.listAgentChatConversations,
+}));
+
+const OWNER_ID = "owner-checkin-reload";
+const VAULT_KEY = "a".repeat(64);
+const CONV_ID = "conv-checkin-1";
+const PROPOSAL_ID = "11111111-2222-4333-8444-555555555555";
+
+describe("Location check-in reload persistence", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockEncryptedStore.records.clear();
+    mockEncryptedStore.writeCalls.length = 0;
+    clearAgentChatHistoryCache(OWNER_ID, { includeDevice: true });
+  });
+
+  it("retains local check-in composer turns and settled receipt across F5 reload when origin has no locationConversationText", async () => {
+    const scope = { ownerId: OWNER_ID, vaultEpoch: 1, conversationId: CONV_ID };
+    const proposal = {
+      id: PROPOSAL_ID,
+      action: "nearby_check_in" as const,
+      conversation: true as const,
+    };
+
+    const liveMessages: AgentMessage[] = [
+      {
+        id: "srv-user-1",
+        role: "user",
+        text: "Check me in",
+        timestamp: "10:00 AM",
+        sentAtMs: 1_700_000_000_000,
+        status: "done",
+      },
+      {
+        id: "srv-asst-1",
+        serverMessageId: "srv-asst-1",
+        role: "assistant",
+        text: "I've opened the nearby check-in card so you can pick a place.",
+        timestamp: "10:00 AM",
+        sentAtMs: 1_700_000_001_000,
+        status: "done",
+        locationChatProposal: proposal,
+        locationSettlement: {
+          title: "Checked in nearby",
+          status: "Checked in at B-21, Sukhdham Enclave for 30 minutes.",
+        },
+        locationTextScope: scope,
+      },
+      {
+        id: "local-u-1",
+        role: "user",
+        text: "2",
+        locationReplyFor: PROPOSAL_ID,
+        timestamp: "10:01 AM",
+        sentAtMs: 1_700_000_002_000,
+        status: "done",
+      },
+      {
+        id: "local-a-1",
+        role: "assistant",
+        text: 'Selected Venue B for 1 hour. Reply "yes" or tap Check in here to confirm.',
+        locationChatText: 'Selected Venue B for 1 hour. Reply "yes" or tap Check in here to confirm.',
+        locationTextScope: scope,
+        locationReplyFor: PROPOSAL_ID,
+        timestamp: "10:01 AM",
+        sentAtMs: 1_700_000_003_000,
+        status: "done",
+      },
+      {
+        id: "local-u-2",
+        role: "user",
+        text: "B-21, Sukhdham Enclave?",
+        locationReplyFor: PROPOSAL_ID,
+        timestamp: "10:01 AM",
+        sentAtMs: 1_700_000_004_000,
+        status: "done",
+      },
+      {
+        id: "local-a-2",
+        role: "assistant",
+        text: 'Selected B-21, Sukhdham Enclave for 1 hour. Reply "yes" or tap Check in here to confirm.',
+        locationChatText:
+          'Selected B-21, Sukhdham Enclave for 1 hour. Reply "yes" or tap Check in here to confirm.',
+        locationTextScope: scope,
+        locationReplyFor: PROPOSAL_ID,
+        timestamp: "10:01 AM",
+        sentAtMs: 1_700_000_005_000,
+        status: "done",
+      },
+      {
+        id: "local-u-3",
+        role: "user",
+        text: "30 minutes",
+        locationReplyFor: PROPOSAL_ID,
+        timestamp: "10:02 AM",
+        sentAtMs: 1_700_000_006_000,
+        status: "done",
+      },
+      {
+        id: "local-a-3",
+        role: "assistant",
+        text: 'Selected 30 minutes at B-21, Sukhdham Enclave. Reply "yes" or tap Check in here to confirm.',
+        locationChatText:
+          'Selected 30 minutes at B-21, Sukhdham Enclave. Reply "yes" or tap Check in here to confirm.',
+        locationTextScope: scope,
+        locationReplyFor: PROPOSAL_ID,
+        timestamp: "10:02 AM",
+        sentAtMs: 1_700_000_007_000,
+        status: "done",
+      },
+      {
+        id: "local-u-4",
+        role: "user",
+        text: "yes",
+        locationReplyFor: PROPOSAL_ID,
+        timestamp: "10:02 AM",
+        sentAtMs: 1_700_000_008_000,
+        status: "done",
+      },
+      {
+        id: "local-a-4",
+        role: "assistant",
+        text: "Checked in at B-21, Sukhdham Enclave for 30 minutes.",
+        locationChatText: "Checked in at B-21, Sukhdham Enclave for 30 minutes.",
+        locationTextScope: scope,
+        locationReplyFor: PROPOSAL_ID,
+        timestamp: "10:02 AM",
+        sentAtMs: 1_700_000_009_000,
+        status: "done",
+      },
+    ];
+
+    upsertAgentChatHistoryConversation({
+      userId: OWNER_ID,
+      conversationId: CONV_ID,
+      vaultKey: VAULT_KEY,
+      messages: agentMessagesToStoredMessages(liveMessages, CONV_ID),
+    });
+
+    // Local Location replies must flush immediately instead of waiting for idle.
+    expect(mockEncryptedStore.writeCalls.at(-1)?.immediate).toBe(true);
+
+    // Simulate full browser F5 reload: drop RAM cache while keeping encrypted IndexedDB replica.
+    clearAgentChatHistoryCache(OWNER_ID, { includeDevice: false });
+
+    // Server transcript only stores the initial turn and proposal metadata (no local composer turns).
+    const serverHistory: AgentChatMessage[] = [
+      {
+        id: "srv-user-1",
+        conversation_id: CONV_ID,
+        role: "user",
+        status: "complete",
+        content: "Check me in",
+      },
+      {
+        id: "srv-asst-1",
+        conversation_id: CONV_ID,
+        role: "assistant",
+        status: "complete",
+        content: "I've opened the nearby check-in card so you can pick a place.",
+        metadata: {
+          locationChatProposal: proposal,
+        },
+      },
+    ];
+    mockChatClient.getAgentChatHistory.mockResolvedValueOnce(serverHistory);
+
+    const reloadedStored = await loadAgentChatConversationHistory({
+      userId: OWNER_ID,
+      conversationId: CONV_ID,
+      vaultOwnerToken: "token-1",
+      vaultKey: VAULT_KEY,
+      force: true,
+    });
+    const restored = storedMessagesToAgentMessages(reloadedStored);
+
+    expect(restored.map((item) => item.text)).toEqual([
+      "Check me in",
+      "I've opened the nearby check-in card so you can pick a place.",
+      "2",
+      'Selected Venue B for 1 hour. Reply "yes" or tap Check in here to confirm.',
+      "B-21, Sukhdham Enclave?",
+      'Selected B-21, Sukhdham Enclave for 1 hour. Reply "yes" or tap Check in here to confirm.',
+      "30 minutes",
+      'Selected 30 minutes at B-21, Sukhdham Enclave. Reply "yes" or tap Check in here to confirm.',
+      "yes",
+      "Checked in at B-21, Sukhdham Enclave for 30 minutes.",
+    ]);
+    expect(restored[1]?.locationSettlement).toEqual({
+      title: "Checked in nearby",
+      status: "Checked in at B-21, Sukhdham Enclave for 30 minutes.",
+    });
+
+    // Historical rendering strips stale interactive CTA suffixes while keeping receipts intact.
+    expect(sanitizeHistoricalLocationText(restored[3]!.locationChatText!)).toBe(
+      "Selected Venue B for 1 hour.",
+    );
+    expect(sanitizeHistoricalLocationText(restored[7]!.locationChatText!)).toBe(
+      "Selected 30 minutes at B-21, Sukhdham Enclave.",
+    );
+    expect(sanitizeHistoricalLocationText(restored[9]!.locationChatText!)).toBe(
+      "Checked in at B-21, Sukhdham Enclave for 30 minutes.",
+    );
+  });
+
+  it("drops local check-in replies and settlement when the server marks the origin turn redacted", async () => {
+    const proposal = {
+      id: PROPOSAL_ID,
+      action: "nearby_check_in" as const,
+      conversation: true as const,
+    };
+    const scope = { ownerId: OWNER_ID, vaultEpoch: 1, conversationId: CONV_ID };
+    upsertAgentChatHistoryConversation({
+      userId: OWNER_ID,
+      conversationId: CONV_ID,
+      vaultKey: VAULT_KEY,
+      messages: agentMessagesToStoredMessages(
+        [
+          {
+            id: "srv-asst-1",
+            serverMessageId: "srv-asst-1",
+            role: "assistant",
+            text: "",
+            timestamp: "10:00 AM",
+            status: "done",
+            locationChatProposal: proposal,
+            locationSettlement: {
+              title: "Checked in nearby",
+              status: "Checked in at Venue B for 30 minutes.",
+            },
+            locationTextScope: scope,
+          },
+          {
+            id: "local-u-1",
+            role: "user",
+            text: "yes",
+            locationReplyFor: PROPOSAL_ID,
+            timestamp: "10:01 AM",
+            status: "done",
+          },
+        ],
+        CONV_ID,
+      ),
+    });
+
+    clearAgentChatHistoryCache(OWNER_ID, { includeDevice: false });
+    mockChatClient.getAgentChatHistory.mockResolvedValueOnce([
+      {
+        id: "srv-asst-1",
+        conversation_id: CONV_ID,
+        role: "assistant",
+        status: "complete",
+        content: "",
+        metadata: {
+          consentAccessEnded: true,
+          locationChatProposal: proposal,
+        },
+      },
+    ]);
+
+    const reloaded = await loadAgentChatConversationHistory({
+      userId: OWNER_ID,
+      conversationId: CONV_ID,
+      vaultOwnerToken: "token-1",
+      vaultKey: VAULT_KEY,
+      force: true,
+    });
+    expect(reloaded).toHaveLength(1);
+    expect(reloaded[0]?.metadata?.locationSettlement).toBeUndefined();
+  });
+
+  it("preserveLiveLocationMessages retains locationSettlement during live reconciliation", () => {
+    const merged = preserveLiveLocationMessages(
+      [
+        {
+          id: "srv-asst-1",
+          role: "assistant",
+          locationChatProposal: { id: PROPOSAL_ID },
+        },
+      ],
+      [
+        {
+          id: "srv-asst-1",
+          role: "assistant",
+          locationChatProposal: { id: PROPOSAL_ID },
+          locationSettlement: {
+            title: "Checked in nearby",
+            status: "Checked in at Venue B for 30 minutes.",
+          },
+        },
+      ],
+      PROPOSAL_ID,
+    );
+    expect(merged[0]?.locationSettlement).toEqual({
+      title: "Checked in nearby",
+      status: "Checked in at Venue B for 30 minutes.",
+    });
+  });
+
+  it("preserves prior origin locationConversationText content when merging a settlement-only update", async () => {
+    const proposal = {
+      id: PROPOSAL_ID,
+      action: "nearby_check_in" as const,
+      conversation: true as const,
+    };
+    upsertAgentChatHistoryConversation({
+      userId: OWNER_ID,
+      conversationId: CONV_ID,
+      vaultKey: VAULT_KEY,
+      messages: [
+        {
+          id: "srv-asst-1",
+          conversation_id: CONV_ID,
+          role: "assistant",
+          status: "complete",
+          content: "Checked in at Venue B for 30 minutes.",
+          metadata: {
+            locationChatProposal: proposal,
+            locationConversationText: true,
+          },
+        },
+      ],
+    });
+    upsertAgentChatHistoryConversation({
+      userId: OWNER_ID,
+      conversationId: CONV_ID,
+      vaultKey: VAULT_KEY,
+      messages: [
+        {
+          id: "srv-asst-1",
+          conversation_id: CONV_ID,
+          role: "assistant",
+          status: "complete",
+          content: "Original prose that must not overwrite local conversation text.",
+          metadata: {
+            locationChatProposal: proposal,
+            locationSettlement: {
+              title: "Checked in nearby",
+              status: "Checked in at Venue B for 30 minutes.",
+            },
+          },
+        },
+      ],
+    });
+
+    clearAgentChatHistoryCache(OWNER_ID, { includeDevice: false });
+    mockChatClient.getAgentChatHistory.mockResolvedValueOnce([
+      {
+        id: "srv-asst-1",
+        conversation_id: CONV_ID,
+        role: "assistant",
+        status: "complete",
+        content: "Original prose that must not overwrite local conversation text.",
+        metadata: { locationChatProposal: proposal },
+      },
+    ]);
+
+    const reloaded = await loadAgentChatConversationHistory({
+      userId: OWNER_ID,
+      conversationId: CONV_ID,
+      vaultOwnerToken: "token-1",
+      vaultKey: VAULT_KEY,
+      force: true,
+    });
+    expect(reloaded[0]?.content).toBe("Checked in at Venue B for 30 minutes.");
+    expect(reloaded[0]?.metadata?.locationConversationText).toBe(true);
+    expect(reloaded[0]?.metadata?.locationSettlement).toEqual({
+      title: "Checked in nearby",
+      status: "Checked in at Venue B for 30 minutes.",
+    });
+  });
+});

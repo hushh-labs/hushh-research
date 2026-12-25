@@ -2080,6 +2080,20 @@ class OneLocationAgentService:
             )
             if receipt is not None:
                 return receipt > 0
+            from hushh_mcp.services.omnichannel_notification_engine import (
+                background_push_disabled,
+                check_transactional_push_allowed_sync,
+            )
+
+            if background_push_disabled():
+                return False
+            if not check_transactional_push_allowed_sync(
+                user_id,
+                notification_type=notification_type,
+                data=safe_data,
+                show_alert=show_alert,
+            ):
+                return False
             registrations = get_db().execute_raw(
                 PUSH_SMS_DEVICES_FOR_USER_SQL, {"user_id": user_id}
             )
