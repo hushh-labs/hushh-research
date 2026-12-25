@@ -299,6 +299,7 @@
     "project": "hussh-ci-compute",
     "region": "us-central1",
     "worker_pool": "projects/hussh-ci-compute/locations/us-central1/workerPools/hussh-ci-mirror",
+    "dependency_cache_bucket": "",
     "worker_pool_machine_type": "e2-standard-4",
     "fallback_machine_type": "E2_HIGHCPU_32",
     "worker_service_account": "hussh-ci-cloudbuild-worker@hussh-ci-compute.iam.gserviceaccount.com",
@@ -324,13 +325,15 @@
     ],
     "auto": {
       "queued_jobs_threshold": 6,
-      "oldest_queued_seconds_threshold": 120,
-      "running_plus_planned_threshold": 12,
+      "oldest_queued_seconds_threshold": 90,
+      "xcode_queued_jobs_threshold": 24,
+      "xcode_oldest_queued_seconds_threshold": 720,
       "runner_label_prefix": "ubuntu",
       "max_runs_inspected": 30
     },
     "quota": {
-      "max_ongoing_builds": 96
+      "max_ongoing_builds": 96,
+      "daily_spend_cap_usd": 750.00
     },
     "retry": {
       "max_infra_retries": 1
