@@ -115,7 +115,8 @@ ENFORCEMENT = {
     "Project-Wide Commit Attribution Gate (HARD RULE)": (
         "partial",
         "check-dco-signoff.sh verifies commit signoffs in CI and the local release gate. "
-        "AI co-author prohibition is an asserted cross-host policy; DCO verifies signoff only -- see C4.",
+        "ai_attribution_check.py rejects AI bylines in commit messages locally and in PR CI. "
+        "PR bodies are not checked -- see C4.",
     ),
     "Search web contracts": (
         "partial",

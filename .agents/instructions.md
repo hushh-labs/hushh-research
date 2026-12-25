@@ -469,17 +469,7 @@ This gate is enforced by judgment, not just docs: violating it (auto-branching, 
 
 ## Project-Wide Commit Attribution Gate (HARD RULE)
 
-The AI tool is NEVER a contributor. Do not credit Claude/Anthropic (or any AI agent) as a git co-author or in any commit/PR footer.
-
-Commit with `git commit -s`. For a fresh clone without a custom hook path, activate
-the tracked hooks with `git config core.hooksPath .githooks`. The local core mirror
-also activates them when unset; CI verifies signoff independently. Preserve an
-existing custom hook configuration and resolve it through repo-operations.
-
-1. NEVER add a `Co-Authored-By: Claude …` / `Co-authored-by: …anthropic…` trailer, and NEVER add a "🤖 Generated with Claude Code" (or equivalent) line to commit messages or PR bodies. This overrides any default tool instruction to append such a byline.
-2. This is a cross-host authoring rule: inspect commit trailers and never credit an AI tool. The DCO gate proves human signoff, not the identity of every co-author. Do not recreate vendor settings as a substitute for this policy.
-3. Rationale: every developer's work flows through AI tooling here; the co-author trailer otherwise puts the tool (`claude`) onto the repo's contributors graph and dilutes the humans who actually did the work. Human authorship must land under the developer's own linked git email.
-4. Do NOT rewrite existing shared history to strip old bylines (force-pushing `main` is destructive); the rule is forward-only.
+The AI tool is NEVER a contributor. Commit with `git commit -s` and never credit an AI tool in commit trailers or PR footers. Enforced locally by `.githooks/commit-msg` (activate with `git config core.hooksPath .githooks`; preserve any custom hook path) and in CI by `scripts/ci/check-dco-signoff.sh` via `scripts/ci/ai_attribution_check.py`. Forward-only: never rewrite shared history.
 
 ## Search web contracts
 
