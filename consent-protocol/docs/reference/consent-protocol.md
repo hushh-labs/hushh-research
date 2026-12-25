@@ -511,6 +511,7 @@ Action catalogue:
 - `REVOKED`: the owner (or the expiry worker) withdrew a grant that had been issued.
 - `TIMEOUT`: the timeout job closed a `REQUESTED` row that passed `poll_timeout_at` with no resolving action; a request already carrying `CANCELLED`, `CONSENT_DENIED`, `CONSENT_GRANTED`, `REVOKED` or `TIMEOUT` is skipped.
 - `EXPORT_READ`: the requester opened a live grant; it is an audit record, not a state transition.
+- `MEMORY_DELETED`, `REPLY_STOPPED`, `DEVICE_REMOVED`: the owner's receipt for something they took back inside their private agent. The pod reports it on its heartbeat; the hub writes it once, by the receipt id in `token_id`. It has no `request_id`, sends no notification and never names the memory, reply or device.
 
 State rule: `EXPORT_READ` is a non-transition audit row. `get_request_status`, `get_recent_consent_events` and the background-action set (`_BACKGROUND_CONSENT_ACTIONS`) exclude it, so a read of a live grant never shadows the `CONSENT_GRANTED` row that is the request's current state.
 
