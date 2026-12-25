@@ -8,7 +8,7 @@ import { clearAgentPkmContext } from "@/lib/agent/agent-pkm-memory";
 import { clearCoreAgentMarkdownCache, syncStyleFromMemoryV2 } from "@/lib/pkm/agent-core-markdown-files";
 import { loadMarkdownMemory, replaceMarkdownMemoryDocument } from "@/lib/pkm/markdown-memory";
 import {
-  isMemoryV2CorePage, isMemoryV2Markdown, parseMemoryV2, repairMemoryV2, todayIso,
+  hasStylePageV2, isMemoryV2CorePage, isMemoryV2Markdown, parseMemoryV2, readMemoryV2Page, repairMemoryV2, serializeMemoryV2, todayIso,
   type MemoryV2Page, type MemoryV2Revision,
 } from "@/lib/pkm/memory-v2";
 import { containsEveryWord, highlightWords, searchWords } from "@/lib/files/wiki/word-search";
@@ -88,7 +88,7 @@ const FAILURES: Record<string, string> = {
   memory_locked: "Unlock your vault to change your memory.",
   empty_instruction: "Write what you want One to change first.",
   instruction_too_long: "That is too long for one update. Split it and try again.",
-  too_many_pages: "Your memory already has 30 pages. Ask One to merge or remove some first.",
+  too_many_pages: "Your memory already has 31 pages. Ask One to merge or remove some first.",
   conflict: "Your memory changed at the same time. Try again.",
   unsupported_memory_format: "This isn't available for your account.",
 };
@@ -130,16 +130,21 @@ export async function restoreMemoryRevision(
   const epoch = snapshotVaultSessionEpoch();
   const current = await loadMarkdownMemory({ ...access, forceRefresh: true });
   if (!current) return { success: false, message: "Unlock your vault to restore a version." };
+  // A version from before style.md keeps the style page the owner has today.
+  const style = readMemoryV2Page(current.markdown, "style");
+  const markdown = style && !hasStylePageV2(params.revision.markdown)
+    ? serializeMemoryV2([...memoryPages(params.revision.markdown).filter((page) => page.slug !== "style"), style])
+    : params.revision.markdown;
   const saved = await replaceMarkdownMemoryDocument({
-    ...access, markdown: params.revision.markdown, expectedMarkdown: current.markdown,
+    ...access, markdown, expectedMarkdown: current.markdown,
     expectedPersisted: current.persisted, revisionReason: "restore",
     beforeEffect: async () => {
       if (!isVaultSessionEpochCurrent(epoch)) throw new DOMException("Vault locked before restore", "AbortError");
     },
   });
   if (!saved.success) return saved;
-  await syncStyleFromMemoryV2({ ...access, previousMarkdown: current.markdown, markdown: params.revision.markdown,
-    changedPages: ["identity", "soul"] });
+  await syncStyleFromMemoryV2({ ...access, previousMarkdown: current.markdown, markdown,
+    changedPages: ["identity", "soul", "style"] });
   clearAgentPkmContext(params.userId, { preserveMarkdown: true });
   clearCoreAgentMarkdownCache(params.userId);
   return { success: true };
