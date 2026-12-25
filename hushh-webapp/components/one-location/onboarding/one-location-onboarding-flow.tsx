@@ -43,6 +43,7 @@ import {
 } from "@/components/one-location/onboarding/ready-panel-layout";
 import { resolveOnboardingFinaleMapPoint } from "@/lib/one-location/onboarding-map-point";
 import { normalizeCircleCode } from "@/lib/one-location/pending-circle-join";
+import { isWeb } from "@/lib/capacitor/platform";
 import { isLocationPermissionDeniedError } from "@/lib/one-location/location-readiness";
 import { useCurrentLocation } from "@/lib/one-location/use-current-location";
 import locationOnboardingContract from "@/lib/onboarding/one-location-onboarding.contract.json";
@@ -1469,7 +1470,7 @@ export function OneLocationOnboardingFlow({
           return;
         }
       } catch (error) {
-        if (isLocationPermissionDeniedError(error)) {
+        if (isLocationPermissionDeniedError(error) && (reason === "retry" || !isWeb())) {
           setLocationDenied(true);
         }
         // The same recovery is available for a rejected acquisition.
