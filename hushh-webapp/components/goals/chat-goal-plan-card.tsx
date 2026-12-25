@@ -89,18 +89,18 @@ export function ChatGoalDraft({ plan, controls }: {
               </ul>
             </div>
           ))}
-          <p className="text-xs text-muted-foreground">
-            Tap Done on a step, or tell me in chat. I keep the count.
-          </p>
         </div>
       ) : (!approaches || controls?.selection) && Boolean(plan.steps?.length) ? (
-        <div className="space-y-1.5">
-          <ul aria-label="Proposed tasks" className="list-disc space-y-1 break-words pl-5 text-sm">
-            {plan.steps?.map(step => <li key={step}>{step}</li>)}
+        <div className="rounded-xl border border-border/70 bg-foreground/[0.02] px-3 py-2.5">
+          <p className="text-xs font-semibold text-foreground/90">Plan steps</p>
+          <ul aria-label="Proposed tasks" className="mt-1.5 space-y-1.5 text-sm">
+            {plan.steps?.map(step => (
+              <li key={step} className="flex items-start gap-2 break-words">
+                <span className="mt-2 size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)]" aria-hidden="true" />
+                <span>{step}</span>
+              </li>
+            ))}
           </ul>
-          <p className="text-xs text-muted-foreground">
-            Tap Done on a step, or tell me in chat. I keep the count.
-          </p>
         </div>
       ) : null}
       {clarification && (
