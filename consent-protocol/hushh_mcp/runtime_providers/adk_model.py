@@ -26,7 +26,7 @@ from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.adk.utils.streaming_utils import StreamingResponseAggregator
 from google.genai import types
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from . import factory
 
@@ -217,6 +217,9 @@ class ProviderAdkModel(BaseLlm):
         genai client rejects that field before making a request. Keep labels for
         managed Vertex and copy the config for the developer path so one provider
         cannot mutate another turn's request.
+
+        That API also refuses ``additional_properties`` in ``response_schema``, which
+        every closed Pydantic answer carries, but takes the same model as JSON Schema.
         """
         if self.runtime_mode in {
             "user_adc",
@@ -227,7 +230,19 @@ class ProviderAdkModel(BaseLlm):
             return config
         copier = getattr(config, "model_copy", None)
         if callable(copier):
-            return copier(update={"labels": None})
+            update: dict[str, Any] = {"labels": None}
+            schema = getattr(config, "response_schema", None)
+            if (
+                (self.runtime_mode, self.provider, self.gemini_byok_transport)
+                == ("byok", "gemini", "developer_api")
+                and isinstance(schema, type)
+                and issubclass(schema, BaseModel)
+            ):
+                update |= {
+                    "response_schema": None,
+                    "response_json_schema": schema.model_json_schema(),
+                }
+            return copier(update=update)
         return config
 
     async def generate_content_async(

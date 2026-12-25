@@ -2017,6 +2017,9 @@ class GmailMetadataReader:
                         and await _names_a_missing_label(response)
                     ):
                         return {}
+                    elif response.status_code == 204 and path in {"/messages", "/threads"}:
+                        # Gmail answers a list that matches nothing with no content at all.
+                        return {}
                     elif response.status_code != 200:
                         code = "retryable"
                         retry_allowed = response.status_code in _RETRYABLE_GET_STATUSES
