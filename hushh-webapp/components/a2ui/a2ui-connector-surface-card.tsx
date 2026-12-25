@@ -513,14 +513,18 @@ export function A2uiConnectorSurfaceCard({
       data-a2ui-connector-card={provider}
       data-a2ui-connector-status={effectiveStatus}
       className={cn(
-        "relative min-w-0 overflow-hidden",
+        "relative min-w-0 max-w-[32rem] overflow-hidden !rounded-[6px_18px_18px_18px] !border-0 !bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] !shadow-none",
         resolveSurfaceToneClass(node.surfaceTone),
       )}
     >
-      <SurfaceCardHeader className="px-4 pt-4 pb-3 sm:px-5 sm:pt-4">
+      <SurfaceCardHeader className="px-4 pt-3.5 pb-2.5">
         <div className="flex min-w-0 items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <ConnectorBrandTile provider={provider} hintText={brandHint} />
+            <ConnectorBrandTile
+              provider={provider}
+              hintText={brandHint}
+              className="size-9 shrink-0 rounded-[0.55rem] bg-background"
+            />
             <div className="min-w-0 space-y-0.5">
               <SurfaceCardTitle className="text-one-title font-semibold text-foreground">
                 {displayTitle}
@@ -557,11 +561,11 @@ export function A2uiConnectorSurfaceCard({
         </div>
       </SurfaceCardHeader>
 
-      <SurfaceCardContent className="min-w-0 space-y-3.5 px-4 pt-0 pb-4 sm:px-5 sm:pb-4">
+      <SurfaceCardContent className="min-w-0 space-y-3 px-4 pt-0 pb-3.5">
         {accounts.length > 0 ? (
           <div
             data-slot="a2ui-connector-accounts"
-            className="divide-y divide-[color:var(--app-separator)]/45 overflow-hidden rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-foreground/[0.02] dark:bg-white/[0.025]"
+            className="divide-y divide-[color:var(--app-separator)]/45 overflow-hidden rounded-[12px] border border-foreground/[0.06] bg-background/80 dark:bg-background/40"
           >
             {accounts.map((acct) => {
               const initial = (acct.identifier[0] ?? "•").toUpperCase();
