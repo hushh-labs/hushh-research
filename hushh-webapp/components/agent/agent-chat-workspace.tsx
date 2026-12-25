@@ -121,8 +121,10 @@ import {
   actionCardOf,
   putActionCard,
   replacedGoalDrafts,
+  savedGoalsOffer,
   withoutActionCard,
   type ChatActionCard,
+  type SavedGoalsOffer,
 } from "@/lib/agent/chat-action-cards";
 import { isChatCardAnswered, markChatCardAnswered, onChatCardAnswered } from "@/lib/agent/chat-card-ledger";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
@@ -520,7 +522,7 @@ import { readFileScheduleProposal, type FileScheduleProposal } from "@/lib/agent
 import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
 import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
 import { ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
-import type { GoalChatProposal, GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
+import type { GoalChatProposal } from "@/lib/goals/goal-plan-proposal";
 import { sameGoalTitle } from "@/lib/goals/goal-model";
 import { ChatCardRecovery } from "@/components/agent/chat-card-recovery";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
@@ -2922,6 +2924,11 @@ export function AgentChatWorkspace({
   const [openedGoal, setOpenedGoal] = useState<{
     goalId: string; assistantId: string; ownerId: string; unlock: number;
   } | null>(null);
+  /**
+   * The one card whose reply just finished and may complete a task by itself. It is never
+   * saved, and the card's first look at the saved tasks takes it back.
+   */
+  const [finishingCard, setFinishingCard] = useState<{ cardId: string; ownerId: string; unlock: number } | null>(null);
   const [goalEditorOpen, setGoalEditorOpen] = useState(false);
   const [scheduleEditorOpen, setScheduleEditorOpen] = useState(false);
   const [settledConnectorMessage, setSettledConnectorMessage] = useState<{ localId: string; serverId?: string } | null>(null);
@@ -11614,6 +11621,7 @@ export function AgentChatWorkspace({
 
     let nameConversationId: string | null = turnConversationId;
     let preferredNameTurnCompleted = false;
+    let replyCompleted = false;
     let turnStopped = false;
     let stopSettlement: Promise<void> | undefined;
     let settledTurnCacheAndNotice = false;
@@ -12591,7 +12599,7 @@ export function AgentChatWorkspace({
               return;
             }
             receiveCard("workspace" in proposal
-              ? { id: admittedGoalCardId, kind: "saved_goals", offer: proposal.workspace }
+              ? { id: admittedGoalCardId, kind: "saved_goals", offer: savedGoalsOffer(proposal.workspace) }
               : { id: admittedGoalCardId, kind: "goal", proposal });
           },
           onCardUnreadable: (group) => {
@@ -12970,6 +12978,7 @@ export function AgentChatWorkspace({
             if (turnStopped || streamAbortController.signal.aborted || !isTurnSessionActive()) return;
             finalizationWatchdog.dispose();
             preferredNameTurnCompleted = true;
+            replyCompleted = true;
             setActiveToolCalls([]);
             if (isWorkspaceMountedRef.current) slowNotice.finish("answered");
             const finalConversationId =
@@ -13212,6 +13221,11 @@ export function AgentChatWorkspace({
         abort: null,
       });
       finalizeSettledTurn(finalConversationId, true);
+      // Only a reply that ran to its end may finish the task it was asked to finish.
+      if (admittedGoal && "workspace" in admittedGoal && admittedGoal.workspace.runsNow && admittedGoalCardId &&
+          replyCompleted && !turnStopped && isTurnSessionActive() && reviewIsCurrent()) {
+        setFinishingCard({ cardId: admittedGoalCardId, ownerId: userId, unlock: vaultUnlock });
+      }
       void runAfterReplyActions();
     } catch (error) {
       if (finalizedByWatchdog || turnStopped || !isTurnSessionActive()) return;
@@ -16023,6 +16037,13 @@ export function AgentChatWorkspace({
   // Only the newest reply can hold a live saved-goals card. A later draft must never wake an old one.
   const activeGoalCard = cardMessages.find(message => message.id === latestVisibleMessage?.id &&
     (actionCardOf(message, "goal") || actionCardOf(message, "saved_goals")));
+  // Anything newer, another chat or a lock ends it for good, so it can never wake up later.
+  const finishingCardIsNewest = finishingCard !== null && finishingCard.unlock === vaultUnlock &&
+    finishingCard.ownerId === planningCredentials?.userId &&
+    actionCardOf(activeGoalCard, "saved_goals")?.id === finishingCard.cardId;
+  useEffect(() => {
+    if (finishingCard && !finishingCardIsNewest) setFinishingCard(null);
+  }, [finishingCard, finishingCardIsNewest]);
   const openedGoalIsCurrent = Boolean(openedGoal && goalsInChat && planningCredentials &&
     openedGoal.ownerId === planningCredentials.userId && openedGoal.unlock === vaultUnlock &&
     cardMessages.some(message => message.id === openedGoal.assistantId));
@@ -18591,7 +18612,7 @@ export function AgentChatWorkspace({
     updateMessage(messageId, message => ({ ...message, actionCards: withoutActionCard(message.actionCards, cardId) }));
   }
 
-  const renderSavedGoals = (messageId: string, key: string, offer: GoalWorkspaceOffer["workspace"], goalId?: string) =>
+  const renderSavedGoals = (messageId: string, key: string, offer: SavedGoalsOffer, goalId?: string) =>
     planningCredentials ? <ChatSavedGoalsCard
       key={key}
       cardId={key}
@@ -18601,6 +18622,8 @@ export function AgentChatWorkspace({
       active={messageId === latestVisibleMessage?.id && pendingReview === "goal"}
       busy={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
       onEditorOpenChange={setGoalEditorOpen}
+      finishesAlone={finishingCardIsNewest && finishingCard?.cardId === key}
+      onFinishDecided={() => setFinishingCard(null)}
     /> : null;
   const renderGoalCards = (message: AgentMessage) => {
     if (!planningCredentials || !goalsInChat || !showsOwnCards(message)) return null;
