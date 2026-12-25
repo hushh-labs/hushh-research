@@ -7,6 +7,7 @@ import logging
 import re
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -229,16 +230,41 @@ def test_an_account_read_counts_only_when_the_facts_arrived():
         assert state[chat_task_state.STATE_CHAT_TRACE] == {expected: 1}
 
 
-def test_the_turn_trace_never_shows_part_of_a_caller_chosen_id(caplog):
-    state = _state(**{"hussh:conversation_id": "zora@example.com"})
-    with caplog.at_level(logging.INFO, logger=chat_task_state.__name__):
-        chat_task_state.log_turn_trace(SimpleNamespace(state=state, invocation_id="zora.private"))
+@pytest.mark.parametrize("force_digits", [False, True])
+def test_the_turn_trace_never_shows_part_of_a_caller_chosen_id(caplog, monkeypatch, force_digits):
+    from hushh_mcp.one_adk import agui_turn_timing
+    from mcp_modules.log_redaction import SensitiveLogFilter, redact_log_value
+
+    conversation_id = "zora@example.com"
+    invocation_id = "zora.private"
+    state = _state(**{"hussh:conversation_id": conversation_id})
+    if force_digits:
+        digits = {conversation_id: "012345678901", invocation_id: "987654321098"}
+        monkeypatch.setattr(agui_turn_timing, "opaque_correlation_id", digits.__getitem__)
+    with (
+        caplog.filtering(SensitiveLogFilter()),
+        caplog.at_level(logging.INFO, logger=chat_task_state.__name__),
+        patch.object(chat_task_state.logger, "info", wraps=chat_task_state.logger.info) as info,
+    ):
+        chat_task_state.log_turn_trace(SimpleNamespace(state=state, invocation_id=invocation_id))
+
+    # The log filter treats all-digit hex labels as phone numbers. Check the
+    # producer's labels before filtering, and privacy on both sides of it.
+    info.assert_called_once()
+    template, *args = info.call_args.args
+    raw = template % tuple(args)
+    label_pattern = re.compile(r"\b(conversation|turn)=(\S+)")
+    labels = label_pattern.findall(raw)
+    assert labels == [
+        ("conversation", agui_turn_timing.opaque_correlation_id(conversation_id)),
+        ("turn", agui_turn_timing.opaque_correlation_id(invocation_id)),
+    ]
+    for _, label in labels:
+        assert re.fullmatch(r"[0-9a-f]{12}", label)
     [line] = [r.getMessage() for r in caplog.records if "one.chat_turn_trace" in r.getMessage()]
-    labels = dict(re.findall(r"\b(conversation|turn)=(\S+)", line))
-    assert set(labels) == {"conversation", "turn"}
-    assert all(re.fullmatch(r"[0-9a-f]{12}", label) for label in labels.values())
-    # The labels are random hex, so each word here needs a letter that hex cannot spell.
+    assert label_pattern.findall(line) == [(key, redact_log_value(value)) for key, value in labels]
     for private in ("zora", "example", "private"):
+        assert private not in raw
         assert private not in line
 
 
