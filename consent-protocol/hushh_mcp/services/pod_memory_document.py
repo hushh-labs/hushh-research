@@ -66,7 +66,7 @@ _MAX_INDIC_SUFFIX_CHARS: Final = 3
 _UNSPACED_RE: Final = re.compile(
     "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff]+"
 )
-_MARKER_LINE_RE: Final = re.compile(r"^\s*<!--\s*PAGE:.*?-->\s*$")
+_MARKER_LINE_RE: Final = re.compile(r"^\s*<!--\s*PAGE:(.*?)-->\s*$")
 _HEADING_LINE_RE: Final = re.compile(r"^\s*#{1,6}\s+")
 #: How One writes, picked from a fixed list in Settings. Choosing another value deletes no fact:
 #: "Language: English" becoming "Language: Hindi" must not hide "I speak English at work".
@@ -778,6 +778,21 @@ def _upload_time(value: object) -> str:
     return _parse_time(value).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def _style_page(markdown: str | None) -> str | None:
+    """None means this writer omitted style. An explicit empty page can clear it."""
+    body: list[str] | None = None
+    for line in (markdown or "").replace("\r\n", "\n").split("\n"):
+        if line.startswith("<!--") and (marker := _MARKER_LINE_RE.fullmatch(line)):
+            if body is not None:
+                break
+            slug = marker.group(1).partition("|")[0]
+            if slug.strip().lower() == "style":
+                body = []
+        elif body is not None:
+            body.append(line)
+    return None if body is None else "\n".join(body)
+
+
 def _require_identity(log: Any, hushh_id: str, owner_user_id: str) -> None:
     if log is None:
         raise MemoryDocumentRefused("MEMORY_DOCUMENT_STORE_UNAVAILABLE")
@@ -987,6 +1002,14 @@ async def write_memory_document(
             if stored_at > saved_at:
                 _cache_deletion_fence(fence)
                 return False
+            # A legacy three-page replacement cannot express a style edit. Refuse
+            # before either sealed write and recheck the current copy on CAS retry.
+            if (
+                text is not None
+                and _style_page(text) is None
+                and _content_lines(_style_page(current["markdown"]))
+            ):
+                raise MemoryDocumentRefused("MEMORY_DOCUMENT_STYLE_REQUIRED")
         next_fence = await asyncio.to_thread(
             _compute_next_deletion_fence,
             hushh_id=hushh_id,
