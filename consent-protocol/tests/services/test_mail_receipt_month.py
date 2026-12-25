@@ -493,6 +493,40 @@ def test_a_total_in_a_table_is_read():
     assert _sum(message)[0] == {"USD": "14.00"}
 
 
+def _paypal_page(number, *, did="paid", to="Juniper's", at=60):
+    """PayPal puts each name in one table cell and its value in the next."""
+    from tests.services.test_gmail_receipt_live_service import _b64
+
+    cells = "".join(
+        f"<tr><td><p>{name}</p></td><td>{value}</td></tr>"
+        for name, value in (("Transaction date", "Dec 3, 2026"), ("Order ID", number), ("Transaction ID", "8AB12345CD678901E"))
+    )  # fmt: skip
+    page = f"<p>Hello, Sam</p><p>You {did} to {to}</p><table>{cells}</table>"
+    message = {**_mail(f"{to}: $58.20 USD", "", "", sender=PAYPAL, at=at), "snippet": "Hello, Sam"}
+    message["payload"].update(mimeType="text/html", body={"data": _b64(page)})
+    return message
+
+
+@pytest.mark.parametrize("did", ["paid $58.20 USD", "authorized $58.20 USD"])
+@pytest.mark.parametrize("number, spent, counted", [("20791", "58.20", 1), ("33333", "116.40", 2)])
+def test_a_shop_and_paypal_naming_one_order_count_once(did, number, spent, counted):
+    shop = _mail(
+        "Confirmation of Your Order", "Juniper Customer Service",
+        "Thank you for your order.\nOrder Number: 20791\nOrder total $58.20 USD",
+    )  # fmt: skip
+    for order in ([shop, _paypal_page(number, did=did)], [_paypal_page(number, did=did), shop]):
+        net, result = _sum(*order)
+        assert (net, result["counted"], result["not_counted"]) == ({"USD": spent}, counted, 0)
+
+
+def test_an_order_placed_through_paypal_is_never_dropped():
+    placed = _mail(
+        "Juniper's: $58.20 USD", "", "Hello, Sam\nYou placed a $58.20 USD order with Juniper's\nMerchant\nJuniper's",
+        sender=PAYPAL,
+    )  # fmt: skip
+    assert _sum(placed)[1] == {"net": [], "counted": 0, "not_counted": 1}
+
+
 def test_an_unclear_receipt_is_said_and_never_added():
     unclear = _mail(*AWKWARD[24][1:])
     assert _sum(unclear)[1] == {"net": [], "counted": 0, "not_counted": 1}

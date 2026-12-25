@@ -118,7 +118,8 @@ _ONE_OF_SEVERAL = re.compile(
 )
 _UPDATED = re.compile(r"\b(?:updated|revised|final|corrected|adjusted)\b", re.I)
 _SAYS_PAID = re.compile(
-    r"\byou(?:['’]ve| have)? paid\b|\breceived your [\w ]{0,20}payment\b|\bpayment received\b|\bamount paid\b",
+    r"\byou(?:['’]ve| have)? paid\b|\breceived your [\w ]{0,20}payment\b|\bpayment received\b|\bamount paid\b"
+    r"|\byou placed an? (?=\S*\d)\S{2,15}(?: [a-z]{3})? order\b",
     re.I,
 )
 _NAMES_CARD = re.compile(

@@ -2127,6 +2127,7 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     security notices and meetings. Search receipts, invoices and bills live with
     their requested dates; read supported attachments when needed. Sending and
     destructive changes require existing review authority. Never syncs receipts.
+    Put at most four questions in one request.
     """
     from hushh_mcp.adk_bridge.contract import SpecialistReadResult
     from hushh_mcp.services.connector_feature_admission import connector_feature_enabled

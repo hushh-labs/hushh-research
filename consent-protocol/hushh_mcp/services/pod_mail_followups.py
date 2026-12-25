@@ -1610,9 +1610,9 @@ async def assess_mail(
             answered = assessment.match
             verified = verified_match(answered, candidates, selection.document)
             # A group read's silence is not remembered: Check now still asks.
-            if not verified and not answered and not batched:
-                # These replies were read and do not settle the promise. They are not read again
-                # until another reply arrives.
+            if not verified and not batched:
+                # These replies were read and do not settle the promise, or the claim that they do
+                # did not hold up. They are not read again until another reply arrives.
                 remember(scope, digest)
             if answered and not verified and not batched:
                 raise _refuse(422, "MAIL_MATCH_UNVERIFIED")

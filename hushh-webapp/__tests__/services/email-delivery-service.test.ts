@@ -219,6 +219,13 @@ describe("EmailDeliveryService", () => {
     );
   });
 
+  it("names the stored schedule when another device asked for the same email first", async () => {
+    vi.mocked(ApiService.apiFetch).mockResolvedValueOnce(Response.json(
+      { action_id: ACTION_ID, stored_action_id: "first-device", state: "scheduled" }));
+    await expect(EmailDeliveryService.sendStatus({ firebaseIdToken: "t", vaultOwnerToken: "v", actionId: ACTION_ID }))
+      .resolves.toEqual({ actionId: "first-device", state: "scheduled" });
+  });
+
   it("keeps only same-owner opaque send action IDs across reload and forgets settled attempts", () => {
     rememberPendingEmailSendAction("owner-1", ACTION_ID);
     expect(pendingEmailSendActionIds("owner-1")).toEqual([ACTION_ID]);
