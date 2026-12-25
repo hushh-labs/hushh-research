@@ -51,6 +51,7 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
     recordedDuration.current = 0;
     void capture.current?.cancel();
     capture.current = null;
+    reusableCapture.current = null;
     lease.current?.release("recording_cancelled");
     lease.current = null;
     if (active.current) { onRecordingChange(false); setPhase("idle"); setElapsed(0); }
@@ -206,7 +207,6 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
       if (!active.current || current !== generation.current || !lease.current?.isCurrent()) {
         return; // Cancellation already fenced this session; never cancel a newer retry.
       }
-      reusableCapture.current = recorder;
       startedAt.current = Date.now(); setElapsed(recordedDuration.current); setPhase("recording");
     } catch (error) {
       fail(error, current);
@@ -221,7 +221,7 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
     <Mic className="h-5 w-5" aria-hidden="true" />
   </button> : <div className={styles.recordingControls} role="group" aria-label="Voice recording">
     <span role="status">{phase === "starting" ? "Starting…" : phase === "finishing" ? "Finishing…" : phase === "pausing" ? "Pausing…" : `${formatVoiceDuration(elapsed)}${phase === "paused" ? " · Paused" : ""}`}</span>
-    {phase !== "recording" && <button type="button" className={styles.recordingDiscardButton} aria-label="Cancel recording" onClick={cancel}>{phase === "starting" ? "Cancel" : "Discard"}</button>}
+    {phase !== "finishing" && phase !== "pausing" && <button type="button" className={styles.recordingDiscardButton} aria-label="Cancel recording" onClick={cancel}>{phase === "starting" ? "Cancel" : "Discard"}</button>}
     <button type="button" className={`${styles.voiceButton} ${styles.recordingPauseButton}`} aria-label={phase === "paused" ? "Resume recording" : "Pause recording"}
       disabled={phase !== "recording" && phase !== "paused" || phase === "paused" && elapsed >= MAX_VOICE_MESSAGE_MS}
       onClick={() => { if (phase === "paused") void start(true); else void pause(); }}>

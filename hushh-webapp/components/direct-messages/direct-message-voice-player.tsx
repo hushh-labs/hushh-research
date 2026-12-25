@@ -56,26 +56,46 @@ export function DirectMessageVoicePlayer({ durationMs, loadAudio }: {
       generation.current += 1; busy.current = false; setLoading(false);
       audio.current?.pause(); lease.current = null;
     } });
+    let pendingObjectUrl: string | null = null;
     try {
-      if (!audio.current) {
+      let player = audio.current;
+      if (!player) {
         const blob = await loadAudio();
         const bytes = new Uint8Array(await blob.arrayBuffer());
         const waveform = inspectVoiceMessage(bytes);
         if (generation.current !== current || !lease.current?.isCurrent()) return;
         setPeaks(waveform.peaks);
-        url.current = URL.createObjectURL(blob);
-        const player = new Audio(url.current);
-        audio.current = player;
-        player.onplay = () => { if (!player.paused) setPlaying(true); };
-        player.onpause = () => { if (!player.paused) return; setPlaying(false); lease.current?.release("playback_paused"); lease.current = null; };
-        player.onended = () => { if (!player.ended) return; setPlaying(false); lease.current?.release("playback_ended"); lease.current = null; };
+        pendingObjectUrl = URL.createObjectURL(blob);
+        player = new Audio(pendingObjectUrl);
+        player.onplay = () => { if (!player?.paused) setPlaying(true); };
+        player.onpause = () => { if (!player?.paused) return; setPlaying(false); lease.current?.release("playback_paused"); lease.current = null; };
+        player.onended = () => {
+          if (!player?.ended) return;
+          progress.current?.setAttribute("transform", "scale(0 1)");
+          setPlaying(false);
+          lease.current?.release("playback_ended");
+          lease.current = null;
+        };
+        const durationSeconds = waveform.durationMs > 0 ? waveform.durationMs / 1000 : 0;
         // Update only the local SVG clip on media time events, never React per audio frame.
-        player.ontimeupdate = () => progress.current?.setAttribute("transform", `scale(${Math.min(1, player.currentTime / (waveform.durationMs / 1000))} 1)`);
+        player.ontimeupdate = () => {
+          const ratio = durationSeconds > 0 ? Math.min(1, Math.max(0, player!.currentTime / durationSeconds)) : 0;
+          progress.current?.setAttribute("transform", `scale(${ratio} 1)`);
+        };
       }
-      if (generation.current !== current || !lease.current?.isCurrent()) return;
-      audio.current!.playbackRate = currentSpeed.current;
-      await audio.current!.play();
+      if (generation.current !== current || !lease.current?.isCurrent()) {
+        if (pendingObjectUrl) URL.revokeObjectURL(pendingObjectUrl);
+        return;
+      }
+      player.playbackRate = currentSpeed.current;
+      await player.play();
+      if (!audio.current) {
+        audio.current = player;
+        url.current = pendingObjectUrl;
+        pendingObjectUrl = null;
+      }
     } catch {
+      if (pendingObjectUrl) URL.revokeObjectURL(pendingObjectUrl);
       if (generation.current === current) {
         lease.current?.release("playback_failed"); lease.current = null;
         morphyToast.error("This voice message could not be played. Try again.");
