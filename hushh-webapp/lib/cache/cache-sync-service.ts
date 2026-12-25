@@ -28,6 +28,7 @@ import {
 import {
   discardAllLocationChatDirectories,
   discardLocationChatDirectory,
+  invalidateLocationChatDirectory,
 } from "@/lib/agent/location-chat-cache-store";
 import {
   clearAllOneLocationControlRuntime,
@@ -846,7 +847,7 @@ export class CacheSyncService {
     this.onConnectionCapabilityMutated(userId);
     OneLocationStateResource.invalidate(userId);
     clearLocationWorkspaceMemory(userId);
-    discardLocationChatDirectory(userId);
+    invalidateLocationChatDirectory(userId);
     dispatchConnectionGraphChanged(userId, options);
   }
 
@@ -868,7 +869,7 @@ export class CacheSyncService {
     if (!userId) return;
     if (domains.some((domain) => domain !== "map_preferences")) {
       OneLocationStateResource.invalidate(userId);
-      discardLocationChatDirectory(userId);
+      invalidateLocationChatDirectory(userId);
     }
     if (domains.includes("map_preferences")) {
       if (context.eventId) {

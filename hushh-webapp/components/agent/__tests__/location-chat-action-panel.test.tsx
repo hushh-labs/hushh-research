@@ -1883,3 +1883,64 @@ test("restored settled nearby_check_in renders read-only result card immediately
   expect(OneLocationService.captureCurrentPosition).not.toHaveBeenCalled();
   expect(OneLocationService.nearbyPlaces).not.toHaveBeenCalled();
 });
+
+test("compound Share + Ask + nearby_check_in surfaces queued nearby check-in preview on review copy", async () => {
+  vi.clearAllMocks();
+  const ownerId = "owner-compound-nearby-preview";
+  forgetOneLocationControlPreference(ownerId);
+
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
+  const publicKeyJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const neelesh = { personUserId: "user-neelesh", label: "Neelesh Meena" };
+  const sharePlan = {
+    planId: "plan-share-30",
+    action: "share_live" as const,
+    status: "pending" as const,
+    personUserId: neelesh.personUserId,
+    personDisplayLabel: neelesh.label,
+    durationHours: 0.5,
+    durationMode: "timed" as const,
+    expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+    recipientKey: { keyId: "neelesh-key", publicKeyJwk },
+  };
+
+  vi.mocked(OneLocationService.getPermissionState).mockResolvedValue({
+    state: "granted",
+    precise: true,
+  } as Awaited<ReturnType<typeof OneLocationService.getPermissionState>>);
+  vi.mocked(OneLocationService.captureCurrentPosition).mockResolvedValue({
+    latitude: 18.52,
+    longitude: 73.85,
+    capturedAt: new Date().toISOString(),
+    sourcePlatform: "web",
+  });
+  vi.mocked(getLocationAccountSettings).mockResolvedValue({
+    sharing_state: "on",
+    precision: "precise",
+  } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([]);
+  vi.mocked(resolveMainLocationChoices).mockResolvedValue([{ label: "Neelesh Meena", targets: [neelesh] }]);
+  vi.mocked(prepareMainLocationPlan).mockResolvedValue(sharePlan);
+
+  const text = vi.fn();
+  render(
+    <LocationChatActionPanel
+      proposal={{ id: "comp-share", action: "share_live", people: ["Neelesh"], durationHours: 0.5 }}
+      companionProposals={[
+        { id: "comp-ask", action: "ask", people: ["Neelesh"], durationHours: 0.5 },
+        { id: "comp-nearby", action: "nearby_check_in" },
+      ]}
+      ownerId={ownerId}
+      token="token"
+      allowReview
+      onUnlock={() => {}}
+      onConversationText={text}
+      onConversationReply={() => {}}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(text.mock.lastCall?.[1]).toContain("Next up: your nearby check-in.");
+  });
+  expect(text.mock.lastCall?.[1]).toContain("Tap Share & request to confirm both, or Cancel.");
+});
