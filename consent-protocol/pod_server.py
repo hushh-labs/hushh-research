@@ -849,9 +849,9 @@ async def _heartbeat_once(client: Any) -> bool:
         if authority is not None:
             await authority.require_held()
             receipts = await waiting_receipts()
-            # Finding them takes time. A pod replaced meanwhile says nothing about its owner.
-            await authority.require_held()
             if receipts:
+                # Finding them takes time. A pod replaced meanwhile says nothing about its owner.
+                await authority.require_held(force=True)
                 body["ownerReceipts"] = receipts
             body["consentIncarnation"] = current_revocation_binding().to_dict()
     except PodSessionRefused as exc:
@@ -922,7 +922,7 @@ async def _heartbeat_once(client: Any) -> bool:
     if authority is not None and "ownerReceipts" in body and isinstance(payload, dict):
         try:
             # The pod may have been replaced during the request. The list is then not its own.
-            await authority.require_held()
+            await authority.require_held(force=True)
             await receipts_stored(payload.get("storedReceipts"))
         except PodSessionRefused as exc:
             if exc.code == "fenced":

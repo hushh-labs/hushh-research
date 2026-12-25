@@ -611,10 +611,21 @@ async def test_a_pod_replaced_during_a_beat_neither_sends_nor_settles(
     retired = []
     monkeypatch.setattr(pod_server, "schedule_fenced_pod_retirement", retired.append)
     await receipts.keep_receipt(receipts.new_receipt("reply_stopped"))
+    # The real lease, which remembers its last answer for a while.
+    storage = AsyncMock(return_value=(b"", 1))
     authority = await _authority(log)
+    authority._lease = pod_authority_store.IncarnationLease(
+        SimpleNamespace(get_with_generation=storage),
+        pod_authority_store.Incarnation(
+            epoch=1, generation=1, instance_id="pod-1", claimed_at_ms=1
+        ),
+    )
 
     def replace():
-        authority._lease.state.return_value = state
+        if state == "fenced":
+            storage.return_value = (b"", 2)
+        if state == "uncertain":
+            storage.side_effect = OSError("down")
 
     find, post, settled = pod_server.waiting_receipts, hub.client.post, []
 
