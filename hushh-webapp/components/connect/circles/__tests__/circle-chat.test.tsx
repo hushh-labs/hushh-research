@@ -1088,14 +1088,13 @@ it("retires a mounted editor when the owner's Circle membership incarnation chan
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(""));
 });
 
-it.each([false, true])("shows starter actions with local details=%s and Back to circles on revocation", async (localDetails) => {
+it("keeps empty chat free of starter action pills and shows Back to circles on revocation", async () => {
   api.messages.mockResolvedValueOnce({
     items: [],
     hasMore: false,
     events: [{ id: "created-1", kind: "member_joined", subjectName: "Bob", actorName: "Alice", createdAt: "2026-10-02T10:00:00Z" }],
   });
   const onBackToCircles = vi.fn();
-  const onOpenCircleDetails = localDetails ? vi.fn() : undefined;
   render(
     <AgentDockProvider>
       <AgentDockVoiceBoundary><AgentBarSurface><span>Talk to One</span></AgentBarSurface></AgentDockVoiceBoundary>
@@ -1104,9 +1103,7 @@ it.each([false, true])("shows starter actions with local details=%s and Back to 
         circleName="Weekend friends"
         initialOpen
         chatLane
-        circleDetailsHref="/one/connect?tab=circles&action=circle-detail&circleId=circle"
         onBackToCircles={onBackToCircles}
-        onOpenCircleDetails={onOpenCircleDetails}
       />
     </AgentDockProvider>,
   );

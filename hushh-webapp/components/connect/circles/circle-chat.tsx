@@ -77,10 +77,8 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
   readingBlocked?: boolean;
   chatLane?: boolean;
   chatLaneTheme?: "light" | "dark";
-  circleDetailsHref?: string;
   onBackToCircles?: () => void;
   headerActionsHost?: HTMLElement | null;
-  onOpenCircleDetails?: () => void;
 }) {
   const [open, setOpen] = useState(initialOpen);
   const [started, setStarted] = useState(initialOpen);
@@ -1052,7 +1050,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           onViewerChange={viewerChanged} onMediaError={handleMediaError} />;
         })}</ol></div>
       {!loading && !error && !messages.length && !outgoing && !membershipEvents.length ? (
-        <p className="py-8 text-center text-[12px] font-normal text-muted-foreground/70">Say hello to start</p>
+        <p className="py-8 text-center text-one-caption text-muted-foreground">Say hello to start</p>
       ) : null}
       <div ref={bottom} className="h-1" />
     </div>
