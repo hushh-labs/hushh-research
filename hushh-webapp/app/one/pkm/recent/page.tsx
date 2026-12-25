@@ -1,15 +1,7 @@
-import { NativeRecentMemory } from "./native-recent-memory";
-import { PkmSettingsShell } from "@/components/profile/pkm-settings-shell";
+import { ClientRedirect } from "@/components/navigation/client-redirect";
+import { ROUTES } from "@/lib/navigation/routes";
 
-export default function PkmRecentPage() {
-  return (
-    <div className="contents" data-one-type-scale="16-14-12">
-      <PkmSettingsShell
-        title="Recently learned"
-        description="The latest things One remembers"
-      >
-        <NativeRecentMemory />
-      </PkmSettingsShell>
-    </div>
-  );
+/** Old bookmarks lead to the canonical Memory workspace. */
+export default function LegacyPkmRecentPage() {
+  return <ClientRedirect to={ROUTES.PKM} />;
 }

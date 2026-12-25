@@ -960,9 +960,10 @@
     {
       "route": "/one/pkm/recent",
       "classification": "native-required-functional",
+      "legacyAlias": true,
       "initialRoute": "/login?redirect=%2Fone%2Fpkm%2Frecent",
-      "expectedMarker": "native-route-pkm-recent",
-      "expectedRoute": "/one/pkm/recent",
+      "expectedMarker": "native-route-pkm",
+      "expectedRoute": "/one/pkm",
       "autoReviewerLogin": true,
       "expectedAuth": "authenticated",
       "allowedDataStates": [
