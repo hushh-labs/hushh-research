@@ -352,14 +352,33 @@ class BackendDecision(unittest.TestCase):
             (cb.QueueStats(jobs, 0), "cloudbuild"),
             (cb.QueueStats(1, seconds), "cloudbuild"),
             (cb.QueueStats(1, seconds + 1), "cloudbuild"),
-            (cb.QueueStats(0, 0, 10), "github"),
-            (cb.QueueStats(1, 0, 10), "cloudbuild"),
-            (cb.QueueStats(0, 0, 11), "cloudbuild"),
+            (cb.QueueStats(0, 0, 6), "github"),
+            (cb.QueueStats(1, 0, 6), "cloudbuild"),
+            (cb.QueueStats(0, 0, 7), "cloudbuild"),
             (cb.QueueStats(0, 0), "github"),
             (None, "github"),
         ]
         for queue, expected in table:
             self.assertEqual(self.decide("auto", queue=queue), expected, queue)
+
+    def test_auto_leaves_github_slots_for_ios_and_deploys(self):
+        # GitHub runs 20 jobs at once for the whole organization.
+        self.assertGreaterEqual(20 - POLICY.running_plus_planned_threshold, 8)
+
+    def test_several_full_runs_fit_on_cloud_build_together(self):
+        # 24 December 2026: 21 ongoing builds sent this 14 lane run back to a full GitHub queue.
+        busy = cb.QueueStats(38, 1045, 19)
+        for ongoing in (21, 66):
+            self.assertEqual(
+                self.decide("auto", ongoing_builds=ongoing, lanes_needed=14, queue=busy),
+                "cloudbuild",
+            )
+
+    def test_build_ceiling_stays_inside_half_of_the_private_pool_quota(self):
+        # hussh-ci-compute, us-central1: 2,400 concurrent private pool CPUs.
+        cpus = int(POLICY.raw["worker_pool_machine_type"].rsplit("-", 1)[1])
+        self.assertTrue(POLICY.worker_pool)
+        self.assertLessEqual(POLICY.max_ongoing_builds * cpus, 2400 // 2)
 
     def test_queue_stats_count_active_ubuntu_jobs_and_only_age_queued_jobs(self):
         now = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc)

@@ -53,7 +53,7 @@ GitHub runners. Running builds finish or are cancelled with their GitHub run.
 
 Forks, runs without cloud credentials, manual runs and exact-source
 qualifications stay on GitHub. The planner also keeps GitHub if it cannot
-read Cloud Build inventory or if ongoing builds plus selected lanes exceed 24.
+read Cloud Build inventory or if ongoing builds plus selected lanes exceed 96.
 
 ### How auto chooses a backend
 
@@ -63,8 +63,9 @@ of these conditions sends eligible Linux lanes to Cloud Build.
 
 - `queued >= 6` Ubuntu jobs.
 - `oldest >= 120s` for a queued Ubuntu job.
-- `in_progress + queued + planned_lanes > 16`. Each selected Linux shard counts
-  as one lane. Exactly 16 stays on GitHub unless another condition fires.
+- `in_progress + queued + planned_lanes > 12`. Each selected Linux shard counts
+  as one lane. Exactly 12 stays on GitHub unless another condition fires. GitHub
+  runs 20 jobs at once for the organization, so this leaves 8 for iOS and deploys.
 
 With 14 Ubuntu jobs running and none queued, 11 incoming lanes bring the
 projected load to 25. Preflight Gate logs the three counts, the oldest wait
@@ -133,10 +134,13 @@ with your own Google sign-in to watch builds and read logs.
 
 - `e2-standard-4` private pool workers bill per build minute. A full pull
   request is about 13 builds.
-- Regional quota: 30 concurrent builds and 128 CPUs per region. On the private
-  pool, 24 builds at 4 CPUs stays under both. On the default pool, 32 CPU
-  machines fit only 4 at once and further builds wait in the Cloud Build queue,
-  so create the private pool before using the mirror at scale.
+- Private pool quota: 2,400 concurrent CPUs in `us-central1`. The ceiling of 96
+  builds at 4 CPUs uses 384. On 24 December 2026 a ceiling of 24 sent 26 of 57
+  runs back to GitHub runners.
+- Default pool quota: 128 CPUs per region. 32 CPU machines fit only 4 at once and
+  further builds wait in the Cloud Build queue, so lower the ceiling before
+  removing the private pool.
+- API quota: 90 build creations and 900 build reads per minute for the project.
 - Logs and results live in `gs://hussh-ci-cloudbuild-logs-ci` for 14 days.
 
 ## One-time setup (provisioned)
