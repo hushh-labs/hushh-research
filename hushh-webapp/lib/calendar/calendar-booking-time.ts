@@ -16,6 +16,19 @@ export function bookingLocalFields(instant: string, timeZone: string) {
   };
 }
 
+/** "14:30" as minutes from midnight, or null when it is not a time. */
+export function minutesOf(value: string): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return null;
+  const hours = Number(match[1]), minutes = Number(match[2]);
+  return hours < 24 && minutes < 60 ? hours * 60 + minutes : null;
+}
+
+export function timeOfMinutes(total: number): string {
+  const value = ((total % 1440) + 1440) % 1440;
+  return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
+}
+
 /** Refuse skipped or repeated wall times instead of silently moving the booking. */
 export function bookingInstant(date: string, time: string, timeZone: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {

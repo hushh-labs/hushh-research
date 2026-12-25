@@ -69,13 +69,18 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
   className,
   region = false,
   testId,
+  rowProps,
+  surfaceProps,
+  confirmDetail,
+  confirmAction = "Remove",
+  confirmOnSwipe = false,
   children,
 }: {
   /** What the row is, for assistive technology and the confirmation. */
   label: string;
   confirmTitle: string;
   /** What a tap on the row does. A region has none: its own controls take the taps. */
-  onOpen?: () => void;
+  onOpen?: (trigger: HTMLButtonElement) => void;
   onRemove: () => void | Promise<void>;
   onKeep?: () => void;
   removeDirection?: "left" | "right";
@@ -84,6 +89,15 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
   className?: string;
   region?: boolean;
   testId?: string;
+  /** Position and data attributes for the list item, such as a block on a timeline. */
+  rowProps?: React.LiHTMLAttributes<HTMLLIElement> & { [data: `data-${string}`]: unknown };
+  /** Extra attributes for the button, such as its title or what it opens. */
+  surfaceProps?: Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, "title" | "aria-haspopup" | "aria-pressed">;
+  /** What the confirmation says under its title, when the row's whole label is too long for it. */
+  confirmDetail?: string;
+  confirmAction?: string;
+  /** Ask before a swipe removes, too. For a removal that cannot be undone, such as cancelling a meeting. */
+  confirmOnSwipe?: boolean;
   children: ReactNode;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -139,8 +153,12 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
     }
   };
 
-  const latest = useRef({ paint, remove: runRemove, keep: () => onKeep?.() });
-  latest.current = { paint, remove: runRemove, keep: () => onKeep?.() };
+  const swipeRemove = () => {
+    if (confirmOnSwipe) setConfirmOpen(true);
+    else void runRemove();
+  };
+  const latest = useRef({ paint, remove: swipeRemove, keep: () => onKeep?.() });
+  latest.current = { paint, remove: swipeRemove, keep: () => onKeep?.() };
 
   // Trackpads send sideways scrolling as wheel events: the row follows it and settles like a swipe.
   useEffect(() => {
@@ -171,7 +189,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
         cancel();
         if (Math.abs(settled) < SWIPE_COMMIT_PX || Date.now() < wheelCommitCooldownUntil) return;
         wheelCommitCooldownUntil = Date.now() + 450;
-        if (settled * removeSign > 0) void latest.current.remove();
+        if (settled * removeSign > 0) latest.current.remove();
         else latest.current.keep();
       }, WHEEL_IDLE_MS);
     };
@@ -262,7 +280,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
     }
     if (axis !== "horizontal") return;
     suppressClickRef.current = true;
-    if (dx * removeSign >= SWIPE_COMMIT_PX) void runRemove();
+    if (dx * removeSign >= SWIPE_COMMIT_PX) swipeRemove();
     else if (dx * removeSign <= -SWIPE_COMMIT_PX) onKeep?.();
   };
 
@@ -273,7 +291,7 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
   };
 
   return (
-    <li ref={rowRef} className={`${styles.row} ${className ?? ""}`} data-swipe-direction={removeDirection} data-no-route-swipe="" data-testid={testId}>
+    <li {...rowProps} ref={rowRef} className={`${styles.row} ${className ?? ""}`} data-swipe-direction={removeDirection} data-no-route-swipe="" data-testid={testId}>
       <div ref={keepRevealRef} aria-hidden="true" style={{ opacity: 0 }} className={`${styles.reveal} ${styles.keep}`} data-align={removeDirection === "left" ? "start" : "end"} data-slot="swipe-keep">
         <svg viewBox="0 0 24 24" className={styles.icon} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m4.5 12.5 5 5 10-11" /></svg>
         Keep
@@ -321,13 +339,14 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
           aria-keyshortcuts="Delete Backspace"
           className={`${styles.surface} ${surfaceClassName ?? ""}`}
           style={{ transform: "translate3d(0px,0,0)" }}
+          {...surfaceProps}
           onClick={(event) => {
             if (suppressClickRef.current) {
               suppressClickRef.current = false;
               event.preventDefault();
               return;
             }
-            onOpen?.();
+            onOpen?.(event.currentTarget);
           }}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") suppressClickRef.current = false;
@@ -360,12 +379,12 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
             <AlertDialogTitle>{confirmTitle}</AlertDialogTitle>
-            <AlertDialogDescription>{label}</AlertDialogDescription>
+            <AlertDialogDescription>{confirmDetail ?? label}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" disabled={busy} onClick={() => void runRemove()}>
-              Remove
+              {confirmAction}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

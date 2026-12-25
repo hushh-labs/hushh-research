@@ -140,6 +140,7 @@ const OWNER_POD_ROUTES = new Set([
   "actions/gmail/attachments/discard",
   "actions/calendar/proposals",
   "actions/calendar/invitation-response",
+  "actions/calendar/meeting-response",
   "actions/calendar/invitation-offer",
   "actions/calendar/holds",
   "actions/calendar/holds/release",

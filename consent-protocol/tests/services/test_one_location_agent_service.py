@@ -4,6 +4,7 @@ import json
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1916,6 +1917,8 @@ def test_view_latest_envelope_awaiting_first_publish_records_no_view_event() -> 
 
 
 class FourUserMemoryService(OneLocationAgentService):
+    _new_grant_id = staticmethod(uuid.uuid4)
+
     def _live_location_account_ids(self, user_ids) -> set[str]:
         # A missing local identity cache entry can be repaired for an active account.
         return set(user_ids)
@@ -3336,7 +3339,7 @@ class FourUserMemoryService(OneLocationAgentService):
                 require_phone_verified=bool(params.get("require_phone_verified", True)),
             )
         if "INSERT INTO one_location_share_grants" in sql:
-            grant_id = str(uuid.uuid4())
+            grant_id = str(self._new_grant_id())
             row = {
                 "id": grant_id,
                 "owner_user_id": params["owner_user_id"],
@@ -5426,7 +5429,11 @@ def test_four_user_location_workflow_contract(monkeypatch: pytest.MonkeyPatch) -
     # Stable time prevents fractional timestamp digits resembling a phone suffix.
     now = datetime.now(timezone.utc).replace(microsecond=222222)
     monkeypatch.setattr(one_location_agent_module, "_utcnow", lambda: now)
-    run_four_user_location_workflow_contract(FourUserMemoryService(), encrypted_envelope)
+    # The notification includes the grant UUID alongside the text checked for "0001".
+    service = FourUserMemoryService()
+    ids = count(0xAAAAAAAAAAAA)
+    monkeypatch.setattr(service, "_new_grant_id", lambda: uuid.UUID(int=next(ids), version=4))
+    run_four_user_location_workflow_contract(service, encrypted_envelope)
 
 
 def test_location_grant_recipient_can_mark_share_revoked() -> None:

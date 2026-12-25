@@ -190,8 +190,8 @@ export function CalendarInvitationsBoard(props: Props) {
   // Only real HUSSH profile photos; anyone without one gets their initials, never an invented face.
   // The hub matches guests to HUSSH profiles for a shared account. A private agent's guest list is
   // never sent to the hub, so its faces come from the owner's own Connections, matched on this device.
-  const people = useMemo(() => data?.custody === "private" && knownPeople
-    ? knownPeople : calendarEventPeople(knownPeople ?? new Map(), data?.people, userId), [data?.custody, data?.people, knownPeople, userId]);
+  const people = useMemo(() => calendarEventPeople(knownPeople ?? new Map(), data?.people, userId,
+    { privateAgent: data?.custody === "private" }), [data?.custody, data?.people, knownPeople, userId]);
   const photoOf = (address: string | null | undefined) => (address && people.get(address.trim().toLowerCase())?.photoUrl) || null;
   // Check visible invitations that still need a reply, a few at a time, against every connected calendar.
   // Deduplicates concurrent decision checks per invitation+window and aborts cleanly on unmount/window change.
