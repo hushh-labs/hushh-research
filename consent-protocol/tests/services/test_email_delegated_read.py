@@ -1660,6 +1660,57 @@ async def test_saved_findings_never_answer_a_narrower_question(plan, saved):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("receipt_reads", [True, False])
+@pytest.mark.parametrize("operation", ["list_needs_reply", "mail_brief", "list_recent"])
+@pytest.mark.parametrize(
+    ("account", "read"),
+    [
+        ("old@example.com", None),
+        ("my school mail", None),
+        ("Work@example.com", "Work@example.com"),
+        ("", ""),
+    ],
+)
+async def test_a_mailbox_that_is_not_connected_is_asked_about(
+    account, read, operation, receipt_reads
+):
+    reader, asked, opened = _analysis_reader(), [], []
+
+    async def gene(**kwargs):
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {"operation": operation, "account": account}
+        return {"findings": []}
+
+    async def mailboxes():
+        return [SimpleNamespace(email=f"{name}@example.com") for name in ("home", "work")]
+
+    async def saved_mailboxes(**kwargs):
+        asked.append(kwargs["address"])
+
+    result = await run_delegated_mail_read(
+        gmail=SimpleNamespace(
+            assert_read_ready=AsyncMock(), mailboxes=mailboxes, saved_mailboxes=saved_mailboxes
+        ),
+        user_id="owner",
+        consent_token="synthetic",  # noqa: S106 - synthetic test authority
+        conversation_id="original-one-thread",
+        message="Anything in that mailbox?",
+        require_access=AsyncMock(),
+        timezone="UTC",
+        gene_runner=gene,
+        reader_factory=lambda **kwargs: opened.append(kwargs.get("mailbox", "")) or reader,
+        clock=lambda: _NOW,
+        receipt_reads=receipt_reads,
+    )
+    if read is None:
+        assert result["structured"]["status"] == "input_required"
+        assert "home@example.com, work@example.com" in result["response"]
+        assert not asked and not opened and not reader.calls
+    else:
+        assert set(asked) <= {read} and opened == [read]
+
+
+@pytest.mark.asyncio
 async def test_followups_that_cannot_be_read_never_turn_into_a_mailbox_search():
     reader = _analysis_reader()
     gene = AsyncMock(return_value={"operation": "list_followups"})

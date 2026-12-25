@@ -1723,6 +1723,7 @@ class GmailDeliveryService:
         payload: dict[str, Any],
         send_at: datetime,
         recipient_display: str,
+        action_id: str | None = None,
     ) -> dict[str, Any]:
         """Store one confirmed send to fire at ``send_at``, idempotently.
 
@@ -1738,7 +1739,8 @@ class GmailDeliveryService:
 
         Returns ``{"action_id", "state", "send_at", "created"}``. A second
         call for the same send returns the existing row with ``created`` False.
-        The insert commits before this returns.
+        The insert commits before this returns. A caller's own ``action_id`` is
+        the primary key, so one attempt can never store two sends.
         """
         user_id = _text(user_id)
         if not user_id:
@@ -1821,7 +1823,7 @@ class GmailDeliveryService:
                 )
             )
         )
-        action_id = str(uuid.uuid4())
+        action_id = action_id or str(uuid.uuid4())
         try:
             payload_sealed = self.seal_schedule_payload(
                 user_id=user_id,

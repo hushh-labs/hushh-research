@@ -42,6 +42,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
+import asyncpg
 import httpx
 import pytest
 
@@ -620,6 +621,24 @@ async def test_schedule_send_replay_is_idempotent_and_concurrent_calls_store_one
         )
         == 1
     )
+
+
+async def test_one_attempt_never_stores_a_second_schedule(ledger):
+    service, attempt = _service(), str(uuid4())
+
+    async def ask(hours: int) -> dict[str, Any]:
+        return await service.schedule_send(
+            user_id=OWNER,
+            payload=_payload(),
+            send_at=_send_at(hours=hours),
+            recipient_display=NAME,
+            action_id=attempt,
+        )
+
+    assert (await ask(3))["action_id"] == attempt
+    with pytest.raises(asyncpg.UniqueViolationError):
+        await ask(6)
+    assert await ledger.fetchval("SELECT COUNT(*) FROM gmail_owner_send_actions") == 1
 
 
 async def test_cancel_flips_once_drops_the_payload_and_frees_the_key(ledger):

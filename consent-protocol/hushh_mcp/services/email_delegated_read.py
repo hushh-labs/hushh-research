@@ -1104,7 +1104,7 @@ async def run_delegated_mail_read(
                                     "offered_message_count": (
                                         len(current_offer.message_ids) if current_offer else 0
                                     ),
-                                    **({"mailboxes": addresses} if len(addresses) > 1 else {}),
+                                    **({"mailboxes": addresses} if addresses else {}),
                                     **time_context,
                                 },
                                 ensure_ascii=False,
@@ -1125,8 +1125,16 @@ async def run_delegated_mail_read(
             if plan.operation == "use_receipt_functions":
                 # There is deliberately no branch from here to the reader.
                 return _receipt_functions_result(conversation_id, plan, receipt_reads)
-            if len(addresses) > 1 and plan.account.casefold() in map(str.casefold, addresses):
-                only_mailbox = {"mailbox": plan.account}
+            named = plan.account.strip()
+            if named and addresses and named.casefold() not in map(str.casefold, addresses):
+                return _result(
+                    conversation_id,
+                    f"I don't see {named} among your connected mailboxes. "
+                    f"Which one should I look in: {', '.join(addresses)}?",
+                    "input_required",
+                )
+            if named and len(addresses) > 1:
+                only_mailbox = {"mailbox": named}
             now = clock().astimezone(zone)
             if receipt_reads:
                 saved = await _saved_answer(

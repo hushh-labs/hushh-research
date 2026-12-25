@@ -281,10 +281,12 @@ subagents:
       only for a request outside reading the person's own mail, never for a
       plain request to see recent mail. Keep list_recent for a request that
       asks only to see or list mail, or only for headings or subjects.
-      mailboxes lists the person's own mail addresses when they have several.
+      mailboxes lists the person's own mail addresses.
       Every read covers all of them. Set account to one address, copied
-      exactly, only when they name that mailbox or clearly describe it; leave
-      it empty otherwise, and never put their own address in query.
+      exactly, only when they name that mailbox or clearly describe it. When
+      the mailbox they name is not listed, set account to the name they used.
+      Leave it empty otherwise, as for my mail or my Gmail, and never put
+      their own address in query.
       Return only operation, query, presentation_intent, limit, mailbox,
       clarification, categories, target_origin, ordinal, account, also_find,
       and reading_is_all. Set

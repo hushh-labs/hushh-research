@@ -8,8 +8,15 @@ import {
 } from "@/lib/storage/encrypted-owner-ui-cache";
 
 const WRITE_DELAY_MS = 400;
+const NOTE_WAIT_MS = 5_000;
+export const KEPT_EMAIL_NOT_NOTED = "Nothing was sent. Check that your vault is unlocked, then try again.";
 const namespace = (conversationId: string) => `chat-email-draft:v1:${conversationId}`;
-const pending = new Map<string, ReturnType<typeof setTimeout>>();
+const pending = new Map<string, { timer: ReturnType<typeof setTimeout>; write: () => void }>();
+/** The last write or delete of each chat: whether it reached this device's storage. */
+const stored = new Map<string, Promise<boolean>>();
+/** Chats with words in this device's storage, which a reload would offer again. */
+const onDisk = new Set<string>();
+const neverLeft = new Set<string>();
 /** Goes up with every change, so the result of an old send cannot touch newer words. */
 const versions = new Map<string, number>();
 const nextVersion = (key: string) => {
@@ -37,6 +44,8 @@ export type KeptEmailDraft = {
   replyTo?: { sourceId: string; expectedAccount: string | null };
   /** The send that took these words. They come back only if it did not go out. */
   actionId?: string;
+  /** When a schedule was asked for. Its ID is made here, so the server may never have seen it. */
+  scheduling?: number;
 };
 export type KeptEmailDraftChat = { ownerId: string; vaultKey: string | null; conversationId: string };
 
@@ -44,20 +53,24 @@ export type KeptEmailDraftChat = { ownerId: string; vaultKey: string | null; con
 export function keepEmailDraft({ ownerId, vaultKey, conversationId }: KeptEmailDraftChat,
   value: KeptEmailDraft, { now = false } = {}): number {
   const key = `${ownerId}:${conversationId}`;
-  clearTimeout(pending.get(key));
   const write = () => {
+    clearTimeout(pending.get(key)?.timer);
     pending.delete(key);
-    if (snapshotValidatedAuthSessionOwner()?.userId !== ownerId) return;
-    void writeEncryptedOwnerUiRecord({ ownerId, vaultKey, namespace: namespace(conversationId), value });
+    stored.set(key, snapshotValidatedAuthSessionOwner()?.userId !== ownerId ? Promise.resolve(false)
+      : writeEncryptedOwnerUiRecord({ ownerId, vaultKey, namespace: namespace(conversationId), value }).then((ok) => {
+        if (ok) onDisk.add(key);
+        return ok;
+      }, () => false));
   };
+  clearTimeout(pending.get(key)?.timer);
   if (now) write();
-  else pending.set(key, setTimeout(write, WRITE_DELAY_MS));
+  else pending.set(key, { timer: setTimeout(write, WRITE_DELAY_MS), write });
   return nextVersion(key);
 }
 
 /** Called when the vault locks: nothing may be written with the old key. */
 export function lockKeptEmailDrafts() {
-  for (const timer of pending.values()) clearTimeout(timer);
+  for (const { timer } of pending.values()) clearTimeout(timer);
   pending.clear();
   for (const item of sending.values()) {
     item.value = null;
@@ -72,14 +85,50 @@ export function startKeptEmailSend(attemptId: string, chat: KeptEmailDraftChat, 
 const holdsItsWords = ({ chat, version }: SendingEmailDraft) =>
   keptEmailDraftVersion(chat.ownerId, chat.conversationId) === version;
 
-/** False when the vault locked before the email left. It must not go, as nothing could note that it did. */
-export function markKeptEmailPrepared(attemptId: string, actionId: string): boolean {
+function remove(ownerId: string, conversationId: string): Promise<boolean> {
+  const key = `${ownerId}:${conversationId}`;
+  const removed = deleteEncryptedOwnerUiRecords(ownerId, namespace(conversationId)).then((ok) => {
+    if (ok) onDisk.delete(key);
+    return ok;
+  }, () => false);
+  stored.set(key, removed);
+  return removed;
+}
+
+/** True once a reload can no longer offer words that are about to leave without knowing which send took them. */
+async function isNoted({ ownerId, conversationId }: KeptEmailDraftChat): Promise<boolean> {
+  const key = `${ownerId}:${conversationId}`;
+  pending.get(key)?.write();
+  let last: Promise<boolean> | undefined;
+  let ok: boolean | undefined;
+  do {
+    last = stored.get(key);
+    ok = await last;
+  } while (last !== stored.get(key));
+  return ok || !onDisk.has(key) || remove(ownerId, conversationId);
+}
+
+/** Wait for this before the email leaves. False when it must not go, as nothing could note that it did:
+ * the vault locked, or this device could not save it. */
+export async function markKeptEmailPrepared(attemptId: string, actionId: string, scheduling?: number): Promise<boolean> {
   const item = sending.get(attemptId);
   if (!item) return true;
   if (!item.value) return false;
-  if (holdsItsWords(item)) item.version = keepEmailDraft(item.chat, { ...item.value, actionId }, { now: true });
-  return true;
+  if (holdsItsWords(item)) {
+    item.version = keepEmailDraft(item.chat, { ...item.value, actionId, ...(scheduling && { scheduling }) }, { now: true });
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const noted = await Promise.race([
+    isNoted(item.chat), new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), NOTE_WAIT_MS); }),
+  ]);
+  clearTimeout(timer);
+  const mayLeave = noted && Boolean(sending.get(attemptId)?.value);
+  if (!mayLeave) neverLeft.add(actionId);
+  return mayLeave;
 }
+
+/** This page refused to let that send go, whatever its status says. */
+export const keptEmailNeverLeft = (actionId: string) => neverLeft.has(actionId);
 
 /** Its words go only once the email is surely sent. `offerAgain` brings them back on screen when no
  * page shows that the send failed. */
@@ -111,6 +160,7 @@ export function keptEmailDraftVersion(ownerId: string, conversationId: string) {
 
 export async function readKeptEmailDraft({ ownerId, vaultKey, conversationId }: KeptEmailDraftChat) {
   const kept = await readEncryptedOwnerUiRecord<KeptEmailDraft>({ ownerId, vaultKey, namespace: namespace(conversationId) });
+  if (kept) onDisk.add(`${ownerId}:${conversationId}`);
   return kept?.value ?? null;
 }
 
@@ -120,7 +170,7 @@ export function dropKeptEmailDraft(ownerId: string, conversationId: string, vers
   const key = `${ownerId}:${conversationId}`;
   if (version !== undefined && version !== keptEmailDraftVersion(ownerId, conversationId)) return;
   nextVersion(key);
-  clearTimeout(pending.get(key));
+  clearTimeout(pending.get(key)?.timer);
   pending.delete(key);
-  void deleteEncryptedOwnerUiRecords(ownerId, namespace(conversationId)).catch(() => undefined);
+  void remove(ownerId, conversationId);
 }

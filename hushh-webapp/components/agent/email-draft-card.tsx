@@ -33,7 +33,7 @@ import {
 } from "@/lib/auth/session-owner";
 import { knownConnectorCustody, ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { PrivateGoogleUnsupportedError } from "@/lib/services/private-google-connections";
-import { deliveryFailure, recipientProblem } from "@/components/agent/email-draft-delivery";
+import { deliveryFailure, recipientProblem, scheduleMissing, scheduleRefused } from "@/components/agent/email-draft-delivery";
 import { EmailDraftGmailNotice, useGmailSendGap, type GmailSendGap } from "@/components/agent/email-draft-gmail-readiness";
 
 export type SourceBoundEmailReplyAdapter = {
@@ -45,8 +45,8 @@ export type SourceBoundEmailReplyAdapter = {
     idempotencyKey: string;
     /** Call right before the send request; see `reportsSendStart`. */
     onSendRequestStarted?: () => void;
-    /** Report the send action the adapter prepared, for this attempt only. */
-    onPrepared?: (actionId: string) => void;
+    /** Report the send action the adapter prepared, for this attempt only. Wait for it before sending. */
+    onPrepared?: (actionId: string) => void | Promise<void>;
   }) => Promise<{ outcomeUnknown: boolean }>;
   /**
    * The adapter calls `onSendRequestStarted` immediately before its send
@@ -56,6 +56,9 @@ export type SourceBoundEmailReplyAdapter = {
    */
   reportsSendStart?: boolean;
 };
+
+type FinishSchedule = (outcome: "sent" | "failed" | "unknown") => void;
+type AskedSchedule = ScheduledEmailSummary & { askedAt: number };
 
 export type GmailDraftSaveState = "idle" | "saving" | "saved" | "outcome_unknown";
 
@@ -96,8 +99,9 @@ type EmailDraftCardProps = {
    * `handled` once it is scheduled or in Gmail Drafts as it stands.
    */
   onDraftChange?: (draft: EmailDraft, handled?: boolean) => void;
-  /** A schedule request is going out. The returned function takes whether it was accepted. */
-  onDeliveryStart?: (draft: EmailDraft) => (scheduled: boolean) => void;
+  /** A schedule request is about to go out. The returned function takes how it ended, and is called
+   * again once an unknown end is known. */
+  onDeliveryStart?: (draft: EmailDraft, actionId: string, askedAt: number) => Promise<FinishSchedule>;
   /** Observes actual generation; an open editor or saved draft is idle. */
   onDraftingChange?: (drafting: boolean) => void;
   /** Opens the existing connections drawer on Gmail for a never-connected mailbox. */
@@ -105,9 +109,9 @@ type EmailDraftCardProps = {
   /**
    * The send action a Send prepared, reported before the send request with the
    * attempt it belongs to: by the card for a compose, by the adapter for a
-   * source-bound reply.
+   * source-bound reply. The email leaves only once it resolves.
    */
-  onDeliveryPrepared?: (actionId: string, attemptId: string | null) => void;
+  onDeliveryPrepared?: (actionId: string, attemptId: string | null) => void | Promise<void>;
   /** Keep the owning response from retiring an in-flight or uncertain write. */
   onSaveStateChange?: (state: GmailDraftSaveState, attemptId: string) => void;
   /** Voice and tap share this already reviewed service action. */
@@ -274,8 +278,14 @@ function EmailDraftCardView({
   const reviewChangedRef = useRef(false);
 
   const handled = savedToGmail || Boolean(scheduledSummary && scheduledStatus !== "cancelled");
+  /** The schedule request whose result is not known yet. */
+  const [unsureSchedule, setUnsureSchedule] = useState<AskedSchedule | null>(null);
+  const finishScheduleRef = useRef<FinishSchedule | undefined>(undefined);
+  const schedulingRef = useRef(false);
   useEffect(() => {
     currentDraftRef.current = draft;
+    // These words belong to the schedule until it is known whether it was stored.
+    if (schedulingRef.current) return;
     onDraftChange?.(draft, handled);
   }, [draft, handled, onDraftChange]);
 
@@ -571,9 +581,9 @@ function EmailDraftCardView({
                 onSendRequestStarted: () => {
                   sendRequestStarted = true;
                 },
-                onPrepared: (actionId) => {
+                onPrepared: async (actionId) => {
                   preparedActionId = actionId;
-                  onDeliveryPrepared?.(actionId, attemptId);
+                  await onDeliveryPrepared?.(actionId, attemptId);
                 },
               });
             })()
@@ -590,7 +600,7 @@ function EmailDraftCardView({
                 );
               }
               preparedActionId = prepared.actionId;
-              onDeliveryPrepared?.(prepared.actionId, attemptId);
+              await onDeliveryPrepared?.(prepared.actionId, attemptId);
               if (reviewedSend && canSendReviewed && !canSendReviewed()) {
                 throw new EmailDeliveryError("Review this draft again before sending.", 409, "DRAFT_CHANGED");
               }
@@ -686,8 +696,41 @@ function EmailDraftCardView({
     };
   }, [getAuth, scheduledStatus, scheduledSummary]);
 
+  type DeliveryAuth = NonNullable<Awaited<ReturnType<typeof getAuth>>>;
+  /** Asks the server whether an unanswered schedule request was stored. Null when that is not known either. */
+  const findSchedule = async (auth: DeliveryAuth, asked: AskedSchedule): Promise<boolean | null> => {
+    try {
+      const { state } = await EmailDeliveryService.sendStatus({ ...auth, actionId: asked.actionId });
+      if (["failed", "expired", "cancelled"].includes(state)) return false;
+      if (!["scheduled", "sending", "sent"].includes(state)) return null;
+      setScheduledSummary(asked);
+      setScheduledStatus(state === "sent" ? "sent" : "scheduled");
+      return true;
+    } catch (cause) {
+      return scheduleMissing(cause, asked.askedAt) ? false : null;
+    }
+  };
+  const showScheduleCheck = (asked: AskedSchedule, stored: boolean | null) => {
+    finishScheduleRef.current?.(stored === null ? "unknown" : stored ? "sent" : "failed");
+    schedulingRef.current = stored === null;
+    setUnsureSchedule(stored === null ? asked : null);
+    if (stored) return;
+    setError(stored === null
+      ? new EmailDeliveryError("We could not confirm that this email was scheduled. Check again in a few minutes.", 502, "SCHEDULE_OUTCOME_UNKNOWN")
+      : new EmailDeliveryError("This email was not scheduled. Try again.", 409, "SCHEDULE_NOT_STORED"));
+  };
+
   const scheduleSend = async () => {
     if (busy || !canScheduleSend) return;
+    if (unsureSchedule) {
+      const auth = await withAuth();
+      if (!auth) return;
+      setBusy("schedule");
+      setError(null);
+      showScheduleCheck(unsureSchedule, await findSchedule(auth, unsureSchedule));
+      setBusy(null);
+      return;
+    }
     if (gmailGap && onEnableGmailSend) {
       onEnableGmailSend();
       return;
@@ -705,24 +748,40 @@ function EmailDraftCardView({
     if (!auth) return;
     setBusy("schedule");
     setError(null);
-    const finish = onDeliveryStart?.({ ...draft });
+    const sendAt = scheduleInput.length === 16 ? `${scheduleInput}:00` : scheduleInput;
+    const asked: AskedSchedule = {
+      askedAt: Date.now(),
+      actionId: newIdempotencyKey(), state: "scheduled", sendAt,
+      sendAtDisplay: new Date(sendAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }),
+      recipientDisplay: (sourceBoundReply && sourceBoundEnvelope?.to) || draft.to, subject: draft.subject,
+    };
+    finishScheduleRef.current = undefined;
+    schedulingRef.current = true;
     try {
+      finishScheduleRef.current = await onDeliveryStart?.({ ...draft }, asked.actionId, asked.askedAt);
       const tz =
         typeof Intl !== "undefined"
           ? Intl.DateTimeFormat().resolvedOptions().timeZone
           : undefined;
       const result = await EmailDeliveryService.scheduleSend({
         ...auth,
+        actionId: asked.actionId,
         draft: { ...draft },
-        sendAt: scheduleInput.length === 16 ? `${scheduleInput}:00` : scheduleInput,
+        sendAt,
         timezone: tz,
         recipientDisplay: sourceBoundReply ? sourceBoundEnvelope?.to : undefined,
       });
-      finish?.(true);
+      schedulingRef.current = false;
+      finishScheduleRef.current?.("sent");
       setScheduledSummary(result);
       setScheduledStatus("scheduled");
     } catch (cause) {
-      finish?.(false);
+      if (!scheduleRefused(cause)) {
+        showScheduleCheck(asked, await findSchedule(auth, asked));
+        return;
+      }
+      schedulingRef.current = false;
+      finishScheduleRef.current?.("failed");
       if (cause instanceof PrivateGoogleUnsupportedError) {
         setPrivateConnectorCustody(true);
         setShowSchedulePicker(false);
@@ -820,7 +879,7 @@ function EmailDraftCardView({
     }
   };
 
-  const disabled = busy !== null;
+  const disabled = busy !== null || unsureSchedule !== null;
   const isDrafting = busy === "draft";
   const needsGeneratedDraft = autoDraft && !draft.body.trim();
   const warning = roleClasses("warning");
@@ -1091,12 +1150,12 @@ function EmailDraftCardView({
                 type="button"
                 variant={primaryAction === "schedule" ? "default" : "outline"}
                 size="compact"
-                disabled={disabled || needsGeneratedDraft}
+                disabled={busy !== null || needsGeneratedDraft}
                 onClick={() => void scheduleSend()}
                 data-testid="one-email-draft-schedule-confirm"
                 className="ml-auto"
               >
-                {busy === "schedule" ? "Scheduling…" : "Schedule send"}
+                {unsureSchedule ? (busy === "schedule" ? "Checking…" : "Check again") : busy === "schedule" ? "Scheduling…" : "Schedule send"}
               </Button>
             </div>
           ) : null}

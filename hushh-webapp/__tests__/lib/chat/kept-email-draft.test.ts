@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
-import { dropKeptEmailDraft, isKeptEmailSending, keepEmailDraft, lockKeptEmailDrafts, readKeptEmailDraft, settleKeptEmailSend, startKeptEmailSend } from "@/lib/chat/kept-email-draft";
+import { dropKeptEmailDraft, isKeptEmailSending, keepEmailDraft, lockKeptEmailDrafts, markKeptEmailPrepared, readKeptEmailDraft, settleKeptEmailSend, startKeptEmailSend } from "@/lib/chat/kept-email-draft";
+import * as storage from "@/lib/storage/encrypted-owner-ui-cache";
 
 const chat = { ownerId: "owner", vaultKey: "a".repeat(64), conversationId: "chat-1" };
 const kept = (body: string) => ({
@@ -15,7 +16,7 @@ beforeEach(() => {
   signIn(chat.ownerId);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });
-afterEach(() => { dropKeptEmailDraft(chat.ownerId, chat.conversationId); vi.useRealTimers(); });
+afterEach(() => { dropKeptEmailDraft(chat.ownerId, chat.conversationId); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it("brings back the last words written, in that chat and for that owner only", async () => {
   keepEmailDraft(chat, kept("Lun"));
@@ -63,5 +64,56 @@ it("does not take newer words for the email being sent", () => {
   expect(isKeptEmailSending(chat.ownerId, chat.conversationId)).toBe(true);
   keepEmailDraft(chat, kept("Second"));
   expect(isKeptEmailSending(chat.ownerId, chat.conversationId)).toBe(false);
+  settleKeptEmailSend("attempt", "sent");
+});
+
+it("lets an email leave only once its send is on this device", async () => {
+  vi.useRealTimers();
+  const write = storage.writeEncryptedOwnerUiRecord;
+  let land!: () => void;
+  const held = new Promise<void>((resolve) => { land = resolve; });
+  startKeptEmailSend("attempt", chat, kept("Words"));
+  await vi.waitFor(async () => expect(await readKeptEmailDraft(chat)).toEqual(kept("Words")));
+  vi.spyOn(storage, "writeEncryptedOwnerUiRecord").mockImplementation(async (input) => { await held; return write(input); });
+  let ready: boolean | null = null;
+  const prepared = markKeptEmailPrepared("attempt", "action-1").then((ok) => { ready = ok; });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(ready).toBeNull();
+  land();
+  await prepared;
+  expect(ready).toBe(true);
+  expect((await readKeptEmailDraft(chat))?.actionId).toBe("action-1");
+  settleKeptEmailSend("attempt", "unknown");
+});
+
+it("does not wait forever for a device that never answers", async () => {
+  startKeptEmailSend("attempt", chat, kept("Words"));
+  vi.spyOn(storage, "writeEncryptedOwnerUiRecord").mockReturnValue(new Promise(() => undefined));
+  const prepared = markKeptEmailPrepared("attempt", "action-1");
+  vi.runAllTimers();
+  expect(await prepared).toBe(false);
+  settleKeptEmailSend("attempt", "failed");
+});
+
+it.each([
+  ["takes the old copy away", true, true],
+  ["holds the email back when the old copy cannot be taken away", false, false],
+])("%s when the send cannot be saved beside it", async (_name, removable, leaves) => {
+  vi.useRealTimers();
+  startKeptEmailSend("attempt", chat, kept("Words"));
+  await vi.waitFor(async () => expect(await readKeptEmailDraft(chat)).toEqual(kept("Words")));
+  vi.spyOn(storage, "writeEncryptedOwnerUiRecord").mockResolvedValue(false);
+  if (!removable) vi.spyOn(storage, "deleteEncryptedOwnerUiRecords").mockResolvedValue(false);
+  expect(await markKeptEmailPrepared("attempt", "action-1")).toBe(leaves);
+  expect(await readKeptEmailDraft(chat)).toEqual(leaves ? null : kept("Words"));
+  settleKeptEmailSend("attempt", "failed");
+});
+
+it("still sends from a browser that can store nothing", async () => {
+  vi.useRealTimers();
+  const other = { ...chat, conversationId: "chat-3" };
+  vi.spyOn(storage, "writeEncryptedOwnerUiRecord").mockResolvedValue(false);
+  startKeptEmailSend("attempt", other, kept("Words"));
+  expect(await markKeptEmailPrepared("attempt", "action-1")).toBe(true);
   settleKeptEmailSend("attempt", "sent");
 });
