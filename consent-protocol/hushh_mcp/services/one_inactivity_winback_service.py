@@ -334,7 +334,7 @@ async def drain_inactivity_winback_pushes(
               INNER JOIN one_push_notification_preferences p ON p.user_id = e.user_id
               LEFT JOIN one_lifecycle_email_preferences ep ON ep.user_id = e.user_id
              WHERE e.last_active_at IS NOT NULL
-               AND e.last_active_at <= $1 - INTERVAL '24 hours'
+               AND e.last_active_at <= $1::timestamptz - INTERVAL '24 hours'
                AND p.proactive_opt_in_at IS NOT NULL
                AND p.nudges_and_unfinished_work_enabled = TRUE
                AND NOT EXISTS (
