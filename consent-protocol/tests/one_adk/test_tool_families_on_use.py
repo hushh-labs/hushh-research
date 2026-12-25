@@ -304,6 +304,12 @@ def test_skill_family_map_names_real_skills_and_reaches_every_family() -> None:
     assert writes and writes.isdisjoint(family for fams in mapped.values() for family in fams)
 
 
+def test_memory_playbook_brings_every_tool_it_names() -> None:
+    families = tool_scoping.SKILL_TOOL_FAMILIES["vault-memory-and-secrets"]
+    tools = {name for family in families for name in TOOL_FAMILIES[family][1]}
+    assert {"read_core_file", "propose_core_file_edit", "propose_style_settings"} <= tools
+
+
 @pytest.mark.parametrize(("provider", "family"), sorted(CONNECTOR_PROVIDER_FAMILIES.items()))
 def test_connector_continuation_marker_joins_its_family(provider: str, family: str) -> None:
     assert family in TOOL_FAMILIES

@@ -516,20 +516,24 @@ async def test_race_single_use_retry(engine):
 
     results = await asyncio.gather(guest_attempt(), guest_attempt(), return_exceptions=True)
     assert sum(isinstance(v, GoogleConnectionError) for v in results) == 1
-    winner = next(v for v in results if isinstance(v, str))
-    other = await hold(engine, token, slots[1])
+    holds = [
+        next(v for v in results if isinstance(v, str)),
+        await hold(engine, token, slots[1]),
+    ]
     receipts = await asyncio.gather(
-        submit(engine, token, winner), submit(engine, token, other), return_exceptions=True
+        *(submit(engine, token, held) for held in holds), return_exceptions=True
     )
-    assert isinstance(receipts[1], GoogleConnectionError)
-    assert receipts[0]["status"] == "confirmed"
-    assert (await submit(engine, token, winner))["status"] == "confirmed"
+    # Either guest may get there first. Exactly one of them may book.
+    assert sum(isinstance(receipt, GoogleConnectionError) for receipt in receipts) == 1
+    won = next(i for i, receipt in enumerate(receipts) if isinstance(receipt, dict))
+    assert receipts[won]["status"] == "confirmed"
+    assert (await submit(engine, token, holds[won]))["status"] == "confirmed"
     assert engine.provider.calls == ["create"]
     with pytest.raises(GoogleConnectionError):
         await engine.page(token, "UTC")
     with pytest.raises(GoogleConnectionError):
         await engine.act(token, PublicAction(action="cancel"))
-    manage = receipts[0]["manage_token"]
+    manage = receipts[won]["manage_token"]
     new = await hold(engine, manage, slots[2])
     assert (await submit(engine, manage, new))["start_at"] == slots[2]["start_at"]
     await engine.act(manage, PublicAction(action="cancel"))

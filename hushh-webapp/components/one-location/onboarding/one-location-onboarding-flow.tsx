@@ -748,7 +748,7 @@ function ReadyScreen({
               </div>
             ) : invite ? (
               <>
-                <p data-location-type-role="row-title" className="text-[13px] font-medium leading-[18px] text-[#6E6E73] dark:text-[color:var(--app-secondary-label)]">
+                <p data-location-type-role="row-title" className="text-one-label font-medium text-[#6E6E73] dark:text-[color:var(--app-secondary-label)]">
                   Your circle code
                 </p>
                 <p data-location-type-exception="invitation-code"
@@ -763,7 +763,7 @@ function ReadyScreen({
                 {/* Kept, shortened. The expiry changes what the person does with
                   the code, so it stays; "You can get a fresh one any time" is a
                   reassurance about a screen they have not reached yet. */}
-                <p data-location-type-role="row-description" className="mt-2 text-[12px] leading-[18px] text-[#96999e] dark:text-[color:var(--app-secondary-label)]">
+                <p data-location-type-role="row-description" className="mt-2 text-one-caption text-[#96999e] dark:text-[color:var(--app-secondary-label)]">
                   Expires in 72 hours
                 </p>
                 <div className="mt-4 grid grid-cols-2 items-center gap-2.5">
