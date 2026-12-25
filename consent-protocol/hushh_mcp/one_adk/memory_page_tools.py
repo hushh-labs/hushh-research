@@ -17,6 +17,7 @@ import logging
 import os
 import re
 import unicodedata
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from google.adk.tools.tool_context import ToolContext
@@ -102,7 +103,13 @@ def _page(meta: list[str], lines: list[str]) -> dict[str, Any]:
 class MemoryDocumentPages:
     """The pages of one ``memory.md``, in the shape the Personal Wiki tools read."""
 
-    def __init__(self, markdown: str) -> None:
+    def __init__(
+        self,
+        markdown: str,
+        uploads: Iterable[dict[str, Any]] = (),
+        first_saved: Mapping[str, str] | None = None,
+    ) -> None:
+        self._uploads = tuple(uploads)
         sections: list[tuple[list[str], list[str]]] = []
         for line in markdown.replace("\r\n", "\n").split("\n"):
             if match := _MARKER_RE.match(line):
@@ -112,6 +119,11 @@ class MemoryDocumentPages:
         pages = [_page(meta, lines) for meta, lines in sections]
         by_slug = {page["slug"]: page["page_id"] for page in pages}
         for page in pages:
+            # The page's date moves with any edit to the page, so it is only the fallback.
+            for claim in page["claims"]:
+                claim["observed_at"] = (first_saved or {}).get(
+                    claim["claim_id"], claim["observed_at"]
+                )
             page["links"] = [
                 {"target_page_id": by_slug[slug], "relation": "relates_to"}
                 for slug in page["links"]
@@ -174,6 +186,16 @@ class MemoryDocumentPages:
                         "claim": claim,
                         "page_id": page["page_id"],
                         "title": page["title"],
+                        # Where an uploaded file taught One this. Absent for anything else.
+                        "sources": [
+                            {
+                                "kind": "uploaded_document",
+                                "name": upload["name"],
+                                "compiled_at": upload["compiled_at"],
+                            }
+                            for upload in self._uploads
+                            if claim_id in upload["fact_ids"]
+                        ],
                     }
         return {"status": "absent", "claim_id": claim_id}
 
@@ -232,28 +254,59 @@ def _supplied_memory(tool_context: ToolContext) -> str:
     return text[: after.start()] if after else text
 
 
+def _without_forgotten(supplied: str, stored: str, forgotten: Callable[[str], bool]) -> str:
+    """The turn's text without what the owner removed after it was sent.
+
+    A line goes only when the saved copy no longer has it and it matches a recorded removal.
+    The first alone would hide a fact saved a moment ago, the second one that only looks alike.
+    """
+    kept = {_fact_key(line) for line in stored.split("\n")}
+    return "\n".join(
+        line
+        for line in supplied.split("\n")
+        if not (key := _fact_key(line))
+        or key in kept
+        or line.lstrip().startswith(("#", "<!--"))
+        or not forgotten(line)
+    )
+
+
 async def _look_up(name: str, args: dict[str, Any], tool_context: ToolContext) -> dict[str, Any]:
-    from hushh_mcp.services.pod_memory_document import read_memory_document
+    from hushh_mcp.services.pod_memory_document import (
+        get_cached_deletion_fence,
+        read_memory_document,
+    )
     from hushh_mcp.services.pod_memory_service import _resolve_log
 
     owner = str(tool_context.state.get(STATE_USER_ID) or "").strip()
     if not owner:
         return _envelope("unavailable", code="vault_required")
-    if supplied := _supplied_memory(tool_context):
-        return await execute_pod_wiki_tool(MemoryDocumentPages(supplied), name, args)
+    supplied = _supplied_memory(tool_context)
+    hushh_id = (os.getenv("HUSSH_ID") or "").strip()
     try:
         # Read again on each call, so a fact forgotten during the conversation is gone from it.
+        # It also has what the turn's text cannot say: first-saved days and uploaded file names.
         document = await read_memory_document(
             await asyncio.to_thread(_resolve_log),
-            hushh_id=(os.getenv("HUSSH_ID") or "").strip(),
+            hushh_id=hushh_id,
             owner_user_id=owner,
         )
     except Exception as exc:  # noqa: BLE001 - the conversation continues without the lookup
         logger.warning("memory_pages.unavailable kind=%s", type(exc).__name__)
+        if supplied:
+            return await execute_pod_wiki_tool(MemoryDocumentPages(supplied), name, args)
         return _envelope("unavailable", code="memory_unavailable")
-    if document is None or not document.markdown:
+    stored = document.markdown if document else None
+    text = supplied or stored
+    if not text:
         return _envelope("absent", code="memory_not_supplied")
-    return await execute_pod_wiki_tool(MemoryDocumentPages(document.markdown), name, args)
+    # An empty copy proves nothing: the app also clears it when a save is refused.
+    if supplied and stored:
+        fence = get_cached_deletion_fence(owner_user_id=owner, hushh_id=hushh_id)
+        if fence is not None and not fence.unreadable:
+            text = await asyncio.to_thread(_without_forgotten, supplied, stored, fence.matches_text)
+    known = (document.uploads, document.first_saved) if document else ()
+    return await execute_pod_wiki_tool(MemoryDocumentPages(text, *known), name, args)
 
 
 async def search_wiki(query: str, tool_context: ToolContext, limit: int = 5) -> dict[str, Any]:

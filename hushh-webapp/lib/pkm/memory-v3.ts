@@ -32,7 +32,9 @@ export type MemoryV3Claim = {
   /** The uploaded file it came from. */
   source_id?: string;
 };
-export type MemoryV3Upload = { name: string; added_at: string };
+export type MemoryV3Upload = { name: string; added_at: string;
+  /** UTC time One first wrote the file up. Older entries have only the date. */
+  compiled_at?: string };
 export type MemoryV3Index = {
   schema_version: typeof MEMORY_V3_SCHEMA;
   /** By fact id. */
@@ -107,7 +109,8 @@ export async function reconcileMemoryV3(params: {
   const claims = Object.fromEntries([...after.keys()].map((id): [string, MemoryV3Claim] => [id, known[id] ??
     (before.has(id) ? { observed_at: before.get(id)!, source: "app" } : { observed_at: today, source: params.source, ...(uploadId ? { source_id: uploadId } : {}) })]));
   const cited = new Set(Object.values(claims).map((claim) => claim.source_id));
-  const uploads = { ...(uploadId ? { [uploadId]: { name: uploadName(params.upload!.name), added_at: today } } : {}), ...previous?.sources };
+  const uploads = { ...(uploadId ? { [uploadId]: { name: uploadName(params.upload!.name), added_at: today,
+    compiled_at: (params.now ?? new Date()).toISOString() } } : {}), ...previous?.sources };
   // Once nothing from a file is left, its name goes too.
   const sources = Object.fromEntries(Object.entries(uploads).filter(([id]) => cited.has(id)));
   const tombstones = [...new Set([...Object.keys(known), ...before.keys(), ...(previous?.tombstones ?? [])])]
@@ -123,6 +126,35 @@ export async function uploadsCitedBy(index: unknown, body: string): Promise<stri
   if (!known || !Object.keys(known.sources).length) return [];
   const ids = await Promise.all(pageStatements(body).map(memoryClaimId));
   return [...new Set(ids.flatMap((id) => known.sources[known.claims[id]?.source_id ?? ""]?.name ?? []))];
+}
+
+/** What the agent is told about facts beyond their text: fact ids, days and file names, never a file or its text. */
+export type MemoryProvenance = {
+  uploads: { name: string; compiledAt: string; factIds: string[] }[];
+  /** The day (YYYY-MM-DD) each fact was first saved, by fact id. */
+  firstSaved: Record<string, string>;
+};
+/** The agent's own limits (`pod_memory_document.py`). */
+const MAX_UPLOADS_SENT = 200;
+const MAX_UPLOAD_FACT_IDS_SENT = 4_000;
+const MAX_FIRST_SAVED_SENT = 10_000;
+
+export function memoryProvenance(index: unknown): MemoryProvenance | undefined {
+  const known = readMemoryV3(index);
+  if (!known) return undefined;
+  const facts = new Map<string, string[]>();
+  for (const [id, claim] of Object.entries(known.claims)) {
+    if (claim.source_id && known.sources[claim.source_id])
+      facts.set(claim.source_id, [...(facts.get(claim.source_id) ?? []), id]);
+  }
+  const uploads = [...facts].slice(0, MAX_UPLOADS_SENT).map(([id, factIds]) => {
+    const { name, added_at, compiled_at } = known.sources[id]!;
+    return { name, compiledAt: compiled_at ?? added_at, factIds: factIds.sort().slice(0, MAX_UPLOAD_FACT_IDS_SENT) };
+  });
+  // Sorted, so the same facts always make the same message.
+  const firstSaved = Object.fromEntries(Object.entries(known.claims).map(([id, claim]) => [id, claim.observed_at] as const)
+    .sort(([a], [b]) => (a < b ? -1 : 1)).slice(0, MAX_FIRST_SAVED_SENT));
+  return { uploads, firstSaved };
 }
 
 /** About 2,000 tokens. One reads memory.md on every message, so details live on topic pages. */

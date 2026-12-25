@@ -24,7 +24,7 @@ import { readLabelledSoulFacts, soulFactKey } from "@/lib/pkm/soul-labelled-fact
 import type { PwmClaim } from "@/lib/services/world-model-decision-service";
 import { emptyMemoryV2, hasStylePageV2, isMemoryV2Blank, isMemoryV2Markdown, MEMORY_V2_SCHEMA, onlyAddsTo, parseMemoryV2, pushMemoryV2Revision, readMemoryV2Revisions, repairMemoryV2, serializeMemoryV2, stampMemoryV2, withStylePageV2, type MemoryV2Revision } from "@/lib/pkm/memory-v2";
 import { MEMORY_V2_SLOT } from "@/lib/pkm/memory-slot";
-import { MEMORY_V3_SLOT, reconcileMemoryV3, uploadsCitedBy, type MemoryV3SourceKind } from "@/lib/pkm/memory-v3";
+import { MEMORY_V3_SLOT, memoryProvenance, reconcileMemoryV3, uploadsCitedBy, type MemoryProvenance, type MemoryV3SourceKind } from "@/lib/pkm/memory-v3";
 import { noteStoredMemoryV2, resolveMemoryFormat } from "@/lib/pkm/memory-format";
 
 export const MARKDOWN_MEMORY_DOMAIN = "one_memory";
@@ -222,6 +222,15 @@ const ASK_BEFORE_SAVING_KEY = "_ask_before_saving";
 const askBeforeSaving = new Map<string, boolean>();
 export const asksBeforeSavingMemory = (userId: string): boolean => askBeforeSaving.get(userId) ?? false;
 
+/** When today's facts were first saved and which uploaded files they came from, as last read or saved. */
+const provenanceByOwner = new Map<string, MemoryProvenance>();
+export const peekMemoryProvenance = (userId: string): MemoryProvenance | undefined => provenanceByOwner.get(userId);
+const noteProvenance = (userId: string, data: unknown) => {
+  const index = record(data)[MEMORY_V3_SLOT];
+  const known = memoryProvenance(index);
+  if (known) provenanceByOwner.set(userId, known);
+};
+
 type StoredDocument = NonNullable<ReturnType<typeof readStoredDocument>>;
 
 /**
@@ -233,6 +242,7 @@ type StoredDocument = NonNullable<ReturnType<typeof readStoredDocument>>;
 async function openStoredDocument(userId: string, data: unknown): Promise<StoredDocument | null> {
   const root = record(data);
   askBeforeSaving.set(userId, root[ASK_BEFORE_SAVING_KEY] === true);
+  noteProvenance(userId, root);
   const slot = record(root[MEMORY_V2_SLOT]);
   if (typeof slot.markdown === "string") {
     noteStoredMemoryV2(userId);
@@ -340,7 +350,7 @@ async function blankDocument(userId: string): Promise<string> {
 function copyToSandbox(userId: string, markdown: string, updatedAt: string): void {
   if (!isMemoryV2Markdown(markdown)) return;
   void import("@/lib/services/pod-memory-document-sync")
-    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown, updatedAt }))
+    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown, updatedAt, provenance: peekMemoryProvenance(userId) }))
     .catch(() => undefined);
 }
 
@@ -790,6 +800,7 @@ export async function appendMarkdownMemoryFacts(params: {
   let kycIntakeCompletedAt: string | null = null;
   let sourceSummaries: SourceSummaries = {};
   let deletedFactLabels = peekMarkdownMemory(params.userId)?.deletedFactLabels ?? [];
+  let writtenFields: Record<string, unknown> = {};
   let pwmClaims = peekMarkdownMemory(params.userId)?.pwmClaims ?? {};
   let chatMemoryCheckpoint: ChatMemoryCheckpoint | undefined =
     peekMarkdownMemory(params.userId)?.chatMemoryCheckpoint;
@@ -821,12 +832,13 @@ export async function appendMarkdownMemoryFacts(params: {
       saved = appended.saved;
       const updatedAt = new Date().toISOString();
       kycIntakeCompletedAt = stored?.kycIntakeCompletedAt ?? (params.completeKycIntake ? updatedAt : null);
+      writtenFields = await storedDocumentFields(context.currentDomainData, { markdown: appended.markdown, sourceSummaries,
+        ...(isMemoryV2Markdown(appended.markdown) ? { checkpoint: stored?.chatMemoryCheckpoint } : {}), updatedAt });
       return {
         domainData: {
           ...record(context.currentDomainData),
           schema_version: MARKDOWN_MEMORY_SCHEMA,
-          ...await storedDocumentFields(context.currentDomainData, { markdown: appended.markdown, sourceSummaries,
-            ...(isMemoryV2Markdown(appended.markdown) ? { checkpoint: stored?.chatMemoryCheckpoint } : {}), updatedAt }),
+          ...writtenFields,
           _deleted_fact_labels: deletedFactLabels,
           updated_at: updatedAt,
           ...(kycIntakeCompletedAt ? { _kyc_intake_completed_at: kycIntakeCompletedAt } : {}),
@@ -845,6 +857,7 @@ export async function appendMarkdownMemoryFacts(params: {
     return { success: false, saved: 0, markdown: null, message: result.message };
   }
   if (mayPublish() && !result.idempotentReplay) {
+    noteProvenance(params.userId, writtenFields);
     const pending = applyPendingMemory(writtenMarkdown, sourceSummaries,
       (syncQueues.get(params.userId)?.jobs ?? []).filter(job => !params.idempotencyScope || job.idempotencyScope !== params.idempotencyScope));
     cacheDocument({
@@ -1314,6 +1327,7 @@ async function replaceMarkdownMemory(params: {
     if (queue.retries <= 3) void flushMarkdownMemory(params.userId, queue);
   };
   let conflict = false;
+  let writtenFields: Record<string, unknown> = {};
   let kycIntakeCompletedAt = local?.kycIntakeCompletedAt ?? null;
   let sourceSummaries = local?.sourceSummaries ?? {};
   let deletedFactLabels = local?.deletedFactLabels ?? [];
@@ -1353,10 +1367,11 @@ async function replaceMarkdownMemory(params: {
       const revisions = isMemoryV2Markdown(currentMarkdown) && currentMarkdown !== markdown
         ? pushMemoryV2Revision(priorRevisions, currentMarkdown, params.revisionReason ?? "update")
         : readMemoryV2Revisions(priorRevisions);
+      writtenFields = await storedDocumentFields(context.currentDomainData, { markdown, sourceSummaries,
+        checkpoint: chatMemoryCheckpoint, revisions, updatedAt, origin: originOf(params.revisionReason), upload: params.upload });
       return {
         domainData: { ...context.currentDomainData, schema_version: MARKDOWN_MEMORY_SCHEMA,
-          ...await storedDocumentFields(context.currentDomainData, { markdown, sourceSummaries, checkpoint: chatMemoryCheckpoint, revisions, updatedAt,
-            origin: originOf(params.revisionReason), upload: params.upload }),
+          ...writtenFields,
           _deleted_fact_labels: deletedFactLabels, updated_at: updatedAt,
           ...(Object.keys(pwmClaims).length ? { _pwm_claims: pwmClaims } : {}) },
         summary: { schema_version: MARKDOWN_MEMORY_SCHEMA, storage_mode: "encrypted_markdown", character_count: markdown.length, updated_at: updatedAt },
@@ -1370,6 +1385,7 @@ async function replaceMarkdownMemory(params: {
   if (!result.success) { releaseQueue(); return { success: false, message: result.message }; }
   try { await params.beforeEffect(); } catch (error) { releaseQueue(); throw error; }
   if (!isVaultSessionEpochCurrent(epoch)) { releaseQueue(); return { success: false, message: "Unlock your vault to reopen memory.md." }; }
+  noteProvenance(params.userId, writtenFields);
   const pending = applyPendingMemory(markdown, sourceSummaries, queue.jobs);
   cacheDocument({ userId: params.userId, markdown: pending.markdown, verbatimMarkdown: true, sourceSummaries: pending.sourceSummaries, deletedFactLabels, pwmClaims, chatMemoryCheckpoint, updatedAt: result.updatedAt ?? new Date().toISOString(), dataVersion: result.dataVersion, persisted: true, syncStatus: syncStatus(params.userId),
     kycIntakeCompletedAt: queue.jobs.some(job => job.completeKycIntake)
@@ -1443,8 +1459,8 @@ export function clearMarkdownMemory(userId?: string): void {
     if (userId && userId !== ownerId) continue;
     observer.unsubscribe(); observers.delete(ownerId);
   }
-  if (userId) { cache.delete(userId); askBeforeSaving.delete(userId); }
-  else { cache.clear(); askBeforeSaving.clear(); }
+  if (userId) { cache.delete(userId); askBeforeSaving.delete(userId); provenanceByOwner.delete(userId); }
+  else { cache.clear(); askBeforeSaving.clear(); provenanceByOwner.clear(); }
   if (userId) notifyMemory(userId);
   else listeners.forEach((_entries, ownerId) => notifyMemory(ownerId));
 }

@@ -145,15 +145,6 @@ def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
             assert forbidden not in lowered
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Budget regression reported for a product decision: the typed-chat Layer 2 "
-        "admissions block measures 4,662 chars against the 4,500 budget (finance 672, "
-        "mail 1,062, drive 759, spending 435, live mirror 740, core files 865). Every "
-        "clause is pinned by a CI-gated test, so trimming needs the owning lanes."
-    ),
-)
 def test_layer_two_context_stays_within_its_budget() -> None:
     ctx = SimpleNamespace(
         state={
@@ -817,3 +808,27 @@ def test_life_news_rule_reaches_typed_chat_once_and_never_voice() -> None:
 def test_life_news_rule_stays_short() -> None:
     # Every typed message pays for this text.
     assert 0 < len(_LIFE_NEWS_FOLLOW_UP_RULE) <= 1_200
+
+
+def test_finance_card_names_reach_the_model_through_the_card_tool():
+    """The finance cue names the card tool; the tool's description carries the names."""
+    from typing import get_args
+
+    from hushh_mcp.one_adk import finance_a2ui, morphy_a2ui_toolset
+
+    names = {n for n in get_args(morphy_a2ui_toolset.SemanticSurfaceComponent)}
+    assert {
+        "SavedPortfolio",
+        "PlaidCashFlow",
+        "MarketSnapshot",
+        "FinanceStockPreview",
+        "FinancePortfolioUpload",
+        "FinancePortfolioPicker",
+        "FinancePlaidConnection",
+        "FinanceShareProposal",
+    } <= names
+    description = morphy_a2ui_toolset.send_a2ui_json_to_client.__doc__ or ""
+    assert [n for n in sorted(names) if n not in description] == []
+    assert {n for n in names if n.startswith("Finance")} <= set(
+        get_args(finance_a2ui.FinanceComponent)
+    )
