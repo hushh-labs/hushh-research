@@ -212,7 +212,6 @@ def test_production_tripwire_matches_committed_policy() -> None:
     assert policy["authorization"]["owner_ring_ceiling_users"] == [
         "ankitkumarsingh1702",
         "kushaltrivedi5",
-        "msainani",
     ]
     assert policy["authorization"]["owner_ring_teams"] == [
         "pipeline-editors",
@@ -227,20 +226,21 @@ def test_production_dispatch_accepts_only_the_approved_operators() -> None:
     from github_team_authority import project_policy, TEAM_IDS
     root = Path(__file__).resolve().parents[2]
     saved = json.loads((root / "config/ci-governance.json").read_text())
-    members = {slug: ["ankitkumarsingh1702", "kushaltrivedi5", "msainani"] for slug in TEAM_IDS}
-    for operator in ("kushaltrivedi5", "msainani"):
+    members = {slug: ["ankitkumarsingh1702", "kushaltrivedi5"] for slug in TEAM_IDS}
+    for operator in ("ankitkumarsingh1702", "kushaltrivedi5"):
         members["deploy-production"] = [operator]
         current = project_policy(saved, members)
         assert current["main"]["merge_users"] == [operator]
         assert current["production"]["manual_dispatch_users"] == [operator]
         assert saved["production"]["manual_dispatch_users"] == []
-    members["deploy-production"] = ["unapproved-deployer"]
-    try:
-        project_policy(saved, members)
-    except Refused as exc:
-        assert "Owner/production team authority exceeds committed ceiling" in str(exc)
-    else:
-        raise AssertionError("unapproved production deployer bypassed committed ceiling")
+    for unapproved in ("msainani", "unapproved-deployer"):
+        members["deploy-production"] = [unapproved]
+        try:
+            project_policy(saved, members)
+        except Refused as exc:
+            assert "Owner/production team authority exceeds committed ceiling" in str(exc)
+        else:
+            raise AssertionError("unapproved production deployer bypassed committed ceiling")
 
 
 def _validate_capacity_trigger(event_name: str, event: dict, *, actor: str = "kushaltrivedi5", ref: str = "main", action: str = "",
