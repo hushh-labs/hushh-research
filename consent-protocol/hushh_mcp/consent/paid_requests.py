@@ -7,7 +7,7 @@ canonical consent and commercial accounting in the caller's locked transaction.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, cast
 
 from hushh_mcp.consent.paid_admission import _metadata, _request_lock, is_paid_grant
 
@@ -388,7 +388,7 @@ async def end_paid_purchase(
     if row["status"] in {"revoked", "expired", "failed"}:
         # Repeating an ended purchase also clears a copy left by an older release.
         await delete_purchase_export(connection, owner_user_id=owner_user_id, request_id=request_id)
-        return public(row)
+        return cast(dict[str, Any], public(row))
     now = await connection.fetchval("SELECT clock_timestamp()")
     if not as_owner and row["status"] == "staged" and now >= row["activation_at"]:
         raise ValueError("buyer_cancellation_after_activation_denied")
@@ -398,7 +398,7 @@ async def end_paid_purchase(
     )
     await delete_purchase_export(connection, owner_user_id=owner_user_id, request_id=request_id)
     await _record_purchase_end(connection, row, purchase_id, as_owner)
-    return result
+    return cast(dict[str, Any], result)
 
 
 async def end_owner_paid_purchases(owner_user_id: str, *, connection: Any = None) -> int:
