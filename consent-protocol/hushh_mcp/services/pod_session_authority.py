@@ -279,8 +279,9 @@ class PodSessionAuthority:
     def environment(self) -> str:
         return self._environment
 
-    async def require_held(self) -> None:
-        state = await self._lease.state()
+    async def require_held(self, *, force: bool = False) -> None:
+        """``force`` asks storage now. Otherwise an answer up to a lease old will do."""
+        state = await self._lease.state(force=force)
         if state == "held":
             return
         raise PodSessionRefused(
