@@ -5250,7 +5250,7 @@ function ProfilePageContent({
             continueAccountDeletion={cloudCleanupProvider === "gcp"}
             onUnlock={() => { setShowDeleteConfirm(false); requestVaultUnlock("delete_account"); }}
             onFinish={handleDeleteAccount} onLeave={handleSignOut} /> : null}
-          <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
+          <AlertDialogFooter className="flex-col-reverse gap-2 !border-t-0 sm:flex-row">
             <AlertDialogCancel
               size="action"
               disabled={isDeleting}
@@ -5288,7 +5288,7 @@ function ProfilePageContent({
               {resetDialogDescription}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
+          <AlertDialogFooter className="flex-col-reverse gap-2 !border-t-0 sm:flex-row">
             <AlertDialogCancel
               size="action"
               disabled={isResetting}

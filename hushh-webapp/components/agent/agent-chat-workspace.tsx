@@ -327,6 +327,10 @@ import {
   mergeScopeItems,
 } from "@/lib/consent/consent-scope-items";
 import { EmailDraftCard, type GmailDraftSaveState } from "@/components/agent/email-draft-card";
+import { dropKeptEmailDraft, isKeptEmailSending, KEPT_EMAIL_NOT_NOTED, keepEmailDraft, keptEmailNeverLeft, keptEmailDraftVersion, markKeptEmailPrepared,
+  onKeptEmailOfferedAgain, readKeptEmailDraft, settleKeptEmailSend, startKeptEmailSend,
+  type KeptEmailDraft, type KeptEmailDraftChat } from "@/lib/chat/kept-email-draft";
+import { scheduleMissing } from "@/components/agent/email-draft-delivery";
 import { type EmailDraftPrimaryAction, type GmailSendReadiness } from "@/lib/agent/email-draft-tool-result";
 import {
   AgentCalendarProposalCard,
@@ -805,7 +809,7 @@ import {
   forgetPendingEmailSendAction,
   pendingEmailSendActionIds,
   rememberPendingEmailSendAction,
-  type EmailDeliveryError,
+  EmailDeliveryError,
   type EmailDraft,
 } from "@/lib/services/email-delivery-service";
 import {
@@ -2875,9 +2879,77 @@ export function AgentChatWorkspace({
     sourceBound: boolean;
     envelope: { to: string; subject: string } | null;
   } | null>(null);
-  const handleEmailDraftChange = useCallback((draft: EmailDraft) => {
+  const keptEmailDraft = useCallback((draft: EmailDraft): { chat: KeptEmailDraftChat; value: KeptEmailDraft } | null => {
+    const conversationId = conversationIdRef.current;
+    // A reply built from consented vault details stays in memory only.
+    if (!applicationOwnerId || !conversationId || gmailKycEmailDraftWorkflowId || draft.sourceWorkflowId) return null;
+    return {
+      chat: { ownerId: applicationOwnerId, vaultKey: vaultKeyRef.current, conversationId },
+      value: { draft, instruction: emailDraftInstruction, options: emailDraftOptions,
+        replyTo: (draft.sourceMailRef && mailReplyBindings.source(draft.sourceMailRef)) || undefined },
+    };
+  }, [applicationOwnerId, emailDraftInstruction, emailDraftOptions, gmailKycEmailDraftWorkflowId, mailReplyBindings]);
+  const handleEmailDraftChange = useCallback((draft: EmailDraft, handled = false) => {
     emailDraftCardValueRef.current = draft;
-  }, []);
+    const kept = keptEmailDraft(draft);
+    if (!kept) return;
+    if (handled) dropKeptEmailDraft(kept.chat.ownerId, kept.chat.conversationId);
+    else keepEmailDraft(kept.chat, kept.value);
+  }, [keptEmailDraft]);
+  // The chat whose kept draft was looked up in this unlock. A read that a token renewal cut off runs again.
+  const checkedEmailDraftRef = useRef<string | null>(null);
+  const emailDeliveryAuthRef = useRef<(scope: typeof emailScopeRef.current) =>
+    Promise<{ firebaseIdToken: string; vaultOwnerToken: string } | null>>(async () => null);
+  const reopenKeptEmailDraft = useCallback(async (conversationId: string) => {
+    if (!applicationOwnerId) return;
+    const scope = emailScopeRef.current;
+    const lookup = `${unlockSessionRef.current.id}:${conversationId}`;
+    const version = keptEmailDraftVersion(applicationOwnerId, conversationId);
+    // A read that ends after the vault locks must not show what it decrypted.
+    const isCurrent = () => emailScopeRef.current === scope && isVaultSessionEpochCurrent(scope.epoch) &&
+      workspaceOwnerIdRef.current === applicationOwnerId && conversationIdRef.current === conversationId &&
+      !emailDraftCardValueRef.current && keptEmailDraftVersion(applicationOwnerId, conversationId) === version;
+    const kept = await readKeptEmailDraft({ ownerId: applicationOwnerId, vaultKey: vaultKeyRef.current, conversationId });
+    if (!isCurrent()) return;
+    const isSending = isKeptEmailSending(applicationOwnerId, conversationId);
+    if (kept?.actionId && !isSending && !keptEmailNeverLeft(kept.actionId)) {
+      // This email may have gone out. Only a send that surely failed gives it back.
+      const auth = await emailDeliveryAuthRef.current(scope).catch(() => null);
+      const state = auth && isCurrent()
+        ? await EmailDeliveryService.sendStatus({ ...auth, actionId: kept.actionId }).then((found) => found.state, (error) =>
+          kept.scheduling && scheduleMissing(error, kept.scheduling) ? "failed" : null)
+        : null;
+      if (!isCurrent()) return;
+      if (state === "sent" || state === "scheduled") dropKeptEmailDraft(applicationOwnerId, conversationId, version);
+      if (!state || !["failed", "expired", "cancelled"].includes(state)) return;
+    }
+    checkedEmailDraftRef.current = lookup;
+    if (!kept || isSending) return;
+    const { draft, replyTo } = kept;
+    if (replyTo && draft.sourceMailRef) {
+      // Already due, so it is renewed before it can be sent.
+      mailReplyBindings.register({ ownerId: applicationOwnerId, ...replyTo, issuedAtMs: 0,
+        reply: { sourceMailRef: draft.sourceMailRef, to: draft.to, subject: draft.subject, expiresInSeconds: 0 } });
+    }
+    emailDraftCardValueRef.current = draft;
+    setGmailKycReplyRequest(null);
+    setGmailKycEmailDraftWorkflowId(null);
+    setGmailKycEmailDraftEnvelope(null);
+    setEmailDraftGmailSend(null);
+    setEmailDraftInstruction(kept.instruction);
+    setEmailDraftInitialValue(draft);
+    setEmailDraftOptions(kept.options);
+    setEmailDraftRevision((current) => current + 1);
+    setEmailDraftOpen(true);
+  }, [applicationOwnerId, mailReplyBindings]);
+  useEffect(() => {
+    if (conversationId && vaultKey && checkedEmailDraftRef.current !== `${unlockSession}:${conversationId}`) {
+      void reopenKeptEmailDraft(conversationId);
+    }
+  }, [conversationId, reopenKeptEmailDraft, unlockSession, vaultKey, vaultSessionEpoch]);
+  useEffect(() => onKeptEmailOfferedAgain((ownerId, id) => {
+    if (vaultKey && ownerId === applicationOwnerId && id === conversationIdRef.current) void reopenKeptEmailDraft(id);
+  }), [applicationOwnerId, reopenKeptEmailDraft, vaultKey]);
   const runAgentTurnRef = useRef<(
     text: string,
     options: AgentRunTurnOptions,
@@ -2890,6 +2962,13 @@ export function AgentChatWorkspace({
   >([]);
   const [emailDraftSaveState, setEmailDraftSaveState] = useState<GmailDraftSaveState>("idle");
   const emailDraftSaveStateRef = useRef<GmailDraftSaveState>("idle");
+  /** A schedule whose end is not known. Another draft must not take its place on the card. */
+  const emailScheduleOpenRef = useRef<string | null>(null);
+  const isEmailScheduleOpen = useCallback(() => {
+    if (!emailScheduleOpenRef.current) return false;
+    toast.info("Check whether your last email was scheduled, or cancel it, before you change it.");
+    return true;
+  }, []);
   const emailDraftSaveAttemptRef = useRef<string | null>(null);
   const emailDeliveryActionByAttemptRef = useRef<Map<string, {
     actionId: string; ownerId: string;
@@ -3737,6 +3816,7 @@ export function AgentChatWorkspace({
     }
     clearAgentPkmContext(applicationOwnerId ?? undefined);
     setEmailDraftOpen(false);
+    emailDraftCardValueRef.current = null;
     setEmailDraftInitialValue(null);
     setEmailDraftOptions({});
     setEmailDraftAnchorMessageId(null);
@@ -5443,12 +5523,17 @@ export function AgentChatWorkspace({
     },
   });
 
-  const closeEmailDraft = () => {
-    markChatCardAnswered(applicationOwnerId, emailDraftCardIdRef.current);
+  // A draft that a reload reopened belongs to the newest answer, so that answer must not offer it again.
+  const emailDraftCardId = () => emailDraftCardIdRef.current ??
+    messagesRef.current.findLast((message) => message.role === "assistant")?.actionCards
+      ?.find((card) => card.kind === "unavailable" && card.of === "mail")?.id ?? "";
+  const hideEmailDraft = () => {
+    markChatCardAnswered(applicationOwnerId, emailDraftCardId());
     emailDraftCardIdRef.current = null;
     // A retry can start before effects flush. Do not pass the retired draft to it.
     pendingEmailDraftFrameRef.current = null;
     emailDraftCardValueRef.current = null;
+    emailScheduleOpenRef.current = null;
     emailDraftSaveStateRef.current = "idle";
     emailDraftSaveAttemptRef.current = null;
     setEmailDraftSaveState("idle");
@@ -5525,6 +5610,7 @@ export function AgentChatWorkspace({
     if (!emailDraftOpen) {
       pendingEmailDraftFrameRef.current = null;
       emailDraftCardValueRef.current = null;
+      emailScheduleOpenRef.current = null;
       emailDraftSaveStateRef.current = "idle";
       emailDraftSaveAttemptRef.current = null;
       setEmailDraftSaveState("idle");
@@ -5535,6 +5621,11 @@ export function AgentChatWorkspace({
       envelope: emailDraftInitialValue?.sourceMailRef ? emailDraftInitialValue : gmailKycEmailDraftEnvelope,
     };
   }, [emailDraftOpen, emailDraftInitialValue, gmailKycEmailDraftEnvelope, gmailKycEmailDraftWorkflowId]);
+
+  const closeEmailDraft = () => {
+    if (applicationOwnerId && conversationIdRef.current) dropKeptEmailDraft(applicationOwnerId, conversationIdRef.current);
+    hideEmailDraft();
+  };
 
   const handleEmailSendStarted = (
     draft: EmailDraft,
@@ -5556,7 +5647,16 @@ export function AgentChatWorkspace({
           null,
       },
     ]);
-    closeEmailDraft();
+    const kept = keptEmailDraft(draft);
+    if (settled.status === "sending") {
+      if (kept) startKeptEmailSend(id, kept.chat, kept.value);
+    } else if (settled.status === "outcome_unknown") {
+      if (kept) keepEmailDraft(kept.chat, { ...kept.value, actionId: settled.actionId ?? undefined }, { now: true });
+    } else {
+      closeEmailDraft();
+      return id;
+    }
+    hideEmailDraft();
     return id;
   };
 
@@ -5896,6 +5996,9 @@ export function AgentChatWorkspace({
   const openGmailEmailDraftFromDirective = useCallback(
     (event: AgentChatToolEvent, assistantMessageId: string): boolean => {
       const sourceBoundReply = getGmailInformationRequestReplyPayload(event);
+      const threadReply = getGmailReplyDraftPayload(event);
+      const payload = getGmailEmailDraftPayload(event);
+      if ((sourceBoundReply || threadReply || payload) && isEmailScheduleOpen()) return true;
       if (sourceBoundReply) {
         if (!hasChatAccess) {
           if (user) setVaultDialogOpen(true);
@@ -5919,7 +6022,6 @@ export function AgentChatWorkspace({
         setEmailDraftOpen(true);
         return true;
       }
-      const threadReply = getGmailReplyDraftPayload(event);
       if (threadReply) {
         if (!hasChatAccess) {
           if (user) setVaultDialogOpen(true);
@@ -5951,7 +6053,6 @@ export function AgentChatWorkspace({
         setEmailDraftOpen(true);
         return true;
       }
-      const payload = getGmailEmailDraftPayload(event);
       if (!payload) return false;
       if (!hasChatAccess) {
         if (user) setVaultDialogOpen(true);
@@ -5982,11 +6083,11 @@ export function AgentChatWorkspace({
       setEmailDraftOpen(true);
       return true;
     },
-    [emailDraftInitialValue, emailDraftOpen, gmailKycEmailDraftWorkflowId, hasChatAccess, router, user],
+    [emailDraftInitialValue, emailDraftOpen, gmailKycEmailDraftWorkflowId, hasChatAccess, isEmailScheduleOpen, router, user],
   );
 
   const openPreparedGmailReview = (directive: SpecialistDirectiveEvent, assistantMessageId: string) =>
-    openPreparedEmailReview(directive, assistantMessageId, {
+    isEmailScheduleOpen() || openPreparedEmailReview(directive, assistantMessageId, {
       openDraft: emailDraftOpen ? emailDraftInitialValue : null,
       hasChatAccess, requireAccess: () => { if (user) setVaultDialogOpen(true); else router.push(ROUTES.LOGIN); },
       resetKyc: () => { setGmailKycReplyRequest(null); setGmailKycEmailDraftWorkflowId(null); setGmailKycEmailDraftEnvelope(null); },
@@ -6254,6 +6355,10 @@ export function AgentChatWorkspace({
         else router.push(ROUTES.LOGIN);
         return;
       }
+      if (isEmailScheduleOpen()) {
+        consumedHandoffIdRef.current = null;
+        return;
+      }
       const card = mailHandoffCard(handoff.mailCompose, applicationOwnerId);
       if (!card) {
         consumeHandoff(handoff.id);
@@ -6267,6 +6372,9 @@ export function AgentChatWorkspace({
       if (card.binding) mailReplyBindings.register(card.binding);
       setEmailDraftInstruction(card.instruction);
       setEmailDraftInitialValue(card.draft);
+      emailDraftCardValueRef.current = card.draft;
+      setEmailDraftOptions({});
+      setEmailDraftRevision((current) => current + 1);
       setEmailDraftAutoDraft(false);
       setEmailDraftGmailSend(null);
       setEmailDraftAnchorMessageId(null);
@@ -6361,6 +6469,7 @@ export function AgentChatWorkspace({
     user,
     vaultKey,
     vaultOwnerToken,
+    isEmailScheduleOpen,
   ]);
 
   useEffect(() => {
@@ -7495,9 +7604,12 @@ export function AgentChatWorkspace({
       setWalletWidgets([]);
       setPendingSpecialistDirective(null);
       setSpecialistBusy(false);
+      emailDraftCardValueRef.current = null;
+      await reopenKeptEmailDraft(nextConversationId);
       return restored;
     },
     [
+      reopenKeptEmailDraft,
       dropPendingAppAction,
       clearTranscriptProgrammaticScroll,
       restoreHistoryConversation,
@@ -8338,6 +8450,7 @@ export function AgentChatWorkspace({
         useOneConversationSession.getState().forgetComposerDraft(owner.userId, targetConversationId);
         // Fence any pre-delete list/transcript read before warming again.
         clearAgentChatHistoryCache(owner.userId, { includeDevice: true });
+        dropKeptEmailDraft(owner.userId, targetConversationId);
         if (conversationIdRef.current === targetConversationId) {
           handleHistoryDrawerOpenChange(false);
           handleCreateNewChat({
@@ -12731,7 +12844,8 @@ export function AgentChatWorkspace({
             if (isSilentMemoryToolEvent(toolEvent)) return;
             const opened = openGmailEmailDraftFromDirective(toolEvent, assistantMessageId);
             if (opened) {
-              emailDraftCardIdRef.current = toolEvent.callId;
+              // An email still being scheduled keeps its place, so its end must not answer this card.
+              if (!emailScheduleOpenRef.current) emailDraftCardIdRef.current = toolEvent.callId;
               // The draft's words stay on the draft. The answer only remembers that it opened one.
               receiveCard({ id: toolEvent.callId, kind: "unavailable", of: "mail" });
             }
@@ -16584,8 +16698,15 @@ export function AgentChatWorkspace({
           onRequireVault={() => { if (isDraftScopeCurrent()) setVaultDialogOpen(true); }}
           onDismiss={closeEmailDraft}
           onSendStarted={handleEmailSendStarted}
-          onSent={(attemptId) => { if (isDraftScopeCurrent()) handleEmailSent(attemptId); }}
-          onSendFailed={(error, attemptId) => { if (isDraftScopeCurrent()) handleEmailSendFailed(error, attemptId); }}
+          onSent={(attemptId) => {
+            settleKeptEmailSend(attemptId, "sent");
+            if (isDraftScopeCurrent()) handleEmailSent(attemptId);
+          }}
+          onSendFailed={(error, attemptId) => {
+            settleKeptEmailSend(attemptId, error.code === "EMAIL_ACTION_OUTCOME_UNKNOWN" ? "unknown" : "failed",
+              !isDraftScopeCurrent());
+            if (isDraftScopeCurrent()) handleEmailSendFailed(error, attemptId);
+          }}
           onSaveStateChange={(state, attemptId) => {
             if (!isDraftScopeCurrent() ||
               retryPresentationRef.current.emailDraftMessageId !== draftAnchorId) return;
@@ -16594,7 +16715,27 @@ export function AgentChatWorkspace({
             emailDraftSaveStateRef.current = state;
             setEmailDraftSaveState(state);
           }}
-          onDeliveryPrepared={(actionId, attemptId) => {
+          onDeliveryStart={async (draft, actionId, askedAt) => {
+            // A newer answer may offer another draft before this one ends.
+            emailDraftCardIdRef.current = emailDraftCardId();
+            emailScheduleOpenRef.current = actionId;
+            const finish = (outcome: "sent" | "failed" | "unknown") => {
+              if (outcome !== "unknown" && emailScheduleOpenRef.current === actionId) emailScheduleOpenRef.current = null;
+              settleKeptEmailSend(actionId, outcome, !isDraftScopeCurrent());
+            };
+            const kept = keptEmailDraft(draft);
+            if (!kept) return finish;
+            startKeptEmailSend(actionId, kept.chat, kept.value);
+            if (!(await markKeptEmailPrepared(actionId, actionId, askedAt))) {
+              finish("failed");
+              throw new EmailDeliveryError(KEPT_EMAIL_NOT_NOTED, 403);
+            }
+            return finish;
+          }}
+          onDeliveryPrepared={async (actionId, attemptId) => {
+            if (attemptId && !(await markKeptEmailPrepared(attemptId, actionId))) {
+              throw new EmailDeliveryError(KEPT_EMAIL_NOT_NOTED, 403);
+            }
             if (isDraftScopeCurrent()) handleEmailDeliveryPrepared(actionId, attemptId);
           }}
           sourceBoundEnvelope={sourceMailRef ? replyEnvelope : gmailKycEmailDraftEnvelope}
@@ -16646,7 +16787,7 @@ export function AgentChatWorkspace({
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Keep writing</AlertDialogCancel>
-              <AlertDialogAction onClick={() => router.push(ROUTES.GMAIL)}>Leave</AlertDialogAction>
+              <AlertDialogAction onClick={() => { closeEmailDraft(); router.push(ROUTES.GMAIL); }}>Leave</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
@@ -17950,6 +18091,7 @@ export function AgentChatWorkspace({
     if (!isCurrent() || !firebaseIdToken || getVaultOwnerToken() !== currentVaultOwnerToken) return null;
     return { firebaseIdToken, vaultOwnerToken: currentVaultOwnerToken };
   };
+  emailDeliveryAuthRef.current = getEmailDeliveryAuth;
 
   const checkEmailDeliveryStatus = async (item: EmailDeliveryHistoryItem) => {
     const scope = emailScopeRef.current;
@@ -17969,7 +18111,10 @@ export function AgentChatWorkspace({
       const result = await EmailDeliveryService.sendStatus({ ...auth, actionId });
       if (!isCurrent()) return;
       const terminal = ["sent", "failed", "expired", "cancelled"].includes(result.state);
-      if (terminal) forgetPendingEmailSendAction(ownerId, actionId);
+      if (terminal) {
+        forgetPendingEmailSendAction(ownerId, actionId);
+        if (conversationIdRef.current) void reopenKeptEmailDraft(conversationIdRef.current);
+      }
       setEmailDeliveryHistory((current) => current.map((entry) =>
         entry.actionId === actionId
           ? {

@@ -715,9 +715,9 @@ def _mail_ordinal_drilldown_tool(tool: Any, args: dict | None, context: Any) -> 
     - Only the exact application-owned ``gmail_read_thread`` or ``gmail_read_attachment``
       function is admitted.
     - For ``gmail_read_thread``, ``query`` MUST be empty and ``ordinals`` MUST be a
-      non-empty list of 1..25 integers referencing only messages already offered in
+      non-empty list of 1..50 integers referencing only messages already offered in
       ``STATE_MAIL_READ_OFFER``.
-    - For ``gmail_read_attachment``, ``ordinal`` MUST be an integer in 1..25 referencing
+    - For ``gmail_read_attachment``, ``ordinal`` MUST be an integer in 1..50 referencing
       an offered message.
     - Allowed at most once per invocation (enforced via ``STATE_MAIL_DRILLDOWN_USED``).
     """
@@ -737,7 +737,7 @@ def _mail_ordinal_drilldown_tool(tool: Any, args: dict | None, context: Any) -> 
         return True
     if tool_name == "gmail_read_attachment":
         ordinal = args.get("ordinal")
-        return type(ordinal) is int and 1 <= ordinal <= 25
+        return type(ordinal) is int and 1 <= ordinal <= 50
     raw_query = args.get("query")
     if isinstance(raw_query, str) and raw_query.strip():
         return False
@@ -747,7 +747,7 @@ def _mail_ordinal_drilldown_tool(tool: Any, args: dict | None, context: Any) -> 
     return (
         isinstance(ordinals, list)
         and 1 <= len(ordinals) <= 5
-        and all(type(item) is int and 1 <= item <= 25 for item in ordinals)
+        and all(type(item) is int and 1 <= item <= 50 for item in ordinals)
     )
 
 

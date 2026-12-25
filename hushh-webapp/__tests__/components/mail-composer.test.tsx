@@ -59,6 +59,14 @@ beforeEach(() => {
 afterEach(() => { cleanup(); for (const mock of [...Object.values(mail), ...Object.values(delivery), ...Object.values(drafts)]) mock.mockReset(); vi.clearAllMocks(); window.sessionStorage.clear(); });
 
 describe("a reply", () => {
+  it("names the sending address for one mailbox only when asked to", () => {
+    const page = render(<MailComposer request={{ kind: "new", box: work }} boxes={[work]} onClose={onClose} />);
+    expect(screen.queryByLabelText("From")).toBeNull();
+    page.unmount();
+    render(<MailComposer request={{ kind: "new", box: work }} boxes={[work]} onClose={onClose} showSender />);
+    expect(screen.getByLabelText("From")).toHaveTextContent(work.address);
+  });
+
   it("opens with its recipient and subject, an empty message ready to type in, and asks no model", async () => {
     show();
     // One line each, with the whole text in them: nothing below moves when a long one arrives.

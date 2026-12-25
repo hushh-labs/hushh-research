@@ -1,0 +1,32 @@
+/* The Follow-ups list and one request, inside the Insights frame, so they read the same colours. */
+.tasks { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-radius: 18px; background: var(--ins-card); overflow: hidden; box-shadow: 0 2px 10px rgb(15 23 42 / .035); }
+.task { display: grid; gap: 4px; padding: 16px; }
+.task + .task { border-top: 1px solid var(--ins-line); }
+.eyebrow, .source { margin: 0; font-size: 12px; line-height: 17px; color: var(--ins-muted); overflow-wrap: anywhere; }
+.title { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.link {
+  display: inline-flex; align-items: center; justify-self: start; gap: 2px; min-height: 32px; max-width: 100%; padding: 0;
+  border: 0; border-radius: 8px; background: none; color: var(--ins-blue); font: inherit; font-size: 12px; line-height: 17px;
+  font-weight: 600; text-align: start; cursor: pointer; overflow-wrap: anywhere;
+}
+.link svg { flex: none; }
+/* With room to spare, a row's buttons sit beside what they act on. */
+@media (min-width: 768px) {
+  .task { grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; }
+  .task > :not(.actions) { grid-column: 1; }
+  .task > .actions { grid-column: 2; grid-row: 1 / span 3; align-self: center; margin-top: 0; }
+}
+.link:focus-visible { outline: 2px solid var(--ins-blue); outline-offset: 2px; }
+.actions, .detailActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.detailActions { margin-top: 4px; }
+
+.detail { display: grid; gap: 10px; min-width: 0; }
+.detail > * { min-width: 0; }
+/* The title is centred between equal gutters, and only the two lines beside the close button step aside for it. */
+.detail > .detailTitle { padding-inline: 36px; margin-block-end: 4px; text-align: center; }
+.detail > .detailTitle + .source { padding-inline-end: 36px; }
+.detailTitle { margin: 0; font-size: 16px; line-height: 22px; font-weight: 700; overflow-wrap: anywhere; }
+.quote { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--ins-soft); font-size: 14px; line-height: 21px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.note { margin: 0; font-size: 12px; line-height: 18px; color: var(--ins-muted); overflow-wrap: anywhere; }
+.sendBy { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.links { display: flex; flex-wrap: wrap; column-gap: 16px; }

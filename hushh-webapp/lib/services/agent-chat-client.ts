@@ -2751,6 +2751,7 @@ async function streamAgentChatAttempt(input: {
     let admitted: boolean;
     let agentSupportsSingleMemory = false;
     let agentSupportsPendingEmailDraft = false;
+    let agentTakesMailChoices = false;
     let agentReadsReceipts = false;
     let agentReadsAccount = false;
     let agentMessageMaxChars = 8_000;
@@ -2761,6 +2762,7 @@ async function streamAgentChatAttempt(input: {
         (capabilities) => {
           agentSupportsSingleMemory = capabilities.singleMemory;
           agentSupportsPendingEmailDraft = capabilities.pendingEmailDraft;
+          agentTakesMailChoices = capabilities.mailChoices;
           agentReadsReceipts = capabilities.receiptReads;
           agentReadsAccount = capabilities.accountReads;
           agentMessageMaxChars = capabilities.messageMaxChars;
@@ -2796,10 +2798,14 @@ async function streamAgentChatAttempt(input: {
               investorPersona: null,
             }))
           : Promise.resolve({ nwsReport: null, plaidPosture: "", investorPersona: null });
-      const [connectors, turnLocation, nativeFin] = await Promise.all([
+      const { userId, vaultKey, vaultOwnerToken } = input;
+      const [connectors, turnLocation, nativeFin, mailChoices] = await Promise.all([
         connectorProjection(),
         resolveTurnLocation(),
         nativeFinancialPromise,
+        agentTakesMailChoices && !nativeResume && vaultKey && vaultOwnerToken
+          ? import("@/lib/chat/mail-choices").then(({ loadMailChoices }) => loadMailChoices({ userId, vaultKey, vaultOwnerToken })).catch(() => null)
+          : null,
       ]);
       assertTurnSessionCurrent();
       const approval = recovered?.approval;
@@ -2865,6 +2871,7 @@ async function streamAgentChatAttempt(input: {
           ...(mergedNativePkmContext ? { pkmContext: mergedNativePkmContext } : {}),
           ...(sendSingleMemory ? { singleMemory: true } : {}),
           ...(sendPendingEmailDraft && input.pendingEmailDraft ? { pendingEmailDraft: input.pendingEmailDraft } : {}),
+          ...(mailChoices ? { mailChoices } : {}),
           ...(nativeFin.nwsReport ? { nwsReport: nativeFin.nwsReport } : {}),
           ...(nativeFin.plaidPosture ? { plaidPosture: nativeFin.plaidPosture } : {}),
           ...(input.personSelectionHandle ? { personSelectionHandle: input.personSelectionHandle } : {}),

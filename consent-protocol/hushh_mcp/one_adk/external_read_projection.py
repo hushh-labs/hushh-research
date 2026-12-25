@@ -100,6 +100,7 @@ _EPHEMERAL = frozenset(
         "temp:hussh:gmail_information_request_workflow_id",
         "temp:hussh:gmail_information_request_context",
         "temp:hussh:pending_email_draft",
+        "temp:hussh:mail_choices",
         "temp:hussh:waiting_card",
         "temp:hussh:card_answer",
         "hussh:pending_directive:chat.answer_card",
@@ -464,7 +465,13 @@ def durable_external_read_projection(session: Session) -> Session:
                             ]
                             for s_idx, item in enumerate(scrubbed):
                                 create_obj = item.get("createSurface")
-                                if isinstance(create_obj, dict):
+                                # A connector card keeps the id the live reply used. The app
+                                # remembers a finished connection by that id.
+                                if (
+                                    isinstance(create_obj, dict)
+                                    and (create_obj.get("dataModel") or {}).get("surfaceKind")
+                                    != "connector_status"
+                                ):
                                     digest = hashlib.sha256(
                                         f"{event_key}:{call_key}:{part.function_response.name}:{s_idx}".encode()
                                     ).hexdigest()[:16]

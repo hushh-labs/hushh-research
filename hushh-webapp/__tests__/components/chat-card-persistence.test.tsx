@@ -11,11 +11,13 @@ import {
   renewActiveAgentTurnSession,
 } from "@/lib/agent/active-agent-turn-session";
 import { clearAgentChatHistoryCache, peekAgentChatConversationMessages } from "@/lib/agent/agent-chat-history-cache";
-import { forgetChatCardLedger } from "@/lib/agent/chat-card-ledger";
+import { forgetChatCardLedger, isChatCardAnswered } from "@/lib/agent/chat-card-ledger";
+import * as keptDraft from "@/lib/chat/kept-email-draft";
 import { setAlwaysAllow } from "@/lib/agent/confirmation-tap-policy";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { ApiService } from "@/lib/services/api-service";
 import { DirectMessagesService } from "@/lib/services/direct-messages-service";
+import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
 import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
 import { notifyPrivateGoogleConnectorChanged } from "@/lib/services/private-google-connections";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
@@ -359,6 +361,55 @@ describe("a card One mentions but cannot show", { timeout: 20000 }, () => {
     await screen.findByRole("button", { name: "Show it again" });
     expect(document.body.textContent).not.toContain("private words");
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe("an email draft that a reload reopens", { timeout: 20000 }, () => {
+  it("is the card itself, and does not come back once it is dismissed", async () => {
+    let kept: object | null = { draft: { to: "maya@example.test", cc: "", bcc: "", subject: "Lunch", body: "Kept words" },
+      instruction: "Email Maya", options: {} };
+    vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(async () => kept as never);
+    pod([{ say: "Review the draft on the card.", card: { id: "mail-1", tool: "mail_draft", payload: null } }]);
+    const view = render(ui());
+    await ask("email maya", "Review the draft on the card.");
+    const next = await reload(view);
+    await screen.findByTestId("one-email-draft-message");
+    expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
+    kept = null;
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss draft" }));
+    await waitFor(() => expect(screen.queryByTestId("one-email-draft-message")).toBeNull());
+    expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
+    await reload(next);
+    await screen.findByText("Review the draft on the card.");
+    expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
+  });
+
+  it("leaves a newer draft on offer when it is scheduled", async () => {
+    const read = vi.spyOn(keptDraft, "readKeptEmailDraft").mockResolvedValue({ instruction: "Email Maya",
+      draft: { to: "maya@example.test", cc: "", bcc: "", subject: "Lunch", body: "Kept words" },
+      options: { primaryAction: "schedule", scheduledSendAt: "2099-12-05T03:30:00Z" } } as never);
+    vi.spyOn(EmailDeliveryService, "scheduleSend").mockRejectedValue(new TypeError("network"));
+    const status = vi.spyOn(EmailDeliveryService, "sendStatus").mockRejectedValue(new TypeError("network"));
+    const opened = { id: "mail-2", tool: "mail_draft", payload: { status: "draft_opened", gmail_send: "ready",
+      envelope: { to: "sam@example.test", cc: "", bcc: "" },
+      draft: { to: "sam@example.test", cc: "", bcc: "", subject: "Hi", body: "Newer words", instruction: "Email Sam" } } };
+    pod([{ say: "Review the draft on the card.", card: { id: "mail-1", tool: "mail_draft", payload: null } },
+      { say: "Another draft is ready.", card: { ...opened, payload: null }, frames: [toolFrame(opened, "open_gmail_email_draft")] }]);
+    const view = render(ui());
+    await ask("email maya", "Review the draft on the card.");
+    await reload(view);
+    fireEvent.click(await screen.findByTestId("one-email-draft-schedule-confirm"));
+    const check = await screen.findByRole("button", { name: "Check again" });
+    await ask("email sam", "Another draft is ready.");
+    read.mockResolvedValue(null);
+    status.mockResolvedValue({ state: "scheduled" } as never);
+    fireEvent.click(check);
+    await screen.findByTestId("one-email-draft-scheduled-card");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss draft" }));
+    await waitFor(() => expect(screen.queryByTestId("one-email-draft-message")).toBeNull());
+    expect(isChatCardAnswered("owner", "mail-1")).toBe(true);
+    expect(isChatCardAnswered("owner", "mail-2")).toBe(false);
+    expect(screen.getByTestId("chat-card-recovery")).toBeInTheDocument();
   });
 });
 
