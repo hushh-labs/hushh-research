@@ -1979,3 +1979,6 @@ tests/test_one_chat_fuzzy_intelligence_and_location_wave2.py
 tests/services/test_mail_rules.py
 tests/test_private_mail_group.py
 tests/test_private_mail_one_request.py
+
+# Omnichannel push scheduler and Dev-only deploy gate wiring (#11810, #11817).
+tests/test_omnichannel_push_deploy_wiring.py
