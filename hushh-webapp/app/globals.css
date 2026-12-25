@@ -9047,59 +9047,41 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
     0 0 0 3px color-mix(in oklab, var(--app-accent) 18%, transparent) !important;
 }
 
-/* Copy / like / dislike on a settled answer. With a fine pointer on a wide
-   screen they sit beside the bubble, vertically centred, and appear on hover
-   or keyboard focus (as in the reference); touch screens keep the always-on
-   row under the answer. Exactly one of the two copies is ever displayed. */
-[data-one-chat-surface] .one-chat-hover-actions {
+/* Muse reply interactions replace the below-bubble action rows on settled
+   messages: desktop fine-pointer screens reveal the beside-bubble Reply +
+   three-dot controls on hover/focus; mobile/touch hides hover controls and
+   uses long-press on the message bubble. Error rows keep their Try again row. */
+[data-one-chat-surface] .one-chat-hover-actions,
+[data-one-chat-surface] [data-agent-user-actions="inline"],
+[data-one-chat-surface] [data-message-status]:not([data-message-status="error"]) [data-agent-response-actions="inline"],
+.one-muse-block-actions {
   display: none;
 }
 
 @media (hover: hover) and (pointer: fine) and (min-width: 640px) {
-  [data-one-chat-surface] .one-chat-hover-actions {
+  .one-muse-block-actions {
     display: flex;
-    position: absolute;
-    top: calc(100% + 2px);
-    left: 0;
-    z-index: 10;
-    margin-left: 0;
-    width: max-content;
+    align-items: center;
+    gap: 0.125rem;
     opacity: 0;
     pointer-events: none;
     transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
   }
 
-  [data-one-chat-surface] .one-chat-hover-actions-user {
-    left: auto;
-    right: 0;
-  }
-
-  [data-one-chat-surface] [data-message-role="assistant"]:hover .one-chat-hover-actions,
-  [data-one-chat-surface] [data-message-role="user"]:hover .one-chat-hover-actions,
-  [data-one-chat-surface] [data-message-role="user"]:focus-within .one-chat-hover-actions,
-  [data-one-chat-surface] .one-chat-hover-actions:focus-within {
+  .one-muse-message-row:hover > .one-muse-block-actions,
+  .one-muse-message-row:focus-within > .one-muse-block-actions {
     opacity: 1;
     pointer-events: auto;
   }
+}
 
-  [data-one-chat-surface] [data-agent-response-actions="inline"][data-hover-twin="true"],
-  [data-one-chat-surface] [data-agent-user-actions="inline"][data-hover-twin="true"] {
-    display: none;
-  }
-
-  [data-one-chat-surface] [data-agent-response-actions="inline"][data-below-cards="true"] {
-    opacity: 0;
-    transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
-  }
-
-  [data-one-chat-surface] [data-message-role="assistant"]:hover [data-agent-response-actions="inline"][data-below-cards="true"],
-  [data-one-chat-surface] [data-agent-response-actions="inline"][data-below-cards="true"]:focus-within {
-    opacity: 1;
-  }
+.one-muse-bubble ul li::marker {
+  color: var(--app-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-one-chat-surface] .one-chat-hover-actions {
+  [data-one-chat-surface] .one-chat-hover-actions,
+  .one-muse-block-actions {
     transition: none;
   }
 }

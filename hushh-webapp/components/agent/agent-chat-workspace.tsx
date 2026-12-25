@@ -18874,11 +18874,13 @@ export function AgentChatWorkspace({
   // Next steps close the whole reply, so they come after a draft instead of between it and its words.
   const cardsInRow = (message: AgentMessage) => Boolean(message.actionCards?.length) ||
     (message.id === emailDraftAnchorMessageId && emailDraftIsAnchored);
+  const visibleNextStepsFor = (message: AgentMessage) =>
+    visibleFollowUps(
+      message, nextStepsMessageId, responseActionBusy, showsConnectorCard(message),
+    );
   const nextStepsFor = (message: AgentMessage) => (
     <AgentFollowUpSuggestions
-      suggestions={visibleFollowUps(
-        message, nextStepsMessageId, responseActionBusy, showsConnectorCard(message),
-      )}
+      suggestions={visibleNextStepsFor(message)}
       selectedSuggestion={
         selectedFollowUp?.messageId === message.id ? selectedFollowUp.suggestion : null
       }
@@ -19662,6 +19664,11 @@ export function AgentChatWorkspace({
                       }
                       animateEntrance={!initialMessageIds.has(message.id)}
                       showAgentTrace={showAgentTrace}
+                      followUpsSection={
+                        !cardsInRow(message) && visibleNextStepsFor(message).length > 0
+                          ? nextStepsFor(message)
+                          : undefined
+                      }
                       pendingPhase={message.id === latestVisibleMessage?.id ? pendingReplyPhase : undefined}
                       pendingLabel={message.id === latestVisibleMessage?.id ? pendingToolLabel : undefined}
                       conversationId={conversationId}
@@ -20162,7 +20169,6 @@ export function AgentChatWorkspace({
                       checkingStatus={checkingEmailActionId === item.actionId}
                     />
                   ))}
-                  {cardsInRow(message) ? null : nextStepsFor(message)}
                   {locationChatReviewEnabled && message.role === "assistant" && message.id === visibleMessages.at(-1)?.id &&
                     !message.receiptRedacted && !redactedAnswerIds.has(message.id) &&
                     ((locationConversation && Boolean(message.locationChatProposal)) || (!isChatLoading && !isStreaming && message.locationReplyFor))
