@@ -77,7 +77,7 @@ function App() {
           onOpenOwner={() => undefined}
         />
       ) : (
-        <AgentMemorySaveCard receipt={RECEIPT} memoryHref="/one/pkm/recent" onOpenOffer={() => undefined} />
+        <AgentMemorySaveCard receipt={RECEIPT} memoryHref="/one/pkm" onOpenOffer={() => undefined} />
       )}
     </main>
   );

@@ -115,13 +115,13 @@ describe("SegmentedPill select on press", () => {
       );
     }
     render(<Bar />);
-    vi.spyOn(screen.getByRole("radiogroup"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 308, 52));
+    const measure = vi.spyOn(screen.getByRole("radiogroup"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 308, 52));
     function send(type: string, name: string, { x = 155, y = 26, pointerType = "touch" } = {}) {
       const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, detail: 1 });
       Object.assign(event, { pointerId: 1, pointerType, isPrimary: true });
       fireEvent(screen.getByRole("radio", { name }), event);
     }
-    return { changes, send };
+    return { changes, send, measure };
   }
 
   it("selects on touch-down, once, and leaves the matching click with nothing to do", () => {
@@ -136,6 +136,38 @@ describe("SegmentedPill select on press", () => {
     send("pointerup", "Feed");
     send("click", "Feed");
     expect(changes).toEqual(["Feed", "Feed"]);
+  });
+
+  it.each([0, -8, 8])("avoids layout on a press released with %i px vertical drift", (dy) => {
+    const { changes, send, measure } = setupPress();
+    send("pointerdown", "Feed");
+    expect(changes).toEqual(["Feed"]);
+    send("pointerup", "Feed", { y: 26 + dy });
+    send("click", "Feed");
+    expect(measure).not.toHaveBeenCalled();
+    expect(changes).toEqual(["Feed"]);
+  });
+
+  it.each([
+    [1, -8, false],
+    [1, -9, true],
+    [51, 60, false],
+    [51, 61, true],
+  ] as const)("checks the live bar for a lift from %i to %i", (start, end, revert) => {
+    const { changes, send, measure } = setupPress();
+    send("pointerdown", "Feed", { y: start });
+    send("pointerup", "Feed", { y: end });
+    expect(measure).toHaveBeenCalledOnce();
+    expect(changes).toEqual(revert ? ["Feed", FIRST] : ["Feed"]);
+  });
+
+  it("keeps the press when a vertical excursion returns to the bar", () => {
+    const { changes, send } = setupPress();
+    send("pointerdown", "Feed");
+    send("pointermove", "Feed", { x: 170, y: -40 });
+    send("pointerup", "Feed");
+    send("click", "Feed");
+    expect(changes).toEqual(["Feed"]);
   });
 
   it("puts the first selection back when the touch is taken over or lifted off the bar", () => {

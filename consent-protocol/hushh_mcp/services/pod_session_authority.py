@@ -279,8 +279,9 @@ class PodSessionAuthority:
     def environment(self) -> str:
         return self._environment
 
-    async def require_held(self) -> None:
-        state = await self._lease.state()
+    async def require_held(self, *, force: bool = False) -> None:
+        """``force`` asks storage now. Otherwise an answer up to a lease old will do."""
+        state = await self._lease.state(force=force)
         if state == "held":
             return
         raise PodSessionRefused(
@@ -542,6 +543,7 @@ class PodSessionAuthority:
         version = (
             at_version if at_version is not None else max(1, self._store.highest_version(subject))
         )
+        earlier = self._store.subject(subject).tombstone
         try:
             tombstone = await self._store.record_tombstone(
                 subject, at_version=int(version), reason=reason
@@ -549,10 +551,22 @@ class PodSessionAuthority:
         except PodAuthorityError as exc:
             raise PodSessionRefused(exc.code, exc.detail, status=400) from exc
         if not self._store.is_trusted(subject):
+            from hushh_mcp.services.pod_owner_receipts import new_receipt, start_receipt
             from hushh_mcp.services.pod_subject_work import end_subject_work
 
-            if end_subject_work(subject):
+            uncertain = end_subject_work(subject)
+            if uncertain:
                 logger.info("pod_session.revoked_during_a_step")
+            if tombstone is not earlier and tombstone.receipt_id:
+                # Never awaited: the caller closes the device's live links next.
+                start_receipt(
+                    new_receipt(
+                        "device_removed",
+                        receipt_id=tombstone.receipt_id,
+                        at_ms=tombstone.recorded_at_ms,
+                        step_may_have_finished=uncertain,
+                    )
+                )
         return tombstone
 
     # -- reporting ------------------------------------------------------------------

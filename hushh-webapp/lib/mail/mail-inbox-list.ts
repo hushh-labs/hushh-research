@@ -1,6 +1,7 @@
 import type { MailFilters } from "./mail-filters";
 import type { FollowupMailbox } from "./mail-followup-model";
 import { MAIL_PAGE_SIZE, type MailFolder, type MailInboxRow } from "./mail-inbox-model";
+import { isNetworkOnline } from "@/lib/runtime/network-status";
 import {
   MailInboxNotAvailableError,
   MailInboxService,
@@ -120,7 +121,7 @@ export class MailInboxList {
       }
       // What is shown stays, and Next goes on from where it ends.
       if (reading.pages.length) return this.publish({ filling: false });
-      this.set({ status: error instanceof MailInboxNotAvailableError ? "outdated" : navigator.onLine === false ? "offline" : "failed" });
+      this.set({ status: error instanceof MailInboxNotAvailableError ? "outdated" : !isNetworkOnline() ? "offline" : "failed" });
     }
   };
 
