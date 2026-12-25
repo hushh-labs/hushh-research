@@ -39,6 +39,7 @@ Receipt = dict[str, Any]
 _UNSAVED: dict[str, Receipt] = {}
 _TASKS: set[asyncio.Task[None]] = set()
 _restart_checked = False
+_lookup: asyncio.Task[None] | None = None
 
 
 def new_receipt(
@@ -56,6 +57,18 @@ def new_receipt(
     if step_may_have_finished:
         receipt["stepMayHaveFinished"] = True
     return receipt
+
+
+def deletion_receipt(payload: dict[str, Any]) -> Receipt | None:
+    """The receipt of one durable record of deleted facts, or None when it deleted nothing."""
+    receipt_id = str(payload.get("receipt_id") or "")
+    at_ms = int(payload.get("recorded_at_ms") or 0)
+    return new_receipt("memory_deleted", receipt_id=receipt_id, at_ms=at_ms) if receipt_id else None
+
+
+def forget_receipts() -> None:
+    """The pod was erased: nothing about its owner may stay in this process."""
+    _UNSAVED.clear()
 
 
 async def _pod_log() -> Any:
@@ -142,14 +155,21 @@ async def _find_lost_receipts(log: Any) -> None:
     already waiting or stored.
     """
     global _restart_checked
-    if _restart_checked or log is None:
-        return
     from hushh_mcp.services.pod_memory_document import MEMORY_DOCUMENT_KEY, MEMORY_DOCUMENT_KIND
+    from hushh_mcp.services.pod_memory_service import MEMORY_KIND_REVOKE
+    from hushh_mcp.services.pod_recovery_projection import replay_owner_records
     from hushh_mcp.services.pod_session_authority import active_session_authority
 
     raw, _ = await log.object_store.get_with_generation(MEMORY_DOCUMENT_KEY)
     deletion = _open(log, raw, MEMORY_DOCUMENT_KIND).get("deletion_receipt")
     found = [deletion] if deletion else []
+    facts = [
+        receipt
+        for record in await replay_owner_records(log)
+        if record.get("kind") == MEMORY_KIND_REVOKE
+        and (receipt := deletion_receipt(record.get("payload") or {}))
+    ]
+    found.extend(facts[-MAX_RECEIPTS_PER_BEAT:])
     authority = active_session_authority()
     removed = (
         [tomb for tomb in authority.store.tombstones() if tomb.receipt_id] if authority else []
@@ -169,20 +189,38 @@ async def _find_lost_receipts(log: Any) -> None:
     _restart_checked = True
 
 
+async def _wait_for_lost_receipts(log: Any) -> None:
+    """The lookup may read a long history, so it goes on when a beat stops waiting for it."""
+    global _lookup
+    if _restart_checked or log is None:
+        return
+    if _lookup is None or _lookup.done():
+        _lookup = asyncio.create_task(_find_lost_receipts(log))
+    await asyncio.shield(_lookup)
+
+
 async def waiting_receipts() -> list[Receipt]:
-    """What the next beat offers. Never raises.
+    """What the next beat offers. Never raises, and offers nothing it could not first check
+    against an open log: an erased pod must not go on reporting.
 
     Only the newest, so receipts the hub will never take (over a year old) cannot hold
     back the others.
     """
+    from hushh_mcp.services.pod_commit_log import PodLogFenced
+
     try:
         async with asyncio.timeout(_BEAT_WAIT_SECONDS):
             log = await _pod_log()
-            await _find_lost_receipts(log)
+            await _wait_for_lost_receipts(log)
             waiting = await _save(log)
+            if log is not None:
+                await log.require_open(force=True)
+    except PodLogFenced:
+        forget_receipts()
+        return []
     except Exception as exc:  # noqa: BLE001 - a beat never waits for or fails on a receipt
         logger.info("pod_owner_receipts.not_read reason=%s", type(exc).__name__)
-        waiting = list(_UNSAVED.values())
+        return []
     return waiting[-MAX_RECEIPTS_PER_BEAT:]
 
 

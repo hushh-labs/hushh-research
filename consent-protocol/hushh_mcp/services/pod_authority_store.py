@@ -294,7 +294,8 @@ class PodAuthorityStore:
             "recorded_at_ms": int(time.time() * 1000),
         }
         known = self.subject(key)
-        if known.state != "tombstoned" and (known.trust is None or version >= known.trust.version):
+        # A subject that never had access, or keeps a newer one, lost none.
+        if known.state == "trusted" and known.trust and version >= known.trust.version:
             payload["receipt_id"] = f"rcp_{secrets.token_hex(16)}"
         await self._log.append(AUTHORITY_TOMBSTONE_KIND, payload)
         return self._fold_tombstone(payload)

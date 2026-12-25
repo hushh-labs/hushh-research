@@ -46,7 +46,7 @@ import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -64,6 +64,7 @@ from api.routes.one.pod_memory import (  # noqa: E402
     run_memory_status,
 )
 from hushh_mcp.constants import ConsentScope  # noqa: E402
+from hushh_mcp.services import pod_memory_service  # noqa: E402
 from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog  # noqa: E402
 from hushh_mcp.services.pod_memory_service import (  # noqa: E402
     MEMORY_PROVIDER_CONSENT_SCOPE,
@@ -148,8 +149,8 @@ async def test_a_pod_without_memory_says_so(enabled, monkeypatch):
 async def test_revoke_tombstones_named_facts_and_answers_with_counts(
     enabled, tmp_path, monkeypatch
 ):
-    receipt = AsyncMock()
-    monkeypatch.setattr(pod_memory, "keep_receipt", receipt)
+    receipt = MagicMock()
+    monkeypatch.setattr(pod_memory_service, "start_receipt", receipt)
     service = _service(tmp_path)
     keep = await service.remember("prefers aisle seats")
     drop = await service.remember("the meridian account ends in 4269")
@@ -161,8 +162,8 @@ async def test_revoke_tombstones_named_facts_and_answers_with_counts(
     assert result["revoked"] == 1 and result["tombstones"] == 1
     assert "4269" not in str(result) and "meridian" not in str(result)
     # One request, one receipt, and it does not say which memory.
-    receipt.assert_awaited_once()
-    assert set(receipt.await_args.args[0]) == {"id", "event", "atMs"}
+    receipt.assert_called_once()
+    assert set(receipt.call_args.args[0]) == {"id", "event", "atMs"}
     ids = {f["memory_id"] for f in await service.fact_index()}
     assert ids == {keep}
     # Durable: a rebuilt service still refuses to serve the revoked fact.
