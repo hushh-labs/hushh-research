@@ -152,40 +152,44 @@ _NEXT_CHARGE = re.compile(
     r"\b(?:recurring|subscription|renew\w*|starting)\b[^!?]{0,120}?\bwill be charged\b", re.I
 )
 _CHARGED_LATER = (
-    r"(?:\b(?:will|shall|going to)|['’]ll) (?:(?!not\b|never\b)\w+ )?"
+    r"(?:\b(?:will|shall|going to)|['’]ll) (?:(?!not\b|never\b|the\b|an?\b)\w+ ){0,2}"
     r"(?:charged?|bill(?:ed)?|debit(?:ed)?)\b"
 )
 # Small print on how a charge looks or repeats, which says nothing about this one. A later day does.
-# A line that ends inside a sentence: the next one starts small, or this one ends on a small word.
-_WRAPPED = re.compile(
-    r"[ \t]*\n\s*(?=[a-z])"
-    r"|(?<=[ \n])((?i:in|on|at|by|from|within|after|until|next|this|the|your|every|each|about"
-    r"|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|january|february|march|april|june|july"
-    r"|august|september|october|november|december)\.?)[ \t]*\n\s*",
-)
 # The same without the word charged or billed.
 _PAYS_LATER = re.compile(
-    r"\b(?:payment|amount|balance|bill|invoice) (?:will be (?:taken|collected|processed|deducted|withdrawn|due)|is due (?:in|on|by))\b"
+    r"\b(?:payment|amount|balance|bill|invoice) (?:will be (?:taken|collected|processed (?:in|on|when|after|within)|deducted|withdrawn|due)|is due (?:in|on|by))\b"
     r"|[$€£]\s?\d[\d.,]* will be (?:taken|collected|deducted|withdrawn|due)\b"
     r"|\bwe(?:['’]ll| will) (?:take|collect|process) (?:your |the )?payment\b|\bwill be invoiced\b"
     r"|\bbilling (?:starts|begins)\b"
     r"|\b(?:first|next) (?:payment|charge|bill) (?:is|will)\b",
     re.I,
 )
-_MONTH_DAY = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d"
+_MONTH = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])"
+)
+_MONTH_DAY = rf"{_MONTH}\.? \d|\d{{1,2}}(?:st|nd|rd|th)? (?:of )?{_MONTH}(?!\w)"
 _LATER_DAY = (
     r"\b(?:start\w*|begin\w*|first|after|once|soon|shortly|later|tonight|tomorrow|upon|ships?"
     r"|dispatch\w*|deliver\w*|we send|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d+[/-]\d"
     r"|(?:in|within) (?:\S+ ){1,4}?(?:minute|hour|day|week|fortnight|month|year)s?\b"
     r"|at (?:the )?(?:time of )?(?:pick-?up|collection|check-?(?:in|out)|arrival)"
     r"|(?:next|this|end of the) (?:week|month|year)|on your next (?!statement\b)"
-    r"|on (?!your\b|the\b(?! \d))|from (?:\d|your next\b)"
+    rf"|on (?!your\b|the\b(?! \d))|from (?:\d|your next\b|{_MONTH} )"
     rf"|when (?:it|we|you|the|your (?:order|items?|trial))\b|{_MONTH_DAY})"
 )
-# After the currency, only a new clause or the statement. Anything else may say when.
-_IN_CURRENCY = (
-    r" in (?:usd|eur|gbp|cad|aud|us dollars)(?:\s*$|\s*[,;(]| on your (?:\w+ ){0,2}statement\b)"
+# A line that ends inside a sentence: the next one starts small or only says when, or this one ends on a
+# small word.
+_WRAPPED = re.compile(
+    r"[ \t\r]*\n\s*(?=[a-z])"
+    r"|(?<=[ \n])((?i:in|on|at|by|from|within|after|until|next|this|the|your|every|each|about|you|will|be"
+    rf"|{_MONTH})\.?)[ \t\r]*\n\s*"
+    rf"|[ \t\r]*\n[ \t]*(?=(?i:(?!first|ship|deliver|dispatch){_LATER_DAY}[^.\n]{{0,20}}\.|(?:hour|day|week|month)s?\b"
+    r"|(?:will|be|billed|charged|taken|until|monthly)\b))",
 )
+# After the currency, only a new clause or the statement. Anything else may say when.
+_IN_CURRENCY = r" in (?:usd|eur|gbp|cad|aud|us dollars)(?:\s*$|\s*[,;(]| as | on your (?:\w+ ){0,2}statement\b)"
 _SMALL_PRINT = re.compile(
     rf" again\b|(?!.*{_LATER_DAY})"
     rf"(?: as |{_IN_CURRENCY}|.*\b(?:monthly|yearly|annually|each|every)\b)",
@@ -276,8 +280,9 @@ def _without_ahead(body: str) -> str:
 
 
 def unwrapped(body: str) -> str:
-    """The email with its wrapped sentences on one line again."""
-    return _WRAPPED.sub(lambda match: f"{match[1] or ''} ", body)
+    """The email with its wrapped sentences on one line again, and no dot in "Feb. 3"."""
+    whole = _WRAPPED.sub(lambda match: f"{match[1] or ''} ", body)
+    return re.sub(rf"\b({_MONTH})\.(?= \d)", r"\1", whole, flags=re.I)
 
 
 def is_charged_later(evidence: dict[str, Any]) -> bool:

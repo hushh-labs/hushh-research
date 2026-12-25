@@ -1051,6 +1051,8 @@ def test_a_payment_still_to_come_is_not_spent(note):
         "You will be billed in USD in two weeks.",
         "You will be billed in USD tomorrow.",
         "You will be billed in USD, at pickup.",
+        "Your card will automatically be charged tomorrow.",
+        "Your card will then be billed as soon as it ships.",
         "You will be billed as OAKLANE in 2 weeks.",
         "You will be billed as OAKLANE on Feb 3.",
         "You will be billed monthly from Feb 3.",
@@ -1059,12 +1061,35 @@ def test_a_payment_still_to_come_is_not_spent(note):
     ],
 )
 def test_a_line_break_anywhere_does_not_hide_a_later_bill(note):
-    words = note.split()
-    breaks = [" ".join(words[:at]) + end + " ".join(words[at:])
-              for at in range(1, len(words)) for end in ("\n", " \n", "\n\n")]  # fmt: skip
-    for text in (note, *breaks):
+    texts = [note, note.upper(), note.title()]
+    for words, ends in ((note.split(), ("\n", " \n", "\r\n", "\n\n")), (note.upper().split(), ("\n",)), (note.title().split(), ("\n",))):  # fmt: skip
+        texts += [" ".join(words[:at]) + end + " ".join(words[at:]) for at in range(1, len(words)) for end in ends]  # fmt: skip
+    for text in texts:
         body = f"Order number: OL-88213\nTotal: $20.00\n{text}"
         assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0, text
+
+
+@pytest.mark.parametrize("end", [" ", "\n"])
+@pytest.mark.parametrize(
+    "when",
+    ["February 3.", "Feb. 3", "3 February", "02/03/2027.", "2027-02-03", "TOMORROW.", "IN TWO WEEKS.",
+     "On Friday", "Next month", "Within 48 hours", "When it ships", "At pickup"],
+)  # fmt: skip
+@pytest.mark.parametrize("how", ["in USD", "as OAKLANE"])
+def test_a_later_day_on_the_next_line_is_part_of_the_bill(how, when, end):
+    body = (
+        f"Order number: OL-88213\nTotal: $20.00\nYou will be billed {how}{end}{when.rstrip('.')}."
+    )
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+    paid = f"{body}\nPaid with Visa 1111 $20.00"
+    assert _sum(_mail("Order confirmed", "Oak Lane", paid))[0] == {"$": "20.00"}
+
+
+@pytest.mark.parametrize("next_line", ["Order placed on Feb 3", "Delivery: Feb 5", "First item: Mug", "Shipping to Pune", "Oak Lane, 3 Main St", "February 3, 2027", "02/03/2027", "Tomorrow we will email tracking.", "24/7 support", "12 Market Street", "5 Marlowe Road"])  # fmt: skip
+@pytest.mark.parametrize("how", ["in USD", "as OAKLANE"])
+def test_the_next_line_of_an_order_is_not_part_of_the_bill(how, next_line):
+    body = f"Order number: OL-88213\nTotal: $20.00\nYou will be billed {how}\n{next_line}"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[0] == {"$": "20.00"}
 
 
 @pytest.mark.parametrize("end", [" ", "\n"])
@@ -1096,6 +1121,10 @@ def test_a_bill_for_a_later_time_is_not_spent(how, when):
         "Your card will be billed as OAKLANE.",
         "Your card will be billed as OAKLANE on your statement.",
         "Your card will be billed as OAKLANE on your next statement.",
+        "You will be billed as OAKLANE, 12 Market Street.",
+        "You will be billed in USD as OAKLANE.",
+        "Your statement will show the charge as OAKLANE.",
+        "Your payment will be processed securely.",
         "Paid with Visa 1111. It will be billed as OAKLANE in USD on your card statement.",
         "Your card will be billed in USD on your statement.",
         "You will be billed in USD, and your bank may add a fee when converting.",
