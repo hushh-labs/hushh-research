@@ -510,4 +510,43 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
     expect(screen.getByText("Plan steps")).toBeInTheDocument();
     expect(screen.queryByText(/Tap Done on a step, or tell me in chat/i)).toBeNull();
   });
+
+  it.each([
+    ["Buy flowers 5 times", null],
+    ["Practice 2 hours 30 minutes", null],
+    ["Pay drivers, then rest", null],
+    ["Save Rs. 5,000 for a watch", "Rs. 5,000"],
+    ["Save 10,000 rs, then buy a watch", "10,000 rs"],
+    ["Save INR 2500.50", "INR 2500.50"],
+    ["Save $500, then buy a watch", "$500"],
+    ["Save 10k rupees", "10k rupees"],
+  ])("reads an amount only where one is written: %s", async (text, amount) => {
+    const { extractPersonalizedConstraints } = await import("@/lib/goals/goal-playbooks");
+    expect(extractPersonalizedConstraints(text).amountLabel).toBe(amount);
+  });
+
+  it("keeps a cleared target date out of the saved goal and its steps", () => {
+    const onSave = vi.fn();
+    render(
+      <GoalsIntakeSheet open existingGoals={[]} saving={false} onSave={onSave} onClose={vi.fn()} />,
+    );
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
+      target: { value: "Watch less TV next month" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Mind & Wellbeing/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Save now" }));
+
+    const date = screen.getByLabelText<HTMLInputElement>("Target date (optional)");
+    const suggested = date.value;
+    expect(suggested).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(screen.getByText(new RegExp(`by ${suggested}`))).toBeInTheDocument();
+
+    fireEvent.change(date, { target: { value: "" } });
+    expect(screen.queryByText(new RegExp(suggested))).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+
+    const saved = onSave.mock.calls[0]?.[0];
+    expect(saved.targetDate).toBeNull();
+    expect(saved.steps.join(" ")).not.toContain(suggested);
+  });
 });
