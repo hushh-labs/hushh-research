@@ -9,15 +9,11 @@ for (const scheme of ["light", "dark"] as const) {
   for (const width of [390, 820, 1200]) {
     test(`Insights with kept follow-ups at ${width}px in ${scheme}`, async ({ page }) => {
       test.setTimeout(90_000);
-      const fixture = await openFixture(page, width, false, "empty", false, true);
-      await routeInsights(page);
-      await page.evaluate(() => document.documentElement.classList.remove("dark"));
-      if (scheme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
-      await page.reload();
-      if (scheme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
+      const fixture = await openFixture(page, width, false, "empty", false, true, { beforeOpen: () => routeInsights(page) });
+      await page.evaluate(dark => document.documentElement.classList.toggle("dark", dark), scheme === "dark");
       const shot = (name: string) => page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-followups-${scheme}-${width}-${name}.png`), fullPage: name === "page" });
 
-      // From One holds the soonest next step, with both actions at a real touch size.
+      // From One holds the soonest next step, with touch actions on phones and compact actions from 640px.
       const card = page.getByRole("region", { name: "From One" });
       await expect(card.getByText("Send Manish the final test results")).toBeVisible();
       await expect(card.getByText("Weekly review · Due today")).toBeVisible();
@@ -25,12 +21,12 @@ for (const scheme of ["light", "dark"] as const) {
       const done = card.getByRole("button", { name: "Mark done" });
       for (const button of [view, done]) {
         const box = (await button.boundingBox())!;
-        expect(box.height).toBeGreaterThanOrEqual(40);
+        expect(box.height).toBe(width < 640 ? 44 : 32);
         await expect(button).toHaveCSS("font-size", "14px");
         await expect(button).toHaveCSS("border-radius", /^\d{3,}px$|^(?:\d+(?:\.\d+)?px)$/);
       }
-      expect(await page.getByRole("button", { name: "Follow-ups, 2 open" }).isVisible()).toBe(true);
-      await expect(page.getByRole("button", { name: /^This week, \d+ missed, 1 waiting closed, 5 min saved\. Details$/ })).toBeVisible();
+      await expect(page.getByRole("button", { name: "My actions, 2 open" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "0 missed · 1 request resolved · 5 min saved" })).toBeVisible();
       expect(await fontSizes(page)).toEqual(["12px", "14px", "16px"]);
       await shot("page");
 
@@ -39,7 +35,7 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByTestId("calendar-action")).toHaveText("done:task-1");
 
       // Follow-ups sheet.
-      await page.getByRole("button", { name: "Follow-ups, 2 open" }).click();
+      await page.getByRole("button", { name: "My actions, 2 open" }).click();
       const sheet = page.getByRole("dialog", { name: "Follow-ups" });
       await expect(sheet.getByText("Share the launch checklist with Chris")).toBeVisible();
       await shot("followups");
@@ -62,15 +58,16 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByTestId("calendar-action")).toHaveText("track:calendar_followup_customer-update");
       await detail.getByRole("button", { name: "Close", exact: true }).click();
 
-      // Notes shows the open step in amber on its series.
+      // The meeting card carries the open count. Notes lists each occurrence.
+      await expect(page.getByRole("button", { name: /^Weekly review, / }).getByText("2 actions open")).toBeVisible();
       await page.getByRole("button", { name: /^Notes, / }).click();
       const notes = page.getByRole("dialog", { name: "Notes" });
-      await expect(notes.getByText("2 actions open")).toBeVisible();
+      await expect(notes.getByRole("button", { name: /^Weekly review · 13 Oct 2026/ })).toBeVisible();
       await shot("notes");
       await notes.getByRole("button", { name: "Close", exact: true }).click();
 
       // This week counts the step closed this week.
-      await page.getByRole("button", { name: /^This week, / }).click();
+      await page.getByRole("button", { name: "This week", exact: true }).click();
       const week = page.getByRole("dialog", { name: "This week" });
       await expect(week.getByText("Book the launch review room")).toBeVisible();
       await shot("week");
