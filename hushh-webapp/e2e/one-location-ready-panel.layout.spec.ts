@@ -22,7 +22,9 @@ for (const viewport of [
     const placeFrame = await readFrame(page.getByTestId("save-location-modal"));
     const placeScreen = page.getByTestId("one-location-onboarding-place-screen");
     const placeBackground = await placeScreen.evaluate(node => getComputedStyle(node).backgroundColor);
-    await page.getByRole("button", { name: "Set up later" }).click();
+    await page.getByRole("button", { name: "Use my location", exact: true }).click();
+    await page.getByRole("button", { name: "Home", exact: true }).click();
+    await page.getByRole("button", { name: "Save & continue" }).click();
 
     const heading = page.getByRole("heading", { name: "Build your circle", exact: true });
     await expect(heading).toBeVisible();
@@ -33,6 +35,8 @@ for (const viewport of [
     })).toBe(1);
     await expect(page.getByText("Connect now. Share only when you choose.", { exact: true })).toHaveCount(0);
 
+    await expect(page.getByTestId("one-location-onboarding-invite-code")).toHaveCount(0);
+    await page.getByRole("button", { name: "Get circle code" }).click();
     const circleFrame = page.getByTestId("one-location-onboarding-ready-surface");
     expect(await readFrame(circleFrame)).toEqual(placeFrame);
     expect(await circleFrame.evaluate(node => getComputedStyle(node).backgroundColor)).toBe(placeBackground);
