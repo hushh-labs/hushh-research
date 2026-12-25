@@ -40,6 +40,7 @@ import {
   buildReplyExcerpt,
   deleteAgentChatMessage,
   formatReplyDraftText,
+  saveChatCardAnswered,
 } from "@/lib/services/agent-chat-message-actions";
 import { isOwnerPodRoute } from "@/lib/services/pod-app-access";
 import {
@@ -94,6 +95,22 @@ describe("agent-chat-message-actions", () => {
     expect(isOwnerPodRoute("agent-chat/conversations/conv_42/messages/msg_7.v1")).toBe(true);
     expect(isOwnerPodRoute("agent-chat/conversations/conv_42/messages/bad/path")).toBe(false);
     expect(isOwnerPodRoute("agent-chat/conversations/conv_42/messages/")).toBe(false);
+  });
+
+  it("saves an answered card by id, tries a dropped connection once more, and accepts an older agent", async () => {
+    const path = "agent-chat/conversations/conv_42/answered-cards/card-1";
+    expect(isOwnerPodRoute(path)).toBe(true);
+    expect(isOwnerPodRoute(`${path}/more`)).toBe(false);
+    expect(isOwnerPodRoute("agent-chat/conversations/conv_42/answered-cards/")).toBe(false);
+
+    ownerPodRequestMock.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await saveChatCardAnswered("conv_42", "card-1");
+    expect(ownerPodRequestMock.mock.calls).toEqual([[path, { method: "PUT" }], [path, { method: "PUT" }]]);
+
+    ownerPodRequestMock.mockReset().mockResolvedValue(Response.json({}, { status: 404 }));
+    await saveChatCardAnswered("conv_42", "card-1");
+    await saveChatCardAnswered("conv_42", "../messages/msg_1");
+    expect(ownerPodRequestMock).toHaveBeenCalledOnce();
   });
 
   it("formats reply excerpts and preserves existing draft text", () => {

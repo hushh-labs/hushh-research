@@ -57,6 +57,51 @@ describe("the sandbox's copy of memory.md", () => {
     expect(await save("looks like a key")).toBe(confirmed);
   });
 
+  describe("what is known about each fact", () => {
+    const provenance = { uploads: [{ name: "garden plan.txt", compiledAt: "2026-12-24T12:00:00.000Z", factIds: ["wcl_1"] }], firstSaved: { wcl_1: "2026-12-24" } };
+    const named = (markdown: string, updatedAt = "2026-12-19T10:00:00.000Z") =>
+      syncMemoryDocumentToPod({ userId: "owner", markdown, updatedAt, provenance });
+    const takesIt = async () => new Response('{"stored":true,"provenanceVersion":1}');
+    const bodies = () => sent().map(([, , body]) => [body.markdown, Boolean(body.provenance)]);
+
+    it("never goes to a sandbox that has not said it takes it", async () => {
+      expect(await named("one")).toBe(true);
+      expect(await named("two")).toBe(true);
+      expect(bodies()).toEqual([["one", false], ["two", false]]);
+    });
+
+    it("follows the first answer, then travels with each save", async () => {
+      ownerPodRequest.mockImplementation(takesIt);
+      expect(await named("one")).toBe(true);
+      expect(await named("one")).toBe(true);
+      expect(await named("two")).toBe(true);
+      expect(bodies()).toEqual([["one", false], ["one", true], ["two", true]]);
+    });
+
+    it("never costs the owner the copy when the sandbox was moved back to an older version", async () => {
+      ownerPodRequest.mockImplementation(takesIt);
+      await named("one");
+      ownerPodRequest.mockReset().mockImplementation(async (_route, init) => reply(JSON.parse(init.body).provenance ? 422 : 200));
+      expect(await named("two")).toBe(true);
+      expect(await named("three")).toBe(true);
+      expect(bodies()).toEqual([["two", true], ["two", false], ["three", false]]);
+    });
+
+    it("does not undo a confirmed save when sending it fails", async () => {
+      ownerPodRequest.mockImplementationOnce(takesIt).mockRejectedValueOnce(new Error("offline"));
+      expect(await named("one")).toBe(true);
+      expect(ownerPodRequest).toHaveBeenCalledTimes(2);
+    });
+
+    it("is sent again when only it changed", async () => {
+      ownerPodRequest.mockImplementation(takesIt);
+      await named("one");
+      await syncMemoryDocumentToPod({ userId: "owner", markdown: "one", updatedAt: "2026-12-19T10:00:00.000Z",
+        provenance: { ...provenance, firstSaved: { wcl_1: "2026-12-01" } } });
+      expect(ownerPodRequest).toHaveBeenCalledTimes(3);
+    });
+  });
+
   it("skips texts that were replaced while one was being sent", async () => {
     let release!: () => void;
     ownerPodRequest.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(reply(200)); }));

@@ -159,7 +159,9 @@ export function currentLocationChatDirectoryGeneration(ownerId: string): number 
 
 export function invalidateLocationChatDirectory(ownerId: string | null | undefined): void {
   if (!ownerId) return;
+  generationByUser.set(ownerId, (generationByUser.get(ownerId) ?? 0) + 1);
   directoryByUser.delete(ownerId);
+  inflightByUser.delete(ownerId);
 }
 
 export function discardLocationChatDirectory(ownerId: string | null | undefined): void {

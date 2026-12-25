@@ -88,11 +88,18 @@ def _declaration_json(declaration: Any) -> dict[str, Any]:
 Profile = tuple[str, tuple[str, ...], tuple[str, ...]]
 
 
-async def capture_scenarios(profiles: list[Profile] | None = None) -> list[dict[str, Any]]:
+async def capture_scenarios(
+    profiles: list[Profile] | None = None,
+    *,
+    turn_state: dict[str, Any] | None = None,
+    single_memory: bool = False,
+) -> list[dict[str, Any]]:
     """Run one offline turn per (label, connected, families) profile.
 
     Returns the before/after declaration JSON plus the assembled system
     instruction and dynamic turn tail seen by the scoping callback.
+    ``turn_state`` adds synthetic turn state, such as a memory document.
+    ``single_memory`` builds the head for an owner with one paged memory.md.
     """
     from types import SimpleNamespace
 
@@ -157,6 +164,7 @@ async def capture_scenarios(profiles: list[Profile] | None = None) -> list[dict[
         allow_private_mcp=True,
         include_client_receipt_tools=False,
         include_thought_summaries=True,
+        single_memory=single_memory,
     )
     callbacks = list(cast(list[Any], agent.before_model_callback))
     position = callbacks.index(scope_tools_on_use_before_model)
@@ -191,6 +199,7 @@ async def capture_scenarios(profiles: list[Profile] | None = None) -> list[dict[
                     "temp:hussh:split_dynamic_context": True,
                     # Fixed synthetic turn clock, as typed chat always sends one.
                     "temp:hussh:turn_started_at": FIXED_TURN_STARTED_AT,
+                    **(turn_state or {}),
                 }
             )
             await sessions.create_session(
@@ -304,13 +313,20 @@ def build_report(rows: list[dict[str, Any]], *, count_tokens: Any = None) -> dic
     }
 
 
-def capture_offline(profiles: list[Profile] | None = None) -> list[dict[str, Any]]:
+def capture_offline(
+    profiles: list[Profile] | None = None,
+    *,
+    turn_state: dict[str, Any] | None = None,
+    single_memory: bool = False,
+) -> list[dict[str, Any]]:
     """Capture with no network and a synthetic single-owner Pod environment."""
     with (
         patch.dict(os.environ, _OFFLINE_ENV, clear=True),
         patch.object(socket.socket, "connect", side_effect=AssertionError("offline capture")),
     ):
-        return asyncio.run(capture_scenarios(profiles))
+        return asyncio.run(
+            capture_scenarios(profiles, turn_state=turn_state, single_memory=single_memory)
+        )
 
 
 def main(argv: list[str] | None = None) -> int:

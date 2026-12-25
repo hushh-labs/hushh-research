@@ -229,6 +229,7 @@ const CALENDAR_TOOLS: ReadonlySet<string> = new Set([
 const HIDDEN_BADGE_TOOLS: ReadonlySet<string> = new Set([
   "adk_request_confirmation",
   "suggest_follow_ups",
+  "offer_file_download",
   "react_to_message",
   "connected_tool",
 ]);

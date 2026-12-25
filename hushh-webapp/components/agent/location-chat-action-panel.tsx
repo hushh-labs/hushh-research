@@ -36,6 +36,7 @@ import {
 } from "@/lib/agent/location-people-resolution";
 import { buildInviteToOneShare } from "@/lib/connect/invite-to-one";
 import { shareLink } from "@/lib/share/share-link";
+import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
 import {
   loadLocationChatDirectory,
@@ -156,7 +157,7 @@ function formatCancelledActiveSharesMessage(
 
 function errorMessage(error: unknown) {
   if (chatLocationPermissionIssue(error) === "denied") return "Location permission was denied.";
-  if (!navigator.onLine) return "You’re offline. Reconnect and try again.";
+  if (!isNetworkOnline()) return "You’re offline. Reconnect and try again.";
   if (error instanceof Error && /^(?:failed to fetch|load failed|network(?:error| request failed))\b/i.test(error.message)) {
     return "I couldn’t confirm delivery. Check your connection and try again.";
   }
@@ -910,7 +911,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   }, []);
 
   useEffect(() => {
-    const network = () => setOnline(navigator.onLine);
+    const network = () => setOnline(isNetworkOnline());
     network();
     window.addEventListener("online", network);
     window.addEventListener("offline", network);
@@ -921,7 +922,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   }, []);
 
   const refresh = useCallback(() => {
-    if (!token || !ownerId || !navigator.onLine) return;
+    if (!token || !ownerId || !isNetworkOnline()) return;
     const request = revision.current;
     void loadState().then((next) => {
       if (alive.current && request === revision.current) setState(next);
@@ -2016,7 +2017,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       }
     }
     async function read() {
-      if (cancelled || running || !navigator.onLine || document.visibilityState === "hidden") return;
+      if (cancelled || running || !isNetworkOnline() || document.visibilityState === "hidden") return;
       running = true;
       try {
         const next = await settleMainLocationBatch(ids, async (id) => {
@@ -2232,10 +2233,12 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         isPublish(intent.action) && previewAddress
           ? ` Current pin: ${previewAddress}.`
           : "";
-      const nextStepNote =
-        remainingCompanionsAfterAsk.length > 0 && remainingCompanionsAfterAsk[0]?.action === "check_in"
-          ? ` Next up: your check-in${remainingCompanionsAfterAsk[0]?.checkInPlace ? ` at ${remainingCompanionsAfterAsk[0].checkInPlace}` : ""}.`
-          : "";
+      const nextCompanion = remainingCompanionsAfterAsk[0];
+      const nextStepNote = nextCompanion
+        ? ["check_in", "nearby_check_in"].includes(nextCompanion.action)
+          ? ` Next up: your nearby check-in${nextCompanion.checkInPlace ? ` at ${nextCompanion.checkInPlace}` : ""}.`
+          : ` Next up: ${titles[nextCompanion.action] ?? "your next Location action"}.`
+        : "";
       if (failedLabels.length) {
         question = `I couldn’t prepare ${failedLabels.join(", ")}. Please send the intended audience again.`;
       } else if (staleReview) {

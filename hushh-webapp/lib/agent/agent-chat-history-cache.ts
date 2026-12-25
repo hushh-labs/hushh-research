@@ -13,6 +13,7 @@ import {
   trackCacheResourceResolved,
   trackWarmupCompleted,
 } from "@/lib/observability/client";
+import { forgetOtherChatCardLedgers, rememberAnsweredChatCards } from "@/lib/agent/chat-card-ledger";
 import { AGENT_CHAT_HISTORY_INVALIDATED_EVENT } from "@/lib/agent/agent-chat-history-events";
 import {
   snapshotValidatedAuthSessionOwner,
@@ -108,6 +109,7 @@ if (typeof window !== "undefined") {
       }
     }
     void deleteEncryptedOwnerUiRecordsExceptOwner(owner.userId);
+    forgetOtherChatCardLedgers(owner.userId);
   });
 }
 
@@ -721,6 +723,7 @@ export async function loadAgentChatConversationHistory(input: {
     .then(async (messages: AgentChatHistoryList) => {
       if (hydration) await hydration;
       assertCurrentGeneration(input.userId, generation);
+      rememberAnsweredChatCards(input.userId, messages._answeredCards ?? []);
       const current = entriesByUser.get(input.userId) || {
         conversations: [],
         messagesByConversation: new Map<string, AgentChatMessage[]>(),
@@ -794,6 +797,7 @@ export async function loadOlderAgentChatConversationHistory(input: {
   })
     .then((older: AgentChatHistoryList) => {
       assertCurrentGeneration(input.userId, generation);
+      rememberAnsweredChatCards(input.userId, older._answeredCards ?? []);
       const current = entriesByUser.get(input.userId);
       if (!current) return [];
       const existingMessages = current.messagesByConversation.get(input.conversationId) || [];

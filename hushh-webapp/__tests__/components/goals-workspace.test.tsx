@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import type { NativeWorkspaceRoute } from "@/lib/capacitor/native-workspace-surface";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,9 @@ import GoalsPage from "@/app/one/goals/page";
 import { GoalsWorkspace } from "@/components/goals/goals-workspace";
 import { ChatGoalDraft, ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
 import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
+import { readActionCards, savedGoalsOffer } from "@/lib/agent/chat-action-cards";
+import { isChatCardAnswered } from "@/lib/agent/chat-card-ledger";
+import { updateVoicePreferences } from "@/lib/agent/voice-preferences";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { readGoalChatProposal, readGoalPlanProposal, type GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
 import { dismissTopmostOverlay, unwindBackLayer } from "@/lib/navigation/back-layers";
@@ -27,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   loadWorkspace: vi.fn(),
   create: vi.fn(),
   findByDraft: vi.fn(),
+  findSavedDraft: vi.fn(),
   savePlan: vi.fn(),
   setStatus: vi.fn(),
   setTaskStatus: vi.fn(),
@@ -90,6 +94,9 @@ it("rejects direct Goals links on Production while admitting UAT", () => {
     vi.unstubAllEnvs();
   }
 });
+
+/** The card id the server gives a draft. Saving under it can only ever make one goal. */
+const DRAFT_ID = "0d5c2c4e-8f1b-5a57-9f0d-4a6d8a3f1c22";
 
 describe("Goals workspace", () => {
   beforeEach(() => {
@@ -355,6 +362,209 @@ describe("Goals workspace", () => {
     expect(mocks.savePlan).not.toHaveBeenCalled();
   });
 
+  it("never offers Save again for an answered draft when the goals cannot be read", async () => {
+    const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
+    const proposal = { title: "Read more", outcome: "One book a month", steps: ["Pick a book"] };
+    const draft = (answered: boolean) => <ChatGoalPlanCard draftId={DRAFT_ID} key={String(answered)} conversational restored
+      answered={answered} proposal={proposal} credentials={credentials} />;
+    mocks.findSavedDraft.mockRejectedValue(new Error("offline"));
+    const view = render(draft(true));
+    expect(await screen.findByRole("region", { name: "Earlier goal draft" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save goal" })).toBeDisabled();
+    // A draft nobody answered stays usable.
+    view.rerender(draft(false));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save goal" })).toBeEnabled());
+  });
+
+  describe("a task the owner asked to finish in their own words", () => {
+    const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
+    const open = { ...task, status: "pending" as const, revision: 3, completedAt: null };
+    const wire = (query: string, extra: Record<string, unknown> = { runs_now: true }) => ({
+      status: "workspace_requested", type: "goals.workspace",
+      workspace: { target: "task", intent: "complete", query, ...extra },
+    });
+    const live = (query: string, extra?: Record<string, unknown>) => {
+      const request = readGoalChatProposal("review_saved_goal_workspace", wire(query, extra));
+      if (!request || !("workspace" in request)) throw new Error("Expected a saved-task offer");
+      return request.workspace;
+    };
+    /** The chat around the card: it grants the finish once, and takes it back when asked. */
+    function Reply({ workspace, cardId, as = credentials, busy = false }: {
+      workspace: GoalWorkspaceOffer["workspace"]; cardId: string; as?: typeof credentials; busy?: boolean;
+    }) {
+      const [finishes, setFinishes] = useState(Boolean(workspace.runsNow));
+      return <ChatSavedGoalsCard cardId={cardId} active busy={busy} offer={savedGoalsOffer(workspace)} credentials={as}
+        finishesAlone={finishes} onFinishDecided={() => setFinishes(false)} onEditorOpenChange={vi.fn()} />;
+    }
+    const card = (offer: GoalWorkspaceOffer["workspace"], cardId: string, extra?: { as?: typeof credentials; busy?: boolean }) =>
+      <Reply workspace={offer} cardId={cardId} {...extra} />;
+    beforeEach(() => {
+      window.localStorage.clear();
+      mocks.setTaskStatus.mockReset().mockResolvedValue({ success: true });
+      mocks.loadWorkspace.mockReset().mockResolvedValue({ goals: [], tasks: [open] });
+    });
+
+    it("finishes the one that matches without a tap, once, and can undo it", async () => {
+      mocks.loadWorkspace.mockResolvedValueOnce({ goals: [], tasks: [open] })
+        .mockResolvedValue({ goals: [], tasks: [{ ...open, status: "done", revision: 4 }] });
+      const view = render(card(live(task.title), "card-1"));
+      expect(await screen.findByText("Task marked complete.")).toBeVisible();
+      expect(mocks.setTaskStatus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        task: open, expectedRevision: 3, status: "done",
+      }));
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [{ ...open, revision: 5 }] });
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      expect(await screen.findByText("Task reopened.")).toBeVisible();
+      expect(mocks.setTaskStatus).toHaveBeenLastCalledWith(expect.objectContaining({ status: "pending" }));
+
+      // Opening the same reply again never finishes it a second time.
+      view.unmount();
+      render(card(live(task.title), "card-1"));
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeVisible();
+      expect(mocks.setTaskStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it("is answered only when the save went through, and tries once", async () => {
+      mocks.setTaskStatus.mockResolvedValue({ success: false });
+      const view = render(card(live(task.title), "card-5"));
+      expect(await screen.findByText(/couldn’t be confirmed/)).toBeVisible();
+      expect(isChatCardAnswered(mocks.owner, "card-5")).toBe(false);
+      view.rerender(card(live(task.title), "card-5"));
+      expect(mocks.setTaskStatus).toHaveBeenCalledOnce();
+      view.unmount();
+
+      mocks.setTaskStatus.mockResolvedValue({ success: true });
+      render(card(live(task.title), "card-6"));
+      expect(await screen.findByText("Task marked complete.")).toBeVisible();
+      expect(isChatCardAnswered(mocks.owner, "card-6")).toBe(true);
+    });
+
+    it("still asks when two tasks match, nothing is named, or the server did not clear it", async () => {
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [open, { ...open, id: "task-b", title: `${task.title} again` }] });
+      const first = render(card(live(task.title), "card-2"));
+      expect(await screen.findByRole("group", { name: "Matching items" })).toBeVisible();
+      // Narrowing the search by hand is not a request to finish anything.
+      first.unmount();
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [open] });
+      const second = render(card(live("", {}), "card-3"));
+      expect(live("")).not.toHaveProperty("runsNow");
+      fireEvent.change(await screen.findByRole("searchbox"), { target: { value: task.title } });
+      second.unmount();
+      render(card(live(task.title, {}), "card-4"));
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeVisible();
+      expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+    });
+
+    it("leaves the task alone when two matches become one after a refresh", async () => {
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [open, { ...open, id: "task-b", title: `${task.title} again` }] });
+      const view = render(card(live(task.title), "card-7"));
+      expect(await screen.findByRole("group", { name: "Matching items" })).toBeVisible();
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [open] });
+      // A renewed token reads the saved tasks again.
+      view.rerender(card(live(task.title), "card-7", { as: { ...credentials, vaultOwnerToken: "renewed-token" } }));
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
+      expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+    });
+
+    it("leaves the task alone when it matched twice while One was still busy", async () => {
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [open, { ...open, id: "task-b", title: `${task.title} again` }] });
+      const view = render(card(live(task.title), "card-8", { busy: true }));
+      expect(await screen.findByRole("group", { name: "Matching items" })).toBeVisible();
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [open] });
+      view.rerender(card(live(task.title), "card-8", { as: { ...credentials, vaultOwnerToken: "renewed-token" } }));
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
+      expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+    });
+
+    it("leaves the task alone when the first look failed", async () => {
+      mocks.loadWorkspace.mockRejectedValueOnce(new Error("offline"));
+      render(card(live(task.title), "card-9"));
+      fireEvent.click(await screen.findByRole("button", { name: "Refresh saved items" }));
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
+      expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+    });
+
+    it("finishes only the task it first found, even if a namesake takes its place", async () => {
+      const view = render(card(live(task.title), "card-11", { busy: true }));
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeDisabled();
+      mocks.loadWorkspace.mockClear();
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [{ ...open, id: "task-b" }] });
+      const as = { ...credentials, vaultOwnerToken: "renewed-token" };
+      view.rerender(card(live(task.title), "card-11", { as, busy: true }));
+      await waitFor(() => expect(mocks.loadWorkspace).toHaveBeenCalledOnce());
+      await act(async () => {});
+      view.rerender(card(live(task.title), "card-11", { as }));
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
+      expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+    });
+
+    it("never finishes a task whose title only contains the words", async () => {
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [{ ...open, id: "task-c", title: "Repay parents" }] });
+      const loose = render(card(live("Pay rent"), "card-13"));
+      // The forgiving search still offers it, for the owner to judge.
+      expect(await screen.findByRole("heading", { name: "Repay parents" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Mark task complete" })).toBeEnabled();
+      loose.unmount();
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [{ ...open, id: "task-d", title: "Pay rent deposit" }] });
+      const longer = render(card(live("Pay rent"), "card-14"));
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
+      longer.unmount();
+      expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+
+      const rent = { ...open, id: "task-e", title: "Pay  Rent" };
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [rent] });
+      render(card(live("pay rent"), "card-15"));
+      expect(await screen.findByText("Task marked complete.")).toBeVisible();
+      expect(mocks.setTaskStatus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ task: rent, status: "done" }));
+    });
+
+    it("tries once even when the permission is still there", async () => {
+      mocks.setTaskStatus.mockResolvedValue({ success: false });
+      render(<ChatSavedGoalsCard cardId="card-12" active busy={false} offer={savedGoalsOffer(live(task.title))}
+        credentials={credentials} finishesAlone onEditorOpenChange={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Refresh saved items" }));
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
+      expect(mocks.setTaskStatus).toHaveBeenCalledOnce();
+    });
+
+    it("waits for One to be free, then finishes the one match once", async () => {
+      const view = render(card(live(task.title), "card-10", { busy: true }));
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeDisabled();
+      expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+      view.rerender(card(live(task.title), "card-10"));
+      expect(await screen.findByText("Task marked complete.")).toBeVisible();
+      expect(mocks.setTaskStatus).toHaveBeenCalledOnce();
+    });
+
+    it("never writes from chat history, or when the owner chose to tap", async () => {
+      const id = "00000000-0000-5000-8000-000000000001";
+      const [restored] = readActionCards([{ id, tool: "review_saved_goal_workspace", payload: wire(task.title) }]);
+      if (restored?.kind !== "saved_goals") throw new Error("Expected the saved tasks card");
+      const view = render(card(restored.offer, id));
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeVisible();
+      view.unmount();
+      updateVoicePreferences(credentials.userId, current => ({ ...current, requireTapConfirmation: true }));
+      render(card(live(task.title), "card-5"));
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeVisible();
+      expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+    });
+  });
+
+  it("shows a staged draft from chat history with its stages", () => {
+    const [card] = readActionCards([{
+      id: "00000000-0000-5000-8000-000000000002", tool: "propose_goal_plan",
+      payload: {
+        status: "proposal_ready", type: "goals.plan", title: "Buy a laptop", outcome: "Own a laptop", category: null,
+        steps: ["Compare models"], goal_kind: "buying",
+        stages: [{ name: "Pick", timing: "Week 1", steps: [{ title: "Compare models", owner: "one" }] }],
+      },
+    }]);
+    if (card?.kind !== "goal") throw new Error("Expected the goal draft");
+    render(<ChatGoalDraft plan={card.proposal} />);
+    expect(screen.getByText("Stage 1 - Pick (Week 1)")).toBeVisible();
+    expect(screen.getByText("Compare models")).toBeVisible();
+  });
+
   it("replies to one question and saves only the updated draft after explicit confirmation", async () => {
     const wire = {
       status: "proposal_ready", type: "goals.plan", title: "Prepare for the launch review",
@@ -369,15 +579,15 @@ describe("Goals workspace", () => {
     })).toBeNull();
     const onAnswer = vi.fn();
     const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
-    const { rerender } = render(<ChatGoalPlanCard key="first" conversational credentials={credentials}
+    const { rerender } = render(<ChatGoalPlanCard draftId={DRAFT_ID} key="first" conversational credentials={credentials}
       onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, clarification: question })!} />);
     expect(screen.getByText(question.question)).toBeVisible();
     expect(screen.getByText("Read the agenda")).toBeVisible();
-    rerender(<ChatGoalPlanCard key="first" conversational hidden credentials={credentials}
+    rerender(<ChatGoalPlanCard draftId={DRAFT_ID} key="first" conversational hidden credentials={credentials}
       onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, clarification: question })!} />);
     expect(screen.getByText(question.question)).toBeVisible();
     expect(screen.queryByRole("group", { name: "Answers" })).not.toBeInTheDocument();
-    rerender(<ChatGoalPlanCard key="choose-first" conversational credentials={credentials}
+    rerender(<ChatGoalPlanCard draftId={DRAFT_ID} key="choose-first" conversational credentials={credentials}
       onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, steps: [], clarification: question })!} />);
     expect(screen.getByText(question.question)).toBeVisible();
     expect(screen.queryByText("Read the agenda")).not.toBeInTheDocument();
@@ -390,7 +600,7 @@ describe("Goals workspace", () => {
     const steps = ["Map launch-day support hours", "Flag coverage gaps"];
     rerender(<>
       <ChatGoalDraft plan={readGoalPlanProposal({ ...wire, steps: [], clarification: question })!} />
-      <ChatGoalPlanCard key="next" conversational credentials={credentials}
+      <ChatGoalPlanCard draftId={DRAFT_ID} key="next" conversational credentials={credentials}
         onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, steps })!} />
     </>);
     expect(screen.getByText(question.question)).toBeVisible();
@@ -500,7 +710,7 @@ describe("Goals workspace", () => {
     const draft = readGoalPlanProposal(proposal)!;
     expect(draft.taskIds).toEqual([]);
     mocks.create.mockResolvedValue({ goalId: goal.id, result: { success: true } });
-    render(<ChatGoalPlanCard proposal={draft} credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
+    render(<ChatGoalPlanCard draftId={DRAFT_ID} proposal={draft} credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
 
     const review = screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ });
     expect(review.closest("[data-a2ui-surface]")).not.toBeNull();
@@ -551,7 +761,7 @@ describe("Goals workspace", () => {
     expect(proposal?.approaches).toHaveLength(3);
     const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
     const onAnswer = vi.fn();
-    const view = render(<ChatGoalPlanCard conversational proposal={proposal!} credentials={credentials} onAnswer={onAnswer} />);
+    const view = render(<ChatGoalPlanCard draftId={DRAFT_ID} conversational proposal={proposal!} credentials={credentials} onAnswer={onAnswer} />);
     for (const option of approaches) {
       expect(screen.getByRole("button", { name: option.label })).toHaveAccessibleDescription(option.tradeoff);
       expect(screen.getByText(option.tradeoff)).toBeVisible();
@@ -563,7 +773,7 @@ describe("Goals workspace", () => {
     fireEvent.click(description);
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(approaches[2].label));
     expect(screen.queryByRole("button", { name: "Save goal" })).not.toBeInTheDocument();
-    view.rerender(<ChatGoalPlanCard conversational earlierTurn hidden proposal={proposal!} credentials={credentials} onAnswer={onAnswer} />);
+    view.rerender(<ChatGoalPlanCard draftId={DRAFT_ID} conversational earlierTurn hidden proposal={proposal!} credentials={credentials} onAnswer={onAnswer} />);
     for (const option of approaches) {
       const button = screen.getByRole("button", { name: option.label });
       expect(button).toBeDisabled();
@@ -571,7 +781,7 @@ describe("Goals workspace", () => {
       fireEvent.click(button);
     }
     expect(onAnswer).toHaveBeenCalledTimes(1);
-    view.rerender(<ChatGoalPlanCard conversational proposal={proposal!} credentials={credentials} />);
+    view.rerender(<ChatGoalPlanCard draftId={DRAFT_ID} conversational proposal={proposal!} credentials={credentials} />);
     fireEvent.click(screen.getByRole("button", { name: approaches[2].label }));
     expect(screen.getByRole("button", { name: approaches[2].label })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(approaches[2].steps[0])).toBeVisible();
@@ -608,7 +818,7 @@ describe("Goals workspace", () => {
     mocks.create.mockResolvedValueOnce({ result: { success: false } })
       .mockResolvedValueOnce({ goalId: goal.id, result: { success: true } });
     mocks.findByDraft.mockResolvedValueOnce(alreadySaved ? goal : null);
-    render(<ChatGoalPlanCard proposal={proposal}
+    render(<ChatGoalPlanCard draftId={DRAFT_ID} proposal={proposal}
       credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
 
     fireEvent.click(screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ }));
@@ -664,7 +874,7 @@ describe("Goals workspace", () => {
       .mockResolvedValueOnce({ goalId: goal.id, result: { success: true } });
     mocks.loadWorkspace.mockResolvedValueOnce({ goals: [], tasks: [task] })
       .mockResolvedValueOnce({ goals: [], tasks: [] });
-    render(<ChatGoalPlanCard proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
+    render(<ChatGoalPlanCard draftId={DRAFT_ID} proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
       credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
 
     fireEvent.click(screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ }));
@@ -695,7 +905,7 @@ describe("Goals workspace", () => {
   it("keeps the draft editable when existing tasks cannot load", async () => {
     mocks.loadWorkspace.mockRejectedValueOnce(new Error("offline"));
     const proposal = { title: goal.title, outcome: goal.outcome, taskIds: [], steps: [task.title] };
-    render(<ChatGoalPlanCard proposal={proposal} credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
+    render(<ChatGoalPlanCard draftId={DRAFT_ID} proposal={proposal} credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
     fireEvent.click(screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ }));
     fireEvent.change(screen.getByLabelText("Task 1"), { target: { value: "Review the notes" } });
     expect(await screen.findByText("Saved tasks couldn’t load.")).toBeVisible();
@@ -711,7 +921,7 @@ describe("Goals workspace", () => {
     mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [unrelated, task] });
     mocks.findRelevantGoalTasks.mockResolvedValue([{ taskId: task.id, reason: "An agenda helps prepare the launch." }]);
     mocks.create.mockResolvedValue({ goalId: goal.id, result: { success: true } });
-    render(<ChatGoalPlanCard proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
+    render(<ChatGoalPlanCard draftId={DRAFT_ID} proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
       credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
 
     expect(mocks.findRelevantGoalTasks).not.toHaveBeenCalled();
@@ -738,7 +948,7 @@ describe("Goals workspace", () => {
 
   it("keeps optional task matching in Chat review without reintroducing it in the manual goal form", async () => {
     mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [task] });
-    render(<ChatGoalPlanCard proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
+    render(<ChatGoalPlanCard draftId={DRAFT_ID} proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
       credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
     fireEvent.click(screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ }));
     expect(await screen.findByText("No relevant tasks found.")).toBeVisible();
@@ -747,10 +957,33 @@ describe("Goals workspace", () => {
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
+  it("still saves after a silent renewal, and never across a lock", async () => {
+    mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [] });
+    mocks.create.mockResolvedValue({ goalId: goal.id, result: { success: true } });
+    const card = (token: string) => <ChatGoalPlanCard draftId={DRAFT_ID} conversational
+      proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [], steps: ["Draft agenda"] }}
+      credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: token }} />;
+    const view = render(card("first-token"));
+    act(() => advanceVaultSessionEpoch({ renewal: true }));
+    view.rerender(card("renewed-token"));
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    expect(await screen.findByText("Goal saved")).toBeVisible();
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith(expect.anything(),
+      expect.objectContaining({ vaultOwnerToken: "renewed-token", draftId: DRAFT_ID }));
+
+    // Another unlock is another review, so the card from the last one no longer writes.
+    view.unmount();
+    render(card("renewed-token"));
+    act(() => advanceVaultSessionEpoch());
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    await act(async () => undefined);
+    expect(mocks.create).toHaveBeenCalledOnce();
+  });
+
   it("drops an in-flight match when vault authority changes", async () => {
     const pending = Promise.withResolvers<{ taskId: string; reason: string }[]>();
     mocks.findRelevantGoalTasks.mockReturnValue(pending.promise);
-    render(<ChatGoalPlanCard proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
+    render(<ChatGoalPlanCard draftId={DRAFT_ID} proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
       credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
     fireEvent.click(screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ }));
     await waitFor(() => expect(mocks.findRelevantGoalTasks).toHaveBeenCalledOnce());

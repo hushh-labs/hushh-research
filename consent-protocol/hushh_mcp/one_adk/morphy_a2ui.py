@@ -1267,7 +1267,8 @@ def build_connector_status_surface(
         raise ValueError(f"Unsupported connector provider for A2UI surface: {provider!r}")
     label, accent, purpose, supports_multiple = _CONNECTOR_METADATA[key]
     norm_status = (status or "connect_required").strip().lower()
-    sid = surface_id or f"connector_{key}_{uuid4().hex[:12]}"
+    # Opaque, because the app keeps the ids of settled cards on the device.
+    sid = surface_id or uuid4().hex
 
     review_access = norm_status in {"unavailable", "permission_required"}
     is_connected = norm_status in {"connected", "ok", "api_available", "manage_available", "ready"}

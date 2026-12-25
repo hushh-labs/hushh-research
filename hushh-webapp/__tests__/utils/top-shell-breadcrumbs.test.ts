@@ -1161,7 +1161,7 @@ describe("top shell title slot", () => {
     ["/one/profile/preferences/gemini", "", ["Preferences", "AI connection"]],
     // Profile > Memory swapped its trail for a "Profile" chip.
     ["/one/profile/my-data", "", ["Profile", "Memory"]],
-    ["/one/pkm/recent", "", ["Memory", "Recently learned"]],
+    ["/one/pkm/recent", "", ["Memory"]],
     ["/one/pkm/location", "", ["Memory", "Location"]],
     ["/one/pkm/location/detail", "memory=0123456789abcdef", ["Location", "Detail"]],
     // Every other nested route that used to carry a scroll chip.

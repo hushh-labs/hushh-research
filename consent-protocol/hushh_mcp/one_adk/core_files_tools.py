@@ -395,7 +395,7 @@ _AFTER_MEMORY = re.compile(
 
 
 def is_single_memory(state_getter: Any) -> bool:
-    """The owner's whole memory is one paged memory.md with three core pages."""
+    """The owner's whole memory is one paged memory.md with four core pages."""
     return bool(callable(state_getter) and state_getter(STATE_SINGLE_MEMORY) is True)
 
 
@@ -580,16 +580,6 @@ def _admit_core_files_owner(tool_context: ToolContext) -> tuple[str | None, dict
     return owner, None
 
 
-_SINGLE_MEMORY_STYLE: dict[str, Any] = {
-    "status": "invalid_argument",
-    "code": "CORE_FILE_UNKNOWN",
-    "message": (
-        "Choose one of: soul, identity, or memory. How One writes lives in soul.md; "
-        "use propose_style_settings for lasting tone, length or language changes."
-    ),
-}
-
-
 async def read_core_file(
     name: CoreFileName,
     tool_context: ToolContext,
@@ -612,8 +602,6 @@ async def read_core_file(
         }
 
     if is_single_memory(tool_context.state.get):
-        if doc_id == "style.md":
-            return _SINGLE_MEMORY_STYLE
         raw = tool_context.state.get("hussh:pkm_context")
         packet = resolve_request_secret(raw, preserve_whitespace=True) if raw else ""
         page = single_memory_page(packet, doc_id)
@@ -686,8 +674,6 @@ async def propose_core_file_edit(
             "code": "CORE_FILE_UNKNOWN",
             "message": "Choose one of: soul.md, identity.md, or style.md.",
         }
-    if doc_id == "style.md" and is_single_memory(tool_context.state.get):
-        return _SINGLE_MEMORY_STYLE
     if doc_id not in _EDITABLE_CORE_FILES:
         return {
             "status": "blocked",
@@ -848,29 +834,6 @@ def core_files_tail_instruction(state_getter: Any) -> str:
 CORE_FILES_TOOLS: tuple[Any, ...] = (read_core_file, propose_core_file_edit)
 
 
-class _SingleMemoryCoreFileTool(FunctionTool):
-    """The same tool, described for an owner who has only three core files."""
-
-    def _get_declaration(self) -> Any:
-        declaration = super()._get_declaration()
-        if declaration is None:
-            return None
-        declaration = declaration.model_copy(deep=True)
-        text = str(declaration.description or "")
-        declaration.description = (
-            text.replace("the four Core Files", "the three Core Files")
-            .replace(
-                "soul.md, identity.md, style.md, or memory.md", "soul.md, identity.md, or memory.md"
-            )
-            .replace("soul.md, identity.md, or style.md", "soul.md or identity.md")
-        )
-        schema = declaration.parameters_json_schema
-        name = schema["properties"]["name"] if isinstance(schema, dict) else None
-        if isinstance(name, dict) and isinstance(name.get("enum"), list):
-            name["enum"] = [item for item in name["enum"] if item not in {"style", "style.md"}]
-        return declaration
-
-
 class CoreFilesToolset(BaseToolset):
     """ADK BaseToolset exposing Core Files read and confirmation-gated edit proposal tools."""
 
@@ -881,9 +844,6 @@ class CoreFilesToolset(BaseToolset):
         self._tools: tuple[BaseTool, ...] = tuple(FunctionTool(fn) for fn in CORE_FILES_TOOLS)
         self.declared_tools: tuple[BaseTool, ...] = self._tools
         self.declared_names: tuple[str, ...] = tuple(tool.name for tool in self._tools)
-        self._single_memory_tools: tuple[BaseTool, ...] = tuple(
-            _SingleMemoryCoreFileTool(fn) for fn in CORE_FILES_TOOLS
-        )
 
     async def get_tools(
         self,
@@ -897,8 +857,6 @@ class CoreFilesToolset(BaseToolset):
             surface = getter(STATE_EXECUTION_SURFACE)
             if surface is not None and surface != "typed_chat":
                 return []
-            if is_single_memory(getter):
-                return list(self._single_memory_tools)
         return list(self._tools)
 
 
