@@ -48,6 +48,7 @@ from hushh_mcp.services.sandbox_timing import (
     EdgeRequestTiming,
     edge_failure,
     edge_phase,
+    edge_refused,
 )
 
 logger = logging.getLogger(__name__)
@@ -1598,6 +1599,7 @@ def create_sandbox_edge_gateway_app(
         }
 
     def _waking_response(request: Request) -> JSONResponse:
+        edge_refused("pod_waking")
         headers = {
             "X-Hussh-Pod-State": "waking",
             "Cache-Control": "no-store",
@@ -1610,6 +1612,7 @@ def create_sandbox_edge_gateway_app(
         )
 
     def _owner_busy_response(request: Request) -> JSONResponse:
+        edge_refused("owner_slots_full")
         # "waking" tells the app the request never reached the agent, so retrying is safe.
         headers = {
             "X-Hussh-Pod-State": "waking",
@@ -1627,6 +1630,7 @@ def create_sandbox_edge_gateway_app(
         )
 
     def _not_running_response(request: Request) -> JSONResponse:
+        edge_refused("pod_not_running")
         # Same retryable shape as "waking": the request never reached an agent. The code says
         # nothing is starting; only chat, the app opening or POST /api/one/pod/wake starts it.
         headers = {
@@ -1651,6 +1655,7 @@ def create_sandbox_edge_gateway_app(
         phase: str = "unlocking",
         message: str = "Personal sandbox could not finish starting",
     ) -> JSONResponse:
+        edge_refused("pod_start_failed")
         headers = {
             "X-Hussh-Pod-State": "unavailable",
             "Cache-Control": "no-store",
