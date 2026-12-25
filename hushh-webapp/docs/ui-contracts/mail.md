@@ -21,7 +21,8 @@ and then shortens. Places do not restyle it; `mail-hero.layout.spec.ts` measures
 An X in its corner hides the banner on every tab, remembered on the device. The Overview then keeps
 **Review emails** and the history control on one line, the Inbox menu gains **Check for new mail**, and
 **Show banner** at the end of the page brings it back.
-The page starts 12px below the tabs, so the banner is never cut off; `mail-inbox.layout.spec.ts` checks that.
+The page starts 12px below the tabs, so the banner is never cut off; `mail-inbox.layout.spec.ts` checks that. When the notifications notice
+shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts` checks that.
 
 - Overview starts at seven days for new connections. The history control sits on
   the right of the banner. A green dot confirms the mailbox sync. Pending analysis

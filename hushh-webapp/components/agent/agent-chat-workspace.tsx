@@ -144,6 +144,7 @@ import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import { runModelRuntimeAction, runModelSwitchWhenReady } from "@/components/agent/model-runtime-actions";
 import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
 import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
+import { createPuppyModelMenu } from "@/lib/agent/puppy-model-menu";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
 import {
   recordAgentActionRun,
@@ -992,6 +993,11 @@ function connectorCardMetaFromExperience(
     return connectorCardMetaFromSurface(experience.surface);
   }
   return null;
+}
+
+function showsConnectorCard(message: AgentMessage): boolean {
+  return [...(message.nativeSurfaces?.values() ?? [])].some((surface) => connectorCardMetaFromSurface(surface) !== null) ||
+    Boolean(message.structuredExperiences?.some(({ experience }) => connectorCardMetaFromExperience(experience) !== null));
 }
 
 /**
@@ -2414,6 +2420,7 @@ export function AgentChatWorkspace({
     initialSnapshot?: AgentChatHistorySnapshot;
   } | null>(null);
   const [puppyPickerHost, setPuppyPickerHost] = useState<HTMLDivElement | null>(null);
+  const [puppyModelMenu] = useState(createPuppyModelMenu);
   const puppyHistory = usePuppyConversations(
     isVaultUnlocked ? applicationOwnerId ?? null : null,
     isPuppySurface && puppyLiveOnBuild && isVaultUnlocked,
@@ -4813,7 +4820,8 @@ export function AgentChatWorkspace({
       const curated = readPostSetupStarterPrompts(applicationOwnerId);
       if (curated && curated.length > 0) return curated;
     }
-    return getWelcomePrompts(welcomePromptSetIndex);
+    const prompts = getWelcomePrompts(welcomePromptSetIndex);
+    return prompts.includes("Set a goal") ? prompts : [...prompts, "Set a goal"];
   }, [applicationOwnerId, welcomePromptSetIndex]);
   // One's conversational onboarding replaces the old post-setup tile card.
   const chatOnboarding = useChatOnboarding({
@@ -14884,7 +14892,7 @@ export function AgentChatWorkspace({
         if (!calendarSlot || !(error instanceof GoogleCalendarError) || error.status !== 409 || error.message !== "Calendar availability changed; review the proposed time again before confirming") return;
         setCalendarSlot(current => current === calendarSlot ? null : current);
         const payload = directive.directive.payload;
-        appendMessage({ id: `calendar-conflict-${crypto.randomUUID()}`, role: "assistant", ...stampNow(), status: "done", text: "That time became busy. No event was created. I can check newly available times for this meeting.", renderAsPlainAssistantMessage: true, followUps: [`Find newly available times using Calendar account_id ${JSON.stringify(calendarSlot.selection.accountId ?? "default")} on ${calendarSlot.selection.date} in ${calendarSlot.selection.timeZone} for this ${calendarSlot.selection.durationMinutes}-minute meeting with ${JSON.stringify(payload.attendees)}. Keep the title ${JSON.stringify(payload.title)}. The previous time became unavailable; check fresh availability and show a new proposal for confirmation.`] });
+        appendMessage({ id: `calendar-conflict-${crypto.randomUUID()}`, role: "assistant", ...stampNow(), status: "done", text: "That time became busy. No event was created. I can check newly available times for this meeting.", renderAsPlainAssistantMessage: true, followUps: [{ label: "Find a new time", kind: "reply", prompt: `Find newly available times using Calendar account_id ${JSON.stringify(calendarSlot.selection.accountId ?? "default")} on ${calendarSlot.selection.date} in ${calendarSlot.selection.timeZone} for this ${calendarSlot.selection.durationMinutes}-minute meeting with ${JSON.stringify(payload.attendees)}. Keep the title ${JSON.stringify(payload.title)}. The previous time became unavailable; check fresh availability and show a new proposal for confirmation.` }] });
       },
       run: async () => {
         if (calendarSlot) {
@@ -16374,9 +16382,14 @@ export function AgentChatWorkspace({
   const responseControls = hasActiveReview || connectorActionId !== undefined ? "request"
     : !chatOnboarding.resolved && chatOnboarding.turns.length ? "onboarding"
     : latestVisibleMessage?.role === "assistant" && latestVisibleMessage.status === "done"
-      ? hasChatAccess && latestMailQuickActionId(latestItems) ? "mail" : "follow-ups"
+      ? hasChatAccess && latestMailQuickActionId(latestItems) && !latestVisibleMessage.followUps?.length ? "mail" : "follow-ups"
       : !hasStartedConversation ? chatOnboarding.dailyTip ? "tip" : "starters"
       : null;
+  // A draft keeps its own buttons, with room under it for what those cannot do, like
+  // holding it. Any other open card or picker already holds the one choice that matters.
+  const draftOpen = pendingReview === "goal" || pendingReview === "schedule" || pendingReview === "email";
+  const nextStepsMessageId = responseControls === "follow-ups" || (draftOpen && !hasSpecificReply && connectorActionId === undefined)
+    ? latestVisibleMessage?.id : undefined;
   const responseScope = useMemo(
     () => ({
       owner: applicationOwnerId,
@@ -17037,8 +17050,7 @@ export function AgentChatWorkspace({
     }
     submittingResponseScope.current = responseScope;
     setPendingSuggestionScope(responseScope);
-    const activeFollowUpMessageId =
-      responseControls === "follow-ups" ? latestVisibleMessage?.id ?? null : null;
+    const activeFollowUpMessageId = nextStepsMessageId ?? null;
     if (activeFollowUpMessageId) {
       setSelectedFollowUp({ messageId: activeFollowUpMessageId, suggestion: prompt });
     }
@@ -18880,6 +18892,24 @@ export function AgentChatWorkspace({
     </StructuredExperienceErrorBoundary>;
   };
 
+  // Next steps close the whole reply, so they come after a draft instead of between it and its words.
+  const cardsInRow = (message: AgentMessage) => Boolean(message.actionCards?.length) ||
+    (message.id === emailDraftAnchorMessageId && emailDraftIsAnchored);
+  const nextStepsFor = (message: AgentMessage) => (
+    <AgentFollowUpSuggestions
+      suggestions={visibleFollowUps(
+        message, nextStepsMessageId, responseActionBusy, showsConnectorCard(message),
+      )}
+      selectedSuggestion={
+        selectedFollowUp?.messageId === message.id ? selectedFollowUp.suggestion : null
+      }
+      disabled={suggestionsDisabled}
+      busy={suggestionBusy}
+      disabledReason={suggestionDisabledReason}
+      onSelect={submitSuggestedPrompt}
+    />
+  );
+
   const specialistDirectiveIsAnchored = Boolean(
     specialistDirectiveAnchorId && visibleMessageIdSet.has(specialistDirectiveAnchorId),
   );
@@ -19140,6 +19170,7 @@ export function AgentChatWorkspace({
                 disabled={!runtimeEnabled}
                 onOpenChange={(open) => setRuntimeMenuOwner(open ? runtimeKey : null)}
                 onPuppyHost={setPuppyPickerHost}
+                puppyModels={puppyModelMenu}
                 onSurfaceChange={changeChatRuntime}
                 onModelChange={handleOneModelChange}
               />
@@ -19229,6 +19260,7 @@ export function AgentChatWorkspace({
                   <PuppyOneSurface
                     key={`${applicationOwnerId}:${vaultSessionEpoch}`}
                     pickerHost={puppyPickerHost}
+                    modelMenu={puppyModelMenu}
                     onReturnToCloud={() => changeChatRuntime("one")}
                     history={puppyHistory}
                     active={isPuppySurface && isVaultUnlocked && (!isCanonicalChatRoute || isCanonicalChatActive)}
@@ -20151,18 +20183,7 @@ export function AgentChatWorkspace({
                       checkingStatus={checkingEmailActionId === item.actionId}
                     />
                   ))}
-                  <AgentFollowUpSuggestions
-                    suggestions={visibleFollowUps(
-                      message, responseControls === "follow-ups" ? latestVisibleMessage?.id : undefined, responseActionBusy,
-                    )}
-                    selectedSuggestion={
-                      selectedFollowUp?.messageId === message.id ? selectedFollowUp.suggestion : null
-                    }
-                    disabled={suggestionsDisabled}
-                    busy={suggestionBusy}
-                    disabledReason={suggestionDisabledReason}
-                    onSelect={submitSuggestedPrompt}
-                  />
+                  {cardsInRow(message) ? null : nextStepsFor(message)}
                   {locationChatReviewEnabled && message.role === "assistant" && message.id === visibleMessages.at(-1)?.id &&
                     !message.receiptRedacted && !redactedAnswerIds.has(message.id) &&
                     ((locationConversation && Boolean(message.locationChatProposal)) || (!isChatLoading && !isStreaming && message.locationReplyFor))
@@ -20287,6 +20308,7 @@ export function AgentChatWorkspace({
                   ) : null}
                   {renderActionCards(message)}
                   {carriesMemoryRemovals(message) ? null : renderMemoryRemovals(message.id)}
+                  {cardsInRow(message) ? nextStepsFor(message) : null}
                 </ChatTranscriptRowErrorBoundary>
                 );
               })}

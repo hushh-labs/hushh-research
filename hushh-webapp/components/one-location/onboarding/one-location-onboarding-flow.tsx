@@ -43,6 +43,7 @@ import {
 } from "@/components/one-location/onboarding/ready-panel-layout";
 import { resolveOnboardingFinaleMapPoint } from "@/lib/one-location/onboarding-map-point";
 import { normalizeCircleCode } from "@/lib/one-location/pending-circle-join";
+import { isWeb } from "@/lib/capacitor/platform";
 import { isLocationPermissionDeniedError } from "@/lib/one-location/location-readiness";
 import { useCurrentLocation } from "@/lib/one-location/use-current-location";
 import locationOnboardingContract from "@/lib/onboarding/one-location-onboarding.contract.json";
@@ -1131,6 +1132,7 @@ export function OneLocationOnboardingFlow({
   const lastLocationResumeRef = useRef(locationResumeAttempt);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [locationDenied, setLocationDenied] = useState(false);
+  const [retryCheckedMessage, setRetryCheckedMessage] = useState<string | null>(null);
   const [completionBusy, setCompletionBusy] = useState(false);
   const [settlementRetryCount, setSettlementRetryCount] = useState(0);
   const [activeReadyDisclosure, setActiveReadyDisclosure] = useState<
@@ -1457,20 +1459,32 @@ export function OneLocationOnboardingFlow({
 
   const requestLocation = useCallback((reason: "entry" | "retry" = "retry") => {
     if (leaving || locationPreparingRef.current || placeSaveInFlightRef.current || !onPrepareLocation) return;
+    const wasAlreadyBlocked = Boolean(place?.locationAccessBlocked || locationDenied);
     autoLocationAttemptedRef.current = true;
     locationPreparingRef.current = true;
     setLocationError(null);
-    setLocationDenied(false);
+    setRetryCheckedMessage(null);
+    if (reason === "entry") {
+      setLocationDenied(false);
+    }
     setLocationPreparing(true);
     void (async () => {
       try {
         if (await onPrepareLocation(reason)) {
+          setLocationDenied(false);
+          setRetryCheckedMessage(null);
           setCaptureRevision((revision) => revision + 1);
           return;
         }
+        if (reason === "retry" && wasAlreadyBlocked) {
+          setRetryCheckedMessage("Still blocked. Enable Location using the steps above, then try again.");
+        }
       } catch (error) {
-        if (isLocationPermissionDeniedError(error)) {
+        if (isLocationPermissionDeniedError(error) && (reason === "retry" || !isWeb())) {
           setLocationDenied(true);
+          if (reason === "retry" && wasAlreadyBlocked) {
+            setRetryCheckedMessage("Still blocked. Enable Location using the steps above, then try again.");
+          }
         }
         // The same recovery is available for a rejected acquisition.
       } finally {
@@ -1479,7 +1493,7 @@ export function OneLocationOnboardingFlow({
       }
       setLocationError("Couldn't find your location. Try again, or check that location access is enabled.");
     })();
-  }, [leaving, onPrepareLocation]);
+  }, [leaving, locationDenied, onPrepareLocation, place?.locationAccessBlocked]);
 
   useEffect(() => {
     if (lastLocationResumeRef.current === locationResumeAttempt) return;
@@ -1556,6 +1570,7 @@ export function OneLocationOnboardingFlow({
           requestingLocation={locationPreparing}
           locationError={locationError}
           locationAccessBlocked={Boolean(place?.locationAccessBlocked || locationDenied)}
+          lastLocationCheckedMessage={place?.lastLocationCheckedMessage ?? retryCheckedMessage}
           onboardingPlaceSaved={placeSaved}
           onContinue={() => setScreen("ready")}
           onSkip={() => setScreen("ready")}

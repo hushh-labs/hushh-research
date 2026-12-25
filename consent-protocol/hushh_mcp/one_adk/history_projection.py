@@ -17,6 +17,7 @@ from hushh_mcp.one_adk.external_read_boundary import READ_TOOLS
 from hushh_mcp.one_adk.external_read_projection import redacted_read_receipt
 from hushh_mcp.one_adk.feed_attention import FEED_ATTENTION_LABEL, opened_feed_items
 from hushh_mcp.one_adk.file_offer import offers_file
+from hushh_mcp.one_adk.follow_up_suggestions import turn_next_steps
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME as LOCATION_CHAT_TOOL_NAME
 from hushh_mcp.one_adk.location_chat_proposal import location_chat_proposal_from_result
 from hushh_mcp.one_adk.text_attachments import history_text_attachments
@@ -729,17 +730,23 @@ def project_conversation_history(
             action_cards = turn_action_cards(turn_events.get(turn, []), latest=turn == newest_turn)
             if action_cards:
                 metadata = {**(metadata or {}), "actionCards": action_cards}
-            if (
-                is_model_text
-                and answer_index == index
-                and any(
-                    offers_file(part.function_response)
+            if is_model_text and answer_index == index:
+                results = [
+                    part.function_response
                     for turn_event in turn_events.get(turn, [])
                     for part in getattr(turn_event.content, "parts", None) or []
                     if part.function_response
-                )
-            ):
-                metadata = {**(metadata or {}), "fileOffered": True}
+                ]
+                if any(offers_file(result) for result in results):
+                    metadata = {**(metadata or {}), "fileOffered": True}
+                # Only the newest answer still has a choice open, and an answer built
+                # from a private receipt keeps its buttons in the live chat only.
+                if (
+                    turn == newest_turn
+                    and turn not in receipts
+                    and (steps := turn_next_steps(results))
+                ):
+                    metadata = {**(metadata or {}), "nextActions": steps}
             if is_model_text and turn in receipts and answer_index == index:
                 metadata = {**(metadata or {}), "specialist_read": receipts[turn]}
         if event.author == "user" and text in outcome_labels:

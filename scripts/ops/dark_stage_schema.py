@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""Read-only 26.12.9 schema checks. Never use the projection for replay or cutover."""
+"""Read-only 26.12.10 schema checks. Never use the projection for replay or cutover."""
 
 from __future__ import annotations
 
@@ -29,6 +29,16 @@ TAIL = [
     "503_gmail_request_monitor_expand.sql",
     "504_omnichannel_push_preferences_and_telemetry.sql",
 ]
+PUSH = TAIL[-1]
+# 26.12.9 prepared 495-503 while dark and never served public traffic. Keeping its
+# record avoids re-stamping rows by hand. Checksums still pin the exact SQL.
+PRIOR_DARK_SHA = "b137804cbe0e682d97392237aa84706e16042e1c"
+PUSH_TABLES = (
+    "one_push_notification_preferences",
+    "one_user_engagement_state",
+    "one_proactive_push_outbox",
+    "one_push_engagement_ledger",
+)
 FUNCTIONS = ("reset_gmail_request_monitor", "invalidate_gmail_request_monitor")
 
 
@@ -46,6 +56,8 @@ def dark_view(
         or c["expected_migration_version"] != 504
         or c["expected_schema_head"] != 504
         or base[-len(TAIL) :] != TAIL
+        or "time_zone" not in c["required_tables"].get("user_push_installations", ())
+        or any("user_id" not in c["required_tables"].get(t, ()) for t in PUSH_TABLES)
         or hashlib.sha256("\n".join(base[: -len(TAIL)]).encode()).hexdigest()
         != "0ce8ce22cad5a7e0766340f992a780cabf160ae16426a6629530b996809915a6"
         or "consent_history_cleared_at" not in c["required_tables"]["actor_profiles"]
@@ -138,7 +150,7 @@ async def verify_expansion(conn: asyncpg.Connection) -> None:
             "false",
         ),
     }
-    if {tuple(row) for row in rows} != expected:
+    if len(rows) != len(expected) or {tuple(row) for row in rows} != expected:
         raise ValueError("incompatible 503 Gmail column definitions")
     clean = await conn.fetchval("""
         SELECT NOT EXISTS (SELECT FROM pg_constraint
@@ -154,10 +166,52 @@ async def verify_expansion(conn: asyncpg.Connection) -> None:
         raise ValueError("strict 497 authority present on mixed-writer schema")
 
 
+async def verify_push_expansion(conn: asyncpg.Connection) -> None:
+    """Check live effects that a matching 504 ledger entry cannot establish."""
+    compatible = await conn.fetchval(
+        """
+        SELECT EXISTS (
+            SELECT FROM pg_attribute
+            WHERE attrelid = 'public.user_push_installations'::regclass
+              AND attname = 'time_zone' AND atttypid = 'text'::regtype
+              AND NOT attisdropped AND NOT attnotnull AND NOT atthasdef
+              AND attgenerated = '' AND attidentity = ''
+        ) AND EXISTS (
+            SELECT FROM pg_trigger
+            WHERE tgrelid = 'public.one_push_notification_preferences'::regclass
+              AND tgname = 'one_push_notification_preference_fence'
+              AND tgfoid = 'public.fence_one_push_notification_preference()'::regprocedure
+              AND tgenabled = 'O' AND tgtype = 25 AND tgqual IS NULL
+              AND tgattr = ''::int2vector AND NOT tgisinternal
+        ) AND NOT EXISTS (
+            SELECT FROM unnest($1::text[]) AS expected(name)
+            WHERE NOT EXISTS (
+                SELECT FROM pg_class c
+                JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'user_id'
+                JOIN pg_constraint fk ON fk.conrelid = c.oid AND fk.conkey = ARRAY[a.attnum]
+                JOIN pg_attribute owner_col ON owner_col.attrelid = fk.confrelid
+                  AND owner_col.attname = 'user_id' AND fk.confkey = ARRAY[owner_col.attnum]
+                WHERE c.relnamespace = 'public'::regnamespace AND c.relname = expected.name
+                  AND c.relkind = 'r' AND c.relrowsecurity AND a.attnotnull
+                  AND NOT EXISTS (SELECT FROM pg_policy WHERE polrelid = c.oid)
+                  AND fk.contype = 'f' AND fk.convalidated AND fk.confdeltype = 'c'
+                  AND fk.confrelid = 'public.actor_profiles'::regclass
+            )
+        )
+    """,
+        PUSH_TABLES,
+    )
+    if compatible is not True:
+        raise ValueError("incompatible 504 push expansion")
+
+
 async def verify_preparation(
     conn: asyncpg.Connection, db: Path, target_sha: str
 ) -> None:
-    """Require the separate preparer's eight applied entries through 504 push preferences."""
+    """Require eight applied entries: 504 by this release, 495-503 by it or by 26.12.9.
+
+    The seven earlier rows must share one source, so a partial re-run is refused.
+    """
     if not re.fullmatch(r"[0-9a-f]{40}", target_sha):
         raise ValueError("missing preparation source")
     expected = {
@@ -167,7 +221,6 @@ async def verify_preparation(
             hashlib.sha256((db / "migrations" / name).read_bytes()).hexdigest(),
             "applied",
             True,
-            target_sha,
         )
         for name in TAIL
         if name != STRICT
@@ -180,7 +233,14 @@ async def verify_preparation(
     """,
         ["491", *(str(n) for n in range(495, 505))],
     )
-    if {tuple(row) for row in rows} != expected:
+    sources = {tuple(row)[1]: tuple(row)[5] for row in rows}
+    push_source = sources.pop(PUSH, None)
+    if (
+        len(rows) != len(expected)
+        or {tuple(row)[:5] for row in rows} != expected
+        or push_source != target_sha
+        or set(sources.values()) not in ({target_sha}, {PRIOR_DARK_SHA})
+    ):
         raise ValueError("missing or incompatible dark preparation ledger")
     # The table's columns are unchanged between unsafe 500 and repaired 501.
     check = await conn.fetchval("""
@@ -227,6 +287,7 @@ async def observe(output: Path, target_sha: str) -> None:
             await verify_preparation(conn, db, target_sha)
             await preflight_496(conn, require_installed=True)
             await verify_expansion(conn)
+            await verify_push_expansion(conn)
     finally:
         await conn.close()
     output.mkdir(mode=0o700)

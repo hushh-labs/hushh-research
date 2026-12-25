@@ -137,4 +137,35 @@ describe("PushNotificationPreferencePanel", () => {
     await waitFor(() => expect(quietSwitch).toBeChecked());
     expect(mocks.toastError).toHaveBeenCalledWith("Couldn't save your notification setting.");
   });
+
+  it("hides the duplicate Device alerts row when showDeviceStatusRow is false and matches spaced city queries like New York", async () => {
+    mocks.update.mockResolvedValueOnce({
+      ...BASE_PREF,
+      timeZone: "America/New_York",
+      timeZoneSource: "user_override" as const,
+      revision: 2,
+    });
+
+    render(<PushNotificationPreferencePanel showDeviceStatusRow={false} />);
+
+    expect(await screen.findByRole("switch", { name: "Daily briefs and check-ins" })).toBeChecked();
+    expect(screen.queryByText("Device alerts")).toBeNull();
+
+    const tzTrigger = screen.getByRole("combobox", { name: "Search notification time zone" });
+    fireEvent.click(tzTrigger);
+    const searchbox = await screen.findByRole("searchbox");
+    fireEvent.change(searchbox, { target: { value: "New York" } });
+
+    const nyOption = await screen.findByRole("option", { name: "Eastern Time (America/New_York)" });
+    expect(nyOption).toBeInTheDocument();
+    fireEvent.click(nyOption);
+
+    await waitFor(() =>
+      expect(mocks.update).toHaveBeenCalledWith(
+        "owner-push-ui-1",
+        expect.any(Function),
+        expect.objectContaining({ timeZone: "America/New_York" }),
+      ),
+    );
+  });
 });

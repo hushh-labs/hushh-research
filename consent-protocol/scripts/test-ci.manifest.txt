@@ -2004,3 +2004,4 @@ tests/test_private_mail_sections.py
 tests/services/test_omnichannel_notification_engine.py
 tests/services/test_one_inactivity_winback_service.py
 tests/services/test_omnichannel_push_e2e_local.py
+tests/services/test_omnichannel_push_postgres.py

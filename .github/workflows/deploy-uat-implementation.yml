@@ -181,7 +181,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AUTHORITY_SHA: ${{ job.workflow_sha }}
-        run: python3 scripts/ci/uat_release_prerequisites.py inspect --authority-sha "$AUTHORITY_SHA" --source-branch "$UAT_SOURCE_BRANCH"
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/uat_release_prerequisites.py inspect --authority-sha "$AUTHORITY_SHA" --source-branch "$UAT_SOURCE_BRANCH" |
+            jq -e '{candidate_sha, base_sha, authority_sha, source_branch, ready, reason_code, ci_run_id, ci_run_attempt}' > "$RUNNER_TEMP/uat-inspection.json"
+      - name: Publish exact inspection pins without serving inventory
+        if: inputs.source_branch == 'uat'
+        uses: actions/upload-artifact@v6
+        with:
+          name: uat-inspection-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/uat-inspection.json
+          if-no-files-found: error
+          retention-days: 1
 
   deployment-security:
     name: Deployment security

@@ -140,6 +140,8 @@ def test_draft_message_names_the_send_blocker_only_when_there_is_one():
     assert "Allow sending" in draft_opened_message("send_permission_required")
     assert draft_opened_message("ready") == draft_opened_message("unknown")
     assert "Connect" not in draft_opened_message("ready")
+    # Live model, 2026-12-25: 2 of 10 replies repeated the address beside its own card.
+    assert "by name" in draft_opened_message("ready")
 
 
 @pytest.mark.parametrize("contract", [None, 1, 2])

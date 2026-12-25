@@ -42,6 +42,7 @@ import accountStyles from "@/components/profile/profile-your-account.module.css"
 import auxiliaryTabStyles from "@/components/profile/profile-auxiliary-tabs.module.css";
 import secondaryTypographyStyles from "@/components/profile/profile-secondary-typography.module.css";
 import { AgentSettingsPanel } from "@/components/profile/agent-settings-panel";
+import { ChatHelpGuide } from "@/components/profile/chat-help-guide";
 import { ByocCloudSetupPage } from "@/components/connections/byoc-cloud-setup-page";
 import { useNativeProfileFeatures } from "./use-native-profile-features";
 import { NativeProfilePresentation } from "./native-profile-menu";
@@ -4120,6 +4121,7 @@ function ProfilePageContent({
           </Button>
         </form>
       )}
+      <ChatHelpGuide />
     </div>
   );
 
@@ -5601,7 +5603,7 @@ function NotificationsPreferenceGroup() {
   return (
     <SettingsGroup title="Notifications">
       {pushPrompt ? <FeedPushPromptView model={pushPrompt} /> : null}
-      <PushNotificationPreferencePanel />
+      <PushNotificationPreferencePanel showDeviceStatusRow={!pushPrompt} />
     </SettingsGroup>
   );
 }

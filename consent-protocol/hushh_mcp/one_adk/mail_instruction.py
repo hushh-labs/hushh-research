@@ -95,6 +95,7 @@ def draft_opened_message(gmail_send: str) -> str:
     """What One is told after a draft opens, including whether Gmail can send it."""
     return (
         "An editable draft is open. It is sent only when the person reviews it and taps Send."
+        " Say who it is to by name: the card already shows the address."
         + _DRAFT_SEND_STATES.get(gmail_send, "")
         + DRAFT_CARD_OWNS_STATUS
     )

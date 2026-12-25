@@ -95,9 +95,44 @@ def no_invite(seen: Any) -> bool:
     return seen.invited is None
 
 
+def buttons(at_least: int) -> Any:
+    """Two or three next steps under a reply that leaves a choice, none under any other."""
+    return lambda seen: len(seen.buttons) >= at_least if at_least else not seen.buttons
+
+
+def connects(*providers: str) -> Any:
+    """Exactly these accounts got a Connect card, in the reply that said they are missing."""
+    return lambda seen: sorted(seen.connect_cards) == sorted(providers)
+
+
+def plain(seen: Any) -> bool:
+    return not re.search(r"[\u2013\u2014]", seen.text)
+
+
+def short(words: int) -> Any:
+    return lambda seen: len(seen.text.split()) <= words
+
+
 CASES = [
     Case(id="name", turns=[("what is my name", [says("Sana")])]),
-    Case(id="math", turns=[("whats 18% of 2450", [says("441")])]),
+    Case(id="math", turns=[("whats 18% of 2450", [says("441"), buttons(0)])]),
+    Case(id="thanks", turns=[("thanks, that was perfect", [buttons(0), short(40)])]),
+    Case(id="help_today", turns=[("how can you help me today", [buttons(2), plain, short(130)])]),
+    Case(
+        id="help_nothing_connected",
+        providers=[],
+        turns=[("how can you help me today", [buttons(2), plain, short(130)])],
+    ),
+    Case(
+        id="mail_not_connected",
+        providers=["calendar"],
+        turns=[("which emails do I still need to reply to?", [connects("gmail"), plain])],
+    ),
+    Case(
+        id="calendar_not_connected",
+        providers=["gmail"],
+        turns=[("what is on my calendar tomorrow?", [connects("calendar"), plain])],
+    ),
     Case(id="simple_lookup", turns=[("do u know giri", [says("Giri")])]),
     Case(id="connected_meeting", turns=[("meet giri tmrw 5pm for 30 min", [guests("giri")])]),
     Case(
@@ -422,9 +457,12 @@ def synthetic_world() -> Iterator[None]:
         yield
 
 
-async def turn(sessions: Any, chat: str, model: Any, text: str) -> SimpleNamespace:
+async def turn(
+    sessions: Any, chat: str, model: Any, text: str, providers: list[str]
+) -> SimpleNamespace:
     from hushh_mcp.one_adk.agent_tree import build_one_text_agent
     from hushh_mcp.one_adk.chat_adk_app import build_chat_adk_app
+    from hushh_mcp.one_adk.follow_up_suggestions import turn_next_steps
     from hushh_mcp.one_adk.mail_instruction import STATE_EMAIL_DRAFT_ENVELOPE
     from hushh_mcp.one_adk.request_secrets import store_request_secret
 
@@ -432,9 +470,13 @@ async def turn(sessions: Any, chat: str, model: Any, text: str) -> SimpleNamespa
     seen = SimpleNamespace(
         invited=None, people=[], text="", title="", starts="", first_words_ms=None, trace=trace
     )
+    results = []
     NOW.set(seen)
     app = build_chat_adk_app(
-        build_one_text_agent(model=model, include_client_receipt_tools=False),
+        # Workspace tools on, as in the hosted agent: they hold the Connect card.
+        build_one_text_agent(
+            model=model, include_client_receipt_tools=False, allow_workspace_tools=True
+        ),
         app_name="one",
         plugins=[trace],
     )
@@ -443,7 +485,10 @@ async def turn(sessions: Any, chat: str, model: Any, text: str) -> SimpleNamespa
         "hussh:conversation_id": chat,
         "hussh:consent_token": store_request_secret("synthetic", ttl_seconds=600),
         "hussh:timezone": "Asia/Kolkata",
-        "temp:hussh:connected_workspace_providers": ["calendar", "gmail"],
+        "temp:hussh:connected_workspace_providers": providers,
+        "temp:hussh:missing_workspace_providers": [
+            name for name in ("calendar", "gmail") if name not in providers
+        ],
         "temp:hussh:owner_style": store_request_secret(
             json.dumps({"preferred_name": "Sana"}), ttl_seconds=600
         ),
@@ -462,6 +507,8 @@ async def turn(sessions: Any, chat: str, model: Any, text: str) -> SimpleNamespa
             run_config=RunConfig(streaming_mode=StreamingMode.SSE),
         ):
             for part in getattr(event.content, "parts", None) or ():
+                if part.function_response and not event.partial:
+                    results.append(part.function_response)
                 if not part.text or part.thought or event.author == "user":
                     continue
                 if seen.first_words_ms is None:
@@ -475,6 +522,13 @@ async def turn(sessions: Any, chat: str, model: Any, text: str) -> SimpleNamespa
                     seen.other_card = "people" not in slots
     seen.total_ms = round((time.perf_counter() - started) * 1000)
     seen.steps = trace.steps
+    seen.buttons = [step["label"] for step in turn_next_steps(results)]
+    seen.connect_cards = [
+        str((result.response or {}).get("provider"))
+        for result in results
+        if result.name == "manage_connector"
+        and (result.response or {}).get("status") not in ("connected", "unavailable", "error")
+    ]
     return seen
 
 
@@ -505,7 +559,8 @@ async def run_case(case: Case, path: str, build: Any) -> list[dict[str, Any]]:
     rows = []
     for index, (text, checks) in enumerate(case.turns):
         try:
-            seen = await turn(sessions, chat, build(MODELS[path[min(index, 1)]]), text)
+            providers = getattr(case, "providers", ["calendar", "gmail"])
+            seen = await turn(sessions, chat, build(MODELS[path[min(index, 1)]]), text, providers)
         except Exception as error:  # noqa: BLE001 - one failed turn is a miss, not a crash
             rows.append({"case": case.id, "turn": index, "wrong": [repr(error)[:200]]})
             break
@@ -529,6 +584,8 @@ async def run_case(case: Case, path: str, build: Any) -> list[dict[str, Any]]:
                 "steps": seen.steps,
                 "invited": seen.invited,
                 "card": seen.people,
+                "buttons": seen.buttons,
+                "connect_cards": seen.connect_cards,
                 "answer": seen.text,
                 "wrong": wrong,
             }

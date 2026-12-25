@@ -1,0 +1,39 @@
+name: Qualify protected ring landing
+on:
+  workflow_run:
+    workflows: ['Ring landing']
+    types: [completed]
+    branches: [dev, uat]
+
+# The signal carries no permission. Run only the protected Main controller.
+permissions:
+  contents: read
+jobs:
+  dispatch:
+    if: >-
+      github.repository == 'hushh-labs/hushh-research' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == 1 &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.path == '.github/workflows/ring-landing.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      ((github.event.workflow_run.head_branch == 'dev' && vars.AUTO_DEPLOY_DEV == 'true') ||
+       (github.event.workflow_run.head_branch == 'uat' && vars.AUTO_DEPLOY_UAT == 'true'))
+    concurrency:
+      group: deploy-${{ github.event.workflow_run.head_branch }}-auto
+      cancel-in-progress: false
+    environment:
+      name: auto-deploy-${{ github.event.workflow_run.head_branch }}
+      deployment: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci/auto_deploy_rings.py
+          sparse-checkout-cone-mode: false
+      - name: Dispatch and verify through the existing Main release gates
+        env:
+          GH_TOKEN: ${{ secrets.RING_DISPATCH_TOKEN }}
+        run: python3 -I scripts/ci/auto_deploy_rings.py

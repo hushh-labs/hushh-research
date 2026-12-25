@@ -22,6 +22,24 @@ import httpx
 from google.adk.tools.tool_context import ToolContext
 from pydantic import ValidationError
 
+from hushh_mcp.agents.calendar.offered_times import (
+    Held,
+    held_for_others,
+    list_was_for_others,
+    note_chosen,
+    note_list,
+    note_offered,
+)
+from hushh_mcp.agents.calendar.open_times import (
+    BUTTONS_NEXT,
+    SearchPeople,
+    is_typed_chat,
+    kept_free,
+    next_steps,
+    search_people,
+    shown_attendees,
+    spoken_time,
+)
 from hushh_mcp.agents.calendar.read_offer import (
     STATE_CALENDAR_OFFER,
     STATE_EVENT_ATTENDEES,
@@ -38,6 +56,7 @@ from hushh_mcp.agents.calendar.read_offer import (
     make_calendar_read_offer,
 )
 from hushh_mcp.one_adk.approval_policy import personal_event_runs_when_asked, runs_note
+from hushh_mcp.services.calendar_opening_selection import SpacedSearch, instant
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
 from hushh_mcp.services.google_calendar_service import (
     EVENT_PAGE_MAX,
@@ -567,7 +586,10 @@ async def _run_calendar_read(
     tool_context: ToolContext,
     call: Callable[[str, Any, str], Awaitable[dict[str, Any]]],
     *,
-    calendar_read: dict[str, Any] | Callable[[], dict[str, Any]] | None = None,
+    calendar_read: dict[str, Any]
+    | Callable[[], dict[str, Any] | Awaitable[dict[str, Any]]]
+    | None = None,
+    served_result: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     owner_local_only: bool = False,
     account_id: str | None = None,
     source: tuple[str, Literal["events", "calendars", "invitations"]] | None = None,
@@ -618,7 +640,8 @@ async def _run_calendar_read(
                     requested=account_id,
                 )
             if callable(calendar_read):
-                calendar_read = calendar_read()
+                built = calendar_read()
+                calendar_read = built if isinstance(built, dict) else await built
             if shared_accounts:
                 from hushh_mcp.one_adk.pod_connector_tools import calendar_reads_via_door
                 from hushh_mcp.services.pod_google_connections import calendar_runs_locally
@@ -643,17 +666,9 @@ async def _run_calendar_read(
 
             served = await _serve_via_door(tool_context, calendar_read)
             if served is not None:
-                projected = local_read_result(served, display_zone)
-                if isinstance(projected.get("attendee_availability"), list):
-                    projected["attendee_availability"] = _project_attendee_availability_local(
-                        projected["attendee_availability"], display_zone
-                    )
-                    private_attendees = projected.get("private_attendees") or []
-                    if private_attendees and "attendee_visibility_note" not in projected:
-                        projected["attendee_visibility_note"] = _attendee_visibility_note(
-                            projected["attendee_availability"]
-                        )
-                return projected
+                if served_result is not None and served.get("status") == "ok":
+                    served = served_result(served)
+                return local_read_result(served, display_zone)
             if shared_accounts:
                 from hushh_mcp.services.calendar_account_board_service import (
                     CalendarAccountBoardService,
@@ -1239,23 +1254,19 @@ async def calendar_events(
     For a calendar week, derive the actual bounds from the current turn date when
     available. Times without offsets use the turn zone unless the person specifies
     an IANA time_zone. Without either zone, ask for one. Never invent an offset.
-    ``query`` is optional free text Google matches against title, description,
-    location, attendees and organizer. ``limit`` is 1-250 events. When the
-    result says ``truncated``, more events exist than were returned: say so,
-    never claim the list is complete. Use this before rescheduling or
-    cancelling so you select the returned event by its ordinal, never a raw
-    or guessed provider id.
-    For more of the same search, pass only next_page=true.
-    created_by_me compares creator.email with the verified connected account email,
-    never creator.self, organizer or calendar ownership.
-    Filtering is deterministic over this provider page; unknown creators are reported
-    separately and a partial page never proves a complete matching count.
-    Render ``local_start_at`` and ``local_end_at`` in ``display_time_zone``;
-    retain their dates and source instants.
-    For a read of a named account, account_id accepts its full email or the exact account ID.
-    For an explicit request across all connected accounts, pass all_accounts=true
-    without an account, calendar, filter by creator or page. For a change, first
-    list the exact account to get an event ordinal bound to that account.
+    ``query`` is optional free text over title, description, location, attendees and
+    organizer. ``limit`` is 1-250. When the result says ``truncated``, say more events
+    exist; pass only next_page=true for more of the same search. Use this before
+    rescheduling or cancelling so you select the returned event by its ordinal, never a
+    raw or guessed provider id.
+    created_by_me compares the creator with the verified connected account email, never
+    organizer or calendar ownership. Unknown creators are reported separately, and a
+    partial page never proves a complete count.
+    Render ``local_start_at`` and ``local_end_at`` in ``display_time_zone``.
+    account_id accepts a named account's full email or exact ID. For an explicit request
+    across all connected accounts, pass all_accounts=true without an account, calendar,
+    creator filter or page. For a change, first list the exact account to get an event
+    ordinal bound to that account.
     """
 
     async def _call(user_id: str, service: Any, account_id: str) -> dict[str, Any]:
@@ -1729,25 +1740,21 @@ def _project_attendee_availability_local(
     return projected
 
 
-def _attendee_visibility_note(attendees: list[dict[str, Any]]) -> str:
-    """Say why busy times are missing. A failed check is never called a private calendar."""
-    unseen = [a for a in attendees if a["status"] != "calendar_visible"]
-    failed = [a["email"] for a in unseen if a.get("reason") == "unavailable"]
-    private = [a["email"] for a in unseen if a.get("reason") != "unavailable"]
-    notes: list[str] = []
-    if private:
-        noun = "calendar is" if len(private) == 1 else "calendars are"
-        notes.append(
-            f"Could not see busy times for {', '.join(private)} because their {noun} private or "
-            "not shared with your Google Calendar account."
-        )
-    if failed:
-        noun = "calendar" if len(failed) == 1 else "calendars"
-        notes.append(
-            f"Could not check busy times for {', '.join(failed)} because their {noun} couldn't be "
-            "checked right now."
-        )
-    return " ".join(notes)
+async def _people_in_search(
+    tool_context: ToolContext, names: list[str] | None, emails: list[str] | None
+) -> SearchPeople:
+    """Everyone this search names, with only settled people's calendars to be checked."""
+    literal = [*(emails or ()), *(n for n in names or () if isinstance(n, str) and "@" in n)]
+    if not literal and not names:
+        return SearchPeople()
+    people = await search_people(
+        tool_context,
+        _user_id(tool_context),
+        names,
+        _validate_freebusy_attendee_emails(literal),
+    )
+    people.emails = _validate_freebusy_attendee_emails(people.emails)
+    return people
 
 
 async def calendar_availability(
@@ -1757,6 +1764,7 @@ async def calendar_availability(
     account_id: str | None = None,
     time_zone: str | None = None,
     attendee_emails: list[str] | None = None,
+    attendee_names: list[str] | None = None,
 ) -> dict[str, Any]:
     """Check busy periods in an exact ISO-8601 interval without changing events.
 
@@ -1764,26 +1772,41 @@ async def calendar_availability(
     An exact date needs no clock lookup. Times without offsets use the turn zone
     unless the person specifies an IANA time_zone. Without either zone, ask for one.
     Never invent an offset. Display local_start/local_end in display_time_zone.
-    Pass up to 10 resolved email addresses in attendee_emails to also check visible
-    Google Calendar free/busy for teammates or shared calendars; readable calendars
-    are reported as calendar_visible in readable_attendees (along with their busy
-    intervals), while private or unshared calendars are reported as calendar_private
-    in private_attendees without failing the check.
+    To also check other people, pass their names as said in attendee_names (up to 10); the
+    server finds them, so look nobody up first. Use attendee_emails only for an address the
+    owner typed. private_attendees are people whose calendar is not visible: their time is
+    unknown, not free. Anyone in people still needs the owner's answer.
     """
+    found: list[SearchPeople] = []
+
+    async def _people() -> SearchPeople:
+        if not found:
+            found.append(await _people_in_search(tool_context, attendee_names, attendee_emails))
+        return found[0]
+
+    def _with_people(result: dict[str, Any], entries: list[dict[str, Any]]) -> dict[str, Any]:
+        people = found[0] if found else SearchPeople()
+        if entries:
+            zone = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
+            result = {
+                **result,
+                **shown_attendees(_project_attendee_availability_local(entries, zone), people)[1],
+            }
+        return {**result, **(people.question or {})}
 
     async def _call(user_id: str, service: Any, account_id: str) -> dict[str, Any]:
-        cleaned_attendees = _validate_freebusy_attendee_emails(attendee_emails)
+        people = await _people()
         start = _calendar_iso(start_at, tool_context, time_zone)
         end = _calendar_iso(end_at, tool_context, time_zone)
-        before = await _read_binding(service, user_id) if cleaned_attendees else None
+        before = await _read_binding(service, user_id) if people.emails else None
         owner_result = await service.freebusy(
             user_id=user_id,
             start_at=start,
             end_at=end,
             **({"expected_binding": before} if before else {}),
         )
-        if not cleaned_attendees:
-            return {"status": "ok", **owner_result}
+        if not people.emails:
+            return _with_people({"status": "ok", **owner_result}, [])
         from hushh_mcp.services.pod_data_door import read_attendee_freebusy
 
         attendee_entries, _ = await read_attendee_freebusy(
@@ -1791,35 +1814,20 @@ async def calendar_availability(
             user_id=user_id,
             start_at=start,
             end_at=end,
-            emails=cleaned_attendees,
+            emails=people.emails,
             expected_binding=before,
         )
         await _check_stable_binding(service, user_id, before)
-        display_zone = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
-        projected_attendees = _project_attendee_availability_local(attendee_entries, display_zone)
-        readable = [a["email"] for a in projected_attendees if a["status"] == "calendar_visible"]
-        private = [a["email"] for a in projected_attendees if a["status"] != "calendar_visible"]
-        response: dict[str, Any] = {
-            "status": "ok",
-            **owner_result,
-            "attendee_availability": projected_attendees,
-            "readable_attendees": readable,
-            "private_attendees": private,
-        }
-        if private:
-            response["attendee_visibility_note"] = _attendee_visibility_note(projected_attendees)
-        return response
+        return _with_people({"status": "ok", **owner_result}, attendee_entries)
 
-    def _calendar_read_payload() -> dict[str, Any]:
-        cleaned_attendees = _validate_freebusy_attendee_emails(attendee_emails)
-        payload: dict[str, Any] = {
+    async def _calendar_read_payload() -> dict[str, Any]:
+        people = await _people()
+        return {
             "operation": "availability",
             "start_at": _calendar_iso(start_at, tool_context, time_zone),
             "end_at": _calendar_iso(end_at, tool_context, time_zone),
+            **({"attendee_emails": people.emails} if people.emails else {}),
         }
-        if cleaned_attendees:
-            payload["attendee_emails"] = cleaned_attendees
-        return payload
 
     return await _run_calendar_read(
         tool_context,
@@ -1827,6 +1835,9 @@ async def calendar_availability(
         account_id=account_id,
         display_time_zone=time_zone,
         calendar_read=_calendar_read_payload,
+        served_result=lambda served: _with_people(
+            served, list(served.get("attendee_availability") or ())
+        ),
     )
 
 
@@ -1861,55 +1872,113 @@ async def calendar_free_slots(
     account_id: str | None = None,
     time_zone: str | None = None,
     attendee_emails: list[str] | None = None,
+    attendee_names: list[str] | None = None,
+    as_soon_as_possible: bool = False,
+    their_time_zone: str | None = None,
 ) -> dict[str, Any]:
-    """Find the earliest 1–20 open slots in an exact time window.
+    """Find open times on the owner's calendar, for them alone or with other people.
 
-    Use this when the person gives a scheduling window and a call duration.
-    For "now", "as soon as possible" or "the earliest available" time, omit
-    start_at and end_at: the search starts at the current minute and covers
-    the next seven days. Never ask for a time first. duration_minutes defaults
-    to 30; say so when the person gave no length.
-    Pass up to 10 resolved email addresses in attendee_emails to intersect the
-    owner's busy windows with any attendee whose Google Calendar free/busy is
-    visible to this account (reported in readable_attendees); attendees whose
-    calendars are private or unshared are reported in private_attendees without
-    failing the search.
-    Once a person chooses a slot, use the normal proposal tool so the browser
-    still presents the final explicit confirmation.
-    Pass the requested IANA ``time_zone``; render the local fields in ``display_time_zone``.
-    ``coverage_complete`` describes provider coverage; ``suggestion_limit`` and
-    ``suggestions_limited`` describe option counts, never incomplete provider coverage.
-    Time that has passed is never offered; ``searched_from`` marks where the search began.
-    For "right now", start at the current turn time and use the first opening as returned.
+    Call this first when the owner wants to meet someone and has not given a time. Pass
+    every name as said in attendee_names, misspelled or not: the server finds each person,
+    checks the calendars it can see and returns people for anyone the owner must settle, so
+    look nobody up and read no events before it. attendee_emails is only for an address the
+    owner typed.
+    Pass the days or hours the owner asked for as start_at and end_at; a day is its local
+    midnight to midnight. With no window, omit both to search the next seven days, and never
+    ask for a time first. duration_minutes defaults to 30; say so when the owner gave none.
+    Set as_soon_as_possible=true only for "now", "ASAP" or "the earliest": it starts at the
+    current minute and returns the first openings exactly. Otherwise the times are separate
+    daytime choices, never in the past.
+    Pass the requested IANA ``time_zone`` and render the local fields in
+    ``display_time_zone``. Pass their_time_zone when the other person's zone is known or
+    likely; say it is assumed unless the owner told you.
+    private_attendees are people whose calendar is not visible: say so, and never call the
+    time free for them. kept_free are times already put to other people in this chat; say
+    so in one short line. ``suggestions_limited`` only means more times are open.
+    Once a time is chosen, use the proposal tool: the owner still confirms.
     """
 
     # Even an invalid or failed replacement must retire the old selection.
     tool_context.state[STATE_OPENING_OFFER] = None
+    found: list[SearchPeople] = []
+
+    async def _people() -> SearchPeople:
+        if not found:
+            found.append(await _people_in_search(tool_context, attendee_names, attendee_emails))
+        return found[0]
+
+    def _search(
+        people: SearchPeople, start: str, end: str, zone: str
+    ) -> tuple[list[Held], SpacedSearch | None]:
+        held = held_for_others(tool_context, people.everyone, start, end)
+        if as_soon_as_possible:
+            return held, None
+        return held, SpacedSearch(
+            time_zone=zone,
+            avoid=tuple(one for other in held if not other.chosen for one in other.times),
+            their_time_zone=normalize_time_zone(their_time_zone) if their_time_zone else None,
+        )
+
+    def _finished(
+        response: dict[str, Any],
+        people: SearchPeople,
+        entries: list[dict[str, Any]],
+        held: list[Held],
+        zone: str,
+    ) -> dict[str, Any]:
+        """The same people, held times and buttons, wherever the calendar was read."""
+        shown: list[dict[str, Any]] = []
+        if entries:
+            shown, facts = shown_attendees(
+                _project_attendee_availability_local(entries, zone), people
+            )
+            response.update(facts)
+        openings = response.get("openings") or []
+        if their_time_zone and openings:
+            theirs = ZoneInfo(normalize_time_zone(their_time_zone))
+            for one in openings:
+                one["their_local_time"] = spoken_time(
+                    instant(one["start_at"]), instant(one["end_at"]), theirs
+                )
+        note_offered(tool_context, people.everyone, openings)
+        note_list(tool_context, [*(attendee_names or ()), *people.everyone])
+        if held:
+            response["kept_free"] = kept_free(held, zone)
+        if people.question is not None:
+            response.update(people.question)
+        if is_typed_chat(tool_context) and (steps := next_steps(openings, people, shown, zone)):
+            response["next_steps"] = steps
+            response["next_step"] = " ".join(
+                part for part in (response.get("next_step"), BUTTONS_NEXT) if part
+            )
+        return response
 
     async def _call(user_id: str, service: Any, account_id: str) -> dict[str, Any]:
         from hushh_mcp.one_adk.pod_connector_tools import owner_cloud_agent
         from hushh_mcp.services.google_connection_service import CALENDAR_LIST_READ_SCOPE
 
-        cleaned_attendees = _validate_freebusy_attendee_emails(attendee_emails)
-        before = await _read_binding(service, user_id)
+        before, people = await asyncio.gather(_read_binding(service, user_id), _people())
         effective_tz = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
         start, end = _opening_window(start_at, end_at, tool_context, time_zone)
+        held, spread = _search(people, start, end, effective_tz)
         include_calendars = not owner_cloud_agent() or await service.connections.has_service_scope(
             user_id=user_id, service="calendar", scope=CALENDAR_LIST_READ_SCOPE
         )
         attendee_entries: list[dict[str, Any]] = []
-        extra_busy: list[tuple[datetime, datetime]] = []
-        if cleaned_attendees:
+        # A time the owner picked for another meeting is taken, though not booked yet.
+        extra_busy = [one for other in held if other.chosen for one in other.times]
+        if people.emails:
             from hushh_mcp.services.pod_data_door import read_attendee_freebusy
 
-            attendee_entries, extra_busy = await read_attendee_freebusy(
+            attendee_entries, attendee_busy = await read_attendee_freebusy(
                 service,
                 user_id=user_id,
                 start_at=start,
                 end_at=end,
-                emails=cleaned_attendees,
+                emails=people.emails,
                 expected_binding=before,
             )
+            extra_busy = [*extra_busy, *attendee_busy]
         result = await service.find_openings(
             user_id=user_id,
             start_at=start,
@@ -1919,21 +1988,27 @@ async def calendar_free_slots(
             include_subscribed_calendars=include_calendars,
             **({"expected_binding": before} if before else {}),
             **({"extra_busy_intervals": extra_busy} if extra_busy else {}),
+            **({"spread": spread} if spread is not None else {}),
         )
         raw_openings = list(result.get("openings") or [])
         checked_calendars = list(result.get("calendar_ids") or ["primary"])
+        start_free = bool(result.pop("requested_start_free", False)) and bool(raw_openings)
         # Meetings that already ended are not conflicts with an upcoming opening.
         search_start = result.get("searched_from") or start
         window_passed = datetime.fromisoformat(search_start) >= datetime.fromisoformat(end)
-        blocking_events = await _blocking_events_for_openings(
-            service=service,
-            user_id=user_id,
-            query_start=search_start,
-            query_end=end,
-            openings=raw_openings,
-            calendar_ids=checked_calendars,
-            time_zone=effective_tz,
-            expected_binding=before,
+        blocking_events = (
+            []
+            if start_free
+            else await _blocking_events_for_openings(
+                service=service,
+                user_id=user_id,
+                query_start=search_start,
+                query_end=end,
+                openings=raw_openings,
+                calendar_ids=checked_calendars,
+                time_zone=effective_tz,
+                expected_binding=before,
+            )
         )
         await _check_stable_binding(service, user_id, before)
         if before and raw_openings:
@@ -1962,29 +2037,19 @@ async def calendar_free_slots(
                     "Calendar openings could not be verified", status_code=502
                 ) from exc
             tool_context.state[STATE_OPENING_OFFER] = offer.model_dump(mode="json")
-            result["openings"] = [
-                {
-                    **item,
-                    "opening_ordinal": ordinal,
-                    **_format_slot_local(
-                        item, time_zone=effective_tz, duration_minutes=duration_minutes
-                    ),
-                }
-                for ordinal, item in enumerate(raw_openings, 1)
-            ]
-        elif raw_openings:
-            result["openings"] = [
-                {
-                    **item,
-                    **_format_slot_local(
-                        item, time_zone=effective_tz, duration_minutes=duration_minutes
-                    ),
-                }
-                for item in raw_openings
-            ]
+        result["openings"] = [
+            {
+                **item,
+                **({"opening_ordinal": ordinal} if before else {}),
+                **_format_slot_local(
+                    item, time_zone=effective_tz, duration_minutes=duration_minutes
+                ),
+            }
+            for ordinal, item in enumerate(raw_openings, 1)
+        ]
         rollover = _opening_rollover_context(
             query_start=search_start,
-            openings=result.get("openings") or [],
+            openings=result["openings"],
             time_zone=effective_tz,
             duration_minutes=duration_minutes,
             blocking_events=blocking_events,
@@ -2005,54 +2070,102 @@ async def calendar_free_slots(
             response["blocking_events"] = blocking_events
             if conflicts_summary:
                 response["conflicts_summary"] = conflicts_summary
-        if attendee_entries:
-            projected_attendees = _project_attendee_availability_local(
-                attendee_entries, effective_tz
-            )
-            readable = [
-                a["email"] for a in projected_attendees if a["status"] == "calendar_visible"
-            ]
-            private = [a["email"] for a in projected_attendees if a["status"] != "calendar_visible"]
-            response["attendee_availability"] = projected_attendees
-            response["readable_attendees"] = readable
-            response["private_attendees"] = private
-            if private:
-                response["attendee_visibility_note"] = _attendee_visibility_note(
-                    projected_attendees
-                )
         if not include_calendars:
             response["calendar_list_note"] = (
                 "Checked your primary calendar because secondary calendar list access is not "
                 "granted on this connection."
             )
-        return response
+        return _finished(response, people, attendee_entries, held, effective_tz)
 
-    def _openings_read_payload() -> dict[str, Any]:
-        cleaned_attendees = _validate_freebusy_attendee_emails(attendee_emails)
-        payload: dict[str, Any] = {
-            "operation": "openings",
-            **dict(
-                zip(
-                    ("start_at", "end_at"),
-                    _opening_window(start_at, end_at, tool_context, time_zone),
-                    strict=True,
-                )
+    window: list[str] = []
+
+    async def _openings_read_payload() -> dict[str, Any]:
+        """The hub is asked what is busy, so the same choice is made here as anywhere else."""
+        people = await _people()
+        window[:] = _opening_window(start_at, end_at, tool_context, time_zone)
+        return {
+            "operation": "openings" if as_soon_as_possible else "availability",
+            "start_at": window[0],
+            "end_at": window[1],
+            **(
+                {"duration_minutes": duration_minutes, "limit": limit}
+                if as_soon_as_possible
+                else {}
             ),
-            "duration_minutes": duration_minutes,
-            "limit": limit,
+            **({"attendee_emails": people.emails} if people.emails else {}),
         }
-        if cleaned_attendees:
-            payload["attendee_emails"] = cleaned_attendees
-        return payload
 
-    tool_context.state[STATE_OPENING_OFFER] = None
+    def _from_hub(served: dict[str, Any]) -> dict[str, Any]:
+        zone = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
+        held, spread = _search(found[0], window[0], window[1], zone)
+        entries = list(served.get("attendee_availability") or ())
+        if spread is not None:
+            busy = served.pop("busy", [])
+            served = {
+                **served,
+                "duration_minutes": duration_minutes,
+                **_openings_from_busy(busy, entries, held, window, duration_minutes, limit, spread),
+            }
+        served["openings"] = [
+            {
+                **item,
+                **_format_slot_local(item, time_zone=zone, duration_minutes=duration_minutes),
+            }
+            for item in served.get("openings") or ()
+        ]
+        return _finished(served, found[0], entries, held, zone)
+
     return await _run_calendar_read(
         tool_context,
         _call,
         account_id=account_id,
         calendar_read=_openings_read_payload,
+        served_result=_from_hub,
         display_time_zone=time_zone,
     )
+
+
+def _openings_from_busy(
+    busy: list[dict[str, str]],
+    attendees: list[dict[str, Any]],
+    held: list[Held],
+    window: list[str],
+    duration_minutes: int,
+    limit: int,
+    spread: SpacedSearch,
+) -> dict[str, Any]:
+    """Open times between the busy blocks a hosted pod read through the hub."""
+    from hushh_mcp.services.calendar_opening_selection import spaced_opening_options
+    from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
+    from hushh_mcp.services.google_calendar_service import GoogleCalendarService
+
+    if not 5 <= duration_minutes <= 720 or not 1 <= limit <= 20:
+        raise GoogleConnectionError("Choose a valid length and number of times", status_code=422)
+    start, end = instant(window[0]), instant(window[1])
+    blocks = [
+        *busy,
+        *(block for one in attendees for block in one.get("busy") or ()),
+    ]
+    taken = GoogleCalendarService.merge_busy_intervals(
+        [
+            *((instant(block["start"]), instant(block["end"])) for block in blocks),
+            *(one for other in held if other.chosen for one in other.times),
+        ],
+        range_start=start,
+        range_end=end,
+    )
+    options: dict[str, Any] = {
+        **spaced_opening_options(
+            CalendarScheduleService._free_gaps(start, end, taken),
+            duration_minutes,
+            limit,
+            window_start=start,
+            window_end=end,
+            spread=spread,
+        )
+    }
+    options.pop("requested_start_free", None)
+    return options
 
 
 async def _resolve_calendar_connection_attendees(
@@ -2413,54 +2526,42 @@ async def propose_calendar_event(
     When the owner gives a time, call this first. It looks up every guest and checks the
     owner's calendar for conflicts itself, so no event read or people lookup comes before it.
     "After 5" is later than 5:00: offer 5:15 or later. "Earliest 5:10" includes 5:10.
+    Pass exact start_at and end_at, or leave both out and pass opening_ordinal from the
+    owner's latest calendar_free_slots result, or slot_ordinal for a slot offered privately
+    (it carries its own account, calendar, time and zone). Pass time_zone when the person
+    names an IANA timezone.
 
-    If an explicitly requested booking needs its guest, call with clarification="guests"
-    BEFORE asking the question. That mode asks only and creates no booking proposal.
-    The next guest reply can complete this review in the same authenticated session.
-    Preserve the original booking date/time; never reinterpret an earlier relative date
-    using the reply's clock. Assistant prose or slot attachments confer no authority.
-    Pass time_zone when the person explicitly names an IANA timezone.
-    A personal calendar block needs no guest. Complete requests go straight to review.
-    If essential information is missing or ambiguous, ask one concise question grouping
-    only those details; retain known date, duration, account, zone and verified recipients.
+    To invite people by name, pass every name as said in attendee_names, all in one call,
+    even while the date or time is still open. The server checks connections, then Hussh,
+    and answers for each person in people. Never ask for an email address first, and never
+    leave out a name it could not match. Requested guests stay with this meeting across
+    turns, so a change of time keeps them all. When the owner settles a guest, pass
+    "Name <address>" in attendees, with any address the owner typed. Put a name in
+    removed_guests only when the owner says to leave that person out. Set new_meeting=true
+    only for a separate meeting. contact_ordinals takes only numbered choices from
+    search_my_contacts(for_calendar=true) in this conversation; ask when they are ambiguous.
+    event_attendee_ordinals takes people from the latest calendar_event_detail guest list.
 
-    For a previously offered slot, supply slot_ordinal and omit start_at/end_at.
-    The private offer supplies its exact account, calendar, UTC interval and zone.
-    Preserve a title and description supplied by the owner. Otherwise, write
-    for every guest who will see the Calendar invitation: use a neutral topic
-    or "Meeting with <verified inviter name>" (not the guest's own name), and
-    briefly identify the inviter, date, time range, and timezone in the
-    description. If the inviter's name is unavailable, do not guess one.
+    A personal calendar block needs no guest. If an explicitly requested booking still needs
+    its guest, call with clarification="guests" BEFORE asking the question: that only asks,
+    and the next guest reply completes this review in the same session. Keep the original
+    booking date and time; never reinterpret an earlier relative date using the reply's
+    clock. Assistant prose or slot attachments confer no authority. If something essential
+    is missing or ambiguous, ask one concise question about only that and keep the rest.
 
-    To invite people by name, pass every name as said in attendee_names, all
-    in one call, even while the date or time is still open. The server checks
-    connections, then Hussh, and answers for each person in people. Never ask
-    for an email address first, and never leave out a name it could not match.
-    Requested guests stay with this meeting across turns, so a change of time
-    keeps them all. When the owner settles a guest, pass "Name <address>" in
-    attendees. Put a name in removed_guests only when the owner says to leave
-    that person out. Set new_meeting=true only for a separate meeting. The
-    title may name only people who are invited.
-    Use contact_ordinals only for exact, numbered attendee choices from
-    search_my_contacts(for_calendar=true) in this conversation. Pass literal
-    addresses the owner supplied separately in attendees. Ask which person
-    or address to use when the contact choices are ambiguous.
-    Pass either exact start_at and end_at, or an opening_ordinal from the
-    owner's latest calendar_free_slots result. Leave both times out for an ordinal.
-    Use event_attendee_ordinals for people selected from the latest exact
-    calendar_event_detail guest list.
-    Use mail_sender_ordinal for the sender of one selected inbound message
-    from this conversation's latest Gmail list. This schedules with the From address.
-    Only when the owner explicitly requests both a meeting and a reply in
-    that Gmail thread, include the exact reply text in mail_reply_body.
-    The review shows the Calendar invitation and the threaded Gmail reply.
-    For an all-day event, supply YYYY-MM-DD start_date/end_date (exclusive)
-    and omit start_at/end_at. For weekly creation, set repeat_weekly and either
-    repeat_count (1–52, including the first event) or repeat_until (inclusive civil
-    date, within 52 occurrences). Ask for a missing bound; never invent one.
-    Weekly series use exact times, not a single free-slot reference. Every
-    occurrence is checked for conflicts before review and again at confirmation.
-    reminder_minutes sets up to five popup reminders (0–40320 minutes before).
+    Keep a title and description the owner supplied. Otherwise write for every guest who
+    will see the invitation: a neutral topic or "Meeting with <verified inviter name>" (not
+    the guest's own name), naming only invited people, and a brief description with the
+    inviter, date, time range and timezone. Never guess an unavailable inviter name.
+
+    mail_sender_ordinal invites the From address of one message in this conversation's latest
+    Gmail list. Only when the owner explicitly asks for both a meeting and a reply in that
+    Gmail thread, put the exact reply text in mail_reply_body; the review shows both.
+    All-day: YYYY-MM-DD start_date/end_date (exclusive), no start_at/end_at. Weekly: set
+    repeat_weekly with exact times and either repeat_count (1-52, including the first event)
+    or repeat_until (inclusive date, within 52 occurrences); ask for a missing bound, never
+    invent one. Every occurrence is checked for conflicts. reminder_minutes sets up to five
+    popup reminders (0-40320 minutes before).
     """
     if getattr(tool_context, "tool_confirmation", None) is not None:
         from hushh_mcp.one_adk.scheduled_action_approval import (
@@ -2537,6 +2638,13 @@ async def propose_calendar_event(
     )
     if check.question is not None:
         return check.question
+    if opening_ordinal is not None and (others := _newest_list_was_for(tool_context)):
+        return {
+            "status": "input_required",
+            "reason_code": "calendar_opening_list_changed",
+            "message": f"The newest list of times was for {', '.join(others)}. Call this again "
+            "with the exact start_at and end_at the owner chose, not a position.",
+        }
     result = await _propose(
         action="create",
         payload={
@@ -2577,6 +2685,7 @@ async def propose_calendar_event(
         mail_grant=mail_grant,
         linked_reply=linked_reply,
     )
+    _hold_chosen_time(tool_context, result)
     if check.separate and result.get("status") == "confirmation_required":
         result["also_requested"] = {
             "people": list(check.separate),
@@ -2584,6 +2693,27 @@ async def propose_calendar_event(
             "with new_meeting=true.",
         }
     return result
+
+
+def _newest_list_was_for(tool_context: ToolContext) -> list[str]:
+    """Other people the newest list of times was for, when no guest here was among them."""
+    from hushh_mcp.agents.calendar.guest_review import load_roster
+
+    roster = load_roster(tool_context, "create")
+    names = [n for g in roster.guests for n in (g.name, g.matched_name, g.said)] if roster else []
+    return list_was_for_others(tool_context, names)
+
+
+def _hold_chosen_time(tool_context: ToolContext, result: dict[str, Any]) -> None:
+    """Keep the time under review free of any other meeting this chat goes on to plan."""
+    from hushh_mcp.agents.calendar.guest_review import load_roster
+
+    plan = result.get("plan")
+    if result.get("status") != "confirmation_required" or not isinstance(plan, dict):
+        return
+    roster = load_roster(tool_context, "create")
+    guests = [guest.matched_name or guest.name for guest in roster.guests] if roster else []
+    note_chosen(tool_context, guests, plan, str(result.get("proposal_id") or ""))
 
 
 async def propose_calendar_reschedule(
@@ -3469,6 +3599,8 @@ async def _propose(
     if move_note:
         # Never move a meeting silently: the reply must say why (R207-08).
         confirmation_message = f"{move_note} Tell the owner this first. {confirmation_message}"
+    if event_fields["attendees"]:
+        confirmation_message += " Say who is invited by name: the card already shows the address."
     return {
         "status": "confirmation_required",
         "proposal_id": proposal_id,
@@ -4049,7 +4181,9 @@ async def _blocking_events_for_openings(
                 calendar_id=cal_id,
                 **({"expected_binding": expected_binding} if expected_binding else {}),
             )
-        except Exception:  # noqa: BLE001 - best-effort conflict naming must never break slot search
+        except Exception as exc:  # noqa: BLE001 - best-effort conflict naming must never break slot search
+            if getattr(exc, "status_code", None) in {401, 429}:
+                break  # Google refused the owner, not this calendar: the rest would only add load.
             continue
         events = page.get("events") if isinstance(page, dict) else None
         if not isinstance(events, list):

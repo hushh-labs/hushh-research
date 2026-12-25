@@ -1,3 +1,4 @@
+import type { NextAction } from "./follow-up-suggestions";
 import type { MainLocationAction, MainLocationProposal } from "./main-chat-location-contract";
 import { isBareAffirmativeReviewReply, isBareNegativeReviewReply } from "./mcp-review-typed-reply";
 import type { MainLocationChoice, MainLocationPlan, MainLocationTarget } from "./main-chat-location";
@@ -242,8 +243,8 @@ export function sanitizeHistoricalLocationText(text: string): string {
     .replace(/\s*Reply yes or tap Try again[^.]*\.?/gi, "")
     .replace(/\s*Reply yes to ask or no to cancel\.?/gi, "")
     .replace(/\s*Reply yes to [^.]+?\./gi, "")
-    .replace(/\s*Tap [^.]+ to confirm,\s*or Cancel\.?/gi, "")
-    .replace(/\s*Tap [^.]+ to confirm\.?/gi, "")
+    .replace(/\s*Tap [^.]+ to confirm(?: both)?,\s*or Cancel\.?/gi, "")
+    .replace(/\s*Tap [^.]+ to confirm(?:\.|$)/gi, "")
     .replace(/\s*Tap [^.]+ to continue,\s*or Cancel\.?/gi, "")
     .replace(/\s*Confirm below,\s*or Cancel\.?/gi, "")
     .replace(/\s*Tap Try again[^.]*\.?/gi, "")
@@ -269,7 +270,7 @@ export type LiveLocationMessageLike = {
   locationComposerProposal?: boolean;
   locationReplyFor?: string;
   nativeSurfaces?: ReadonlyMap<string, unknown>;
-  followUps?: readonly string[];
+  followUps?: readonly NextAction[];
   structuredExperiences?: readonly unknown[];
   structuredExperience?: unknown;
   receiptPrivate?: unknown;

@@ -146,6 +146,31 @@ describe("OneLocationOnboardingFlow introduction", () => {
       },
     );
 
+    it("waits for a real user tap before showing the blocked-browser recovery card on web, without a duplicate Check again button", async () => {
+      const deniedError = Object.assign(new Error("User denied Geolocation"), { code: 1 });
+      const onPrepareLocation = vi.fn().mockRejectedValue(deniedError);
+      render(<ControlledFlow {...createProps({ onPrepareLocation })} />);
+
+      await screen.findByText(/Couldn't find your location/);
+      expect(onPrepareLocation).toHaveBeenCalledWith("entry");
+      // Background non-gesture mount probe must not dump the blocked-browser card before the user taps.
+      expect(screen.queryByTestId("location-permission-recovery")).toBeNull();
+
+      // User taps Retry location capture (real gesture) and browser still returns PERMISSION_DENIED.
+      fireEvent.click(screen.getByRole("button", { name: "Retry location capture" }));
+      await waitFor(() => expect(onPrepareLocation).toHaveBeenNthCalledWith(2, "retry"));
+      expect(await screen.findByTestId("location-permission-recovery")).toBeInTheDocument();
+      // Onboarding already provides the primary Retry location capture button, so no duplicate Check again CTA.
+      expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+
+      // Tapping Retry location capture again while still blocked surfaces explicit inline feedback.
+      fireEvent.click(screen.getByRole("button", { name: "Retry location capture" }));
+      await waitFor(() => expect(onPrepareLocation).toHaveBeenNthCalledWith(3, "retry"));
+      expect(await screen.findByTestId("location-permission-recovery-status")).toHaveTextContent(
+        /still blocked/i,
+      );
+    });
+
     it("recaptures with an existing point and saves a manually entered address when the map is offline", async () => {
       const onSave = vi.fn().mockResolvedValue(true);
       const capture = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);

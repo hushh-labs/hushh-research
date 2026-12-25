@@ -198,7 +198,7 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
     );
 
     expect(screen.getByText(/Stage 1 - Pick the right model/i)).toBeInTheDocument();
-    expect(screen.getByText(/Tap Done on a step, or tell me in chat/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Tap Done on a step, or tell me in chat/i)).toBeNull();
     expect(screen.getByRole("button", { name: "Compare prices now" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Watch for deals" })).not.toBeInTheDocument();
 
@@ -422,7 +422,7 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
         unwindBackLayer(ROUTES.ONE_GOALS);
       });
     }
-    expect(screen.getByText("Start a guided goal")).toBeInTheDocument();
+    expect(screen.getByText("New goal")).toBeInTheDocument();
 
     // start -> closed
     act(() => {
@@ -467,5 +467,47 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
 
     fireEvent.click(screen.getByRole("button", { name: "Check save status" }));
     expect(onVerifyDraftStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("personalizes finance goals from free-text amount and next month deadline and hides legacy bullet footer", async () => {
+    const { extractPersonalizedConstraints, personalizeGoalStages, BUYING_GOAL_STAGES } =
+      await import("@/lib/goals/goal-playbooks");
+
+    const parsed = extractPersonalizedConstraints(
+      "I need to save 10,000 rupees for my watch for the next month",
+      new Date(2026, 11, 15),
+    );
+    expect(parsed.amountLabel).toBe("10,000 rupees");
+    expect(parsed.suggestedTargetDate).toBe("2027-01-31");
+
+    const tailored = personalizeGoalStages({
+      title: "Save 10,000 rupees for my watch for the next month",
+      baseStages: BUYING_GOAL_STAGES,
+      targetDate: parsed.suggestedTargetDate,
+    });
+    expect(tailored[0]?.steps[0]?.title).toContain("10,000 rupees");
+    expect(tailored[0]?.steps[0]?.title).toContain("2027-01-31");
+
+    render(
+      <ChatGoalDraft
+        plan={{
+          title: "Save for watch",
+          outcome: "Save 10,000 rupees",
+          category: "Money & Finance",
+          taskIds: [],
+          steps: ["Set aside 10,000 rupees"],
+        }}
+        controls={{
+          selection: "",
+          disabled: false,
+          choose: vi.fn(),
+          save: vi.fn(),
+          edit: vi.fn(),
+          error: null,
+        }}
+      />,
+    );
+    expect(screen.getByText("Plan steps")).toBeInTheDocument();
+    expect(screen.queryByText(/Tap Done on a step, or tell me in chat/i)).toBeNull();
   });
 });
