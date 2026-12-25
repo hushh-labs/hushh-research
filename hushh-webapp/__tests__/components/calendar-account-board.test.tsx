@@ -324,6 +324,40 @@ describe("three-account Calendar board", () => {
       expect(screen.queryByText("Discuss plans")).toBeNull();
     });
 
+    it("reads the week only after the day on screen has answered, whether or not it could be read", async () => {
+      for (const answer of ["read", "failed"] as const) {
+        CacheService.getInstance().clear();
+        mocks.readRange.mockClear();
+        let settle!: () => void;
+        mocks.boardDay.mockImplementationOnce(({ date, timeZone }: { date: string; timeZone: string }) => new Promise((resolve, reject) => {
+          settle = () => answer === "read" ? resolve({ ...board, date, time_zone: timeZone }) : reject(new Error("Calendar could not be checked."));
+        }));
+        const view = render(page());
+        await waitFor(() => expect(settle).toBeTypeOf("function"));
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+        expect(mocks.readRange).not.toHaveBeenCalled();
+        await act(async () => { settle(); });
+        await waitFor(() => expect(mocks.readRange).toHaveBeenCalledTimes(1));
+        view.unmount();
+      }
+    });
+
+    it("takes a Focus block from the week it is already reading instead of reading it twice", async () => {
+      const focusBlock = { eventRef: "evt", account: "default", start: `${date}T14:00:00.000Z`, end: `${date}T14:30:00.000Z`, status: "confirmed", bookedAt: `${date}T07:00:00.000Z` };
+      render(page(status, new Map(), { tasks: [{ id: "a", title: "Write the plan", dueDate: date, focusBlock } as never] }));
+      await screen.findByRole("button", { name: /^Planning review/ });
+      await waitFor(() => expect(mocks.readBrief).toHaveBeenCalled());
+      expect(mocks.readRange).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads a Focus block itself when the week could not be read", async () => {
+      const focusBlock = { eventRef: "evt", account: "default", start: `${date}T14:00:00.000Z`, end: `${date}T14:30:00.000Z`, status: "confirmed", bookedAt: `${date}T07:00:00.000Z` };
+      mocks.readRange.mockRejectedValueOnce(new Error("Booked days could not be checked."));
+      render(page(status, new Map(), { tasks: [{ id: "a", title: "Write the plan", dueDate: date, focusBlock } as never] }));
+      await waitFor(() => expect(mocks.readRange).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(mocks.readBrief).toHaveBeenCalled());
+    });
+
     it("reads every account the agent names, not only the first", async () => {
       render(page());
       await waitFor(() => expect(mocks.readRange).toHaveBeenCalled());
