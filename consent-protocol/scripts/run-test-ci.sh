@@ -181,11 +181,20 @@ if [ -n "${PROTOCOL_DATABASE_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_DATABASE_SHAR
   fi
   SHARDED_POSTGRES_TESTS=()
   position=0
+  # Nine files take over half of the measured time (25 December 2026), so each has
+  # a fixed shard. Test counts do not predict time. All other files, new ones
+  # included, rotate. The modulo also keeps these valid for two shards.
   for test_file in "${POSTGRES_TESTS[@]}"; do
-    if [ "$((position % PROTOCOL_DATABASE_SHARD_COUNT + 1))" -eq "$PROTOCOL_DATABASE_SHARD_INDEX" ]; then
+    case "$test_file" in
+      tests/test_private_agent_adoption_postgres.py) slot=0 ;;
+      tests/test_account_erasure_lock_timeout_postgres.py|tests/services/test_drive_pay_stream_acceptance_postgres.py) slot=1 ;;
+      tests/services/test_drive_autoshare_pay_then_stream_postgres.py|tests/services/test_drive_request_bulk_postgres.py|tests/services/test_drive_reusable_packets_postgres.py) slot=2 ;;
+      tests/test_hosted_pod_preparation_postgres.py|tests/test_hosted_pilot_admission_postgres.py|tests/test_legacy_cloud_removal_postgres.py) slot=3 ;;
+      *) slot=$position; position=$((position + 1)) ;;
+    esac
+    if [ "$((slot % PROTOCOL_DATABASE_SHARD_COUNT + 1))" -eq "$PROTOCOL_DATABASE_SHARD_INDEX" ]; then
       SHARDED_POSTGRES_TESTS+=("$test_file")
     fi
-    position=$((position + 1))
   done
   if [ "${#SHARDED_POSTGRES_TESTS[@]}" -eq 0 ]; then
     echo "Database shard contains no tests" >&2
