@@ -54,10 +54,13 @@ function GoalProgress({
   const next = goal.status === "active" && complete ? pending[0] : undefined;
   const today = new Date();
   const target = goal.status === "active" ? goal.targetDate : null;
-  const days = target ? differenceInCalendarDays(parseISO(target), today) : null;
-  const overdueTasks = pending.filter(
-    (task) => task.date && differenceInCalendarDays(parseISO(task.date), today) < 0,
-  );
+  const rawDays = target ? differenceInCalendarDays(parseISO(target), today) : null;
+  const days = rawDays !== null && Number.isFinite(rawDays) ? rawDays : null;
+  const overdueTasks = pending.filter((task) => {
+    if (!task.date) return false;
+    const taskDays = differenceInCalendarDays(parseISO(task.date), today);
+    return Number.isFinite(taskDays) && taskDays < 0;
+  });
   // A deadline alone cannot establish whether undated steps are on track.
   let pace: string | undefined;
   if (complete && linked.length && target && days !== null) {
