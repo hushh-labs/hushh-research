@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { HelperText, SectionLabel } from "@/components/app-ui/typography";
 import { Input } from "@/components/ui/input";
@@ -13,6 +13,16 @@ import {
 } from "@/lib/goals/goal-model";
 import { getGoalZone } from "@/lib/goals/goal-playbooks";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
+
+const ENTRY_DATE_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+function formatEntryDate(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return iso.slice(0, 10);
+  }
+  return ENTRY_DATE_FORMAT.format(parsed);
+}
 
 export function GoalDetailExtensions({
   goal,
@@ -28,10 +38,17 @@ export function GoalDetailExtensions({
   const truth = deriveGoalTruth(goal, tasksById);
   const zone = getGoalZone(goal.zoneId);
   const [addingEntry, setAddingEntry] = useState(false);
+  const [showAllEntries, setShowAllEntries] = useState(false);
   const [entryKind, setEntryKind] = useState<GoalEntryKind>("progress");
   const [entryNote, setEntryNote] = useState("");
   const [entryValue, setEntryValue] = useState("");
   const [entryUnit, setEntryUnit] = useState(goal.measureUnit ?? "");
+
+  useEffect(() => {
+    if (!addingEntry) {
+      setEntryUnit(goal.measureUnit ?? "");
+    }
+  }, [addingEntry, goal.measureUnit]);
 
   async function submitEntry(event: React.FormEvent) {
     event.preventDefault();
@@ -183,25 +200,39 @@ export function GoalDetailExtensions({
           ) : null}
 
           {entries.length > 0 ? (
-            <ul className="divide-y divide-border/60">
-              {[...entries].reverse().slice(0, 10).map((entry) => (
-                <li key={entry.id} className="py-2 first:pt-0 last:pb-0">
-                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                    <span className="capitalize">{entry.kind}</span>
-                    <time dateTime={entry.at}>{entry.at.slice(0, 10)}</time>
-                  </div>
-                  <p className="mt-0.5 text-sm text-foreground">
-                    {entry.value !== undefined ? (
-                      <strong className="mr-1.5">
-                        {entry.value}
-                        {entry.unit ? ` ${entry.unit}` : ""}
-                      </strong>
-                    ) : null}
-                    {entry.note}
-                  </p>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="divide-y divide-border/60">
+                {(showAllEntries ? [...entries].reverse() : [...entries].reverse().slice(0, 10)).map((entry) => (
+                  <li key={entry.id} className="py-2 first:pt-0 last:pb-0">
+                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span className="capitalize">{entry.kind}</span>
+                      <time dateTime={entry.at}>{formatEntryDate(entry.at)}</time>
+                    </div>
+                    <p className="mt-0.5 text-sm text-foreground">
+                      {entry.value !== undefined ? (
+                        <strong className="mr-1.5">
+                          {entry.value}
+                          {entry.unit ? ` ${entry.unit}` : ""}
+                        </strong>
+                      ) : null}
+                      {entry.note}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              {entries.length > 10 ? (
+                <div className="pt-1">
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="plain"
+                    onClick={() => setShowAllEntries((prev) => !prev)}
+                  >
+                    {showAllEntries ? "Show less" : `Show all (${entries.length})`}
+                  </Button>
+                </div>
+              ) : null}
+            </>
           ) : !addingEntry ? (
             <HelperText>
               Log progress numbers, milestones, or personal boundaries to keep this goal grounded.
