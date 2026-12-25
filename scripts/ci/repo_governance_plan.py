@@ -482,6 +482,8 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ci/assert-governed-actor.py",
             "scripts/ci/promotion_approval.py",
             "scripts/ci/github_team_authority.py",
+            "scripts/ci/review_dismissal_authority.py",
+            "scripts/ci/test_review_dismissal_authority.py",
             "scripts/ci/verify-predecessor-acceptance.py",
             "scripts/ci/resolve-ui-contract-base.py",
             "scripts/ci/main-post-merge-smoke.sh",
