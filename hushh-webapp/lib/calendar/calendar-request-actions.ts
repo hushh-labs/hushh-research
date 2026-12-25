@@ -2,6 +2,7 @@ import { trackedFor } from "@/lib/mail/mail-card-record";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 import { TodoListPkmService, type TodoItem, type TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { followupReadFence } from "./calendar-followup-resource";
 import type { MailRequest } from "./calendar-mail-requests";
 
 /** What a reply to this request has to do, in the words the mail writer is given. */
@@ -9,18 +10,31 @@ export function requestExpectation(request: MailRequest): string {
   return (request.kind === "follow_up" ? `Ask for this outstanding item: ${request.action.title}` : `Reply to this message: ${request.action.title}`).slice(0, 500);
 }
 
+type MailboxLanes = readonly { mailbox: { accountId: string; credentialId: string } }[] | undefined;
+
+/** Whether the mailbox login a request was read with is still the one connected. */
+export function holdsMailbox(lanes: MailboxLanes, box: MailRequest["box"]): boolean {
+  return Boolean(lanes?.some(({ mailbox }) => mailbox.accountId === box.account && mailbox.credentialId === box.connection));
+}
+
 /**
  * Marks a request from email done, as the owner's own action. An ask Mail does not keep yet is
  * kept first, from the words Mail already found in it, so it cannot come back as open. No email is
  * sent, changed or archived.
  */
-export async function completeMailRequest(session: TodoWriteParams, request: MailRequest, signal: AbortSignal): Promise<void> {
+export async function completeMailRequest(
+  session: TodoWriteParams, request: MailRequest, signal: AbortSignal, stillConnected: () => boolean,
+): Promise<void> {
   const load = async () => (await TodoListPkmService.load(session)).tasks;
   const epoch = snapshotVaultSessionEpoch();
-  /** Asked before each write: a lock, or the owner leaving, saves nothing further. */
+  const unchanged = followupReadFence();
+  let kept = false;
+  /** Asked before each write: a lock, a reconnect or the owner leaving saves nothing further. */
   const stillOpen = () => {
     signal.throwIfAborted();
     if (!isVaultSessionEpochCurrent(epoch)) throw new Error("Your vault changed while saving. Try again.");
+    if (!unchanged() || !stillConnected())
+      throw new Error(kept ? "Your mailbox changed. This request is saved but not marked done." : "Your mailbox changed. Open the request again.");
   };
   let task: TodoItem | undefined = request.task;
   if (!task) {
@@ -44,6 +58,7 @@ export async function completeMailRequest(session: TodoWriteParams, request: Mai
         throw new Error("The mailbox changed. Open the email again.");
       const tracked = await TodoListPkmService.trackMail(session, found);
       if (!tracked.success) throw new Error("This could not be saved. Try again.");
+      kept = true;
       task = (await load()).find(({ mailFollowup: item }) =>
         item?.key === found.key && item.account === box.account && item.connection === box.connection);
     }

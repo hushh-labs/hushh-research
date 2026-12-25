@@ -43,6 +43,11 @@ export function followupReadFence(): () => boolean {
   const startedAt = boundaryChanges, epoch = snapshotVaultSessionEpoch();
   return () => startedAt === boundaryChanges && isVaultSessionEpochCurrent(epoch);
 }
+/** Part of every shared read's key, so one asked for after a change never joins an older one. */
+export function followupReadGeneration(): string {
+  watchSession();
+  return `${boundaryChanges}.${actionChanges}`;
+}
 export function saveFollowupSnapshot(key: string, value: Snapshot) {
   if (key) CacheService.getInstance().set(key, value, 60_000);
 }

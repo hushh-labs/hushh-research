@@ -1,4 +1,4 @@
-import { mailActionsSlot } from "./calendar-followup-resource";
+import { followupReadGeneration, mailActionsSlot } from "./calendar-followup-resource";
 import { readMonitor } from "./calendar-followup-sync";
 import { coalescedInsightsRead, insightsResourceKey } from "./calendar-insights-resource";
 import { CalendarFollowupsService, type FollowupPreviewRequest } from "@/lib/services/calendar-followups-service";
@@ -17,7 +17,7 @@ export async function recentMailActions(
 ): Promise<MailActions> {
   const slot = mailActionsSlot<MailActions>(userId, accountId, grant, today);
   if (slot.fresh && !force) return slot.fresh;
-  const result = await coalescedInsightsRead(insightsResourceKey(userId, ["mail-actions", accountId, grant, today]), signal,
+  const result = await coalescedInsightsRead(insightsResourceKey(userId, ["mail-actions", accountId, grant, today, followupReadGeneration()]), signal,
     async shared => readMailActions(userId, accountId, await getIdToken(), today, shared));
   // A lock or a reconnect while this was being read: what came back belongs to the session before it.
   if (!slot.current()) throw new DOMException("Email requests are out of date", "AbortError");

@@ -989,7 +989,7 @@ or 720 for Notes and Recordings.
 - Notes and Recordings counts come from the meeting library of accounts that already allowed files, read as a 14 day index. An account that has not allowed files is skipped and Insights shows its meetings without file links, with no error card.
 - A private pod account has no Drive read here, so its meetings show Calendar facts and the owner's saved outcomes only.
 - On a private agent **Draft mail** opens the mail window here, naming the address it sends from; otherwise One drafts it in chat. Nothing is sent until the owner sends it. Follow-up writes go to the owner's own encrypted To-do list through the existing task actions.
-- Guest names and photos come from Hussh, matched to the address each person signs in with today; anyone else shows an initial. A shared agent sends one meeting's guest addresses to `/api/one/calendar/people/lookup`. A private agent sends no calendar address: the browser matches the owner's own connections from `/api/one/calendar/people/connections`.
+- Guest names and photos come from Hussh, matched to the address each person signs in with today; anyone else shows an initial. A shared agent sends one meeting's account, calendar and event ids to `/api/one/calendar/people/lookup`; the server reads that meeting with the owner's own Calendar access and answers only for its guests. A private agent sends no calendar address: the browser matches the owner's own connections from `/api/one/calendar/people/connections`.
 - Meetings are read per account for the current week and for history, each with its own failure banner and **Retry**, so one account failing never blanks the page.
 - The old Protect focus, Shorten, Add agenda, recent changes and Undo controls are gone from Insights.
 

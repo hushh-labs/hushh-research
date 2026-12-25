@@ -289,14 +289,23 @@ async def calendar_people_lookup(
     response: Response,
     firebase_uid: str = Depends(hub_content_firebase_read_only),
 ):
-    """The same Hussh names and photos Invitations shows, for one meeting's guests."""
+    """The same Hussh names and photos Invitations shows, for one meeting's guests.
+
+    The guests come from the meeting as the owner's own Calendar grant reads it, never
+    from the caller, so no other address can be looked up here.
+    """
     response.headers["Cache-Control"] = "private, no-store"
-    guests = [{"email": email} for email in payload.emails]
-    return {
-        "people": await calendar_directory_portraits(
-            owner_user_id=firebase_uid, events=[{"attendees": guests}]
+    try:
+        _, event = await _insights(payload.account_id).raw_event(
+            user_id=firebase_uid,
+            calendar_id=payload.calendar_id,
+            event_id=payload.event_id,
         )
-    }
+    except Exception as exc:
+        raise _http(exc) from exc
+    people = await calendar_directory_portraits(owner_user_id=firebase_uid, events=[event])
+    await admit_hub_content(firebase_uid, "one_calendar_people_lookup")
+    return {"people": people}
 
 
 @router.post(

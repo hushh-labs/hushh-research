@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { MailComposer, type MailComposerRequest } from "@/components/gmail/mail-composer";
 import { openCalendarChat } from "@/lib/calendar/calendar-chat-handoff";
 import type { MailRequest } from "@/lib/calendar/calendar-mail-requests";
-import { completeMailRequest, requestExpectation } from "@/lib/calendar/calendar-request-actions";
+import { completeMailRequest, holdsMailbox, requestExpectation } from "@/lib/calendar/calendar-request-actions";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { VaultContext } from "@/lib/vault/vault-context";
@@ -47,6 +47,9 @@ export function CalendarMailReview({ request, zone, busy, onClose, onReview }: {
   const [failed, setFailed] = useState("");
   const work = useRef<AbortController | null>(null);
   useEffect(() => () => work.current?.abort(), []);
+  // Read again at each save, so a reconnect during one is seen.
+  const lanes = useRef(mail?.readableLanes);
+  useEffect(() => { lanes.current = mail?.readableLanes; }, [mail?.readableLanes]);
   const { box, source, action } = request;
   const waiting = Boolean(action.mail?.waiting);
   const due = action.due ? shortDay(action.due) : "";
@@ -68,7 +71,7 @@ export function CalendarMailReview({ request, zone, busy, onClose, onReview }: {
     setSaving(true);
     setFailed("");
     try {
-      await completeMailRequest({ userId, vaultKey, vaultOwnerToken }, request, controller.signal);
+      await completeMailRequest({ userId, vaultKey, vaultOwnerToken }, request, controller.signal, () => holdsMailbox(lanes.current, request.box));
       toast("Marked done.");
       onClose();
     } catch (error) {

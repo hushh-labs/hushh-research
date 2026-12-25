@@ -380,7 +380,8 @@ describe("Calendar Insights page", () => {
     // Someone Hussh does not know keeps the calendar's name and an initial, never a drawn face.
     expect(within(detail).getByText("Chris")).toBeVisible();
     expect(detail.querySelector("[data-person-avatar]")).toBeNull();
-    expect(mocks.people).toHaveBeenCalledWith("people/lookup", { emails: ["chris@acme.com", "manish@hushh.ai"] }, expect.anything());
+    // The meeting is named, never the addresses: the server reads its guests itself.
+    expect(mocks.people).toHaveBeenCalledWith("people/lookup", { account_id: "default", calendar_id: "primary", event_id: "review" }, expect.anything());
   });
 
   it("sends no calendar address to the server for a private agent's guest photos", async () => {

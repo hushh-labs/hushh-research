@@ -269,7 +269,8 @@ export function MeetingSheet({
 }) {
   const guests = useMemo(() => meetingGuests(row.event), [row.event]);
   // Each guest as Hussh knows them: their own name and photo, else the calendar's name and an initial.
-  const people = useGuestPeople({ userId, guests: guests.map(guest => guest.key), privateOwner, getIdToken });
+  const people = useGuestPeople({ userId, meeting: { accountId: row.event.account_id, calendarId: row.event.calendar_id, eventId: row.event.id },
+    guests: guests.map(guest => guest.key), privateOwner, getIdToken });
   const shown = guests.map(guest => {
     const person = calendarHusshPerson(people, guest.key);
     return { ...guest, name: person?.displayName || guest.label, photoUrl: person?.photoUrl ?? null };

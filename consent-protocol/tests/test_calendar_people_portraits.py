@@ -16,6 +16,7 @@ from api.middleware import require_firebase_auth
 from api.routes.one import calendar_workspace
 from hushh_mcp.services import calendar_directory_portraits as portraits
 from hushh_mcp.services import connections_service
+from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 from hushh_mcp.services.owner_placement_guard import hub_content_firebase_read_only
 
 
@@ -66,27 +67,78 @@ def _client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(app)
 
 
-def test_guest_lookup_asks_only_about_the_addresses_sent(monkeypatch: pytest.MonkeyPatch) -> None:
-    asked: list[tuple[str, object]] = []
+def test_guest_lookup_answers_only_for_that_meetings_guests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read: list[dict[str, str]] = []
 
-    async def lookup(*, owner_user_id: str, events: object) -> dict:
-        asked.append((owner_user_id, events))
-        return {"maya@example.com": {"userId": "m", "displayName": "Maya", "photoUrl": None}}
+    class Insights:
+        async def raw_event(self, **ref: str) -> tuple[None, dict[str, Any]]:
+            read.append(ref)
+            return None, {"attendees": [{"email": "maya@example.com"}]}
 
-    monkeypatch.setattr(calendar_workspace, "calendar_directory_portraits", lookup)
-    client = _client(monkeypatch)
+    class Directory:
+        """Both people are visible to the owner; only one is at the meeting."""
 
-    found = client.post("/api/one/calendar/people/lookup", json={"emails": ["maya@example.com"]})
-    assert found.status_code == 200, found.text
-    assert found.json()["people"]["maya@example.com"]["userId"] == "m"
-    assert found.headers["cache-control"] == "private, no-store"
-    assert asked == [("owner", [{"attendees": [{"email": "maya@example.com"}]}])]
+        def search_directory_candidates(self, **_: object) -> dict[str, Any]:
+            return {
+                "hasMore": False,
+                "items": [
+                    _row("m", "maya@example.com"),
+                    _row("o", "outsider@example.com", "Omar"),
+                ],
+            }
 
-    too_many = [f"guest{index}@example.com" for index in range(101)]
-    assert (
-        client.post("/api/one/calendar/people/lookup", json={"emails": too_many}).status_code == 422
+    async def admit(*_: object, **__: object) -> str:
+        return "hussh_pods"
+
+    accounts: list[str] = []
+    monkeypatch.setattr(
+        calendar_workspace,
+        "_insights",
+        lambda account_id: accounts.append(account_id) or Insights(),
     )
-    assert len(asked) == 1
+    monkeypatch.setattr(calendar_workspace, "admit_hub_content", admit)
+    monkeypatch.setattr(portraits, "OneLocationAgentService", Directory)
+    monkeypatch.setattr(
+        portraits,
+        "verified_directory_emails",
+        lambda _ids: {"m": "maya@example.com", "o": "outsider@example.com"},
+    )
+    client = _client(monkeypatch)
+    meeting = {"account_id": "work", "calendar_id": "primary", "event_id": "event-1"}
+
+    found = client.post("/api/one/calendar/people/lookup", json=meeting)
+    assert found.status_code == 200, found.text
+    assert list(found.json()["people"]) == ["maya@example.com"]
+    assert found.headers["cache-control"] == "private, no-store"
+    assert accounts == ["work"]
+    assert read == [{"user_id": "owner", "calendar_id": "primary", "event_id": "event-1"}]
+
+    # Addresses chosen by the caller are refused outright.
+    chosen = {**meeting, "emails": ["outsider@example.com"]}
+    assert client.post("/api/one/calendar/people/lookup", json=chosen).status_code == 422
+    assert len(read) == 1
+
+
+def test_guest_lookup_needs_a_meeting_the_owner_can_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Insights:
+        async def raw_event(self, **_: str) -> tuple[None, dict[str, Any]]:
+            raise GoogleConnectionError("Meeting is unavailable", status_code=404)
+
+    async def lookup(**_: object) -> dict:
+        raise AssertionError("no profile is looked up without a meeting")
+
+    monkeypatch.setattr(calendar_workspace, "_insights", lambda _account: Insights())
+    monkeypatch.setattr(calendar_workspace, "calendar_directory_portraits", lookup)
+
+    refused = _client(monkeypatch).post(
+        "/api/one/calendar/people/lookup",
+        json={"calendar_id": "primary", "event_id": "not-mine"},
+    )
+    assert refused.status_code == 404, refused.text
 
 
 def test_private_agent_route_takes_no_calendar_data(monkeypatch: pytest.MonkeyPatch) -> None:

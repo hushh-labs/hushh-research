@@ -12,7 +12,7 @@ import {
   buildPastRows, dueWithin, filterRows, groupByDay, meetingActions, rowsWith, weekSummary,
   type MeetingAction, type PastRow, type TaskPeriod,
 } from "@/lib/calendar/calendar-insights-library-model";
-import { completeMailRequest, followupEmail, organiserEmail } from "@/lib/calendar/calendar-request-actions";
+import { completeMailRequest, followupEmail, holdsMailbox, organiserEmail } from "@/lib/calendar/calendar-request-actions";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
@@ -129,6 +129,9 @@ export function CalendarInsightsActivity({
   const [composer, setComposer] = useState<{ request: MailComposerRequest; boxes: FollowupMailbox[]; back: Sheet | null } | null>(null);
   const [senderPick, setSenderPick] = useState<{ letter: MailPrefill; boxes: FollowupMailbox[]; own: string; back: Sheet | null } | null>(null);
   const mail = usePrivateMailSession();
+  // Read again at each save, so a reconnect during one is seen.
+  const mailLanes = useRef(mail?.readableLanes);
+  useEffect(() => { mailLanes.current = mail?.readableLanes; }, [mail?.readableLanes]);
   // Read without requiring the provider: a follow-up from email can only be saved with an open vault.
   const vault = useContext(VaultContext);
   // The first page of each account's activity and history is remembered (and warmed in the background), so
@@ -433,7 +436,7 @@ export function CalendarInsightsActivity({
     setBusy(id);
     setMessage("");
     try {
-      if (request) await completeMailRequest({ userId, vaultKey: vaultKey!, vaultOwnerToken: vaultOwnerToken! }, request, read.current!.signal);
+      if (request) await completeMailRequest({ userId, vaultKey: vaultKey!, vaultOwnerToken: vaultOwnerToken! }, request, read.current!.signal, () => holdsMailbox(mailLanes.current, request.box));
       else await taskActions!.completeFollowup({ id, title: task!.title, followup: task!.item.meetingFollowup! });
       setSheet(currentSheet => currentSheet?.kind === "request" && currentSheet.id === id ? null : currentSheet);
     }

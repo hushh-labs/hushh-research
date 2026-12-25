@@ -69,6 +69,35 @@ describe("remembered email requests", () => {
     await expect(read(true)).rejects.toMatchObject({ name: "AbortError" });
   });
 
+  it("never hands a later reader the answer to a read that started before a change", async () => {
+    const titled = (subject: string) => ({ next_offset: null, conversations: [{ id: "c1", subject, active_count: 1, preview_requests: [
+      { id: "r1", title: "Send it", state: "pending", bucket: "today", responsibility: "you" },
+    ] }] });
+    for (const change of [
+      () => invalidateMailActions("owner"),
+      () => window.dispatchEvent(new Event(PRIVATE_MAIL_GRANTS_CHANGED)),
+    ]) {
+      CacheService.getInstance().clear();
+      mocks.list.mockReset();
+      mocks.status.mockClear();
+      let answer!: (value: unknown) => void;
+      mocks.list.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+      mocks.list.mockResolvedValue(titled("After the change"));
+
+      const older = read();
+      await vi.waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+      change();
+      // Asked while the older read is still on its way: it reads again, status included.
+      const later = await read();
+      answer(titled("Before the change"));
+
+      expect(later.titles).toEqual({ "mail:default:r1": "After the change" });
+      expect(mocks.status).toHaveBeenCalledTimes(2);
+      await expect(older).rejects.toMatchObject({ name: "AbortError" });
+      expect((await read()).titles).toEqual(later.titles);
+    }
+  });
+
   it("reads again for the same account slot once a different login is connected", async () => {
     await read(false, "login-a");
     await read(false, "login-b");

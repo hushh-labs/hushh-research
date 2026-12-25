@@ -132,11 +132,13 @@ class CalendarAttendanceReview(CalendarDay):
 
 
 class CalendarPeopleLookup(BaseModel):
-    """The guests of one meeting, by address, to show their Hussh name and photo."""
+    """One meeting on the owner's calendar, whose guests are shown with their Hussh photo."""
 
     model_config = ConfigDict(extra="forbid")
 
-    emails: list[str] = Field(min_length=1, max_length=100)
+    account_id: str = Field(default="default", min_length=1, max_length=128)
+    calendar_id: str = Field(min_length=1, max_length=1024)
+    event_id: str = Field(min_length=1, max_length=2048)
 
 
 class CalendarInvitationsWindow(BaseModel):
