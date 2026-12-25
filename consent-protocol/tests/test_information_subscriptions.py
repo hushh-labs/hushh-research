@@ -503,7 +503,45 @@ async def test_transparency_report_shows_what_flowed_to_whom_when_under_what_gra
 # ---- routes ------------------------------------------------------------------------
 
 
-def test_routes_require_the_vault_owner_and_take_the_owner_from_the_token(store, clock):
+def _route_client(store, clock):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.middleware import require_vault_owner_token
+    from api.routes import subscriptions as routes
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    service = InformationSubscriptionService(store, FakeLedger(clock), clock=clock)
+    app.dependency_overrides[routes._service] = lambda: service
+    app.dependency_overrides[require_vault_owner_token] = lambda: {"user_id": OWNER}
+    return TestClient(app), service
+
+
+@pytest.mark.parametrize("environment", ["uat", "production", ""])
+async def test_issuing_is_closed_outside_dev_while_owner_controls_stay_open(
+    store, clock, monkeypatch, environment
+):
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    client, service = _route_client(store, clock)
+    existing = await _create(service)
+
+    body = {**GRANT, "subscriber_id": SUBSCRIBER, "consent_request_id": GRANT_REQUEST}
+    assert client.post("/api/consent/subscriptions", json=body).status_code == 404
+    renew = client.post(f"/api/consent/subscriptions/{existing.subscription_id}/renew", json=GRANT)
+    assert renew.status_code == 404
+    assert len(store.rows) == 1
+
+    assert client.get("/api/consent/subscriptions").status_code == 200
+    assert client.get("/api/consent/subscriptions/transparency").status_code == 200
+    revoke = client.post(f"/api/consent/subscriptions/{existing.subscription_id}/revoke")
+    assert revoke.status_code == 200, revoke.text
+
+
+def test_routes_require_the_vault_owner_and_take_the_owner_from_the_token(
+    store, clock, monkeypatch
+):
+    monkeypatch.setenv("ENVIRONMENT", "dev")
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -680,3 +718,17 @@ def test_migration_creates_only_the_subscription_table_and_never_touches_connect
     assert "ENABLE ROW LEVEL SECURITY" in ddl
     for column in ("piece_ref", "scope", "cadence", "price_amount_cents", "consent_request_id"):
         assert re.search(rf"\b{column}\b[^,\n]*NOT NULL", ddl), column
+
+
+async def test_an_ended_subscription_never_reads_as_active_to_its_owner(service, store, clock):
+    created = await _create(service)
+    clock.now = created.term_ends_at
+
+    listed = await service.list_for_owner(OWNER)
+    report = await service.transparency_report(OWNER)
+
+    assert [item.owner_view()["status"] for item in listed] == ["expired"]
+    assert report[0]["subscription"]["status"] == "expired"
+    # Reading changes nothing: the row and the ledger wait for the recorded expiry.
+    assert store.rows[created.subscription_id].status is SubscriptionStatus.ACTIVE
+    assert store.actions() == [SUBSCRIPTION_CREATED]

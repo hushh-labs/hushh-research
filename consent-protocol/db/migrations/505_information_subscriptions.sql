@@ -74,3 +74,24 @@ BEGIN
     PERFORM public.install_account_deletion_write_guards();
   END IF;
 END $$;
+
+-- A subscriber can be a person's account, and account deletion erases its rows
+-- on both sides. The shared installer guards only columns named like user_id,
+-- so subscriber_id gets the same deletion guard under its own trigger names.
+DO $$
+BEGIN
+  IF to_regprocedure('public.reject_deleted_account_identity_write()') IS NOT NULL THEN
+    DROP TRIGGER IF EXISTS trg_reject_deleted_subscriber_insert
+      ON public.information_subscriptions;
+    CREATE TRIGGER trg_reject_deleted_subscriber_insert
+      BEFORE INSERT ON public.information_subscriptions
+      FOR EACH ROW
+      EXECUTE FUNCTION public.reject_deleted_account_identity_write('subscriber_id');
+    DROP TRIGGER IF EXISTS trg_reject_deleted_subscriber_reference_update
+      ON public.information_subscriptions;
+    CREATE TRIGGER trg_reject_deleted_subscriber_reference_update
+      BEFORE UPDATE OF subscriber_id ON public.information_subscriptions
+      FOR EACH ROW
+      EXECUTE FUNCTION public.reject_deleted_account_identity_write('subscriber_id');
+  END IF;
+END $$;

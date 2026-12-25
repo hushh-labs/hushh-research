@@ -2009,3 +2009,8 @@ tests/services/test_omnichannel_notification_engine.py
 tests/services/test_one_inactivity_winback_service.py
 tests/services/test_omnichannel_push_e2e_local.py
 tests/services/test_omnichannel_push_postgres.py
+
+# Information Subscriptions: revoke during a flow, term limits, Dev-only issuing,
+# expired reads, deletion on both sides and the subscriber deletion guard.
+tests/test_information_subscriptions.py
+tests/test_information_subscriptions_postgres.py

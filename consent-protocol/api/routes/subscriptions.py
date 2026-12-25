@@ -11,6 +11,7 @@ one subscriber, for a stated scope, term and price; see
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from typing import Any
 
@@ -46,6 +47,17 @@ def _service() -> InformationSubscriptionService:
     return InformationSubscriptionService()
 
 
+# Nothing reads information through a subscription yet, so new grants are issued only
+# on Dev and local runs. Revoke, list and transparency stay open everywhere, so an
+# owner can always see and stop what exists.
+_ISSUING_ENVIRONMENTS = frozenset({"dev", "development"})
+
+
+def _issuing_open() -> None:
+    if os.getenv("ENVIRONMENT", "").strip().lower() not in _ISSUING_ENVIRONMENTS:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
 def _http_error(exc: SubscriptionError) -> HTTPException:
     return HTTPException(
         status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}
@@ -57,7 +69,7 @@ def _issued(subscription: InformationSubscription) -> dict[str, Any]:
     return {"subscription": subscription.owner_view(), "consent_token": subscription.consent_token}
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(_issuing_open)])
 async def create_subscription(
     body: CreateSubscriptionBody,
     token_data: dict = Depends(require_vault_owner_token),
@@ -81,7 +93,7 @@ async def create_subscription(
     return _issued(subscription)
 
 
-@router.post("/{subscription_id}/renew")
+@router.post("/{subscription_id}/renew", dependencies=[Depends(_issuing_open)])
 async def renew_subscription(
     subscription_id: str,
     body: SubscriptionGrantBody,

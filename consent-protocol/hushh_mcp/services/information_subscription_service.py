@@ -359,12 +359,13 @@ class InformationSubscriptionService:
     # ---- owner transparency -------------------------------------------
 
     async def list_for_owner(self, owner_user_id: str) -> list[InformationSubscription]:
-        return await self.store.list_for_owner(_owner(owner_user_id))
+        now = self._clock()
+        return [item.as_of(now) for item in await self.store.list_for_owner(_owner(owner_user_id))]
 
     async def transparency_report(self, owner_user_id: str) -> list[dict[str, Any]]:
         """Per subscription: what flowed, to whom, when, and under what grant, from the ledger."""
         owner = _owner(owner_user_id)
-        subscriptions = await self.store.list_for_owner(owner)
+        subscriptions = await self.list_for_owner(owner)
         flows: dict[str, list[dict[str, Any]]] = {}
         for row in await self.store.flow_events(owner):
             metadata = row.get("metadata") or {}

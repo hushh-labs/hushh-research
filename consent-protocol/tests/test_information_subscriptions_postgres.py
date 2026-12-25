@@ -3,7 +3,8 @@
 Migration 505 runs twice on the same database, as every replay deploy does,
 and leaves the same table. The CHECKs refuse what the domain model refuses.
 Account deletion's own statement removes the rows on both sides, as owner and
-as subscriber, and leaves every other account's rows alone.
+as subscriber, and leaves every other account's rows alone. A deleted account
+cannot come back as either side of a new subscription.
 """
 
 import os
@@ -14,12 +15,13 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from hushh_mcp.services.account_service import AccountService
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "db" / "migrations" / "505_information_subscriptions.sql"
+TOMBSTONES = ROOT / "db" / "migrations" / "201_account_deletion_tombstones.sql"
 ROLLBACK = ROOT / "db" / "migrations" / "rollback" / "505_information_subscriptions.rollback.sql"
 
 DELETED = "subscription-pg-deleted"
@@ -51,8 +53,14 @@ def subscription_db():
 
 
 def _apply(engine, path: Path) -> None:
-    with engine.begin() as connection:
-        connection.exec_driver_sql(path.read_text(encoding="utf-8"))
+    # Run the file as psql would: no parameters, so a literal % stays literal.
+    raw = engine.raw_connection()
+    try:
+        with raw.cursor() as cursor:
+            cursor.execute(path.read_text(encoding="utf-8"))
+        raw.commit()
+    finally:
+        raw.close()
 
 
 def _shape(engine) -> tuple:
@@ -160,6 +168,35 @@ def test_account_deletion_removes_both_sides_and_nothing_else(subscription_db):
             text("SELECT owner_user_id, subscriber_id FROM public.information_subscriptions")
         ).all()
     assert left == [(OTHER_OWNER, OTHER_SUBSCRIBER)]
+
+
+@pytest.mark.parametrize("side", ["owner", "subscriber"])
+def test_a_deleted_account_cannot_start_a_new_subscription_on_either_side(subscription_db, side):
+    with subscription_db.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE actor_profiles (user_id TEXT PRIMARY KEY);"
+            "CREATE TABLE vault_keys (user_id TEXT PRIMARY KEY);"
+            "CREATE TABLE consent_audit_receipts (id BIGSERIAL PRIMARY KEY, subject_id TEXT);"
+        )
+    _apply(subscription_db, TOMBSTONES)
+    _apply(subscription_db, MIGRATION)
+    _apply(subscription_db, MIGRATION)
+    with subscription_db.begin() as connection:
+        connection.execute(text("INSERT INTO actor_profiles VALUES (:u)"), {"u": DELETED})
+        connection.execute(text("DELETE FROM actor_profiles WHERE user_id = :u"), {"u": DELETED})
+
+    owner, subscriber = (DELETED, OTHER_SUBSCRIBER) if side == "owner" else (OTHER_OWNER, DELETED)
+    with pytest.raises(DBAPIError, match="deleted"), subscription_db.begin() as connection:
+        _insert(connection, owner, subscriber)
+
+    column = "owner_user_id" if side == "owner" else "subscriber_id"
+    with subscription_db.begin() as connection:
+        _insert(connection, OTHER_OWNER, OTHER_SUBSCRIBER)
+    with pytest.raises(DBAPIError, match="deleted"), subscription_db.begin() as connection:
+        connection.execute(
+            text(f"UPDATE public.information_subscriptions SET {column} = :u"),
+            {"u": DELETED},
+        )
 
 
 def test_rollback_drops_the_table_and_the_migration_applies_again(subscription_db):

@@ -305,6 +305,12 @@ class InformationSubscription:
             )
         return replace(self, status=SubscriptionStatus.EXPIRED, expired_at=now, updated_at=now)
 
+    def as_of(self, now: datetime) -> InformationSubscription:
+        """This subscription as it stands now: an ended term reads as expired before it is recorded."""
+        if self.status is SubscriptionStatus.ACTIVE and self.term_has_ended(now):
+            return replace(self, status=SubscriptionStatus.EXPIRED, expired_at=self.term_ends_at)
+        return self
+
     def owner_view(self) -> dict[str, Any]:
         """What the owner sees. Never carries the bearer token."""
         return {
