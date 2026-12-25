@@ -12,32 +12,70 @@ const SAVED_TOAST = "memory-saved";
 /** A new id each time: a closing toast would take a new one with the same id with it. */
 let questions = 0;
 const MAX_SHOWN = 3;
+const TITLE_BUDGET = 72;
 
 const statementsOf = (markdown: string): string[] => {
   const parsed = parseMemoryV2(markdown);
   return parsed.ok ? parsed.pages.flatMap((page) => pageStatements(page.body)) : [];
 };
 
-/** The facts a change adds and removes, in the owner's words. */
-export function memoryChangeSummary(previousMarkdown: string, markdown: string, limit = MAX_SHOWN): string {
+function changeLines(previousMarkdown: string, markdown: string): string[] {
   const [before, after] = [statementsOf(previousMarkdown), statementsOf(markdown)];
   const keys = (facts: readonly string[]) => new Set(facts.map(factKeyOf));
   const [had, has] = [keys(before), keys(after)];
   const added = after.filter((fact) => !had.has(factKeyOf(fact)));
   const removed = before.filter((fact) => !has.has(factKeyOf(fact)));
-  const lines = [...added, ...removed.map((fact) => `Removes: ${fact}`)];
+  return [...added, ...removed.map((fact) => `Removes: ${fact}`)];
+}
+
+function clipAtWord(text: string, maxChars: number): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxChars) return clean;
+  const room = Math.max(1, maxChars - 3);
+  const cut = clean.slice(0, room + 1);
+  const boundary = cut.lastIndexOf(" ");
+  const head = boundary >= Math.floor(room * 0.5) ? cut.slice(0, boundary) : clean.slice(0, room);
+  return `${head.replace(/[.,;:!?]+$/, "")}...`;
+}
+
+/** The facts a change adds and removes, in the owner's words. */
+export function memoryChangeSummary(previousMarkdown: string, markdown: string, limit = MAX_SHOWN): string {
+  const lines = changeLines(previousMarkdown, markdown);
   if (!lines.length) return "Tidies the wording of a page.";
   const rest = lines.length - limit;
   return [...lines.slice(0, limit), ...(rest > 0 ? [`and ${rest} more`] : [])].join("\n");
 }
 
+/** Single-block toast title that stays within the two-line phone ceiling alongside action buttons. */
+export function memoryToastTitle(
+  mode: "ask" | "saved",
+  previousMarkdown: string,
+  markdown: string,
+): string {
+  const lines = changeLines(previousMarkdown, markdown)
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  if (!lines.length) {
+    return mode === "ask" ? "Save wording update to memory?" : "Saved memory wording update";
+  }
+  const prefix = mode === "ask" ? "Save to memory? " : "Saved to memory: ";
+  const suffixFor = (rest: number) => (rest > 0 ? ` (+${rest} more)` : "");
+  const firstSuffix = suffixFor(lines.length - 1);
+  const picked = [clipAtWord(lines[0]!, TITLE_BUDGET - prefix.length - firstSuffix.length)];
+  for (let i = 1; i < lines.length; i += 1) {
+    const candidate = [...picked, lines[i]!];
+    const next = `${prefix}${candidate.join("; ")}${suffixFor(lines.length - candidate.length)}`;
+    if (next.length > TITLE_BUDGET) break;
+    picked.push(lines[i]!);
+  }
+  return `${prefix}${picked.join("; ")}${suffixFor(lines.length - picked.length)}`;
+}
+
 const toaster = () => import("sonner").then(({ toast }) => toast);
-const MULTILINE = "whitespace-pre-line";
-/** A question shows every fact in full, with its buttons below. Notices are otherwise clamped to a glance. */
+/** Two choices wrap cleanly below the clamped two-line title on narrow screens. */
 const QUESTION = {
   toast: "flex-wrap!",
-  content: "basis-full! pt-2!",
-  description: `${MULTILINE} line-clamp-none! max-h-40 overflow-y-auto!`,
+  content: "basis-full!",
   cancelButton: "m-0! flex-1! justify-center!",
   actionButton: "m-0! flex-1! justify-center!",
 };
@@ -50,9 +88,8 @@ export function askToSaveMemory(change: {
   const id = `memory-question-${(questions += 1)}`;
   void toaster().then((toast) => {
     if (!open) return;
-    toast("Save this to memory?", {
-      id, duration: Number.POSITIVE_INFINITY,
-      description: memoryChangeSummary(change.previousMarkdown, change.markdown, Number.POSITIVE_INFINITY), classNames: QUESTION,
+    toast(memoryToastTitle("ask", change.previousMarkdown, change.markdown), {
+      id, duration: Number.POSITIVE_INFINITY, classNames: QUESTION,
       action: { label: "Save", onClick: () => change.answer(true) },
       cancel: { label: "Don't save", onClick: () => change.answer(false) },
     });
@@ -69,9 +106,8 @@ export function showMemorySaved(params: {
   const epoch = snapshotVaultSessionEpoch();
   void toaster().then((toast) => {
     if (!isVaultSessionEpochCurrent(epoch)) return;
-    toast("Saved to memory", {
+    toast(memoryToastTitle("saved", params.previousMarkdown, params.markdown), {
       id: SAVED_TOAST,
-      description: memoryChangeSummary(params.previousMarkdown, params.markdown), descriptionClassName: MULTILINE,
       action: { label: "Undo", onClick: () => { void undo(); } },
     });
     const undo = async () => {

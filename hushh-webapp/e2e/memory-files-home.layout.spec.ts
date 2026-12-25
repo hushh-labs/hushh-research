@@ -172,13 +172,13 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expectInsideViewport(page, asking);
       await expect(page.locator("select")).toHaveCount(0);
 
-      // The question and the saved note show the facts themselves, with both choices on screen.
+      // The question and the saved note stay within the single-block two-line ceiling, with both choices on screen.
       const notes = page.locator("[data-sonner-toast]");
       await page.evaluate(() => (window as unknown as { showSaveQuestion: () => void }).showSaveQuestion());
-      await expect(notes.getByText("Prefers aisle seats on long flights")).toBeVisible();
-      // Nothing the owner is agreeing to may be cut off, and long lists scroll.
-      expect(await notes.locator("[data-description]").evaluate((node) =>
-        node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+      await expect(notes.getByText("Save to memory? Likes masala chai with no sugar (+2 more)")).toBeVisible();
+      await expect(notes.locator("[data-description]")).toHaveCount(0);
+      expect(await notes.locator("[data-title]").evaluate((node) =>
+        node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight + 1)).toBe(true);
       for (const name of ["Save", "Don't save"]) await expectInsideViewport(page, notes.getByRole("button", { name, exact: true }));
       await page.screenshot({ path: testInfo.outputPath(`3-question-${device}-${theme}.png`) });
       await notes.getByRole("button", { name: "Don't save" }).click();
@@ -186,7 +186,10 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expect(notes).toHaveCount(0);
       await page.evaluate(() => (window as unknown as { showSavedNote: () => void }).showSavedNote());
       await expectInsideViewport(page, notes.getByRole("button", { name: "Undo" }));
-      await expect(notes.getByText("Likes masala chai with no sugar")).toBeVisible();
+      await expect(notes.getByText("Saved to memory: Likes masala chai with no sugar (+2 more)")).toBeVisible();
+      await expect(notes.locator("[data-description]")).toHaveCount(0);
+      expect(await notes.locator("[data-title]").evaluate((node) =>
+        node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight + 1)).toBe(true);
       await page.screenshot({ path: testInfo.outputPath(`3-saved-${device}-${theme}.png`) });
 
       // Memory sharing is a named action in the top bar, never a menu with one item.

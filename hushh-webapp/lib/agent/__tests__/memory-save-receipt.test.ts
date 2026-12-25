@@ -8,7 +8,7 @@ vi.mock("@/lib/pkm/markdown-memory", () => ({ replaceMarkdownMemoryDocument: moc
 vi.mock("@/lib/pkm/agent-core-markdown-files", () => ({ clearCoreAgentMarkdownCache: vi.fn(), syncStyleFromMemoryV2: mocks.sync }));
 vi.mock("@/lib/agent/agent-pkm-memory", () => ({ clearAgentPkmContext: vi.fn() }));
 
-import { askToSaveMemory, memoryChangeSummary, showMemorySaved } from "../memory-save-receipt";
+import { askToSaveMemory, memoryChangeSummary, memoryToastTitle, showMemorySaved } from "../memory-save-receipt";
 import { emptyMemoryV2 } from "@/lib/pkm/memory-v2";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -18,17 +18,17 @@ const session = { userId: "owner", vaultKey: "key", vaultOwnerToken: "token" };
 const saved = () => showMemorySaved({ getSession: () => session, previousMarkdown: before, markdown: after });
 const shown = async () => {
   await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled());
-  return mocks.toast.mock.calls[0] as unknown as [string, { description: string; action: { onClick: () => void }; cancel: { onClick: () => void } }];
+  return mocks.toast.mock.calls[0] as unknown as [string, { description?: string; action: { onClick: () => void }; cancel: { onClick: () => void } }];
 };
 
 beforeEach(() => { vi.clearAllMocks(); mocks.replace.mockResolvedValue({ success: true }); });
 
 describe("a saved memory", () => {
-  it("says what changed and undoes it in one tap", async () => {
+  it("says what changed in the single-block title and undoes it in one tap", async () => {
     saved();
     const [title, options] = await shown();
-    expect(title).toBe("Saved to memory");
-    expect(options.description).toBe("Lives in Austin\nPlays chess\nRemoves: Lives in Pune");
+    expect(title).toBe("Saved to memory: Lives in Austin; Plays chess; Removes: Lives in Pune");
+    expect(options.description).toBeUndefined();
     options.action.onClick();
     await vi.waitFor(() => expect(mocks.toast.success).toHaveBeenCalled());
     expect(mocks.replace).toHaveBeenCalledWith(expect.objectContaining({ markdown: before, expectedMarkdown: after, revisionReason: "undo" }));
@@ -51,23 +51,31 @@ describe("a saved memory", () => {
   });
 });
 
-it("asks with the exact facts and passes the answer on", async () => {
+it("asks in a single title block with the changed facts and passes the answer on", async () => {
   const answer = vi.fn();
   const dismiss = askToSaveMemory({ previousMarkdown: before, markdown: after, answer });
   const [title, options] = await shown();
-  expect(title).toBe("Save this to memory?");
-  expect(options.description).toContain("Plays chess");
+  expect(title).toBe("Save to memory? Lives in Austin; Plays chess; Removes: Lives in Pune");
+  expect(options.description).toBeUndefined();
   options.cancel.onClick();
   expect(answer).toHaveBeenCalledWith(false);
   dismiss();
   await vi.waitFor(() => expect(mocks.toast.dismiss).toHaveBeenCalled());
 });
 
-it("asks about every fact, however many there are", async () => {
+it("keeps many facts or a long fact inside the two-line toast title ceiling", async () => {
   const many = Array.from({ length: 9 }, (_, index) => `- Fact ${index}`).join("\n");
   askToSaveMemory({ previousMarkdown: before, markdown: before.replace("- Lives in Pune", `- Lives in Pune\n${many}`), answer: vi.fn() });
-  const [, options] = await shown();
-  expect(options.description.split("\n")).toHaveLength(9);
+  const [title, options] = await shown();
+  expect(title).toBe("Save to memory? Fact 0; Fact 1; Fact 2; Fact 3; Fact 4; Fact 5 (+3 more)");
+  expect(title.length).toBeLessThanOrEqual(72);
+  expect(options.description).toBeUndefined();
+
+  const longFact = "- Works best in the morning and keeps Friday afternoons completely free for quiet reading";
+  const clipped = memoryToastTitle("saved", before, before.replace("- Lives in Pune", `- Lives in Pune\n${longFact}`));
+  expect(clipped.length).toBeLessThanOrEqual(72);
+  expect(clipped).toMatch(/^Saved to memory: Works best in the morning .+\.\.\.$/);
+  expect(memoryToastTitle("saved", before, before)).toBe("Saved memory wording update");
 });
 
 it("keeps a long change short", () => {
