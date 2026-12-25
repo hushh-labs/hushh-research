@@ -357,10 +357,8 @@ async def attendance_review(
         raise _http(exc) from exc
 
 
-@router.post("/attendance/rsvp/review")
-@limiter.limit("30/minute")
+@router.post("/attendance/rsvp/review", dependencies=_WRITE_SIGNED_IN)
 async def attendance_rsvp_review(
-    request: Request,
     payload: CalendarRsvpReview,
     response: Response,
     firebase_uid: str = Depends(hub_content_firebase),
@@ -397,10 +395,8 @@ async def attendance_confirm(
         raise _http(exc) from exc
 
 
-@router.post("/attendance/rsvp/confirm")
-@limiter.limit("30/minute")
+@router.post("/attendance/rsvp/confirm", dependencies=_WRITE_SIGNED_IN)
 async def attendance_rsvp_confirm(
-    request: Request,
     payload: CalendarRsvpConfirm,
     response: Response,
     firebase_uid: str = Depends(hub_content_firebase),

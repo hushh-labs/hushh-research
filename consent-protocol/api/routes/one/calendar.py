@@ -344,11 +344,8 @@ async def availability(payload: CalendarRange, token: dict = Depends(hub_content
         raise _http(exc) from exc
 
 
-@router.post("/proposals")
-@limiter.limit("30/minute")
-async def proposal(
-    request: Request, payload: CalendarProposal, token: dict = Depends(hub_content_owner)
-):
+@router.post("/proposals", dependencies=_CHANGE)
+async def proposal(payload: CalendarProposal, token: dict = Depends(hub_content_owner)):
     verify_user_id_match(token["user_id"], payload.user_id)
     try:
         review = await _selected_calendar(payload.account_id).propose(
@@ -378,11 +375,8 @@ async def cancel_proposal(
     return {"proposal_id": proposal_id, "status": status or "unknown"}
 
 
-@router.post("/proposals/execute")
-@limiter.limit("30/minute")
-async def execute(
-    request: Request, payload: CalendarExecute, token: dict = Depends(hub_content_owner)
-):
+@router.post("/proposals/execute", dependencies=_CHANGE)
+async def execute(payload: CalendarExecute, token: dict = Depends(hub_content_owner)):
     verify_user_id_match(token["user_id"], payload.user_id)
     try:
         return await _selected_calendar(payload.account_id).execute(
