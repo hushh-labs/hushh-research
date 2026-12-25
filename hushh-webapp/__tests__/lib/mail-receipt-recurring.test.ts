@@ -71,6 +71,41 @@ describe("Google and Google Play", () => {
     }
   });
 
+  it("find a plan billed under both names beside another Google plan, and count no payment twice", () => {
+    const mixed = ["2026-08-12", "2026-09-12", "2026-11-12", "2026-12-12"].map((on, index) => paid(index ? "Google" : "Google Play", on, 199));
+    for (const shop of ["Google", "Google Play"]) {
+      const other = ["2026-10-03", "2026-11-03", "2026-12-03"].map((on) => paid(shop, on, 499));
+      for (const rows of [[...mixed, ...other], [...other, ...mixed]]) {
+        const plans = find(...rows);
+        expect(plans.map(({ last }) => last.minor).sort()).toEqual([199, 499]);
+        expect(new Set(plans.map(({ key }) => key)).size).toBe(2);
+        const used = plans.flatMap(({ payments }) => payments);
+        expect([used.length, new Set(used).size]).toEqual([7, 7]);
+      }
+    }
+  });
+
+  it.each([["Google Play", "Google"], ["Google", "Google Play"]])("keep the key of a plan begun as %s for as long as %s bills it", (first, then) => {
+    const months = ["04", "05", "06", "07", "08", "09", "10", "11", "12"];
+    const plans = find(...months.map((month, index) => paid(index < 3 ? first : then, `2026-${month}-12`, 199)));
+    expect(plans.map(({ key, payments }) => [key, payments.length])).toEqual([[`pattern:${first.toLowerCase()}|USD`, 9]]);
+  });
+
+  it.each([["Google Play", "03", "pattern:google play|USD|199"], ["Google", "07", "pattern:google play|USD"]])(
+    "keep the key of a split plan every day beside a %s plan", (shop, from, key) => {
+      const months = ["03", "04", "05", "06", "07", "08", "09", "10", "11", "12"];
+      const rows = [
+        ...months.map((month, index) => paid(index < 3 ? "Google Play" : "Google", `2026-${month}-12`, 199)),
+        ...months.filter((month) => month >= from).map((month) => paid(shop, `2026-${month}-03`, 499)),
+      ];
+      const keys = new Set<string | undefined>();
+      for (let now = new Date(2026, 5, 5, 12); now <= NOW; now = new Date(now.getTime() + 86_400_000)) {
+        const plans = findRecurring({ rows: rows.filter((row) => Date.parse(row.received_at) <= now.getTime()) }, now);
+        keys.add(plans.find(({ payments }) => payments.some(({ money }) => money.minor === 199))?.key);
+      }
+      expect([...keys]).toEqual([key]);
+    });
+
   it("keep the key a plan was saved with, alone or when Google bills it later", () => {
     const play = ["2026-08-12", "2026-09-12", "2026-10-12"].map((on) => paid("Google Play", on, 199));
     const later = ["2026-11-12", "2026-12-12"].map((on) => paid("Google", on, 199));

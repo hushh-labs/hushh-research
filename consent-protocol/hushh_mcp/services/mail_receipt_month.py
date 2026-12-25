@@ -416,6 +416,12 @@ _NOT_A_NAME = re.compile(
 )
 
 
+def _same_name(a: Reading, b: Reading) -> bool:
+    """The whole names agree. "Oak Lane" is not "Oak Lane Flowers"."""
+    names = [_NOT_A_NAME.sub("", re.sub(r" (?:com|\d+)$", "", r.shop)) for r in (a, b)]
+    return bool(names[0]) and names[0].replace(" ", "") == names[1].replace(" ", "")
+
+
 def _same_shop(a: Reading, b: Reading) -> bool:
     if (a.sender and a.sender == b.sender) or (a.shop and a.shop == b.shop):
         return True
@@ -478,7 +484,9 @@ def _may_repeat(a: Reading, b: Reading) -> bool:
     shop = b if _from_service(a) else a
     if _same_sale(a, b):
         return True
-    return _same_shop(a, b) and _near(a, b) and not shop.by_card
+    if shop.by_card or (shop.by_service and _apart(a, b)):
+        return False
+    return _same_shop(a, b) and _near(a, b)
 
 
 def _tells_again(unclear: Reading, known: Reading) -> bool:
@@ -515,7 +523,7 @@ def _apart(a: Reading, b: Reading) -> bool:
     """Each names its own order, invoice, receipt or transaction, so they are two."""
     # A shop and a payment service number the same sale differently.
     if (not a.sender and b.by_service) or (not b.sender and a.by_service):
-        if _same_shop(a, b):
+        if _same_name(a, b):
             return False
     theirs = dict(b.numbers)
     return any(theirs.get(kind, value) != value for kind, value in a.numbers)

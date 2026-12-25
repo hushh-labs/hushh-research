@@ -968,6 +968,10 @@ def test_two_shops_at_one_price_in_one_hour_are_two_purchases():
     assert alike["counted"] == 2 and sum(Decimal(row["amount"]) for row in alike["net"]) == 40
     for name in ("Oak Lane Flowers", "Oak Lane Flowers Co"):
         assert _sum(flowers, _by_paypal(name, "PP-70001"))[1]["counted"] == 1
+    for name in ("Oak Lane Flowers", "Oak Laneway", "Oak"):
+        for pair in ((oak, _by_paypal(name, "OF-55190")), (_by_paypal(name, "OF-55190", at=-600), oak)):  # fmt: skip
+            _, two = _sum(*pair)
+            assert (two["counted"], two["not_counted"]) == (2, 0), name
     # The same sale, told by the shop and by the service.
     assert _sum(oak, _by_paypal("Oak Lane", "OL-88213"))[1]["counted"] == 1
     assert _sum(oak, _by_paypal("Oak Lane", "PP-70001"))[1]["counted"] == 1
@@ -1007,6 +1011,15 @@ def test_a_card_named_for_a_later_charge_is_not_a_payment(subject, body):
         "Order number: OL-88213\nTotal: $20.00\nYou will be billed on Feb 3. Visa 1111",
         "Order number: OL-88213\nTotal: $20.00\nYou will be billed $20.00 monthly starting Feb 3.",
         "Order number: OL-88213\nTotal: $20.00\nYou will be billed in 3 days.",
+        "Order number: OL-88213\nTotal: $20.00\nYou'll be billed a total of $20.00 on Feb 3.",
+        "Order number: OL-88213\nTotal: $20.00\nYou'll be billed a total of $20.00.",
+        "Order number: OL-88213\nTotal: $20.00\nYou'll be billed as agreed on Feb 3.",
+        "Order number: OL-88213\nTotal: $20.00\nYou'll be billed as soon as it ships.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be charged $20.00 monthly on the 3rd.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be charged in USD on your next billing date.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be charged as items are dispatched.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be billed in USD on Feb 3.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be billed $20.00 every month from Feb 3.",
     ],
 )
 def test_an_order_does_not_prove_a_charge_that_comes_later(subject, later):
@@ -1017,6 +1030,13 @@ def test_an_order_does_not_prove_a_charge_that_comes_later(subject, later):
     "note",
     [
         "Your card will be billed as OAKLANE.",
+        "Your card will be billed as OAKLANE on your statement.",
+        "Your card will be billed as OAKLANE on your next statement.",
+        "You will be billed in USD, and your bank may add a fee when converting.",
+        "This purchase will be billed as OAKLANE from our store.",
+        "You will be billed again next month.",
+        "You will be billed again when your plan renews.",
+        "You will be billed $20.00 every month unless you cancel before your next billing date.",
         "Paid with Visa 1111. You'll be charged again on Feb 3.",
         "We will not charge you again for this order.",
         "We'll never charge you hidden fees.",

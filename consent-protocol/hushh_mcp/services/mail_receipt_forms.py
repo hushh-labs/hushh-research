@@ -155,10 +155,17 @@ _CHARGED_LATER = (
     r"(?:\b(?:will|shall|going to)|['’]ll) (?:(?!not\b|never\b)\w+ )?"
     r"(?:charged?|bill(?:ed)?|debit(?:ed)?)\b"
 )
-# Small print on how a charge looks or repeats, which says nothing about this one.
+# Small print on how a charge looks or repeats, which says nothing about this one. A later day does.
+_MONTH_DAY = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d"
+_LATER_DAY = (
+    r"\b(?:start\w*|begin\w*|first|after|once|soon|later|tomorrow|upon|ships?|dispatch\w*|we send"
+    r"|next (?:week|month|year)|on your next (?!statement\b)|on (?!your\b|the\b(?! \d))"
+    r"|from (?:\d|your next\b)|when (?:it|we|the|your (?:order|items?|trial))\b"
+    rf"|in \w+ days?\b|{_MONTH_DAY})"
+)
 _SMALL_PRINT = re.compile(
-    r"^ (?:as|an?|in (?:usd|eur|gbp|cad|aud|us dollars))\b"
-    r"|\b(?:again|monthly|yearly|annually|each|every)\b(?!.*\b(?:start\w*|begin\w*|first|after|on)\b)",
+    rf" again\b|(?!.*{_LATER_DAY})"
+    r"(?: as | in (?:usd|eur|gbp|cad|aud|us dollars)\b|.*\b(?:monthly|yearly|annually|each|every)\b)",
     re.I,
 )
 _AHEAD = re.compile(
@@ -251,7 +258,7 @@ def is_charged_later(evidence: dict[str, Any]) -> bool:
     later = re.finditer(
         _CHARGED_LATER + r"((?:[^.!?\n]|[.!?](?=\S)){0,120})", _IF.sub("", body), re.I
     )
-    if all(_SMALL_PRINT.search(match[1]) for match in later):
+    if all(_SMALL_PRINT.match(match[1]) for match in later):
         return False
     so_far = f"{subject} {_without_ahead(body)}"
     return not (_SETTLED.search(so_far) or _PAID_WORDS.search(so_far))

@@ -86,8 +86,10 @@ function describe(rows: readonly PaidReceipt[], every: Cadence, key: string, now
 
 const urgency = ({ up, rise }: RecurringPayment) => (rise ? 2 : up ? 1 : 0);
 
+const inOrder = (rows: readonly PaidReceipt[]) => [...rows].sort((a, b) => Date.parse(a.received_at) - Date.parse(b.received_at));
+
 function plansOf(shop: string, paid: readonly PaidReceipt[], now: Date): RecurringPayment[] {
-  const all = [...paid].sort((a, b) => Date.parse(a.received_at) - Date.parse(b.received_at));
+  const all = inOrder(paid);
   const every = rhythm(all, false);
   if (every) return [describe(all, every, `pattern:${shop}`, now)].filter((one) => one !== null);
   // One shop can hold several plans, or a plan beside ordinary purchases. Each plan keeps its own amount.
@@ -110,11 +112,28 @@ export function findRecurring({ rows }: Pick<ReceiptMonthTotal, "rows">, now: Da
   const found = [...shops].flatMap(([shop, paid]) => plansOf(shop, paid, now));
   // Google bills one plan as Google in one month and as Google Play in another. The plan keeps the name it
   // started with, so what the owner saved about it, like taking it off the list, still finds it.
-  for (const [shop, paid] of shops) {
-    const play = shop.startsWith("google|") ? shops.get(shop.replace("google", "google play")) : null;
-    if (play && !found.some(({ key }) => key.startsWith(`pattern:${shop}`) || key.startsWith(`pattern:${shop.replace("google", "google play")}`))) {
-      const both = [...paid, ...play].sort((a, b) => Date.parse(a.received_at) - Date.parse(b.received_at));
-      found.push(...plansOf(play.includes(both[0]!) ? shop.replace("google", "google play") : shop, both, now));
+  for (const [google, paid] of shops) {
+    const play = google.replace("google", "google play");
+    const played = google.startsWith("google|") ? shops.get(play) : undefined;
+    if (!played) continue;
+    const free = (rows: readonly PaidReceipt[]) => rows.filter((row) => !found.some(({ payments }) => payments.includes(row)));
+    // The key is the one the plan would have under its first name alone, so it stays as months pass.
+    const together = (rows: readonly PaidReceipt[]) => plansOf(google, rows, now).map((plan) => {
+      const [name, own] = played.includes(plan.payments.at(-1)!) ? [play, played] : [google, paid];
+      const only = own.every((row) => plan.payments.includes(row)) || rhythm(inOrder(own), false);
+      return { ...plan, key: only ? `pattern:${name}` : `pattern:${name}|${plan.last.minor}` };
+    });
+    // A plan already found under one name may have begun under the other, at the same price.
+    for (const [index, plan] of found.entries()) {
+      const others = plan.key.startsWith(`pattern:${google}`) ? played : plan.key.startsWith(`pattern:${play}`) ? paid : [];
+      const earlier = free(others).filter(({ money }) => plan.payments.some((row) => row.money.minor === money.minor));
+      const whole = earlier.length && together([...plan.payments, ...earlier]).find(({ payments }) =>
+        payments.length > plan.payments.length && plan.payments.every((row) => payments.includes(row)));
+      if (whole) found[index] = whole;
+    }
+    const left = [free(paid), free(played)];
+    if (left.every((rows) => rows.length)) {
+      found.push(...together(left.flat()).filter(({ key }) => !found.some((plan) => plan.key === key)));
     }
   }
   return found.sort((a, b) => urgency(b) - urgency(a) || a.nextOn.localeCompare(b.nextOn) || a.shop.localeCompare(b.shop));
