@@ -95,6 +95,7 @@ from hushh_mcp.services.people_search_sql import (
     people_query_match_params,
     typed_directory_name_query,
 )
+from hushh_mcp.services.pod_access_audit import OWNER_RECEIPT_ACTIONS
 from hushh_mcp.services.push_tokens_service import (
     PUSH_SMS_DEVICES_FOR_USER_SQL,
     remove_stale_push_token,
@@ -3053,11 +3054,15 @@ class OneLocationAgentService:
                     """
                     SELECT user_id, agent_id, action, issued_at
                     FROM consent_audit
-                    WHERE user_id = :owner_user_id OR agent_id = :owner_user_id
+                    WHERE (user_id = :owner_user_id OR agent_id = :owner_user_id)
+                      AND action <> ALL(:receipt_actions)
                     ORDER BY issued_at DESC
                     LIMIT 100
                     """,
-                    {"owner_user_id": owner_user_id},
+                    {
+                        "owner_user_id": owner_user_id,
+                        "receipt_actions": sorted(OWNER_RECEIPT_ACTIONS),
+                    },
                 ),
                 (
                     "trusted_connections",

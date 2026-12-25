@@ -157,6 +157,7 @@ from hushh_mcp.one_adk.wiki_turn_admission import (
 from hushh_mcp.services.action_directive_ledger import ActionDirectiveAuthorityError
 from hushh_mcp.services.external_mcp_client import ExternalMcpError
 from hushh_mcp.services.message_feedback_service import MessageFeedbackError
+from hushh_mcp.services.pod_owner_receipts import keep_receipt, new_receipt
 from hushh_mcp.services.pod_subject_work import subject_revoked
 
 router = APIRouter(
@@ -1337,6 +1338,12 @@ async def attach_agent_turn_stream(
     )
 
 
+async def _keep_stop_receipt(transport_status: str, uncertain: bool) -> None:
+    """Only the press that ended a reply reads "cancelled"; a repeat or a late one does not."""
+    if transport_status == "cancelled":
+        await keep_receipt(new_receipt("reply_stopped", step_may_have_finished=uncertain))
+
+
 @router.post("/runs/{conversation_id}/stop")
 async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(owner_context)):
     """Cancel an active running or preparing turn and settle it promptly; idempotent when idle.
@@ -1352,6 +1359,7 @@ async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(
     settlement = queued_input_registry.request_stop(owner.owner, conversation_id)
     if settlement is not None:
         transport_status = await stop_active_turn(owner.owner, conversation_id, cancel_active=True)
+        await _keep_stop_receipt(transport_status, bool(uncertain))
         reason = "settling" if transport_status == "settling" else "cancelled"
         return {
             "stopped": True,
@@ -1360,6 +1368,7 @@ async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(
             **uncertain,
         }
     transport_status = await stop_active_turn(owner.owner, conversation_id, cancel_active=False)
+    await _keep_stop_receipt(transport_status, bool(uncertain))
     if transport_status in ("cancelled", "settling"):
         return {"stopped": True, "returned": [], "reason": transport_status, **uncertain}
     if queued_input_registry.has_settled_conversation(owner.owner, conversation_id):

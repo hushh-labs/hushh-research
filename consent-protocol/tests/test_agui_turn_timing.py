@@ -41,6 +41,7 @@ from hushh_mcp.one_adk.agui_turn_timing import (
     OUTCOME_FINISHED,
     TimedADKAgent,
 )
+from mcp_modules.log_redaction import redact_log_value
 from tests.helpers.agui_lifetime import (
     CHAT_KEY,
     DETACHED_ANSWER,
@@ -1453,6 +1454,13 @@ def test_a_caller_chosen_id_never_reaches_a_log_even_shortened(raw):
     assert agui_turn_timing.run_label(SimpleNamespace(run_id=raw)) == label
     with agui_turn_timing.native_turn_timing(raw) as timing:
         assert timing.run == label
+
+
+def test_a_label_is_never_mistaken_for_a_phone_number_in_the_logs(monkeypatch):
+    digits = SimpleNamespace(hexdigest=lambda: "997851325796" * 5)
+    monkeypatch.setattr(agui_turn_timing.hmac, "new", lambda *_args: digits)
+    label = agui_turn_timing.opaque_correlation_id(RUN_ID)
+    assert redact_log_value(label) == label
     # An id too long to be one is dropped whole, not cut to a readable start.
     assert agui_turn_timing._sanitize_correlation_id("ada.private." * 8) == "-"
     assert agui_turn_timing.opaque_correlation_id("") == "-"
