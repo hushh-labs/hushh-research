@@ -29,7 +29,7 @@ from hushh_mcp.one_adk.account_context_contract import (
     ACCOUNT_INSTRUCTION,
     STATE_ACCOUNT_CONTEXT_ENABLED,
 )
-from hushh_mcp.one_adk.account_status import WHERE_TO_START, account_status_instruction
+from hushh_mcp.one_adk.account_status import account_status_instruction, where_to_start
 from hushh_mcp.one_adk.action_lifecycle import PAST_ACTIONS_RULE
 from hushh_mcp.one_adk.agent_memory_instruction import agent_memory_instruction
 from hushh_mcp.one_adk.card_answer import card_answer_instruction
@@ -783,7 +783,7 @@ def build_one_instruction_blocks(
         else ""
     )
     if is_typed_chat:
-        workspace_cue += account_status_instruction(state) + WHERE_TO_START
+        workspace_cue += account_status_instruction(state) + where_to_start(state)
     context_layer = (
         location_review_note
         + finance_cue

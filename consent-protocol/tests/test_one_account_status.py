@@ -10,7 +10,7 @@ from ag_ui.core import EventType
 from google.genai import types
 
 from hushh_mcp.one_adk import agent_tree, connector_chat_tools, workspace_toolsets
-from hushh_mcp.one_adk.account_status import WHERE_TO_START, account_status_instruction
+from hushh_mcp.one_adk.account_status import account_status_instruction, where_to_start
 from hushh_mcp.one_adk.workspace_toolsets import (
     STATE_CONNECTED_WORKSPACE_PROVIDERS as CONNECTED,
 )
@@ -99,13 +99,13 @@ async def test_a_login_store_that_cannot_be_read_is_not_a_missing_account(monkey
     assert await workspace_toolsets._pod_provider_connected("gmail", {}) is None
 
 
-def _instruction(surface: str) -> str:
+def _instruction(surface: str, missing: tuple[str, ...] = ("gmail",)) -> str:
     context = SimpleNamespace(
         state={
             "temp:one_execution_surface": surface,
             "hussh:user_id": "owner",
             CONNECTED: [],
-            MISSING: ["gmail"],
+            MISSING: list(missing),
         },
         invocation_id="inv",
     )
@@ -116,9 +116,34 @@ def _instruction(surface: str) -> str:
 
 def test_typed_chat_is_told_and_voice_is_not() -> None:
     assert "Not connected right now: Gmail" in _instruction("typed_chat")
-    assert WHERE_TO_START in _instruction("typed_chat")
+    assert "Asked how to help" in _instruction("typed_chat")
     assert "Not connected right now" not in _instruction("voice")
-    assert WHERE_TO_START not in _instruction("voice")
+    assert "Asked how to help" not in _instruction("voice")
+
+
+def test_the_help_guide_travels_only_when_it_is_asked_for() -> None:
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+
+    skills = {skill.name: skill.instructions for skill in load_one_domain_skills()}
+    guide = skills["how-to-help"]
+    everyday, everything = guide.split('## "Show everything you can do"')
+    assert "Never list features" in everyday
+    # The full list is one tap away, and only there.
+    assert "12 Dashboard areas" in everything
+    assert not any("12 Dashboard areas" in text for name, text in skills.items() if text != guide)
+    sent = _instruction("typed_chat")
+    assert "load skill 'how-to-help' + calendar_events" in sent
+    assert "never list features" not in sent.lower()
+
+
+def test_an_owner_with_no_calendar_is_helped_without_an_extra_step() -> None:
+    everyone = ("gmail", "calendar", "drive", "contacts")
+    sent = _instruction("typed_chat", everyone)
+    assert "'how-to-help' + calendar_events" not in sent
+    assert "never list features" in sent
+    # Only these owners carry the short guide, so its size is held here.
+    state = {CONNECTED: [], MISSING: list(everyone)}
+    assert len(account_status_instruction(state) + where_to_start(state)) < 1_200
 
 
 def _connect(provider: str) -> types.Part:

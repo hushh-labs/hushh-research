@@ -30,17 +30,20 @@ _WHEN_MISSING = (
     "line out and shows its Connect button, and only their tap connects it:\n"
     "[[connect: gmail | calendar]]"
 )
-WHERE_TO_START = (
-    "\n\nWHERE TO START: when they ask how you can help, what you can do or where to begin, "
-    "never list features. If Google Calendar is connected, first read calendar_events for the "
-    "rest of today, once. From that, SAVED GOALS AND TASKS and what this chat left open, name two "
-    "or three real things you can move forward now, one short sentence each. With nothing to go "
-    "on, offer easy starts: planning today, remembering something, or connecting a missing "
-    "account and what it gives them. If they name areas, answer only for those, one plain "
+# The guide itself is a skill, so every other message goes out without it. Named beside
+# the calendar read, both arrive in one step.
+_GUIDE_WITH_CALENDAR = (
+    "\n\nAsked how to help, any area: load skill 'how-to-help' + calendar_events."
+)
+# With no calendar there is nothing to read, so opening the skill would only add a wait to
+# what is often a new owner's first question.
+_GUIDE_WITHOUT_CALENDAR = (
+    "\n\nAsked how to help: never list features. If they name areas, answer only those, one plain "
     "sentence each, in words like 'let someone you choose see where you are for an hour', never "
-    "pins, Circles or public links, and close with the connect line for any that need a missing "
-    "account. Otherwise end with the next steps line: three buttons, your two best starts, then "
-    "'Show everything you can do'. Only that request gets the full list."
+    "pins or Circles, and end with the connect line for the missing accounts, no next steps line. "
+    "Otherwise offer two or three easy starts (plan today, remember something, connect an "
+    "account), then the next steps line ending in 'Show everything you can do'. For everything, "
+    "load skill 'how-to-help'."
 )
 
 
@@ -54,6 +57,13 @@ def missing_accounts(state: Any) -> list[str]:
     """Accounts this turn checked and found not connected."""
     missing = _listed(state.get(STATE_MISSING_WORKSPACE_PROVIDERS))
     return [*missing, *(["plaid"] if is_plaid_fast_unconnected(state) else [])]
+
+
+def where_to_start(state: Any) -> str:
+    """How One answers "How can you help me?", by whether it has a calendar to read."""
+    return (
+        _GUIDE_WITHOUT_CALENDAR if "calendar" in missing_accounts(state) else _GUIDE_WITH_CALENDAR
+    )
 
 
 def account_status_instruction(state: Any) -> str:
@@ -71,4 +81,4 @@ def account_status_instruction(state: Any) -> str:
     return f"{facts} Not connected right now: {providers}.{_WHEN_MISSING}"
 
 
-__all__ = ["WHERE_TO_START", "account_status_instruction", "missing_accounts"]
+__all__ = ["account_status_instruction", "missing_accounts", "where_to_start"]
