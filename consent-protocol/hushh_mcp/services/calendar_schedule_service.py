@@ -619,6 +619,7 @@ class CalendarScheduleService:
         busy = await self._busy_intervals(
             user_id=user_id, start=start, end=end, calendar_ids=ids, binding=binding
         )
+        own_busy = busy
         if extra_busy_intervals:
             busy = GoogleCalendarService.merge_busy_intervals(
                 [*busy, *extra_busy_intervals],
@@ -640,7 +641,13 @@ class CalendarScheduleService:
             # The owner's own weekly hours say more than a general idea of daytime.
             spread = replace(spread, daytime_only=False) if spread else None
         options = choose_openings(
-            gaps, duration_minutes, limit, window_start=start, window_end=end, spread=spread
+            gaps,
+            duration_minutes,
+            limit,
+            window_start=start,
+            window_end=end,
+            spread=spread,
+            own_busy=own_busy,
         )
         await self.calendar._check_read_binding(user_id, binding)
         return {
