@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -127,10 +128,11 @@ _BOUGHT = re.compile(
 _OWED = re.compile(
     r"\b(?:amount|balance|total|payment) due\b(?! date)(?!:? ?[$€£₹]? ?0(?:\.00)?(?![\d.,]))"
     r"|\bpay (?:on|at|when|later|by|the|in (?:store|person|cash|\d))\b|\bpay(?:able|ing)? (?:at|on|upon) \w+"
+    r"|\bpay your (?:driver|courier|host)\b|\bset to be (?:paid|charged)\b|\bapplication (?:is |status:? )?(?:under review|pending)\b"
     r"|\bcash on\b|\bin cash\b|\bplease pay\b|\bunpaid\b|\bon hold\b|\bauthori[sz]ation hold\b"
     r"|\b(?:payment|charge|transaction) (?:status:? )?(?:is )?(?:pending|processing|scheduled|outstanding)\b|\border (?:is )?pending\b|\bstatus:? pending\b|\bpending (?:payment|charge|order)\b"
     r"|\bawait\w* (?:your |for )?(?:\w+ )?(?:payment|transfer)\b|\bcomplete your (?:payment|order|purchase)\b"
-    r"|(?:\bnot|n['’]t) (?:(?:yet|be|been) ){0,2}(?:charged|billed|paid)\b|\bpre-?authori[sz]\w+"
+    r"|(?:\bnot|n['’]t) (?:(?:yet|be|been) ){0,2}(?:charged|billed|debited|paid)\b|\bpre-?authori[sz]\w+"
     r"|\b(?:was|is|been|have|we) authori[sz]ed (?:for|on|[$€£₹¥]|(?:this|the) amount)|\bcard (?:was|is|has been) authori[sz]ed\b"
     r"|\bcharged? (?:\w+ ){0,5}(?:when|once|until) (?:\w+ ){0,3}(?:ship\w*|dispatch\w*|deliver\w*)\b"
     r"|\bCOD\b|\bnet \d+\b|\b(?:temporary|authori[sz]ation) hold\b|\bpay(?:ment)? after\b|\bnew balance\b"
@@ -160,9 +162,10 @@ _CHARGED_LATER = (
 _PAYS_LATER = re.compile(
     r"\b(?:payment|amount|balance|bill|invoice) (?:will be (?:taken|collected|processed (?:in|on|when|after|within)|deducted|withdrawn|due)|is due (?:in|on|by))\b"
     r"|[$€£]\s?\d[\d.,]* will be (?:taken|collected|deducted|withdrawn|due)\b"
-    r"|\bwe(?:['’]ll| will) (?:take|collect|process) (?:your |the )?payment\b|\bwill be invoiced\b"
+    r"|\bwe(?:['’]ll| will)? (?:take|collect|process) (?:your |the )?payment (?:at|in|on|when|once|after)\b|\bwill be invoiced\b"
     r"|\bbilling (?:starts|begins)\b"
-    r"|\b(?:first|next) (?:payment|charge|bill) (?:is|will)\b",
+    r"|\bfirst (?:payment|charge|bill) (?:is (?!free\b)|will\b)|\bgets? (?:charged|billed|debited) (?:in(?! (?:usd|eur|gbp|cad|aud|us)\b)|on(?! your\b)|when|after|once (?:it|your|the|we))\b"
+    r"|\bwe (?:charge|bill|debit) (?:your|the) (?:\w+ ){1,3}(?:at|on|when|once|after)\b",
     re.I,
 )
 _MONTH = (
@@ -175,8 +178,9 @@ _LATER_DAY = (
     r"|dispatch\w*|deliver\w*|we send|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d+[/-]\d"
     r"|(?:in|within) (?:\S+ ){1,4}?(?:minute|hour|day|week|fortnight|month|year)s?\b"
     r"|at (?:the )?(?:time of )?(?:pick-?up|collection|check-?(?:in|out)|arrival)"
-    r"|(?:next|this|end of the) (?:week|month|year)|on your next (?!statement\b)"
-    rf"|on (?!your\b|the\b(?! \d))|from (?:\d|your next\b|{_MONTH} )"
+    r"|(?:next|this|end of(?: the)?) (?:week|month|year)|(?<!monthly )(?<!yearly )(?<!annually )at renewal|following|before (?:it|we|ship\w*|deliver\w*)\b|closer to\b|on your next (?!statement\b)"
+    r"|on (?:your|the) (?:\w+ ){0,3}(?:date|day)\b|at (?:our|the (?!(?:current|daily|exchange|prevailing)\b))"
+    rf"|on (?!your\b|the\b(?! \d))|from (?:\d|your next\b|{_MONTH}\b)|in {_MONTH}\b"
     rf"|when (?:it|we|you|the|your (?:order|items?|trial))\b|{_MONTH_DAY})"
 )
 # A line that ends inside a sentence: the next one starts small or only says when, or this one ends on a
@@ -189,11 +193,34 @@ _WRAPPED = re.compile(
     r"|(?:will|be|billed|charged|taken|until|monthly)\b))",
 )
 # After the currency, only a new clause or the statement. Anything else may say when.
-_IN_CURRENCY = r" in (?:usd|eur|gbp|cad|aud|us dollars)(?:\s*$|\s*[,;(]| as | on your (?:\w+ ){0,2}statement\b)"
+_IN_CURRENCY = r" in (?:usd|eur|gbp|cad|aud|us dollars)(?:\s*$|\s*[,;(]| as | at the \w+ (?:exchange )?rate\b| on your (?:\w+ ){0,2}statement\b)"
 _SMALL_PRINT = re.compile(
     rf" again\b|(?!.*{_LATER_DAY})"
-    rf"(?: as |{_IN_CURRENCY}|.*\b(?:monthly|yearly|annually|each|every)\b)",
+    rf"(?: as (?!(?:an?|the|your|each|every|we|it|they|soon|items?|orders?|goods|products?)\b)|{_IN_CURRENCY}"
+    r"|.*\b(?:monthly|yearly|annually|(?:each|every) (?:\w+ )?(?:day|week|month|quarter|year|cycle|period)s?)\b)",
     re.I,
+)
+_LATER_CLAUSE = re.compile(_CHARGED_LATER + r"((?:[^.!?\n]|[.!?](?=\S)){0,120})", re.I)
+_NOT_AGAIN = re.compile(
+    r"(?:\bnot|n['’]t|\bnever) be (?:charged|billed|debited)(?= (?:again|twice|a second time)\b"
+    r"| (?:extra|for returns?|any (?:extra|additional|further|hidden))\b"
+    r"(?![^.!?\n]*\b(?:until|before|yet|now|today|at this time)\b))",
+    re.I,
+)
+# What comes before "will be charged" in its sentence can say when, too.
+_WHEN_FIRST = re.compile(
+    rf"\b(?:once|after|when|until(?! you cancel)|yet|as soon as|on (?:\d|{_MONTH}|\w+day)|in \w+ \w+s)\b[^.!?\n]*$",
+    re.I,
+)
+_CANCEL_ANY_TIME = re.compile(r"(?<!unless you )\bcancel\b.*", re.I)
+_BILLED_ON = re.compile(
+    r"\b(?:billed|charged|debited|(?:billing|charge|payment) date)(?: is| on)?:? (?:on )?"
+    rf"(?P<day>{_MONTH}\.? \d{{1,2}}(?:st|nd|rd|th)?(?:,? 20\d\d)?|\d{{1,2}} {_MONTH}(?:,? 20\d\d)?"
+    r"|20\d\d-\d\d-\d\d|\d{1,2}/\d{1,2}/20\d\d)(?!\w)",
+    re.I,
+)
+_ANOTHER_BILL = re.compile(
+    r"\b(?:next|following|new|subscription|renewal|change your)\b[^.!?\n]*$", re.I
 )
 _AHEAD = re.compile(
     _CHARGED_LATER + r"|\bwill (?:be|renew|auto\S*)\b|\bupcoming\b|\brenews\b"
@@ -201,7 +228,8 @@ _AHEAD = re.compile(
     re.I,
 )
 _SETTLED = re.compile(
-    r"\b(?:receipt|(?<!be )paid|(?<!be )charged|thank(?:s| you) for your purchase)\b", re.I
+    r"\b(?:receipt|(?<!be )paid|(?<!be )(?<!get )(?<!gets )charged|thank(?:s| you) for your (?:purchase|payment(?! (?:details|info\w*|method|plan|options?|choice|request))))\b",
+    re.I,
 )
 _RELOADED = re.compile(r"\bthank you for reloading your ([\w&' -]{2,40}?) card\b", re.I)
 
@@ -285,16 +313,62 @@ def unwrapped(body: str) -> str:
     return re.sub(rf"\b({_MONTH})\.(?= \d)", r"\1", whole, flags=re.I)
 
 
-def is_charged_later(evidence: dict[str, Any]) -> bool:
+def _is_small_print(match: re.Match[str]) -> bool:
+    return bool(
+        _SMALL_PRINT.match(_CANCEL_ANY_TIME.sub("", match[1]))
+        and not _WHEN_FIRST.search(match.string[max(0, match.start() - 120) : match.start()])
+    )
+
+
+def _owed_terms(body: str) -> str:
+    """The email without the small print on charges that says nothing about this one."""
+    text = _LATER_CLAUSE.sub(
+        lambda match: match[1] if _is_small_print(match) else match[0],
+        _IF.sub("", unwrapped(body)),
+    )
+    return " ".join(_NOT_AGAIN.sub("", text).split())
+
+
+def _billed_after(whole: str, sent: float) -> bool:
+    """The email names a billing day, and it is after the day the email was sent."""
+    sent_on = datetime.fromtimestamp(sent, UTC)
+    for match in _BILLED_ON.finditer(whole):
+        if _ANOTHER_BILL.search(whole[: match.start()][-120:]):
+            continue
+        text = re.sub(r"(?<=\d)(?:st|nd|rd|th)\b|[.,]", "", match["day"])
+        text = re.sub(r"([a-z]{3})[a-z]*", r"\1", text, flags=re.I)
+        dated = bool(re.search(r"20\d\d", text))
+        days = []
+        for form in ("%b %d %Y", "%d %b %Y", "%Y-%m-%d", "%m/%d/%Y", "%d/%m/%Y"):
+            try:
+                day = datetime.strptime(text if dated else f"{text} {sent_on.year}", form)
+            except ValueError:
+                continue
+            day = day.replace(tzinfo=UTC)
+            if not dated and sent_on - day > timedelta(days=183):
+                day += timedelta(days=365)  # "Billed on Jan 3" in December.
+            days.append(day)
+        # The owner may be 14 hours ahead. Without a year, half a year on is last year's.
+        if days and all(
+            timedelta(hours=14) < day - sent_on < timedelta(days=9999 if dated else 183)
+            for day in days
+        ):
+            return True
+    return False
+
+
+def is_charged_later(evidence: dict[str, Any], sent: float) -> bool:
     """The email says that the charge is still to come, and nothing else in it says that it was paid."""
     subject, body = evidence["subject"], evidence["email_body"]
     whole = unwrapped(body)
-    later = re.finditer(
-        _CHARGED_LATER + r"((?:[^.!?\n]|[.!?](?=\S)){0,120})", _IF.sub("", whole), re.I
-    )
-    if all(_SMALL_PRINT.match(match[1]) for match in later) and not _PAYS_LATER.search(whole):
+    later = _LATER_CLAUSE.finditer(_IF.sub("", whole))
+    if (
+        all(map(_is_small_print, later))
+        and not _PAYS_LATER.search(whole)
+        and not _billed_after(whole, sent)
+    ):
         return False
-    so_far = f"{subject} {_without_ahead(body)}"
+    so_far = f"{subject} {_BILLED_ON.sub('', _without_ahead(body))}"
     return not (_SETTLED.search(so_far) or _PAID_WORDS.search(so_far))
 
 
@@ -309,7 +383,9 @@ def _beside_payment(flat: str, one: tuple[Decimal, str]) -> bool:
     return False
 
 
-def _paid_or_ordered(evidence: dict[str, Any], one: tuple[Decimal, str], flat: str) -> str | None:
+def _paid_or_ordered(
+    evidence: dict[str, Any], one: tuple[Decimal, str], flat: str, terms: str
+) -> str | None:
     """What kind of proof the email is, when nothing in it says that money is still owed."""
     subject, sender = evidence["subject"], evidence["from_name"] or ""
     if (
@@ -317,7 +393,7 @@ def _paid_or_ordered(evidence: dict[str, Any], one: tuple[Decimal, str], flat: s
         or _NOT_BOUGHT.search(subject)
         or _BANK.search(f"{sender} {subject}")
         or _SOMEBODY_PAID.search(evidence["email_body"])
-        or _OWED.search(_NEXT_CHARGE.sub("", flat))
+        or _OWED.search(_NEXT_CHARGE.sub("", terms))
     ):
         return None
     # A card beside a later charge is how it will be paid, not that it was.
@@ -354,6 +430,7 @@ def stated_payment(evidence: dict[str, Any], total: dict[str, Any] | None) -> St
     subject, body = evidence["subject"], evidence["email_body"]
     sender = evidence["from_name"] or ""
     flat = " ".join(_IF.sub("", body).split())
+    terms = _owed_terms(body)
     if (
         evidence["promotion"]
         or evidence["body_truncated"]  # What was cut off may say that it is not paid yet.
@@ -388,7 +465,7 @@ def stated_payment(evidence: dict[str, Any], total: dict[str, Any] | None) -> St
         return Stated(*paid, match["shop"], "payment_confirmation", numbers) if paid else None
 
     if _ORDERED.search(subject):
-        plain = re.sub(r"\bestimated (?=grand total\b)", "", flat, flags=re.I)
+        plain = re.sub(r"\bestimated (?=grand total\b)", "", terms, flags=re.I)
         found = None if _OWED.search(plain) else _orders(body)
         return Stated(found[0], found[1], sender, "order_confirmation", found[2]) if found else None
 
@@ -419,8 +496,9 @@ def stated_payment(evidence: dict[str, Any], total: dict[str, Any] | None) -> St
     if not totals and not one and (re.search(_METHOD, flat, re.I) or _FOR_A_SERVICE.search(body)):
         one = only_amount(f"{subject}\n{body}")
     if total and re.search(r"\bcharged\b", total["excerpt"], re.I):
-        flat = re.sub(r"\bnot charged\b", "", flat, flags=re.I)  # One item of it.
-    document = _paid_or_ordered(evidence, one, flat) if one else None
+        # One item of it.
+        flat, terms = (re.sub(r"\bnot charged\b", "", text, flags=re.I) for text in (flat, terms))
+    document = _paid_or_ordered(evidence, one, flat, terms) if one else None
     if not one or not document:
         return None
     return Stated(*one, sender, document)

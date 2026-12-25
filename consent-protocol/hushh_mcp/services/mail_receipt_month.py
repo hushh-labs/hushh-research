@@ -124,7 +124,8 @@ _NO_REFUND = re.compile(
 # The money is not back yet, or may never be, whatever else the email says.
 _NOT_BACK_YET = re.compile(
     r"\bdenied\b|\beligible\b|\bif approved\b|\bunder review\b|\bon hold\b|\bafter inspection\b"
-    r"|\b(?:once|when|after|until) we (?:receive|get|inspect)\b|\bwill (?:be |get )?refund"
+    r"|\b(?:once|when|after|until) (?:we (?:receive|get|inspect)|(?:your|the) (?:items?|return|package) (?:arrives?|is))\b"
+    r"|\bwill (?:be |get )?refund|\breversed (?:the|your|this) refund\b|\b(?:neither|no longer|refused? to)\b[^.\n]{0,40}\brefund"
     r"|\brefund (?:\w+:? ){0,2}(?:pending|estimated|expected|failed|reversed|declined|rejected|refused|cancell?ed)\b"
     r"|\b(?:pending|estimated|expected) refund\b|\bstore credit\b|\bstatus:?\s+(?:pending|failed|reversed|processing)\b",
     re.I,
@@ -336,7 +337,9 @@ def read_receipt(message: dict[str, Any]) -> Reading | None:
     if totals and all(c["amount"] == 0 and "due" not in c["label"].casefold() for c in totals):
         return None  # It was free.
     total = _preferred_total(totals)
-    not_yet = bool(_NOT_YET.search(unwrapped(body))) or is_charged_later(evidence)
+    not_yet = bool(_NOT_YET.search(unwrapped(body))) or is_charged_later(
+        evidence, int(message["internalDate"]) / 1000
+    )
     signals = evidence["receipt_signals"]
     strict = signals and (settle_order(evidence, total) or settle_text(evidence, total))
     if strict and strict.get("payer_evidence"):
