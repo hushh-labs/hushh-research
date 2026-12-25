@@ -46,6 +46,7 @@ def _restart(monkeypatch):
     """What a new container starts with: nothing in memory."""
     monkeypatch.setattr(receipts, "_UNSAVED", {})
     monkeypatch.setattr(receipts, "_restart_checked", False)
+    monkeypatch.setattr(receipts, "_lookup", None)
     psa.set_active_session_authority(None)
 
 
@@ -121,6 +122,8 @@ def hub(monkeypatch, ledger):
 async def _beat(hub):
     import pod_server
 
+    if psa.active_session_authority() is None:
+        await _authority(pod_memory_service._resolve_log())
     return await pod_server._heartbeat_once(hub.client)
 
 
@@ -147,6 +150,25 @@ async def _delete_a_memory(log):
     await _save_memory(log, FACTS, FACTS[:1])
 
 
+def _facts(log):
+    return pod_memory_service.build_pod_memory_service(hushh_id=HUSHH_ID, pod_key=DEK, log=log)
+
+
+async def _delete_a_fact(log, fact):
+    from api.routes.one import pod_memory
+
+    async def admitted(*_args, **_kwargs):
+        return None
+
+    with pytest.MonkeyPatch.context() as owner:
+        owner.setattr(pod_memory, "_admit_owner", admitted)
+        return await pod_memory.run_memory_revoke(
+            payload=pod_memory.PodMemoryRevokeRequest(memory_ids=[fact]),
+            consent_token="t",  # noqa: S106 - synthetic test authority
+            memory_service=_facts(log),
+        )
+
+
 async def _stop_a_reply():
     await pod_agent_chat._keep_stop_receipt("cancelled", False)
 
@@ -161,12 +183,16 @@ async def _finish_saves(*, cancel=False):
     await asyncio.gather(*receipts._TASKS, return_exceptions=True)
 
 
-async def _authority(log):
+async def _authority(log, state="held"):
     store = pod_authority_store.PodAuthorityStore(log, hushh_id=HUSHH_ID)
     await store.load()
+    if store.subject("tdv_mac_1").state == "unknown":
+        await store.record_trust(
+            {"hushh_id": HUSHH_ID, "subject_id": "tdv_mac_1", "role": "device", "version": 1}
+        )
     authority = psa.PodSessionAuthority(
         store=store,
-        lease=None,
+        lease=SimpleNamespace(state=AsyncMock(return_value=state)),
         dek=DEK,
         pod_key_id="podk_c",
         pod_public_key="cHVibGlj",
@@ -437,6 +463,105 @@ async def test_a_kill_right_after_the_event_does_not_lose_its_receipt(log, monke
     assert await receipts.waiting_receipts() == [{**kept, **unknown}]
 
 
+@pytest.mark.parametrize("unseen", [False, True])
+async def test_a_deleted_fact_leaves_one_receipt_through_a_kill_and_retries(
+    hub, log, ledger, monkeypatch, unseen
+):
+    fact = await _facts(log).remember("Allergic to nuts")
+    with monkeypatch.context() as killed:
+        killed.setattr(receipts, "_save", AsyncMock(side_effect=OSError("killed")))
+        if unseen:
+            # The record lands, but the pod never hears so, and the app asks again.
+            append = log.append
+
+            async def lost(kind, payload):
+                killed.setattr(log, "append", append)
+                await append(kind, payload)
+                raise OSError("no answer")
+
+            killed.setattr(log, "append", lost)
+            with pytest.raises(OSError):
+                await _delete_a_fact(log, fact)
+        else:
+            assert (await _delete_a_fact(log, fact))["revoked"] == 1
+        await _finish_saves()
+    _restart(monkeypatch)
+    for _ in range(2):  # Nothing is left to delete, so the retries leave no receipt.
+        assert (await _delete_a_fact(log, fact))["revoked"] == 0
+    assert receipts._UNSAVED == {}
+    assert await _beat(hub) and await _beat(hub)
+    assert [row["action"] for row in ledger()] == ["MEMORY_DELETED"]
+    _restart(monkeypatch)
+    assert await _beat(hub)
+    assert "ownerReceipts" not in hub.bodies[-1] and len(ledger()) == 1
+
+
+async def test_the_same_deletion_asked_twice_in_one_process_leaves_one_receipt(log, monkeypatch):
+    fact = await _facts(log).remember("Allergic to nuts")
+    append = log.append
+
+    async def lost(kind, payload):
+        monkeypatch.setattr(log, "append", append)
+        await append(kind, payload)
+        raise OSError("no answer")
+
+    # Both read the fact as live, as two requests at once do.
+    first, second = _facts(log), _facts(log)
+    await first.fact_index()
+    await second.fact_index()
+    monkeypatch.setattr(log, "append", lost)
+    with pytest.raises(OSError):
+        await first.revoke([fact])
+    assert await first.revoke([fact]) == await second.revoke([fact]) == 1
+    await _finish_saves()
+    assert [r["event"] for r in await receipts.waiting_receipts()] == ["memory_deleted"]
+
+
+async def test_the_agents_own_tidying_leaves_no_receipt(log):
+    service = _facts(log)
+    fact = await service.remember("Likes tea")
+    await service.revoke([fact], reason_code="review_forget", requested_by="memory_review")
+    assert await receipts.waiting_receipts() == []
+
+
+async def test_only_a_device_that_had_access_leaves_a_receipt(log, monkeypatch):
+    authority = await _authority(log)
+    blocked = await authority.revoke_subject("tdv_never_seen", at_version=3, reason="owner_revoked")
+    assert blocked.receipt_id == "" and not authority.is_trusted("tdv_never_seen")
+    assert await receipts.waiting_receipts() == []
+    await authority.revoke_subject("tdv_mac_1", reason="owner_revoked")
+    await _finish_saves()
+    _restart(monkeypatch)
+    reloaded = await _authority(log)
+    assert reloaded.store.subject("tdv_never_seen").state == "tombstoned"
+    assert [r["event"] for r in await receipts.waiting_receipts()] == ["device_removed"]
+
+
+@pytest.mark.parametrize("state", ["fenced", "uncertain", "none", "erased", "storage_down"])
+async def test_a_pod_that_may_not_report_sends_no_receipt(hub, log, monkeypatch, state):
+    import pod_server
+
+    monkeypatch.setattr(pod_server, "schedule_fenced_pod_retirement", lambda _reason: None)
+    monkeypatch.setattr(pod_server, "_APPLIED_TOMBSTONES", ["intent-1"])
+    await receipts.keep_receipt(receipts.new_receipt("reply_stopped"))  # queued
+    unsaved = receipts.new_receipt("reply_stopped")
+    receipts._UNSAVED[unsaved["id"]] = unsaved
+    if state == "none":
+        await pod_server._heartbeat_once(hub.client)
+    else:
+        await _authority(log, state if state in ("fenced", "uncertain") else "held")
+        if state == "erased":
+            await log.fence_for_erasure(owner_id=HUSHH_ID, attempt_id="attempt-1")
+        if state == "storage_down":
+            down = AsyncMock(side_effect=OSError("down"))
+            monkeypatch.setattr(log.object_store, "get_with_generation", down)
+        assert await _beat(hub)
+    (body,) = hub.bodies
+    assert "ownerReceipts" not in body
+    assert body["appliedTombstones"] == ["intent-1"]  # Revocations still go through.
+    assert (receipts._UNSAVED == {}) is (state == "erased")
+
+
 @pytest.mark.parametrize("cancelled", [False, True])
 async def test_a_devices_links_close_before_its_receipt_is_saved(log, monkeypatch, cancelled):
     from api.routes.one import pod_session
@@ -472,7 +597,8 @@ async def test_slow_storage_and_strange_answers_hold_up_and_settle_nothing(log, 
         slow.setattr(receipts, "_ACTION_WAIT_SECONDS", 0.02)
         await asyncio.wait_for(_stop_a_reply(), 0.5)
         await _finish_saves(cancel=True)
-        assert len(await receipts.waiting_receipts()) == 2  # The next beat still offers them.
+        assert await receipts.waiting_receipts() == []  # This beat could not check them.
+    assert len(await receipts.waiting_receipts()) == 2  # The next one offers them.
     for answer in (None, "x", {}, [], ["rcp_other"], [None, 3], [{}]):
         await receipts.receipts_stored(answer)
     assert len(await receipts.waiting_receipts()) == 2

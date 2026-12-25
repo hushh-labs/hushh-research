@@ -62,6 +62,10 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 # Storage role: this is the pod's own working copy, not the cloud backup-of-record.
+from hushh_mcp.services.pod_owner_receipts import (  # noqa: E402
+    deletion_receipt,
+    start_receipt,
+)
 from hushh_mcp.services.pod_storage import ROLE_POD_CACHE  # noqa: E402
 
 _WORD_RE = re.compile(r"[a-z0-9']+")
@@ -1122,17 +1126,26 @@ def build_pod_memory_service(
             unknown = [m for m in ids if m not in store._by_id]
             if unknown:
                 raise PodMemoryError("cannot revoke a memory this pod does not hold")
-            _, revoked = await self._append_and_forget(
-                MEMORY_KIND_REVOKE,
-                {
-                    "hushh_id": hushh_id,
-                    "memory_ids": ids,
-                    "reason_code": reason_code,
-                    "requested_by": str(requested_by or "owner")[:64],
-                    "recorded_at_ms": int(time.time() * 1000),
-                },
-                lambda _seq: store.apply_revoke(owner=hushh_id, memory_ids=ids),
-            )
+            payload: dict[str, Any] = {
+                "hushh_id": hushh_id,
+                "memory_ids": ids,
+                "reason_code": reason_code,
+                "requested_by": str(requested_by or "owner")[:64],
+                "recorded_at_ms": int(time.time() * 1000),
+            }
+            live = sorted({m for m in ids if not store.is_dead(m)})
+            if live and requested_by == "owner":
+                # The same for a retry whose first record landed unseen, so both leave one receipt.
+                named = "|".join(("memory_deleted", hushh_id, *live))
+                payload["receipt_id"] = f"rcp_{hashlib.sha256(named.encode()).hexdigest()[:32]}"
+
+            def forget(_seq: int) -> Any:
+                if receipt := deletion_receipt(payload):
+                    start_receipt(receipt)
+                return store.apply_revoke(owner=hushh_id, memory_ids=ids)
+
+            _, forgotten = await self._append_and_forget(MEMORY_KIND_REVOKE, payload, forget)
+            revoked = int(forgotten)
             logger.info("pod_memory.revoked count=%d reason=%s", revoked, reason_code)
             return revoked
 

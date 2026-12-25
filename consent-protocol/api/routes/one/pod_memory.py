@@ -64,7 +64,6 @@ from pydantic import BaseModel, ConfigDict, Field
 # helpers are the single implementation, and a test that stubs the turn's
 # consent verifier must stub this route's in the same motion.
 from api.routes.one import pod_turn as _turn
-from hushh_mcp.services.pod_owner_receipts import keep_receipt, new_receipt
 from hushh_mcp.services.pod_subject_work import SubjectRevoked, run_until_revoked
 
 if TYPE_CHECKING:
@@ -504,8 +503,6 @@ async def run_memory_revoke(
         # An id this pod does not hold is a refusal, not a silent no-op: the owner
         # asked for something specific and must learn it did not happen.
         raise HTTPException(status_code=404, detail=str(exc)) from None
-    if revoked:
-        await keep_receipt(new_receipt("memory_deleted"))
     status = await service.memory_status()
     logger.info("pod_memory.revoke_route revoked=%s tombstones=%s", revoked, status["tombstones"])
     return {"revoked": revoked, "tombstones": status["tombstones"], "provider": status["provider"]}

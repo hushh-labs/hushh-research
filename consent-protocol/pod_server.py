@@ -840,6 +840,7 @@ async def _heartbeat_once(client: Any) -> bool:
     connectors = connectors_capability()
     if connectors is not None:
         body["connectors"] = connectors
+    held = False
     try:
         from hushh_mcp.services.pod_consent_revocation import current_revocation_binding
         from hushh_mcp.services.pod_session_authority import active_session_authority
@@ -847,6 +848,7 @@ async def _heartbeat_once(client: Any) -> bool:
         authority = active_session_authority()
         if authority is not None:
             await authority.require_held()
+            held = True
             body["consentIncarnation"] = current_revocation_binding().to_dict()
     except PodSessionRefused as exc:
         if exc.code == "fenced":
@@ -856,7 +858,8 @@ async def _heartbeat_once(client: Any) -> bool:
         logger.info("pod.consent_binding_unavailable reason=%s", type(exc).__name__)
     if _APPLIED_TOMBSTONES:
         body["appliedTombstones"] = list(_APPLIED_TOMBSTONES)
-    receipts = await waiting_receipts()
+    # A pod that was replaced or erased says nothing more about its owner.
+    receipts = await waiting_receipts() if held else []
     if receipts:
         body["ownerReceipts"] = receipts
     try:

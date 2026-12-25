@@ -55,6 +55,7 @@ from hushh_mcp.services.pod_commit_log import ObjectStore, PodCommitLog, object_
 from hushh_mcp.services.pod_custody_port import clear_pod_log_key_cache
 from hushh_mcp.services.pod_memory_document import clear_deletion_fence_cache
 from hushh_mcp.services.pod_object_version import ABSENT, ObjectVersion
+from hushh_mcp.services.pod_owner_receipts import forget_receipts
 
 #: Plaintext on purpose: it must stay readable after the key is gone. It holds an
 #: attempt id, an owner digest and object names, never content.
@@ -464,6 +465,7 @@ async def crypto_erase(
     finally:
         clear_pod_log_key_cache()
     await _close_fences(store)
+    forget_receipts()
     # A fresh start counts deletions from zero.
     clear_deletion_fence_cache()
     return {
