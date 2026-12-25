@@ -212,7 +212,7 @@
   width: 168px;
   height: 99px;
   overflow: visible;
-  animation: artworkEnter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: artworkEnter var(--morphy-spring-route-modal-duration) var(--morphy-spring-route-modal-ease) both;
 }
 .petal {
   fill: var(--art-petal);
@@ -231,7 +231,7 @@
   left: 13px;
   bottom: -8px;
   animation:
-    artworkEnter 320ms cubic-bezier(0.22, 1, 0.36, 1) both,
+    artworkEnter var(--morphy-spring-route-modal-duration) var(--morphy-spring-route-modal-ease) both,
     artworkFloat 3.6s ease-in-out 360ms infinite;
 }
 .symbol {
@@ -247,7 +247,7 @@
   border: 1px solid var(--app-card-border-standard);
   border-radius: 11px;
   transform: rotate(7deg);
-  animation: symbolPop 340ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+  animation: symbolPop var(--morphy-spring-route-modal-duration) var(--morphy-spring-route-modal-ease) 80ms both;
 }
 @media (prefers-reduced-motion: reduce) {
   .shapes,

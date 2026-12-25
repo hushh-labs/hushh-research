@@ -431,7 +431,7 @@ def _release_git_fixture(tmp_path: Path, monkeypatch):
     return git, write
 
 
-def test_dark_stage_503_requires_exact_raw_delta_and_reviewed_pin(
+def test_dark_stage_504_requires_exact_raw_delta_and_reviewed_pin(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
     decision = _fence_decision_module()
@@ -441,20 +441,26 @@ def test_dark_stage_503_requires_exact_raw_delta_and_reviewed_pin(
     git("add", ".")
     git("commit", "-qm", "serving")
     base = git("rev-parse", "HEAD")
-    monkeypatch.setattr(decision, "DARK_STAGE_503_BASE", base)
-    files = sorted(decision.DARK_STAGE_503_FILES)
-    assert len(files) == 23
+    monkeypatch.setattr(decision, "DARK_STAGE_504_BASE", base)
+    files = sorted(decision.DARK_STAGE_504_FILES)
+    assert len(files) == 25
+    push = "consent-protocol/db/migrations/504_omnichannel_push_preferences_and_telemetry.sql"
+    assert push in files
+    assert (
+        push.replace("migrations/", "migrations/rollback/").replace(".sql", ".rollback.sql")
+        in files
+    )
     for path in files:
         write(path, path.encode())
     git("add", ".")
     git("commit", "-qm", "frozen train")
     target = git("rev-parse", "HEAD")
-    assert decision.dark_stage_503_digest(target, target) is None
-    assert decision.dark_stage_503_digest(base, target[:10]) is None
+    assert decision.dark_stage_504_digest(target, target) is None
+    assert decision.dark_stage_504_digest(base, target[:10]) is None
     pin = hashlib.sha256(
         b"".join(f"{p}\0{hashlib.sha256(p.encode()).hexdigest()}\n".encode() for p in files)
     ).hexdigest()
-    monkeypatch.setattr(sys, "argv", ["decision", "--print-dark-stage-503-digest", target])
+    monkeypatch.setattr(sys, "argv", ["decision", "--print-dark-stage-504-digest", target])
     decision.main()
     assert capsys.readouterr().out == pin + "\n"
     v201 = [{"metadata": {"labels": {"account-deletion-contract": "v201"}}}]
@@ -475,12 +481,12 @@ def test_dark_stage_503_requires_exact_raw_delta_and_reviewed_pin(
     monkeypatch.setenv("PHONE_DEPLOY_PHASE", "standard")
     monkeypatch.setenv("HELD_REVIEW", "")
     monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps(inputs))
-    eligible = decision.eligible_for_dark_stage_503
-    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_503_SHA256", "")
+    eligible = decision.eligible_for_dark_stage_504
+    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_504_SHA256", "")
     assert not eligible(v201, base, target)
-    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_503_SHA256", "0" * 64)
+    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_504_SHA256", "0" * 64)
     assert not eligible(v201, base, target)
-    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_503_SHA256", pin)
+    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_504_SHA256", pin)
     revisions = tmp_path / "revisions.json"
     revisions.write_text(json.dumps(v201))
     output = tmp_path / "output"
@@ -497,7 +503,7 @@ def test_dark_stage_503_requires_exact_raw_delta_and_reviewed_pin(
     ]
     monkeypatch.setattr(sys, "argv", argv)
     decision.main()
-    monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-503"])
+    monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-504"])
     decision.main()
     assert capsys.readouterr().out.splitlines() == ["fence_required", "unfenced_candidate"]
     assert output.read_text().splitlines() == [
@@ -508,6 +514,49 @@ def test_dark_stage_503_requires_exact_raw_delta_and_reviewed_pin(
     assert not eligible(
         [*v201, {"metadata": {"labels": {"account-deletion-contract": "v200"}}}], base, target
     )
+    empty_boundary_keys = (
+        "restoration_validation_run",
+        "restoration_activation_run_id",
+        "restoration_activation_attempt",
+        "emergency_source_ref",
+    )
+    omitted_empty_inputs = {
+        key: value for key, value in inputs.items() if key not in empty_boundary_keys
+    }
+    github_actions_serialized_inputs = {
+        **omitted_empty_inputs,
+        "frontend_auth_domain_refresh": False,
+        "main_approval_sha": "3" * 40,
+        "run_predeploy_backup_job": "false",
+        "enable_one_email_kyc": "false",
+        "backend_image_source": "build-from-source",
+        "phone_rollback_sha": "1" * 40,
+        "phone_rollback_qualification": "main",
+        "nearby_check_in_cohort": "all",
+    }
+    for omitted_payload in (omitted_empty_inputs, github_actions_serialized_inputs):
+        monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps(omitted_payload))
+        assert eligible(v201, base, target)
+    monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps(github_actions_serialized_inputs))
+    monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-504"])
+    decision.main()
+    assert capsys.readouterr().out.splitlines() == ["unfenced_candidate"]
+    for key in omitted_empty_inputs:
+        monkeypatch.setenv(
+            "DARK_DISPATCH_INPUTS",
+            json.dumps({k: v for k, v in omitted_empty_inputs.items() if k != key}),
+        )
+        assert not eligible(v201, base, target)
+    for key in empty_boundary_keys:
+        for invalid_value in ("changed", None):
+            monkeypatch.setenv(
+                "DARK_DISPATCH_INPUTS",
+                json.dumps({**github_actions_serialized_inputs, key: invalid_value}),
+            )
+            assert not eligible(v201, base, target)
+            monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-504"])
+            decision.main()
+            assert capsys.readouterr().out.splitlines() == ["fence_required"]
     for key in inputs:
         monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps({**inputs, key: "changed"}))
         assert not eligible(v201, base, target)
@@ -521,21 +570,25 @@ def test_dark_stage_503_requires_exact_raw_delta_and_reviewed_pin(
             context.setenv(key, value)
             assert not eligible(v201, base, target)
 
+    git("rm", "-q", push)
+    git("commit", "-qm", "missing 504")
+    assert decision.dark_stage_504_digest(base, git("rev-parse", "HEAD")) is None
+    git("restore", "--source", target, "--staged", "--worktree", push)
     authority = "consent-protocol/db/migration_authority.py"
     git("update-index", "--chmod=+x", authority)
     git("commit", "-qm", "changed mode")
-    assert decision.dark_stage_503_digest(base, git("rev-parse", "HEAD")) is None
+    assert decision.dark_stage_504_digest(base, git("rev-parse", "HEAD")) is None
     git("update-index", "--chmod=-x", authority)
     write(decision.MIGRATION_MANIFEST, b"unexpected change")
     git("add", decision.MIGRATION_MANIFEST)
     git("commit", "-qm", "manifest drift")
     drift = git("rev-parse", "HEAD")
-    assert decision.dark_stage_503_digest(base, drift) not in (pin, None)
+    assert decision.dark_stage_504_digest(base, drift) not in (pin, None)
     git("restore", "--source", target, "--staged", "--worktree", decision.MIGRATION_MANIFEST)
     write(decision.READ_ONLY_VERIFIER, (ROOT / decision.READ_ONLY_VERIFIER).read_bytes())
     git("add", decision.READ_ONLY_VERIFIER)
     git("commit", "-qm", "normally exempt verifier")
-    assert decision.dark_stage_503_digest(base, git("rev-parse", "HEAD")) is None
+    assert decision.dark_stage_504_digest(base, git("rev-parse", "HEAD")) is None
 
 
 def test_reviewed_circle_migration_does_not_pause_deletion(tmp_path: Path, monkeypatch) -> None:
