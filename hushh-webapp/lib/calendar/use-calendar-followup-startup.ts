@@ -3,6 +3,7 @@
 import { getAuthSessionGeneration, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { useEffect, useRef } from "react";
 import { CacheService } from "@/lib/services/cache-service";
+import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { CalendarFollowupsService } from "@/lib/services/calendar-followups-service";
 import { sessionUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { CATCH_UP_INTERVAL_MS, catchUpKey, lastCatchUp, initializeFollowupMonitor, readMonitor, scanWhilePending } from "./calendar-followup-sync";
@@ -68,7 +69,7 @@ export function useCalendarFollowupStartup(options: {
       }
     };
     const wake = async () => {
-      if (running || !accounts.length || document.visibilityState === "hidden" || navigator.onLine === false) return;
+      if (running || !accounts.length || document.visibilityState === "hidden" || !isNetworkOnline()) return;
       running = true;
       try {
         if (await sessionUsesPrivateConnectorCustody() || !alive()) return;
