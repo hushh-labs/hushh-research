@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import secrets
+from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from datetime import date as local_date
 from functools import partial
@@ -605,6 +606,7 @@ class CalendarScheduleService:
         limit,
         expected_binding=None,
         extra_busy_intervals: list[tuple[datetime, datetime]] | None = None,
+        spread=None,
     ):
         start_at, end_at = self.calendar._read_window(start_at, end_at)
         start, end = datetime.fromisoformat(start_at), datetime.fromisoformat(end_at)
@@ -624,7 +626,7 @@ class CalendarScheduleService:
                 range_end=end,
             )
         from hushh_mcp.services.calendar_booking_store import internal_schedule
-        from hushh_mcp.services.calendar_opening_selection import upcoming_opening_options
+        from hushh_mcp.services.calendar_opening_selection import choose_openings
 
         schedule = await internal_schedule(self.calendar, user_id)
         gaps = self._free_gaps(start, end, busy)
@@ -635,7 +637,11 @@ class CalendarScheduleService:
                 for a, b in gaps
                 if a < right and b > left
             ]
-        options = upcoming_opening_options(gaps, duration_minutes, limit, window_start=start)
+            # The owner's own weekly hours say more than a general idea of daytime.
+            spread = replace(spread, daytime_only=False) if spread else None
+        options = choose_openings(
+            gaps, duration_minutes, limit, window_start=start, window_end=end, spread=spread
+        )
         await self.calendar._check_read_binding(user_id, binding)
         return {
             "time_min": start_at,

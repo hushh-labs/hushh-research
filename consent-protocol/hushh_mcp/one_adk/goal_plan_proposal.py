@@ -4,7 +4,7 @@ import os
 import re
 from calendar import monthrange
 from datetime import date, datetime, timedelta
-from typing import Callable, Literal, TypedDict, TypeGuard
+from typing import Callable, Container, Literal, TypedDict, TypeGuard
 from uuid import NAMESPACE_URL, UUID, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -314,7 +314,18 @@ def propose_goal_plan(
     for one question and two to five brief, self-contained possible replies.
     Include the current draft even while a question is open. Do not combine
     clarification and approaches.
+
+    Optional labels, left out when unsure: zone_id is the area of life (health,
+    career, money, learning, relationships, family, travel, home, creativity or
+    mind), never a time zone. mode is achieve, track, habit or project.
+    goal_kind is general, buying, place or project.
     """
+    # A label only sorts the goal. One the app does not know must not cost the owner the draft.
+    zone_id = _known_label(zone_id, GOAL_ZONE_IDS)
+    mode = _known_label(mode, _GOAL_MODES)
+    goal_kind = _known_label(goal_kind, _GOAL_KINDS)
+    if stages == [] and steps:
+        stages = None  # Some tool calls send an omitted list as [].
     today = _owner_local_today(tool_context)
     try:
         if target_after_unit:
@@ -409,6 +420,11 @@ def propose_goal_plan(
         goal_kind=goal_kind,
         max_approaches=MAX_CONVERSATIONAL_APPROACHES if conversational else 2,
     )
+
+
+def _known_label(value: object, known: Container[str]) -> str:
+    label = value.strip().lower() if isinstance(value, str) else ""
+    return label if label in known else ""
 
 
 def _owner_local_today(context: ToolContext | None) -> date | None:

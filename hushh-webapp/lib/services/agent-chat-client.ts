@@ -42,7 +42,7 @@ import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary"
 import { alwaysAllowCategory, approvalTier } from "@/lib/agent/approval-policy";
 import { parseMcpCallReview, type McpCallApproval, type McpCallReviewReference } from "@/lib/agent/mcp-call-review";
 import { REACTION_TOOL_NAME, parseMessageReaction, type MessageReactionResult } from "@/lib/agent/agent-message-reaction";
-import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "@/lib/agent/follow-up-suggestions";
+import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions, readNextActions, type NextAction } from "@/lib/agent/follow-up-suggestions";
 
 const A2UI_TOOL_NAME = "send_a2ui_json_to_client" as const;
 import { snapshotAuthSessionGeneration, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
@@ -168,6 +168,8 @@ export type AgentChatMessage = {
     actionCards?: ChatActionCard[];
     /** The person asked for a file with this answer. */
     fileOffered?: true;
+    /** Next steps the newest answer still offers. */
+    nextActions?: NextAction[];
     locationReplyFor?: string;
     locationConversationText?: boolean;
     locationSettlement?: { title?: string; status: string };
@@ -385,7 +387,7 @@ export type AgentChatStreamHandlers = {
   onStructuredExperience?: (experience: AgentStructuredExperience, eventId?: string) => void;
   /** 2-3 next questions One wrote with this answer; only for the latest answer, never stored. */
   onMessageReaction?: (result: MessageReactionResult) => void;
-  onFollowUpSuggestions?: (suggestions: string[]) => void;
+  onFollowUpSuggestions?: (suggestions: NextAction[]) => void;
   /** Owner-only count progress from a server AG-UI activity; never inferred from time. */
   onDriveBatchProgress?: (progress: DriveBatchProgress, eventId?: string) => void;
   onSpecialistDirective?: (directive: SpecialistDirectiveEvent) => void;
@@ -5141,6 +5143,7 @@ export async function getAgentChatHistory(input: {
         locationChatProposals?: unknown[];
         actionCards?: unknown;
         fileOffered?: unknown;
+        nextActions?: unknown;
         locationConversationText?: boolean;
         locationReplyFor?: string;
         locationSettlement?: unknown;
@@ -5225,6 +5228,7 @@ export async function getAgentChatHistory(input: {
         ? parseStoredTextAttachments(message.metadata?.attachments)
         : [];
       const actionCards = message.role === "assistant" ? readActionCards(message.metadata?.actionCards) : [];
+      const nextActions = message.role === "assistant" ? readNextActions(message.metadata?.nextActions) : null;
       const consentAccess = message.role === "assistant"
         ? parseConsentAccess(message.metadata?.consentAccess, endedByBundle)
         : undefined;
@@ -5248,6 +5252,7 @@ export async function getAgentChatHistory(input: {
               ...(actionCards.length ? { actionCards } : {}),
               ...(message.role === "assistant" && message.metadata.fileOffered === true
                 ? { fileOffered: true as const } : {}),
+              ...(nextActions ? { nextActions } : {}),
               ...(message.metadata.locationConversationText === true
                 ? { locationConversationText: true } : {}),
               ...(typeof message.metadata.locationReplyFor === "string" && message.metadata.locationReplyFor

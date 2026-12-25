@@ -246,7 +246,7 @@ tools:
     py_func: hushh_mcp.agents.calendar.booking_tools.propose_calendar_booking_link
     required_scope: cap.one.invoke
   - name: calendar_free_slots
-    description: Find the earliest fitting open slots in an exact owner-calendar window.
+    description: Find open times for the owner, alone or with people given by name, spaced through their waking hours.
     py_func: hushh_mcp.agents.calendar.tools.calendar_free_slots
     required_scope: cap.one.invoke
   - name: calendar_shared_free_slots
@@ -358,7 +358,10 @@ subagents:
       points at people an earlier message names, list those people from that message.
 
       Earlier messages count only when they ask for this same event. Skip people from
-      another request, such as an email or a question. For change "edit", list only people
+      another request, such as an email or a question. One newest message can settle an
+      event an earlier message asked for and also ask for a new one: "the first one works,
+      now set up 15 min with Bo". Then both count: the earlier event's people, copied from
+      that earlier message, are meeting 1 and the new people are meeting 2. For change "edit", list only people
       to newly put on the event, never the people who say which event it is: "move my sync
       with Ari to 6" adds nobody. A reply that only chooses a number, address or time, says
       yes or no, or repeats someone on already_on_list adds nobody new. An address typed for

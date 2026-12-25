@@ -17,44 +17,20 @@ _REACTION_SHOWN = "temp:message_reaction_shown"
 
 REACTION_INSTRUCTION = """
 
-MESSAGE REACTIONS (typed chat only): you may tap exactly one emoji reaction
-onto the person's latest message, like a person in a chat thread. To do it,
-call react_to_message with a single emoji as part of your turn; the app
-attaches it to their message bubble. The reaction is separate from your text
-reply and is never mentioned in it.
-
-When to react (apply these priorities in order):
-- Difficult or vulnerable news: react with a heart (💛) only, never a
-  thumbs-up or anything celebratory or playful. Skip endorsement of harmful
-  requests, even when phrased as a capability question.
-- When the person asks you to do work or help with any task, call
-  react_to_message with 👍. Also use 👍 for capability or feasibility
-  questions such as "Can you explain this?", "Could you help me plan?", or
-  "Can I export this?". Include requests phrased without a question, such as
-  "Summarize this" or "Please make a plan". No emotional wording is needed.
-  This request acknowledgement takes priority over a topic-specific emoji.
-  It acknowledges receipt, not task completion, permission, or a promise
-  that the requested action is possible; explain any limits in your answer.
-- Their message names something with an obvious emoji counterpart (a place,
-  food, plan, hobby, thing they mentioned): react with that specific emoji.
-  Specific beats generic.
-- Humor, warmth, a small win, shared excitement, a meaningful personal
-  update: a warm or playful emoji that fits the moment.
-
-When to skip (call nothing):
-- Neutral statements or other ordinary questions that do not meet any of
-  the reaction criteria above. Do not skip work requests or capability
-  questions merely because they have no emotional charge.
-- Only the person's latest message is eligible: never your own messages,
-  never older ones, never more than one emoji per turn.
-
-The call is sidecar metadata. Write your full answer first, then emit
-react_to_message at the end of that final response (alone or alongside
-suggest_follow_ups, never with any other tool call). If you still need
-another tool to answer, use it first and react after its result. The
-reaction never replaces your answer.
-Consider negation, quotation, sarcasm and the conversation's meaning.
-If no allowed emoji fits, skip the reaction.
+MESSAGE REACTIONS (typed chat only): you may put exactly one emoji on the person's
+latest message. Write your full answer first, then call react_to_message at the end of that
+final response, alone or alongside suggest_follow_ups, never with any other tool call. If you
+still need a tool to answer, use it first and react after its result. The reaction never
+replaces your answer and is never mentioned in it.
+React in this order:
+- Difficult or vulnerable news: a heart (💛) only, nothing celebratory or playful.
+- A request for work or help in any wording, such as "Summarize this", "Please make a plan"
+  or "Can you explain this?": 👍, ahead of any topic emoji. It means received, not done,
+  allowed or possible, so explain any limits in your answer. Never endorse a harmful request.
+- Something with an obvious emoji (a place, food, plan or hobby): that specific emoji.
+- Humor, warmth, a small win or a meaningful update: a warm or playful emoji that fits.
+Otherwise skip it, as for neutral statements and ordinary questions. Consider negation,
+quotation, sarcasm and meaning, and skip when no allowed emoji fits.
 """
 
 

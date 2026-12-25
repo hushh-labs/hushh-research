@@ -29,6 +29,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
     STATE_SELECTED_DRIVE_SHARE,
 )
 from hushh_mcp.one_adk.finance_a2ui import native_finance_receipt_kind
+from hushh_mcp.one_adk.follow_up_suggestions import tool_next_steps
 from hushh_mcp.one_adk.native_chat_output import (
     A2UI_TOOL_NAME,
     _browser_task_receipt,
@@ -542,9 +543,14 @@ def durable_external_read_projection(session: Session) -> Session:
             if part.thought and part.text:
                 part.text = None
             if part.function_response and part.function_response.name in READ_TOOLS:
-                part.function_response.response = redacted_read_receipt(
-                    part.function_response.response
+                # The choices the owner was shown, in the same words. Nothing else is kept.
+                steps = tool_next_steps(
+                    part.function_response.name, part.function_response.response
                 )
+                part.function_response.response = {
+                    **redacted_read_receipt(part.function_response.response),
+                    **({"next_steps": steps} if steps else {}),
+                }
             if part.function_call and part.function_call.name in WIKI_TOOL_NAMES:
                 part.function_call.args = {}
             if part.function_response and part.function_response.name in WIKI_TOOL_NAMES:

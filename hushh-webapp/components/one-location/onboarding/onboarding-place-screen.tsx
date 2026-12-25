@@ -31,6 +31,7 @@ export function OnboardingPlaceScreen({
   saveFailed,
   locationAccessBlocked,
   locationBlocked,
+  lastLocationCheckedMessage,
   saveBlockedReason,
   onOpenLocationSettings,
   onBack,
@@ -55,6 +56,7 @@ export function OnboardingPlaceScreen({
   saveFailed: boolean;
   locationAccessBlocked: boolean;
   locationBlocked?: boolean;
+  lastLocationCheckedMessage?: string | null;
   saveBlockedReason?: string | null;
   onOpenLocationSettings?: () => void;
   onBack: () => void;
@@ -156,6 +158,7 @@ export function OnboardingPlaceScreen({
               hideRetryButton={!hasPoint && Boolean(onRequestLocation)}
               onRetry={() => onRequestLocation?.()}
               onOpenSettings={onOpenLocationSettings}
+              lastCheckedMessage={lastLocationCheckedMessage}
             />
           ) : null}
           <footer className="shrink-0 pt-1">
