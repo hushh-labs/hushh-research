@@ -1333,8 +1333,6 @@ const CHAT_RENAME_NOTICE = [
 ].join(" ");
 
 const HEADER_COMPACTION_TRAVEL_PX = 96;
-// The full-size portrait clears the first message only this close to the top.
-const HEADER_FULL_SIZE_PX = 24;
 const HEADER_SCROLLED_TOP_PX = 6;
 const HEADER_SCROLL_JITTER_PX = 0.2;
 const HEADER_SETTLE_IDLE_MS = 140;
@@ -1353,13 +1351,6 @@ function clampHeaderCompaction(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
   if (value >= 1) return 1;
   return value;
-}
-
-/** How small the header has to be here so the portrait never covers the conversation. */
-function headerCompactionFloor(scrollTop: number): number {
-  return clampHeaderCompaction(
-    (scrollTop - HEADER_FULL_SIZE_PX) / (HEADER_COMPACTION_TRAVEL_PX - HEADER_FULL_SIZE_PX),
-  );
 }
 
 export function isPersonalCalendarBlockProposal(
@@ -1458,10 +1449,8 @@ export function syncHeaderScrollCompaction(
         }
         state.directionalDistance += Math.abs(delta);
         state.lastScrollTop = scrollTop;
-        // Mid-thread, an upward scroll or a reply that got shorter keeps the small pill.
-        state.progress = Math.max(
-          headerCompactionFloor(scrollTop),
-          clampHeaderCompaction(state.progress + delta / HEADER_COMPACTION_TRAVEL_PX),
+        state.progress = clampHeaderCompaction(
+          state.progress + delta / HEADER_COMPACTION_TRAVEL_PX,
         );
       }
     }
@@ -1482,9 +1471,12 @@ export function syncHeaderScrollCompaction(
       } else {
         target.removeAttribute("data-one-header-settling");
       }
-      // Write strictly to the 2-node GPU identity region (never the transcript
-      // wrapper or header backdrop-filter ancestor) so scrolling stays 120fps.
+      // The header veil cannot inherit from its identity child. Publish the same
+      // frame to both without invalidating the transcript or measuring layout.
       target.style.setProperty("--one-header-compact", formatted);
+      if (activeState.headerEl && target !== activeState.headerEl) {
+        activeState.headerEl.style.setProperty("--one-header-compact", formatted);
+      }
     }
     const isScrolled = activeState.lastScrollTop > HEADER_SCROLLED_TOP_PX;
     if (isScrolled !== activeState.lastScrolled) {
@@ -1510,18 +1502,15 @@ export function syncHeaderScrollCompaction(
           if (isBottomChromeTouchActive()) return;
           const cur = activeState.progress;
           if (cur <= 0.02 || cur >= 0.98) return;
-          const settlesSmall = headerCompactionFloor(activeState.lastScrollTop) > 0 ||
-            (activeState.direction > 0 ? cur >= 0.25 : cur > 0.75);
-          activeState.progress = settlesSmall ? 1 : 0;
+          activeState.progress =
+            activeState.direction > 0 ? (cur >= 0.25 ? 1 : 0) : (cur <= 0.75 ? 0 : 1);
           flush(true);
         }, Math.max(HEADER_SETTLE_IDLE_MS, 220));
       }
     }
   };
 
-  // Passive scroll events already align with display vsync (60/120Hz), and
-  // `target` is isolated to the 2-node GPU identity pill (never the transcript
-  // wrapper), so flushing directly gives 0ms thumb tracking with zero reflow.
+  // Passive scroll events already align with display vsync. Keep both writes in this frame.
   flush(false);
 }
 

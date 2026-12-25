@@ -412,25 +412,13 @@ async def manage_connector(
     reason: str = "",
     purpose: ConnectorPurpose = "default",
 ) -> dict[str, Any]:
-    """Open, sync, inspect, or stage disconnect/account-removal for a connector in Chat.
-
-    Supports operations:
-    - `connect`, `add_account`, `refresh`, `status`: inspect status and open inline setup card.
-    - `sync_now`: trigger an immediate reversible sync for a connected provider.
-    - `disconnect`, `remove_account`: confirmation-gated proposal (never silently disconnects).
-
-    For Plaid (`plaid`): call `manage_connector` when no bank is connected yet,
-    to add another bank (`operation="add_account"`), to trigger `sync_now`, or to
-    stage a confirmation-gated `disconnect` / `remove_account`. When Plaid is
-    already connected and the owner asks to inspect balances/accounts/holdings/loans/bills,
-    call `sync_plaid_connector` or `read_plaid_mirror` directly.
-    For Stripe paying setup (paying bills, subscriptions, or connecting a card/Link
-    payment method), pass `provider="stripe_paying"` or `provider="stripe", purpose="paying"`.
-    For Seller Payouts (receiving earnings from Data Marketplace requests), keep
-    `provider="stripe"` with `purpose="payouts"` or `"default"`.
-    Also handles Google Workspace (`drive`, `gmail`, `calendar`),
-    Google Contacts (`contacts`), Device Location (`location`), and `custom`, only when the owner
-    asked for a custom connection. For any other app call `inspect_private_connectors`.
+    """Open inline setup or inspect status (connect, add_account, refresh, status).
+    sync_now starts reversible sync. disconnect/remove_account stage review only.
+    For connected Plaid data use sync_plaid_connector or read_plaid_mirror.
+    Paying bills/cards/Link: stripe_paying or stripe with purpose="paying".
+    Seller payouts: stripe with purpose="payouts" or "default".
+    Supports drive, gmail, calendar, contacts, location and plaid. Use custom
+    only on explicit request. Check other apps with inspect_private_connectors.
     """
     normalized_provider = str(provider or "").strip().lower()
     normalized_op = str(operation or "connect").strip().lower()

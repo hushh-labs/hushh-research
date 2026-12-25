@@ -707,6 +707,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             ]
 
         if tool_name in _CONNECTOR_STATUS_TOOLS:
+            if tool_name == "inspect_private_connectors" and status == "curated_setup":
+                return []  # Curated OAuth lives in Connectors, never on a custom MCP card.
             if status in {"not_supported", "blocked"}:
                 return []  # Nothing to connect, so no card may ask the owner to.
             provider = _infer_provider_for_tool(tool_name, payload) or (
@@ -1009,10 +1011,18 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 else []
             )
             if valid_events:
+                # Multi-account listings discard identity after counting participating pairs.
+                count = (
+                    payload.get("schedule_conflict_count")
+                    if tool_name == "calendar_events"
+                    else None
+                )
+                if type(count) is not int or count < 0:
+                    count = len(clashes(valid_events))
                 return [
                     build_calendar_schedule_surface(
                         events=valid_events,
-                        conflict_count=len(clashes(valid_events)),
+                        conflict_count=count,
                         free_window_summary=str(payload.get("next_free_slot") or "") or None,
                     )
                 ]

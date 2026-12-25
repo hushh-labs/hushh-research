@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -32,21 +32,9 @@ _MAX_MAIL = 9
 _MAX_TASKS = 10
 _LIVE_QUERY = "in:inbox is:unread newer_than:3d -category:promotions -category:social"
 _LOST = frozenset({"connect_required", "reconnect_required", "permission_required"})
-_ANSWER_NEXT = (
-    "Open with one sentence on what matters most now. Then a numbered list of the three or four "
-    "most urgent things from calendar, mail, tasks, SAVED GOALS AND TASKS and what this chat left "
-    "open: a clash or the nearest deadline first. For each, one or two short sentences: what it is "
-    "with its time, person or deadline, why it matters, and the one thing you can do about it now. "
-    "Never add an item to fill the list, and never call something urgent that nothing here says is. "
-    "Use no note box, table or feature list. Say in one sentence which of calendar, mail or tasks "
-    "is marked not checked here, and mention nothing else as unchecked."
-)
-# Voice has no buttons, so only typed chat is asked for them, and as the last thing to do.
-_BUTTONS_NEXT = (
-    " Always finish with the next steps line, [[next: first | second | third]]: one button for "
-    "each item, in the same order, doing exactly what that item offers. Offer 'Show everything "
-    "you can do' only when nothing here needs them."
-)
+_CHANNEL = "Use the how-to-help skill for the day brief. "
+_TYPED = "Typed chat supports [[next: first | second | third]], one button for each item."
+_VOICE = "Spoken answers have no buttons or markup."
 
 
 def _zone(tool_context: ToolContext) -> ZoneInfo:
@@ -77,41 +65,63 @@ async def _source(name: str, read: Awaitable[dict[str, Any]]) -> dict[str, Any]:
         return _not_checked({})
 
 
-def _event_facts(events: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+def _all_day_start(event: dict[str, Any]) -> date | None:
+    start = event.get("start")
+    raw = start.get("date") if isinstance(start, dict) else None
+    try:
+        return date.fromisoformat(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return None
+
+
+def _event_facts(events: list[dict[str, Any]], now: datetime) -> tuple[list[dict[str, Any]], int]:
     from hushh_mcp.agents.calendar.open_times import guest_replies, spoken_time
     from hushh_mcp.services.calendar_event_facts import (
         clashes,
         event_span,
         own_reply,
         same_events_once,
-        takes_time,
     )
 
     zone = now.tzinfo
     ahead = [
         event
         for event in same_events_once(events)
-        if takes_time(event) and ((span := event_span(event)) is None or span[1] > now)
+        if (span := event_span(event)) is None or span[1] > now
     ]
     beside: dict[int, list[str]] = {}
     for one, other in clashes(ahead):
         beside.setdefault(id(one), []).append(_title(other))
         beside.setdefault(id(other), []).append(_title(one))
+
+    def begins(event: dict[str, Any]) -> datetime:
+        if span := event_span(event):
+            return span[0]
+        if day := _all_day_start(event):
+            return datetime.combine(day, time(), tzinfo=zone)
+        return datetime.max.replace(tzinfo=zone)
+
     rows = []
-    for event in sorted(ahead, key=lambda one: event_span(one) or (now, now))[:_MAX_EVENTS]:
+    for event in sorted(ahead, key=begins)[:_MAX_EVENTS]:
         span = event_span(event)
+        if span:
+            when = spoken_time(*span, zone, today=now.date())
+        elif day := _all_day_start(event):
+            when = f"{day.isoformat()}, all day"
+        else:
+            when = "time unavailable"
         declined = [who for who, reply in guest_replies(event).items() if reply == "declined"]
         rows.append(
             {
                 "title": _title(event),
-                "time": spoken_time(*span, zone, today=now.date()) if span else "all day",
+                "time": when,
                 **({"happening_now": True} if span and span[0] <= now else {}),
                 **({"same_time_as": beside[id(event)]} if id(event) in beside else {}),
                 **({"declined_by": declined[:3]} if declined else {}),
                 **({"waiting_for_your_reply": True} if own_reply(event) == "needsAction" else {}),
             }
         )
-    return rows
+    return rows, len(ahead) - len(rows)
 
 
 def _title(event: dict[str, Any]) -> str:
@@ -127,10 +137,22 @@ async def _calendar(tool_context: ToolContext, now: datetime) -> dict[str, Any]:
         return _not_checked(result)
     accounts = result.get("accounts") or ()
     lost = sum(one.get("status") == "unavailable" for one in accounts)
+    truncated = sum(one.get("status") == "partial" for one in accounts)
+    incomplete = bool(
+        lost
+        or truncated
+        or result.get("complete") is False
+        or result.get("coverage_complete") is False
+        or result.get("truncated") is True
+    )
+    events, omitted = _event_facts(result.get("events") or [], now)
     return {
-        "status": "partly_checked" if lost else "checked",
+        "status": "partly_checked" if incomplete or omitted else "checked",
         "covers": "now to the end of tomorrow",
-        "events": _event_facts(result.get("events") or [], now),
+        "events": events,
+        **({"provider_incomplete": True} if incomplete else {}),
+        **({"calendars_truncated": truncated} if truncated else {}),
+        **({"events_omitted": omitted} if omitted else {}),
         **({"calendars_not_checked": lost} if lost else {}),
     }
 
@@ -252,7 +274,7 @@ async def _tasks(tool_context: ToolContext) -> dict[str, Any]:
 
 
 async def read_my_day(tool_context: ToolContext) -> dict[str, Any]:
-    """Read all calendars, all mailboxes and open tasks together. Use it alone for "how can you
+    """Read all calendars, all mailboxes and open tasks together. Use it for "how can you
     help me today?", "what needs me?" or a day brief, never for one area or one lookup."""
     from hushh_mcp.agents.calendar.open_times import is_typed_chat
     from hushh_mcp.one_adk.account_status import missing_accounts
@@ -278,7 +300,7 @@ async def read_my_day(tool_context: ToolContext) -> dict[str, Any]:
         "calendar": {"status": "not_connected"},
         "mail": {"status": "not_connected"},
         **answers,
-        "next_step": _ANSWER_NEXT + (_BUTTONS_NEXT if is_typed_chat(tool_context) else ""),
+        "next_step": _CHANNEL + (_TYPED if is_typed_chat(tool_context) else _VOICE),
     }
 
 

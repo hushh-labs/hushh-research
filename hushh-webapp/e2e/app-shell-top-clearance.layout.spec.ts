@@ -447,11 +447,11 @@ async function sampleScreenshotColumn(
  * The top dissolve must read as a gradient, not a line. Sampled on the #ff00aa
  * probe from the screen edge to just past the dissolve's end:
  *   - the content only gets clearer (never a darker or paler band),
- *   - the 10% to 90% rise is spread over at least 48px, so no plateau and cliff,
+ *   - the 10% to 90% rise spans the expected portion of the feather,
  *   - it lands softly: the last 4px before fully clear carry at most 12% of
  *     the change.
  */
-function expectSmoothTail(hues: number[], label: string) {
+function expectSmoothTail(hues: number[], label: string, minimumRisePx = 48) {
   const detail = `${label} (${hues.join(",")})`;
   const steps = hues.slice(1).map((value, i) => value - hues[i]!);
   expect(Math.min(...steps), `${detail}: fades back again`).toBeGreaterThanOrEqual(-4);
@@ -461,7 +461,7 @@ function expectSmoothTail(hues: number[], label: string) {
   expect(total, `${detail}: no dissolve`).toBeGreaterThan(150);
   const at10 = hues.findIndex((value) => value >= low + total * 0.1);
   const at90 = hues.findIndex((value) => value >= low + total * 0.9);
-  expect(at90 - at10, `${detail}: 10-90% rise is a hard edge`).toBeGreaterThanOrEqual(48);
+  expect(at90 - at10, `${detail}: 10-90% rise is a hard edge`).toBeGreaterThanOrEqual(minimumRisePx);
   const clear = hues.findIndex((value) => value >= high - 1);
   expect(clear, `${detail}: never reaches clear content`).toBeGreaterThanOrEqual(4);
   expect(hues[clear]! - hues[clear - 4]!, `${detail}: lands on a line`).toBeLessThanOrEqual(total * 0.12);
@@ -617,8 +617,12 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
     }
   }
 
-  for (const profile of PROFILES) {
-    test(`Agent One Chat dim ends just below the compacted identity pill (${profile.name})`, async ({
+  for (const profile of [
+    ...PROFILES,
+    { name: "web narrow dark", htmlClass: "dark", topInsetPx: 0, width: 390 },
+    { name: "web wide light", htmlClass: "", topInsetPx: 0, width: 1280 },
+  ]) {
+    test(`Agent One Chat veil follows the identity pill through expansion (${profile.name})`, async ({
       page,
     }) => {
       const css = await buildStylesheet(CANDIDATES);
@@ -663,46 +667,15 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
       await page.goto(`file://${path.join(dir, "fixture.html")}`);
       await awaitProductFont(page);
 
-      // Publish the pill's layout box exactly as the app does, then compact the
-      // header as a scroll past the travel distance leaves it.
       const header = await page.$(".agent-chat-header");
       await page.evaluate(publishOneHeaderPillGeometry, header as unknown as HTMLElement);
-      const geometry = await page.evaluate(() => {
-        const headerEl = document.querySelector<HTMLElement>(".agent-chat-header")!;
-        const identity = headerEl.querySelector<HTMLElement>('[data-agent-chat-header-region="identity"]')!;
-        identity.style.setProperty("--one-header-compact", "1");
-        const pill = identity.querySelector<HTMLElement>("[data-agent-chat-identity-pill]")!;
-        const chatProbe = document.querySelector<HTMLElement>("[data-chat-probe]")!;
-        const before = getComputedStyle(headerEl, "::before");
-        return {
-          headerHeight: headerEl.getBoundingClientRect().height,
-          pillTop: headerEl.style.getPropertyValue("--one-header-pill-top"),
-          pillBottom: pill.getBoundingClientRect().bottom,
-          dimEnd: headerEl.getBoundingClientRect().top + parseFloat(before.height),
-          probeTop: chatProbe.getBoundingClientRect().top,
-        };
+      await page.evaluate(() => {
+        const section = document.querySelector<HTMLElement>('[data-one-chat-split-section="true"]')!;
+        const viewport = document.querySelector<HTMLElement>('[data-one-transcript-viewport="true"]')!;
+        const probe = document.querySelector<HTMLElement>("[data-chat-probe]")!;
+        viewport.scrollTop = Math.max(0, probe.getBoundingClientRect().top);
+        section.style.setProperty("--infinity-shell-top-edge", "1");
       });
-
-      const expectedBarHeight = profile.width >= 640 ? 63 : 56;
-      const expectedSafeTop = profile.htmlClass.includes("native-ios")
-        ? Math.max(64, profile.topInsetPx)
-        : profile.topInsetPx;
-      expect(geometry.pillTop).toMatch(/^\d+px$/);
-      // The chrome is the compacted pill (below the bar row), so the dim ends
-      // one feather past it, wherever the portrait's header box ends.
-      const chromeBottom = Math.max(expectedBarHeight + expectedSafeTop, geometry.pillBottom);
-      expect(geometry.dimEnd).toBeGreaterThan(geometry.pillBottom);
-      expect(geometry.dimEnd).toBeCloseTo(chromeBottom + topVeilFeather(chromeBottom), 0);
-
-      await page.evaluate(
-        ({ probeTop }) => {
-          const splitSection = document.querySelector<HTMLElement>('[data-one-chat-split-section="true"]')!;
-          const viewport = document.querySelector<HTMLElement>('[data-one-transcript-viewport="true"]')!;
-          viewport.scrollTop = Math.max(0, probeTop);
-          splitSection.style.setProperty("--infinity-shell-top-edge", "1");
-        },
-        { probeTop: geometry.probeTop },
-      );
       // The veil fades in over 180ms; sample only once it has settled.
       await expect
         .poll(() =>
@@ -712,21 +685,37 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
         )
         .toBe("1");
 
-      // Sample beside the centered pill, over the scrolled probe.
+      const expectedBarHeight = profile.width >= 640 ? 63 : 56;
+      const expectedSafeTop = profile.htmlClass.includes("native-ios")
+        ? Math.max(64, profile.topInsetPx)
+        : profile.topInsetPx;
       const sampleX = Math.round(profile.width * 0.12);
-      const topEdgeRgb = await sampleScreenshotPixel(page, sampleX, 6);
-      expect(hue(topEdgeRgb)).toBeGreaterThan(6);
-      expect(hue(topEdgeRgb)).toBeLessThan(48);
+      let previous = 0;
+      for (const progress of [1, 0.5, 0]) {
+        const geometry = await page.evaluate((compact) => {
+          const header = document.querySelector<HTMLElement>(".agent-chat-header")!;
+          const identity = header.querySelector<HTMLElement>('[data-agent-chat-header-region="identity"]')!;
+          const pill = identity.querySelector<HTMLElement>("[data-agent-chat-identity-pill]")!;
+          for (const node of [header, identity]) node.style.setProperty("--one-header-compact", String(compact));
+          return {
+            pillTop: header.style.getPropertyValue("--one-header-pill-top"),
+            pillBottom: pill.getBoundingClientRect().bottom,
+            dimEnd: header.getBoundingClientRect().top + parseFloat(getComputedStyle(header, "::before").height),
+          };
+        }, progress);
+        expect(geometry.pillTop).toMatch(/^\d+px$/);
+        const chromeBottom = Math.max(expectedBarHeight + expectedSafeTop, geometry.pillBottom);
+        expect(geometry.dimEnd).toBeCloseTo(chromeBottom + 44, 0);
+        expect(geometry.dimEnd).toBeGreaterThan(previous);
+        previous = geometry.dimEnd;
 
-      // No plateau: content beside the pill's bottom is clearer, then eases out with no line.
-      const underPillRgb = await sampleScreenshotPixel(page, sampleX, Math.round(chromeBottom - 4));
-      expect(hue(underPillRgb)).toBeGreaterThan(hue(topEdgeRgb) + 20);
-      expectSmoothTail(
-        await sampleScreenshotColumn(page, sampleX, 6, geometry.dimEnd + 2),
-        `chat ${profile.name}`,
-      );
-
-      const belowDimRgb = await sampleScreenshotPixel(page, sampleX, geometry.dimEnd + 4);
+        // The magenta probe must be hidden all the way down to the live pill.
+        const hues = await sampleScreenshotColumn(page, sampleX, 6, geometry.dimEnd + 2);
+        expect(Math.max(...hues.slice(0, Math.floor(chromeBottom) - 6))).toBeLessThan(6);
+        // The centered header has a shorter 44px feather than the shared app bar.
+        expectSmoothTail(hues, `chat ${profile.name} at ${progress}`, 28);
+      }
+      const belowDimRgb = await sampleScreenshotPixel(page, sampleX, previous + 4);
       expect(belowDimRgb[0]).toBeGreaterThan(245);
       expect(belowDimRgb[1]).toBeLessThan(15);
       expect(belowDimRgb[2]).toBeGreaterThan(160);

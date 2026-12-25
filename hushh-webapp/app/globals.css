@@ -13152,30 +13152,36 @@ html.native-android [data-agent-settled-row="true"] {
   --top-veil-surface: var(--one-chat-canvas, var(--app-layout-surface));
 }
 
-/* Centered One portrait: once scrolled, the identity pill lifts into the bar
- * row, so the chrome ends at the compacted pill's bottom. The pill's
- * transform-free layout box (--one-header-pill-top/-height) is measured by
- * publishOneHeaderPillGeometry; the lift and scale are the same tokens the
- * compaction transform uses. Unmeasured, it falls back to the bar row. */
+/* During an idle snap the identity animates its transform. Interpolate the
+ * veil's progress on the same spring, keeping scroll frames instantaneous. */
+@property --one-header-compact {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+.agent-chat-header[data-one-centered-header="true"]:has(> [data-one-header-settling="true"]) {
+  transition: --one-header-compact var(--morphy-spring-route-pop-duration) var(--morphy-spring-route-pop-ease);
+}
+
+/* publishOneHeaderPillGeometry measures the untransformed box. Mirror the
+ * top-origin translation and scale, falling back to the safe bar before measurement. */
 [data-one-chat-split-section="true"] > .agent-chat-header[data-one-centered-header="true"]::before {
   --top-veil-chrome-bottom: max(
     calc(var(--agent-chat-header-safe-top, 0px) + var(--one-chat-top-bar-height, 56px)),
     calc(
-      var(--one-header-pill-top, 0px) - var(--one-header-pill-lift, 0px) +
-        var(--one-header-pill-height, 0px) * var(--one-header-pill-compact-scale, 1)
+      var(--one-header-pill-top, 0px) - var(--one-header-pill-lift, 0px) * var(--one-header-compact, 0) +
+        var(--one-header-pill-height, 0px) * (1 - (1 - var(--one-header-pill-compact-scale, 1)) * var(--one-header-compact, 0))
     )
   );
   /* The pill floats over the reading column, so a line passing behind it would show on
    * both sides with its middle covered. The canvas holds to the pill's bottom, then
    * dissolves over a shorter feather. The neutral dim is the shared one. */
   --top-veil-feather: 44px;
+  --top-veil-matte-color: var(--top-veil-surface);
   background:
     linear-gradient(
       to bottom,
-      var(--top-veil-matte-color) 0%,
-      color-mix(in srgb, var(--top-veil-matte-color) 98%, transparent)
-        calc(var(--top-veil-chrome-bottom) * 0.7),
-      color-mix(in srgb, var(--top-veil-matte-color) 92%, transparent) var(--top-veil-chrome-bottom),
+      var(--top-veil-matte-color) 0% var(--top-veil-chrome-bottom),
       color-mix(in srgb, var(--top-veil-matte-color) 72%, transparent)
         calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.2),
       color-mix(in srgb, var(--top-veil-matte-color) 44%, transparent)

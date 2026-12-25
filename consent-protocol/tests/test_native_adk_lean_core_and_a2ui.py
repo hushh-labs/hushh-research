@@ -517,8 +517,8 @@ def test_calendar_datetime_dict_formatting_everyday_persona() -> None:
 
     evening = [
         meeting("Bug review", "19:00", "21:30"),
-        meeting("Growth sync", "23:00", "23:30"),
-        meeting("Growth sync", "23:00", "23:30", account_id="work"),
+        meeting("Growth sync", "23:00", "23:30", ical_uid="shared"),
+        meeting("Growth sync", "23:00", "23:30", ical_uid="shared", account_id="work"),
         meeting("Focus", "21:30", "22:00", self_response_status="declined"),
         meeting("Dinner", "21:30", "22:30"),
         {"title": "Trip", "start": {"date": "2026-12-24"}, "end": {"date": "2026-12-27"}},

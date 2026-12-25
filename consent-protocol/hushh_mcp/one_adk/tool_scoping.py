@@ -511,6 +511,7 @@ SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
     ),
     "gmail-correspondence": ("gmail_read",),
     "goals-and-schedules": ("planning_goals", "planning_schedules"),
+    "how-to-help": ("my_day",),
     "location-and-safety": ("location",),
     "vault-memory-and-secrets": ("memory", "settings"),
 }
@@ -722,12 +723,10 @@ CONNECTOR_FRONT_DOORS: dict[str, tuple[str, ...]] = {
 }
 
 
-# A tool from outside the connector that answers its most common dead end: when someone's
-# calendar is private, the next step is to ask them for their free times. The day brief
-# reads both, so either one brings it.
+# A private calendar can require an immediate request for the guest's free times.
+# The cross-provider day brief belongs to One's how-to-help skill instead.
 CONNECTOR_COMPANIONS: dict[str, tuple[str, ...]] = {
-    "calendar": ("propose_information_request", "read_my_day"),
-    "gmail": ("read_my_day",),
+    "calendar": ("propose_information_request",),
 }
 
 

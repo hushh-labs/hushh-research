@@ -30,9 +30,10 @@ _WHEN_MISSING = (
     "line out and shows its Connect button, and only their tap connects it:\n"
     "[[connect: gmail | calendar]]"
 )
-# One look reads every calendar, every mailbox and the tasks, and says how to answer from
-# them, so the guide itself is needed only for named areas or the full list.
-_GUIDE_WITH_A_DAY = "\n\nAsked how to help: read_my_day. An area or all: load skill 'how-to-help'."
+# Load presentation guidance only on demand. A named area needs no day-wide read.
+_GUIDE_WITH_A_DAY = (
+    "\n\nAsked how to help: load skill 'how-to-help'. For a day brief only, use read_my_day."
+)
 # With neither calendar nor mail there is nothing to read, so a tool would only add a wait to
 # what is often a new owner's first question.
 _GUIDE_WITHOUT_A_DAY = (

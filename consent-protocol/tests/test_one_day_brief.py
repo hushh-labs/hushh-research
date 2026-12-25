@@ -38,9 +38,9 @@ def day(monkeypatch):
     ]
     events = [
         event("Finished", -2, -1),
-        event("Launch review", 0.5, 1.5, attendees=guests),
+        event("Launch review", 0.5, 1.5, ical_uid="shared", attendees=guests),
         # The same meeting on the owner's second calendar is one meeting.
-        event("Launch review", 0.5, 1.5),
+        event("Launch review", 0.5, 1.5, ical_uid="shared"),
         event("Growth sync (host kim@vendor.example)", 1, 2, self_response_status="needsAction"),
         event("Not going", 1, 2, self_response_status="declined"),
     ]

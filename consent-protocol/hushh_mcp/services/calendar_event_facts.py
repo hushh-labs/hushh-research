@@ -49,24 +49,44 @@ def takes_time(event: dict[str, Any]) -> bool:
     )
 
 
+def _occurrence(event: dict[str, Any]) -> tuple[Any, ...] | None:
+    # A series shares its UID. A moved instance keeps its original start.
+    start = event.get("original_start_time") or event.get("start") or event.get("start_at")
+    when = _instant(start)
+    day = start.get("date") if isinstance(start, dict) else None
+    if not when and not (isinstance(day, str) and day):
+        return None
+    uid = event.get("ical_uid")
+    if isinstance(uid, str) and uid.strip():
+        return ("uid", uid, when or day)
+    # Provider IDs are local to a calendar, unlike an iCalendar UID.
+    identifier = event.get("id") or event.get("event_id")
+    account = event.get("account_id")
+    calendar = event.get("calendar_id") or "primary"
+    if all(isinstance(v, str) and v.strip() for v in (account, calendar, identifier)):
+        return ("id", account, calendar, identifier, when or day)
+    return None
+
+
 def same_events_once(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One meeting read from two of the owner's calendars is one meeting."""
-    once: dict[Any, dict[str, Any]] = {}
+    """Keep participating occurrences, including every row whose identity is uncertain."""
+    seen = set()
+    kept = []
     for event in events:
-        if isinstance(event, dict):
-            title = str(event.get("title") or event.get("summary") or "").casefold().strip()
-            when = event_span(event) or (str(event.get("start")), str(event.get("end")))
-            once.setdefault((title, *when), event)
-    return list(once.values())
+        if not isinstance(event, dict) or not takes_time(event):
+            continue
+        key = _occurrence(event)
+        if key is not None:
+            if key in seen:
+                continue
+            seen.add(key)
+        kept.append(event)
+    return kept
 
 
 def clashes(events: Iterable[dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     """Every pair of the owner's timed events that run at the same time."""
-    timed = [
-        (span, event)
-        for event in same_events_once(events)
-        if takes_time(event) and (span := event_span(event))
-    ]
+    timed = [(span, event) for event in same_events_once(events) if (span := event_span(event))]
     rows = sorted(timed, key=lambda row: row[0])
     return [
         (one, other)
