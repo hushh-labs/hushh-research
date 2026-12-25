@@ -412,8 +412,8 @@ test.describe("Agent Chat: which agent is answering", () => {
   test("a single cloud choice still lets an unlinked owner reach Puppy and return", async ({ page }) => {
     await openFixture(page, { ...SINGLE_MODEL, unlinked: true }, 390);
     await page.getByRole("combobox").click();
-    const puppy = page.getByRole("option", { name: /Puppy One/ });
-    await expect(puppy).toContainText(/Pair device/i);
+    const puppy = page.getByRole("option", { name: /Connect your Puppy/ });
+    await expect(puppy).toContainText("Not paired");
     await puppy.click();
     await expect(page.getByTestId("agent-name")).toHaveText("Puppy One");
     await switchTo(page, "one");

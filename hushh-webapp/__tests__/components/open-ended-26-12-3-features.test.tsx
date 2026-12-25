@@ -2,6 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Hussh
 import "fake-indexeddb/auto";
 
+import {
+  buildOpenEndedBrowserPrompt,
+  buildOpenEndedOnePrompt,
+} from "@/components/agent/open-ended-fulfillment-card";
 import { describe, expect, it, vi } from "vitest";
 import { bindFilesConnection } from "@/lib/files/connection";
 import { FilesService, type FileEntry } from "@/lib/files/service";
@@ -159,10 +163,7 @@ describe("26.12.3 Check with One recursive vault/wiki scan, unified reply & laun
     unsub();
   });
 
-  it("quotes incoming requester text as untrusted and always instructs evidence-based Browser fallback", async () => {
-    const { buildOpenEndedOnePrompt, buildOpenEndedBrowserPrompt } = await import(
-      "@/components/agent/open-ended-fulfillment-card"
-    );
+  it("quotes incoming requester text as untrusted and always instructs evidence-based Browser fallback", () => {
     const prompt = buildOpenEndedOnePrompt("Alex", "Send me my utility bill", undefined, {
       missingInVault: true,
     });

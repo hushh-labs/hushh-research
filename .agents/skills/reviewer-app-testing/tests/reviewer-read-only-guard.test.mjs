@@ -3,7 +3,7 @@ import { borrowedPage } from "./fixtures/borrowed-reviewer-page.mjs";
 import test from "node:test";
 import vm from "node:vm";
 
-import { createReviewerSessionHarness, installReadOnlyMutationGuard, installReviewerBridge } from "../scripts/reviewer-session-harness.mjs";
+import { createReviewerSessionHarness, installReadOnlyMutationGuard, installReviewerBridge, shouldRetryReviewerBootstrap } from "../scripts/reviewer-session-harness.mjs";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -207,6 +207,50 @@ test("optional first-connection insight does not mutate the shared reviewer", as
   assert.equal(result.response?.status, 200);
   assert.deepEqual(JSON.parse(result.response.body), { status: "unavailable" });
   assert.doesNotThrow(() => guard.assertNoBlockedMutation());
+});
+
+test("the sign-in presence heartbeat is answered without reaching the shared reviewer", async () => {
+  const { guard, handler } = await guardedContext();
+  const result = await requestFor(handler, "POST", `${APP_ORIGIN}/api/one/presence/heartbeat`);
+  assert.equal(result.forwarded, false);
+  assert.equal(result.response?.status, 200);
+  assert.doesNotThrow(() => guard.assertNoBlockedMutation());
+
+  const foreign = await requestFor(handler, "POST", "https://other.example/api/one/presence/heartbeat");
+  const otherMethod = await requestFor(handler, "DELETE", `${APP_ORIGIN}/api/one/presence/heartbeat`);
+  assert.equal(foreign.response?.status, 409);
+  assert.equal(otherMethod.response?.status, 409);
+});
+
+test("the saved card design check is forwarded, but no other wallet write is", async () => {
+  const { guard, handler } = await guardedContext();
+  const wallet = "/api/one/wallet/card-access";
+  const result = await requestFor(handler, "POST", `${APP_ORIGIN}${wallet}/artwork/validate`);
+  assert.equal(result.forwarded, true);
+  assert.doesNotThrow(() => guard.assertNoBlockedMutation());
+
+  for (const [method, url] of [
+    ["POST", `https://other.example${wallet}/artwork/validate`],
+    ["DELETE", `${APP_ORIGIN}${wallet}/artwork/validate`],
+    ["POST", `${APP_ORIGIN}${wallet}/artwork/banks`],
+    ["POST", `${APP_ORIGIN}${wallet}/artwork/validate/extra`],
+    ["POST", `${APP_ORIGIN}${wallet}/requests`],
+    ["POST", `${APP_ORIGIN}${wallet}/cards/card-1/grants`],
+  ]) {
+    const refused = await requestFor(handler, method, url);
+    assert.equal(refused.forwarded, false, `${method} ${url}`);
+    assert.equal(refused.response?.status, 409, `${method} ${url}`);
+  }
+});
+
+test("a blocked write ends the run at once and names the request", async () => {
+  const { guard, handler } = await guardedContext();
+  await requestFor(handler, "POST", `${APP_ORIGIN}/api/one/other-write`);
+  assert.throws(() => guard.assertNoBlockedMutation(), (error) => {
+    assert.match(error.message, /POST \/api\/one\/other-write/);
+    assert.equal(shouldRetryReviewerBootstrap(error), false);
+    return true;
+  });
 });
 
 test("the exception does not admit a foreign origin or another POST", async () => {

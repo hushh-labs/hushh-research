@@ -847,6 +847,40 @@ class ExactUatAttemptTest(unittest.TestCase):
             subject.verify_attempt(api, candidate, base, 123, 1)
         runs.pop()
 
+    def test_merged_preflight_job_qualifies_only_with_both_named_verdicts(self):
+        candidate, base = "a" * 40, "b" * 40
+        run, check = _attempt_run(candidate), _attempt_check(candidate)
+        split = _attempt_jobs(candidate, base)
+
+        def merged(conclusion="success", steps=subject.PREFLIGHT_CHECKS_STEPS, outcome="success", extra=()):
+            jobs = [job for job in split if job["name"] not in subject.SPLIT_PREFLIGHT_JOBS]
+            template = next(job for job in split if job["name"] == "Governance")
+            return [*jobs, {
+                **template, "name": subject.PREFLIGHT_CHECKS_JOB, "conclusion": conclusion,
+                "steps": [{"name": name, "conclusion": outcome} for name in steps],
+            }, *extra]
+
+        def verify(jobs):
+            return subject.verify_attempt(_AttemptAPI(run, jobs, [run], check), candidate, base, 123, 1)
+
+        # Both layouts qualify, so either side of the change can release first.
+        self.assertEqual(verify(split)["run_attempt"], 1)
+        self.assertEqual(verify(merged())["run_attempt"], 1)
+        failed_scan = {**next(job for job in split if job["name"] == "Secret Scan"), "conclusion": "failure"}
+        for refused in (
+            merged(conclusion="failure"),
+            merged(conclusion="skipped"),
+            merged(steps=()),
+            merged(steps=subject.PREFLIGHT_CHECKS_STEPS[:1]),
+            merged(steps=subject.PREFLIGHT_CHECKS_STEPS[1:]),
+            merged(outcome="skipped"),
+            merged(extra=(failed_scan,)),
+            [job for job in merged() if job["name"] != subject.PREFLIGHT_CHECKS_JOB],
+            [job for job in merged() if job["name"] != "Governance"],
+        ):
+            with self.assertRaises(subject.Refused):
+                verify(refused)
+
     def test_historical_predecessor_keeps_pinned_integrity_without_electing_other_runs(self):
         candidate, base, tree = "a" * 40, "b" * 40, "e" * 40
         run = _attempt_run(candidate)

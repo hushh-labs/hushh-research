@@ -84,7 +84,7 @@
   font-size: var(--one-type-action-size);
   font-weight: 600;
   cursor: pointer;
-  transition: opacity 120ms ease;
+  transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
 }
 .send { min-width: 112px; padding-inline: 20px; background: var(--app-accent); color: var(--app-accent-fg, #fff); }
 .danger:first-child { margin-inline-start: -8px; }

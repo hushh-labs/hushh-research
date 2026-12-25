@@ -48,6 +48,7 @@
 
 - [docs/development/README.md](docs/development/README.md): Development hub
 - [docs/development/guides/getting-started.md](docs/development/guides/getting-started.md): Local bootstrap and prerequisites
+- [docs/development/worktree-and-dependency-hygiene.md](docs/development/worktree-and-dependency-hygiene.md): Local disk, worktree and shared dependency care
 - [docs/development/repository-map.md](docs/development/repository-map.md): Monorepo package layout
 - [docs/development/contracts/api-contracts.md](docs/development/contracts/api-contracts.md): Backend and proxy API contracts
 - [docs/development/contracts/api-route-catalog.md](docs/development/contracts/api-route-catalog.md): Complete route-by-route backend API inventory

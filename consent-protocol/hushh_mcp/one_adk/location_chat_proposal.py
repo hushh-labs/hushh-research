@@ -907,8 +907,8 @@ def _has_conflicting_private_pin_sibling(
     """Detect a parallel nearby_check_in + private static_pin share_live split in the same turn.
 
     Inspects only the model's structured tool-call arguments in the active ADK invocation
-    (never raw user prose heuristics). Genuine compound prompts that combine live sharing
-    (share_mode != 'static_pin') with nearby_check_in remain unaffected.
+    (never raw user prose heuristics). Explicit private terms apply to the entire batch,
+    even when neither a note nor a venue was supplied.
     """
     invocation = getattr(tool_context, "_invocation_context", None)
     session = getattr(invocation, "session", None)
@@ -918,18 +918,25 @@ def _has_conflicting_private_pin_sibling(
     )
     if not events or not inv_id:
         return False
-    for event in events:
+    for event in reversed(events):
         if getattr(event, "invocation_id", None) != inv_id or getattr(event, "partial", False):
             continue
         get_calls = getattr(event, "get_function_calls", None)
         calls = get_calls() if callable(get_calls) else ()
-        for call in calls or ():
+        if not calls:
+            continue
+        for call in calls:
             if getattr(call, "name", None) != TOOL_NAME:
                 continue
             args = getattr(call, "args", None)
             if not isinstance(args, dict):
                 continue
-            if args.get("action") not in {"share_live", "share_private"}:
+            sibling_action = args.get("action")
+            if not isinstance(sibling_action, str):
+                continue
+            if args.get("terms_check") == "private_check_in":
+                return True
+            if sibling_action not in {"share_live", "share_private"}:
                 continue
             if args.get("share_mode") != "static_pin":
                 continue
@@ -939,6 +946,8 @@ def _has_conflicting_private_pin_sibling(
             )
             if has_private_target and has_note_or_place:
                 return True
+        # Earlier tool batches in this invocation are not siblings.
+        break
     return False
 
 

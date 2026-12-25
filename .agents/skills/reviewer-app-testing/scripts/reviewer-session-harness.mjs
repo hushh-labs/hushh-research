@@ -132,6 +132,27 @@ export async function installReadOnlyMutationGuard(context, {
       });
       return;
     }
+    // Every signed-in page reports presence, which writes last-seen and time
+    // zone and restarts win-back. The app ignores the reply, so answer it here:
+    // forwarding would change the shared reviewer, refusing would end the run.
+    if (method === "POST" && pathname === "/api/one/presence/heartbeat" &&
+      new URL(request.url()).origin === appOrigin) {
+      suppressedAnalytics += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ status: "suppressed" }),
+      });
+      return;
+    }
+    // Wallet re-checks saved card designs on open. The handler compares the ids
+    // with a catalog file and stores nothing. Forward it so the page is real.
+    // Exact path only: sibling wallet POST routes do write.
+    if (method === "POST" && pathname === "/api/one/wallet/card-access/artwork/validate" &&
+      new URL(request.url()).origin === appOrigin) {
+      await route.continue();
+      return;
+    }
     // Preparation sends source text for authorized processing but cannot save
     // Memory. Grant only this exact method/path/origin, not a mutation bypass.
     const memoryPreparation = allowMemoryPreparation && method === "POST" &&
@@ -209,9 +230,13 @@ export async function installReadOnlyMutationGuard(context, {
     suppressedAnalyticsRequests() { return suppressedAnalytics; },
     assertNoBlockedMutation() {
       if (blockedMutations.length === 0) return;
-      throw new Error(
+      const error = new Error(
         `Read-only reviewer rehearsal blocked state-changing request(s): ${blockedMutations.join(", ")}. Fix the app's test/read-only posture or use an isolated fixture with explicit mutation authority.`,
       );
+      // The app sends the same request on every attempt. Stop at once and name
+      // it, instead of signing in again and reporting only a failed bootstrap.
+      error.code = "REVIEWER_TERMINAL_BOOTSTRAP";
+      throw error;
     },
     policy: admitMutation ? "bounded_mutation" : allowMemoryPreparation ? "preparation_only" : "read_only",
   };

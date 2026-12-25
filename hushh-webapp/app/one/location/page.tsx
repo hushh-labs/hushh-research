@@ -3034,7 +3034,8 @@ export function OneLocationAgentPageContent({
     [auth.userId, markExplicitLocationActivationAndSync, updateLocationWorkspace],
   );
   useEffect(() => {
-    if (!myLocationPoint) {
+    // Setup owns its own preview. Do not resolve a held workspace point behind it.
+    if (locationOnboardingGate !== "hidden" || !myLocationPoint) {
       myLocationGeocodeKeyRef.current = null;
       setMyLocationAddress(null);
       return;
@@ -3064,7 +3065,7 @@ export function OneLocationAgentPageContent({
     return () => {
       cancelled = true;
     };
-  }, [auth.userId, myLocationPoint, vaultOwnerToken]);
+  }, [auth.userId, locationOnboardingGate, myLocationPoint, vaultOwnerToken]);
   const clearMyLocationPreview = useCallback(() => {
     updateLocationWorkspace((current) => ({
       ...current,
@@ -4930,7 +4931,7 @@ export function OneLocationAgentPageContent({
         // nothing: this is the case that produced most of the noise, because
         // a device that declines one reading is routine and the owner has
         // nothing to do about it.
-        const held = denied || options?.requireMeasurement ? null : heldFix();
+        const held = rawDenied || options?.requireMeasurement ? null : heldFix();
         if (held) {
           if (shouldCapturePoint && !options?.isStale?.()) {
             activateMyLocation(held);
@@ -4938,7 +4939,7 @@ export function OneLocationAgentPageContent({
           return { ready: true, point: held, origin: "restored" };
         }
 
-        const failure: LocationFailure = denied
+        const failure: LocationFailure = rawDenied
           ? "denied"
           : locationBlockReason(nextPermission)
             ? "blocked"

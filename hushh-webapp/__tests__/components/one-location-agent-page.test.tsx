@@ -5555,6 +5555,42 @@ describe("OneLocationAgentPage", () => {
     expect(screen.queryByText("Workspace state unavailable")).toBeNull();
   });
 
+  it.each([
+    ["LocationPermissionDeniedError", false],
+    ["TimeoutError", true],
+  ] as const)("handles %s during passive setup capture with a prior point", async (name, reuse) => {
+    const { writeLocationWorkspaceMemory } = await import("@/lib/one-location/location-workspace-memory");
+    const onboarding = await import("@/components/one-location/onboarding/one-location-onboarding-flow");
+    const point = { latitude: 12, longitude: 34, capturedAt: new Date().toISOString(), sourcePlatform: "web" as const };
+    writeLocationWorkspaceMemory("user_a", { myLocationPoint: point, decryptedPoints: {} });
+    mockGetPermissionState.mockResolvedValue({ state: "prompt", precise: null, background: "foreground-only", locationServicesEnabled: true });
+    mockCaptureCurrentPosition.mockRejectedValue(Object.assign(new Error("Capture failed"), { name }));
+
+    // Drive the page callback directly so no child retry can mask a failed entry.
+    const flow = vi.spyOn(onboarding, "OneLocationOnboardingFlow").mockImplementation(() => <></>);
+    try {
+      render(<OneLocationAgentPage mode="setup" />);
+      await waitFor(() => expect(flow.mock.lastCall?.[0].onPrepareLocation).toBeDefined());
+      const prepare = flow.mock.lastCall![0].onPrepareLocation!;
+      flow.mockClear();
+      let accepted: boolean | undefined;
+      await act(async () => { accepted = await prepare("entry"); });
+      expect(mockCaptureCurrentPosition).toHaveBeenCalled();
+      expect(accepted).toBe(reuse);
+      const previews = flow.mock.calls.flatMap(([props]) => props.place?.mapInitial ?? []);
+      if (reuse) {
+        expect(previews).toContainEqual(expect.objectContaining(point));
+        expect(mockReverseGeocode).toHaveBeenCalledTimes(1);
+        expect(mockReverseGeocode).toHaveBeenCalledWith(expect.objectContaining({ lat: 12, lng: 34 }));
+      } else {
+        expect(previews).toHaveLength(0);
+        expect(mockReverseGeocode).not.toHaveBeenCalled();
+      }
+    } finally {
+      flow.mockRestore();
+    }
+  });
+
   it("keeps pre-vault setup from staging a place the person did not save", async () => {
     mockUseVault.mockReturnValue({ isVaultUnlocked: false, vaultKey: null, vaultOwnerToken: null });
     render(<OneLocationAgentPage mode="setup" />);
