@@ -412,7 +412,7 @@ def _from_service(reading: Reading) -> bool:
 
 
 _NOT_A_NAME = re.compile(
-    r"^the |(?<=\w) (?:technologies|receipts?|orders?|support|team|online|payments?|billing)\b"
+    r"^the |(?<=\w) (?:technologies|receipts?|orders?|support|team|online|payments?|billing|co|company)\b"
 )
 
 

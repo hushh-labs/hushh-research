@@ -151,7 +151,16 @@ _IF = re.compile(r"\bif\b[^.\n]{0,200}", re.I)
 _NEXT_CHARGE = re.compile(
     r"\b(?:recurring|subscription|renew\w*|starting)\b[^!?]{0,120}?\bwill be charged\b", re.I
 )
-_CHARGED_LATER = r"(?:\b(?:will|shall|going to)|['’]ll) (?:\w+ )?(?:charged?|bill(?:ed)?|debit(?:ed)?)\b(?! (?:as|an?)\b)"
+_CHARGED_LATER = (
+    r"(?:\b(?:will|shall|going to)|['’]ll) (?:(?!not\b|never\b)\w+ )?"
+    r"(?:charged?|bill(?:ed)?|debit(?:ed)?)\b"
+)
+# Small print on how a charge looks or repeats, which says nothing about this one.
+_SMALL_PRINT = re.compile(
+    r"^ (?:as|an?|in (?:usd|eur|gbp|cad|aud|us dollars))\b"
+    r"|\b(?:again|monthly|yearly|annually|each|every)\b(?!.*\b(?:start\w*|begin\w*|first|after|on)\b)",
+    re.I,
+)
 _AHEAD = re.compile(
     _CHARGED_LATER + r"|\bwill (?:be|renew|auto\S*)\b|\bupcoming\b|\brenews\b"
     r"|\bnext (?:charge|payment|billing|bill|renewal)\b",
@@ -239,7 +248,10 @@ def _without_ahead(body: str) -> str:
 def is_charged_later(evidence: dict[str, Any]) -> bool:
     """The email says that the charge is still to come, and nothing else in it says that it was paid."""
     subject, body = evidence["subject"], evidence["email_body"]
-    if not re.search(_CHARGED_LATER, _IF.sub("", body), re.I):
+    later = re.finditer(
+        _CHARGED_LATER + r"((?:[^.!?\n]|[.!?](?=\S)){0,120})", _IF.sub("", body), re.I
+    )
+    if all(_SMALL_PRINT.search(match[1]) for match in later):
         return False
     so_far = f"{subject} {_without_ahead(body)}"
     return not (_SETTLED.search(so_far) or _PAID_WORDS.search(so_far))

@@ -966,7 +966,8 @@ def test_two_shops_at_one_price_in_one_hour_are_two_purchases():
     flowers = _mail("Your receipt from Oak Lane Flowers", "Oak Lane Flowers", "Order number: OL-88213\nTotal: $20.00\nPaid via PayPal")  # fmt: skip
     _, alike = _sum(flowers, _by_paypal("Oak Lane Auto", "OA-55190"))
     assert alike["counted"] == 2 and sum(Decimal(row["amount"]) for row in alike["net"]) == 40
-    assert _sum(flowers, _by_paypal("Oak Lane Flowers", "PP-70001"))[1]["counted"] == 1
+    for name in ("Oak Lane Flowers", "Oak Lane Flowers Co"):
+        assert _sum(flowers, _by_paypal(name, "PP-70001"))[1]["counted"] == 1
     # The same sale, told by the shop and by the service.
     assert _sum(oak, _by_paypal("Oak Lane", "OL-88213"))[1]["counted"] == 1
     assert _sum(oak, _by_paypal("Oak Lane", "PP-70001"))[1]["counted"] == 1
@@ -1004,6 +1005,8 @@ def test_a_card_named_for_a_later_charge_is_not_a_payment(subject, body):
         "Your Visa is going to be charged $20.00 on Feb 3.",
         "Order number: OL-88213\nTotal: $20.00\nYou'll be charged $20.00 to your Visa on Feb 3.",
         "Order number: OL-88213\nTotal: $20.00\nYou will be billed on Feb 3. Visa 1111",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be billed $20.00 monthly starting Feb 3.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be billed in 3 days.",
     ],
 )
 def test_an_order_does_not_prove_a_charge_that_comes_later(subject, later):
@@ -1015,6 +1018,11 @@ def test_an_order_does_not_prove_a_charge_that_comes_later(subject, later):
     [
         "Your card will be billed as OAKLANE.",
         "Paid with Visa 1111. You'll be charged again on Feb 3.",
+        "We will not charge you again for this order.",
+        "We'll never charge you hidden fees.",
+        "Your statement will show this; you will be billed in USD.",
+        "Your subscription will renew monthly. You will be billed monthly until you cancel.",
+        "Visa ending 1111 $20.00\nYou will be billed $20.00 each month until you cancel.",
     ],
 )
 def test_small_print_about_charges_does_not_hide_an_order(note):
