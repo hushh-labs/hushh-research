@@ -1019,3 +1019,10 @@ def test_a_refund_that_was_denied_changes_nothing(denied):
 def test_a_refund_policy_does_not_hide_a_refund_that_was_made(policy):
     made = _mail("Your refund from Oak Lane", "Oak Lane", f"We've issued a refund of $20.00. Shipping {policy}.")  # fmt: skip
     assert _sum(made)[0] == {"$": "-20.00"}
+
+
+@pytest.mark.parametrize("subject", ["Your subscription", "Your receipt", "Order confirmed"])
+@pytest.mark.parametrize("before", ["", "Your payment was received. "])
+def test_an_amount_that_is_only_a_later_charge_is_not_counted(subject, before):
+    body = f"{before}Upcoming charge: $20.00 to your Visa on Feb 3."
+    assert _sum(_mail(subject, "Notely", body))[0] == {}

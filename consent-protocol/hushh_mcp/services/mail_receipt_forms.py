@@ -264,6 +264,8 @@ def _paid_or_ordered(evidence: dict[str, Any], one: tuple[Decimal, str], flat: s
         return "receipt"
     if _NEXT_CHARGE.search(flat):
         return None  # Only the next charge is certain.
+    if one not in {read_money(match) for match in _ANY_MONEY.finditer(f"{subject} {so_far}")}:
+        return None  # The amount is only that of a later charge.
     if _PAID_WORDS.search(f"{subject} {flat}") and (
         not re.search(r"\breceived your\b|\bpayment\b", subject, re.I)
         or re.search(r"\breceipt\b", subject, re.I)
