@@ -102,23 +102,30 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       const strip = page.getByRole("radiogroup", { name: "Memory sections" });
       expect((await strip.boundingBox())!.height).toBeGreaterThanOrEqual(35.5);
       for (const tab of [files, vault]) await expectInsideViewport(page, tab);
-      // The first screen is the owner's real memory: core files, then only the
-      // folders that hold a page. No placeholder folder may come back.
+      // The first screen is Muse's folder layout, then the owner's core files.
       const rows = page.getByTestId("memory-files-list").getByRole("button");
       expect(await rows.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")))).toEqual([
-        "Open memory.md", "Open identity.md", "Open soul.md", "Open folder career", "Open folder preferences",
+        ...["agents", "assets", "channels", "config", "data", "docs", "dreams", "hooks", "memory", "subscriptions", "user", "workspace"]
+          .map((name) => `Open folder ${name}`),
+        "Open memory.md", "Open identity.md", "Open soul.md",
       ]);
       for (const row of await rows.all()) {
         expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         await expectInsideViewport(page, row);
       }
-      await expect(page.getByText(/One adds files|Nothing here yet/)).toHaveCount(0);
       const memoryFile = page.getByRole("button", { name: "Open memory.md" });
       await expect(memoryFile).toContainText(/Markdown · [\d.]+ (B|KB) · Updated/);
       await expectNoSidewaysScroll(page);
       await page.screenshot({ path: testInfo.outputPath(`1-files-${device}-${theme}.png`), fullPage: true });
 
-      // Every folder shown opens onto a file.
+      // An empty v1 folder says One fills it.
+      await page.getByRole("button", { name: "Open folder dreams" }).click();
+      await expect(page.getByTestId("memory-folder-empty")).toContainText("One adds files to this folder as it learns about you.");
+      await expectNoSidewaysScroll(page);
+      await page.getByTestId("memory-files-back").click();
+
+      // memory/ holds the owner's real page groups.
+      await page.getByRole("button", { name: "Open folder memory" }).click();
       await page.getByRole("button", { name: "Open folder career" }).click();
       await expect(page.getByRole("button", { name: "Open career.md" })).toBeVisible();
       // Back and the folder path meet the 44px touch target.
@@ -130,6 +137,7 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expect(memoryFile).toBeVisible();
 
       // A long name stays on one line.
+      await page.getByRole("button", { name: "Open folder memory" }).click();
       await page.getByRole("button", { name: "Open folder preferences" }).click();
       await page.screenshot({ path: testInfo.outputPath(`2-memory-folder-${device}-${theme}.png`), fullPage: true });
       const longRow = page.getByRole("button", { name: /^Open a-very-long-synthetic-page-name/ });
@@ -138,7 +146,7 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expectNoSidewaysScroll(page);
       await longRow.click();
       await expect(page.locator("body")).toHaveAttribute("data-last-push", /\/one\/files\?folder=personal-wiki&doc=a-very-long/);
-      await page.getByTestId("memory-files-back").click();
+      await page.getByRole("button", { name: "Files", exact: true }).click();
       await expect(memoryFile).toBeVisible();
 
       // The options menu sits in the top bar, holds only More, and stays on screen.

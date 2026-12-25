@@ -115,6 +115,7 @@ export function FilesWorkspace({
   onLinkCleared?: () => void;
 } = {}) {
   const routeFolder = initialFolder ?? null;
+  const openedAsWiki = routeFolder === "personal-wiki";
   const routeDoc = initialDoc ?? null;
   const routePage = initialPage ?? null;
 
@@ -782,6 +783,10 @@ export function FilesWorkspace({
                   </div>
                 </div>
               ) : null}
+              {/* Opened as the Personal wiki (Memory → More, chat links), the
+                  wiki stands alone: Memory's own Files tab already lists the
+                  owner's files, so there is no Files / Personal wiki switch. */}
+              {openedAsWiki ? null : (
               <TopBarRouteExtension width="agent">
               <div
                 data-testid="files-section-switcher"
@@ -819,6 +824,7 @@ export function FilesWorkspace({
                 ) : null}
               </div>
               </TopBarRouteExtension>
+              )}
               {!inWikiFolder ? (
               <FilesToolbar
                 hideSearch
