@@ -31,3 +31,6 @@
 @media (max-width: 360px) {
   .banner { grid-template-columns: 60px minmax(0,1fr) auto; padding-right: 8px; }
 }
+.count { position: relative; min-height: 32px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 34%, transparent); text-underline-offset: 4px; cursor: pointer; }
+.count::after { content: ""; position: absolute; inset: -6px -4px; }
+.count:hover { text-decoration-color: currentColor; }

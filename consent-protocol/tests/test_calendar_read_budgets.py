@@ -17,7 +17,7 @@ from api.middlewares.rate_limit import (
     RateLimits,
     consume_shared_rate_limit_budget,
     limiter,
-    person_read_budget,
+    person_budget,
 )
 from api.routes.one import calendar_email_followups, calendar_workspace, pod_calendar_meetings
 from hushh_mcp.services.owner_placement_guard import (
@@ -48,7 +48,7 @@ def test_budget_is_per_person_and_answers_429_in_the_calendar_shape() -> None:
     app = FastAPI()
     calls: list[str] = []
 
-    @app.post("/read", dependencies=[Depends(person_read_budget("t-read", "2/minute", _signed_in))])
+    @app.post("/read", dependencies=[Depends(person_budget("t-read", "2/minute", _signed_in))])
     def read(person: str = Depends(_signed_in)) -> dict[str, str]:
         calls.append(person)
         return {"person": person}

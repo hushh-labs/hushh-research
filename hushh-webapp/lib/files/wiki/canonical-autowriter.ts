@@ -41,7 +41,7 @@ export interface CanonicalWikiBatchResult {
 export const WIKI_AUTOWRITER_MIN_CONFIDENCE = 0.72;
 
 const EXPLICIT_REMEMBER_CUE =
-  /\b(remember\s+(that|this|i|my)|save\s+(that|this)\s+to\s+(my\s+)?(memory|wiki|notes)|keep\s+in\s+mind|note\s+that\s+i|always\s+prefer)\b/i;
+  /\b(remember\s+(that|this|i|my)|save\s+(that|this)\s+to\s+(my\s+)?(memory|wiki|notes)|keep\s+in\s+mind|note\s+that\s+i)\b/i;
 
 /** Detects when the owner explicitly asks One to persist a fact immediately. */
 export function hasExplicitMemoryAsk(text: string): boolean {
