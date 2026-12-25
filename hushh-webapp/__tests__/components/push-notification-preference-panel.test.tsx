@@ -2,12 +2,23 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PushNotificationPreferencePanel } from "@/components/account/push-notification-preference-panel";
 
+type MockPromptModel = {
+  permission: "default" | "granted" | "denied";
+  quietNative: boolean;
+  alarmPermissionNeeded: boolean;
+  enable: ReturnType<typeof vi.fn>;
+  isRetryingPushRegistration: boolean;
+  isRequestingPermission: boolean;
+  message: string;
+  actionLabel: string;
+} | null;
+
 const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   update: vi.fn(),
-  retry: vi.fn(),
+  enable: vi.fn(),
   toastError: vi.fn(),
-  deliveryMode: "push_active",
+  pushPrompt: null as MockPromptModel,
 }));
 
 vi.mock("@capacitor/core", async (importOriginal) => {
@@ -30,13 +41,8 @@ vi.mock("@/hooks/use-auth", () => ({
   }),
 }));
 
-vi.mock("@/components/consent/notification-provider", () => ({
-  useConsentNotificationState: () => ({
-    deliveryMode: mocks.deliveryMode,
-    deliveryDetail: null,
-    retryPushRegistration: mocks.retry,
-    isRetryingPushRegistration: false,
-  }),
+vi.mock("@/components/feed/feed-push-prompt", () => ({
+  useFeedPushPrompt: () => mocks.pushPrompt,
 }));
 
 vi.mock("@/lib/services/push-notification-preference-service", () => ({
@@ -78,14 +84,17 @@ const BASE_PREF = {
 
 describe("PushNotificationPreferencePanel", () => {
   beforeEach(() => {
-    mocks.deliveryMode = "push_active";
+    mocks.pushPrompt = null;
     mocks.read.mockReset().mockResolvedValue(BASE_PREF);
     mocks.update.mockReset().mockResolvedValue({
       ...BASE_PREF,
+      messagesAndRequestsEnabled: false,
+      agentActivityEnabled: false,
       dailyBriefEnabled: false,
+      nudgesAndUnfinishedWorkEnabled: false,
       revision: 2,
     });
-    mocks.retry.mockReset();
+    mocks.enable.mockReset().mockResolvedValue(undefined);
     mocks.toastError.mockReset();
   });
 
@@ -93,7 +102,7 @@ describe("PushNotificationPreferencePanel", () => {
     cleanup();
   });
 
-  it("renders active devices, 5 switches, searchable timezone combobox, and flips optimistically on Frame 1", async () => {
+  it("renders exactly one unified Push notifications switch and flips all categories optimistically on Frame 1", async () => {
     let resolveUpdate: ((val: typeof BASE_PREF) => void) | undefined;
     mocks.update.mockImplementation(
       () =>
@@ -104,68 +113,120 @@ describe("PushNotificationPreferencePanel", () => {
 
     render(<PushNotificationPreferencePanel />);
 
-    expect(await screen.findByText(/Active on 2 devices \(iOS, Web\)/)).toBeInTheDocument();
-    const dailySwitch = screen.getByRole("switch", { name: "Daily briefs and check-ins" });
-    expect(dailySwitch).toBeChecked();
+    const pushSwitch = await screen.findByRole("switch", { name: "Push notifications" });
+    expect(screen.getAllByRole("switch")).toHaveLength(1);
+    expect(screen.getAllByTestId("settings-row")).toHaveLength(1);
+    expect(pushSwitch).toBeChecked();
 
     // Frame-1 0ms optimistic flip while PATCH is still in-flight (never disabled)
-    fireEvent.click(dailySwitch);
-    expect(dailySwitch).not.toBeChecked();
-    expect(dailySwitch).not.toBeDisabled();
+    fireEvent.click(pushSwitch);
+    expect(pushSwitch).not.toBeChecked();
+    expect(pushSwitch).not.toBeDisabled();
     expect(screen.queryByText(/Saving/i)).toBeNull();
 
-    resolveUpdate?.({ ...BASE_PREF, dailyBriefEnabled: false, revision: 2 });
-    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+    resolveUpdate?.({
+      ...BASE_PREF,
+      messagesAndRequestsEnabled: false,
+      agentActivityEnabled: false,
+      dailyBriefEnabled: false,
+      nudgesAndUnfinishedWorkEnabled: false,
+      revision: 2,
+    });
+    await waitFor(() =>
+      expect(mocks.update).toHaveBeenCalledWith(
+        "owner-push-ui-1",
+        expect.any(Function),
+        expect.objectContaining({
+          messagesAndRequestsEnabled: false,
+          agentActivityEnabled: false,
+          dailyBriefEnabled: false,
+          nudgesAndUnfinishedWorkEnabled: false,
+          expectedRevision: 1,
+        }),
+      ),
+    );
     expect(mocks.toastError).not.toHaveBeenCalled();
+  });
 
-    // Searchable timezone combobox is present (zero raw <select>)
-    const tzInput = screen.getByLabelText("Search notification time zone");
-    expect(tzInput).toBeInTheDocument();
-    expect(document.querySelector("select")).toBeNull();
+  it("enables all categories and triggers OS permission prompt in one tap when notifications are not yet allowed", async () => {
+    mocks.pushPrompt = {
+      permission: "default",
+      quietNative: false,
+      alarmPermissionNeeded: false,
+      enable: mocks.enable,
+      isRetryingPushRegistration: false,
+      isRequestingPermission: false,
+      message: "Notifications are off.",
+      actionLabel: "Turn on",
+    };
+    mocks.read.mockResolvedValueOnce({
+      ...BASE_PREF,
+      dailyBriefEnabled: false,
+      nudgesAndUnfinishedWorkEnabled: false,
+    });
+    mocks.update.mockResolvedValueOnce({
+      ...BASE_PREF,
+      revision: 2,
+    });
+
+    render(<PushNotificationPreferencePanel />);
+
+    const pushSwitch = await screen.findByRole("switch", { name: "Push notifications" });
+    expect(screen.getAllByTestId("settings-row")).toHaveLength(1);
+    expect(pushSwitch).not.toBeChecked();
+
+    fireEvent.click(pushSwitch);
+
+    await waitFor(() =>
+      expect(mocks.update).toHaveBeenCalledWith(
+        "owner-push-ui-1",
+        expect.any(Function),
+        expect.objectContaining({
+          messagesAndRequestsEnabled: true,
+          agentActivityEnabled: true,
+          dailyBriefEnabled: true,
+          nudgesAndUnfinishedWorkEnabled: true,
+          quietHoursEnabled: true,
+          expectedRevision: 1,
+        }),
+      ),
+    );
+    expect(mocks.enable).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a single Open settings action when notifications are blocked in OS or browser settings", async () => {
+    mocks.pushPrompt = {
+      permission: "denied",
+      quietNative: false,
+      alarmPermissionNeeded: false,
+      enable: mocks.enable,
+      isRetryingPushRegistration: false,
+      isRequestingPermission: false,
+      message: "Notifications are off in device settings.",
+      actionLabel: "Open settings",
+    };
+
+    render(<PushNotificationPreferencePanel />);
+
+    const openBtn = await screen.findByRole("button", { name: "Open settings" });
+    expect(screen.getAllByTestId("settings-row")).toHaveLength(1);
+    expect(screen.queryByRole("switch")).toBeNull();
+
+    fireEvent.click(openBtn);
+    expect(mocks.enable).toHaveBeenCalledTimes(1);
   });
 
   it("rolls back cleanly and shows an error toast if saving fails", async () => {
     mocks.update.mockRejectedValueOnce(new Error("network_down"));
 
     render(<PushNotificationPreferencePanel />);
-    const quietSwitch = await screen.findByRole("switch", { name: "Quiet hours" });
-    expect(quietSwitch).toBeChecked();
+    const pushSwitch = await screen.findByRole("switch", { name: "Push notifications" });
+    expect(pushSwitch).toBeChecked();
 
-    fireEvent.click(quietSwitch);
-    expect(quietSwitch).not.toBeChecked();
+    fireEvent.click(pushSwitch);
+    expect(pushSwitch).not.toBeChecked();
 
-    await waitFor(() => expect(quietSwitch).toBeChecked());
+    await waitFor(() => expect(pushSwitch).toBeChecked());
     expect(mocks.toastError).toHaveBeenCalledWith("Couldn't save your notification setting.");
-  });
-
-  it("hides the duplicate Device alerts row when showDeviceStatusRow is false and matches spaced city queries like New York", async () => {
-    mocks.update.mockResolvedValueOnce({
-      ...BASE_PREF,
-      timeZone: "America/New_York",
-      timeZoneSource: "user_override" as const,
-      revision: 2,
-    });
-
-    render(<PushNotificationPreferencePanel showDeviceStatusRow={false} />);
-
-    expect(await screen.findByRole("switch", { name: "Daily briefs and check-ins" })).toBeChecked();
-    expect(screen.queryByText("Device alerts")).toBeNull();
-
-    const tzTrigger = screen.getByRole("combobox", { name: "Search notification time zone" });
-    fireEvent.click(tzTrigger);
-    const searchbox = await screen.findByRole("searchbox");
-    fireEvent.change(searchbox, { target: { value: "New York" } });
-
-    const nyOption = await screen.findByRole("option", { name: "Eastern Time (America/New_York)" });
-    expect(nyOption).toBeInTheDocument();
-    fireEvent.click(nyOption);
-
-    await waitFor(() =>
-      expect(mocks.update).toHaveBeenCalledWith(
-        "owner-push-ui-1",
-        expect.any(Function),
-        expect.objectContaining({ timeZone: "America/New_York" }),
-      ),
-    );
   });
 });
