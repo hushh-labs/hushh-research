@@ -2672,10 +2672,11 @@ export function NearbyCheckInSheet({
           onPointerDownOutside={(event) => event.preventDefault()}
           // Stop short of the map header and nearby legend pill instead of the
           // default 85dvh. With the scrim gone the controls behind are live
-          // again, so the sheet must not cover them: 9.75rem clears the 56px
-          // control row + 16px gap + nearby search-area legend pill (~52px)
-          // plus top safe area, leaving a visible strip of map between the
-          // pill and sheet. Phone-only; the md rail sets max-h-none.
+          // again, so the sheet must not cover them: max(1rem, safe-top) + 11rem
+          // clears the 56px control row + 16px gap + every legend state (up to
+          // 80px in the checked-in summary / 76px in 3-line venue focus) with at
+          // least 24px of breathing room on both web (safe-top=0) and notched
+          // phones. Phone-only; the md rail sets max-h-none.
           //
           // The desktop rail width comes from the shared constant so the browser
           // contract that asserts the map keeps the majority of the viewport is
@@ -2685,7 +2686,7 @@ export function NearbyCheckInSheet({
               "--check-in-rail-width": `${CHECK_IN_PANEL_DESKTOP_WIDTH_REM}rem`,
             } as CSSProperties
           }
-          className={cn(sheetStyles.rail, "max-h-[calc(100dvh-env(safe-area-inset-top)-9.75rem-var(--kb-height,0px))] md:inset-y-0 md:left-auto md:right-0 md:h-full md:max-h-none md:w-[var(--check-in-rail-width)] md:border-l md:border-t-0 md:data-[state=closed]:slide-out-to-right md:data-[state=open]:slide-in-from-right", portalContainer && cn(sheetStyles.framedRail, "absolute max-h-[calc(100%-9.75rem-var(--kb-height,0px))] md:max-h-none"))}
+          className={cn(sheetStyles.rail, "max-h-[calc(100dvh-max(1rem,env(safe-area-inset-top))-11rem-var(--kb-height,0px))] md:inset-y-0 md:left-auto md:right-0 md:h-full md:max-h-none md:w-[var(--check-in-rail-width)] md:border-l md:border-t-0 md:data-[state=closed]:slide-out-to-right md:data-[state=open]:slide-in-from-right", portalContainer && cn(sheetStyles.framedRail, "absolute max-h-[calc(100%-12rem-var(--kb-height,0px))] md:max-h-none"))}
           data-testid="one-location-nearby-check-in-sheet"
           data-one-location-nearby-check-in-sheet=""
           aria-describedby={undefined}
