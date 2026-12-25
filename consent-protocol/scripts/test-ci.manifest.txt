@@ -2027,3 +2027,6 @@ tests/test_one_prompt_budget.py
 tests/test_one_tool_next_steps.py
 tests/test_people_fuzzy_match_and_attendee_freebusy.py
 tests/test_wave6_nse_quotes_and_compound_location.py
+
+# One skill budgets and the distinction between reminders and scheduled runs.
+tests/test_memory_ryow_and_tasks_reminders.py
