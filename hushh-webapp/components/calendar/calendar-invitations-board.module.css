@@ -212,7 +212,7 @@
 }
 .card .decision { display: grid; gap: 10px; padding: 16px 20px; }
 /* The banner's count points at the invitations it counts, as the Schedule's does at meetings. */
-.card[data-flash] { animation: flashInvitation 1.5s ease; }
+.card[data-flash] { animation: flashInvitation 1.5s var(--morphy-spring-default-ease); }
 @keyframes flashInvitation { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 20%, 70% { box-shadow: 0 0 0 4px #f5b301; } }
 
 /* The offer column has one width and sits between equal sides when the card is wide, so it is at the

@@ -256,6 +256,8 @@ async function offerPrivately(ctx: ReplyContext, plan: EmailPlan, body: string):
   return { ...result, ...await sendMail(ctx, mail) };
 }
 
+const sameWords = (text: string) => text.trim().replace(/\s+/g, " ");
+
 /** Shared: an edited offer is reviewed again so exactly that text goes out; the hub adds the proposed time itself. */
 async function sendOfferShared(ctx: ReplyContext, plan: EmailPlan, body: string): Promise<CalendarAttendanceResult> {
   let review = plan.review!;
@@ -271,6 +273,9 @@ async function sendOfferShared(ctx: ReplyContext, plan: EmailPlan, body: string)
     });
     if (review.recipient?.toLowerCase() !== plan.draft.recipient.toLowerCase()) throw new GoogleCalendarError("The organizer changed while the email was edited. Nothing was sent.", "calendar_event_changed", 409);
     if (review.conflicts?.length || review.unchecked_calendars?.length) throw new GoogleCalendarError("That time is no longer free on every calendar. Choose another time. Nothing was sent.", "calendar_hold_conflict", 409);
+    // Only the note above the proposed time and the closing name can be carried to the hub. An edit anywhere else
+    // would be dropped from the email, so it is refused: what goes out is what the owner approved, or nothing.
+    if (body.includes(PROPOSED) && sameWords(review.message ?? "") !== sameWords(body)) throw new GoogleCalendarError("Change only the words above the proposed time, or the name under Best regards. Nothing was sent.", "calendar_message_changed", 409);
   }
   return confirmReview(ctx, review, "workspace");
 }
