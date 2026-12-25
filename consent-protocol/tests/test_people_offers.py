@@ -387,8 +387,12 @@ def test_a_reference_opens_only_for_its_owner_chat_and_time():
     ):
         with pytest.raises(ConnectRefError):
             open_connect_person(sealed, **{"now": now, **wrong})
+    # Swap a middle character for a different one. The last ones can already match,
+    # or hold only padding bits, and then nothing was altered.
+    middle = len(sealed) // 2
+    altered = sealed[:middle] + ("A" if sealed[middle] != "A" else "B") + sealed[middle + 1 :]
     with pytest.raises(ConnectRefError):
-        open_connect_person(sealed[:-2] + "xx", owner="owner", chat=CHAT, now=now)
+        open_connect_person(altered, owner="owner", chat=CHAT, now=now)
 
 
 class Hub:
