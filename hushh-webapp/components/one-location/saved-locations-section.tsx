@@ -117,11 +117,14 @@ export function SavedLocationsSection({
   onNativeBack,
   initialPlaceDraft,
   initialDeletePlaceLabel,
+  deleteWithoutAsking = false,
 }: {
   nativeActive?: boolean;
   onNativeBack?: () => void;
   initialPlaceDraft?: SavedLocationInitialDraft;
   initialDeletePlaceLabel?: string;
+  /** The owner asked One to delete this place. It still asks unless exactly one place has that name. */
+  deleteWithoutAsking?: boolean;
 } = {}) {
   const [nativePage, setNativePage] = useState(0);
   const { userId } = useAuth();
@@ -178,6 +181,7 @@ export function SavedLocationsSection({
   const [editingLocation, setEditingLocation] = useState<SavedLocation | null>(
     null,
   );
+  const handleRemoveRef = useRef<(id: string) => Promise<void>>(async () => undefined);
   const [pendingDeleteLocation, setPendingDeleteLocation] =
     useState<SavedLocation | null>(null);
   const consumedDeleteLabelRef = useRef<string | null>(null);
@@ -673,13 +677,18 @@ export function SavedLocationsSection({
         norm(loc.label) === needle ||
         norm(loc.placeName || loc.label).includes(needle),
     );
-    if (hit) {
+    const named = locations.filter(
+      (loc) => norm(loc.placeName || loc.label) === needle || norm(loc.label) === needle,
+    );
+    if (deleteWithoutAsking && named.length === 1) {
+      void handleRemoveRef.current(named[0]!.id);
+    } else if (hit) {
       setExpandedId(hit.id);
       setPendingDeleteLocation(hit);
     } else {
       toast.info(`No saved place named “${rawTarget}” was found.`);
     }
-  }, [hasVaultAccess, initialDeletePlaceLabel, loadedUserId, loading, locations, userId]);
+  }, [deleteWithoutAsking, hasVaultAccess, initialDeletePlaceLabel, loadedUserId, loading, locations, userId]);
 
   useEffect(() => {
     if (!userId || !hasVaultAccess || !vaultOwnerToken || !initialPlaceDraft) return;
@@ -929,6 +938,7 @@ export function SavedLocationsSection({
     },
     [isCurrentVaultSession, removingId, userId, vaultKey, vaultOwnerToken],
   );
+  useEffect(() => { handleRemoveRef.current = handleRemove; }, [handleRemove]);
 
   const handleFavorite = async (location: SavedLocation) => {
     if (!hasVaultAccess || !userId || !vaultKey || !vaultOwnerToken || favoritingId) return;

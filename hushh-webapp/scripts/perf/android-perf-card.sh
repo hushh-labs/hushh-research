@@ -25,7 +25,8 @@
 # (default tmp/perf/android-<timestamp>), PERF_SKIP_BUILD=1 (reuse the last
 # web export, sync and APK), PERF_SECTION=feed|kai|location|all|hold (hold: one launch, one unlock, then the app stays
 # unlocked in front for PERF_HOLD_MINUTES, default 20, as one continuous session),
-# PERF_THIRD_PARTY=1 (also flick Threads and X, gfxinfo only), ADB.
+# PERF_THIRD_PARTY=1 (also flick Threads and X, gfxinfo only),
+# PERF_SURFACE=IPHONE|ANDROID|SIMULATOR|BROWSER to resolve surface credentials, ADB.
 #
 # The passphrase comes from the env resolver (REVIEWER_VAULT_PASSPHRASE) and
 # reaches the phone only on a command line built by a script (`am start
@@ -34,6 +35,10 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+# Hardware mode attaches only. Dispatch before any build, sign-in or install.
+if [[ "${PERF_SECTION:-}" == hardware || "$#" -gt 0 ]]; then
+  exec node scripts/perf/hardware-sweep.mjs android "$@"
+fi
 WEB_DIR="$(pwd)"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 OUT_DIR="${PERF_OUT_DIR:-$WEB_DIR/tmp/perf/android-$STAMP}"
@@ -83,7 +88,11 @@ if [[ "$ready" != "1" ]]; then
 fi
 
 REVIEWER_UID=""
-eval "$(node scripts/testing/export-reviewer-test-env.mjs)"
+if [[ -n "${PERF_SURFACE:-}" ]]; then
+  eval "$(node scripts/testing/export-reviewer-test-env.mjs --surface "$PERF_SURFACE")"
+else
+  eval "$(node scripts/testing/export-reviewer-test-env.mjs)"
+fi
 if [[ -z "${REVIEWER_VAULT_PASSPHRASE:-}" ]]; then
   echo "Reviewer passphrase did not resolve (REVIEWER_VAULT_PASSPHRASE)." >&2
   exit 1
@@ -229,7 +238,7 @@ if [[ "$ATTACHED" == "1" ]]; then
   PLAID_BANKS_ARG="${PLAID_BANKS:-Platypus OAuth Bank,First Gingham Credit Union}"
   for attempt in 1 2; do
     # Written per attempt: a first attempt may already have consumed it.
-    printf '%s' "$REVIEWER_VAULT_PASSPHRASE" \
+    printf '%s' "${HUSHH_UI_TEST_REVIEWER_VAULT_PASSPHRASE:-$REVIEWER_VAULT_PASSPHRASE}" \
       | "$ADB" -s "$ANDROID_SERIAL" shell "umask 077; cat > $PASSPHRASE_DEVICE_FILE"
     # Only the file's path is on the command line (see PASSPHRASE_DEVICE_FILE).
     "$ADB" -s "$ANDROID_SERIAL" shell am instrument -w -r \
@@ -297,11 +306,14 @@ set -e
 # ---- the passphrase must not be anywhere in what we keep ----
 for f in "$OUT_DIR"/*.log(N) "$OUT_DIR"/probe/*.json(N) "$OUT_DIR"/gfx/*(N); do
   [[ -f "$f" ]] || continue
-  if grep -q -F -- "$REVIEWER_VAULT_PASSPHRASE" "$f"; then
-    echo "$f contained the vault passphrase; removing it." >&2
-    rm -f "$f"
-    TEST_STATUS=1
-  fi
+  for secret in "${REVIEWER_VAULT_PASSPHRASE:-}" "${HUSHH_UI_TEST_REVIEWER_VAULT_PASSPHRASE:-}"; do
+    if [[ -n "$secret" ]] && grep -q -F -- "$secret" "$f"; then
+      echo "$f contained the vault passphrase; removing it." >&2
+      rm -f "$f"
+      TEST_STATUS=1
+      break
+    fi
+  done
 done
 
 if [[ "$SECTION" == "plaid-vault" ]]; then

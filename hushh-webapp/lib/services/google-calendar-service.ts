@@ -443,7 +443,7 @@ export class GoogleCalendarService {
       body: JSON.stringify({ user_id: userId, account_id: accountId }),
     });
     if (!response.ok)
-      throw await calendarError(response, "Unable to disconnect Calendar.");
+      throw await calendarError(response, "Unable to disconnect Google Calendar.");
     const status = await response.json() as GoogleCalendarStatus;
     if (status.accounts?.some(account => account.account_id === accountId && account.connected)) throw new GoogleCalendarError("Calendar disconnection could not be verified.", null, 502);
     if (!status.accounts && status.connected !== false) throw new GoogleCalendarError("Calendar disconnection could not be verified.", null, 502);

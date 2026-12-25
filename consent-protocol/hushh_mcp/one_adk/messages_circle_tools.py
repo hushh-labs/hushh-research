@@ -25,6 +25,7 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.approval_policy import always_allowed, approval_note
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.runtime_settings import pod_mode
@@ -604,7 +605,7 @@ async def propose_send_message(
     """Stage a confirmation-gated One Direct Message proposal without sending or using email.
 
     Always routes through One Direct Messages (never falls back to Gmail or asks for an
-    email address). Nothing is sent until the owner explicitly taps Confirm.
+    email address). Nothing is sent until the owner approves it.
     """
     owner, err = _admit_owner(tool_context)
     if err is not None or owner is None:
@@ -731,6 +732,11 @@ async def propose_send_message(
             "recipientPersonRef": resolved_person_ref,
             "recipientName": resolved_name,
             "body": clean_body,
+            **(
+                {"alwaysAllowed": True}
+                if always_allowed(tool_context, "messages.send_direct")
+                else {}
+            ),
             "needsConfirmation": True,
             "confirmLabel": "Send message",
         },
@@ -752,7 +758,7 @@ async def propose_send_message(
         "directive": directive,
         "message": (
             f"Ready to send your One direct message to {resolved_name}. "
-            "Review and tap Send message to confirm; nothing has been sent yet."
+            f"{approval_note('messages.send_direct', 'Send message')} Nothing has been sent yet."
         ),
     }
 
@@ -804,12 +810,22 @@ async def propose_send_circle_message(
         resolved_circle_name = matched["name"]
         member_count = len(matched["members"])
         member_names = [m["displayName"] for m in matched["members"] if not m.get("isSelf")]
-        if (
-            not isinstance(resolved_circle_id, str)
-            or not resolved_circle_id.strip()
-            or not member_names
-        ):
+        if not isinstance(resolved_circle_id, str) or not resolved_circle_id.strip():
             raise ValueError("circle audience unavailable")
+        if not member_names:
+            return {
+                "status": "unavailable",
+                "code": "CIRCLE_EMPTY",
+                "circle_id": resolved_circle_id,
+                "circle_name": resolved_circle_name,
+                "member_count": member_count,
+                "sent": False,
+                "add_members_url": "/one/connect?tab=circles",
+                "message": (
+                    f"{resolved_circle_name} doesn't have any other members yet, so no message was sent. "
+                    "Add members to this circle in Circles (/one/connect?tab=circles) first, then try again."
+                ),
+            }
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "messages_circle_tools.propose_send_circle_message_failed error=%s", type(exc).__name__
@@ -854,7 +870,8 @@ async def propose_send_circle_message(
         "directive": directive,
         "message": (
             f"Ready to post your message to the {resolved_circle_name} circle. "
-            "Review and confirm before sending; nothing has been posted yet."
+            f"{approval_note('circle_chat.send', f'Send to {resolved_circle_name}')} "
+            "Nothing has been posted yet."
         ),
     }
 

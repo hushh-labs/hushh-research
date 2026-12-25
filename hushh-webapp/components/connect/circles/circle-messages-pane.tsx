@@ -1,5 +1,6 @@
 "use client";
 
+import { VAULT_UNLOCK_TITLE, vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CircleChatService, type CircleChatSession } from "@/lib/services/circle-chat-service";
 import Link from "next/link";
@@ -145,16 +146,16 @@ const CircleInboxRow = memo(function CircleInboxRow({
       </div>
       <DropdownMenuContent align="end" data-one-type-scale="16-14-12" data-messages-type-scale>
         {!archived ? (
-          <DropdownMenuItem disabled={disabled} onSelect={onTogglePin}>
+          <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={disabled} onSelect={onTogglePin}>
             {pinned ? <PinOff className="size-4" aria-hidden="true" /> : <Pin className="size-4" aria-hidden="true" />}
             {pinned ? "Unpin circle" : "Pin circle"}
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuItem disabled={disabled} onSelect={onToggleArchive}>
+        <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={disabled} onSelect={onToggleArchive}>
           {archived ? <ArchiveRestore className="size-4" aria-hidden="true" /> : <Archive className="size-4" aria-hidden="true" />}
           {archived ? "Unarchive circle" : "Archive circle"}
         </DropdownMenuItem>
-        <DropdownMenuItem variant="destructive" disabled={disabled} onSelect={onRequestRetire}>
+        <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" variant="destructive" disabled={disabled} onSelect={onRequestRetire}>
           {isOwner ? <Trash2 className="size-4" aria-hidden="true" /> : <LogOut className="size-4" aria-hidden="true" />}
           {isOwner ? "Delete circle" : "Leave circle"}
         </DropdownMenuItem>
@@ -511,8 +512,8 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
       ) : null}
       {!token || !vault?.vaultKey ? <div className={styles.empty}>
         <Lock aria-hidden="true" className="size-7" />
-        <p>Unlock One to view your circles.</p>
-        {user ? <button type="button" className={quietStyles.action} onClick={() => setUnlockOpen(true)}>Unlock One</button> : null}
+        <p>{vaultUnlockPrompt("to view your circles.")}</p>
+        {user ? <button type="button" className={quietStyles.action} onClick={() => setUnlockOpen(true)}>{VAULT_UNLOCK_TITLE}</button> : null}
       </div> : null}
       {token && vaultKey && !error && (!directoryReady || loading) && !circles.length ? <p role="status" className={styles.notice}>Loading circles…</p> : null}
       {error ? <div role="alert" className={styles.empty}>
@@ -670,7 +671,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
         open={unlockOpen}
         onOpenChange={setUnlockOpen}
         onSuccess={() => setUnlockOpen(false)}
-        title="Unlock One"
+        title={VAULT_UNLOCK_TITLE}
         description="Unlock your vault to view and message your circles."
       />
     ) : null}

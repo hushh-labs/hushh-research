@@ -374,6 +374,8 @@ await emit(
     embeddedPng: trimmedMark,
   }),
 );
+// Link previews (iMessage, WhatsApp, X) expect a 1200x630 image.
+await emit("public/brand/share-card.png", await opaqueIcon(1200, 630, 320, 343));
 await emit("public/hushh_icon.png", await opaqueIcon(256, 256, 140, 146));
 
 await emit("app/apple-icon.png", await opaqueIcon(180, 180, 98, 103));
@@ -756,6 +758,89 @@ for (const [path, width, height, markSize, dark] of androidSplashes) {
     ),
   );
 }
+
+// Aspect-ratio-proof Android launch splash assets:
+// Instead of stretching a full-screen raster PNG (FIT_XY) across tall 9:20
+// phones, foldables, tablets, and split-screen windows, render a solid
+// day/night background color with a centered 120dp square mark drawable
+// (and an Android 12+ 288dp safe-zone layer-list icon).
+const androidSplashMarks = [
+  ["drawable/splash_mark.png", 120],
+  ["drawable-ldpi/splash_mark.png", 90],
+  ["drawable-mdpi/splash_mark.png", 120],
+  ["drawable-hdpi/splash_mark.png", 180],
+  ["drawable-xhdpi/splash_mark.png", 240],
+  ["drawable-xxhdpi/splash_mark.png", 360],
+  ["drawable-xxxhdpi/splash_mark.png", 480],
+];
+for (const [path, size] of androidSplashMarks) {
+  const markHeight = size;
+  const markWidth = Math.round(
+    (trimmedMarkInfo.width / trimmedMarkInfo.height) * markHeight,
+  );
+  await emit(
+    `android/app/src/main/res/${path}`,
+    await markLayer(size, size, markWidth, markHeight),
+  );
+}
+
+await emit(
+  "android/app/src/main/res/values/splash_colors.xml",
+  Buffer.from(
+    `<?xml version="1.0" encoding="utf-8"?>\n` +
+      `<resources>\n` +
+      `    <color name="splash_background">${LIGHT_SPLASH_BACKGROUND.toUpperCase()}</color>\n` +
+      // Named by AndroidManifest.xml as the notification colour.
+      `    <color name="notification_accent">#111827</color>\n` +
+      `</resources>\n`,
+  ),
+);
+
+await emit(
+  "android/app/src/main/res/values-night/splash_colors.xml",
+  Buffer.from(
+    `<?xml version="1.0" encoding="utf-8"?>\n` +
+      `<resources>\n` +
+      `    <color name="splash_background">${ANDROID_DARK_SPLASH_BACKGROUND.toUpperCase()}</color>\n` +
+      `</resources>\n`,
+  ),
+);
+
+await emit(
+  "android/app/src/main/res/drawable/launch_splash.xml",
+  Buffer.from(
+    `<?xml version="1.0" encoding="utf-8"?>\n` +
+      `<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n` +
+      `    <item android:drawable="@color/splash_background" />\n` +
+      `    <item android:gravity="center">\n` +
+      `        <bitmap\n` +
+      `            android:gravity="center"\n` +
+      `            android:src="@drawable/splash_mark" />\n` +
+      `    </item>\n` +
+      `</layer-list>\n`,
+  ),
+);
+
+await emit(
+  "android/app/src/main/res/drawable/splash_screen_icon.xml",
+  Buffer.from(
+    `<?xml version="1.0" encoding="utf-8"?>\n` +
+      `<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n` +
+      `    <item\n` +
+      `        android:width="288dp"\n` +
+      `        android:height="288dp">\n` +
+      `        <shape android:shape="rectangle">\n` +
+      `            <solid android:color="@android:color/transparent" />\n` +
+      `        </shape>\n` +
+      `    </item>\n` +
+      `    <item\n` +
+      `        android:width="120dp"\n` +
+      `        android:height="120dp"\n` +
+      `        android:gravity="center"\n` +
+      `        android:drawable="@drawable/splash_mark" />\n` +
+      `</layer-list>\n`,
+  ),
+);
 
 if (CHECK_ONLY) {
   if (stale.length > 0) {

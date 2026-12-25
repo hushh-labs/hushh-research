@@ -145,7 +145,9 @@ export function AppEdgeBackGesture() {
       springSurface = surface;
       surface.dataset.edgeBackTracking = "true";
       surface.style.willChange = "transform";
-      const handle = runCompositorTransformSpring({
+      // Reduce Motion finishes inside the call, before a const would be assigned.
+      let handle: SpringDriverHandle | null = null;
+      handle = runCompositorTransformSpring({
         element: surface,
         from: fromDx,
         to: 0,
@@ -260,7 +262,9 @@ export function AppEdgeBackGesture() {
           window.innerWidth * 0.42,
           fromDx + 48,
         );
-        const handle = runCompositorTransformSpring({
+        // Reduce Motion finishes inside the call, before a const would be assigned.
+        let handle: SpringDriverHandle | null = null;
+        handle = runCompositorTransformSpring({
           element: surface,
           from: fromDx,
           to: commitTarget,

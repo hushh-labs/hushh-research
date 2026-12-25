@@ -57,9 +57,11 @@ def test_one_chat_keeps_tool_progress_in_activity_cards() -> None:
 def test_one_requires_a_fresh_calendar_read_for_live_schedule_answers() -> None:
     """A confirmed reschedule must not be overwritten by earlier chat prose."""
     instruction = " ".join(load("one").system_instruction.split())
-    assert "Read the live schedule this turn, including after changes." in instruction
-    assert "Failed reads never justify reusing old answers." in instruction
-    assert "calendar_events or calendar_free_slots for the requested window" in instruction
+    assert (
+        "Read the live schedule this turn (even after changes; failed reads never reuse old answers)."
+        in instruction
+    )
+    assert "calendar_events or calendar_free_slots for requested window" in instruction
     assert "Read-only requests cannot prepare bookings or invitation reviews" in instruction
 
 

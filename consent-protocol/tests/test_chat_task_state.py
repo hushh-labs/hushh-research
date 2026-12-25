@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -33,7 +35,7 @@ PEOPLE = [
         "name": "Dev",
         "status": "discoverable_unconnected",
         "directory_matches": [{"name": "Dev Kumar", "relationship": "none"}],
-        "searched": ["connections", "hussh_directory"],
+        "searched": ["connections", "people_on_hussh"],
     },
 ]
 
@@ -64,8 +66,10 @@ def test_people_and_sources_reach_the_next_turn_as_data():
     _record(state, name="gmail_search_mail", status="ok")
     facts = _facts(state)
     assert [person["name"] for person in facts["people"]] == ["Bo", "Dev"]
-    assert facts["people"][0]["choices"] == PEOPLE[0]["choices"]
-    assert facts["sources_searched"] == ["connections", "hussh_directory", "gmail"]
+    choices = facts["people"][0]["choices"]
+    assert [one["name"] for one in choices] == [one["name"] for one in PEOPLE[0]["choices"]]
+    assert all(one["mailbox_hint"] for one in choices) and "@" not in json.dumps(choices)
+    assert facts["sources_searched"] == ["connections", "people_on_hussh", "gmail"]
     # A newer lookup replaces the older answer for the same person.
     _record(state, people=[{"name": "bo", "status": "matched_unique", "matched_name": "Bo Reed"}])
     assert [person["status"] for person in _facts(state)["people"]] == [
@@ -195,7 +199,7 @@ def test_a_tool_that_failed_is_never_a_searched_source(status):
     _record(state, people=PEOPLE)
     for name in ("gmail_search_mail", "search_my_contacts"):
         _record(state, name=name, **({"status": status} if status else {}))
-    assert _facts(state)["sources_searched"] == ["connections", "hussh_directory"]
+    assert _facts(state)["sources_searched"] == ["connections", "people_on_hussh"]
     counts = state[chat_task_state.STATE_CHAT_TRACE]
     assert counts["unavailable.gmail"] == counts["unavailable.google_contacts"] == 1
     assert "searched.gmail" not in counts
@@ -207,7 +211,7 @@ def test_a_directory_outage_leaves_connections_as_searched():
         "name": "Dev",
         "status": "search_unavailable_or_timeout",
         "searched": ["connections"],
-        "unavailable": ["hussh_directory"],
+        "unavailable": ["people_on_hussh"],
     }
     _record(state, status="ok", people=[row])
     facts = _facts(state)
@@ -226,18 +230,50 @@ def test_an_account_read_counts_only_when_the_facts_arrived():
         assert state[chat_task_state.STATE_CHAT_TRACE] == {expected: 1}
 
 
-def test_the_turn_trace_never_shows_part_of_a_caller_chosen_id(caplog):
-    state = _state(**{"hussh:conversation_id": "ada@example.com"})
-    with caplog.at_level(logging.INFO, logger=chat_task_state.__name__):
-        chat_task_state.log_turn_trace(SimpleNamespace(state=state, invocation_id="ada.private"))
+@pytest.mark.parametrize("force_digits", [False, True])
+def test_the_turn_trace_never_shows_part_of_a_caller_chosen_id(caplog, monkeypatch, force_digits):
+    from hushh_mcp.one_adk import agui_turn_timing
+    from mcp_modules.log_redaction import SensitiveLogFilter, redact_log_value
+
+    conversation_id = "zora@example.com"
+    invocation_id = "zora.private"
+    state = _state(**{"hussh:conversation_id": conversation_id})
+    if force_digits:
+        digits = {conversation_id: "012345678901", invocation_id: "987654321098"}
+        monkeypatch.setattr(agui_turn_timing, "opaque_correlation_id", digits.__getitem__)
+    with (
+        caplog.filtering(SensitiveLogFilter()),
+        caplog.at_level(logging.INFO, logger=chat_task_state.__name__),
+        patch.object(chat_task_state.logger, "info", wraps=chat_task_state.logger.info) as info,
+    ):
+        chat_task_state.log_turn_trace(SimpleNamespace(state=state, invocation_id=invocation_id))
+
+    # The log filter treats all-digit hex labels as phone numbers. Check the
+    # producer's labels before filtering, and privacy on both sides of it.
+    info.assert_called_once()
+    template, *args = info.call_args.args
+    raw = template % tuple(args)
+    label_pattern = re.compile(r"\b(conversation|turn)=(\S+)")
+    labels = label_pattern.findall(raw)
+    assert labels == [
+        ("conversation", agui_turn_timing.opaque_correlation_id(conversation_id)),
+        ("turn", agui_turn_timing.opaque_correlation_id(invocation_id)),
+    ]
+    for _, label in labels:
+        assert re.fullmatch(r"[0-9a-f]{12}", label)
     [line] = [r.getMessage() for r in caplog.records if "one.chat_turn_trace" in r.getMessage()]
-    assert "ada" not in line and "example" not in line
+    assert label_pattern.findall(line) == [(key, redact_log_value(value)) for key, value in labels]
+    for private in ("zora", "example", "private"):
+        assert private not in raw
+        assert private not in line
 
 
 def test_the_turn_trace_holds_counts_and_codes_but_no_personal_data(caplog):
     roster = {
         "owner_id": "owner",
         "conversation_id": "conversation-1",
+        "session_id": "session",
+        "action": "create",
         "expires_at": time.time() + 60,
         "guests": [
             {"name": "Ari", "email": "ari@example.com"},
@@ -260,7 +296,7 @@ def test_the_turn_trace_holds_counts_and_codes_but_no_personal_data(caplog):
     for expected in (
         "model=gemini-helium",
         "status.ambiguous:1",
-        "searched.hussh_directory:1",
+        "searched.people_on_hussh:1",
         "memory=supplied",
         "account_read=not_offered",
         "review_gate=blocked open_guests=1 guest_revision=2",

@@ -27,7 +27,6 @@ import {
 import {
   HelperText,
   FormLabel,
-  PageSubtitle,
   RowDescription,
   RowLabel,
   StatusText,
@@ -42,6 +41,7 @@ import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-l
 import { withLocationTypography } from "./location-typography";
 import { SosHoldProgress } from "./sos-hold-progress";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
+import { formatSosRecipientSummary } from "@/lib/one-location/sos-recipient-summary";
 
 const AlertDialogContent = withLocationTypography(UnscopedAlertDialogContent);
 
@@ -55,13 +55,6 @@ const QUICK_MESSAGES: readonly SmsQuickMessage[] = [
   "I'm not safe",
   "Come get me",
 ];
-
-function formatRecipientNames(names: string[]): string {
-  if (names.length === 0) return "";
-  if (names.length === 1) return names[0] ?? "";
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
-}
 
 export type SosDispatchStatus = "sending" | "sent" | "email-only" | "failed" | "unconfirmed";
 
@@ -102,7 +95,7 @@ export type SosPanelProps = {
    * alert AND clears the incident, so "SENT · Live now" resets. Kept separate
    * from `onClose` (which only closes the screen without stopping sharing).
    */
-  onStopSos: () => void;
+  onStopSos: () => void | Promise<unknown>;
   /** True while the stop request is in flight. */
   stopBusy: boolean;
   onClose: () => void;
@@ -190,10 +183,11 @@ export function SosPanel({
   // stay reachable in the state someone is actually in when they need it.
   const selectedMessage = customMessage.trim() || null;
   const customMessageInvalid = customMessageLimitExceeded;
+  const recipientCount = contactCount ?? recipients.length;
   const recipientNames = recipients
     .map((item) => recipientLabel(item).trim())
     .filter(Boolean);
-  const formattedRecipientNames = formatRecipientNames(recipientNames);
+  const formattedRecipientNames = formatSosRecipientSummary(recipientNames, recipientCount);
   const confirmedNames = (
     sentRecipientNames && sentRecipientNames.length > 0
       ? sentRecipientNames
@@ -201,8 +195,7 @@ export function SosPanel({
   )
     .map((name) => name.trim())
     .filter(Boolean);
-  const formattedConfirmedNames = formatRecipientNames(confirmedNames);
-  const recipientCount = contactCount ?? recipients.length;
+  const formattedConfirmedNames = formatSosRecipientSummary(confirmedNames, sentRecipientNames?.length || recipientCount);
   const noContacts = recipientCount === 0;
   const hardDisabled = busy || active || customMessageInvalid;
   // A cached key projection is not send-time authority. The owning trigger
@@ -214,14 +207,20 @@ export function SosPanel({
   const sentStatusLabel = formattedConfirmedNames
     ? `SMS alert sent to ${formattedConfirmedNames}.`
     : "SMS alert sent";
+  const emailSentStatusLabel = formattedConfirmedNames
+    ? `Email alert sent to ${formattedConfirmedNames}.`
+    : "Email alert sent";
   const activeStatus = dispatchStatus === "sending" ? "Sending alert…"
     : dispatchStatus === "failed" ? "Alert could not be sent"
     : dispatchStatus === "unconfirmed" ? "Delivery not confirmed"
+    : dispatchStatus === "email-only" ? emailSentStatusLabel
     : dispatchStatus === "sent" ||
-        dispatchStatus === "email-only" ||
         (sentRecipientNames && sentRecipientNames.length > 0)
       ? sentStatusLabel
       : "Alert active";
+  const stopConfirmDescription = formattedConfirmedNames
+    ? `${formattedConfirmedNames} will stop receiving your live location.`
+    : "End the live location sharing started by this alert.";
   const alertedSummary = dispatchStatus === "failed"
     ? "Call for help directly. Stop the pending alert before trying again."
     : dispatchStatus === "unconfirmed"
@@ -241,7 +240,16 @@ export function SosPanel({
   // already been delivered.
   useEffect(() => {
     if (!active && !busy) setSentMessage(null);
+    if (!active) setStopConfirmOpen(false);
   }, [active, busy]);
+
+  const confirmStopSos = useCallback(() => {
+    if (stopBusy) return;
+    void Promise.resolve(onStopSos()).then(
+      () => setStopConfirmOpen(false),
+      () => {},
+    );
+  }, [onStopSos, stopBusy]);
 
   const clearHold = useCallback((resetProgress = true) => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
@@ -430,7 +438,7 @@ export function SosPanel({
         : "Your live location is included.";
 
   const nativeSections = active ? [
-    { key: "active", rows: [{ key: "active", label: activeStatus, detail: alertedSummary }, ...(sentMessage !== null ? [{ key: "sent", label: "Sent message", detail: sentMessage || "No message" }] : []),
+    { key: "active", rows: [{ key: "active", label: activeStatus, detail: alertedSummary }, ...(sentMessage !== null ? [{ key: "sent", label: "Message", detail: sentMessage || "No message" }] : []),
       { key: "stop", label: "Stop sharing", destructive: true, enabled: !stopBusy, pending: stopBusy, run: () => setStopConfirmOpen(true) }] },
     { key: "close", rows: [{ key: "close", label: "Back", run: onClose }] },
   ] : [
@@ -444,32 +452,23 @@ export function SosPanel({
     ] }] : []),
   ];
   return (
-    <NativeLocationLayer flow="sos" title="SMS" viewKey={nativeMessageEditing ? "sos:message" : active ? "sos:active" : "sos:ready"} sections={nativeSections} textEditor={nativeMessageEditing && !active ? { key: "sos-message", label: "Optional message", placeholder: "What should they know?", maximum: ONE_LOCATION_SHARE_NOTE_MAX_LENGTH, value: customMessage, change: setCustomMessage, enabled: !customMessageInvalid, busy, submitLabel: "Done", submit: () => setNativeMessageEditing(false), cancel: () => setNativeMessageEditing(false) } : undefined} confirmation={stopConfirmOpen ? { title: "Stop SMS alert?", description: formattedConfirmedNames ? `${formattedConfirmedNames} will stop receiving your live location.` : "End the live location sharing started by this alert.", confirm: { key: "stop-sos", label: "Stop sharing", destructive: true, enabled: !stopBusy, pending: stopBusy, run: () => { setStopConfirmOpen(false); onStopSos(); } }, cancelLabel: "Keep sharing", cancel: () => setStopConfirmOpen(false) } : undefined}><section
+    <NativeLocationLayer flow="sos" title="SMS" viewKey={nativeMessageEditing ? "sos:message" : active ? "sos:active" : "sos:ready"} sections={nativeSections} textEditor={nativeMessageEditing && !active ? { key: "sos-message", label: "Optional message", placeholder: "What should they know?", maximum: ONE_LOCATION_SHARE_NOTE_MAX_LENGTH, value: customMessage, change: setCustomMessage, enabled: !customMessageInvalid, busy, submitLabel: "Done", submit: () => setNativeMessageEditing(false), cancel: () => setNativeMessageEditing(false) } : undefined} confirmation={stopConfirmOpen ? { title: "Stop SMS alert?", description: stopConfirmDescription, confirm: { key: "stop-sos", label: "Stop sharing", destructive: true, enabled: !stopBusy, pending: stopBusy, run: confirmStopSos }, cancelLabel: "Keep sharing", cancel: () => { if (!stopBusy) setStopConfirmOpen(false); } } : undefined}><section
       data-testid="sms-safety-screen"
-      className="flex min-w-0 w-full flex-col pb-6"
+      className="flex min-w-0 w-full flex-col pb-6 [overflow-wrap:anywhere]"
     >
       <header className="space-y-2">
         <h1 className="ui-text-page-title">
           SMS
         </h1>
-        <PageSubtitle data-location-type-role="row-description">
-          Send your location to emergency contacts.
-        </PageSubtitle>
         {recipientsLoading && noContacts ? (
           <HelperText as="p" className="text-[color:var(--sos-label)]">Checking emergency contacts…</HelperText>
-        ) : noContacts ? (
-          <HelperText as="p" className="text-[color:var(--sos-label)]">
-            Set up your emergency circle before you need it.
-          </HelperText>
-        ) : (
-          <div className="flex items-start gap-3">
+        ) : noContacts ? null : (
+          <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1 space-y-0.5">
               <RowDescription data-testid="sos-recipient-summary" className="text-[color:var(--app-label)]">
-                {formattedRecipientNames
-                  ? `${formattedRecipientNames} will get a Save My Soul (SMS) alert with your message.`
-                  : `${recipientCountLabel} will get a Save My Soul (SMS) alert with your message.`}
+                Your SMS circle will receive an alert
               </RowDescription>
-              {!locationBlocked ? (
+              {!locationBlocked && (deviceLocationPaused || accountSharingOff) ? (
                 <HelperText as="p" className="text-[color:var(--sos-label)]">
                   {locationInclusionDetail}
                 </HelperText>
@@ -498,57 +497,10 @@ export function SosPanel({
         </div>
       ) : !active && noContacts ? (
         <div className="mt-6 space-y-5" data-testid="sms-empty-setup-guide">
-          <div className="space-y-4 rounded-[20px] bg-[color:var(--app-card-surface-default-solid)] p-5">
-            <RowLabel as="h2">How SMS works</RowLabel>
-            <ol className="space-y-3">
-              <li className="flex items-start gap-3">
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive)]/12 text-[12px] font-semibold text-[color:var(--app-destructive)]">
-                  1
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <RowLabel as="p">Choose trusted emergency contacts</RowLabel>
-                  <RowDescription>
-                    Add people to your SMS Circle so they receive your live location during an alert.
-                  </RowDescription>
-                </div>
-              </li>
-              <li className="flex items-start gap-3">
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive)]/12 text-[12px] font-semibold text-[color:var(--app-destructive)]">
-                  2
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <RowLabel as="p">Hold 2 seconds to alert</RowLabel>
-                  <RowDescription>
-                    Deliberate confirmation prevents accidental triggers and starts precise live sharing right away.
-                  </RowDescription>
-                </div>
-              </li>
-              <li className="flex items-start gap-3">
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive)]/12 text-[12px] font-semibold text-[color:var(--app-destructive)]">
-                  3
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <RowLabel as="p">Stop anytime once you are safe</RowLabel>
-                  <RowDescription>
-                    End the alert with one confirmation to stop live sharing and let your SMS Circle know.
-                  </RowDescription>
-                </div>
-              </li>
-            </ol>
-            {emergency?.number ? (
-              <HelperText
-                as="p"
-                data-testid="sms-local-emergency-reference"
-                className="border-t border-[color:var(--app-separator)] pt-3 text-[color:var(--sos-label)]"
-              >
-                Local emergency number
-                {emergency.countryName ? ` (${emergency.countryName})` : ""}:{" "}
-                <span className="font-semibold text-[color:var(--app-label)]">
-                  {emergency.number}
-                </span>
-                . Dial emergency services directly in an immediate emergency.
-              </HelperText>
-            ) : null}
+          <div className="rounded-[20px] bg-[color:var(--app-card-surface-default-solid)] p-5">
+            <RowLabel as="p">
+              Add trusted contacts to your SMS Circle, then hold for 2 seconds to alert them with your live location.
+            </RowLabel>
           </div>
           <Button
             type="button"
@@ -560,6 +512,20 @@ export function SosPanel({
           >
             Add emergency contacts
           </Button>
+          {emergency?.number ? (
+            <HelperText
+              as="p"
+              data-testid="sms-local-emergency-reference"
+              className="text-center text-[color:var(--sos-label)]"
+            >
+              Local emergency number
+              {emergency.countryName ? ` (${emergency.countryName})` : ""}:{" "}
+              <span className="font-semibold text-[color:var(--app-label)]">
+                {emergency.number}
+              </span>
+              . Dial emergency services directly in an immediate emergency.
+            </HelperText>
+          ) : null}
         </div>
       ) : active ? (
         <div className="mt-6 space-y-6">
@@ -581,13 +547,12 @@ export function SosPanel({
               {alertedSummary}
             </RowDescription>
             {sentMessage ? (
-              <RowLabel
-                as="p"
+              <p
                 data-testid="sos-sent-message"
-                className="mt-4 max-w-full rounded-[14px] bg-[color:var(--sos-control-surface)] px-4 py-3"
+                className="text-one-body mt-4 max-w-full text-[color:var(--app-secondary-label)]"
               >
-                {sentMessage}
-              </RowLabel>
+                Message: &ldquo;{sentMessage}&rdquo;
+              </p>
             ) : null}
 
           </div>
@@ -721,7 +686,7 @@ export function SosPanel({
           ) : null}
 
           <div className="mt-5 flex flex-col items-center sm:mt-7">
-            <div className="relative flex aspect-square w-[196px] items-center justify-center max-[359px]:w-[176px] sm:w-[204px]">
+            <div className="relative flex aspect-square w-[168px] items-center justify-center sm:w-[196px]">
               <SosHoldProgress variant="sms" progress={isHolding ? progress : 0} />
 
               <button
@@ -741,7 +706,7 @@ export function SosPanel({
                 onContextMenu={(event) => event.preventDefault()}
                 data-sos-core={busy ? "" : undefined}
                 className={cn(
-                  "relative z-10 flex h-[78%] w-[78%] touch-none select-none items-center justify-center rounded-full bg-[color:var(--app-destructive)] text-[color:var(--app-destructive-fg)] outline-none",
+                  "relative z-10 flex h-[78%] w-[78%] touch-none select-none items-center justify-center rounded-full bg-[color:var(--app-destructive)] text-[color:var(--app-destructive-fg)] shadow-lg ring-1 ring-black/5 outline-none dark:ring-white/10",
                   "transition-transform duration-150 ease-[cubic-bezier(0.4,0,0.2,1)]",
                   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background",
                   isHolding && "scale-[0.96]",
@@ -765,20 +730,29 @@ export function SosPanel({
             <HelperText as="p" className="mt-1 text-center text-[color:var(--sos-label)]">
               {locationBlocked
                 ? "Turn on location to include it with your alert."
-                : `Alert ${formattedRecipientNames || "your emergency contacts"} with ${selectedMessage ? "your message and live location" : "your live location"}.`}
+                : deviceLocationPaused
+                  ? `Alert ${formattedRecipientNames || "your emergency contacts"} (location updates are paused; will try to include your location or send without updates).`
+                  : `Alert ${formattedRecipientNames || "your emergency contacts"} with ${selectedMessage ? "your message and live location" : "your live location"}.`}
             </HelperText>
           </div>
         </>
       )}
 
-      <AlertDialog open={stopConfirmOpen && !native} onOpenChange={setStopConfirmOpen}>
+      <AlertDialog
+        open={stopConfirmOpen && !native}
+        onOpenChange={(open) => {
+          if (!stopBusy) setStopConfirmOpen(open);
+        }}
+      >
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
-            <AlertDialogTitle>Stop SMS alert?</AlertDialogTitle>
-            <AlertDialogDescription>
+            <AlertDialogTitle>
               {formattedConfirmedNames
-                ? `${formattedConfirmedNames} will stop receiving your live location.`
-                : "Your emergency contacts will stop receiving your live location."}
+                ? `Stop SMS alert and stop sharing location with ${formattedConfirmedNames}?`
+                : "Stop SMS alert and live location sharing?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {stopConfirmDescription}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -792,8 +766,7 @@ export function SosPanel({
               onClick={(event) => {
                 event.preventDefault();
                 if (requireTrustedInput && !event.nativeEvent.isTrusted) return;
-                onStopSos();
-                setStopConfirmOpen(false);
+                confirmStopSos();
               }}
             >
               Stop alert

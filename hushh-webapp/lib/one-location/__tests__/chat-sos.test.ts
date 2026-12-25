@@ -15,11 +15,16 @@ const { service, location } = vi.hoisted(() => ({
     sendSosEmails: vi.fn(),
     revokeGrant: vi.fn(),
   },
-  location: { generation: 0 },
+  location: { generation: 0, recentFix: null as null | { latitude: number; longitude: number; accuracyM: number | null; capturedAt: string; sourcePlatform: "web" } },
 }));
 
 vi.mock("../service", () => ({ OneLocationService: service }));
-vi.mock("../location-bus", () => ({ LocationBus: { getAccountGeneration: () => location.generation } }));
+vi.mock("../location-bus", () => ({
+  LocationBus: {
+    getAccountGeneration: () => location.generation,
+    getRecentMeasuredFix: () => location.recentFix,
+  },
+}));
 vi.mock("@/lib/cache/cache-sync-service", () => ({ CacheSyncService: { onOneLocationStateMutated: vi.fn() } }));
 vi.mock("../encryption", () => ({ encryptLocationForRecipient: vi.fn(async () => ({ ciphertext: "opaque" })) }));
 
@@ -48,6 +53,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   window.localStorage.clear();
   location.generation = 0;
+  location.recentFix = null;
   service.getState.mockResolvedValue({ ownerGrants: [] });
   service.getSmsRecipientRoster.mockResolvedValue(roster(recipient("Maya")));
   service.captureCurrentPosition.mockImplementation(async () => ({
@@ -174,4 +180,24 @@ it("falls back to a fresh recent SOS position on transient GPS timeout, but stil
     sourcePlatform: "web",
   });
   await expect(sendChatSos({ ...session, review })).rejects.toThrow(/blocked/i);
+});
+
+it("recovers Save My Soul using a same-session LocationBus fix up to 5 min old on transient GPS timeout (Rows 10 & 13)", async () => {
+  const maya = grant("Maya");
+  service.createGrant.mockResolvedValue(maya);
+  service.storeEnvelope.mockResolvedValue({ recipientAlerted: true });
+  service.sendSosEmails.mockResolvedValue({ emailed: 1, withoutEmail: [] });
+  service.captureCurrentPosition.mockRejectedValueOnce(new Error("Location timeout"));
+  service.getRecentSosPosition.mockReturnValueOnce(null);
+  location.recentFix = {
+    latitude: 25.18,
+    longitude: 75.86,
+    accuracyM: 42,
+    capturedAt: new Date(Date.now() - 120_000).toISOString(),
+    sourcePlatform: "web",
+  };
+
+  const review = await loadChatSosReview(session);
+  const result = await sendChatSos({ ...session, review, note: "Need help" });
+  expect(result.delivery).toEqual([{ userId: "Maya", displayName: "Maya", alerted: true }]);
 });

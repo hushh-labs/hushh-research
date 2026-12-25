@@ -20,11 +20,12 @@ calls a provider and nothing here logs a payload.
 from __future__ import annotations
 
 import copy
+import hashlib
 import logging
 import os
 import secrets
 import time
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Iterator, Literal, NotRequired, Optional, TypedDict
@@ -68,6 +69,71 @@ def _open_send(state: dict[str, dict[str, Any]], owner: str, binding: str) -> di
     return None
 
 
+def _draft_key(proposal: dict[str, Any]) -> str:
+    """The one draft a send belongs to. The card and a typed confirmation share it."""
+    return str((proposal.get("payload") or {}).get("draft_key") or proposal["proposalId"])
+
+
+def draft_message_id(draft_key: str) -> str:
+    """One Message-ID for every copy of a draft, so a lost answer can be checked in Sent."""
+    return f"<{hashlib.sha256(draft_key.encode()).hexdigest()[:32]}@mail.hussh.si>"
+
+
+DraftOutcome = Literal["sent", "outcome_unknown", "scheduled"]
+
+
+def _draft_outcome(
+    state: dict[str, dict[str, Any]], owner: str, key: str, now_ms: int
+) -> DraftOutcome | None:
+    """Whether any send of this draft reached Gmail, may have, or waits for its chosen time.
+
+    Failed, expired and cancelled ones did not, so they leave the draft free.
+    """
+    found: DraftOutcome | None = None
+    for entry in state.values():
+        saved: dict[str, Any] = entry["proposal"]
+        if (
+            saved.get("ownerId") != owner
+            or saved.get("kind") != "gmail_mailbox"
+            or (saved.get("payload") or {}).get("action") not in {"send_email", "send_draft"}
+            or _draft_key(saved) != key
+        ):
+            continue
+        if entry["status"] == "executed":
+            return "sent"
+        if entry["status"] in (STATUS_EXECUTING, STATUS_UNCERTAIN):
+            found = "outcome_unknown"
+        elif (
+            found is None
+            and entry["status"] == STATUS_PENDING
+            and saved["payload"].get("scheduled_for")
+            and int(saved.get("expiresAtMs") or 0) > now_ms
+        ):
+            found = "scheduled"
+    return found
+
+
+def _copy_is_scheduled(
+    state: dict[str, dict[str, Any]], owner: str, payload: dict[str, Any], now_ms: int
+) -> bool:
+    """Whether the very same email already waits for its time, written in another window or again."""
+
+    def same(saved: dict[str, Any]) -> bool:
+        # The review hash covers mailbox, conversation and contents. The default mailbox has none.
+        keys = ("review_hash",) if payload.get("review_hash") else ("draft", "google_sub", "source")
+        return all(saved.get(key) == payload.get(key) for key in keys)
+
+    return any(
+        entry["status"] == STATUS_PENDING
+        and entry["proposal"].get("ownerId") == owner
+        and entry["proposal"].get("kind") == "gmail_mailbox"
+        and int(entry["proposal"].get("expiresAtMs") or 0) > now_ms
+        and entry["proposal"]["payload"].get("scheduled_for")
+        and same(entry["proposal"]["payload"])
+        for entry in state.values()
+    )
+
+
 DEFAULT_TTL_S = 600
 _ATTEMPTS = 3
 _CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
@@ -78,7 +144,7 @@ class EmailSendStatus(TypedDict):
     kind: Literal["gmail_mailbox"]
     source: NotRequired[str]
     review_hash: NotRequired[str]
-    state: Literal["prepared", "sent", "expired", "outcome_unknown"]
+    state: Literal["prepared", "sent", "expired", "outcome_unknown", "scheduled"]
 
 
 _PROPOSAL_RECORD_KINDS = frozenset({RECORD_KIND, SETTLED_KIND})
@@ -161,6 +227,14 @@ def _decode_checkpoint(saved: Any, hushh_id: str) -> dict[str, dict[str, Any]]:
             raise ValueError("state")
         state[proposal_id] = entry
     return state
+
+
+class DraftAlreadyHandled(RuntimeError):
+    """This draft went out, may have, or is scheduled, under another proposal."""
+
+    def __init__(self, outcome: DraftOutcome) -> None:
+        super().__init__(outcome)
+        self.outcome = outcome
 
 
 class ProposalStoreUnavailable(RuntimeError):
@@ -278,6 +352,57 @@ class PodActionProposalStore:
         )
         return {"proposal_id": proposal_id, "expires_at_ms": expires_at_ms}
 
+    async def draft_outcome(self, *, owner_id: str, draft_key: str) -> DraftOutcome | None:
+        """What already happened to this draft, whichever path sent or scheduled it."""
+        state, _ = await self._snapshot(self._log())
+        return _draft_outcome(state, owner_id, draft_key, int(self._clock() * 1000))
+
+    async def carried_out(self, *, owner_id: str, proposal_ids: Iterable[str]) -> frozenset[str]:
+        """Which of these prepared changes this owner went through with.
+
+        The app sends an email under a new proposal that names the draft it came from, so a
+        draft counts as sent when any send of it did. A reply names the email it answers.
+        """
+        from hushh_mcp.one_adk.action_lifecycle import reply_ref  # noqa: PLC0415
+
+        state, _ = await self._snapshot(self._log())
+        now_ms = int(self._clock() * 1000)
+        replied = {
+            reply_ref(str(source))
+            for held in state.values()
+            if owner_id
+            and held["status"] == "executed"
+            and held["proposal"].get("ownerId") == owner_id
+            and (payload := held["proposal"].get("payload") or {}).get("action") == "send_email"
+            and (source := payload.get("source_mail_ref"))
+        }
+        return frozenset(replied.intersection(proposal_ids)) | frozenset(
+            proposal_id
+            for proposal_id in proposal_ids
+            if (held := state.get(proposal_id)) is not None
+            and owner_id
+            and held["proposal"].get("ownerId") == owner_id
+            and (
+                held["status"] == "executed"
+                or _draft_outcome(state, owner_id, proposal_id, now_ms) == "sent"
+            )
+        )
+
+    async def chat_draft_key(self, *, owner_id: str, envelope: str) -> str:
+        """The live chat draft with exactly these contents, for an app that sends no key."""
+        state, _ = await self._snapshot(self._log())
+        now = int(self._clock() * 1000)
+        for entry in reversed(state.values()):
+            saved = entry["proposal"]
+            if (
+                saved.get("ownerId") == owner_id
+                and saved.get("kind") == "gmail_mailbox"
+                and (saved.get("payload") or {}).get("envelope_sha256") == envelope
+                and int(saved.get("expiresAtMs") or 0) > now
+            ):
+                return _draft_key(saved)
+        return ""
+
     async def email_send_status(
         self, *, proposal_id: str, owner_id: str
     ) -> Optional[EmailSendStatus]:
@@ -295,13 +420,10 @@ class PodActionProposalStore:
         ):
             return None
         observed = held["status"]
-        outcome: Literal["prepared", "sent", "expired", "outcome_unknown"]
+        now_ms = int(self._clock() * 1000)
+        outcome: Literal["prepared", "sent", "expired", "outcome_unknown", "scheduled"]
         if observed == STATUS_PENDING:
-            outcome = (
-                "expired"
-                if int(proposal.get("expiresAtMs") or 0) <= int(self._clock() * 1000)
-                else "prepared"
-            )
+            outcome = "expired" if int(proposal.get("expiresAtMs") or 0) <= now_ms else "prepared"
         elif observed == "executed":
             outcome = "sent"
         elif observed == STATUS_EXPIRED:
@@ -309,6 +431,14 @@ class PodActionProposalStore:
         else:
             # Executing may have lost its response; failed includes uncertain dispatch.
             outcome = "outcome_unknown"
+        if (
+            outcome in ("prepared", "expired")
+            and _draft_key(proposal) == proposal_id
+            and _draft_outcome(state, owner_id, proposal_id, now_ms) == "scheduled"
+        ):
+            # A card opened again has only the draft's id, and must not offer to send it twice.
+            # One send of that draft keeps its own answer.
+            outcome = "scheduled"
         result: EmailSendStatus = {
             "proposalId": proposal_id,
             "kind": "gmail_mailbox",
@@ -339,11 +469,12 @@ class PodActionProposalStore:
             or proposal.get("ownerId") != owner_id
             or proposal.get("kind") != "gmail_mailbox"
             or payload.get("action") != "send_email"
-            or not payload.get("rfc_id")
         ):
             return None
+        bound = ("mailbox", "google_sub", "credential_id", "thread_id", "review_hash")
         return copy.deepcopy(
-            {k: payload[k] for k in ("mailbox", "google_sub", "rfc_id", "thread_id", "review_hash")}
+            {k: payload.get(k) for k in bound}
+            | {"rfc_id": payload.get("rfc_id") or draft_message_id(_draft_key(proposal))}
         )
 
     async def calendar_reply_status(self, *, proposal_id: str, owner_id: str) -> dict | None:
@@ -437,9 +568,19 @@ class PodActionProposalStore:
         raise ProposalStoreUnavailable("the earlier proposal could not be replaced")
 
     async def claim(
-        self, *, proposal_id: str, owner_id: str, kind: str, review_hash: str | None = None
+        self,
+        *,
+        proposal_id: str,
+        owner_id: str,
+        kind: str,
+        review_hash: str | None = None,
+        status: str = STATUS_EXECUTING,
     ) -> Optional[dict]:
-        """Move a live pending proposal to ``executing``; its payload, or None."""
+        """Move a live pending proposal to ``executing``; its payload, or None.
+
+        ``expired`` instead retires an approval that will never run under this id, in one step.
+        Raises ``DraftAlreadyHandled`` when another proposal already sent or scheduled the draft.
+        """
         from hushh_mcp.services.pod_commit_log import PodLogConflict  # noqa: PLC0415
 
         log = self._log()
@@ -461,10 +602,26 @@ class PodActionProposalStore:
                 or int(proposal.get("expiresAtMs") or 0) <= int(self._clock() * 1000)
             ):
                 return None
+            outcome = _draft_outcome(
+                state, owner_id, _draft_key(proposal), int(self._clock() * 1000)
+            )
+            # The scheduled send itself is the one that may still go out.
+            if proposal["payload"].get("scheduled_for"):
+                outcome = None if outcome == "scheduled" else outcome
+            elif (
+                outcome is None
+                and proposal["payload"].get("action") in {"send_email", "send_draft"}
+                and _copy_is_scheduled(
+                    state, owner_id, proposal["payload"], int(self._clock() * 1000)
+                )
+            ):
+                outcome = "scheduled"
+            if outcome:
+                raise DraftAlreadyHandled(outcome)
             try:
                 await log.append(
                     SETTLED_KIND,
-                    self._settled(proposal_id, STATUS_EXECUTING),
+                    self._settled(proposal_id, status),
                     expected_seq=last_seq,
                 )
             except PodLogConflict:
@@ -556,6 +713,33 @@ class PodActionProposalStore:
             and held["proposal"].get("kind") == "sandbox_note"
             and held["proposal"].get("ownerId") == owner_id
         ]
+
+    async def taken_from_inbox(
+        self, *, owner_id: str, mailbox: str, action: str
+    ) -> dict[str, list[str]]:
+        """The messages the latest ``archive`` or ``trash`` of each conversation took out of the Inbox.
+
+        Doing it again to one that already left the Inbox takes nothing out, so the first one counts.
+        """
+        state, _ = await self._snapshot(self._log())
+        latest: dict[str, list[str]] = {}
+        for held in state.values():
+            proposal = held["proposal"]
+            payload = proposal.get("payload") or {}
+            if (
+                held["status"] == STATUS_PENDING
+                or proposal.get("ownerId") != owner_id
+                or proposal.get("kind") != "gmail_mailbox"
+                or payload.get("action") not in (action, f"un{action}")
+                or payload.get("mailbox_lineage") != mailbox
+            ):
+                continue
+            for item in payload["conversations"]:
+                if payload["action"] != action:
+                    latest.pop(item["thread_id"], None)
+                elif item.get("inbox") or item["thread_id"] not in latest:
+                    latest[item["thread_id"]] = item.get("inbox") or []
+        return latest
 
     async def calendar_cancellations(
         self, *, owner_id: str, account_id: str, account_subject: str
@@ -775,9 +959,11 @@ __all__ = [
     "KINDS",
     "RECORD_KIND",
     "SETTLED_KIND",
+    "DraftAlreadyHandled",
     "PodActionProposalStore",
     "ProposalStoreUnavailable",
     "bind_pod_action_proposals",
+    "draft_message_id",
     "kind_of",
     "pod_action_proposals",
 ]

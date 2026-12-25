@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import AbstractContextManager, aclosing, nullcontext
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import AbstractContextManager, aclosing, asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -94,6 +94,26 @@ def native_turn_reads(
     return sessions.turn_reads(app_name=app.name, user_id=owner.owner, session_id=turn.thread_id)
 
 
+@asynccontextmanager
+async def owner_message_save(
+    owner: PodChatContext, turn: AdmittedNativePodTurn
+) -> AsyncIterator[Callable[[Event], Awaitable[None]]]:
+    """Save this turn's message beside the first model call; yields the wait for it.
+
+    A connector decision is saved first, as before: it resumes a paused action.
+    """
+    sessions = owner.sessions
+    if turn.decision is not None or not isinstance(sessions, EncryptedAdkSessionService):
+
+        async def saved_already(_event: Event) -> None:
+            return None
+
+        yield saved_already
+        return
+    async with sessions.saving_beside_model():
+        yield sessions.owner_message_saved
+
+
 async def run_native_pod_chat(
     owner: PodChatContext,
     turn: AdmittedNativePodTurn,
@@ -138,7 +158,7 @@ async def run_native_pod_chat(
         )
         # First-turn setup is timed phase by phase (#9744 rule 3). Each line carries only a
         # phase name and elapsed milliseconds, correlated by the edge request number.
-        started = time.monotonic()
+        opened = started = time.monotonic()
         app, memory, prepare_memory = await prepare()
         pod_phase("native_app_setup", started)
         turn.state[STATE_NATIVE_VISUAL_CHAT] = True
@@ -197,6 +217,7 @@ async def run_native_pod_chat(
                 artifact_service = PodEncryptedArtifactService(owner_id=owner.owner)
                 closing: float | None = None
                 async with (
+                    owner_message_save(owner, turn) as message_saved,
                     pending_resume_scope(approval),
                     queued_input.run_scope(
                         owner.owner,
@@ -211,6 +232,8 @@ async def run_native_pod_chat(
                         artifact_service=artifact_service,
                     ) as runner,
                 ):
+                    # App, connectors, memory and session: all the owner waits for before One starts.
+                    timing.record_stage("turn_setup", (time.monotonic() - opened) * 1000)
                     try:
                         if (
                             turn.decision
@@ -218,7 +241,9 @@ async def run_native_pod_chat(
                             and (current_pending_handle() != expected_handle)
                         ):
                             raise ActionDirectiveAuthorityError("Connector review changed.")
-                        with bind_mcp_turn(resources):
+                        from hushh_mcp.one_adk.finance_market_tools import turn_quote_snapshot_scope
+
+                        with bind_mcp_turn(resources), turn_quote_snapshot_scope():
                             async with aclosing(
                                 runner.run_async(
                                     user_id=owner.owner,
@@ -230,6 +255,8 @@ async def run_native_pod_chat(
                                 )
                             ) as events:
                                 async for event in events:
+                                    # Nothing is shown for a message that is not stored.
+                                    await message_saved(event)
                                     timing.observe_native(event)
                                     yield event
                                 # Duration of normal iterator and runner scope teardown.
@@ -265,6 +292,7 @@ async def run_native_pod_chat(
             portfolio_offer=turn.portfolio_read.offer if turn.portfolio_read else None,
             plaid_offer=turn.plaid_read.offer if turn.plaid_read else None,
             receipt_offer=turn.receipt_read.offer if turn.receipt_read else None,
+            subject_id=owner.subject_id,
         )
     ) as frames:
         async for frame in frames:

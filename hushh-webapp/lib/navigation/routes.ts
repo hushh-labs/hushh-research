@@ -305,15 +305,15 @@ export const ROUTES = {
 } as const;
 
 /**
- * Names a link may carry in `/one/gmail?workspace=...`. Overview is the page's
- * own default, so it never needs a link. `kyc` is not a Mail tab: personal-detail
+ * Names a link may carry in `/one/gmail?workspace=...`: a tab, or a
+ * list in the Inbox menu. `kyc` is not a place in Mail: personal-detail
  * requests are answered on their own screen (`ROUTES.ONE_KYC`), and the Mail page
  * sends every existing `workspace=kyc` link there.
  */
-export const GMAIL_DEEP_LINK_WORKSPACES = ["kyc", "followups", "receipts"] as const;
+export const GMAIL_DEEP_LINK_WORKSPACES = ["kyc", "inbox", "overview", "followups", "sent", "drafts", "receipts"] as const;
 export type GmailDeepLinkWorkspace = (typeof GMAIL_DEEP_LINK_WORKSPACES)[number];
 
-/** The Mail tab a `workspace` query names, or undefined for anything else. */
+/** The Mail view a `workspace` query names, or undefined for anything else. */
 export function gmailDeepLinkWorkspace(
   value: string | null | undefined,
 ): GmailDeepLinkWorkspace | undefined {
@@ -323,7 +323,7 @@ export function gmailDeepLinkWorkspace(
 }
 
 /**
- * The link that opens Mail on one tab (the tab name is the only query), or, for
+ * The link that opens Mail on one view (its name is the only query), or, for
  * `kyc`, the KYC screen itself.
  */
 export function buildGmailWorkspaceRoute(workspace: GmailDeepLinkWorkspace): string {

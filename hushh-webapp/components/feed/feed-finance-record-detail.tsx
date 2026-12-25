@@ -42,7 +42,7 @@ export function FeedFinanceRecordDetail({ kind, id }: { kind: "statement" | "ins
       } else {
         const connection = vaultConnections(financial)[id];
         if (connection) record = { title: connection.institution_name || "Linked institution", facts: [
-          ["Connection", connection.status === "needs_relink" ? "Sign-in needed" : "Connected"],
+          ["Connection", connection.status === "needs_relink" ? "Reconnect needed" : "Connected"],
           ["Last refreshed", connection.last_refreshed_at ? new Date(connection.last_refreshed_at).toLocaleString() : ""],
         ].filter((fact): fact is [string, string] => Boolean(fact[1])) };
       }

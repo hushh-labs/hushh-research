@@ -76,6 +76,10 @@ const ALLOWLIST = new Set([
   // var(--app-accent); the remaining rainbow stops (incl. one warm gold) are
   // atmosphere, not the accent identity.
   "components/agent/agent-voice-edge-glow.tsx",
+  // Cartoon avatar palette: shirt colours are part of a person's drawn face,
+  // picked from a stable seed. Following the accent would change who they look
+  // like whenever the preference changed.
+  "lib/avatar/cartoon-avatar.ts",
   // Email HTML, not app UI. Mail clients do not resolve CSS custom
   // properties -- Gmail and Outlook strip or ignore them -- so a token here
   // renders as no colour at all. The accent has to be a literal hex in a

@@ -13,12 +13,12 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { TODO_SOURCE_LABELS, type TodoItem } from "@/lib/todos/todo-list-model";
 import { todoDueDateError } from "@/lib/todos/todo-due-date";
-import { groupTasksForWorkspace, type DueReceiptItem } from "./todo-list-presentation";
+import { groupTasksForWorkspace } from "./todo-list-presentation";
 
 export type NativeTodoModel = {
   title?: string; search?: { query: string; change: (query: string) => void };
   owner: string | null; current: () => boolean; ready: boolean; loading: boolean; canAdd: boolean;
-  pending: TodoItem[]; completed: TodoItem[]; receipts: DueReceiptItem[];
+  pending: TodoItem[]; completed: TodoItem[];
   editorId: string | null; editorCurrent: (id: string) => boolean;
   draft: NativeWorkspaceTaskDraft; readDraft: () => NativeWorkspaceTaskDraft; inputRevision: () => number;
   changeDraft: (draft: NativeWorkspaceTaskDraft, expected?: number) => boolean;
@@ -118,17 +118,14 @@ function NativeTodoBody({ model, presentation, fallback }: { model: NativeTodoMo
     else {
       section("completed-toggle", model.completed.length ? [action("completed", "Done", () => { setCompletedOpen(value => !value); setPage(0); }, { trailing: String(model.completed.length), selected: showCompleted, symbol: "checkmark.circle" })] : []);
       const visible = showCompleted ? model.completed : model.pending;
-      // One bounded window, including receipts; no record is silently truncated.
+      // One bounded window; no record is silently truncated.
       const index = Math.min(page, Math.max(0, Math.ceil(visible.length / 24) - 1));
       for (const [i, group] of groupTasksForWorkspace(visible.slice(index * 24, (index + 1) * 24)).entries()) section(`group-${i}`, group.tasks.map(task => action(`task-${task.id}`, task.title,
         () => { setConfirmDelete(false); setSelection(task.id); }, { detail: [task.time, task.sourceAgent && TODO_SOURCE_LABELS[task.sourceAgent], task.notes].filter(Boolean).join(" · ") || undefined, chevron: true, pending: model.savingTaskIds.has(task.id) })), `${group.label}${group.overdue ? " · Overdue" : ""}`);
-      if (!visible.length && !model.receipts.length && !model.errors.length) section("empty", [read("empty", showCompleted ? "No completed tasks" : model.completed.length ? "No pending tasks" : "No tasks yet", "Add an item to get started.")]);
+      if (!visible.length && !model.errors.length) section("empty", [read("empty", showCompleted ? "No completed tasks" : model.completed.length ? "No pending tasks" : "No tasks yet", "Add an item to get started.")]);
       section("paging", [
         ...(index > 0 ? [action("previous", "Previous tasks", () => setPage(index - 1))] : []),
         ...((index + 1) * 24 < visible.length ? [action("next", "More tasks", () => setPage(index + 1))] : [])]);
-      if (!showCompleted) section("receipts", model.receipts.slice(0, 24).map(receipt => action(`receipt-${receipt.id}`, receipt.merchantName, () => open(receipt.href),
-        { detail: [receipt.statusLabel, receipt.amount, receipt.date, receipt.title].filter(Boolean).join(" · "), chevron: true })), "Receipts & Due Payments");
-      if (model.receipts.length > 24) section("more-receipts", [action("more-receipts", "View all receipts", () => open(model.receipts[0]!.href))]);
       if (model.overflowHref) section("requests", [action("requests", "View all pending requests", () => open(model.overflowHref!), { chevron: true })]);
     }
   }

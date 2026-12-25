@@ -1,14 +1,14 @@
 "use client";
 
 import { useMemo } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 
 import { SegmentedTabs } from "@hushh/morphy/ui";
 import { resolveWorkspaceTopTabs } from "@/lib/navigation/workspace-top-tabs";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 
 export function WorkspaceTopTabs() {
   const pathname = usePathname();
-  const router = useRouter();
   const tabSet = useMemo(() => resolveWorkspaceTopTabs(pathname), [pathname]);
 
   if (!tabSet) return null;
@@ -24,7 +24,13 @@ export function WorkspaceTopTabs() {
         onValueChange={(nextId) => {
           if (nextId === tabSet.activeId) return;
           const next = tabSet.tabs.find((tab) => tab.id === nextId);
-          if (next) router.push(next.href);
+          if (next) {
+            requestInternalAppNavigation({
+              href: next.href,
+              scroll: true,
+              source: "tap",
+            });
+          }
         }}
         options={tabSet.tabs.map((tab) => ({
           value: tab.id,

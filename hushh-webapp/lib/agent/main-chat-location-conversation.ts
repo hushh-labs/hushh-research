@@ -1,9 +1,85 @@
+import type { NextAction } from "./follow-up-suggestions";
 import type { MainLocationAction, MainLocationProposal } from "./main-chat-location-contract";
+import { isBareAffirmativeReviewReply, isBareNegativeReviewReply } from "./mcp-review-typed-reply";
 import type { MainLocationChoice, MainLocationPlan, MainLocationTarget } from "./main-chat-location";
 import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
 
-export type LocationEnableAction = "enable_location" | "enable_device_location";
-export type LocationConversationReply = (text: string, displayedQuestion?: string) => boolean;
+/** False when the message is not an answer to this card. */
+export type LocationConversationReplyOutcome =
+  | boolean
+  /** The message was a yes, but this card is only approved by a tap on the button named here. */
+  | { tap: string }
+  | {
+      handled: true;
+      /**
+       * Immediate local selection or validation guidance that performs no async
+       * Location execution. The composer records this reply immediately without
+       * holding the pending execution lock so follow-up replies (such as
+       * "30 minutes" -> "yes" or premature "yes" -> select -> "yes") are accepted.
+       */
+      immediateReplyText: string;
+    };
+/** `answer` is what One read in the owner's words for the card in `waiting`; then `text` is unused. */
+export type LocationConversationReply = {
+  (text: string, displayedQuestion?: string, answer?: "confirm" | "cancel"): LocationConversationReplyOutcome;
+  /** The review that can be answered in the owner's own words now. One reads it, not this file. */
+  waiting?: LocationWaitingReview | null;
+};
+export type LocationWaitingReview = { actionId: "location.send_request" | "location.add_emergency_contact"; names: string[] };
+
+export function resolveLocationConversationReplyOutcome(
+  outcome: Exclude<LocationConversationReplyOutcome, { tap: string }>,
+): {
+  handled: boolean;
+  immediateReplyText: string | null;
+  pendingLock: boolean;
+} {
+  if (outcome === false) {
+    return { handled: false, immediateReplyText: null, pendingLock: false };
+  }
+  if (outcome === true) {
+    return { handled: true, immediateReplyText: null, pendingLock: true };
+  }
+  return {
+    handled: outcome.handled,
+    immediateReplyText: outcome.immediateReplyText,
+    pendingLock: false,
+  };
+}
+
+export function dispatchLocationComposerReply(params: {
+  proposalId: string;
+  submittedText: string;
+  displayedQuestion?: string;
+  handle: LocationConversationReply;
+  pendingLockRef: { current: string | null };
+}):
+  | { status: "refused" }
+  | { status: "unhandled" }
+  | { status: "tap"; button: string }
+  | { status: "handled"; assistantText: string; immediate: boolean } {
+  const { proposalId, submittedText, displayedQuestion, handle, pendingLockRef } = params;
+  if (pendingLockRef.current === proposalId) {
+    return { status: "refused" };
+  }
+  const outcome = handle(submittedText, displayedQuestion);
+  if (typeof outcome === "object" && "tap" in outcome) {
+    return { status: "tap", button: outcome.tap };
+  }
+  const resolved = resolveLocationConversationReplyOutcome(outcome);
+  if (!resolved.handled) {
+    return { status: "unhandled" };
+  }
+  if (resolved.pendingLock) {
+    pendingLockRef.current = proposalId;
+    return { status: "handled", assistantText: "Checking Location…", immediate: false };
+  }
+  return {
+    status: "handled",
+    assistantText: resolved.immediateReplyText ?? "",
+    immediate: true,
+  };
+}
 export type LocationConversationScope = { ownerId: string; vaultEpoch: number; conversationId: string };
 
 export function ownsLocationTranscript(scope: LocationConversationScope | undefined, ownerId: string, vaultEpoch: number, conversationId: string) {
@@ -16,7 +92,7 @@ export function usesLocationConversation(action: MainLocationAction) {
 }
 
 export function usesLocationChildConversation(action: MainLocationAction) {
-  return ["share_public", "manage_links", "enable_auto_approve", "disable_auto_approve", "sos_review", "sos_stop", "sms_contacts", "check_in", "checkout_nearby", "invite_to_one"].includes(action);
+  return ["share_public", "manage_links", "enable_auto_approve", "disable_auto_approve", "sos_review", "sos_stop", "sms_contacts", "check_in", "nearby_check_in", "checkout_nearby", "invite_to_one", "manage_circles"].includes(action);
 }
 
 /**
@@ -46,24 +122,10 @@ export function formatLocationClockTime(iso: string | null | undefined, nowMs = 
 
 const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
 
-// This only authorizes the corresponding model proposal from the same fresh
-// composer turn. It cannot route a turn or grant authority to share a position.
-export function typedLocationEnableAuthority(text: string): LocationEnableAction | undefined {
-  const command = normalize(text).replace(/^please /, "").replace(/(?: please)?[.!]*$/, "");
-  if (/^(?:turn on|enable|switch on|activate) (?:my |the )?location(?: sharing)?$/.test(command)) return "enable_location";
-  if (/^(?:enable|allow|grant|request|check|turn on) (?:my |the )?(?:device )?location (?:permission|permissions|access)$/.test(command) ||
-      /^(?:enable|turn on) (?:my |the )?device location$/.test(command)) return "enable_device_location";
-  return undefined;
-}
-
-export function locationReviewDecision(text: string) {
-  const reply = normalize(text).replace(/[.!?]+$/, "");
-  if ([
-    "yes", "yes please", "confirm", "approve", "share", "share it", "yes share",
-    "yes, share it", "send it", "go ahead", "sounds good", "yup", "yep", "yeah",
-    "sure", "ok", "okay", "do it", "go for it", "let's do it",
-  ].includes(reply)) return "confirm";
-  if (isNaturalCancelReply(text)) return "cancel";
+/** "Share it" is only a yes to a card that shares. */
+export function locationReviewDecision(text: string, sharing = false) {
+  if (isBareAffirmativeReviewReply(text) || sharing && /^(?:yes,? )?share(?: it)?$/.test(normalize(text).replace(/[.!]+$/, ""))) return "confirm";
+  if (isBareNegativeReviewReply(text) || isNaturalCancelReply(text)) return "cancel";
   return null;
 }
 
@@ -177,12 +239,14 @@ export function parseQuickAudienceReply(text: string): {
  */
 export function sanitizeHistoricalLocationText(text: string): string {
   const cleaned = text
-    .replace(/\s*Tap [^.]+ to confirm,\s*or Cancel\.?/gi, "")
+    .replace(/\s*Reply\s+[“"']?yes[”"']?\s+or\s+tap\s+[^.]+?\./gi, "")
+    .replace(/\s*Reply yes or tap Try again[^.]*\.?/gi, "")
+    .replace(/\s*Reply yes to ask or no to cancel\.?/gi, "")
+    .replace(/\s*Reply yes to [^.]+?\./gi, "")
+    .replace(/\s*Tap [^.]+ to confirm(?: both)?,\s*or Cancel\.?/gi, "")
+    .replace(/\s*Tap [^.]+ to confirm(?:\.|$)/gi, "")
     .replace(/\s*Tap [^.]+ to continue,\s*or Cancel\.?/gi, "")
     .replace(/\s*Confirm below,\s*or Cancel\.?/gi, "")
-    .replace(/\s*Reply yes to ask or no to cancel\.?/gi, "")
-    .replace(/\s*Reply yes or tap Try again[^.]*\.?/gi, "")
-    .replace(/\s*Reply yes to [^.]+?\./gi, "")
     .replace(/\s*Tap Try again[^.]*\.?/gi, "")
     .replace(/\s*Tap Send (?:Save My Soul|SMS) alert[^.]*\.?/gi, "")
     .replace(/\s*Tap Stop (?:Save My Soul|SMS) alert[^.]*\.?/gi, "")
@@ -202,10 +266,11 @@ export type LiveLocationMessageLike = {
   locationChatProposals?: readonly { id: string }[];
   locationChatText?: string;
   locationTextScope?: LocationConversationScope;
+  locationSettlement?: { title?: string; status: string };
   locationComposerProposal?: boolean;
   locationReplyFor?: string;
   nativeSurfaces?: ReadonlyMap<string, unknown>;
-  followUps?: readonly string[];
+  followUps?: readonly NextAction[];
   structuredExperiences?: readonly unknown[];
   structuredExperience?: unknown;
   receiptPrivate?: unknown;
@@ -242,6 +307,7 @@ export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
         !existing.restoredFromHistory,
     );
     const keepText = !incoming.locationChatText && Boolean(existing.locationChatText);
+    const keepSettlement = !incoming.locationSettlement && Boolean(existing.locationSettlement);
     const keepProposals =
       !incoming.locationChatProposals?.length && Boolean(existing.locationChatProposals?.length);
     const keepNativeSurfaces = !incoming.nativeSurfaces?.size && Boolean(existing.nativeSurfaces?.size);
@@ -252,6 +318,7 @@ export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
     if (
       !isActiveLiveProposal &&
       !keepText &&
+      !keepSettlement &&
       !keepProposals &&
       !keepNativeSurfaces &&
       !keepFollowUps &&
@@ -266,6 +333,12 @@ export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
       ...(keepText
         ? {
             locationChatText: existing.locationChatText,
+            locationTextScope: incoming.locationTextScope ?? existing.locationTextScope,
+          }
+        : {}),
+      ...(keepSettlement
+        ? {
+            locationSettlement: existing.locationSettlement,
             locationTextScope: incoming.locationTextScope ?? existing.locationTextScope,
           }
         : {}),

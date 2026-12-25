@@ -8,10 +8,12 @@ import { DevicesProfileIcon, SecurityProfileIcon } from "@/components/icons/agen
 import { NativeRouteMarker } from "@/components/app-ui/native-route-marker";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
+import { useSessionHydration } from "@/lib/auth/use-session-hydration";
 import { useSessionChromeSuppression } from "@/lib/auth/use-session-chrome-suppression";
 import {
-  DEVICE_SETUP_MESSAGE,
+  DEVICE_PREREQUISITE_STEPS,
   devicePrerequisiteCallback,
+  deviceSignInHref,
   useDeviceAuthorizationReadiness,
 } from "@/lib/trusted-device/authorization-readiness";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -19,6 +21,9 @@ import { ApiService } from "@/lib/services/api-service";
 import { assignWindowLocation } from "@/lib/utils/browser-navigation";
 import { buildTrustedDevicePasskeyHandoff } from "@/lib/vault/trusted-device-passkey-handoff";
 import { resolvePasskeyEnvironment } from "@/lib/vault/passkey-rp";
+
+// Anchored at the top, so the card does not move when its text changes.
+const PAGE_CLASS = "mx-auto w-full max-w-xl px-6 pb-12 pt-[18vh]";
 
 function requiredParam(
   params: { get(name: string): string | null },
@@ -47,9 +52,11 @@ function authorizationErrorMessage(payload: unknown): string {
 export default function TrustedDeviceAuthorizePage() {
   const searchParams = useSearchParams();
   const { user, loading, sessionVerificationRequired } = useAuth();
+  // Sign-in can settle before this page hydrates; keep its first text the same.
+  const hydrating = useSessionHydration();
   const readiness = useDeviceAuthorizationReadiness(
     user?.uid ?? null,
-    loading,
+    loading || hydrating,
     sessionVerificationRequired,
   );
   const returnedAttempt = useRef<string | null>(null);
@@ -83,49 +90,58 @@ export default function TrustedDeviceAuthorizePage() {
     request.state,
   ].every(Boolean);
 
+  const prerequisite =
+    readiness === "checking" || readiness === "unavailable" || readiness === "ready"
+      ? null
+      : readiness;
+
   useEffect(() => {
-    if (
-      !complete ||
-      (readiness !== "login_required" && readiness !== "account_setup_required")
-    )
-      return;
+    // Signing in resolves here, so the computer keeps waiting for that one step.
+    if (!complete || !prerequisite || prerequisite === "login_required") return;
     const callback = devicePrerequisiteCallback(
       request.redirect_uri,
       request.state,
-      readiness,
+      prerequisite === "phone_required" ? "account_setup_required" : prerequisite,
     );
     if (!callback || returnedAttempt.current === callback) return;
     returnedAttempt.current = callback;
     assignWindowLocation(callback);
-  }, [complete, readiness, request.redirect_uri, request.state]);
+  }, [complete, prerequisite, request.redirect_uri, request.state]);
 
   if (readiness !== "ready") {
-    const prerequisite =
-      readiness === "login_required" || readiness === "account_setup_required";
+    const incomplete = !complete && prerequisite === "login_required";
+    const step =
+      prerequisite && !incomplete ? DEVICE_PREREQUISITE_STEPS[prerequisite] : null;
+    const href =
+      prerequisite === "login_required" ? deviceSignInHref(request) : step?.href;
     return (
-      <main className="mx-auto flex min-h-[70vh] max-w-xl items-center px-6 py-12">
+      <main className={PAGE_CLASS}>
         <section
           className="w-full rounded-3xl border bg-card p-8 shadow-sm"
           role="status"
         >
           <h1 className="text-2xl font-semibold tracking-tight">
-            {prerequisite
-              ? "Set up One before connecting"
-              : readiness === "checking"
-                ? "Checking your account…"
-                : "Couldn’t verify your account"}
+            {step
+              ? step.title
+              : incomplete
+                ? "This approval link is incomplete"
+                : readiness === "checking"
+                  ? "Checking your account…"
+                  : "Couldn’t verify your account"}
           </h1>
           <p className="mt-3 text-sm leading-6 text-muted-foreground">
-            {prerequisite
-              ? DEVICE_SETUP_MESSAGE
-              : readiness === "checking"
-                ? "Checking sign-in and account setup."
-                : "No device was approved. Return to Puppy One and try again."}
+            {step
+              ? step.message
+              : incomplete
+                ? "Return to Puppy One and try connecting again."
+                : readiness === "checking"
+                  ? "Checking sign-in and account setup."
+                  : "No device was approved. Return to Puppy One and try again."}
           </p>
-          {prerequisite ? (
-            <a className="mt-6 inline-block underline" href={ROUTES.LOGIN}>
-              Sign in to One
-            </a>
+          {step ? (
+            <Button asChild className="mt-7 min-h-11 w-full">
+              <a href={href}>{step.action}</a>
+            </Button>
           ) : null}
         </section>
       </main>
@@ -190,7 +206,7 @@ export default function TrustedDeviceAuthorizePage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-[70vh] max-w-xl items-center px-6 py-12">
+    <main className={PAGE_CLASS}>
       <NativeRouteMarker
         routeId={ROUTES.PROFILE_SECURITY_DEVICE_AUTHORIZE}
         marker="native-route-profile"
@@ -234,7 +250,7 @@ export default function TrustedDeviceAuthorizePage() {
             className="mt-0.5 size-4 shrink-0"
             aria-hidden
           />
-          <p>You can revoke it anytime in Profile → Security → Devices.</p>
+          <p>You can revoke it anytime in Profile &gt; Trusted devices.</p>
         </div>
 
         {error ? (

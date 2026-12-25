@@ -7,13 +7,14 @@ import { useNativeWorkspacePresentation } from "@/lib/capacitor/use-native-works
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { useVault } from "@/lib/vault/vault-context";
 import { NativeWorkspaceSurface, type NativeWorkspaceSurfaceRow, type NativeWorkspaceSurfaceSection, type NativeWorkspaceSurfaceConfirmation } from "@/lib/capacitor/native-workspace-surface";
+import { mailTabs, type MailTab } from "@/lib/mail/mail-inbox-sections";
 import { gmailWorkspaceTab, type GmailWorkspace } from "./gmail-workspace-navigation";
 
 export type MailNativeRow = NativeWorkspaceSurfaceRow;
 export type MailNativeSection = NativeWorkspaceSurfaceSection;
 export type MailNativeConfirmation = NativeWorkspaceSurfaceConfirmation;
 type MailNativeRouteModel = {
-  owner: string | null; onboarding: boolean; view: GmailWorkspace; selectView: (view: GmailWorkspace) => void;
+  owner: string | null; onboarding: boolean; view: GmailWorkspace; selectView: (view: MailTab) => void;
   connected: boolean; webChild: boolean; rootOnly: boolean; root: MailNativeSection[]; confirmation?: MailNativeConfirmation;
 };
 type MailScope = { model: MailNativeRouteModel; frame: RefObject<HTMLDivElement | null>;
@@ -47,9 +48,9 @@ export function NativeMailLayer(props: { active: boolean; title: string; section
   confirmation?: MailNativeConfirmation; webChild?: boolean; fallback: ReactNode }) {
   const scope = useContext(MailPresentation);
   if (!scope?.enabled || !props.active) return props.fallback;
-  const tabs = (["overview", "followups", "receipts"] as const).map(view => ({ key: view,
-    label: view === "overview" ? "Overview" : view === "followups" ? "Follow-ups" : "Receipts", selected: gmailWorkspaceTab(scope.model.view) === view,
-    run: () => scope.model.selectView(view),
+  // The same tabs as the web strip.
+  const tabs = mailTabs.map(({ value, label }) => ({ key: value, label,
+    selected: gmailWorkspaceTab(scope.model.view) === value, run: () => scope.model.selectView(value),
   }));
   return <NativeWorkspaceSurface {...props} owner={scope.model.owner!} workspace="mail" current={scope.current}
     presentation={scope.presentation} frame={scope.frame} backPath={scope.model.onboarding ? ROUTES.ONE_SETUP_GMAIL : ROUTES.GMAIL}
@@ -60,7 +61,7 @@ export function NativeMailReactOnly({ children }: { children: ReactNode }) {
   const scope = useContext(MailPresentation);
   return scope?.presentation.status.held ? null : children;
 }
-export function useNativeMailPaneActive(view: GmailWorkspace) {
+export function useNativeMailPaneActive(view: GmailWorkspace | "receipts") {
   const scope = useContext(MailPresentation);
   return Boolean(scope?.enabled && !scope.model.rootOnly && scope.model.view === view);
 }

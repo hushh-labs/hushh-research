@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hushh
 
@@ -11,9 +10,23 @@ import hashlib
 import json
 import re
 import subprocess
+import unicodedata
 from typing import Any
 
 APPROVAL_PATH = "scripts/ci/uat-native-release-input-review.json"
+PROJECT = "hushh-webapp/ios/App/App.xcodeproj/project.pbxproj"
+# The app uses HUSSH_APP_ENTITLEMENTS. The extension sets its paths directly.
+# Keep these dependencies in sync with both targets and the export workflow.
+PROJECT_INPUTS = {
+    "hushh-webapp/ios/App/App/App.entitlements",
+    "hushh-webapp/ios/App/App/Info.plist",
+    "hushh-webapp/ios/App/ChatNotificationService/ChatNotificationService.entitlements",
+    "hushh-webapp/ios/App/ChatNotificationService/Info.plist",
+    "hushh-webapp/ios/debug.xcconfig",
+    "hushh-webapp/ios/release.xcconfig",
+    "hushh-webapp/ios/ExportOptions/AppStoreConnect.plist",
+    "hushh-webapp/scripts/native/verify-ios-bundled-backend.sh",
+}
 BUILD_INPUTS = (
     "consent-protocol/.github/actions/setup-python-uv",
     ".npmrc",
@@ -29,7 +42,20 @@ BUILD_INPUTS = (
     "scripts/native",
     ":(glob)hushh-webapp/next.config.*",
     ":(glob)hushh-webapp/capacitor.config.*",
-    "hushh-webapp/ios/App/App.xcodeproj/project.pbxproj",
+    PROJECT,
+    # Include external configurations, custom plist names and all targets.
+    # Git paths are case sensitive even when the signing runner is not.
+    ":(glob,icase)**/*.entitlements",
+    ":(glob,icase)**/*.plist",
+    ":(glob,icase)**/*.xcconfig",
+    ":(glob,icase)**/*.xcscheme",
+    ":(glob,icase)**/*.xcprivacy",
+    ":(glob,icase)**/*.pbxproj",
+    # Both optional signing includes live under this otherwise ignored directory.
+    ":(icase)hushh-webapp/.env.local.d",
+    ":(icase)hushh-webapp/.env.local",
+    ":(icase)hushh-webapp/.env.uat.local",
+    ":(icase)hushh-webapp/.env.native.ios.local",
     "hushh-webapp/ios/App/CapApp-SPM/Package.swift",
     "hushh-webapp/ios/ExportOptions",
     ":(glob)hushh-webapp/ios/**/Package.resolved",
@@ -64,7 +90,7 @@ def git(*args: str) -> bytes:
     )
 
 
-def build_file_changes(main_sha: str, application_sha: str) -> bytes:
+def raw_changes(main_sha: str, application_sha: str) -> bytes:
     # Raw records include the path, both blob IDs, and both file modes.
     return git(
         "-c",
@@ -81,6 +107,42 @@ def build_file_changes(main_sha: str, application_sha: str) -> bytes:
         "--",
         *BUILD_INPUTS,
     )
+
+
+def validate_inputs(revision: str) -> None:
+    # Diff from Git's empty SHA-1 tree to use the same pathspecs for unchanged
+    # inputs too. A diff of two identical trees alone cannot prove blob presence.
+    empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    fields = raw_changes(empty_tree, revision).split(b"\0")[:-1]
+    paths: set[str] = set()
+    aliases: set[str] = set()
+    blobs: set[bytes] = set()
+    for header, name in zip(fields[::2], fields[1::2], strict=True):
+        _, mode, _, blob, _ = header.split()
+        path = name.decode()
+        key = unicodedata.normalize("NFD", path).casefold()
+        if mode not in {b"100644", b"100755"} or key in aliases:
+            raise ValueError("Non-regular or ambiguous TestFlight signing input.")
+        aliases.add(key)
+        paths.add(path)
+        blobs.add(blob)
+    if PROJECT in paths and not PROJECT_INPUTS <= paths:
+        raise ValueError("Missing required TestFlight project input.")
+    if blobs:
+        types = subprocess.check_output(
+            ["git", "cat-file", "--batch-check=%(objecttype)"],
+            input=b"\n".join(blobs) + b"\n",
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
+        if types != b"blob\n" * len(blobs):
+            raise ValueError("Missing TestFlight signing input blob.")
+
+
+def build_file_changes(main_sha: str, application_sha: str) -> bytes:
+    validate_inputs(main_sha)
+    validate_inputs(application_sha)
+    return raw_changes(main_sha, application_sha)
 
 
 def build_manifest(revision: str) -> dict[str, Any]:

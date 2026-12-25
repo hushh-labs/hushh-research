@@ -1,10 +1,14 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { GmailWorkspaceSkeleton } from "@/components/gmail/gmail-workspace-skeleton";
 import { useState } from "react";
-import { GmailWorkspaceNavigation, GmailWorkspacePanels, gmailWorkspaceTab, type GmailWorkspace } from "@/components/gmail/gmail-workspace-navigation";
+import { gmailWorkspaceTab, gmailWorkspaceView, MailPlaces, type GmailWorkspace } from "@/components/gmail/gmail-workspace-navigation";
+import { expectMailPlace, openMailMenu } from "@/__tests__/utils/mail-places";
+import { MailControls, MailTabs } from "@/components/gmail/mail-sections";
+import { useMailWorkspacePlace } from "@/components/gmail/use-mail-workspace-place";
+import { hasBackLayer, unwindBackLayer } from "@/lib/navigation/back-layers";
 
 describe("Gmail workspace navigation", () => {
   it("renders the Mail banner before hydration without exposing mailbox details or scan claims", () => {
@@ -15,71 +19,116 @@ describe("Gmail workspace navigation", () => {
     expect(renderToStaticMarkup(<GmailWorkspaceSkeleton />)).not.toContain("data-mail-hero");
   });
 
-  it("keeps Gmail focused on Overview, Follow-ups and Receipts", () => {
-    const onValueChange = vi.fn();
-
-    render(
-      <GmailWorkspaceNavigation
-        value="overview"
-        onValueChange={onValueChange}
-      />,
-    );
-
-    expect(
-      screen.getByRole("tablist", { name: "Gmail workspace" }),
-    ).toBeVisible();
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
-      "Overview",
-      "Follow-ups",
-      "Receipts",
-    ]);
-    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    // KYC is its own screen, not a fourth tab, and nothing else is offered.
-    expect(screen.queryByRole("tab", { name: "KYC" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: /Inbox assistant|Views/i })).toBeNull();
-
+  it("has three tabs, and a menu for the lists under Inbox", () => {
+    const onChange = vi.fn(), onSnoozed = vi.fn();
+    render(<><MailTabs value="sent" onChange={onChange} /><MailControls value="sent" onChange={onChange} counts={{ inbox: 1204, drafts: 2 }} snoozed={{ count: 3, onOpen: onSnoozed }} compose={<button type="button">Compose</button>} /></>);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Inbox", "Follow-ups"]);
+    expectMailPlace("Sent");
+    expect(openMailMenu().map((item) => item.getAttribute("aria-label"))).toEqual(["Main, 1,204 unread", "Receipts", "Sent", "Drafts, 2"]);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Receipts" }));
+    expect(onChange).toHaveBeenLastCalledWith("receipts");
+    openMailMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Snoozed, 3" }));
+    expect(onSnoozed).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("tab", { name: "Follow-ups" }));
-    expect(onValueChange).toHaveBeenCalledWith("followups");
+    expect(onChange).toHaveBeenLastCalledWith("followups");
   });
 
-  it("never offers KYC as a Mail tab, and never lets it select one", () => {
-    render(<GmailWorkspaceNavigation value="kyc" onValueChange={vi.fn()} />);
-    expect(screen.queryByRole("tab", { name: "KYC" })).toBeNull();
-    // KYC is its own screen: if it ever reached the tabs they fall back to the default, not to Follow-ups.
-    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "false");
-    expect(gmailWorkspaceTab("kyc")).toBe("overview");
-    expect(gmailWorkspaceTab("receipts")).toBe("receipts");
+  it("gives the row of controls over while emails are chosen, and keeps what was typed in the search", () => {
+    const row = (choosing: boolean) => <MailControls value="inbox" compose={<button type="button">Compose</button>} choosing={choosing ? <button type="button">Done</button> : null}><input aria-label="Search mail" /></MailControls>;
+    const { rerender } = render(row(false));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "lease" } });
+    rerender(row(true));
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Done"]);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    rerender(row(false));
+    expect(screen.getByRole("textbox")).toHaveValue("lease");
   });
 
-  it("links Mail tabs to retained panes without exposing inactive controls", () => {
-    function Workspace() {
-      const [value, setValue] = useState<GmailWorkspace>("followups");
-      return <>
-        <GmailWorkspaceNavigation value={value} onValueChange={setValue} />
-        <GmailWorkspacePanels value={value} onValueChange={setValue} panels={{
-          overview: <p>Mail overview</p>,
-          followups: <input aria-label="Synthetic KYC draft" defaultValue="Draft retained" />,
-          receipts: <p>Saved receipts</p>,
-        }} />
-      </>;
-    }
-    const view = render(<Workspace />);
-    const draft = screen.getByRole("textbox", { name: "Synthetic KYC draft" });
-    fireEvent.change(draft, { target: { value: "Edited draft" } });
-    const followups = screen.getByRole("tabpanel", { name: "Follow-ups" });
-    expect(screen.getByRole("tablist", { name: "Gmail workspace" })).toHaveAttribute("data-top-shell-tab-set", "gmail-workspace");
-    expect(screen.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-controls", followups.id);
-    fireEvent.click(screen.getByRole("tab", { name: "Receipts" }));
-    expect(screen.getByRole("tabpanel", { name: "Receipts" })).toBeVisible();
-    expect(followups).toHaveAttribute("inert", "");
-    expect(screen.queryByRole("textbox", { name: "Synthetic KYC draft" })).toBeNull();
-    expect(view.container.querySelectorAll('[role="tabpanel"]')).toHaveLength(3);
-    fireEvent.click(screen.getByRole("tab", { name: "Follow-ups" }));
-    expect(screen.getByRole("textbox", { name: "Synthetic KYC draft" })).toBe(draft);
-    expect(draft).toHaveValue("Edited draft");
+  it("puts every list under the Inbox tab, and never offers KYC as one", () => {
+    expect(gmailWorkspaceView("kyc")).toBe("overview");
+    expect(gmailWorkspaceTab("followups")).toBe("followups");
+    for (const place of ["inbox", "receipts", "sent", "drafts"] as const) expect(gmailWorkspaceTab(place)).toBe("inbox");
+  });
+
+  it("keeps the Overview and Follow-ups mounted as one panel, and hides it over the lists", () => {
+    const at = (value: GmailWorkspace) => <MailPlaces value={value} mail={<p>Lists</p>}><input aria-label="Synthetic note" defaultValue="Kept" /></MailPlaces>;
+    const { rerender } = render(at("overview"));
+    const note = screen.getByRole("textbox", { name: "Synthetic note" });
+    fireEvent.change(note, { target: { value: "Edited" } });
+    rerender(at("followups"));
+    expect(screen.getByRole("region", { name: "Follow-ups" })).toContainElement(note);
+    rerender(at("inbox"));
+    expect(screen.queryByRole("textbox", { name: "Synthetic note" })).toBeNull();
+    expect(screen.getByText("Lists")).toBeVisible();
+    rerender(at("overview"));
+    expect(screen.getByRole("textbox", { name: "Synthetic note" })).toBe(note);
+    expect(note).toHaveValue("Edited");
+  });
+});
+
+describe("Where the owner is in Mail", () => {
+  beforeEach(() => window.history.replaceState(null, "", "/one/gmail"));
+  function Mail({ start }: { start: GmailWorkspace }) {
+    const [value, setValue] = useState<GmailWorkspace>(start);
+    const { select, open } = useMailWorkspacePlace(value, setValue, true);
+    return <div data-app-scroll-root="true">
+      <p>At {value}</p>
+      {(["inbox", "sent", "followups", "overview"] as const).map((next) => <button key={next} type="button" onClick={() => select(next)}>Go {next}</button>)}
+      <button type="button" onClick={() => open("followups")}>See the follow-up</button>
+    </div>;
+  }
+  const root = () => document.querySelector<HTMLElement>("[data-app-scroll-root]")!;
+  const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const at = (name: string) => expect(screen.getByText(`At ${name}`)).toBeVisible();
+  const back = () => act(() => { expect(unwindBackLayer("/one/gmail")).toBe(true); });
+
+  it("keeps each place its own scroll", () => {
+    render(<Mail start="inbox" />);
+    root().scrollTop = 420;
+    press("Go sent");
+    expect(root().scrollTop).toBe(0);
+    root().scrollTop = 90;
+    press("Go inbox");
+    expect(root().scrollTop).toBe(420);
+    press("Go sent");
+    expect(root().scrollTop).toBe(90);
+  });
+
+  it("goes back from any place to the Overview, and then out of Mail", () => {
+    render(<Mail start="inbox" />);
+    press("Go sent");
+    press("Go followups");
+    back();
+    at("overview");
+    expect(hasBackLayer("/one/gmail")).toBe(false);
+  });
+
+  it("goes back to the Overview, and its place, when a button there opened Follow-ups", () => {
+    render(<Mail start="overview" />);
+    root().scrollTop = 60;
+    press("See the follow-up");
+    at("followups");
+    expect(root().scrollTop).toBe(0);
+    back();
+    at("overview");
+    expect(root().scrollTop).toBe(60);
+    expect(hasBackLayer("/one/gmail")).toBe(false);
+  });
+
+  it("opens the Inbox on Main, whichever list was open last", () => {
+    render(<Mail start="sent" />);
+    press("Go followups");
+    press("Go inbox");
+    at("inbox");
+  });
+
+  it("says where the owner is in the address, and nothing for the Overview", () => {
+    render(<Mail start="overview" />);
+    expect(window.location.search).toBe("");
+    press("Go sent");
+    expect(window.location.search).toBe("?workspace=sent");
+    press("Go overview");
+    expect(window.location.search).toBe("");
   });
 });

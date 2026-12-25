@@ -148,7 +148,9 @@ export function ProfilePaneDrag({
       scrim.style.transition = "none";
       panel.style.willChange = "transform";
       scrim.style.willChange = "opacity";
-      const handle = runCompositorSpring({
+      // Reduce Motion finishes inside the call, before a const would be assigned.
+      let handle: SpringDriverHandle | null = null;
+      handle = runCompositorSpring({
         tracks: [
           { element: panel, property: "transform", format: (value) => `translate3d(${value}px, 0, 0)` },
           { element: scrim, property: "opacity", format: (value) => coverage(value, width) },
@@ -159,7 +161,7 @@ export function ProfilePaneDrag({
         onComplete: () => {
           if (spring !== handle && spring !== null) return;
           spring = null;
-          releaseSurfaceSpring(panel, handle);
+          if (handle) releaseSurfaceSpring(panel, handle);
           done();
         },
       });

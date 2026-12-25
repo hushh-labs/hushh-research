@@ -267,6 +267,37 @@ if [[ "${_DEPLOY_ENV}" == "uat" && "$PROJECT_ID" == "hushh-pda-uat" && -f deploy
   read -r calendar_followups_gate calendar_followup_drain_gate <<< "${gates}"
 fi
 [[ "${calendar_followups_gate}" != "true" ]] || secrets="${secrets},CALENDAR_EMAIL_FOLLOWUP_KEY=CALENDAR_EMAIL_FOLLOWUP_KEY:latest"
+# Omnichannel proactive push gates ride in the deployed commit (Cloud Build has no spare substitution, #11810).
+# Keep proactive and background push strictly Dev-only and hard-blocked on dark-stage revisions.
+one_proactive_push_enabled="" one_proactive_daily_slots="" one_proactive_min_spacing_minutes=""
+one_proactive_collapse_tray="" one_proactive_quiet_hours="" one_feed_attention_push_enabled=""
+hushh_schedule_run_notifications_enabled="" one_background_push_disabled=""
+one_push_scheduler_sa="" one_push_scheduler_audience=""
+if [[ "${_DEPLOY_ENV}" =~ ^(dev|uat|production)$ && -z "${commerce_preview_prefix:-}" && -f deploy/notifications/proactive-push-gates.json && -f deploy/notifications/read_proactive_push_gates.py ]]; then
+  proactive_push_gates="$(python3 deploy/notifications/read_proactive_push_gates.py deploy/notifications/proactive-push-gates.json --env "${_DEPLOY_ENV}")" || exit 1
+  read -r one_proactive_push_enabled one_proactive_daily_slots one_proactive_min_spacing_minutes one_proactive_collapse_tray one_proactive_quiet_hours one_feed_attention_push_enabled hushh_schedule_run_notifications_enabled <<< "${proactive_push_gates}"
+fi
+if [[ -n "${_DARK_EDGE_ROUTE:-}" || "${_CLOUD_RUN_TAG:-}" == *dark* || ( "${_CLOUD_RUN_NO_TRAFFIC:-false}" == "true" && "${_DEPLOY_ENV}" == "production" ) ]]; then
+  one_background_push_disabled="true"
+  one_proactive_push_enabled="false"
+  one_feed_attention_push_enabled="false"
+  hushh_schedule_run_notifications_enabled="false"
+fi
+# BEGIN DEV OMNICHANNEL PUSH SCHEDULER AUDIENCE
+if [[ "${_DEPLOY_ENV}" == "dev" && -z "${commerce_preview_prefix:-}" && -z "${one_background_push_disabled}" ]]; then
+  one_push_scheduler_sa="one-push-lifecycle-sched@${PROJECT_ID}.iam.gserviceaccount.com"
+  one_push_scheduler_audience="${_CONSENT_API_PUBLIC_ORIGIN:-}"
+  if [[ -z "${one_push_scheduler_audience}" ]]; then
+    one_push_scheduler_audience="$(gcloud run services describe "${_BACKEND_SERVICE}" \
+      --region="${_REGION}" --project="${PROJECT_ID}" --format='value(status.url)' 2>/dev/null || true)"
+  fi
+  one_push_scheduler_audience="${one_push_scheduler_audience%/}"
+  if [[ -z "${one_push_scheduler_audience}" || ! "${one_push_scheduler_audience}" =~ ^https://[A-Za-z0-9._-]+(:[0-9]+)?$ ]]; then
+    echo "Shared Dev omnichannel push scheduler requires a valid https:// ONE_PUSH_LIFECYCLE_SCHEDULER_AUDIENCE." >&2
+    exit 1
+  fi
+fi
+# END DEV OMNICHANNEL PUSH SCHEDULER AUDIENCE
 # One adoption uses release-pinned UAT settings and stays off without the opt-in file.
 metrics_uat_adoption=""
 if [[ "${_DEPLOY_ENV}" == "uat" && "$PROJECT_ID" == "hushh-pda-uat" &&
@@ -468,7 +499,10 @@ if [[ -n "${commerce_preview_prefix}" ]]; then
   runtime_environment="uat"
 fi
 
+# The rollback reader always retains the public posture. Only the isolated
+# candidate below receives the mixed-writer restrictions.
 env_vars=(
+  "HUSHH_TRAFFIC_POSTURE=live"
   "DRIVE_REQUEST_SEMANTIC_SEARCH_ENABLED=${_DRIVE_REQUEST_SEMANTIC_SEARCH_ENABLED}"
   "DRIVE_REQUEST_SEMANTIC_MODEL_PROVIDER=${_DRIVE_REQUEST_SEMANTIC_MODEL_PROVIDER}"
   "DRIVE_REQUEST_ACTIVITY_UNION_ENABLED=${_DRIVE_REQUEST_ACTIVITY_UNION_ENABLED}"
@@ -553,6 +587,16 @@ append_optional_env "ONE_MAIN_CHAT_LOCATION_ENABLED" "${_ONE_MAIN_CHAT_LOCATION_
 append_optional_env "ONE_MAIL_ENABLED" "${one_mail_enabled}"
 append_optional_env "ONE_CALENDAR_ENABLED" "${one_calendar_enabled}"
 append_optional_env "ONE_LIFECYCLE_REMINDERS_ENABLED" "${_ONE_LIFECYCLE_REMINDERS_ENABLED}"
+append_optional_env "ONE_PROACTIVE_PUSH_ENABLED" "${one_proactive_push_enabled}"
+append_optional_env "ONE_PROACTIVE_DAILY_SLOTS" "${one_proactive_daily_slots}"
+append_optional_env "ONE_PROACTIVE_MIN_SPACING_MINUTES" "${one_proactive_min_spacing_minutes}"
+append_optional_env "ONE_PROACTIVE_COLLAPSE_TRAY" "${one_proactive_collapse_tray}"
+append_optional_env "ONE_PROACTIVE_QUIET_HOURS" "${one_proactive_quiet_hours}"
+append_optional_env "ONE_FEED_ATTENTION_PUSH_ENABLED" "${one_feed_attention_push_enabled}"
+append_optional_env "HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED" "${hushh_schedule_run_notifications_enabled}"
+append_optional_env "ONE_BACKGROUND_PUSH_DISABLED" "${one_background_push_disabled}"
+append_optional_env "ONE_PUSH_LIFECYCLE_SCHEDULER_SERVICE_ACCOUNT_EMAIL" "${one_push_scheduler_sa}"
+append_optional_env "ONE_PUSH_LIFECYCLE_SCHEDULER_AUDIENCE" "${one_push_scheduler_audience}"
 # One switch for every text agent (constants.GEMINI_MODEL). Empty keeps the proven
 # default. Ported from main 2026-09-02: the workflow passes it, this lane dropped it.
 append_optional_env "HUSSH_GEMINI_TEXT_MODEL" "${_HUSSH_GEMINI_TEXT_MODEL}"
@@ -1383,6 +1427,7 @@ if [[ -n "$_DARK_EDGE_ROUTE" ]]; then
   dark_vars=()
   for entry in "${env_vars[@]}"; do
     case "$entry" in
+      HUSHH_TRAFFIC_POSTURE=*) entry="HUSHH_TRAFFIC_POSTURE=stage_dark" ;;
       HUSSH_HUB_BASE_URL=*) entry="HUSSH_HUB_BASE_URL=$stage_hub_url" ;;
       HUSSH_HUB_STORAGE_PREFIX_BASE_URL=*) entry="HUSSH_HUB_STORAGE_PREFIX_BASE_URL=$stage_hub_storage_prefix_base_url" ;;
       HUSSH_SANDBOX_EDGE_PUBLIC_URL=*) entry="HUSSH_SANDBOX_EDGE_PUBLIC_URL=$dark_url" ;;

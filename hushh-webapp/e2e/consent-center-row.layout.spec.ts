@@ -37,7 +37,9 @@ test.beforeAll(async () => {
           for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
       },
     }],
-    resolve: { alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
+    // The rows' wording reaches this service through chat code that loads it in
+    // a loop, which splits the build. No row here calls it.
+    resolve: { alias: [{ find: "@/lib/services/connections-service", replacement: root + "/e2e/fixtures/direct-chat-connections.ts" }, { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {
       outDir, emptyOutDir: false,
@@ -123,8 +125,8 @@ function assertGeometry(rows: RowMeasure[], label: string) {
     expect.soft(row.titleWidth, `${label}: ${row.name} title collapsed`).toBeGreaterThan(60);
     if (row.decisions.length !== 2) continue;
     const [decline, allow] = row.decisions;
-    // Don't allow, then Allow last; both full touch targets on one line.
-    expect.soft([decline.label, allow.label]).toEqual(["Don't allow", "Allow"]);
+    // Decline, then Allow last; both full touch targets on one line.
+    expect.soft([decline.label, allow.label]).toEqual(["Decline", "Allow"]);
     for (const target of row.decisions) {
       expect.soft(target.width, `${label}: ${row.name} ${target.label}`).toBeGreaterThanOrEqual(44);
       expect.soft(target.height, `${label}: ${row.name} ${target.label}`).toBeGreaterThanOrEqual(44);
@@ -203,7 +205,7 @@ for (const dark of [false, true])
         };
       });
       expect(roles).toEqual({
-        heading: ["14px", "22px", "600"],
+        heading: ["14px", "21px", "600"],
         title: ["14px", "21px", "550"],
         description: ["12px", "18px", "400"],
         inlineAction: ["12px", "19px", "550"],
@@ -265,7 +267,7 @@ test("the row opens on tap, Enter and Space, and ✗ / ✓ never open it", async
   const shell = page.locator("[data-testid='consent-entry-row']").first();
   await shell.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(body).toHaveAttribute("data-decided", "allow:food");
-  await shell.getByRole("button", { name: "Don't allow", exact: true }).click();
+  await shell.getByRole("button", { name: "Decline", exact: true }).click();
   await expect(body).toHaveAttribute("data-decided", "decline:food");
   expect(await body.getAttribute("data-opened")).toBeNull();
 

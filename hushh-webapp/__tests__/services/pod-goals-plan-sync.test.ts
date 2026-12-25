@@ -262,3 +262,289 @@ it.each([0, 20])("distinguishes a legacy first import from a prior empty plan re
   expect(writes).toHaveLength(recordedAtMs === 0 ? 1 : 0);
   if (writes.length) expect(writes[0]).not.toHaveProperty("expected_plan_revision");
 });
+
+it("canonicalizes unset v2 fields so model_dump() readbacks never trigger conflict loops", async () => {
+  let stored = { planRevision: "0", goals: [] as unknown[], tasks: [] as unknown[] };
+  const putCount = { value: 0 };
+  request.mockImplementation(async (_path, init) => {
+    if (init.method === "GET") return Response.json(stored);
+    putCount.value += 1;
+    const body = JSON.parse(init.body);
+    // Simulate backend Pydantic model_dump() emitting null/empty defaults for unset v2 keys
+    stored = {
+      planRevision: `rev-${putCount.value}`,
+      goals: body.goals.map((g: Record<string, unknown>) => ({
+        zone_id: null,
+        kind: null,
+        parent_goal_id: null,
+        mode: null,
+        stages_summary: [],
+        ...g,
+      })),
+      tasks: body.tasks,
+    };
+    return Response.json({ updated: true, planRevision: stored.planRevision });
+  });
+
+  // Goal without v2 fields
+  expect(await sync(1)).toBe(true);
+  // Repeating sync compares local (omitted v2 keys) with GET (null/[] v2 keys)
+  expect(await sync(1)).toBe(true);
+  // Follow-up edit must NOT be blocked by state.conflicted = true
+  expect(await sync(2)).toBe(true);
+  expect(putCount.value).toBe(2);
+
+  // Goal WITH v2 fields also round-trips cleanly
+  const withV2 = {
+    userId: session.ownerId,
+    domainData: {
+      _private: {
+        goals: {
+          schemaVersion: 1,
+          items: [
+            {
+              id: "g2",
+              title: "Save",
+              outcome: "Target",
+              category: "Money & Finance",
+              taskIds: [],
+              revision: 1,
+              status: "active",
+              createdAt: "2026-01-01T00:00:00Z",
+              updatedAt: "2026-01-01T00:00:00Z",
+              completedAt: null,
+              deletedAt: null,
+              zoneId: "money",
+              kind: "goal",
+              mode: "project",
+              stages: [{ name: "Stage 1", steps: [{ title: "Step", owner: "user" }] }],
+            },
+          ],
+        },
+      },
+    },
+  };
+  expect(await syncGoalsPlanToPodCustody(withV2)).toBe(true);
+  expect(await syncGoalsPlanToPodCustody(withV2)).toBe(true);
+  expect(putCount.value).toBe(3);
+});
+
+it("retries with v1-only goal fields when an older pod returns 422 and stays conflict-free on later syncs", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  let stored = { planRevision: "0", goals: [] as Record<string, unknown>[], tasks: [] as unknown[] };
+  request.mockImplementation(async (_path, init) => {
+    if (init.method === "GET") return Response.json(stored);
+    const body = JSON.parse(init.body) as { goals: Record<string, unknown>[]; tasks: unknown[] };
+    bodies.push(body);
+    if (body.goals.some((g) => "zone_id" in g || "mode" in g)) {
+      return Response.json(
+        {
+          code: "GOALS_PROJECTION_INVALID",
+          message: "Goals and Tasks projection payload failed contract validation.",
+        },
+        { status: 422 },
+      );
+    }
+    const nextRev = `v1-ok-${bodies.length}`;
+    stored = { planRevision: nextRev, goals: body.goals, tasks: body.tasks };
+    return Response.json({ updated: true, planRevision: nextRev });
+  });
+
+  const makePayload = (revision: number) => ({
+    userId: session.ownerId,
+    domainData: {
+      _private: {
+        goals: {
+          schemaVersion: 1,
+          items: [
+            {
+              id: "g-roll",
+              title: "Rollout",
+              outcome: "Safe",
+              category: null,
+              taskIds: [],
+              revision,
+              status: "active",
+              createdAt: "2026-01-01T00:00:00Z",
+              updatedAt: "2026-01-01T00:00:00Z",
+              completedAt: null,
+              deletedAt: null,
+              zoneId: "career",
+              mode: "achieve",
+            },
+          ],
+        },
+      },
+    },
+  });
+
+  expect(await syncGoalsPlanToPodCustody(makePayload(1))).toBe(true);
+  expect(bodies).toHaveLength(2);
+  const retryGoal = (bodies[1] as { goals: Record<string, unknown>[] }).goals[0]!;
+  expect(retryGoal).not.toHaveProperty("zone_id");
+  expect(retryGoal).not.toHaveProperty("mode");
+
+  // Second sync re-reads the older pod's v1-only GET response and must match fingerprint without conflicting.
+  expect(await syncGoalsPlanToPodCustody(makePayload(1))).toBe(true);
+  expect(bodies).toHaveLength(2);
+
+  // Follow-up edit PUTs v1-only directly (no 422 loop) and succeeds cleanly.
+  expect(await syncGoalsPlanToPodCustody(makePayload(2))).toBe(true);
+  expect(bodies).toHaveLength(3);
+  const followUpGoal = (bodies[2] as { goals: Record<string, unknown>[] }).goals[0]!;
+  expect(followUpGoal).not.toHaveProperty("zone_id");
+  expect(followUpGoal).not.toHaveProperty("mode");
+  expect(followUpGoal.revision).toBe(2);
+
+  // Epoch renewal clears sticky v1Only so an upgraded pod receives v2 fields again.
+  advanceVaultSessionEpoch();
+  expect(await syncGoalsPlanToPodCustody(makePayload(3))).toBe(true);
+  expect(bodies).toHaveLength(5);
+  expect((bodies[3] as { goals: Record<string, unknown>[] }).goals[0]).toHaveProperty("zone_id", "career");
+});
+
+it.each([
+  { code: "GOALS_PROJECTION_SECRET_REFUSED", message: "Secret-like text rejected" },
+  { detail: [{ msg: "Invalid parent_goal_id" }] },
+])("does not strip v2 fields on non-schema 422 responses (%o)", async (errorBody) => {
+  const bodies: Record<string, unknown>[] = [];
+  request.mockImplementation(async (_path, init) => {
+    if (init.method === "GET") return Response.json({ planRevision: "0", goals: [], tasks: [] });
+    bodies.push(JSON.parse(init.body));
+    return Response.json(errorBody, { status: 422 });
+  });
+  const payload = {
+    userId: session.ownerId,
+    domainData: {
+      _private: {
+        goals: {
+          schemaVersion: 1,
+          items: [{
+            id: "g-sec",
+            title: "Secure",
+            outcome: "Check",
+            category: null,
+            taskIds: [],
+            revision: 1,
+            status: "active",
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+            completedAt: null,
+            deletedAt: null,
+            zoneId: "money",
+            mode: "track",
+          }],
+        },
+      },
+    },
+  };
+  expect(await syncGoalsPlanToPodCustody(payload)).toBe(false);
+  expect(bodies).toHaveLength(1);
+});
+
+it("collapses whitespace before slicing stages_summary and hydrates v2 fields on readback", async () => {
+  const { readGoalsPlanFromPodCustody } = await import("@/lib/services/pod-goals-plan-sync");
+  const payload = buildPodGoalsPlanPayload({
+    _private: {
+      goals: {
+        schemaVersion: 1,
+        items: [{
+          id: "g-ws",
+          title: "Read",
+          outcome: "Daily",
+          category: null,
+          taskIds: [],
+          revision: 1,
+          status: "active",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+          completedAt: null,
+          deletedAt: null,
+          stages: [{ name: "  First\n\n  Stage   Name  ", steps: [{ title: "Step", owner: "user" }] }],
+        }],
+      },
+    },
+  });
+  expect(payload?.goals[0]?.stages_summary).toEqual(["First Stage Name (1 steps)"]);
+
+  request.mockImplementation(async () =>
+    Response.json({
+      planRevision: "rev-v2",
+      recordedAtMs: 1_700_000_000_000,
+      goals: [{
+        id: "g-v2",
+        title: "Zone goal",
+        outcome: "Outcome",
+        status: "active",
+        target_date: null,
+        task_ids: [],
+        revision: 2,
+        updated_at: "2026-01-02T00:00:00Z",
+        zone_id: "health",
+        kind: "goal",
+        parent_goal_id: "parent_1",
+        mode: "habit",
+      }],
+      tasks: [],
+    }),
+  );
+  const readback = await readGoalsPlanFromPodCustody({ userId: session.ownerId });
+  expect(readback.goals[0]).toMatchObject({
+    id: "g-v2",
+    zoneId: "health",
+    kind: "goal",
+    parentGoalId: "parent_1",
+    mode: "habit",
+  });
+});
+
+it("normalizes valid v2 wire fields and omits invalid zoneId or parentGoalId in mapGoal", () => {
+  const payload = buildPodGoalsPlanPayload({
+    _private: {
+      goals: {
+        schemaVersion: 1,
+        items: [
+          {
+            id: "g-norm",
+            title: "  Focus  ",
+            outcome: "  Done  ",
+            category: null,
+            taskIds: [],
+            revision: 1,
+            status: "active",
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+            completedAt: null,
+            deletedAt: null,
+            zoneId: "  HEALTH ",
+            parentGoalId: "  parent_ok.1:2-3 ",
+            mode: "habit",
+          },
+          {
+            id: "g-bad-v2",
+            title: "Drop bad v2",
+            outcome: "Safe",
+            category: null,
+            taskIds: [],
+            revision: 1,
+            status: "active",
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+            completedAt: null,
+            deletedAt: null,
+            zoneId: "unknown_zone",
+            parentGoalId: "bad parent id with spaces",
+          },
+        ],
+      },
+    },
+  });
+
+  expect(payload?.goals[0]).toMatchObject({
+    zone_id: "health",
+    parent_goal_id: "parent_ok.1:2-3",
+    mode: "habit",
+  });
+  expect(payload?.goals[1]).not.toHaveProperty("zone_id");
+  expect(payload?.goals[1]).not.toHaveProperty("parent_goal_id");
+});

@@ -393,35 +393,31 @@ def snapshot():
             policy_revision, policy,
         )
         decision_base = decision.get("base")
+        decision_members = decision["members"]
+        # An early Main check can see a speculative predecessor before this
+        # runner starts. Accept only its exact first-parent prefix, never a
+        # different base or a missing, reordered or replaced member.
+        if (os.environ.get("QUEUE_ADMISSION_RUN_ID") and decision_base not in chain
+                and isinstance(decision_base, str) and SHA.fullmatch(decision_base)):
+            prefix = first_parent_chain(decision_base, chain[0])
+            chain = prefix[:-1] + chain
         require(
             decision.get("repository") == repository
             and decision.get("branch") == branch
             and decision.get("head") == group["head_sha"]
-            and decision_base in chain[: chain.index(live_base) + 1],
+            and decision_base in chain[: chain.index(live_base) + 1]
+            and [m["combined"] for m in decision_members] == chain[chain.index(decision_base) + 1:],
             "Main merge permission does not match this combined source",
         )
-        decision_members = decision["members"]
-        if decision_base == live_base:
-            included = decision_members
-        else:
-            split_idx = next(
-                (idx + 1 for idx, item in enumerate(decision_members) if item.get("combined") == live_base),
-                None,
-            )
-            require(
-                split_idx is not None
-                and 0 < split_idx < len(decision_members)
-                and [
-                    (m["entry"], m["number"], m["head"], m["combined"], m["requester"])
-                    for m in decision_members[split_idx:]
-                ]
-                == [
-                    (m["entry"], m["number"], m["head"], m["combined"], m["requester"])
-                    for m in included
-                ],
-                "Main merge permission does not match settled predecessor prefix",
-            )
-            included = decision_members[split_idx:]
+        remaining = decision_members[chain.index(live_base) - chain.index(decision_base):]
+        # Compare all live queue fields before adding Main's approval evidence.
+        require(
+            len(remaining) == len(included)
+            and all(all(key in signed and signed[key] == value for key, value in current.items())
+                    for signed, current in zip(remaining, included, strict=True)),
+            "Main merge permission does not match current queue members",
+        )
+        included = remaining
     else:
         authorize(repository, branch, live_base, included, policy=policy, authority_revision=policy_revision)
     after_destination = git("ls-remote", "origin", f"refs/heads/{branch}").split()
@@ -658,6 +654,10 @@ FULL_PR_MATRIX_JOBS = frozenset({
     "Integration",
     "CI Status Gate",
 })
+# Preflight Checks replaced these jobs and fails unless each check succeeded.
+SPLIT_PREFLIGHT_JOBS = frozenset({
+    "Secret Scan", "DCO", "PR Base Policy", "Path filters", "UI Contracts",
+})
 AUTH_HEALTH_PATHS = frozenset({
     "deploy/observability/auth_health_job.py",
     "deploy/observability/auth_health_inventory.py",
@@ -730,7 +730,12 @@ def _api_truncated_full_matrix_reusable(receipt, state, validation, read=api):
         for job in jobs
         if job.get("status") == "completed" and job.get("conclusion") == "success"
     }
-    if not FULL_PR_MATRIX_JOBS.issubset(succeeded):
+    required = FULL_PR_MATRIX_JOBS
+    present = {str(job.get("name", "")) for job in jobs}
+    if "Preflight Checks" in present:
+        # Any split job that still ran must also have passed.
+        required = (required - (SPLIT_PREFLIGHT_JOBS - present)) | {"Preflight Checks"}
+    if not required.issubset(succeeded):
         return False
     unit_jobs = [job for job in jobs if str(job.get("name", "")).startswith("Web Unit Contracts")]
     if not unit_jobs or not all(

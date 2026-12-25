@@ -161,7 +161,7 @@ describe("first onboarding message & generative reveal", () => {
 
     await waitFor(() =>
       expect(bubble.textContent).toContain(
-        "Hi Kushal, I'm One. I do your daily work for you, with a team of agents: mail, meetings, money, files.",
+        "Hi Kushal, I'm One. I help with your daily work: mail, meetings, money, and files.",
       ),
     );
     await waitFor(() => expect(bubble.getAttribute("data-message-status")).toBe("done"));
@@ -229,10 +229,10 @@ describe("2-beat A2UI onboarding conversation", () => {
     await screen.findByText("All set. I remember as we go, and you can edit anything in Memory.");
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "How does the world subscribe to me with PCHP?",
+        name: "Where can you help me?",
       }),
     );
-    expect(onStarter).toHaveBeenCalledWith("How does the world subscribe to me with PCHP?");
+    expect(onStarter).toHaveBeenCalledWith("Where can you help me?");
     expect(onCompletionShown).toHaveBeenCalledOnce();
   });
 
@@ -302,7 +302,7 @@ describe("2-beat A2UI onboarding conversation", () => {
     const card = await screen.findByTestId("chat-onboarding-notification-card");
     expect(card).toHaveTextContent("Stay in the loop when you step away");
     expect(card).toHaveTextContent(
-      "Get a quiet heads-up when background work finishes or someone knocks via PCHP.",
+      "Get a quiet heads-up when background work finishes or someone asks for your information.",
     );
     expect(requestPermission).not.toHaveBeenCalled();
 

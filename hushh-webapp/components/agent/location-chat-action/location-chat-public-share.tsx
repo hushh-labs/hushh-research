@@ -7,9 +7,15 @@ import { LocationChatSend } from "./location-chat-send";
 import { DualModeDurationPills } from "./location-chat-dual-mode-controls";
 import { chatLocationPermissionIssue, LocationChatPermissionRecovery, type ChatLocationPermissionIssue } from "./location-chat-permission";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
-import { isLocationProposalDismissed, markLocationProposalDismissed } from "@/lib/agent/location-chat-cache-store";
+import {
+  isLocationProposalDismissed,
+  markLocationProposalDismissed,
+  markLocationProposalSettled,
+  readLocationProposalSettlement,
+  type LocationProposalSettlement,
+} from "@/lib/agent/location-chat-cache-store";
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
-import { publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
+import { formatPublicInviteDisplayUrl, publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
 import { OneLocationService } from "@/lib/one-location/service";
 import { locationDurationReply, locationReviewDecision } from "@/lib/agent/main-chat-location-conversation";
 import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
@@ -57,11 +63,22 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
   const [cancelled, setCancelled] = useState(() =>
     Boolean(proposalId && isLocationProposalDismissed(ownerId, proposalId)),
   );
+  const [settledReceipt, setSettledReceipt] = useState<LocationProposalSettlement | null>(() =>
+    proposalId ? readLocationProposalSettlement(ownerId, proposalId) : null,
+  );
   const [copyError, setCopyError] = useState<string>();
   const cancelledRef = useRef(cancelled);
   cancelledRef.current = cancelled;
   const inFlight = useRef(false);
   const runVersion = useRef(0);
+
+  useEffect(() => {
+    if (!proposalId) return;
+    const persisted = readLocationProposalSettlement(ownerId, proposalId);
+    if (persisted) {
+      setSettledReceipt((prev) => prev ?? persisted);
+    }
+  }, [ownerId, proposalId]);
 
   function cancelShare() {
     cancelledRef.current = true;
@@ -78,6 +95,10 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
   }
 
   useEffect(() => {
+    if (!allowReview && proposalId && readLocationProposalSettlement(ownerId, proposalId)) {
+      setLoaded(true);
+      return;
+    }
     let current = true;
     const refresh = () => {
       void loadState().then((state) => {
@@ -99,7 +120,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
       unsubscribe();
       window.removeEventListener("focus", refresh);
     };
-  }, [loadState, ownerId]);
+  }, [allowReview, loadState, ownerId, proposalId]);
 
   async function run(effect: (isCurrent: () => boolean) => Promise<void>) {
     if (inFlight.current || cancelledRef.current) return;
@@ -145,10 +166,26 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
       ...(effectiveLinkLabel ? { linkLabel: effectiveLinkLabel } : {}),
       ...(effectiveIntendedAudience ? { intendedAudience: effectiveIntendedAudience } : {}),
     });
-    onChanged();
     if (!isCurrent()) return;
-    setInvite({ ...created.invite, publicUrl: created.publicUrl });
+    const nextInvite = { ...created.invite, publicUrl: created.publicUrl };
+    const createdExpiryClock = nextInvite.expiresAt
+      ? new Date(nextInvite.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      : "";
+    const createdLabelBit = effectiveLinkLabel ? ` “${effectiveLinkLabel}”` : "";
+    const createdAudienceBit = effectiveIntendedAudience ? ` for ${effectiveIntendedAudience}` : "";
+    const receiptTitle = effectiveLinkLabel ? `Public link: ${effectiveLinkLabel}` : "Public location link";
+    const receiptStatus = `Your public location link${createdLabelBit}${createdAudienceBit} is active${createdExpiryClock ? ` until ${createdExpiryClock}` : ""}. Anyone with the link can see your location until it expires.`;
+    if (proposalId) {
+      markLocationProposalSettled(ownerId, proposalId, {
+        title: receiptTitle,
+        status: receiptStatus,
+      });
+    }
+    setSettledReceipt({ title: receiptTitle, status: receiptStatus, settledAt: Date.now() });
+    setInvite(nextInvite);
     setPoint(null);
+    onConversationText?.(receiptStatus);
+    onChanged();
   }
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [durationCapNotice, setDurationCapNotice] = useState<string | undefined>(() =>
@@ -159,20 +196,22 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
   const hours = minutes === undefined ? (initialHours !== undefined ? Math.min(PUBLIC_LINK_MAX_HOURS, Math.max(0.25, initialHours)) : undefined) : minutes / 60;
   const validHours = hours !== undefined && hours >= 0.25 && hours <= PUBLIC_LINK_MAX_HOURS;
   useEffect(() => {
-    onFinished?.(Boolean(active || cancelled));
-  }, [active, cancelled, onFinished]);
+    onFinished?.(Boolean(active || cancelled || settledReceipt));
+  }, [active, cancelled, onFinished, settledReceipt]);
   const expiryClockLabel = active && invite?.expiresAt
     ? new Date(invite.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
     : "";
   const labelBit = effectiveLinkLabel ? ` “${effectiveLinkLabel}”` : "";
   const audienceBit = effectiveIntendedAudience ? ` for ${effectiveIntendedAudience}` : "";
-  const text = cancelled ? "Cancelled. No public link was created." : active ? `Your public location link${labelBit}${audienceBit} is active${expiryClockLabel ? ` until ${expiryClockLabel}` : ""}. Anyone with the link can see your location until it expires.`
-    : error ? `${error}${validHours ? " Tap Try again to retry." : ""}` : busy ? "Preparing your public location link…" : !loaded ? "Checking your public links…"
-      : validHours ? `${durationCapNotice ? `${durationCapNotice} ` : ""}Create a public link${labelBit}${audienceBit} to your location for ${formatLocationDurationLabel(hours)}? Anyone who has it can see your location. Tap Create public link to confirm, or Cancel.`
-        : `How long should the public link last? Choose between 15 minutes and ${PUBLIC_LINK_MAX_HOURS} hours.`;
+  const text = cancelled ? "Cancelled. No public link was created."
+    : active ? `Your public location link${labelBit}${audienceBit} is active${expiryClockLabel ? ` until ${expiryClockLabel}` : ""}. Anyone with the link can see your location until it expires.`
+      : settledReceipt ? settledReceipt.status
+        : error ? `${error}${validHours ? " Tap Try again to retry." : ""}` : busy ? "Preparing your public location link…" : !loaded ? "Checking your public links…"
+          : validHours ? `${durationCapNotice ? `${durationCapNotice} ` : ""}Create a public link${labelBit}${audienceBit} to your location for ${formatLocationDurationLabel(hours)}? Anyone who has it can see your location. Tap Create public link to confirm, or Cancel.`
+            : `How long should the public link last? Choose between 15 minutes and ${PUBLIC_LINK_MAX_HOURS} hours.`;
   useLocationConversationTurn({ onConversationReply, onConversationText }, text, (reply) => {
-    if (!loaded || active || cancelled || busy || inFlight.current) return false;
-    const decision = locationReviewDecision(reply);
+    if (!loaded || active || cancelled || settledReceipt || busy || inFlight.current) return false;
+    const decision = locationReviewDecision(reply, true);
     if (decision === "cancel") { cancelShare(); return true; }
     const requested = locationDurationReply(reply);
     if (requested !== undefined) {
@@ -192,22 +231,23 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
       return true;
     }
     if (!validHours || decision !== "confirm") return false;
-    void run(async (current) => publish(await capture(), hours * 60, current));
-    return true;
+    return { tap: error ? "Try again" : "Create public link" };
   });
   if (onConversationText) {
     // A public bearer link belongs on the unlocked device, outside transcript and model memory.
     const url = active && invite?.publicUrl ? publicInviteUrlLabel(invite.publicUrl) : "";
+    const displayUrl = url ? formatPublicInviteDisplayUrl(url) : "";
     const urlBar = url ? (
       <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-xs">
         <a
           aria-label="Open your location link"
-          className="min-w-0 flex-1 break-all font-mono text-primary underline"
+          className="min-w-0 flex-1 truncate font-mono text-primary underline"
           href={url}
+          title={displayUrl}
           target="_blank"
           rel="noreferrer"
         >
-          {url}
+          {displayUrl}
         </a>
         {expiryClockLabel ? (
           <span className="shrink-0 text-muted-foreground">Expires {expiryClockLabel}</span>
@@ -235,7 +275,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
       </div>
     ) : null;
     return <>
-      {!active && !cancelled && loaded && !validHours ? (
+      {!active && !cancelled && !settledReceipt && loaded && !validHours ? (
         <DualModeDurationPills
           host={sendHost}
           options={PUBLIC_MINUTES}
@@ -250,7 +290,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
           onCancel={cancelShare}
         />
       ) : null}
-      {!active && !cancelled && loaded && validHours ? (
+      {!active && !cancelled && !settledReceipt && loaded && validHours ? (
         <>
           <LocationChatSend
             host={sendHost}
@@ -276,6 +316,15 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
           ) : null}
         </>
       ) : null}
+      {!active && !cancelled && settledReceipt ? (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: settledReceipt.title ?? (effectiveLinkLabel ? `Public link: ${effectiveLinkLabel}` : "Public location link"),
+            status: settledReceipt.status,
+          }}
+        />
+      ) : null}
       {urlBar ? (sendHost ? createPortal(urlBar, sendHost) : urlBar) : null}
       {permissionIssue ? <LocationChatPermissionRecovery issue={permissionIssue} /> : null}
     </>;
@@ -287,15 +336,23 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
       status: "Cancelled. No public link was created.",
     }} />;
   }
+  if (!active && settledReceipt) {
+    return <LocationChatActionCard model={{
+      phase: "result",
+      title: settledReceipt.title ?? (effectiveLinkLabel ? `Public link: ${effectiveLinkLabel}` : "Public location link"),
+      status: settledReceipt.status,
+    }} />;
+  }
   if (!allowReview && !active) {
     return null;
   }
   if (active && invite) {
     const url = invite.publicUrl ? publicInviteUrlLabel(invite.publicUrl) : "";
+    const displayUrl = url ? formatPublicInviteDisplayUrl(url) : "";
     const activeFacts = [
       ...(effectiveLinkLabel ? [{ label: "Name", value: effectiveLinkLabel }] : []),
       ...(effectiveIntendedAudience ? [{ label: "Intended for", value: effectiveIntendedAudience }] : []),
-      ...(url ? [{ label: "Link URL", value: url }] : []),
+      ...(displayUrl ? [{ label: "Link URL", value: displayUrl }] : []),
     ];
     return <LocationChatActionCard model={{
       phase: "active", title: effectiveLinkLabel ? `Public link: ${effectiveLinkLabel}` : "Public location link",

@@ -7,6 +7,7 @@ import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
 import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
+import { AgentOneOnboardingFlow, type Handover } from "./agent-one-intro";
 import { IntroV2Carousel } from "./IntroV2Carousel";
 import { OneWelcomeStory } from "./OneWelcomeStory";
 import introStyles from "./IntroV2Carousel.module.css";
@@ -47,20 +48,25 @@ function usePreviewMotionPreference() {
 export function GuestPreview({
   onStart,
   invitation,
+  referral,
   publicLinks = false,
   locationTypography = false,
   onReadyChange,
 }: {
   onStart: () => void;
   invitation?: GuestPreviewInvitation;
+  referral?: { path: string; invited: boolean; busy: boolean };
   publicLinks?: boolean;
   /** Location's invitation host opts into its presentation scale only. */
   locationTypography?: boolean;
   onReadyChange?: (ready: boolean) => void;
 }) {
-  // Step zero is the existing public welcome screen. Steps one to four are V2.
+  // Step zero is the public welcome screen. Steps one to four are the carousel.
   const [step, setStep] = useState(0);
+  const [handover, setHandover] = useState<Handover | undefined>(undefined);
+  const useAgentOneIntro = Boolean(publicLinks && !referral && !invitation);
   const headingRef = useRef<HTMLDivElement>(null);
+  const introHeadingRef = useRef<HTMLHeadingElement>(null);
   const previousStepRef = useRef(step);
   const motionEnabled = usePreviewMotionPreference();
 
@@ -72,21 +78,22 @@ export function GuestPreview({
     if (previousStepRef.current === step) return;
     previousStepRef.current = step;
     const heading = step === 0
-      ? headingRef.current
+      ? useAgentOneIntro ? introHeadingRef.current : headingRef.current
       : document.querySelector<HTMLElement>('[data-intro-v2-active-heading="true"]');
     const scrollRoot =
       heading?.closest('[data-app-scroll-root="true"]') ??
       document.scrollingElement;
     if (scrollRoot) scrollRoot.scrollTop = 0;
     heading?.focus({ preventScroll: true });
-  }, [step]);
+  }, [step, useAgentOneIntro]);
 
-  function moveTo(next: number) {
+  function moveTo(next: number, nextHandover?: Handover) {
     if (next < 0 || next > 4) return;
+    setHandover(next === 0 ? undefined : nextHandover);
     setStep(next);
   }
 
-  useBackLayer(ROUTES.HOME, invitation ? 0 : step, () => {
+  useBackLayer(referral?.path ?? ROUTES.HOME, invitation ? 0 : step, () => {
     if (step < 1) return false;
     moveTo(step - 1);
     return true;
@@ -128,17 +135,40 @@ export function GuestPreview({
   return (
     <FullscreenFlowShell
       width="expanded"
-      className={step === 0 ? welcomeStyles.shell : introStyles["intro-shell"]}
+      className={useAgentOneIntro || step === 0 ? welcomeStyles.shell : introStyles["intro-shell"]}
       style={{ maxWidth: "none" }}
       data-testid="guest-preview"
       data-location-type-scale={locationTypography ? "connect" : undefined}
       data-location-type-context={locationTypography ? "flow" : undefined}
       data-preview-step={step + 1}
       data-has-invitation={Boolean(invitation)}
+      data-referral={referral ? "" : undefined}
+      data-agent-one-intro-shell={useAgentOneIntro ? "true" : undefined}
     >
-      {step === 0 ? (
+      {useAgentOneIntro ? (
+        <AgentOneOnboardingFlow
+          step={step}
+          handover={handover}
+          headingRef={introHeadingRef}
+          motionEnabled={motionEnabled}
+          onStep={moveTo}
+          onFinish={onStart}
+        />
+      ) : step === 0 ? (
         <div className={welcomeStyles.stage}>
-          <OneWelcomeStory headingRef={headingRef} motionEnabled={motionEnabled}>
+          <OneWelcomeStory
+            headingRef={headingRef}
+            motionEnabled={motionEnabled}
+            heading={referral
+              ? referral.invited ? "You’re invited to hussh One" : "Welcome to hussh One"
+              : undefined}
+          >
+            {referral && (
+              <p className={welcomeStyles.referralCopy}>
+                One is your private personal agent. Catch up on mail, find time to meet
+                and keep important details in your own vault. You decide what One can access.
+              </p>
+            )}
             <footer className={welcomeStyles.footer}>
               <Button
                 type="button"
@@ -146,13 +176,27 @@ export function GuestPreview({
                 effect="fill"
                 size="prominent"
                 className={welcomeStyles.welcomeCta}
+                disabled={referral?.busy}
                 onClick={() => moveTo(1)}
               >
-                <span data-location-type-role="primary-action" className={welcomeStyles.ctaLabel}>Create your One</span>
+                <span data-location-type-role="primary-action" className={welcomeStyles.ctaLabel}>
+                  {referral ? "Get started" : "Create your One"}
+                </span>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
                   <path d="M4 12h15M13 5l7 7-7 7" />
                 </svg>
               </Button>
+              {referral && (
+                <Button
+                  type="button"
+                  variant="plain" className={welcomeStyles.signIn}
+                  size="prominent"
+                  onClick={onStart}
+                  disabled={referral.busy}
+                >
+                  {referral.busy ? "Opening One…" : "Sign in"}
+                </Button>
+              )}
               {publicLinks && (
                 <nav className={welcomeStyles.links} aria-label="Explore One">
                   <Link href={ROUTES.RESEARCH} className={welcomeStyles.link}>Research</Link>
@@ -168,8 +212,8 @@ export function GuestPreview({
           step={step}
           onStepChange={moveTo}
           onStart={onStart}
-          finalActionLabel={finalActionLabel}
-          finalActionDisabled={Boolean(invitation?.unavailable)}
+          finalActionLabel={referral?.busy ? "Opening One…" : finalActionLabel}
+          finalActionDisabled={Boolean(invitation?.unavailable || referral?.busy)}
           invitationContent={invitationContent}
         />
       )}

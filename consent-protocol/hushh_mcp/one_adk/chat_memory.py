@@ -53,17 +53,9 @@ def cancel_pending_summaries_for_owner(owner_id: str) -> int:
 
 
 def _active_deletion_fence(session: Any, state: Any = None) -> tuple[int, Any]:
-    from hushh_mcp.services.pod_memory_document import get_cached_deletion_fence
+    from hushh_mcp.one_adk.rolling_horizon import _active_memory_deletion_fence
 
-    owner_id = str(getattr(session, "user_id", "") or "")
-    fence = get_cached_deletion_fence(owner_user_id=owner_id) if owner_id else None
-    epoch = fence.epoch if fence is not None else 0
-    for container in (state, getattr(session, "state", None)):
-        if container is not None and hasattr(container, "get"):
-            raw = container.get(MEMORY_DELETION_EPOCH_KEY)
-            if isinstance(raw, int) and not isinstance(raw, bool) and raw > epoch:
-                epoch = raw
-    return epoch, fence
+    return _active_memory_deletion_fence(session.state if state is None else state, session=session)
 
 
 # Typed chat for owners on the one memory.md. The hub route sets this flag on
@@ -404,6 +396,7 @@ def summary_snapshot(session: Any, *, boundary: int | None = None) -> dict[str, 
 
     Without a boundary the prefix ends before the four most recent user turns.
     """
+    from hushh_mcp.one_adk.action_lifecycle import stage_note, turn_stages
     from hushh_mcp.one_adk.consent_redaction import tagged_bundles
 
     if boundary is None:
@@ -423,12 +416,25 @@ def summary_snapshot(session: Any, *, boundary: int | None = None) -> dict[str, 
     tagged = {item for values in tagged_bundles(session.state).values() for item in values}
     tagged |= account_private_invocations(session.state, session.events)
     tagged |= portfolio_private_invocations(session.state, session.events)
-    messages = [
-        {"role": "user" if event.author == "user" else "assistant", "content": text}
+    stages = turn_stages(prefix)
+
+    def said(event: Any, text: str) -> str:
+        # One's words about a draft read like a finished booking without its stage beside them.
+        stage = stages.get(event.invocation_id)
+        if stage is None or event.author == "user":
+            return text
+        return f"{stage_note(stage[1], stage[0])} {text}"
+
+    turns = [
+        (event.invocation_id, event, text)
         for event in prefix[offset:]
         if event.invocation_id not in tagged
         and (text := _text(event))
         and (fence is None or not fence.matches_text(text))
+    ]
+    messages = [
+        {"role": "user" if event.author == "user" else "assistant", "content": said(event, text)}
+        for _, event, text in turns
     ]
     if not messages or offset >= len(prefix):
         return None
@@ -442,6 +448,10 @@ def summary_snapshot(session: Any, *, boundary: int | None = None) -> dict[str, 
         "messages": messages,
         "previousSummary": previous["summary"] if previous else "",
     }
+    if any(stage != "completed" for _, stage in stages.values()):
+        # What settling needs later. Never sent to the model.
+        result["turns"] = [turn for turn, _, _ in turns]
+        result["prefix"] = list(prefix)
     if deletion_epoch > 0:
         result["memoryDeletionEpoch"] = deletion_epoch
     return result
@@ -614,6 +624,29 @@ async def generate_summary(*, model: Any, owner: str, snapshot: dict) -> Summary
     return result
 
 
+async def settled_snapshot(snapshot: dict, *, owner: str) -> dict:
+    """The snapshot with each draft the owner carried out by tapping its card marked done.
+
+    The pod's log is read here, in the background, so no reply waits for it.
+    """
+    from hushh_mcp.one_adk.action_lifecycle import stage_note, turn_stages, with_app_receipts
+
+    prefix = snapshot.get("prefix")
+    if not prefix:
+        return snapshot
+    before = turn_stages(prefix)
+    after = turn_stages(await with_app_receipts(prefix, owner=owner))
+    messages = [dict(message) for message in snapshot["messages"]]
+    # The oldest messages may have been left out since, so the two are lined up from the end.
+    for turn, message in zip(reversed(snapshot["turns"]), reversed(messages), strict=False):
+        if before.get(turn) == after.get(turn):
+            continue
+        was, now = (stage_note(stages[turn][1], stages[turn][0]) for stages in (before, after))
+        if message["content"].startswith(was):
+            message["content"] = now + message["content"][len(was) :]
+    return {**snapshot, "messages": messages}
+
+
 async def _summarize(
     service: Any, identity: dict, model: Any, snapshot: dict, *, invocation: Any = None
 ) -> None:
@@ -623,7 +656,12 @@ async def _summarize(
         resolver = getattr(getattr(invocation, "agent", None), "canonical_model_async", None)
         if callable(resolver):
             model = await resolver(invocation)
-        result = await generate_summary(model=model, owner=identity["user_id"], snapshot=snapshot)
+        owner = identity["user_id"]
+        from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
+
+        # The log files a tap under the owner's account id, as in every other memory writer.
+        snapshot = await settled_snapshot(snapshot, owner=pod_owner_user_id() or owner)
+        result = await generate_summary(model=model, owner=owner, snapshot=snapshot)
         from hushh_mcp.services.pod_memory_document import get_cached_deletion_fence
 
         live_fence = get_cached_deletion_fence(owner_user_id=str(identity.get("user_id") or ""))

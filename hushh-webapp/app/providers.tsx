@@ -112,6 +112,7 @@ import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import { Capacitor } from "@capacitor/core";
 import { useNativeNavigationInstalled, useNativeNavigationScrollFollowing } from "@/lib/capacitor/native-navigation";
 import { ObservabilityRouteObserver } from "@/components/observability/route-observer";
+import { AttributionLifecycleBridge } from "@/components/referral/attribution-lifecycle-bridge";
 import { touchSubagentFromPathname } from "@/lib/observability/subagent-email-touch-client";
 import {
   useKaiBottomChromeProgressCssVar,
@@ -336,6 +337,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     pathname: string;
   } | null>(null);
   const deferredHistoryFrameRef = useRef<number | null>(null);
+  const cancelRetainedIntentRef = useRef<(() => void) | null>(null);
   const cancelDeferredRetainedHistory = useCallback(() => {
     if (
       deferredHistoryFrameRef.current !== null &&
@@ -343,6 +345,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     ) {
       window.cancelAnimationFrame(deferredHistoryFrameRef.current);
       deferredHistoryFrameRef.current = null;
+      cancelRetainedIntentRef.current?.();
+      cancelRetainedIntentRef.current = null;
     }
   }, []);
 
@@ -419,13 +423,14 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     shellPathname === ROUTES.ONE_LOCATION &&
     (focusedLocationBottomTask ||
       locationAction === "sms-contacts" ||
-      locationAction === "create-circle" ||
-      locationAction === "circle-detail");
+      locationAction === "create-circle");
+  const connectCircleAction = searchParams?.get("action") ?? null;
   const focusedConnectCircleChromeFlow =
     shellPathname === ROUTES.CONNECT &&
+    connectCircleAction !== "circle-detail" &&
     isFocusedConnectCircleTask(
       searchParams?.get("tab") ?? null,
-      searchParams?.get("action") ?? null,
+      connectCircleAction,
       searchParams?.get("circleId") ?? null,
     );
   const productionVoiceRouteHidden = isProductionVoiceBarSuppressedRoute({
@@ -576,12 +581,13 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     normalizedShellPathname === "/profile" ||
     normalizedShellPathname.startsWith("/profile/");
   const focusedLocationMap = isFocusedLocationMapRoute(normalizedShellPathname);
+  // Allow the value-first pre-permission dialog on `/` (canonical post-login chat route)
+  // while keeping active typing uninterrupted inside OneAppNotificationBanner.
   const showNotificationPermissionDialog =
     isAuthenticated &&
     !authLoading &&
     !sessionVerificationRequired &&
     !hidesPersistentChrome &&
-    !isCanonicalChatRoute &&
     !shouldLockFullscreenRoot &&
     !chromeState.useOnboardingChrome &&
     !isPublicRoute(normalizedShellPathname) &&
@@ -988,7 +994,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       // zero server RSC round-trips while keeping drill-in router trees intact.
       beginRouteTransition(
         href,
-        () => {
+        (markRetainedSwap) => {
           if (
             retainedDeckEnabledRef.current &&
             activeRetainedSlotRef.current !== null &&
@@ -1031,8 +1037,10 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     normalizedTargetPath &&
                   window.location.search === targetUrl.search;
                 if (!alreadyAtTarget) {
+                  const cancelSwap = markRetainedSwap?.();
                   const commitHistory = () => {
                     deferredHistoryFrameRef.current = null;
+                    cancelRetainedIntentRef.current = null;
                     startTransition(() => {
                       if (replace) {
                         window.history.replaceState(null, "", href);
@@ -1042,6 +1050,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     });
                   };
                   if (typeof window.requestAnimationFrame === "function") {
+                    cancelRetainedIntentRef.current = cancelSwap;
                     deferredHistoryFrameRef.current =
                       window.requestAnimationFrame(commitHistory);
                   } else {
@@ -1350,6 +1359,7 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
           <AzureReturnBootRecovery />
           <AuthenticatedFeedStream />
           <ObservabilityRouteObserver />
+          <AttributionLifecycleBridge />
           {/* Session-scoped voice actions ("log me out") live here rather than
               on Profile: a local handler is only offered while it is mounted,
               so a page-scoped registration would make the action depend on
@@ -1369,26 +1379,8 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
             </RenderPerfProfiler>
           </Suspense>
         </AuthProvider>
-        <ResponsiveToaster />
+        <Toaster visibleToasts={2} closeButton />
       </StepProgressProvider>
     </>
-  );
-}
-
-/**
- * Every notice drops in at the top centre of the screen, over the header, on a phone and on a
- * desktop alike. Only the device safe area sits above it.
- */
-const TOAST_TOP_OFFSET = "calc(var(--top-inset, 0px) + 12px)";
-
-function ResponsiveToaster() {
-  return (
-    <Toaster
-      position="top-center"
-      visibleToasts={2}
-      closeButton
-      offset={{ top: TOAST_TOP_OFFSET }}
-      mobileOffset={{ top: TOAST_TOP_OFFSET, left: "1rem", right: "1rem" }}
-    />
   );
 }

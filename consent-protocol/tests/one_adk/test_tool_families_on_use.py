@@ -29,8 +29,8 @@ from hushh_mcp.one_adk.tool_scoping import (
 
 _CORE_SAMPLE = ["get_current_time", "list_active_grants", LOAD_TOOLS_TOOL_NAME, "add_to_pkm"]
 _FAMILY_SAMPLE = [
-    "calendar_free_slots",
-    "propose_calendar_event",
+    "calendar_availability",
+    "propose_calendar_reschedule",
     "gmail_search_mail",
     "open_gmail_reply_draft",
     "list_my_location_shares",
@@ -106,8 +106,8 @@ def test_list_only_grows_and_each_family_appends_after_the_previous_prefix() -> 
         assert len(later) > len(earlier)
     assert seen[-1] == [
         *sorted(_CORE_SAMPLE),
-        "calendar_free_slots",
-        "propose_calendar_event",
+        "calendar_availability",
+        "propose_calendar_reschedule",
         "list_tasks",
         "gmail_search_mail",
         "open_gmail_reply_draft",
@@ -142,7 +142,7 @@ def test_family_joins_from_call_history_and_is_recorded_for_later_turns() -> Non
 def test_load_tools_call_in_history_counts_even_before_its_state_write_lands() -> None:
     request = _request("x", history=[_call(LOAD_TOOLS_TOOL_NAME, {"families": ["calendar_read"]})])
     scope_tools_on_use_before_model(SimpleNamespace(state={}), request)
-    assert "calendar_free_slots" in _declared(request)
+    assert "calendar_availability" in _declared(request)
 
 
 def test_using_a_read_tool_never_declares_the_write_tools() -> None:
@@ -186,10 +186,18 @@ def test_connected_connector_front_door_comes_from_declared_tools_only() -> None
     assert state.get(STATE_ACTIVE_TOOL_FAMILIES, []) == []
 
 
-def test_every_gated_connector_has_exactly_one_front_door_in_its_own_families() -> None:
+def test_a_first_meeting_request_needs_no_loading_step() -> None:
+    calendar = ["calendar_events", "propose_calendar_event", "propose_calendar_reschedule"]
+    state: dict[str, Any] = {}
+    connected = _declared_for([*_CORE_SAMPLE, *calendar], state)
+    assert connected == sorted([*_CORE_SAMPLE, "calendar_events", "propose_calendar_event"])
+    assert state.get(STATE_ACTIVE_TOOL_FAMILIES, []) == []
+
+
+def test_every_gated_connector_has_front_doors_in_its_own_families() -> None:
     for provider in tool_scoping.CONNECTION_GATED_PROVIDERS:
-        door = tool_scoping.CONNECTOR_FRONT_DOORS[provider]
-        assert tool_family(door) in tool_scoping.CONNECTOR_FAMILIES[provider]
+        for door in tool_scoping.CONNECTOR_FRONT_DOORS[provider]:
+            assert tool_family(door) in tool_scoping.CONNECTOR_FAMILIES[provider]
     assert set(tool_scoping.CONNECTOR_FRONT_DOORS) == set(tool_scoping.CONNECTION_GATED_PROVIDERS)
 
 
@@ -206,10 +214,48 @@ def test_loading_a_domain_skill_joins_its_families_on_the_next_step() -> None:
     assert set(_declared(unknown)) <= tool_scoping.CORE_TOOLS
 
 
-def test_finance_playbook_never_declares_bank_account_tools() -> None:
+def test_finance_playbook_declares_approved_finance_and_wallet_families() -> None:
+    # PR #11467 explicitly kept the wallet family enabled on finance-and-wallet so
+    # saved cards and Plaid financial posture stay ready when the playbook loads.
     families = tool_scoping.SKILL_TOOL_FAMILIES["finance-and-wallet"]
-    assert "wallet" not in families
-    assert "read_plaid_financial_posture" in TOOL_FAMILIES["wallet"][1]
+    assert families == (
+        "finance_portfolio",
+        "finance_markets",
+        "finance_advisors",
+        "wallet",
+        "receipts",
+    )
+    assert TOOL_FAMILIES["wallet"][1] == frozenset(
+        {
+            "propose_wallet_card_action",
+            "sync_plaid_connector",
+            "read_plaid_mirror",
+            "read_plaid_financial_posture",
+        }
+    )
+    names = [*_CORE_SAMPLE, "read_plaid_financial_posture", "open_gmail_reply_draft"]
+    request = LlmRequest(
+        model="gemini-4-hydrogen",
+        contents=[
+            _call("load_skill", {"skill_name": "finance-and-wallet"}),
+            genai_types.Content(role="user", parts=[genai_types.Part.from_text(text="hi")]),
+        ],
+        config=genai_types.GenerateContentConfig(
+            tools=[
+                genai_types.Tool(
+                    function_declarations=[
+                        genai_types.FunctionDeclaration(name=n, description=n) for n in names
+                    ]
+                )
+            ]
+        ),
+        tools_dict={n: _StubTool(n) for n in names},
+    )
+    state: dict[str, Any] = {}
+    scope_tools_on_use_before_model(SimpleNamespace(state=state), request)
+    assert "wallet" in state[STATE_ACTIVE_TOOL_FAMILIES]
+    assert "read_plaid_financial_posture" in _declared(request)
+    assert "open_gmail_reply_draft" not in _declared(request)
 
 
 def test_consent_and_connections_skill_activates_messages_family_and_dedupes_toolset() -> None:
@@ -256,6 +302,12 @@ def test_skill_family_map_names_real_skills_and_reaches_every_family() -> None:
     assert {family for families in mapped.values() for family in families} <= set(TOOL_FAMILIES)
     writes = {family for family in TOOL_FAMILIES if family.endswith(("_write", "_manage"))}
     assert writes and writes.isdisjoint(family for fams in mapped.values() for family in fams)
+
+
+def test_memory_playbook_brings_every_tool_it_names() -> None:
+    families = tool_scoping.SKILL_TOOL_FAMILIES["vault-memory-and-secrets"]
+    tools = {name for family in families for name in TOOL_FAMILIES[family][1]}
+    assert {"read_core_file", "propose_core_file_edit", "propose_style_settings"} <= tools
 
 
 @pytest.mark.parametrize(("provider", "family"), sorted(CONNECTOR_PROVIDER_FAMILIES.items()))

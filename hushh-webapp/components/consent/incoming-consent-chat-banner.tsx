@@ -2,6 +2,7 @@
 
 import { ConsentAgentIcon, X } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import { CONSENT_DECISION_LABELS } from "@/lib/consent/consent-decision-contract";
 import { formatCommerceMoney } from "@/lib/services/scope-commerce-service";
 
 export type IncomingConsentBannerItem = {
@@ -14,14 +15,18 @@ export type IncomingConsentBannerItem = {
 
 export function IncomingConsentChatBanner({
   item,
+  onReview,
   onReviewInChat,
   onDismiss,
 }: {
   item: IncomingConsentBannerItem | null;
-  onReviewInChat: (item: IncomingConsentBannerItem) => void;
+  onReview?: (item: IncomingConsentBannerItem) => void;
+  /** Backwards-compatible alias for callers not yet migrated to onReview. */
+  onReviewInChat?: (item: IncomingConsentBannerItem) => void;
   onDismiss: () => void;
 }) {
   if (!item) return null;
+  const handleReview = onReview ?? onReviewInChat;
   const priceTag =
     typeof item.priceCoins === "number" && item.priceCoins > 0
       ? `${formatCommerceMoney(item.priceCoins)} reserved`
@@ -57,9 +62,9 @@ export function IncomingConsentChatBanner({
           size="sm"
           className="h-9 shrink-0 rounded-full px-3.5 text-xs font-medium"
           data-testid="incoming-consent-review-in-chat"
-          onClick={() => onReviewInChat(item)}
+          onClick={() => handleReview?.(item)}
         >
-          Review in Chat
+          {CONSENT_DECISION_LABELS.review}
         </Button>
         <button
           type="button"

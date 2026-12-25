@@ -303,6 +303,38 @@ async def _find_contact_near_matches(
     ]
 
 
+def _note_unread_accounts(unread: list[dict[str, str]], people: Any) -> None:
+    """Collect the accounts one lookup could not read, each named once."""
+    for entry in getattr(people, "unread_accounts", None) or ():
+        if entry not in unread:
+            unread.append(entry)
+
+
+def _with_unread_accounts(
+    payload: dict[str, Any], unread: list[dict[str, str]], *, found: bool
+) -> dict[str, Any]:
+    """Say which contacts accounts were not searched, so a miss never reads as "no such person"."""
+    if not unread:
+        return payload
+    notes = []
+    for entry in unread:
+        name = entry["account_email"] or "one connected Google account"
+        notes.append(
+            f"Contacts in {name} were not searched because that account needs to be reconnected."
+            if entry["code"] in {"NEEDS_REAUTH", "SCOPE_NOT_GRANTED", "NOT_CONNECTED"}
+            else f"Contacts in {name} could not be read just now. Offer to try again."
+        )
+    if not found:
+        notes.append("Do not say this person is not in their contacts.")
+    message = str(payload.get("message") or "").strip()
+    return {
+        **payload,
+        "all_accounts_checked": False,
+        "accounts_not_checked": unread,
+        "message": " ".join([*([message] if message else []), *notes]),
+    }
+
+
 async def search_my_contacts(
     tool_context: ToolContext,
     query: str = "",
@@ -376,12 +408,14 @@ async def search_my_contacts(
             "duration_minutes": availability_duration_minutes,
             "limit": availability_limit,
         }
+    unread: list[dict[str, str]] = []
     try:
         from hushh_mcp.pod_connectors import google_people
 
         binding = google_people.contacts_grant_binding() if for_calendar else None
         if binding is None:
             people = await google_people.search_contacts(query, limit=limit)
+            _note_unread_accounts(unread, people)
             if not people and query.strip():
                 try:
                     near_people = await _find_contact_near_matches(
@@ -399,17 +433,25 @@ async def search_my_contacts(
                     suggested_names = join_names_for_speech(
                         [str(p.get("name") or "").strip() for p in near_people]
                     )
-                    return {
-                        "status": "ok",
-                        "source": "google_contacts",
-                        "people": [],
-                        "near_matches": near_people,
-                        "message": (
-                            f"No exact contact matched {query.strip()}. "
-                            f"Did you mean {suggested_names}? Confirm before assuming."
-                        ),
-                    }
-            return {"status": "ok", "source": "google_contacts", "people": people}
+                    return _with_unread_accounts(
+                        {
+                            "status": "ok",
+                            "source": "google_contacts",
+                            "people": [],
+                            "near_matches": near_people,
+                            "message": (
+                                f"No exact contact matched {query.strip()}. "
+                                f"Did you mean {suggested_names}? Confirm before assuming."
+                            ),
+                        },
+                        unread,
+                        found=False,
+                    )
+            return _with_unread_accounts(
+                {"status": "ok", "source": "google_contacts", "people": list(people)},
+                unread,
+                found=bool(people),
+            )
         try:
             google_people.contacts_grant_binding("read_other")
             read_other = True
@@ -421,6 +463,7 @@ async def search_my_contacts(
         async def lookup(name: str) -> list[dict[str, Any]]:
             size = min(limit, 5) if queries is not None else limit
             people = await google_people.search_contacts(name, limit=size, emails_only=True)
+            _note_unread_accounts(unread, people)
             choices = calendar_guest_choices(people)
             if not choices and read_other:
                 people = await google_people.search_contacts(
@@ -450,7 +493,11 @@ async def search_my_contacts(
             return {
                 "status": "connection_required",
                 "provider": "contacts",
-                "message": "Connect Google Contacts on your agent, then try again.",
+                "reason": code.lower(),
+                "message": {
+                    "NOT_CONNECTED": "Connect Google Contacts on your agent, then try again.",
+                    "NEEDS_REAUTH": "Reconnect Google Contacts on your agent, then try again.",
+                }.get(code, "Allow Google Contacts on your agent, then try again."),
             }
         return {"status": "unavailable", "message": "Contacts could not be read right now."}
     if not all(grouped):
@@ -505,7 +552,7 @@ async def search_my_contacts(
         }
         if near_matches:
             payload["near_matches"] = near_matches
-        return payload
+        return _with_unread_accounts(payload, unread, found=False)
     choices: list[dict[str, Any]] = []
     groups: list[tuple[int, int]] = []
     for name, group in zip(names, grouped, strict=True):
@@ -535,7 +582,11 @@ async def search_my_contacts(
     tool_context.state[STATE_CONTACT_CALENDAR_READ] = availability
     for choice in choices:
         choice.pop("email")
-    return {"status": "ok", "source": "google_contacts", "attendee_choices": choices}
+    return _with_unread_accounts(
+        {"status": "ok", "source": "google_contacts", "attendee_choices": choices},
+        unread,
+        found=True,
+    )
 
 
 __all__ = ["search_my_contacts"]

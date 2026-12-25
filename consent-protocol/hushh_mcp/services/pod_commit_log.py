@@ -880,6 +880,9 @@ _REMOTE_STORE_TYPE_NAMES = frozenset(
         "PrefixTokenObjectStore",
         "S3ObjectStore",
         "AzureBlobObjectStore",
+        "FilesGcsStore",
+        "FilesPrefixStore",
+        "FilesAzureStore",
     }
 )
 _REMOTE_OPEN_LEASE_SECONDS = 2.0
@@ -903,26 +906,34 @@ def _is_remote_object_store(store: Any) -> bool:
     return type(store).__name__ in _REMOTE_STORE_TYPE_NAMES
 
 
-_SHARED_READ_RETAIN_BYTES = 64 * 1024 * 1024
+_SHARED_READ_RETAIN_BYTES = 32 * 1024 * 1024
+_SHARED_READ_MAX_ENTRIES = 512
 _SHARED_READ_OMITTED = object()
 
 
 class _SharedRecordReads:
-    """Concurrent history walks of one log download each sealed record once.
+    """Bounded LRU cache + singleflight for immutable sealed record blobs.
 
-    Only ciphertext bytes are shared. Record keys are create-only, so two reads of
-    one key inside a walk window return the same object. Every walk still unseals,
-    orders, hashes and anchors its own chain, then rechecks the erasure fence.
-    Completed reads are kept only while a walk is active, within a byte budget,
-    and are dropped on any tamper or fence.
+    Only ciphertext bytes for create-only ``records/*.bin`` objects are retained
+    across history walks, within a bounded byte and entry budget. Every walk still
+    unseals, orders, hashes and anchors its own chain, then rechecks the erasure
+    fence. ``clear()`` drops all cached bytes on any tamper, delete, or fence.
     """
 
-    def __init__(self, retain_bytes: int = _SHARED_READ_RETAIN_BYTES) -> None:
+    def __init__(
+        self,
+        retain_bytes: int = _SHARED_READ_RETAIN_BYTES,
+        max_entries: int = _SHARED_READ_MAX_ENTRIES,
+        *,
+        retain_across_walks: bool = False,
+    ) -> None:
         self._tasks: dict[str, asyncio.Future[Any]] = {}
         self._waiters: dict[str, int] = {}
         self._recent: OrderedDict[str, Optional[bytes]] = OrderedDict()
         self._recent_bytes = 0
         self._retain = retain_bytes
+        self._max_entries = max(1, int(max_entries))
+        self._retain_across_walks = bool(retain_across_walks)
         self._walks = 0
 
     def begin(self) -> None:
@@ -931,21 +942,37 @@ class _SharedRecordReads:
     def end(self) -> None:
         self._walks = max(0, self._walks - 1)
         if self._walks == 0:
-            self.clear()
+            if not self._retain_across_walks:
+                self.clear()
+                return
+            # Drop any negative (None) entries when walks finish, but retain
+            # immutable content-addressed records/*.bin ciphertext blobs in the LRU.
+            for key in [
+                k for k, v in self._recent.items() if v is None or not _RECORD_KEY_SEQ_RE.match(k)
+            ]:
+                evicted = self._recent.pop(key, None)
+                self._recent_bytes = max(0, self._recent_bytes - len(evicted or b""))
 
     def clear(self) -> None:
         self._recent.clear()
         self._recent_bytes = 0
 
     def _keep(self, key: str, value: Optional[bytes]) -> None:
-        if self._walks <= 0 or key in self._recent:
+        if key in self._recent:
+            self._recent.move_to_end(key)
+            return
+        if self._walks <= 0 and (
+            not self._retain_across_walks or value is None or not _RECORD_KEY_SEQ_RE.match(key)
+        ):
             return
         size = len(value or b"")
         if size > self._retain:
             return
-        while self._recent and self._recent_bytes + size > self._retain:
+        while self._recent and (
+            self._recent_bytes + size > self._retain or len(self._recent) >= self._max_entries
+        ):
             _, evicted = self._recent.popitem(last=False)
-            self._recent_bytes -= len(evicted or b"")
+            self._recent_bytes = max(0, self._recent_bytes - len(evicted or b""))
         self._recent[key] = value
         self._recent_bytes += size
 
@@ -1064,6 +1091,9 @@ class PodCommitLog:
         self._live_resumption_subkey = hmac.new(
             seal_key, b"hussh-pod-commit-log-live-resumption-v1", hashlib.sha256
         ).digest()
+        self._memory_fence_subkey = hmac.new(
+            seal_key, b"hussh-pod-commit-log-memory-fence-v1", hashlib.sha256
+        ).digest()
         self._max_retries = max_retries
         self._owner_id = owner_id
         remote = _is_remote_object_store(store)
@@ -1080,7 +1110,7 @@ class PodCommitLog:
         self._seen_head: Optional[tuple[float, dict[str, Any], ObjectVersion]] = None
         self._blob_cache: OrderedDict[str, bytes] = OrderedDict()
         self._blob_cache_bytes = 0
-        self._shared_reads = _SharedRecordReads()
+        self._shared_reads = _SharedRecordReads(retain_across_walks=self._cache_immutable_records)
         # At most one full replay runs per log; concurrent callers join it.
         self._replay_flight: Optional[_ReplayFlight] = None
         # Bumped whenever read caches are invalidated (tamper, fence), so derived
@@ -1098,6 +1128,11 @@ class PodCommitLog:
         return self._live_resumption_subkey
 
     @property
+    def memory_fence_subkey(self) -> bytes:
+        """Domain-separated 32-byte subkey for the fingerprints of deleted memory."""
+        return self._memory_fence_subkey
+
+    @property
     def read_epoch(self) -> int:
         """Changes whenever read caches are invalidated; derived caches must restart."""
         return self._read_epoch
@@ -1108,6 +1143,9 @@ class PodCommitLog:
         self._blob_cache.clear()
         self._blob_cache_bytes = 0
         self._shared_reads.clear()
+        clear_store_cache = getattr(self._store, "clear_immutable_record_cache", None)
+        if callable(clear_store_cache):
+            clear_store_cache()
         self._read_epoch += 1
         # Later callers start a fresh walk; current waiters keep their own outcome.
         self._replay_flight = None

@@ -332,7 +332,7 @@ async def test_pod_gmail_local_todos_skips_reconcile_and_bounds_doorbell_timeout
                     "thread_id": "t1",
                     "subject": "Follow up",
                     "from": "boss@hussh.si",
-                    "gmail_web_link": "https://mail.google.com/mail/u/fast%40hussh.si/#all/t1",
+                    "gmail_web_link": "https://mail.google.com/mail/?authuser=fast%40hussh.si#all/t1",
                 }
             ],
             "count": 1,
@@ -394,7 +394,7 @@ def test_gmail_metadata_reader_direct_links_and_preserved_plain_body_urls() -> N
     reader_named._account_email = "kushal@hussh.si"
     assert (
         reader_named._gmail_web_link("18f123abc")
-        == "https://mail.google.com/mail/u/kushal%40hussh.si/#all/18f123abc"
+        == "https://mail.google.com/mail/?authuser=kushal%40hussh.si#all/18f123abc"
     )
 
     merged = gmail_metadata_reader._merge_plain_body_links(

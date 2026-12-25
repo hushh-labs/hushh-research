@@ -1884,6 +1884,68 @@ async def test_selected_mailbox_send_and_exact_sent_reconciliation(agent, monkey
     assert len(google.calls("POST", url)) == 1
 
 
+async def test_a_lost_ordinary_send_is_settled_from_sent_and_never_repeated(agent, monkeypatch):
+    """The chat card names its draft. A lost answer blocks the draft until Sent proves it."""
+    from dataclasses import replace
+
+    _, _, google = agent
+    credentials.set_active_connector_credentials(
+        {
+            "gmail": replace(
+                h.credential("gmail", h.SCOPES["gmail_manage"]), account_email="b@example.test"
+            )
+        }
+    )
+    monkeypatch.setattr(pod_actions, "_require_reply_runtime", AsyncMock())
+    monkeypatch.setattr(
+        "hushh_mcp.services.byoc_key_custody.resolve_pod_log_key", lambda: b"k" * 32
+    )
+    client = _client()
+    review = {
+        "action": "send_email",
+        "draft": {"to": "recipient@example.test", "subject": "Dinner", "body": "Friday?"},
+        "draft_key": "gmod_" + "d" * 32,
+    }
+
+    def prepare():
+        return client.post(
+            "/api/one/pod/actions/gmail/proposals", headers=OWNER_SESSION, json=review
+        )
+
+    route = f"/api/one/pod/actions/{prepare().json()['proposal_id']}"
+    url = f"{h.GMAIL}/messages/send"
+    google.on("POST", url, {})
+    assert client.post(route + "/confirm", headers=OWNER_SESSION).status_code == 502
+    (write,) = google.calls("POST", url)
+    message = BytesParser(policy=policy.default).parsebytes(
+        base64.urlsafe_b64decode(h.body(write)["raw"])
+    )
+    refused = prepare()
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "EMAIL_ACTION_OUTCOME_UNKNOWN"
+
+    google.on("GET", f"{h.GMAIL}/messages", {"messages": []})
+    assert client.get(route + "/status", headers=OWNER_SESSION).json()["state"] == "outcome_unknown"
+    google.on("GET", f"{h.GMAIL}/messages", {"messages": [{"id": "provider1"}]})
+    google.on(
+        "GET",
+        f"{h.GMAIL}/messages/provider1",
+        {
+            "id": "provider1",
+            "labelIds": ["SENT"],
+            "payload": {
+                "headers": [
+                    {"name": "From", "value": "b@example.test"},
+                    {"name": "Message-ID", "value": str(message["Message-ID"])},
+                ]
+            },
+        },
+    )
+    assert client.get(route + "/status", headers=OWNER_SESSION).json()["state"] == "sent"
+    assert prepare().json()["detail"]["code"] == "EMAIL_ACTION_ALREADY_USED"
+    assert len(google.calls("POST", url)) == 1
+
+
 @pytest.mark.parametrize("changed", [False, True])
 async def test_pod_sealed_mail_reply_stays_on_source_thread(agent, monkeypatch, changed):
     from dataclasses import replace

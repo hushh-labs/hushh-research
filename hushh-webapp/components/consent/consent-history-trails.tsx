@@ -151,10 +151,18 @@ export function formatConsentHistoryStatus(status?: string | null) {
     accepted: "Allowed",
     pod_access_allowed: "System check",
     pod_access_denied: "Blocked",
+    memory_deleted: "Deleted",
+    reply_stopped: "Stopped",
+    device_removed: "Removed",
   };
   if (labels[normalized]) return labels[normalized];
   const spaced = normalized.replaceAll("_", " ");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+/** The owner's receipts for deleted memory, a stopped reply or a device's removed access. */
+export function isOwnerReceiptEntry(entry: ConsentCenterEntry) {
+  return entry.metadata?.audit_kind === "owner_receipt";
 }
 
 function eventTimeMs(value?: string | number | null) {
@@ -276,7 +284,7 @@ export function ConsentHistoryTrails({
         {items.map((item) => (
           <div key={item.key} className="py-[var(--settings-row-py)]">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-[1_1_10rem] break-words">
                 {item.eyebrow ? (
                   <div
                     data-consent-role="fact-label"
@@ -309,7 +317,7 @@ export function ConsentHistoryTrails({
                   </div>
                 ) : null}
               </div>
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+              <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
                 <Badge
                   data-consent-role="status"
                   data-one-type-role="caption"

@@ -14,6 +14,11 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
 from api.utils.firebase_auth import verify_firebase_bearer
+from hushh_mcp.services.omnichannel_notification_engine import (
+    normalize_iana_timezone,
+    record_push_notification_clicked,
+    sync_device_timezone_sync,
+)
 from hushh_mcp.services.push_tokens_service import PushTokensService
 
 logger = logging.getLogger(__name__)
@@ -112,6 +117,10 @@ async def register_push_token(request: Request):
         )
 
     device_fields = _device_fields(body)
+    raw_tz = body.get("time_zone") if body.get("time_zone") is not None else body.get("timeZone")
+    normalized_tz = normalize_iana_timezone(raw_tz) if isinstance(raw_tz, str) else None
+    if normalized_tz:
+        device_fields["time_zone"] = normalized_tz
     try:
         service = PushTokensService()
         token_id = await run_in_threadpool(
@@ -126,6 +135,12 @@ async def register_push_token(request: Request):
     except Exception as e:
         logger.error("Push token registration failed type=%s", type(e).__name__)
         raise HTTPException(status_code=500, detail="Failed to register token")
+
+    if normalized_tz:
+        try:
+            await run_in_threadpool(sync_device_timezone_sync, user_id, normalized_tz)
+        except Exception as tz_exc:  # noqa: BLE001
+            logger.debug("push.device_timezone_sync_skipped error_type=%s", type(tz_exc).__name__)
 
     if device_fields.get("preview_key_id"):
         # Registration has committed. Repair only pending retries; a new key
@@ -146,7 +161,46 @@ async def register_push_token(request: Request):
             )
 
     logger.info("Push token registered platform=%s", platform)
-    return {"ok": True, "user_id": user_id, "platform": platform, "id": token_id}
+    return {
+        "ok": True,
+        "user_id": user_id,
+        "platform": platform,
+        "id": token_id,
+        **({"time_zone": normalized_tz} if normalized_tz else {}),
+    }
+
+
+@router.post("/clicked")
+async def record_notification_clicked(request: Request):
+    """Record Zero-PII push tap attribution and reset inactivity win-back state."""
+    auth_header = request.headers.get("Authorization")
+    firebase_uid = await run_in_threadpool(verify_firebase_bearer, auth_header)
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    try:
+        result = await record_push_notification_clicked(
+            firebase_uid,
+            delivery_id=body.get("delivery_id") or body.get("deliveryId"),
+            outbox_id=body.get("outbox_id") or body.get("outboxId"),
+            dedup_key=body.get("dedup_key") or body.get("dedupKey"),
+            notification_type=body.get("notification_type")
+            or body.get("notificationType")
+            or body.get("type"),
+            subagent_key=body.get("subagent_key") or body.get("subagentKey"),
+            platform=body.get("platform"),
+        )
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Account unavailable") from None
+    except Exception as exc:
+        logger.warning("push.click_attribution_failed error_type=%s", type(exc).__name__)
+        return {"ok": True, "recorded": False}
+    return result
 
 
 @router.delete("/unregister")

@@ -434,8 +434,9 @@ async def rewrite_memory_document(
     try:
         result = await rewrite_chat_memory(request)
         return JSONResponse(result.model_dump(), headers={"Cache-Control": "private, no-store"})
-    except Exception:
-        # Never log provider exceptions: their text can contain private input.
+    except Exception as exc:
+        # The type only: a provider's text can contain private input.
+        logger.warning("pkm.memory_rewrite_failed error=%s", type(exc.__cause__ or exc).__name__)
         raise HTTPException(503, detail="Memory rewrite unavailable") from None
 
 

@@ -226,4 +226,37 @@ describe("chat drawer dialog layering", () => {
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
   });
+
+  it("closes the chat history drawer on Escape even when focus remains on a non-trigger workspace control (e.g. while streaming)", async () => {
+    const close = vi.fn();
+    const trigger = { current: null };
+    render(
+      <>
+        <button type="button">Starting up status control</button>
+        <AgentConnectionsDrawer
+          open
+          onOpenChange={close}
+          mode="chats"
+          triggerRef={trigger}
+          externalModalOpen={false}
+          chats={<button type="button">New chat</button>}
+          connections={null}
+        />
+      </>,
+    );
+    await screen.findByRole("dialog", { name: "Agent chat history" });
+    const workspaceControl = screen.getByRole("button", { name: "Starting up status control" });
+    workspaceControl.focus();
+    expect(workspaceControl).toHaveFocus();
+
+    // Negative control: defaultPrevented Escape must not dismiss the drawer.
+    const prevented = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    prevented.preventDefault();
+    workspaceControl.dispatchEvent(prevented);
+    expect(close).not.toHaveBeenCalled();
+
+    // Unhandled Escape from the workspace control closes the drawer.
+    fireEvent.keyDown(workspaceControl, { key: "Escape" });
+    expect(close).toHaveBeenCalledExactlyOnceWith(false);
+  });
 });

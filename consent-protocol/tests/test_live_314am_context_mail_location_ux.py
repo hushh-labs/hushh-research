@@ -365,6 +365,17 @@ def test_mail_brief_strips_calendar_organizer_addresses_cleanly_and_matches_open
     assert "kushal@hushh.ai" not in rendered
 
 
+def test_without_addresses_replaces_a_whole_address_with_an_apostrophe() -> None:
+    for text, expected in (
+        ("Reply to jane.o'neil@example.com today", "Reply to an email address today"),
+        ("Reply to 'jane@example.com' today", "Reply to 'an email address' today"),
+        ("Reply to 'jane.o'neil@example.com' today", "Reply to 'an email address' today"),
+        ("Sync (jane.o'neil@example.com - organizer)", "Sync"),
+        ("Don't email bob@example.com", "Don't email an email address"),
+    ):
+        assert _without_addresses(text, 200) == expected
+
+
 def test_without_addresses_safety_net_redacts_quoted_and_leading_at_edge_forms() -> None:
     quoted = _without_addresses('Reply to "Jane"@example.com about Q4', 200)
     assert quoted == "Reply to an email address about Q4"

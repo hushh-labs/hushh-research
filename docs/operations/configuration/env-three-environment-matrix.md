@@ -419,14 +419,14 @@ coding assistant's own model subscription stay with their separate owners.
 Hosted text, Live Voice, research and embedding targets come from
 `consent-protocol/config/managed-ai-runtime.json`. Dev, UAT and production each
 select their own home GCP project (`hushh-pda-dev`, `hushh-pda-uat`, `hushh-pda`).
-The checked-in text model is `gemini-4-hydrogen` on `global`. Hosted clients
-ignore local model and project overrides; local mode retains explicit overrides.
+Local, Dev and UAT default to `gemini-helium`. Production defaults to
+`gemini-4-hydrogen`. Both models use the `global` endpoint. Hosted clients
+ignore local model and project overrides. Local mode retains explicit overrides.
 
 The deploy compiler validates the same profile and hash used by the packaged
 runtime. Each hosted release must exercise its actual runtime identity against
 the destination before serving traffic. Administrative API access does not prove
-model availability, quota or successful inference. The 2026-11-14 switch advances
-the text model to Gemini 4 Hydrogen on global across home Vertex projects.
+model availability, quota or successful inference.
 Document facts policy includes the model id, so previously processed facts may
 require reprocessing when background work is resumed. Preserve the incident pause
 until that resumption is explicitly authorized.

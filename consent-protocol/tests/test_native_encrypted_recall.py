@@ -82,6 +82,7 @@ async def test_native_recall_survives_stop_and_encrypted_reload(monkeypatch, tmp
     access = AsyncMock()
     owner = SimpleNamespace(
         owner=_OWNER,
+        subject_id="",
         runtime_scope=nullcontext,
         require_access=access,
         _mcp_owner_admission=AsyncMock(return_value=False),

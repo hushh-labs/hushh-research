@@ -151,10 +151,10 @@ the existing worker startup, trigger-completion and rollback gates.
 
 UAT keeps the backend's maximum concurrency at 20 and sets
 `_CLOUD_RUN_SCALING_CONCURRENCY_TARGET=0.20`. The default 60% target seeks about
-12 concurrent requests per instance, while one Feed worker admits only six
-streams. A 20% target requests earlier scaling at about four average concurrent
+12 concurrent requests per instance, while one instance admits at most 16 live
+streams across its workers. A 20% target requests earlier scaling at about four average concurrent
 requests, preserving shared ingress headroom for Profile, auth and Voice.
-The six-stream worker cap, three-stream owner cap, five-instance limit and DB
+The 16-stream instance cap, three-stream owner cap, five-instance limit and DB
 pool budgets remain enforced. This utilization target cannot eliminate burst
 or maximum-capacity refusals; genuine saturation still returns 503 with its
 retry delay. The optional Cloud Build substitution defaults empty for other
@@ -519,8 +519,9 @@ runtime. Database releases use the governed `DB_*` and Cloud SQL contracts; do
 not restore a parallel `DATABASE_URL` deployment path.
 
 Dev, UAT, and production each select their own home Vertex project (`hushh-pda-dev`,
-`hushh-pda-uat`, `hushh-pda`) and run `gemini-4-hydrogen` on `global`, while keeping
-the regional Live Voice model (`us-central1`) and `gemini-embedding-001`.
+`hushh-pda-uat`, `hushh-pda`). The [managed profiles](../consent-protocol/config/managed-ai-runtime.json)
+select `gemini-helium` for Dev and UAT and `gemini-4-hydrogen` for production.
+All three use `global` for text, `us-central1` for Live Voice and `gemini-embedding-001` for embeddings.
 
 GitHub deployment environments expose only the environment-specific WIF
 provider and deploy service account. Production WIF setup is owned by

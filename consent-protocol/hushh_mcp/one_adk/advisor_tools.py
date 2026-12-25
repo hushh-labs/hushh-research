@@ -233,7 +233,13 @@ def _extract_state_context(
 
         raw_persona = getter("temp:kai_risk_profile") or getter("hussh:risk_profile") or ""
         if not raw_persona and isinstance(mirror, dict):
-            raw_persona = mirror.get("risk_profile") or ""
+            nested_snap = mirror.get("portfolio_snapshot")
+            raw_persona = (
+                mirror.get("risk_profile")
+                or mirror.get("investor_persona")
+                or (nested_snap.get("risk_profile") if isinstance(nested_snap, dict) else "")
+                or ""
+            )
         persona = str(raw_persona or "").strip().lower()
 
         voice_ctx = getter("hussh:voice_context")
@@ -250,6 +256,19 @@ def _extract_state_context(
                 or voice_ctx.get("location")
                 or ""
             ).strip()
+        if not persona:
+            raw_pkm = getter("hussh:pkm_context")
+            if raw_pkm:
+                from hushh_mcp.one_adk.request_secrets import resolve_request_secret
+
+                pkm_text = resolve_request_secret(raw_pkm, preserve_whitespace=True)
+                match = re.search(
+                    r"Financial\s*>\s*Investor\s+Profile\s*:\s*([^\r\n;]+)",
+                    pkm_text,
+                    re.IGNORECASE,
+                )
+                if match:
+                    persona = match.group(1).strip().lower()
         if not locality:
             locality = str(getter("hussh:locality") or "").strip()
     return mirror, persona, locality
@@ -364,7 +383,7 @@ def _fit_rationale(
     elif tech_pct >= 35.0 and any(
         kw in searchable for kw in ("concentration", "equity", "tax", "rsu", "growth")
     ):
-        reasons.append(f"fits a tech-heavy portfolio (~{tech_pct:.0f}% look-through tech)")
+        reasons.append(f"fits a tech-heavy portfolio (~{tech_pct:.0f}% total tech including ETFs)")
     if persona:
         if any(p in persona for p in ("aggressive", "growth")) and any(
             kw in searchable for kw in ("equity", "growth", "concentration", "tax", "rsu")
@@ -430,7 +449,11 @@ async def search_verified_advisors(
     portfolio_focus: str = "",
     locality: str = "",
 ) -> dict[str, Any]:
-    """Search verified Financial Advisors (RIAs) ranked by persona, holdings, specialty, and locality."""
+    """Search verified Financial Advisors (RIAs) ranked by persona, holdings, specialty, and locality.
+
+    Results are pre-ranked #1..#N in canonical Finance match order; preserve this exact rank order
+    in replies, recommendations, and summary tables.
+    """
     owner, err = _admit_owner(tool_context)
     if err is not None or owner is None:
         return err or {"status": "blocked", "code": "ADVISOR_AUTH_REQUIRED"}
@@ -451,6 +474,12 @@ async def search_verified_advisors(
         }
 
     mirror, state_persona, state_locality = _extract_state_context(tool_context, owner)
+    if mirror is None:
+        from hushh_mcp.one_adk.finance_domain_toolset import _load_in_pod_financial_mirror
+
+        loaded_mirror = await _load_in_pod_financial_mirror(tool_context, owner_id=owner)
+        if isinstance(loaded_mirror, dict):
+            mirror = loaded_mirror
     raw_setup = state.get("setupStatus")
     setup_meta: dict[str, Any] = raw_setup if isinstance(raw_setup, dict) else {}
     feed_persona = (
@@ -464,7 +493,8 @@ async def search_verified_advisors(
         .strip()
         .lower()
     )
-    eff_persona = _clean_text(investor_persona, limit=60).lower() or state_persona or feed_persona
+    explicit_persona = _clean_text(investor_persona, limit=60).lower()
+    eff_persona = explicit_persona or state_persona or feed_persona
     eff_locality = _clean_text(locality, limit=80) or state_locality
     eff_focus = _clean_text(portfolio_focus, limit=80)
 
@@ -505,14 +535,23 @@ async def search_verified_advisors(
             cash_val = float(norm_mirror.get("cash_value") or 0.0)
             if total_val > 0:
                 equity_pct = max(0.0, min(100.0, ((total_val - cash_val) / total_val) * 100.0))
-        top_positions = analytics.get("top_positions") or []
-        if top_positions and isinstance(top_positions[0], dict):
-            raw_weight = top_positions[0].get("weight_pct")
-            if raw_weight is not None:
-                try:
-                    largest_weight_pct = float(raw_weight)
-                except (TypeError, ValueError):
-                    largest_weight_pct = None
+        raw_top_weight = analytics.get("top_weight_pct")
+        if raw_top_weight is not None:
+            try:
+                parsed_top = float(raw_top_weight)
+                if parsed_top > 0:
+                    largest_weight_pct = parsed_top
+            except (TypeError, ValueError):
+                largest_weight_pct = None
+        if largest_weight_pct is None:
+            top_positions = analytics.get("top_positions") or []
+            if top_positions and isinstance(top_positions[0], dict):
+                raw_weight = top_positions[0].get("weight_pct")
+                if raw_weight is not None:
+                    try:
+                        largest_weight_pct = float(raw_weight)
+                    except (TypeError, ValueError):
+                        largest_weight_pct = None
         if not eff_focus:
             if top_losses and isinstance(top_losses[0], dict):
                 eff_focus = str(top_losses[0].get("symbol") or "").strip().upper()
@@ -532,13 +571,16 @@ async def search_verified_advisors(
         p in eff_persona for p in ("cross", "nri", "intl", "international", "global", "india")
     )
     inferred_persona = canonical_persona
-    if inferred_persona is None and not is_cross_border:
-        if tech_pct >= 35.0:
+    if not explicit_persona and not is_cross_border:
+        if inferred_persona is None:
+            if tech_pct >= 35.0:
+                inferred_persona = "growth"
+            elif (equity_pct is not None and equity_pct >= 80.0) or losing_count > 0:
+                inferred_persona = "careful"
+            else:
+                inferred_persona = "balanced"
+        elif inferred_persona == "balanced" and tech_pct >= 35.0:
             inferred_persona = "growth"
-        elif (equity_pct is not None and equity_pct >= 80.0) or losing_count > 0:
-            inferred_persona = "careful"
-        else:
-            inferred_persona = "balanced"
     aggressive_kws = ("equity", "concentration", "rsu", "stock", "tax", "growth", "direct indexing")
     cross_border_kws = ("cross-border", "international", "nri", "global", "india", "lrs", "tax")
 
@@ -576,7 +618,6 @@ async def search_verified_advisors(
             elif not raw_firm:
                 score -= 50
             if adv.get("connected"):
-                score += 6
                 factors.append("Existing One connection")
             if adv.get("ready"):
                 score += 4
@@ -658,7 +699,7 @@ async def search_verified_advisors(
             )
         )
     results: list[dict[str, Any]] = []
-    for _, factors, adv in scored[:bounded_max]:
+    for rank_idx, (_, factors, adv) in enumerate(scored[:bounded_max], start=1):
         crd = adv.get("crd")
         person_ref = _safe_advisor_id(adv.get("personRef"))
         ria_profile_id = _safe_advisor_id(adv.get("riaProfileId") or adv.get("ria_profile_id"))
@@ -680,6 +721,7 @@ async def search_verified_advisors(
         )
         results.append(
             {
+                "rank": rank_idx,
                 "name": adv.get("name"),
                 "firm": adv.get("firm"),
                 "crd": crd,
@@ -687,6 +729,9 @@ async def search_verified_advisors(
                 "sec_number": adv.get("secNumber"),
                 "verified": bool(adv.get("verified", True)),
                 "specialties": list(adv.get("specialties") or []),
+                "certifications": list(adv.get("certifications") or []),
+                "rating": adv.get("rating"),
+                "review_count": int(adv.get("reviewCount") or adv.get("review_count") or 0),
                 "locality": locality_label or None,
                 "fee_structure": fee_display,
                 "commission_disclosure": adv.get("commissionDisclosure")
@@ -719,6 +764,12 @@ async def search_verified_advisors(
         "investor_persona": eff_persona or None,
         "locality": eff_locality or None,
         "count": len(results),
+        "top_recommendation": results[0]["name"] if results else None,
+        "ranking_order_note": (
+            "Advisors are pre-ranked #1..#N in canonical Finance match order. "
+            "Keep this exact rank order in your reply, top recommendation, and any markdown table; "
+            "do not re-sort by connection status or name."
+        ),
         "filter_fallback": filter_fallback,
         **(
             {
@@ -895,7 +946,7 @@ async def prepare_advisor_review_brief(
         else f"Which positions deserve priority review for {topics[0]}?"
     )
     concentration_question = (
-        f"With estimated look-through tech exposure around {lookthrough_tech_pct:.0f}%, what single-stock and sector caps fit my goals?"
+        f"With estimated total tech exposure around {lookthrough_tech_pct:.0f}% (including ETFs), what single-stock and sector caps fit my goals?"
         if lookthrough_tech_pct >= 25.0
         else "What maximum single-stock weight and asset-class mix fit my risk tolerance and timeline?"
     )
@@ -1070,7 +1121,7 @@ async def propose_advisor_enquiry_or_booking(
         "directive": directive,
         "message": (
             f"Ready to submit your {action_kind.replace('_', ' ')} to {advisor_name} (CRD {resolved_crd}). "
-            "No data is shared and no fee is charged until you confirm."
+            "No data is shared and no fee is charged until you tap or say so."
         ),
     }
 

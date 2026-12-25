@@ -59,7 +59,7 @@ import { OneThinkingIndicator, type OneTurnPendingPhase } from "@/components/age
 import type { ChatTimeSeparator } from "@/lib/agent/chat-time-separators";
 import { AgentMessageReactionBadge } from "../agent-message-reaction";
 import { QueuedJoinedCaption } from "@/components/agent/agent-queued-stack";
-import { AgentMemoryCaptureStatus } from "@/components/agent/agent-memory-capture-status";
+import { AgentMemoryCaptureStatus, MemoryRemovalLines, type MemoryRemovalLine } from "@/components/agent/agent-memory-capture-status";
 import { AgentMessageAttachments } from "@/components/agent/agent-message-attachments";
 import {
   classifyMediaPreviewKind,
@@ -280,6 +280,8 @@ type AgentBubbleProps = {
   onReport?: (reason: AgentResponseReportReason) => Promise<void>;
   gmailInformationRequestAttachment?: ReactNode;
   driveMemoryReview?: ReactNode;
+  /** Said by the app under One's words, for the same reply. */
+  memoryRemovals?: readonly MemoryRemovalLine[];
   /** "Edit and send again" on a sent paste: a new turn, never an edit of this one. */
   onResendAttachment?: (index: number, editedText: string) => boolean | void | Promise<boolean | void>;
   onConfirmMemoryNeedsOwner?: (reviewedCards: readonly AgentPkmPreviewCard[]) => Promise<void>;
@@ -376,6 +378,8 @@ function areAgentBubblePropsEqual(
       next.gmailInformationRequestAttachment,
     ) &&
     areSlotNodesEqual(prev.driveMemoryReview, next.driveMemoryReview) &&
+    (prev.memoryRemovals?.length ?? 0) === (next.memoryRemovals?.length ?? 0) &&
+    (prev.memoryRemovals ?? []).every((line, index) => line === next.memoryRemovals?.[index]) &&
     Object.is(prev.pendingMemoryCards, next.pendingMemoryCards) &&
     Boolean(prev.canConfirmMemoryNeedsOwner) === Boolean(next.canConfirmMemoryNeedsOwner) &&
     areSlotNodesEqual(prev.ephemeralCard, next.ephemeralCard) &&
@@ -449,6 +453,7 @@ export const AgentBubble = memo(function AgentBubble({
   onReport,
   gmailInformationRequestAttachment,
   driveMemoryReview,
+  memoryRemovals = [],
   onResendAttachment,
   onConfirmMemoryNeedsOwner,
   onRetryMemorySave,
@@ -641,7 +646,8 @@ export const AgentBubble = memo(function AgentBubble({
       ? visibleAssistantText
       : "";
   const hasStructuredListExport = Boolean(
-    exportSourceText && extractStructuredChatExport(exportSourceText),
+    exportSourceText &&
+      extractStructuredChatExport(exportSourceText, { fileRequested: message.fileOffered }),
   );
   // Give the assistant turn the same rounded-card shape as the user bubble
   // (just in a neutral tone, not primary) so both sides of the conversation
@@ -855,7 +861,7 @@ export const AgentBubble = memo(function AgentBubble({
             data-testid="agent-thought-process-sheet"
             className="mt-1 ml-1 max-h-[min(34dvh,22rem)] overflow-y-auto overscroll-contain border-l border-foreground/[0.09] pl-3.5 pr-1 text-[12.5px] leading-[1.6] text-muted-foreground/85 dark:border-white/[0.1]"
           >
-            <AgentMarkdown text={thinkingSummary} />
+            <AgentMarkdown text={thinkingSummary} isStreaming={isThinkingStreaming} />
           </div>
         </CollapsibleContent>
       </Collapsible>
@@ -1173,7 +1179,7 @@ export const AgentBubble = memo(function AgentBubble({
               pendingLabel={pendingLabel}
               opportunities={turnPanelOpportunities}
               response={
-                assistantText ? (
+                assistantText || memoryRemovals.length ? (
                   <div
                     data-agent-response-bubble
                     data-agent-streaming-settle={
@@ -1187,14 +1193,16 @@ export const AgentBubble = memo(function AgentBubble({
                   >
                     <AgentMarkdown
                       text={assistantText}
-                      onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                      isStreaming={!isUser && (writing || animated.tailSettling)}
+                      onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
                     />
+                    <MemoryRemovalLines lines={memoryRemovals} />
                     {hoverResponseActionsNode}
                   </div>
                 ) : null
               }
             />
-          ) : assistantText ? (
+          ) : assistantText || memoryRemovals.length ? (
             <>
               <div
                 data-agent-streaming-settle={
@@ -1206,9 +1214,11 @@ export const AgentBubble = memo(function AgentBubble({
               >
                 <AgentMarkdown
                   text={assistantText}
-                  onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                  isStreaming={!isUser && (writing || animated.tailSettling)}
+                  onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
                 />
               </div>
+              <MemoryRemovalLines lines={memoryRemovals} />
               {showAssistantBubble && !isError ? hoverResponseActionsNode : null}
             </>
           ) : backgroundOnly || canRenderConsentActions ||
@@ -1303,7 +1313,7 @@ export const AgentBubble = memo(function AgentBubble({
             {userActionButtons}
           </div>
         ) : null}
-        {hasStructuredListExport ? <ChatListExportBar text={exportSourceText} /> : null}
+        {hasStructuredListExport ? <ChatListExportBar text={exportSourceText} fileRequested={message.fileOffered} /> : null}
         {!isUser && message.memoryCapture ? <AgentMemoryCaptureStatus status={message.memoryCapture} onConfirmNeedsOwner={onConfirmMemoryNeedsOwner} onRetry={onRetryMemorySave} pendingCards={pendingMemoryCards} canConfirmNeedsOwner={canConfirmMemoryNeedsOwner} onUnlock={onUnlockVault} /> : null}
         {!isUser && !isStreaming && !isError ? driveMemoryReview : null}
         {showResponseActions ? (
@@ -1480,9 +1490,12 @@ export function ChatAgentSubtitle({ text, working, brand, icon, id }: { text: st
   }, [display, text, working, brand, icon]);
   if (!display.text) return null;
   return <p id={id} aria-live="polite" data-testid="agent-chat-header-status" className="flex max-w-[260px] items-center gap-1.5 truncate text-xs text-muted-foreground sm:max-w-[340px]">
-    <span className={`flex min-w-0 items-center gap-1.5 transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
-      {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : display.working ? <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" /> : null}
-      <span className="truncate">{display.text}</span>
+    {/* Equal side columns keep the words centered under the name whether or not a mark leads them. */}
+    <span className={`grid min-w-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
+      {display.brand || display.icon || display.working ? <span className="me-1.5 justify-self-end">
+        {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />}
+      </span> : null}
+      <span className="col-start-2 truncate">{display.text}</span>
     </span>
   </p>;
 }

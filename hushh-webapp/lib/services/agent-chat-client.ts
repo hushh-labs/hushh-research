@@ -39,14 +39,20 @@ import { Capacitor } from "@capacitor/core";
 import { applyPatch, type Operation } from "fast-json-patch";
 import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary";
+import { alwaysAllowCategory, approvalTier } from "@/lib/agent/approval-policy";
 import { parseMcpCallReview, type McpCallApproval, type McpCallReviewReference } from "@/lib/agent/mcp-call-review";
 import { REACTION_TOOL_NAME, parseMessageReaction, type MessageReactionResult } from "@/lib/agent/agent-message-reaction";
-import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "@/lib/agent/follow-up-suggestions";
+import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions, readNextActions, type NextAction } from "@/lib/agent/follow-up-suggestions";
 
 const A2UI_TOOL_NAME = "send_a2ui_json_to_client" as const;
 import { snapshotAuthSessionGeneration, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
-import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import {
+  isVaultSessionEpochCurrent,
+  isVaultUnlockGenerationCurrent,
+  snapshotVaultSessionEpoch,
+  snapshotVaultUnlockGeneration,
+} from "@/lib/vault/session-epoch";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import { resolveTurnLocation } from "@/lib/agent/turn-location";
 import { parseGmailReviewDirective, type PendingEmailDraftContext } from "@/lib/chat/email-agent-contract";
@@ -110,7 +116,7 @@ import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
 import { CONSENTED_MEMORY_MAX_CHARS, LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
-import { peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
+import { peekMarkdownMemory, peekMemoryProvenance } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
 import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
@@ -139,6 +145,8 @@ import type { ReceiptCanonicalIndex } from "@/lib/profile/gmail-receipt-memory-i
 import { RECEIPT_FUNCTIONS, RECEIPT_TOOL_DECLARATIONS, type ReceiptAnalysisRequest, type ReceiptFunction } from "@/lib/mail/receipt-analysis";
 import { receiptCallRequest, receiptCallRunner, settleReceiptCalls, type ReceiptSetupState } from "./agent-chat-receipt-calls";
 
+import { parseCardAnswer, type CardAnswer } from "@/lib/agent/waiting-card";
+import { readActionCards, type ChatActionCard } from "@/lib/agent/chat-action-cards";
 import { parseMainLocationProposal, type MainLocationContinuation, type MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 
 export type AgentChatMessage = {
@@ -156,8 +164,15 @@ export type AgentChatMessage = {
     display?: string;
     locationChatProposal?: MainLocationProposal;
     locationChatProposals?: MainLocationProposal[];
+    /** Cards this answer offered that may still wait on the owner. */
+    actionCards?: ChatActionCard[];
+    /** The person asked for a file with this answer. */
+    fileOffered?: true;
+    /** Next steps the newest answer still offers. */
+    nextActions?: NextAction[];
     locationReplyFor?: string;
     locationConversationText?: boolean;
+    locationSettlement?: { title?: string; status: string };
     structuredExperience?: {
       activityType?: string;
       content?: unknown;
@@ -289,6 +304,10 @@ export type AgentChatToolEvent = {
   /** Sanitized wire operational receipt (tool, provider, status, count, window). */
   adkTrace?: AdkToolTrace;
   requiresConfirmation: boolean;
+  /** The owner asked for it and it is in the automatic tier: run it after the reply. */
+  autoRun?: true;
+  /** The server found "Always allow" for this kind. The app checks its own copy too. */
+  alwaysAllowed?: true;
   trustedActivationRequired: boolean;
   raw: Record<string, unknown>;
 };
@@ -311,9 +330,12 @@ export type AgentSource = {
 export type AgentChatStreamHandlers = {
   /** Complete projection of one live native turn. Keep surface payloads out of history. */
   onNativeOutput?: (output: import("@/lib/a2ui/native-adk-visual-stream").NativeAdkTurnOutput) => void;
-  onGoalPlanProposal?: (proposal: GoalChatProposal) => void;
-  onFileScheduleProposal?: (proposal: FileScheduleProposal) => void;
-  onPodScheduleProposal?: (proposal: PodScheduleReview) => void;
+  /** Called again when One refines the draft in the same turn. `cardId` is the id it is saved under. */
+  onGoalPlanProposal?: (proposal: GoalChatProposal, cardId?: string) => void;
+  onFileScheduleProposal?: (proposal: FileScheduleProposal, cardId?: string) => void;
+  onPodScheduleProposal?: (proposal: PodScheduleReview, cardId?: string) => void;
+  /** One offered a card this app could not read. */
+  onCardUnreadable?: (group: "goal" | "schedule") => void;
   /** Invocation metadata triggers owner-pod rediscovery, never private browser content. */
   onBrowserTaskCreated?: (taskId?: string) => void;
   /** Receipt detail/answer is current-turn only, excluded from replay and PKM. */
@@ -337,6 +359,8 @@ export type AgentChatStreamHandlers = {
   onStart?: (payload: { conversationId: string; model?: string }) => void;
   onToolStart?: (payload: AgentChatToolEvent) => void;
   onToolWaiting?: (payload: AgentChatToolEvent) => void;
+  /** One read the owner's message as an answer to the card that was waiting. */
+  onCardAnswer?: (answer: CardAnswer) => void;
   onToolResult?: (payload: AgentChatToolEvent) => void;
   onLocationProposal?: (proposal: MainLocationProposal) => void;
   /** Request ids a server tool reported as waiting on the owner; the workspace renders each as a pending-consent card. */
@@ -348,7 +372,12 @@ export type AgentChatStreamHandlers = {
   onThinkingSummary?: (chunk: string) => void;
   /** Alias for bounded thought summaries across AG-UI and Native ADK transports. */
   onThought?: (chunk: string) => void;
-  onComplete?: (payload: { conversationId: string; model?: string }) => void;
+  /**
+   * The answer can be shown as finished. `confirmed` is true only when the server said the turn
+   * was done. A stream that closed after its last words settles too, without it, and nothing
+   * may be written on the strength of that.
+   */
+  onComplete?: (payload: { conversationId: string; model?: string; confirmed?: boolean }) => void;
   /** Numerical full-request accounting; no prompt or memory text. */
   onContextUsage?: (usage: { modelCallId: string; inputTokens: number; tokenCountMethod: string }) => void;
   onInterrupt?: (payload: { conversationId: string }) => void;
@@ -358,7 +387,7 @@ export type AgentChatStreamHandlers = {
   onStructuredExperience?: (experience: AgentStructuredExperience, eventId?: string) => void;
   /** 2-3 next questions One wrote with this answer; only for the latest answer, never stored. */
   onMessageReaction?: (result: MessageReactionResult) => void;
-  onFollowUpSuggestions?: (suggestions: string[]) => void;
+  onFollowUpSuggestions?: (suggestions: NextAction[]) => void;
   /** Owner-only count progress from a server AG-UI activity; never inferred from time. */
   onDriveBatchProgress?: (progress: DriveBatchProgress, eventId?: string) => void;
   onSpecialistDirective?: (directive: SpecialistDirectiveEvent) => void;
@@ -513,6 +542,9 @@ type ParkedAppActionDirective = {
   actionId: string;
   slots: Record<string, unknown>;
   needsConfirmation: boolean;
+  /** The server cleared this as the owner's own request. */
+  cleared?: true;
+  alwaysAllowed?: true;
   trustedActivationRequired: boolean;
   message: string;
 };
@@ -589,6 +621,21 @@ function localClientActionNeedsCard(actionId: string, payload: Record<string, un
   return OWNER_REQUESTED_CHAT_ACTIONS.has(actionId) && payload?.needsConfirmation !== false;
 }
 
+/**
+ * How much of the card this directive still needs. The card goes away only when the server
+ * says the owner asked in their own words AND the action is in the automatic tier here too.
+ * Either side alone keeps it.
+ */
+function directiveApproval(actionId: string, payload: Record<string, unknown> | null, slots: Record<string, unknown>, needsCard: boolean) {
+  const autoRun = needsCard && payload?.needsConfirmation === false && payload.trustedActivationRequired !== true &&
+    approvalTier(actionId, slots) === "auto_execute";
+  return {
+    requiresConfirmation: needsCard && !autoRun,
+    ...(autoRun ? { autoRun: true as const } : {}),
+    ...(payload?.alwaysAllowed === true && alwaysAllowCategory(actionId) ? { alwaysAllowed: true as const } : {}),
+  };
+}
+
 export function parseNativeClientDirectiveToToolEvent(
   directive: { id: string; kind: "action" | "confirm_action" | "navigate"; payload: Record<string, unknown> },
   threadId: string,
@@ -611,12 +658,13 @@ export function parseNativeClientDirectiveToToolEvent(
         ? slots.confirmLabel.trim()
         : null;
   const label = explicitConfirmLabel ?? action?.label ?? localActionLabel ?? "Run action";
-  const needsConfirmation =
-    directive.kind === "confirm_action" ||
-    directive.kind === "navigate" ||
+  const explicitCard = directive.kind === "confirm_action" || directive.kind === "navigate";
+  const approval = directiveApproval(actionId, explicitCard ? null : payload, slots,
+    explicitCard ||
     payload.needsConfirmation === true ||
     localClientActionNeedsCard(actionId, payload) ||
-    action?.execution_policy === "confirm_required";
+    action?.execution_policy === "confirm_required");
+  const needsConfirmation = approval.requiresConfirmation;
   const trustedActivationRequired =
     payload.trustedActivationRequired === true ||
     action?.activation_policy === "trusted_activation_required";
@@ -635,7 +683,7 @@ export function parseNativeClientDirectiveToToolEvent(
     message: describeDirectiveForOwner(actionId, label, slots, {
       requiresConfirmation: needsConfirmation || trustedActivationRequired,
     }),
-    requiresConfirmation: needsConfirmation,
+    ...approval,
     trustedActivationRequired,
     raw: {
       protocol: "native-adk-v1",
@@ -678,10 +726,11 @@ export function parseStateActionDirective(
         : null;
   const label = explicitConfirmLabel ?? action?.label ?? localActionLabel ?? "Run action";
 
-  const needsConfirmation =
+  const approval = directiveApproval(actionId, payload, slots,
     payload?.needsConfirmation === true ||
     localClientActionNeedsCard(actionId, payload) ||
-    action?.execution_policy === "confirm_required";
+    action?.execution_policy === "confirm_required");
+  const needsConfirmation = approval.requiresConfirmation;
   const trustedActivationRequired =
     payload?.trustedActivationRequired === true ||
     action?.activation_policy === "trusted_activation_required";
@@ -700,7 +749,7 @@ export function parseStateActionDirective(
     message: describeDirectiveForOwner(actionId, label, slots, {
       requiresConfirmation: needsConfirmation || trustedActivationRequired,
     }),
-    requiresConfirmation: needsConfirmation,
+    ...approval,
     trustedActivationRequired,
     raw: {
       protocol: "ag-ui",
@@ -740,6 +789,8 @@ export function parseParkedAppActionDirective(content: unknown): ParkedAppAction
     slots,
     needsConfirmation:
       needsConfirmation || status === "confirm_pending",
+    ...(directive?.needsConfirmation === false && !needsConfirmation && status === "ready_to_run" ? { cleared: true as const } : {}),
+    ...(directive?.alwaysAllowed === true ? { alwaysAllowed: true as const } : {}),
     trustedActivationRequired:
       directive?.trustedActivationRequired === true ||
       directive?.trusted_activation_required === true,
@@ -900,7 +951,7 @@ const SERVER_TOOL_PRESENTATION: Record<
   [PORTFOLIO_CONTEXT_TOOL]: {
     label: "Portfolio",
     message: "Reading saved portfolio details.",
-    activity: "Reading portfolio",
+    activity: "Finance is reading your portfolio",
   },
   show_portfolio_upload: {
     label: "Portfolio upload",
@@ -915,32 +966,32 @@ const SERVER_TOOL_PRESENTATION: Record<
   get_market_quotes: {
     label: "Market quotes",
     message: "Checking live market prices.",
-    activity: "Checking market prices",
+    activity: "Finance is checking market prices",
   },
   get_market_movers: {
     label: "Market movers",
     message: "Checking today's top market gainers and losers.",
-    activity: "Checking market movers",
+    activity: "Finance is checking market movers",
   },
   get_ticker_news: {
     label: "Stock news",
     message: "Reading recent stock headlines.",
-    activity: "Reading stock headlines",
+    activity: "Finance is reading stock headlines",
   },
   get_cached_stock_verdict: {
     label: "Stock view",
     message: "Checking the stock's price, value and outlook.",
-    activity: "Checking the stock",
+    activity: "Finance is checking the stock",
   },
   get_stock_verdict: {
     label: "Stock view",
     message: "Checking the stock's quality and today's price.",
-    activity: "Checking the stock",
+    activity: "Finance is checking the stock",
   },
   read_portfolio_snapshot: {
     label: "Your portfolio",
     message: "Reading your saved portfolio.",
-    activity: "Reading your portfolio",
+    activity: "Finance is reading your portfolio",
   },
   read_plaid_financial_posture: {
     label: "Linked accounts",
@@ -2083,17 +2134,20 @@ export function buildNativeAdkEmailDraftToolEvent(
       | "open_gmail_email_draft"
       | "open_gmail_reply_draft"
       | "open_gmail_forward_draft"
-      | "open_gmail_information_request_reply";
+      | "open_gmail_information_request_reply"
+      | "gmail_manage_drafts";
     response: Record<string, unknown>;
   },
   conversationId: string,
 ): AgentChatToolEvent | null {
   const { callId, toolName, response } = item;
-  if (!callId || response.status !== "draft_opened") return null;
+  if (!callId || (response.status === "draft_opened") === (toolName === "gmail_manage_drafts")) return null;
   const presentation = SERVER_TOOL_PRESENTATION[toolName];
   const slots: Record<string, unknown> = { provider: "gmail" };
 
-  if (toolName === "open_gmail_reply_draft" || toolName === "open_gmail_information_request_reply") {
+  if (toolName === "gmail_manage_drafts") {
+    // A typed send carries no draft fields; the result names the draft it used.
+  } else if (toolName === "open_gmail_reply_draft" || toolName === "open_gmail_information_request_reply") {
     if (typeof response.body === "string" && response.body.trim()) {
       slots.body = response.body.trim();
     }
@@ -2496,7 +2550,8 @@ function refreshSandboxMemoryCopy(userId: string): void {
   const memory = peekMarkdownMemory(userId);
   if (!memory || !isMemoryV2Markdown(memory.markdown)) return;
   void import("./pod-memory-document-sync")
-    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown: memory.markdown, updatedAt: memory.updatedAt }))
+    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown: memory.markdown, updatedAt: memory.updatedAt,
+      provenance: peekMemoryProvenance(userId) }))
     .catch(() => undefined);
 }
 
@@ -2623,7 +2678,14 @@ async function streamAgentChatAttempt(input: {
         recovered.approval.toolName !== recovered.reference.toolName ||
         !/^[A-Za-z0-9_-]{32,128}$/.test(recovered.approval.receipt)
       )))) throw new Error("The recovered connector review changed or expired.");
-  const turnSessionCurrent = mcpSessionCurrent;
+  // The answer itself belongs to the unlock, not to one token: a silent renewal halfway
+  // through must not cut it off. A lock or another owner still ends it at once, and
+  // connector approvals and private money reads stay with the exact session they began in.
+  const turnUnlock = snapshotVaultUnlockGeneration();
+  const turnSessionCurrent = () => Boolean(
+    mcpOwner && mcpOwner.userId === input.userId &&
+    isValidatedAuthSessionOwnerCurrent(mcpOwner) && isVaultUnlockGenerationCurrent(turnUnlock),
+  ) && !input.signal?.aborted;
   const assertTurnSessionCurrent = () => {
     input.signal?.throwIfAborted();
     if (!turnSessionCurrent()) throw new Error("Your vault session changed. Unlock and try again.");
@@ -2728,8 +2790,12 @@ async function streamAgentChatAttempt(input: {
       const nativeFinancialPromise =
         !nativeResume && input.vaultKey && input.vaultOwnerToken &&
         (input.pkmContext || !input.specialistFocus || input.specialistFocus === "finance")
-          ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent).catch(() => ({ nwsReport: null, plaidPosture: "" }))
-          : Promise.resolve({ nwsReport: null, plaidPosture: "" });
+          ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent).catch(() => ({
+              nwsReport: null,
+              plaidPosture: "",
+              investorPersona: null,
+            }))
+          : Promise.resolve({ nwsReport: null, plaidPosture: "", investorPersona: null });
       const [connectors, turnLocation, nativeFin] = await Promise.all([
         connectorProjection(),
         resolveTurnLocation(),
@@ -2787,7 +2853,10 @@ async function streamAgentChatAttempt(input: {
               ...(wireMediaAttachments.length ? { attachments: wireMediaAttachments } : {}),
             }),
         forwardedProps: {
-          ...connectors, timezone, turnLocation, communicationPreferences, screenContext: input.screenContext,
+          ...connectors, timezone, turnLocation, communicationPreferences,
+          screenContext: nativeFin.investorPersona
+            ? { ...(input.screenContext || {}), investor_persona: nativeFin.investorPersona }
+            : input.screenContext,
           specialistFocus: input.specialistFocus, mainChat: input.mainChat,
           emailDraftContract: 2,
           calendarReviewContract: 1,
@@ -2838,7 +2907,7 @@ async function streamAgentChatAttempt(input: {
         const output = await streamNativeCloudChat({
           markTiming,
           request: { method: "POST", headers, body, signal: transportAbort.signal },
-          conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid, receipts, accountRunId,
+          conversationId: threadId, ownerId: input.userId, isCurrent: current, isSessionCurrent: ownerSessionCurrent, portfolio, plaid, receipts, accountRunId,
           handlers: {
             ...handlers,
             onStart(start) {
@@ -2879,7 +2948,7 @@ async function streamAgentChatAttempt(input: {
           terminal = true;
         } else {
           activityAttempt?.settled("returned");
-          handlers.onComplete?.({ conversationId: threadId });
+          handlers.onComplete?.({ conversationId: threadId, confirmed: !output.endedEarly });
         }
         return { conversationId: threadId, model: null, text: output.settledText, interrupted, detached: false };
       } catch (error) {
@@ -2894,6 +2963,17 @@ async function streamAgentChatAttempt(input: {
         const refusal = error instanceof Error ? chatKeyRefusalCode(error.message) : null;
         if (refusal) throw routeChatKeyRefusal(refusal, mcpVaultEpoch);
         if (error instanceof Error && error.message === "AGENT_STREAM_INCOMPLETE") {
+          // The connection is gone but the agent may have finished, or still be
+          // writing. Then the answer loads in place, with nothing to press.
+          const kept = admitted && !terminal && await turnKeptByAgent({
+            conversationId: threadId, userMessage: input.message,
+            vaultOwnerToken: input.vaultOwnerToken, vaultKey: input.vaultKey,
+          });
+          input.signal?.throwIfAborted();
+          if (kept && ownerSessionCurrent()) {
+            watchDetachedAgentTurn({ ownerId: input.userId, conversationId: threadId, startedAtMs: begun });
+            return { conversationId: threadId, model: null, text: "", interrupted: false, detached: true };
+          }
           throw new AgentChatStreamLostError(threadId, begun);
         }
         // A dropped POST may have reached the pod. Keep the recovery identity
@@ -2924,7 +3004,7 @@ async function streamAgentChatAttempt(input: {
     (input.pkmContext || !input.specialistFocus || input.specialistFocus === "finance") &&
     !input.consentContinuation && !input.financeShare && !input.feedAttention && !recovered
     ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent)
-    : Promise.resolve({ nwsReport: null, plaidPosture: "" });
+    : Promise.resolve({ nwsReport: null, plaidPosture: "", investorPersona: null });
   void initialConnectorProjection.catch(() => undefined);
   const availableActionIds = (() => {
     const screen = input.screenContext || {};
@@ -3259,7 +3339,7 @@ async function streamAgentChatAttempt(input: {
     runTerminal = true;
     serverTerminal = true;
     activityAttempt?.settled("returned");
-    handlers.onComplete?.({ conversationId: threadId });
+    handlers.onComplete?.({ conversationId: threadId, confirmed: false });
     finishTerminalRun();
   };
   const loseStream = () => {
@@ -4178,8 +4258,12 @@ async function streamAgentChatAttempt(input: {
           emittedParkedDirectiveKeys.add(dedupeKey);
           const action = getKaiActionById(parked.actionId);
           const parkedLabel = action?.label || parked.actionId;
-          const parkedRequiresConfirmation =
-            parked.needsConfirmation || action?.execution_policy === "confirm_required";
+          const approval = directiveApproval(parked.actionId, {
+            ...(parked.cleared ? { needsConfirmation: false } : {}),
+            trustedActivationRequired: parked.trustedActivationRequired,
+            alwaysAllowed: parked.alwaysAllowed,
+          }, parked.slots, parked.needsConfirmation || action?.execution_policy === "confirm_required");
+          const parkedRequiresConfirmation = approval.requiresConfirmation;
           const parkedTrustedActivationRequired =
             parked.trustedActivationRequired ||
             action?.activation_policy === "trusted_activation_required";
@@ -4201,7 +4285,7 @@ async function streamAgentChatAttempt(input: {
                     parkedRequiresConfirmation || parkedTrustedActivationRequired,
                 })
               : parked.message || "One is ready to continue.",
-            requiresConfirmation: parkedRequiresConfirmation,
+            ...approval,
             trustedActivationRequired: parkedTrustedActivationRequired,
             raw: {
               protocol: "ag-ui",
@@ -4291,6 +4375,11 @@ async function streamAgentChatAttempt(input: {
           op.path.startsWith("/hussh:pending_directive:")
         ) {
           const val = op.value as Record<string, unknown> | null;
+          const cardAnswer = parseCardAnswer(val?.payload);
+          if (cardAnswer) {
+            handlers.onCardAnswer?.(cardAnswer);
+            continue;
+          }
           if (
             val &&
             typeof val === "object" &&
@@ -4434,7 +4523,7 @@ async function streamAgentChatAttempt(input: {
         return;
       }
       activityAttempt?.settled("returned");
-      handlers.onComplete?.({ conversationId: threadId });
+      handlers.onComplete?.({ conversationId: threadId, confirmed: true });
       finishTerminalRun();
     },
     onRunErrorEvent: ({ event }) => {
@@ -4535,10 +4624,13 @@ async function streamAgentChatAttempt(input: {
   });
   const unsubscribeReceiptReset = subscribeDurableOwnerReset(owner => { if (owner === input.userId) receiptReset = true; });
   try {
-    const [connectors, { nwsReport, plaidPosture }] = await Promise.all([
+    const [connectors, { nwsReport, plaidPosture, investorPersona }] = await Promise.all([
       initialConnectorProjection,
       financialProjection,
     ]);
+    const effectiveScreenContext = investorPersona
+      ? { ...(input.screenContext || {}), investor_persona: investorPersona }
+      : input.screenContext;
     assertTurnSessionCurrent();
     await runUntilTerminal({
       tools,
@@ -4568,7 +4660,7 @@ async function streamAgentChatAttempt(input: {
         ...(sharedWikiSession ? { wikiClientReady: true } : {}),
         ...(turnWiki.wikiHotDigest ? { wikiHotDigest: turnWiki.wikiHotDigest } : {}),
         ...(accountContextEnabled ? { accountContextContract: ACCOUNT_CONTEXT_CONTRACT } : {}),
-        screenContext: input.screenContext,
+        screenContext: effectiveScreenContext,
         ...(input.consentContinuation ? { consentContinuation: input.consentContinuation } : {}),
         ...(input.connectorContinuation ? { connectorContinuation: input.connectorContinuation } : {}),
         ...(input.financeShare ? { financeShare: input.financeShare } : {}),
@@ -4656,7 +4748,7 @@ async function streamAgentChatAttempt(input: {
         context: [],
         forwardedProps: {
           timezone,
-          screenContext: input.screenContext,
+          screenContext: effectiveScreenContext,
           communicationPreferences,
           ...(sharedWikiSession ? { wikiClientReady: true } : {}),
           ...(turnWiki.wikiHotDigest ? { wikiHotDigest: turnWiki.wikiHotDigest } : {}),
@@ -4733,7 +4825,7 @@ async function streamAgentChatAttempt(input: {
         context: [],
         forwardedProps: {
           timezone,
-          screenContext: input.screenContext,
+          screenContext: effectiveScreenContext,
           communicationPreferences,
           ...(sharedWikiSession ? { wikiClientReady: true } : {}),
           ...(turnWiki.wikiHotDigest ? { wikiHotDigest: turnWiki.wikiHotDigest } : {}),
@@ -5024,6 +5116,8 @@ export type AgentChatHistoryPageMeta = {
 
 export type AgentChatHistoryList = AgentChatMessage[] & {
   _pageMeta?: AgentChatHistoryPageMeta;
+  /** Cards the owner already finished with, from the encrypted chat. */
+  _answeredCards?: string[];
 };
 
 export async function getAgentChatHistory(input: {
@@ -5047,8 +5141,12 @@ export async function getAgentChatHistory(input: {
         display?: string;
         locationChatProposal?: unknown;
         locationChatProposals?: unknown[];
+        actionCards?: unknown;
+        fileOffered?: unknown;
+        nextActions?: unknown;
         locationConversationText?: boolean;
         locationReplyFor?: string;
+        locationSettlement?: unknown;
         queuedInput?: "joined";
         hiddenContinuation?: boolean;
         compactActivityReceipts?: unknown;
@@ -5070,6 +5168,7 @@ export async function getAgentChatHistory(input: {
     oldest_cursor?: string | null;
     /** Shared requests whose access has ended: {bundle_id: "revoked" | "expired"}. */
     consentAccessEnded?: unknown;
+    answeredCards?: unknown;
   };
   // A pending turn may have no messages. Verify the envelope even then, and
   // reject a mixed page before filtering roles or caching any of its rows.
@@ -5128,6 +5227,8 @@ export async function getAgentChatHistory(input: {
       const attachments = message.role === "user"
         ? parseStoredTextAttachments(message.metadata?.attachments)
         : [];
+      const actionCards = message.role === "assistant" ? readActionCards(message.metadata?.actionCards) : [];
+      const nextActions = message.role === "assistant" ? readNextActions(message.metadata?.nextActions) : null;
       const consentAccess = message.role === "assistant"
         ? parseConsentAccess(message.metadata?.consentAccess, endedByBundle)
         : undefined;
@@ -5148,10 +5249,28 @@ export async function getAgentChatHistory(input: {
               display: message.metadata.display,
               ...(locationChatProposal ? { locationChatProposal } : {}),
               ...(locationChatProposals.length > 1 ? { locationChatProposals } : {}),
+              ...(actionCards.length ? { actionCards } : {}),
+              ...(message.role === "assistant" && message.metadata.fileOffered === true
+                ? { fileOffered: true as const } : {}),
+              ...(nextActions ? { nextActions } : {}),
               ...(message.metadata.locationConversationText === true
                 ? { locationConversationText: true } : {}),
               ...(typeof message.metadata.locationReplyFor === "string" && message.metadata.locationReplyFor
                 ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
+              ...(message.metadata.locationSettlement &&
+              typeof message.metadata.locationSettlement === "object" &&
+              typeof (message.metadata.locationSettlement as { status?: unknown }).status === "string" &&
+              (message.metadata.locationSettlement as { status: string }).status.trim()
+                ? {
+                    locationSettlement: {
+                      ...(typeof (message.metadata.locationSettlement as { title?: unknown }).title === "string" &&
+                      (message.metadata.locationSettlement as { title: string }).title.trim()
+                        ? { title: (message.metadata.locationSettlement as { title: string }).title.trim() }
+                        : {}),
+                      status: (message.metadata.locationSettlement as { status: string }).status.trim(),
+                    },
+                  }
+                : {}),
               ...(message.metadata.queuedInput === "joined"
                 ? { queuedInput: "joined" as const } : {}),
               ...(message.metadata.hiddenContinuation === true
@@ -5176,6 +5295,11 @@ export async function getAgentChatHistory(input: {
     });
   Object.defineProperty(mapped, "_pageMeta", {
     value: pageMeta,
+    enumerable: false,
+  });
+  Object.defineProperty(mapped, "_answeredCards", {
+    value: Array.isArray(payload.answeredCards)
+      ? payload.answeredCards.filter((id): id is string => typeof id === "string") : [],
     enumerable: false,
   });
   return mapped;
@@ -5239,6 +5363,31 @@ export async function getLostAgentTurnOutcome(input: {
   const sameMessage = question?.role === "user" && typeof question.content === "string" &&
     question.content.trim() === input.userMessage.trim();
   return sameMessage && answer?.role === "assistant" ? "answered" : "not_answered";
+}
+
+const TURN_KEPT_CHECK_MS = 10_000;
+
+/** Whether history shows the agent still has, or already answered, a turn whose connection was lost. */
+async function turnKeptByAgent(input: {
+  conversationId: string;
+  userMessage: string;
+  vaultOwnerToken?: string | null;
+  vaultKey?: string | null;
+}): Promise<boolean> {
+  const { vaultOwnerToken, vaultKey } = input;
+  if (!vaultOwnerToken || !vaultKey) return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const outcome = await Promise.race([
+      getLostAgentTurnOutcome({ ...input, vaultOwnerToken, vaultKey }),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), TURN_KEPT_CHECK_MS); }),
+    ]);
+    return outcome === "pending" || outcome === "answered";
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

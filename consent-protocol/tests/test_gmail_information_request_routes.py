@@ -24,6 +24,27 @@ def _app(*, owner_user_id: str = "owner") -> TestClient:
     return TestClient(app)
 
 
+def test_dark_stage_refuses_monitor_routes_before_starting_work(monkeypatch):
+    monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", "stage_dark")
+    base = "/api/one/email/information-requests"
+    with _app() as client, patch.object(module, "_service") as service:
+        responses = [
+            client.get(base),
+            client.patch(f"{base}/preference", json={"user_id": "owner", "enabled": True}),
+            client.post(f"{base}/scan/stream", json={}),
+            client.post(f"{base}/scan-enabled", json={}),
+            client.post(f"{base}/workflow/ignore"),
+            client.post(f"{base}/workflow/pkm-reply-authorization"),
+        ]
+        for response in responses:
+            assert response.status_code == 503
+            assert (
+                response.json()["detail"]["code"]
+                == "PERSONAL_GMAIL_INFORMATION_REQUEST_UNAVAILABLE"
+            )
+        service.assert_not_called()
+
+
 def test_preference_routes_bind_to_the_authenticated_account_user():
     service = type("Service", (), {})()
     service.get_preference = AsyncMock(

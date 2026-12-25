@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { Children, isValidElement } from "react";
+import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/font/google", () => ({
@@ -8,6 +10,7 @@ vi.mock("next/font/google", () => ({
 }));
 
 import { metadata } from "@/app/layout";
+import { metadata as inviteMetadata } from "@/app/r/[slug]/page";
 
 function scriptIn(tree: unknown, id: string): Record<string, unknown> | undefined {
   if (!isValidElement<Record<string, unknown>>(tree)) return undefined;
@@ -22,15 +25,33 @@ function scriptIn(tree: unknown, id: string): Record<string, unknown> | undefine
 describe("root layout metadata", () => {
   afterEach(() => { vi.unstubAllEnvs(); });
   it("keeps the canonical Hussh One title and base URL", () => {
-    expect(metadata.title).toBe("Hussh One | Agent One");
+    expect(metadata.title).toBe("hussh One");
     expect(metadata.metadataBase?.toString()).toBe("https://one.hussh.si/");
   });
 
   it("publishes OpenGraph and Twitter image metadata", () => {
-    expect(metadata.openGraph?.siteName).toBe("Hussh");
+    expect(metadata.openGraph?.siteName).toBe("hussh One");
     expect(metadata.openGraph?.url).toBe("https://one.hussh.si");
     expect(metadata.twitter?.card).toBe("summary_large_image");
-    expect(metadata.twitter?.images).toEqual(["/quiet-emoji-icon.png"]);
+  });
+
+  it.each([
+    ["hussh One", metadata],
+    ["You're invited to hussh One", inviteMetadata],
+  ] as const)("shares one brand and an aspect-correct card for %s", async (title, page) => {
+    const image = { url: "/brand/share-card.png", width: 1200, height: 630, alt: "hussh One" };
+    expect(page.title).toBe(title);
+    expect(page.description).toContain("private personal agent");
+    const copy = { title, description: page.description, images: [image] };
+    expect(page.openGraph).toMatchObject({ ...copy, siteName: "hussh One" });
+    expect(page.twitter).toMatchObject({ ...copy, card: "summary_large_image" });
+    const file = await sharp(await readFile(`public${image.url}`)).metadata();
+    expect([file.width, file.height]).toEqual([image.width, image.height]);
+  });
+
+  it("keeps invite metadata independent of the sender and referral URL", () => {
+    expect(inviteMetadata.openGraph?.url).toBeUndefined();
+    expect(inviteMetadata.description).not.toBe(metadata.description);
   });
 
   it.each(["G-H1KGXGZTCF", ""])("configures protected defaults before loaders with measurement ID '%s'", async (measurementId) => {

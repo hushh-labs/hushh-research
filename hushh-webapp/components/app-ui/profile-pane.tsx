@@ -30,6 +30,7 @@ import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surfac
 import { ArrowLeftIcon as ArrowLeft, XIcon as X } from "@/components/icons";
 import { usePathname, useSearchParams } from "next/navigation";
 
+import { PROFILE_LABELS } from "@/components/profile/profile-menu-model";
 import { ProfilePage } from "@/components/profile/profile-workspace-page";
 import { resolveProfilePaneHeaderIcon } from "@/components/profile/profile-pane-header-icon";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -55,7 +56,7 @@ const PROFILE_DETAIL_TITLES: Record<string, string> = {
   phone: "Phone number",
   "hosting-details": "Hosting details",
   "update-details": "Version details",
-  sharing: "Access & sharing",
+  sharing: "Memory sharing",
   "kai-preferences": "Finance preferences",
   gemini: "Gemini",
   voice: "Voice",
@@ -428,7 +429,9 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
         panel.dataset.profilePull = "spring";
         scrim.dataset.profilePull = "spring";
       }
-      const handle = runCompositorSpring({
+      // Reduce Motion finishes inside the call, before a const would be assigned.
+      let handle: SpringDriverHandle | null = null;
+      handle = runCompositorSpring({
         tracks: [
           { element: panel, property: "transform", format: (value) => `translate3d(${value}px,0,0)` },
           { element: scrim, property: "opacity", format: (value) => coverage(value) },
@@ -439,7 +442,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
         onComplete: () => {
           if (spring !== null && spring !== handle) return;
           spring = null;
-          releaseSurfaceSpring(panel, handle);
+          if (handle) releaseSurfaceSpring(panel, handle);
           done();
         },
       });
@@ -566,7 +569,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
       : location.panel === "my-data"
       ? "Memory"
       : location.panel === "world-model"
-        ? "Personal World Model"
+        ? PROFILE_LABELS.worldModel
       : location.panel === "payouts"
         ? "Payouts"
         : location.panel === "request-pricing"
@@ -615,7 +618,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
       <div ref={previewScrimRef} data-profile-preview-scrim hidden aria-hidden inert className="pointer-events-none fixed inset-0 z-(--z-sheet-overlay) bg-[color:var(--app-scrim-color)] [backdrop-filter:var(--app-scrim-filter)]" />
       <div ref={attachPreview} hidden aria-hidden inert data-profile-preview
         className="pointer-events-none fixed inset-y-0 right-0 z-(--z-sheet) w-full overflow-hidden bg-background sm:w-[min(92vw,var(--app-side-pane-max-width))]">
-        <div className="border-b border-border/60 px-[var(--page-inline-gutter-standard)] pb-4 pt-[calc(1rem+env(safe-area-inset-top))] text-[22px] font-bold">Profile</div>
+        <div className="border-b border-border/60 px-[var(--page-inline-gutter-standard)] pb-4 pt-[calc(1rem+env(safe-area-inset-top))] text-one-title font-semibold">Profile</div>
         <ProfilePaneShell />
       </div>
     </> : null}
@@ -698,7 +701,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
             ref={titleRef}
             data-slot="sheet-title"
             tabIndex={-1}
-            className={`${canGoBack ? "inline-flex min-w-0 items-center justify-center gap-2 whitespace-normal text-center" : "truncate"} text-foreground outline-none font-[family-name:var(--font-app-display)] text-[22px] font-bold leading-[27px] tracking-normal`}
+            className={`${canGoBack ? "inline-flex min-w-0 items-center justify-center gap-2 whitespace-normal text-center" : "truncate"} text-foreground outline-none font-[family-name:var(--font-app-display)] text-one-title font-semibold`}
           >
             {headerIcon}
             <span className={canGoBack ? "min-w-0" : undefined}>{title}</span>
@@ -714,7 +717,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
           className={
             canGoBack
               ? "sr-only"
-              : "text-muted-foreground font-[family-name:var(--font-app-body)] text-[15px] leading-5 tracking-normal"
+              : "text-muted-foreground font-[family-name:var(--font-app-body)] text-one-caption"
           }
         >
           {canGoBack

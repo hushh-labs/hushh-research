@@ -10,16 +10,19 @@
  *   # Career goals
  *   ...
  *
- * Core pages (`memory`, `identity`, `soul`) are mandatory and always first.
+ * Core pages (`memory`, `identity`, `soul`, `style`) are mandatory and always first.
  * `owner` marks a page the owner edited by hand; the LLM may add to it, but may
  * change or remove its text only on a verified owner request. This module is
  * pure (no I/O) so it can be tested and reused by the runtime, editor and UI.
  */
 
+import { forgetRequest } from "./forget-request";
+
 export const MEMORY_V2_SCHEMA = "one.memory.md.v2";
 export const MEMORY_V2_MAX_CHARS = 96_000;
-export const MEMORY_V2_MAX_PAGES = 30;
-export const MEMORY_V2_CORE_PAGES = ["memory", "identity", "soul"] as const;
+/** 30 pages, plus the `style` page that joined later, so a memory that was already full can still be saved. */
+export const MEMORY_V2_MAX_PAGES = 31;
+export const MEMORY_V2_CORE_PAGES = ["memory", "identity", "soul", "style"] as const;
 export type MemoryV2CorePage = (typeof MEMORY_V2_CORE_PAGES)[number];
 /** Fixed folder vocabulary so the LLM groups pages instead of inventing one folder per page. */
 export const MEMORY_V2_FOLDERS = [
@@ -64,6 +67,7 @@ const CORE_TITLES: Record<MemoryV2CorePage, string> = {
   memory: "memory.md",
   identity: "identity.md",
   soul: "soul.md",
+  style: "style.md",
 };
 
 export function isMemoryV2CorePage(slug: string): slug is MemoryV2CorePage {
@@ -235,14 +239,15 @@ function corePages(): MemoryV2Page[] {
   const bodies: Record<MemoryV2CorePage, string> = {
     memory: "# memory.md\n\n## Facts\n\n## Preferences\n\n## Commitments",
     identity: "# identity.md\n\n## Owner Profile\n\n## Context & Work\n\n## Current Goals",
-    soul: "# soul.md\n\n## Persona\n\n## Voice & Style\n\n## Operating Principles",
+    soul: "# soul.md\n\n## Persona\n\n## Operating Principles",
+    style: "# style.md\n\n## Voice & Pacing\n\n## Formatting & Punctuation",
   };
   return MEMORY_V2_CORE_PAGES.map((slug) => ({
     slug, folder: null, updated: null, owner: false, title: CORE_TITLES[slug], body: bodies[slug],
   }));
 }
 
-/** The fresh-start document: the three mandatory core pages, headings only. Undated, so it is stable. */
+/** The fresh-start document: the mandatory core pages, headings only. Undated, so it is stable. */
 export function emptyMemoryV2(): string {
   return serializeMemoryV2(corePages());
 }
@@ -250,6 +255,57 @@ export function emptyMemoryV2(): string {
 /** True while no page holds anything beyond headings. */
 export function isMemoryV2Blank(markdown: string): boolean {
   return !markdown.split("\n").some((line) => line.trim() && !/^#{1,6}\s/.test(line) && !MARKER_RE.test(line));
+}
+
+/** False for a page that holds nothing but headings. */
+export const memoryV2PageHasText = (body: string) => body.split("\n").some((line) => line.trim() && !HEADING_RE.test(line));
+const STYLE_MARKER_RE = /^<!--\s*PAGE:\s*style\s*(?:\||-->)/im;
+/** False for a document saved before `style.md` became one of its pages. */
+export function hasStylePageV2(markdown: string): boolean {
+  return STYLE_MARKER_RE.test(markdown);
+}
+
+/** The key of a "- Label: value" line, or null. */
+const labelOf = (line: string) => /^\s*[-*+]\s+([^:]{1,64}):\s*\S/.exec(line)?.[1]?.trim().toLowerCase() ?? null;
+
+/**
+ * Give a document saved before `style.md` existed its style page: the owner's
+ * earlier saved style, with the writing lines that had moved to `soul` since.
+ * Those are newer, so they win over the same label in the earlier text, and they
+ * leave `soul` unless the owner wrote that page by hand. Runs only while the page
+ * is missing, and is deterministic, so a compare-and-swap of the read is stable.
+ */
+export function withStylePageV2(markdown: string, savedStyle: string): string {
+  const repaired = repairMemoryV2(markdown);
+  if (hasStylePageV2(markdown)) return repaired;
+  const parsed = parseMemoryV2(repaired);
+  if (!parsed.ok) return repaired;
+  const soul = parsed.pages.find((page) => page.slug === "soul")!;
+  const lines = soul.body.split("\n");
+  const from = lines.findIndex((line) => /^##\s+Voice & Style\s*$/i.test(line));
+  const next = lines.findIndex((line, index) => index > from && /^#{1,2}\s/.test(line));
+  const section = from < 0 ? [] : lines.slice(from + 1, next < 0 ? lines.length : next);
+  const writing = section.filter((line) => line.trim() && labelOf(line) !== "agent name");
+  const saved = cleanBody(savedStyle);
+  let body = memoryV2PageHasText(saved) ? saved : corePages().find((page) => page.slug === "style")!.body;
+  const added: MemoryLine[] = [];
+  for (const line of writing) {
+    const label = labelOf(line);
+    const same = body.split("\n");
+    const at = label ? same.findIndex((entry) => labelOf(entry) === label) : -1;
+    if (at >= 0) { same[at] = line; body = same.join("\n"); }
+    else if (!soul.owner && !same.includes(line)) added.push({ heading: "## Voice & Pacing", text: line });
+  }
+  body = insertMemoryV2Lines(body, added);
+  if (!memoryV2PageHasText(body)) return repaired;
+  const kept = section.filter((line) => labelOf(line) === "agent name");
+  const soulBody = soul.owner || !writing.length ? soul.body
+    : cleanBody([...lines.slice(0, from), ...(kept.length ? [lines[from]!, "", ...kept, ""] : []),
+        ...(next < 0 ? [] : lines.slice(next))].join("\n"));
+  const document = serializeMemoryV2(parsed.pages.map((page) =>
+    page.slug === "style" ? { ...page, body } : page.slug === "soul" ? { ...page, body: soulBody } : page));
+  // The earlier text stays stored in its own field, so nothing is lost when it does not fit here.
+  return document.length > MEMORY_V2_MAX_CHARS ? repaired : document;
 }
 
 /** Date every page whose text differs from the previous document. */
@@ -317,7 +373,8 @@ export type MemoryV2UpdateMode = "chat" | "edit" | "import";
 export type MemoryV2OwnerRequest = { page: string; action: "correct" | "remove"; quote: string };
 
 export type MemoryV2Validation =
-  | { ok: true; markdown: string; changedPages: string[]; restoredPages: string[] }
+  /** `removalPages`: where the owner's own words were quoted as asking for a removal. */
+  | { ok: true; markdown: string; changedPages: string[]; restoredPages: string[]; removalPages: string[] }
   | { ok: false; reason: string };
 
 const words = (text: string) =>
@@ -339,11 +396,11 @@ const DELETE_STOPWORDS = new Set([
   "change", "update", "edit", "replace", "instead", "anymore",
 ]);
 
-const meaningfulTokens = (text: string) =>
+export const meaningfulTokens = (text: string) =>
   tokensOf(text).filter((word) => word.length > 2 && !DELETE_STOPWORDS.has(word));
 
 export function hasExplicitMemoryDeleteIntent(ownerText: readonly string[]): boolean {
-  return ownerText.some((text) => EXPLICIT_DELETE_INTENT_RE.test(text));
+  return ownerText.some((text) => EXPLICIT_DELETE_INTENT_RE.test(text) || forgetRequest(text) !== null);
 }
 
 function ownerTargetsPageOrLines(
@@ -442,7 +499,7 @@ function coverage(line: string, others: readonly string[][]): number {
 }
 
 /** Add lines at the end of the section they came from, or at the end of the page. */
-function insertLines(body: string, additions: readonly MemoryLine[]): string {
+export function insertMemoryV2Lines(body: string, additions: readonly MemoryLine[]): string {
   const lines = body.split("\n");
   for (const { heading, text } of additions) {
     const at = heading === null ? -1 : lines.findIndex((line) => line.trim() === heading);
@@ -507,7 +564,7 @@ function lostFacts(before: readonly MemoryV2Page[], after: readonly MemoryV2Page
  * A vanished page, or lost owner text on a hand-edited page, is put back unless
  * the owner verifiably asked for it; new facts offered beside that text are kept.
  * Several facts dropped without a request are put back, and pages beyond the
- * 30-page limit are folded into the memory page. Rejects unparseable markers,
+ * page limit are folded into the memory page. Rejects unparseable markers,
  * > 96k chars and a collapsed document. Owner
  * flags and `updated` stamps are always decided by the app, never by the model.
  */
@@ -570,7 +627,7 @@ export function validateMemoryV2Rewrite(params: {
         continue;
       }
       changedPages.push(page.slug);
-      pages.push({ ...before, body: insertLines(before.body, added), updated: today });
+      pages.push({ ...before, body: insertMemoryV2Lines(before.body, added), updated: today });
       continue;
     }
     changedPages.push(page.slug);
@@ -590,7 +647,9 @@ export function validateMemoryV2Rewrite(params: {
       if (empty) pages.push({ ...empty, updated: today });
       continue;
     }
-    if (hasDeleteIntent || (params.mode === "edit" && before.owner)) {
+    // Putting back a page with no text resurrects nothing. An agent from before
+    // `style.md` leaves that page out, which must not fail a forget request.
+    if (memoryV2PageHasText(before.body) && (hasDeleteIntent || (params.mode === "edit" && before.owner))) {
       // Never silently resurrect a page behind `{ ok: true }` during explicit delete
       // or an unverified removal of a hand-edited page; still restore accidentally
       // dropped non-owner pages during ordinary non-delete edits.
@@ -602,7 +661,7 @@ export function validateMemoryV2Rewrite(params: {
   const addTo = (slug: string, lines: readonly MemoryLine[]) => {
     const index = pages.findIndex((page) => page.slug === slug);
     const page = pages[index]!;
-    const body = insertLines(page.body, lines);
+    const body = insertMemoryV2Lines(page.body, lines);
     pages[index] = { ...page, body, updated: today };
     if (!changedPages.includes(slug)) changedPages.push(slug);
   };
@@ -631,7 +690,8 @@ export function validateMemoryV2Rewrite(params: {
   if (!removalAsked && previous.length > 2_000 && markdown.length < previous.length * 0.6) {
     return { ok: false, reason: "size_collapsed" };
   }
-  return { ok: true, markdown, changedPages, restoredPages };
+  const removalPages = [...asked].filter(([, actions]) => actions.has("remove")).map(([slug]) => slug);
+  return { ok: true, markdown, changedPages, restoredPages, removalPages };
 }
 
 export type MemoryV2Revision = { markdown: string; saved_at: string; reason: string };

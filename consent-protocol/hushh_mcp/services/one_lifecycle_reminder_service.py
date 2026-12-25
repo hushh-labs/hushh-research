@@ -72,6 +72,10 @@ from hushh_mcp.services.account_deletion_lifecycle_service import (
     AccountDeletionLifecycleService,
     account_deletion_user_hash,
 )
+from hushh_mcp.services.omnichannel_notification_engine import (
+    check_push_first_email_deconflict,
+    normalize_iana_timezone,
+)
 from hushh_mcp.services.one_email_collection_templates import (
     CoalescedReminderItem,
     RenderedLifecycleEmail,
@@ -186,7 +190,7 @@ def compute_quiet_hours_defer_until(
     """
     if not quiet_hours_enabled:
         return None
-    tz_name = str(time_zone or "").strip()
+    tz_name = normalize_iana_timezone(time_zone) or ""
     if not tz_name:
         return None
     try:
@@ -1815,7 +1819,7 @@ async def _sweep_cross_subagent_candidates(
                     SELECT r.request_id, r.owner_user_id, r.requester_user_id,
                            r.created_at, r.expires_at
                       FROM public.pkm_answer_requests r
-                     WHERE r.status = 'awaiting_owner'
+                     WHERE r.status IN ('awaiting_owner', 'awaiting_owner_engagement')
                        AND r.approved_at IS NULL
                        AND r.declined_at IS NULL
                        AND r.cancelled_at IS NULL
@@ -2340,7 +2344,7 @@ async def _verify_still_actionable(conn: Any, row: Any, now: datetime) -> tuple[
         )
         if (
             ans is None
-            or ans["status"] != "awaiting_owner"
+            or ans["status"] not in {"awaiting_owner", "awaiting_owner_engagement"}
             or ans["approved_at"] is not None
             or ans["declined_at"] is not None
             or ans["cancelled_at"] is not None
@@ -2488,6 +2492,7 @@ async def _check_owner_anti_spam_guards(
     now: datetime,
     trigger_key: str | None = None,
     budget_24h: tuple[int, int] | None = None,
+    dedup_key: str | None = None,
 ) -> tuple[str, datetime | None, str | None]:
     """Evaluate strict opt-in & anti-spam guardrails:
     1. Explicit Tier 3 / Tier 4 opt-in verification.
@@ -2616,6 +2621,19 @@ async def _check_owner_anti_spam_guards(
         )
         if active_recently:
             return "defer", now + timedelta(minutes=ACTIVE_SESSION_DEFER_MINUTES), None
+
+    # 7. Push-First -> Email-Fallback de-confliction (45m unopened window)
+    if dedup_key:
+        push_decision, push_defer_until = await check_push_first_email_deconflict(
+            conn,
+            owner_user_id=owner_id,
+            dedup_key=dedup_key,
+            now=now,
+        )
+        if push_decision == "suppress_clicked":
+            return "suppress", None, "push_clicked"
+        if push_decision == "defer_grace" and push_defer_until is not None:
+            return "defer", push_defer_until, None
 
     return "send", None, None
 
@@ -3168,6 +3186,7 @@ async def drain_lifecycle_reminders(
                     now=current_time,
                     trigger_key=str(row["trigger_key"]),
                     budget_24h=budget_24h,
+                    dedup_key=str(_row_get(row, "dedup_key") or "") or None,
                 )
                 if decision == "suppress":
                     await conn.execute(

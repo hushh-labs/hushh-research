@@ -1,0 +1,124 @@
+"""The last line of an answer that becomes the buttons or Connect cards under it.
+
+One closes an answer with ``[[next: ...]]`` when it leaves a choice, or ``[[connect: ...]]``
+when an account is missing. This step takes that line out of the words the person sees and
+makes the matching tool call, so the same checks, cards and saving follow as when the model
+makes the call itself.
+
+Why a line: both chat models write an answer and stop. Asked to call a tool after their
+words, they gave next steps in 0 of 14 first replies and one of them showed a Connect card
+in 1 of 3. The line costs no second model call.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from google.adk.utils.content_utils import SKIP_THOUGHT_SIGNATURE_VALIDATOR
+from google.genai import types
+
+from hushh_mcp.one_adk.account_status import missing_accounts
+from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
+_NEXT_CALL = "suggest_follow_ups"
+_CONNECT_CALL = "manage_connector"
+# Presentation beside an answer. Any other call means One is still working, not finished.
+_BESIDE = frozenset(
+    {
+        _NEXT_CALL,
+        _CONNECT_CALL,
+        "react_to_message",
+        "offer_file_download",
+        "send_a2ui_json_to_client",
+    }
+)
+_OPENS = ("[[next:", "[[connect:")
+# An answer cut off mid-line has no closing brackets; its half line is removed too.
+_LINE = re.compile(r"\s*\[\[(next|connect):(.*?)(?:\]\]|\Z)", re.IGNORECASE | re.DOTALL)
+# Text held back while it may still turn out to be a line, by invocation. The bound only
+# guards streams that stopped before their final response.
+_HELD: dict[str, str] = {}
+_MAX_HELD = 256
+
+
+def _line_start(text: str) -> int:
+    """Where a line starts, or could be starting at the very end of ``text``."""
+    lowered = text.lower()
+    found = [at for opening in _OPENS if (at := lowered.find(opening)) >= 0]
+    if found:
+        return min(found)
+    for size in range(min(max(map(len, _OPENS)) - 1, len(text)), 0, -1):
+        if any(opening.startswith(lowered[-size:]) for opening in _OPENS):
+            return len(text) - size
+    return len(text)
+
+
+def _hold_back(invocation: str, content: Any) -> None:
+    """Keep the line out of the words that stream to the person."""
+    for part in content.parts or []:
+        if part.thought or not isinstance(part.text, str):
+            continue
+        text = _HELD.pop(invocation, "") + part.text
+        start = _line_start(text)
+        part.text = text[:start]
+        if start < len(text):
+            if len(_HELD) >= _MAX_HELD:
+                _HELD.pop(next(iter(_HELD)))
+            _HELD[invocation] = text[start:]
+
+
+def _take_lines(content: Any) -> dict[str, list[str]]:
+    """Remove every closing line and return what each kind asked for."""
+    asked: dict[str, list[str]] = {}
+    for part in content.parts or []:
+        if part.thought or not isinstance(part.text, str):
+            continue
+        for match in _LINE.finditer(part.text):
+            named = [item.strip() for item in match.group(2).split("|") if item.strip()]
+            asked[match.group(1).lower()] = named
+        part.text = _LINE.sub("", part.text)
+    return asked
+
+
+def closing_line_after_model(callback_context: Any, llm_response: Any) -> None:
+    """Take the closing line out of a model response and make its call instead."""
+    content = getattr(llm_response, "content", None)
+    invocation = str(getattr(callback_context, "invocation_id", "") or "")
+    if getattr(llm_response, "partial", False):
+        if content is not None:
+            _hold_back(invocation, content)
+        return
+    _HELD.pop(invocation, None)
+    if content is None:
+        return
+    asked = _take_lines(content)
+    made = {part.function_call.name for part in content.parts or [] if part.function_call}
+    if (
+        not asked
+        or not made <= _BESIDE
+        or callback_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat"
+    ):
+        return
+    calls: list[types.FunctionCall] = []
+    # Only an account this turn checked and found missing. The card still needs the owner's tap.
+    missing = missing_accounts(callback_context.state)
+    wanted = {name.lower() for name in asked.get("connect", [])}
+    if _CONNECT_CALL not in made:
+        calls = [
+            types.FunctionCall(name=_CONNECT_CALL, args={"provider": name})
+            for name in missing
+            if name in wanted
+        ]
+    # A Connect card is the next step, so nothing competes with it.
+    if not calls and _CONNECT_CALL not in made and _NEXT_CALL not in made and asked.get("next"):
+        calls = [types.FunctionCall(name=_NEXT_CALL, args={"suggestions": asked["next"]})]
+    # The app wrote these calls, so they carry no signature of the model's. When the card cannot
+    # be shown One is asked again in this turn, and that request is refused without the marker.
+    content.parts.extend(
+        types.Part(function_call=call, thought_signature=SKIP_THOUGHT_SIGNATURE_VALIDATOR)
+        for call in calls
+    )
+
+
+__all__ = ["closing_line_after_model"]

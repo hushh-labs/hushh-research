@@ -415,6 +415,27 @@ async def test_one_vertex_root_retries_a_timeout_only_before_receiving_a_respons
         assert calls[0].contents == calls[1].contents
 
 
+def test_a_silent_chat_step_is_retried_soon_but_a_web_search_keeps_its_time(monkeypatch):
+    """A stuck call used to hold the owner for 30 seconds before its one safe retry."""
+    from hushh_mcp.runtime_providers import managed_text as managed
+
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
+
+    async def current():
+        return None
+
+    root = managed.one_chat_root_model(
+        managed.build_managed_text_model(scope="one_text_chat", require_current=current)
+    )
+    assert root.primary_seconds == 60
+    plain, search = request(), request()
+    search.config.tools = [types.Tool(google_search=types.GoogleSearch())]
+    assert root._first_attempt_seconds(plain) == 15
+    searching = root.model_copy(update={"allow_web_search": True})
+    assert searching._first_attempt_seconds(search) == 30
+
+
 @pytest.mark.parametrize("scope", ["drive_document_requests", "one_text_chat"])
 @pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
 async def test_managed_drive_fallback_targets_gemini_without_replaying_tools(

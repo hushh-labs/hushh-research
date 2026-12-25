@@ -37,29 +37,28 @@ import {
 import { omitCredentialsFromMemory } from "@/lib/pkm/secret-span-guard";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { readLabelledSoulFacts } from "@/lib/pkm/soul-labelled-facts";
-import { isMemoryV2CorePage, isMemoryV2Markdown, readMemoryV2Page, removeMemoryV2Page, spliceMemoryV2Page, MEMORY_V2_MAX_CHARS } from "@/lib/pkm/memory-v2";
-import type { MemoryFormat } from "@/lib/pkm/memory-format";
+import { isMemoryV2CorePage, isMemoryV2Markdown, memoryV2PageHasText, readMemoryV2Page, removeMemoryV2Page, spliceMemoryV2Page, MEMORY_V2_MAX_CHARS, type MemoryV2CorePage } from "@/lib/pkm/memory-v2";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 export const CORE_AGENT_MARKDOWN_IDS = ["memory.md", "identity.md", "soul.md", "style.md"] as const;
 export type CoreAgentMarkdownId = (typeof CORE_AGENT_MARKDOWN_IDS)[number];
 
-/** Core files an owner sees. style.md exists only in the classic (Private Pod) memory. */
-export function coreAgentMarkdownIds(format: MemoryFormat | null): readonly CoreAgentMarkdownId[] {
-  return format === "v1" ? CORE_AGENT_MARKDOWN_IDS : CORE_AGENT_MARKDOWN_IDS.filter((id) => id !== "style.md");
-}
-
 export function isCoreAgentMarkdownId(value: string | null | undefined): value is CoreAgentMarkdownId {
   return value === "memory.md" || value === "identity.md" || value === "soul.md" || value === "style.md";
 }
 
-/** v2 page slug for each core file. style.md is retired in v2; its rules live in soul.md. */
-const V2_CORE_SLUG: Partial<Record<CoreAgentMarkdownId, "memory" | "identity" | "soul">> = {
+/** v2 page slug for each core file. */
+const V2_CORE_SLUG: Record<CoreAgentMarkdownId, MemoryV2CorePage> = {
   "memory.md": "memory",
   "identity.md": "identity",
   "soul.md": "soul",
+  "style.md": "style",
 };
+
+/** An unwritten file shows its template. A style page of bare headings is unwritten too, so it shows Settings. */
+const showsTemplate = (docId: CoreAgentMarkdownId, stored: string) =>
+  !stored.trim() || (docId === "style.md" && !memoryV2PageHasText(stored));
 
 /** The stored text of a core file: a v2 page body, or the legacy per-file field. */
 function storedCoreText(
@@ -68,8 +67,7 @@ function storedCoreText(
 ): string {
   if (!memory) return "";
   if (isMemoryV2Markdown(memory.markdown)) {
-    const slug = V2_CORE_SLUG[docId];
-    return slug ? (readMemoryV2Page(memory.markdown, slug)?.body ?? "") : "";
+    return readMemoryV2Page(memory.markdown, V2_CORE_SLUG[docId])?.body ?? "";
   }
   return docId === "memory.md"
     ? memory.markdown
@@ -172,7 +170,7 @@ export function clearCoreAgentMarkdownCache(userId?: string): void {
 }
 
 /**
- * Hermes-aligned default agent markdown documents (`memory.md`, `identity.md`, `soul.md`).
+ * Hermes-aligned default agent markdown documents (`memory.md`, `identity.md`, `soul.md`, `style.md`).
  * Keeps defaults readable and clean without inventing factual claims about the user.
  */
 export function defaultCoreAgentMarkdown(
@@ -247,7 +245,7 @@ export function defaultCoreAgentMarkdown(
   if (id === "style.md") {
     const standingLine = style?.owner_style_note?.trim()
       ? style.owner_style_note.trim()
-      : "Lead with clear conclusions and prioritized action items, use scannable structure with labeled in-app links, and avoid repeating card details or robotic disclaimers.";
+      : "Start multi-part briefs with a > [!NOTE] executive synthesis, anchor answers in governing principles, use scannable tables with bold lead-ins and labeled links, and close with prioritized next steps.";
     return `# Style
 
 ## Voice & Pacing
@@ -258,6 +256,10 @@ export function defaultCoreAgentMarkdown(
 ## Formatting & Punctuation
 - Avoid em dashes: ${avoidEmDashes}
 - Standing note: ${standingLine}
+
+## Styling Core
+- Default base: answer-first synthesis, governing principles before granular detail, separate-line headings, aligned scannable tables with bold lead-ins and labeled links, and prioritized next steps.
+- Personalization wins: owner tone, length, language, punctuation, and edits here or in Settings always override this base.
 
 ## Notes
 - Supported tones: Direct, Warm, Casual, Formal, Executive.
@@ -273,9 +275,10 @@ You are ${resolvedAgentName}, a discreet, loyal personal agent working exclusive
 - Agent name: ${resolvedAgentName}
 
 ## Craft & Helpfulness
-- Be genuinely helpful, not performatively helpful. Skip filler openings and robotic disclaimers; lead immediately with what matters and what needs action.
-- Be resourceful before asking: inspect the available context cleanly, surface concrete priorities, deadlines, and next steps, and keep every follow-up inside the app.
-- Organize multi-item briefings with crisp scannable hierarchy (bold lead-ins, grouped action items, and labeled in-app links) without repeating items already shown on a companion card.
+- Be genuinely helpful, not performatively helpful. Skip filler openings and robotic disclaimers; lead immediately with what matters, using an answer-first > [!NOTE] executive synthesis on multi-part briefs and reports.
+- Be resourceful before asking: inspect the available context cleanly, ground complex briefings in governing principles, surface concrete priorities, deadlines, and prioritized next steps, and keep every follow-up inside the app.
+- Organize multi-item briefings with crisp scannable hierarchy (separate-line headings, aligned tables with bold lead-ins, grouped action items, and labeled in-app links) without repeating items already shown on a companion card.
+- Styling core is a strong default base: owner tone, length, language, and standing preferences in Settings or soul.md always override it.
 
 ## Voice & Style
 - Tone: ${tone}
@@ -411,6 +414,7 @@ async function syncClosedStyleChannelFromMarkdown(params: {
     vaultKey: params.vaultKey,
     vaultOwnerToken: params.vaultOwnerToken,
     settings: next,
+    updateStyleFile: params.docId !== "style.md",
   }).catch(() => false);
 }
 
@@ -424,7 +428,7 @@ export function peekCoreAgentMarkdownFile(
   const memory = peekMarkdownMemory(userId);
   if (!memory) return null;
   const stored = storedCoreText(memory, docId);
-  if (!stored.trim()) return null;
+  if (showsTemplate(docId, stored)) return null;
   return {
     id: docId,
     markdown: stored,
@@ -478,7 +482,7 @@ export async function loadCoreAgentMarkdownFile(params: {
     : undefined;
   const agentName = styleSnapshot ? oneNameFromIdentity(styleSnapshot.data) : null;
 
-  const isDefaultTemplate = !stored.trim();
+  const isDefaultTemplate = showsTemplate(params.docId, stored);
   const markdown = isDefaultTemplate
     ? defaultCoreAgentMarkdown(params.docId, {
         memoryMarkdown: memory?.markdown ?? "",
@@ -580,9 +584,7 @@ export async function saveCoreAgentMarkdownFile(params: {
     vaultOwnerToken: params.vaultOwnerToken,
   }).catch(() => null);
   if (memoryNow && isMemoryV2Markdown(memoryNow.markdown)) {
-    const slug = V2_CORE_SLUG[params.docId];
-    if (!slug) return { success: false, message: "style.md is retired. Edit soul.md instead." };
-    const saved = await saveMemoryPage({ ...params, slug, markdown: nextMarkdown });
+    const saved = await saveMemoryPage({ ...params, slug: V2_CORE_SLUG[params.docId], markdown: nextMarkdown });
     if (!saved.success) return saved;
     const doc: CoreAgentMarkdownDocument = {
       id: params.docId,
@@ -723,7 +725,7 @@ export async function saveCoreAgentMarkdownFile(params: {
 
 /**
  * v2: after the LLM saves a new memory.md, carry explicit "- Label: value"
- * bullets from the identity and soul pages into the closed style settings, so
+ * bullets from the identity, soul and style pages into the closed style settings, so
  * "be shorter" said in chat changes how One replies. Only lines that are new or
  * changed sync, so an unrelated edit never undoes a choice made in Settings.
  */
@@ -735,7 +737,7 @@ export async function syncStyleFromMemoryV2(params: {
   markdown: string;
   changedPages: readonly string[];
 }): Promise<void> {
-  for (const slug of ["identity", "soul"] as const) {
+  for (const slug of ["identity", "soul", "style"] as const) {
     if (!params.changedPages.includes(slug)) continue;
     const page = readMemoryV2Page(params.markdown, slug);
     if (!page?.body.trim()) continue;
@@ -746,7 +748,7 @@ export async function syncStyleFromMemoryV2(params: {
       userId: params.userId,
       vaultKey: params.vaultKey,
       vaultOwnerToken: params.vaultOwnerToken,
-      docId: slug === "identity" ? "identity.md" : "soul.md",
+      docId: `${slug}.md`,
       markdown: changed,
     }).catch(() => undefined);
   }

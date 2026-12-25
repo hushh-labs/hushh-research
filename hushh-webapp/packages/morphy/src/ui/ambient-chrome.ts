@@ -357,21 +357,20 @@ type SampledSurface = { color: Rgb | null; rect: DOMRect | null };
 function surfaceAt(
   x: number,
   y: number,
-  skipScaffold: boolean,
   surfaces: Map<Element, SampledSurface>,
-): Rgb | null {
+): { paint?: Rgb; scaffold?: Rgb; fallback?: Rgb | null } {
   if (
     typeof document === "undefined" ||
     typeof document.elementsFromPoint !== "function"
   )
-    return null;
+    return {};
   const viewportWidth = window.innerWidth || 1;
   const viewportHeight = window.innerHeight || 1;
   let documentFallback: Rgb | null = null;
   let firstSolid: Rgb | null = null;
+  let scaffold: Rgb | undefined;
   const visited = new Set<Element>();
   for (const hit of document.elementsFromPoint(x, y)) {
-    if (hit.closest(TRANSIENT_OVERLAY_SELECTOR)) continue;
     let node: Element | null = hit;
     while (node) {
       // Hit stacks contain both children and their ancestors. Once this
@@ -402,34 +401,23 @@ function surfaceAt(
           const isScaffold =
             rect.height >= viewportHeight - 1 &&
             !node.hasAttribute(AMBIENT_CHROME_FULL_BLEED_ATTR);
-          if (!isScaffold || !skipScaffold) return color;
+          if (!isScaffold) return { paint: color };
+          scaffold ??= color;
         }
       }
       node = node.parentElement;
     }
   }
-  // During the real-surface pass, returning a neutral fallback early would
-  // prevent another column or a deeper probe from finding the painted band.
-  if (skipScaffold) return null;
+  return { scaffold, fallback: firstSolid ?? documentFallback };
+}
+
+function foundationColor(): Rgb | null {
   const foundation = document.querySelector("[data-foundation-canvas='true']");
   if (foundation) {
     const style = getComputedStyle(foundation);
     const color =
       parseCssColor(style.backgroundColor) ??
       parseGradientSurface(style.backgroundImage);
-    if (color) return color;
-  }
-  return firstSolid ?? documentFallback;
-}
-
-function sampleSurfaceAtDepth(
-  columns: number[],
-  y: number,
-  skipScaffold: boolean,
-  surfaces: Map<Element, SampledSurface>,
-): Rgb | null {
-  for (const x of columns) {
-    const color = surfaceAt(x, y, skipScaffold, surfaces);
     if (color) return color;
   }
   return null;
@@ -448,20 +436,21 @@ function sampleSurfaceAcrossMask(
   // One synchronous, read-only mask sample sees one paint state. Reuse its
   // element measurements across probe points, never across frames or routes.
   const surfaces = new Map<Element, SampledSurface>();
-  const depths = Array.from(
-    { length: AMBIENT_SAMPLE_COUNT },
-    (_, index) =>
-      solidY + ((contentY - solidY) * index) / (AMBIENT_SAMPLE_COUNT - 1),
-  );
-  for (const y of depths) {
-    const color = sampleSurfaceAtDepth(columns, y, true, surfaces);
-    if (color) return color;
+  // Preserve the fallback pass's order without hit-testing the same points
+  // again. A wide scaffold on the first probe wins over Foundation. At a
+  // gap Foundation wins before the next probe, unless real paint is found.
+  let firstScaffold: Rgb | undefined;
+  let fallback: Rgb | null = null;
+  for (let index = 0; index < AMBIENT_SAMPLE_COUNT; index += 1) {
+    const y = solidY + ((contentY - solidY) * index) / (AMBIENT_SAMPLE_COUNT - 1);
+    for (const x of columns) {
+      const probe = surfaceAt(x, y, surfaces);
+      if (probe.paint) return probe.paint;
+      if (index === 0 && x === columns[0]) firstScaffold = probe.scaffold;
+      fallback ??= probe.scaffold ?? probe.fallback ?? null;
+    }
   }
-  for (const y of depths) {
-    const color = sampleSurfaceAtDepth(columns, y, false, surfaces);
-    if (color) return color;
-  }
-  return null;
+  return firstScaffold ?? foundationColor() ?? fallback;
 }
 
 function sampleMask(mask: Element, edge: AmbientChromeEdge): Rgb | null {
@@ -558,7 +547,6 @@ export function createAmbientChromeEngine(enabled = true): () => void {
   };
 
   const sample = () => {
-    frame = 0;
     const masks = Array.from(
       document.querySelectorAll(`[${AMBIENT_CHROME_MASK_ATTR}]`),
     );
@@ -591,7 +579,10 @@ export function createAmbientChromeEngine(enabled = true): () => void {
   };
   const requestSample = () => {
     if (frame) return;
-    frame = window.requestAnimationFrame(sample);
+    frame = window.requestAnimationFrame(() => {
+      frame = 0;
+      sample();
+    });
   };
   engineFlushSampleSync = () => {
     if (frame) {
@@ -617,9 +608,12 @@ export function createAmbientChromeEngine(enabled = true): () => void {
   bindScrollRoot();
 
   let primeFrames = 0;
+  let primeFrame: number | null = null;
   const prime = () => {
     sample();
-    if (primeFrames++ < AMBIENT_PRIME_FRAMES) window.requestAnimationFrame(prime);
+    primeFrame = primeFrames++ < AMBIENT_PRIME_FRAMES
+      ? window.requestAnimationFrame(prime)
+      : null;
   };
   prime();
 
@@ -670,6 +664,7 @@ export function createAmbientChromeEngine(enabled = true): () => void {
     window.removeEventListener("scroll", wakeFromScroll, { capture: true });
     window.removeEventListener("resize", requestSample);
     observer.disconnect();
+    if (primeFrame !== null) window.cancelAnimationFrame(primeFrame);
     if (frame) window.cancelAnimationFrame(frame);
     if (scrollIdleTimer !== null) window.clearTimeout(scrollIdleTimer);
     root.removeAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR);

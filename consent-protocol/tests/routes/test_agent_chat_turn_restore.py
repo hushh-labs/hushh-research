@@ -272,7 +272,7 @@ _LIVE_ONLY_TOOLS = {
     "discover_google_drive_tools",
 }
 # Reactions decorate live user bubbles and never become history activity.
-_SESSION_ONLY_PRESENTATION_TOOLS = {"react_to_message"}
+_SESSION_ONLY_PRESENTATION_TOOLS = {"react_to_message", "offer_file_download"}
 _GENERIC_LABELS = {"", "Agent step", "Connected tool", "Action", "Working on your request"}
 
 

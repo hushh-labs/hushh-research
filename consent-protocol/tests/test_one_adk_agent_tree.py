@@ -427,19 +427,19 @@ class TestAgentTreeShape:
             in ONE_IDENTITY_INSTRUCTION
         )
         assert "delegate only work your tools cannot do" in ONE_IDENTITY_INSTRUCTION
-        assert "Requestable-information discovery has a mandatory tool boundary" in (
-            ONE_IDENTITY_INSTRUCTION
+        assert "Requestable-information discovery:" in ONE_IDENTITY_INSTRUCTION
+        assert "call discover_person_information this turn" in ONE_IDENTITY_INSTRUCTION
+        assert (
+            '(also "list the fields", "what can I request", "check financial information")'
+            in ONE_IDENTITY_INSTRUCTION
         )
         assert (
-            'Follow-ups such as "list the fields", "what can I request", '
-            '"check financial information"' in ONE_IDENTITY_INSTRUCTION
+            "Never answer from memory, prior prose, PKM, cached labels, or guesses"
+            in ONE_IDENTITY_INSTRUCTION
         )
         assert (
-            "Never answer this intent from memory, prior prose, PKM context, "
-            "cached labels, or guessed fields" in ONE_IDENTITY_INSTRUCTION
+            "Connected person's email: call list_my_connections first." in ONE_IDENTITY_INSTRUCTION
         )
-        assert "What is my connected person's email?" in ONE_IDENTITY_INSTRUCTION
-        assert "call list_my_connections first" in ONE_IDENTITY_INSTRUCTION
 
     def test_calendar_instruction_requires_asking_missing_scheduling_details(self):
         from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
@@ -1439,7 +1439,7 @@ class TestOpenScreen:
 
 class TestGmailEmailDraftDirective:
     def test_gmail_receipt_pause_does_not_disable_personal_drafts(self):
-        assert "Personal emails use `open_gmail_email_draft`" in ONE_IDENTITY_INSTRUCTION
+        assert "Personal emails: `open_gmail_email_draft`" in ONE_IDENTITY_INSTRUCTION
 
     def test_legacy_gmail_request_cannot_disclose_owner_memory(self):
         with pytest.raises(ValueError, match="prepare a private draft in Mail"):
@@ -1661,6 +1661,41 @@ class TestGmailEmailDraftDirective:
         }
 
     @pytest.mark.asyncio
+    async def test_a_removed_field_is_cleared_and_a_forgotten_one_is_reported(self):
+        """#11657 B6: "take Priya off Cc" left Priya on the card while One said it was done."""
+        from hushh_mcp.one_adk.native_chat_output import _mail_draft_tool_response
+        from hushh_mcp.one_adk.pending_email_draft import (
+            STATE_PENDING_EMAIL_DRAFT,
+            admit_pending_email_draft,
+        )
+
+        on_card = {"to": "pat@example.com", "cc": "priya@example.com", "subject": "Launch"}
+        on_card |= {"body": "Notes attached.\n\nBcc: not a header", "driveFileId": "drive-file-1"}
+        state = {
+            STATE_USER_ID: "u1",
+            STATE_PENDING_EMAIL_DRAFT: admit_pending_email_draft({"pendingEmailDraft": on_card}),
+        }
+
+        async def revise(**fields):
+            fields = {"to": "pat@example.com", "subject": "Launch", "body": "Notes."} | fields
+            result = await open_gmail_email_draft("Take Priya off", _tool_context(state), **fields)
+            assert result["status"] == "draft_opened"
+            live = _mail_draft_tool_response("open_gmail_email_draft", result)
+            assert live.get("cleared") == result.get("cleared")
+            return result.get("cleared"), result["message"]
+
+        cleared, message = await revise(cc="", drive_file_id="drive-file-1")
+        assert cleared == ["cc"] and "Still on the open draft" not in message
+        cleared, message = await revise(cc="", drive_file_id="")
+        assert cleared == ["cc", "drive_file_id"] and "Still on the open draft" not in message
+        # Not mentioned: the app keeps both, so One is told instead of claiming a removal.
+        cleared, message = await revise()
+        assert cleared is None and "Still on the open draft: Cc, attached file." in message
+        # A whole new email to someone else starts clean.
+        cleared, message = await revise(to="alex@example.com")
+        assert cleared is None and "Still on the open draft" not in message
+
+    @pytest.mark.asyncio
     async def test_opens_only_an_editable_draft_directive(self):
         state = {STATE_USER_ID: "u1"}
 
@@ -1757,8 +1792,10 @@ class TestGmailEmailDraftDirective:
         assert "person@example.com" not in durable_json
         assert "Hello there" not in durable_json
         assert durable.events[0].content.parts[0].function_call.args == {}
+        # Where the draft stands is kept, so a failed one is never read as prepared.
         assert durable.events[1].content.parts[0].function_response.response == {
-            "content_redacted": True
+            "content_redacted": True,
+            "status": "draft_opened",
         }
 
     @pytest.mark.asyncio
@@ -5337,6 +5374,49 @@ class TestSettledActionJourneys:
         assert select["trustedActivationRequired"] is False
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("action_id", "slots"),
+        [
+            ("chat.switch_model", {"model": "Gemini Helium"}),
+            ("chat.switch_to_one", {}),
+            ("chat.switch_to_puppy", {}),
+        ],
+    )
+    async def test_chat_model_controls_open_chat_then_run_from_feed(self, action_id, slots):
+        """Chat is ``/``. ``/one`` is the dashboard, which has no model picker."""
+        state = {
+            _STATE_SCREEN: "one_feed",
+            "hussh:voice_context": {
+                "route_pattern": "/one/feed",
+                "screen": "one_feed",
+                "context_revision": "source-1",
+                "available_action_ids": ["route.profile"],
+            },
+        }
+
+        started = await start_app_goal(action_id, slots, _tool_context(state))
+
+        assert started["status"] == "navigation_started"
+        escort = state[f"{_STATE_PENDING_DIRECTIVE}:goal:{started['goal_id']}"]["payload"]
+        assert escort["actionId"] == "route.one_chat"
+        assert get_action_gateway_action("route.one_chat")["execution_target"]["target"] == "/"
+
+        state[_STATE_SCREEN] = "chat"
+        state["hussh:voice_context"] = {
+            "route_pattern": "/",
+            "screen": "chat",
+            "context_revision": "chat-2",
+            "available_action_ids": [action_id],
+        }
+        continued = await continue_app_goal(_tool_context(state))
+
+        assert continued["status"] == "preview_started"
+        step = state[f"{_STATE_PENDING_DIRECTIVE}:goal:{started['goal_id']}:preview"]["payload"]
+        assert step["actionId"] == action_id
+        assert step["slots"] == slots
+        assert step["needsConfirmation"] is False
+
+    @pytest.mark.asyncio
     async def test_connect_spoken_search_navigates_then_runs_hands_free(self):
         """A spoken name remains attached through the fresh Connect context."""
         state = {
@@ -5515,6 +5595,50 @@ class TestSettledActionJourneys:
             "needsConfirmation": True,
             "trustedActivationRequired": True,
         }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("offered", "status", "choices"),
+        [
+            (["google", "apple", "microsoft"], "confirm_pending", None),
+            (["google", "apple"], "choice_needed", ["auth.sign_in_apple", "auth.sign_in_google"]),
+            ([], "journey_interrupted", None),
+        ],
+    )
+    async def test_carried_microsoft_choice_runs_only_where_the_screen_offers_it(
+        self, offered, status, choices
+    ):
+        state = {
+            _STATE_SCREEN: "one_intro",
+            "hussh:voice_context": {
+                "route_pattern": "/",
+                "screen": "one_intro",
+                "context_revision": "root-1",
+                "available_action_ids": ["onboarding.claim_one"],
+            },
+        }
+        started = await start_app_goal(
+            "onboarding.claim_one",
+            {"deferred_action_id": "auth.sign_in_microsoft"},
+            _tool_context(state),
+        )
+        assert started["status"] == "journey_started"
+        state[_STATE_SCREEN] = "login"
+        state["hussh:voice_context"] = {
+            "route_pattern": "/login",
+            "screen": "login",
+            "context_revision": "login-2",
+            "available_action_ids": [f"auth.sign_in_{name}" for name in offered],
+        }
+
+        result = await continue_app_goal(_tool_context(state))
+
+        assert result["status"] == status
+        assert result.get("action_ids") == choices
+        assert state[_STATE_GOAL_RUN] is None
+        assert (f"{_STATE_PENDING_DIRECTIVE}:auth.sign_in_microsoft" in state) is (
+            status == "confirm_pending"
+        )
 
     @pytest.mark.asyncio
     async def test_destination_mismatch_clears_a_carried_choice(self):
@@ -6245,22 +6369,28 @@ async def test_lexical_disconnect_match_never_redirects_or_falls_back(wording):
 
 
 @pytest.mark.asyncio
-async def test_explicit_disconnect_still_requires_the_published_control_and_owner_review():
+async def test_explicit_disconnect_runs_from_chat_only_for_the_owners_own_typed_request():
     action = "connect.remove_connection"
     state = {STATE_USER_ID: "owner", _tree.STATE_EXECUTION_SURFACE: "typed_chat"}
     context = _tool_context(state)
     slots = {"person": "Casey", "connectionId": "c-1", "confirmed": True}
-    screen = {"screen": "connect", "available_action_ids": []}
-    state[STATE_VOICE_CONTEXT] = screen
+    state[STATE_VOICE_CONTEXT] = {"screen": "chat", "available_action_ids": []}
     with patch.object(ConnectionsService, "remove_connection", autospec=True) as disconnect:
-        unavailable = await run_app_action(action, slots, context)
-        assert unavailable["status"] == "use_start_app_goal"
-        assert "directive" not in unavailable
-        screen["available_action_ids"] = [action]
+        # A turn that cannot be shown to be the owner's own words keeps the review.
+        context.invocation_id = None
         review = await run_app_action(action, slots, context)
         assert review["status"] == "confirm_pending"
         assert review["directive"]["needsConfirmation"] is True
         assert review["directive"]["slots"] == {"person": "Casey", "connectionId": "c-1"}
+        context.invocation_id = "turn-1"
+        asked = await run_app_action(action, slots, context)
+        assert asked["directive"]["needsConfirmation"] is False
+        assert "Do not say it is done" in asked["next_step"]
+        # Voice still goes through Connect's own control.
+        state[_tree.STATE_EXECUTION_SURFACE] = "live_voice"
+        voice = await run_app_action(action, slots, context)
+        assert voice["status"] == "use_start_app_goal"
+        assert "directive" not in voice
     disconnect.assert_not_called()
 
 
@@ -6953,7 +7083,7 @@ async def test_location_add_to_circle_direct_helper_reports_skipped_and_zero_add
     ):
         partial_msg, partial_subj = await at._execute_backend_direct_mutation(
             "location.add_to_circle",
-            {"circle": "family", "person": "priya and ben"},
+            {"circle": "family", "person": "priya and ben and zoe"},
             "user_1",
             _tool_context(state),
         )
@@ -6964,7 +7094,10 @@ async def test_location_add_to_circle_direct_helper_reports_skipped_and_zero_add
             _tool_context(state),
         )
 
-    assert partial_msg == "Added Priya Singh to Family. Couldn't add Ben Rao right now."
+    assert partial_msg == (
+        "Added Priya Singh to Family. Couldn't add Ben Rao right now. "
+        'Could not do this for: no connection to add for "zoe".'
+    )
     assert partial_subj == {"name": "Priya Singh"}
     assert none_msg == "Couldn't add Priya Singh to Family right now."
     assert none_subj == {"name": "Priya Singh"}

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 
 import {
   CaretRightIcon,
@@ -16,6 +16,7 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { PageTitle } from "@/components/app-ui/typography";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import {
+  customCapabilityIcon,
   getOneSetupCapability,
   isOneCapabilityEnabled,
   ONE_CAPABILITIES,
@@ -34,13 +35,18 @@ import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completi
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { countGoalsActionsFromDomain } from "@/lib/goals/goals-action-count";
+import { useConsentPendingSummaryCount } from "@/lib/consent/use-consent-pending-summary-count";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
+import {
+  markdownMemoryToAgentContext,
+  peekMarkdownMemory,
+  subscribeMarkdownMemory,
+} from "@/lib/pkm/markdown-memory";
 import type { OneLocationState } from "@/lib/one-location/types";
 import type { KaiHomeInsightsV2, KaiHomeMover } from "@/lib/services/api-service";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { readCachedIdentityVerificationStatus } from "@/lib/services/identity-verification-service";
 import type { CapabilityStatus } from "@/lib/services/capability-setup-state-service";
-import type { PersonalKnowledgeModelMetadata } from "@/lib/services/personal-knowledge-model-service";
 import type { RiaHomeResponse } from "@/lib/services/ria-service";
 import { TODO_LIST_PKM_DOMAIN } from "@/lib/services/todo-list-pkm-service";
 import { cn } from "@/lib/utils";
@@ -105,6 +111,10 @@ function readPersistedRosterView(): AgentRosterView {
   } catch {
     return "grid";
   }
+}
+
+function requestMetric(count: number): AgentMetric {
+  return { value: String(count), label: count === 1 ? "request" : "requests" };
 }
 
 function positiveNumber(value: unknown): number | null {
@@ -215,10 +225,7 @@ export function resolveCachedAgentMetrics(
     CACHE_KEYS.PENDING_CONSENTS(userId),
   )?.data;
   if (Array.isArray(pendingConsents)) {
-    metrics.consent = {
-      value: String(pendingConsents.length),
-      label: pendingConsents.length === 1 ? "request" : "requests",
-    };
+    metrics.consent = requestMetric(pendingConsents.length);
   }
 
   const location = cache.peek<OneLocationState>(
@@ -234,14 +241,13 @@ export function resolveCachedAgentMetrics(
     };
   }
 
-  const metadata = cache.peek<PersonalKnowledgeModelMetadata>(
-    CACHE_KEYS.PKM_METADATA(userId),
-  )?.data;
-  const attributes = positiveNumber(metadata?.totalAttributes);
-  if (attributes !== null) {
+  // Count the saved memories themselves. PKM metadata attribute totals span
+  // every private domain, so they never matched what the owner had saved.
+  const memory = peekMarkdownMemory(userId);
+  if (memory) {
     metrics.pkm = {
-      value: String(attributes),
-      label: attributes === 1 ? "saved" : "saved",
+      value: String(markdownMemoryToAgentContext(memory).totalAttributes),
+      label: "saved",
     };
   }
 
@@ -283,7 +289,10 @@ function useCachedAgentMetrics(
 
   useEffect(() => {
     if (!userId) return;
-    return CacheService.getInstance().subscribe((event) => {
+    const unsubscribeMemory = subscribeMarkdownMemory(userId, () =>
+      setRevision((current) => current + 1),
+    );
+    const unsubscribeCache = CacheService.getInstance().subscribe((event) => {
       const keys =
         event.type === "set"
           ? [event.key]
@@ -294,6 +303,10 @@ function useCachedAgentMetrics(
         setRevision((current) => current + 1);
       }
     });
+    return () => {
+      unsubscribeMemory();
+      unsubscribeCache();
+    };
   }, [userId]);
 
   // `revision` is deliberately read so cache events cause a fresh, read-only
@@ -302,14 +315,17 @@ function useCachedAgentMetrics(
   return resolveCachedAgentMetrics(userId);
 }
 
-// The welcome illustration shares this roster's outline treatment.
-function rosterIcon(mode: OneAgentMode): OneCapabilityIcon {
-  if (mode.id === "goals") return mode.icon;
-  return {
-    kind: "custom",
-    component: (props) => <OneRosterAgentIcon {...props} agentId={mode.id} />,
-  };
-}
+// AgentSectionIcon mounts the descriptor's component directly. Keep its type
+// stable across metric updates so React can retain the existing SVG.
+const RosterGlyph = memo(OneRosterAgentIcon);
+const rosterIcons = new Map<string, OneCapabilityIcon>(
+  ONE_CAPABILITIES.map(({ id, icon }) => [
+    id,
+    id === "goals"
+      ? icon
+      : customCapabilityIcon((props) => <RosterGlyph {...props} agentId={id} />),
+  ]),
+);
 
 function buildModes(
   statusById: Record<string, CapabilityStatus>,
@@ -395,11 +411,7 @@ function resolvePrimaryMetric({
     if (!status || status.state === "unknown") {
       return { value: "--", label: "checking" };
     }
-    const pendingConsentCount = status.pendingCount;
-    return {
-      value: String(pendingConsentCount),
-      label: pendingConsentCount === 1 ? "request" : "requests",
-    };
+    return requestMetric(status.pendingCount);
   }
 
   if (!status || status.state === "unknown") {
@@ -584,7 +596,7 @@ function AgentGridItem({
     >
       <AgentSectionIcon
         id={mode.id}
-        icon={rosterIcon(mode)}
+        icon={rosterIcons.get(mode.id) ?? mode.icon}
         tone={mode.tone}
         paletteIndex={mode.paletteIndex}
         // Greyscale-until-onboarded is reverted for now -- see isOnboarded's
@@ -630,7 +642,7 @@ function AgentListRow({ mode }: { mode: OneAgentMode }) {
       <span className="relative z-10 flex items-center justify-center">
         <AgentSectionIcon
           id={mode.id}
-          icon={rosterIcon(mode)}
+          icon={rosterIcons.get(mode.id) ?? mode.icon}
           tone={mode.tone}
           paletteIndex={mode.paletteIndex}
           isActive
@@ -743,6 +755,7 @@ export function useOneAgentRosterModel({
   goalsActionCount = null,
 }: OneAgentRosterProps) {
   const cachedMetrics = useCachedAgentMetrics(userId);
+  const pendingRequests = useConsentPendingSummaryCount({ enabled: Boolean(userId) });
   const privateMail = usePrivateMailSession();
   const connectedPrivateMailboxes = useMemo(
     () =>
@@ -762,6 +775,8 @@ export function useOneAgentRosterModel({
       };
     }
     if (!privateMail?.private || connectedPrivateMailboxes.length === 0) return null;
+    // The number is the one Mail shows on its own header. Follow-ups are already in hand and have their own
+    // count there, so they are named, and only when nothing needs the owner.
     const openFollowups = privateMail.mailItems.filter(
       (item) =>
         item.mailFollowup &&
@@ -780,13 +795,14 @@ export function useOneAgentRosterModel({
         (sum, account) => sum + (privateMail.attentionCounts[account.accountId] ?? 0),
         0,
       );
-      const total = overviewCount + openFollowups;
-      return { value: String(total), label: total === 1 ? "action" : "actions" };
+      if (overviewCount > 0 || openFollowups === 0) {
+        return { value: String(overviewCount), label: overviewCount === 1 ? "action" : "actions" };
+      }
     }
     if (openFollowups > 0) {
       return {
         value: String(openFollowups),
-        label: openFollowups === 1 ? "action" : "actions",
+        label: openFollowups === 1 ? "follow-up" : "follow-ups",
       };
     }
     if (privateMail.briefUpdating) {
@@ -833,6 +849,7 @@ export function useOneAgentRosterModel({
   }, [goalsActionCount]);
   const modes = buildModes(effectiveStatusById, {
     ...cachedMetrics,
+    ...(pendingRequests !== null ? { consent: requestMetric(pendingRequests) } : {}),
     ...(liveMailMetric ? { gmail: liveMailMetric } : {}),
     ...(liveGoalsMetric ? { goals: liveGoalsMetric } : {}),
     messages: messagesUnreadCount === null

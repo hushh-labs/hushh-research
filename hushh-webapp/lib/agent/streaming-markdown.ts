@@ -2,10 +2,15 @@
  * Streaming Markdown syntax balancer for One's chat answers.
  *
  * Keeps partially streamed turns visually calm: an open fenced code block,
- * display math block, collapsible section, half-written GFM table row, or
+ * display math block, collapsible section, half-written GFM table row, incomplete link, or
  * unclosed inline formatting (`**bold`, `*italic`, `~~strike`, `` `code ``)
  * is closed deterministically on the fly without mutating completed content
  * or misparsing currency (`$842.60`, `$19`) as math.
+ *
+ * A last line whose meaning is still undecided (`-`, `##`, `- [ ]`, `> [!NO`,
+ * `:::det`, a code fence's language) is held back until the next characters
+ * settle it, so an answer never shows raw syntax or changes shape. Unfinished
+ * math waits for its closing marker: half an expression is a render error.
  */
 
 export interface UnclosedFenceInfo {
@@ -13,39 +18,128 @@ export interface UnclosedFenceInfo {
   content: string;
 }
 
-const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/;
+// The prefix covers fences inside quotes and list items.
+const FENCE_OPEN_RE =
+  /^((?:\s*(?:>|(?:[-*+]|\d{1,9}[.)])(?=\s)))*\s*)(`{3,}|~{3,})([^\n]*)$/;
 const DETAILS_OPEN_RE = /^ {0,3}:::details(?:\s+(.+?))?\s*$/;
 const DETAILS_CLOSE_RE = /^ {0,3}:::\s*$/;
 const TABLE_SEPARATOR_RE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 const PARTIAL_SEPARATOR_RE = /^\s*\|[\s|:-]*-[\s|:-]*$/;
-const HORIZONTAL_RULE_RE = /^\s*(?:[-*_]\s*){3,}$/;
+const HORIZONTAL_RULE_RE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const LIST_BULLET_PREFIX_RE = /^(\s*(?:[-*+]|\d+[.)])\s+)/;
+const QUOTE_PREFIX_RE = /^(?:\s*>)+/;
+const MARKER_ONLY_RE =
+  /^(?:[-*+]|\d{1,3}|\d{1,9}[.)]|#{1,6}|--|=+|_{1,2}|\*{2}|~{1,2}|:{1,3}|\$)$/;
+const LIST_MARKERS_RE = /^(?:(?:[-*+]|\d{1,9}[.)])\s+)+/;
+const PARTIAL_TASK_RE = /^(?:[-*+]|\d{1,9}[.)])\s+\[[ xX]?\]?$/;
+const PARTIAL_CALLOUT_RE = /^\[(?:![a-z]*)?$/i;
+const HTML_DETAILS_ONLY_RE = /^ {0,3}<details(?:\s+open)?\s*>\s*$/i;
+const HTML_OPEN_SUMMARY_RE =
+  /^( {0,3}(?:<details(?:\s+open)?\s*>\s*)?<summary>[^<]*)(?:<\/?[a-z]*)?$/i;
+const HTML_DETAILS_TAGS = ["<details open>", "<details>", "</details>", "<summary>"];
 
-function isClosingFence(line: string, markerChar: string, minLength: number): boolean {
-  const trimmed = line.replace(/^ {0,3}/, "").replace(/[ \t]+$/, "");
-  if (trimmed.length < minLength) return false;
+interface OpenFence {
+  prefix: string;
+  markerChar: string;
+  length: number;
+  info: string;
+}
+
+function openFenceOf(line: string, inList: boolean): OpenFence | null {
+  const match = FENCE_OPEN_RE.exec(line);
+  if (!match) return null;
+  const prefix = match[1]!;
+  const fence = match[2]!;
+  const info = match[3]!.trim();
+  // Four or more spaces are a fence only inside a list item.
+  if (!inList && /^\s{4,}$/.test(prefix)) return null;
+  // Backtick info strings cannot contain backticks in CommonMark.
+  if (fence[0] === "`" && info.includes("`")) return null;
+  return { prefix, markerChar: fence[0]!, length: fence.length, info };
+}
+
+/** Whether a later indented line can still belong to a list item. */
+function staysInList(line: string, inList: boolean): boolean {
+  if (LIST_BULLET_PREFIX_RE.test(line)) return true;
+  return inList && (!line.trim() || /^\s/.test(line));
+}
+
+function isClosingFence(line: string, fence: OpenFence): boolean {
+  const nested = fence.prefix.length > 3 || /\S/.test(fence.prefix);
+  const trimmed = line.replace(nested ? /^[\s>]*/ : /^ {0,3}/, "").trimEnd();
+  if (trimmed.length < fence.length) return false;
   for (let i = 0; i < trimmed.length; i += 1) {
-    if (trimmed[i] !== markerChar) return false;
+    if (trimmed[i] !== fence.markerChar) return false;
   }
   return true;
 }
 
+/** A closing fence that stays inside the opener's quote or list item. */
+function closingFenceFor(fence: OpenFence): string {
+  return fence.prefix.replace(/[^\s>]/g, " ") + fence.markerChar.repeat(fence.length);
+}
+
+/** Cells of one table row, keeping an escaped `\|` inside its cell. */
+function splitTableCells(row: string): string[] {
+  const cells = [""];
+  const body = row.trim().replace(/^\|/, "");
+  for (let i = 0; i < body.length; i += 1) {
+    if (body[i] === "\\" && i + 1 < body.length) {
+      cells[cells.length - 1] += body[i]! + body[i + 1]!;
+      i += 1;
+    } else if (body[i] === "|") {
+      cells.push("");
+    } else {
+      cells[cells.length - 1] += body[i]!;
+    }
+  }
+  return cells;
+}
+
+/**
+ * True while the last line could still become something else. `previous` is the
+ * line above it.
+ */
+function isUndecidedLine(line: string, previous: string): boolean {
+  const quote = QUOTE_PREFIX_RE.exec(line)?.[0] ?? "";
+  const body = line.slice(quote.length).trim();
+  if (quote && !QUOTE_PREFIX_RE.test(previous)) {
+    // A new quote may turn out to be a callout.
+    if (!body || PARTIAL_CALLOUT_RE.test(body)) return true;
+  }
+  const text = body.replace(LIST_MARKERS_RE, "");
+  if (MARKER_ONLY_RE.test(text) || PARTIAL_TASK_RE.test(body)) return true;
+  // Under a paragraph, dashes would turn that paragraph into a heading.
+  if (/^-+$/.test(body) && previous.slice(quote.length).trim()) return true;
+  if (/^:::[a-z]*$/.test(body) && ":::details".startsWith(body)) return true;
+  if (body.startsWith("<")) {
+    const tag = body.replace(/^<details(?:\s+open)?\s*>\s*(?=<)/i, "").toLowerCase();
+    if (HTML_DETAILS_TAGS.some((full) => tag !== "</details>" && full.startsWith(tag))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function countTableColumns(row: string): number {
-  const trimmed = row.trim();
-  const stripped = trimmed.replace(/^\|/, "").replace(/\|$/, "");
-  if (!stripped.trim()) return 0;
-  return stripped.split("|").length;
+  const cells = splitTableCells(row);
+  if (cells.length > 1 && !cells[cells.length - 1]!.trim()) cells.pop();
+  return cells.some((cell) => cell.trim()) ? cells.length : 0;
 }
 
 function normalizeTableRowCells(row: string, expectedColumns: number): string {
   const trimmed = row.trim();
   if (!trimmed.startsWith("|")) return row;
   // Already cleanly closed with a pipe and matching column count.
-  const withoutLeading = trimmed.slice(1);
-  const endsWithPipe = withoutLeading.endsWith("|");
-  const rawCells = (endsWithPipe ? withoutLeading.slice(0, -1) : withoutLeading).split("|");
+  const rawCells = splitTableCells(trimmed);
+  const endsWithPipe = rawCells.length > 1 && !rawCells[rawCells.length - 1]!.trim();
+  if (endsWithPipe) rawCells.pop();
   if (endsWithPipe && rawCells.length >= expectedColumns) return row;
   const cells = rawCells.map((cell) => cell.trim());
+  if (!endsWithPipe) {
+    // The cell still being written may hold open bold, code or a link.
+    cells[cells.length - 1] = balanceTrailingInlineSyntax(cells[cells.length - 1]!);
+  }
   while (cells.length < expectedColumns) {
     cells.push("");
   }
@@ -73,45 +167,64 @@ function completePartialSeparator(line: string, expectedColumns: number): string
 
 /**
  * Inspect raw (pre-stabilized) markdown and return info if the document ends
- * inside an unclosed fenced code block. Used so Mermaid diagrams wait in a
- * quiet neutral placeholder until their closing fence arrives.
+ * inside an unclosed fenced code block, so a diagram and the Copy button can
+ * wait for the closing fence.
  */
 export function getUnclosedFenceInfo(rawText: string): UnclosedFenceInfo | null {
   if (!rawText) return null;
   const lines = rawText.split("\n");
-  let openFence: { markerChar: string; length: number; lang: string; contentLines: string[] } | null =
-    null;
+  let openFence: (OpenFence & { contentLines: string[] }) | null = null;
+  let inList = false;
 
   for (const line of lines) {
     if (openFence) {
-      if (isClosingFence(line, openFence.markerChar, openFence.length)) {
+      if (isClosingFence(line, openFence)) {
         openFence = null;
       } else {
-        openFence.contentLines.push(line);
+        // The renderer drops the container's own indent from each code line.
+        const indent = openFence.prefix.length;
+        openFence.contentLines.push(
+          /^[\s>]*$/.test(line.slice(0, indent)) ? line.slice(indent) : line,
+        );
       }
       continue;
     }
-    const match = FENCE_OPEN_RE.exec(line);
-    if (match) {
-      const fence = match[1]!;
-      const info = (match[2] ?? "").trim();
-      // Backtick info strings cannot contain backticks in CommonMark.
-      if (fence[0] === "`" && info.includes("`")) continue;
-      const lang = (info.split(/\s+/)[0] ?? "").toLowerCase();
-      openFence = {
-        markerChar: fence[0]!,
-        length: fence.length,
-        lang,
-        contentLines: [],
-      };
-    }
+    const fence = openFenceOf(line, inList);
+    if (fence) openFence = { ...fence, contentLines: [] };
+    inList = staysInList(line, inList);
   }
 
   if (!openFence) return null;
   return {
-    lang: openFence.lang,
+    lang: (openFence.info.split(/\s+/)[0] ?? "").toLowerCase(),
     content: openFence.contentLines.join("\n"),
   };
+}
+
+type InlineToken = "**" | "*" | "~~" | "__" | "_";
+
+// Ignore escaped parentheses and those inside angle destinations or quoted titles.
+function linkEnd(line: string, start: number): number {
+  let depth = 1;
+  let until = "";
+  for (let i = start + 1; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (ch === "\\") {
+      i += 1;
+    } else if (until) {
+      if (ch === until) until = "";
+    } else if (ch === "<" && (i === start + 1 || /\s/.test(line[i - 1]!))) {
+      until = ">";
+    } else if ((ch === '"' || ch === "'") && /\s/.test(line[i - 1]!)) {
+      until = ch;
+    } else if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
 }
 
 /**
@@ -120,13 +233,16 @@ export function getUnclosedFenceInfo(rawText: string): UnclosedFenceInfo | null 
  * already-closed inline code spans, and list bullets.
  */
 function balanceTrailingInlineSyntax(block: string): string {
-  if (!block || HORIZONTAL_RULE_RE.test(block.trim())) return block;
+  if (!block || HORIZONTAL_RULE_RE.test(block)) return block;
 
   // Track inline code spans and emphasis/strikethrough delimiters.
-  const stack: Array<{ token: "**" | "*" | "~~"; index: number }> = [];
+  const stack: Array<{ token: InlineToken; index: number }> = [];
+  const labels: Array<{ index: number; depth: number; closed?: boolean }> = [];
+  let result = block;
   let inCodeTicks = 0;
   let codeStartIndex = -1;
-  let inLatexMath = false;
+  let mathStartIndex = -1;
+  let truncatedLink = false;
 
   const lines = block.split("\n");
   let offset = 0;
@@ -134,6 +250,8 @@ function balanceTrailingInlineSyntax(block: string): string {
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
     const line = lines[lineIdx]!;
     let i = 0;
+    // Inline math never spans lines.
+    mathStartIndex = -1;
 
     // Skip leading list marker so `* item` is never treated as italic.
     const bulletMatch = LIST_BULLET_PREFIX_RE.exec(line);
@@ -153,6 +271,7 @@ function balanceTrailingInlineSyntax(block: string): string {
       // Skip autolinked URLs so underscores/tildes/stars inside URLs are untouched.
       if (inCodeTicks === 0 && (line.startsWith("https://", i) || line.startsWith("http://", i) || line.startsWith("www.", i))) {
         while (i < line.length && !/\s/.test(line[i]!)) {
+          if (labels.length && line[i] === "]") break;
           i += 1;
         }
         continue;
@@ -165,6 +284,11 @@ function balanceTrailingInlineSyntax(block: string): string {
         if (inCodeTicks === 0) {
           inCodeTicks = run;
           codeStartIndex = offset + i;
+        } else if (run < inCodeTicks && offset + i + run === block.length) {
+          // Part of the closing run has arrived.
+          result += "`".repeat(inCodeTicks - run);
+          inCodeTicks = 0;
+          codeStartIndex = -1;
         } else if (run === inCodeTicks) {
           inCodeTicks = 0;
           codeStartIndex = -1;
@@ -182,19 +306,73 @@ function balanceTrailingInlineSyntax(block: string): string {
       if (ch === "$" && line[i + 1] !== "$") {
         const prev = i > 0 ? line[i - 1]! : "";
         const next = line[i + 1] ?? "";
-        if (!inLatexMath) {
+        if (mathStartIndex < 0) {
           if ((!prev || /[\s([{]/.test(prev)) && next === "\\") {
-            inLatexMath = true;
+            mathStartIndex = offset + i;
           }
         } else if (!/\s/.test(prev) && (!next || !/\d/.test(next))) {
-          inLatexMath = false;
+          mathStartIndex = -1;
         }
         i += 1;
         continue;
       }
 
-      if (inLatexMath) {
+      if (mathStartIndex >= 0) {
         i += 1;
+        continue;
+      }
+
+      if (ch === "[") {
+        labels.push({ index: offset + i, depth: stack.length });
+      } else if (ch === "]") {
+        const label = labels.pop();
+        if (label !== undefined && offset + i + 1 === block.length) {
+          // Whether this is a link is known at the next character.
+          labels.push({ ...label, closed: true });
+        } else if (label !== undefined && line[i + 1] === "(") {
+          const end = linkEnd(line, i + 1);
+          if (end < 0) {
+            // Keep only the visible label. Never activate a truncated URL.
+            if (lineIdx === lines.length - 1) {
+              const start = block[label.index - 1] === "!" ? label.index - 1 : label.index;
+              result = block.slice(0, start) + block.slice(label.index + 1, offset + i);
+              truncatedLink = true;
+            }
+            break;
+          }
+          // Delimiters inside a completed label cannot extend past the link.
+          if (stack.length > label.depth) stack.length = label.depth;
+          i = end + 1;
+          continue;
+        }
+      }
+
+      // Underscores cannot open or close inside a word (including snake_case).
+      if (ch === "_") {
+        let run = 1;
+        while (line[i + run] === "_") run += 1;
+        const prev = line[i - 1] ?? "";
+        const next = line[i + run] ?? "";
+        const boundary = /[\s\p{P}\p{S}]/u;
+        const canClose = !!prev && !/\s/.test(prev) && (!next || boundary.test(next));
+        const canOpen = (!prev || boundary.test(prev)) && (!next || !/\s/.test(next));
+        let remaining = run;
+        while (canClose && remaining > 0) {
+          const top = stack[stack.length - 1]?.token;
+          if ((top !== "_" && top !== "__") || top.length > remaining) break;
+          stack.pop();
+          remaining -= top.length;
+        }
+        const atEnd = offset + i + run === block.length;
+        if (atEnd && canClose && remaining === 1 && stack[stack.length - 1]?.token === "__") {
+          // The first half of a closing double underscore has arrived.
+          result += "_";
+          stack.pop();
+        } else if (canOpen && remaining === run && run <= 3) {
+          if (run >= 2) stack.push({ token: "__", index: offset + i });
+          if (run % 2) stack.push({ token: "_", index: offset + i + run - 1 });
+        }
+        i += run;
         continue;
       }
 
@@ -208,6 +386,16 @@ function balanceTrailingInlineSyntax(block: string): string {
         }
         i += 2;
         continue;
+      }
+      if (
+        ch === "~" &&
+        offset + i + 1 === block.length &&
+        stack[stack.length - 1]?.token === "~~" &&
+        !/[\s~]/.test(line[i - 1] ?? " ")
+      ) {
+        // The first half of a closing `~~` has arrived.
+        result += "~";
+        stack.pop();
       }
 
       // Bold `**` or bold+italic `***`
@@ -250,12 +438,19 @@ function balanceTrailingInlineSyntax(block: string): string {
         const spaceBefore = !prev || /\s/.test(prev);
         const spaceAfter = !next || /\s/.test(next);
         if (spaceBefore && spaceAfter) {
+          // At the very end it is an opener whose word has not arrived.
+          if (offset + i + 1 === block.length) result = result.slice(0, offset + i).trimEnd();
           i += 1;
           continue;
         }
         const idx = findLastToken(stack, "*");
+        const boldIdx = findLastToken(stack, "**");
         if (idx !== -1 && !spaceBefore) {
           stack.splice(idx, 1);
+        } else if (boldIdx !== -1 && !spaceBefore && offset + i + 1 === block.length) {
+          // The first half of a closing `**` has arrived.
+          result += "*";
+          stack.splice(boldIdx, 1);
         } else if (!spaceAfter) {
           stack.push({ token: "*", index: offset + i });
         }
@@ -269,8 +464,6 @@ function balanceTrailingInlineSyntax(block: string): string {
     offset += line.length + 1;
   }
 
-  let result = block;
-
   // If still inside inline code, close or trim dangling backticks first, then
   // fall through so any outer open emphasis (`**`, `*`, `~~`) also closes cleanly.
   if (inCodeTicks > 0) {
@@ -282,12 +475,17 @@ function balanceTrailingInlineSyntax(block: string): string {
     }
   }
 
-  // If still inside an explicit LaTeX `$\...` span, close it cleanly.
-  if (inLatexMath) {
-    result = `${result}$`;
+  // Drop an opener whose first word, or whose tag, is still on its way.
+  if (inCodeTicks === 0) {
+    const opener = /(?:!?\[|(?:^|\s)~|<(?:br?)?\s*\/?)$/i.exec(result);
+    if (opener && !/\w\[$/.test(result) && result.endsWith(block.slice(-1))) {
+      result = result.slice(0, opener.index);
+      if (opener[0].endsWith("[")) labels.pop();
+    }
   }
 
-  if (stack.length === 0) return result;
+  // Unfinished inline math waits for its closing `$`.
+  if (mathStartIndex >= 0) result = result.slice(0, mathStartIndex).trimEnd();
 
   // Close open delimiters in LIFO order; strip any dangling opener that has no text yet.
   for (let s = stack.length - 1; s >= 0; s -= 1) {
@@ -296,14 +494,34 @@ function balanceTrailingInlineSyntax(block: string): string {
     if (!trailing.trim()) {
       result = (result.slice(0, index) + trailing).trimEnd();
     } else {
-      result = `${result}${token}`;
+      // Markdown requires a closer to touch the text before it.
+      result = result.trimEnd() + token;
     }
+  }
+
+  if (truncatedLink) return result;
+
+  // A link or image label still being written shows its words, not its brackets.
+  const lastLineStart = block.lastIndexOf("\n") + 1;
+  for (const { index, closed } of labels.reverse()) {
+    const text = block.slice(index + 1, closed ? -1 : undefined);
+    if (index < lastLineStart || (!closed && text.includes("]"))) continue;
+    if (text.startsWith("^")) {
+      result = result.slice(0, index);
+      continue;
+    }
+    // `[!NOTE]` names a callout.
+    if (/^![a-z]+$/i.test(text)) continue;
+    const image = block[index - 1] === "!";
+    if (!image && /\w/.test(block[index - 1] ?? "")) continue;
+    if (closed) result = result.slice(0, block.length - 1) + result.slice(block.length);
+    result = result.slice(0, image ? index - 1 : index) + result.slice(index + 1);
   }
 
   return result;
 }
 
-function findLastToken(stack: Array<{ token: "**" | "*" | "~~"; index: number }>, target: "**" | "*" | "~~"): number {
+function findLastToken(stack: Array<{ token: InlineToken; index: number }>, target: InlineToken): number {
   for (let i = stack.length - 1; i >= 0; i -= 1) {
     if (stack[i]!.token === target) return i;
   }
@@ -323,8 +541,10 @@ export function stabilizeStreamingMarkdown(text: string): string {
   const lines = text.split("\n");
   const out: string[] = [];
 
-  let openFence: { markerChar: string; length: number } | null = null;
+  let openFence: OpenFence | null = null;
+  let inList = false;
   let inDisplayMath = false;
+  let displayMathStart = 0;
   let openDetailsCount = 0;
   let openHtmlDetailsCount = 0;
   let activeTableCols = 0;
@@ -336,13 +556,15 @@ export function stabilizeStreamingMarkdown(text: string): string {
 
     if (openFence) {
       out.push(line);
-      if (isClosingFence(line, openFence.markerChar, openFence.length)) {
+      if (isClosingFence(line, openFence)) {
         openFence = null;
         lastBlockBoundaryLine = out.length;
       }
       continue;
     }
 
+    // A blank line ends a paragraph, so what looked like math was only text.
+    if (inDisplayMath && trimmed === "" && i < lines.length - 1) inDisplayMath = false;
     if (inDisplayMath) {
       out.push(line);
       if (trimmed === "$$" || (trimmed.endsWith("$$") && trimmed.length >= 2)) {
@@ -353,22 +575,23 @@ export function stabilizeStreamingMarkdown(text: string): string {
     }
 
     // Check for opening code fence.
-    const fenceMatch = FENCE_OPEN_RE.exec(line);
-    if (fenceMatch) {
-      const fence = fenceMatch[1]!;
-      const info = (fenceMatch[2] ?? "").trim();
-      if (!(fence[0] === "`" && info.includes("`"))) {
-        activeTableCols = 0;
-        openFence = { markerChar: fence[0]!, length: fence.length };
-        out.push(line);
-        continue;
-      }
+    const isLastLine = i === lines.length - 1;
+    const fence = openFenceOf(line, inList);
+    inList = staysInList(line, inList);
+    if (fence) {
+      // The language is still being written until the line ends.
+      if (isLastLine) break;
+      activeTableCols = 0;
+      openFence = fence;
+      out.push(line);
+      continue;
     }
 
     // Check for display math block opener (`$$`).
     if (trimmed === "$$") {
       activeTableCols = 0;
       inDisplayMath = true;
+      displayMathStart = out.length;
       out.push(line);
       continue;
     }
@@ -377,10 +600,22 @@ export function stabilizeStreamingMarkdown(text: string): string {
       const closedOnSameLine = trimmed.length > 4 && trimmed.endsWith("$$");
       if (!closedOnSameLine) {
         inDisplayMath = true;
+        displayMathStart = out.length;
       }
       out.push(line);
       if (closedOnSameLine) lastBlockBoundaryLine = out.length;
       continue;
+    }
+
+    const previous = out[out.length - 1] ?? "";
+    const underTableHeader = activeTableCols === 0 && countTableColumns(previous) >= 2 && previous.includes("|");
+    if (
+      isLastLine &&
+      !(openDetailsCount > 0 && DETAILS_CLOSE_RE.test(line)) &&
+      !(underTableHeader && TABLE_SEPARATOR_RE.test(line)) &&
+      isUndecidedLine(line, previous)
+    ) {
+      break;
     }
 
     // Track `:::details` collapsible blocks.
@@ -403,6 +638,12 @@ export function stabilizeStreamingMarkdown(text: string): string {
     if (/^ {0,3}<details(?:\s+open)?\s*>/i.test(line)) {
       openHtmlDetailsCount += 1;
     }
+    const openSummary = isLastLine ? HTML_OPEN_SUMMARY_RE.exec(line) : null;
+    if (openSummary) {
+      out.push(`${openSummary[1]}</summary>`);
+      lastBlockBoundaryLine = out.length;
+      break;
+    }
     if (openHtmlDetailsCount > 0 && /<\/details>\s*$/i.test(line)) {
       openHtmlDetailsCount -= 1;
     }
@@ -415,7 +656,22 @@ export function stabilizeStreamingMarkdown(text: string): string {
       continue;
     }
 
+    // A table shows as a table from its first header cell, before its separator.
+    if (activeTableCols === 0 && trimmed.startsWith("|") && !previous.includes("|")) {
+      const rest = lines.slice(i + 1);
+      if (rest.length === 0 || (rest.length === 1 && /^\s*\|?[\s:]*$/.test(rest[0]!))) {
+        const columns = countTableColumns(line);
+        if (columns > 0) {
+          const indent = line.match(/^\s*/)?.[0] ?? "";
+          out.push(normalizeTableRowCells(line, columns), `${indent}|${" --- |".repeat(columns)}`);
+          activeTableCols = columns;
+        }
+        break;
+      }
+    }
+
     if (activeTableCols > 0) {
+      if (isLastLine && trimmed === "|") break;
       if (trimmed.includes("|")) {
         out.push(normalizeTableRowCells(line, activeTableCols));
         continue;
@@ -439,22 +695,28 @@ export function stabilizeStreamingMarkdown(text: string): string {
       }
     }
 
-    out.push(line);
+    // Part of a closing `</details>` may have arrived.
+    out.push(isLastLine && openHtmlDetailsCount > 0 ? line.replace(/<\/?[a-z]*$/i, "") : line);
   }
 
   // If EOF occurred inside an open code fence, close it cleanly without touching interior code.
   if (openFence) {
-    const closing = openFence.markerChar.repeat(openFence.length);
+    const closing = closingFenceFor(openFence);
     const body = out.join("\n");
     const suffix = body.endsWith("\n") ? closing : `\n${closing}`;
     return body + suffix + (openDetailsCount > 0 ? "\n:::" : "");
   }
 
-  // If EOF occurred inside an open display math block, close it cleanly.
-  if (inDisplayMath) {
-    const body = out.join("\n");
-    const suffix = body.endsWith("\n") ? "$$" : "\n$$";
-    return body + suffix + (openDetailsCount > 0 ? "\n:::" : "");
+  // Unfinished display math waits for its closing `$$`.
+  if (inDisplayMath) out.length = displayMathStart;
+
+  // An HTML section waits for its title.
+  for (;;) {
+    let last = out.length - 1;
+    while (last >= 0 && !out[last]!.trim()) last -= 1;
+    if (last < 0 || !HTML_DETAILS_ONLY_RE.test(out[last]!)) break;
+    out.length = last;
+    openHtmlDetailsCount -= 1;
   }
 
   // Balance inline syntax ONLY on the trailing prose block (when not ending in a table).
@@ -463,6 +725,8 @@ export function stabilizeStreamingMarkdown(text: string): string {
     const balanced = balanceTrailingInlineSyntax(trailingBlock);
     if (balanced !== trailingBlock) {
       out.splice(lastBlockBoundaryLine, out.length - lastBlockBoundaryLine, ...balanced.split("\n"));
+      // Removing an empty `**` can leave a bare list or heading marker behind.
+      if (isUndecidedLine(out[out.length - 1]!, out[out.length - 2] ?? "")) out.pop();
     }
   }
 

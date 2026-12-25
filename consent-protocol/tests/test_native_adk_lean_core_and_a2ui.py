@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 from google.genai import types
@@ -302,9 +303,9 @@ def test_schedule_review_delivers_terms_without_a_second_card(monkeypatch, lane)
     )
     raw = encode_native_chat_output(event)
     decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
-    assert decoded["content"]["parts"] == [
-        {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
-    ]
+    [part] = decoded["content"]["parts"]
+    assert UUID(part["functionResponse"].pop("id"))
+    assert part == {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
     assert proposal["ends_at"] == "2026-12-28T15:30:00+00:00"
     assert "7:30 AM PST" in proposal["display_time"]
 
@@ -344,8 +345,13 @@ def test_schedule_controls_project_only_valid_terms_in_every_environment(monkeyp
     )
     raw = encode_native_chat_output(event)
     decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
-    assert decoded["content"]["parts"] == [
-        {"functionResponse": {"name": "review_pod_schedule_control", "response": control}}
+    # An offered card nobody can read says only that, so the app can offer it again.
+    assert [
+        (part["functionResponse"]["name"], part["functionResponse"]["response"])
+        for part in decoded["content"]["parts"]
+    ] == [
+        ("review_pod_schedule_control", control),
+        ("propose_pod_schedule", {"status": "card_unavailable"}),
     ]
 
 
@@ -406,9 +412,9 @@ def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completion
 
 
 def test_tier0_lean_core_budget_13_skills_and_parallel_a2ui_read_boundary() -> None:
-    assert len(EXPECTED_ONE_SKILL_NAMES) == 16
+    assert len(EXPECTED_ONE_SKILL_NAMES) == 17
     skills = load_one_domain_skills()
-    assert len(skills) == 16
+    assert len(skills) == 17
     assert tuple(skill.name for skill in skills) == EXPECTED_ONE_SKILL_NAMES
     for skill in skills:
         for text in (skill.frontmatter.description, skill.instructions):
@@ -834,6 +840,46 @@ def test_interactive_mail_draft_tools_emit_live_function_response_not_static_a2u
     )
     raw_connect = encode_native_chat_output(connect_event)
     assert b"validated_a2ui_json" in raw_connect
+
+
+@pytest.mark.parametrize("status", ["sent", "already_sent", "outcome_unknown", "failed"])
+def test_a_typed_send_tells_the_app_only_which_draft_it_used(status) -> None:
+    """The open card for that draft must stop offering Send, so the app has to hear about it."""
+    import json
+
+    from google.adk.events import Event
+
+    draft_id = "gmod_" + "d" * 32
+
+    def encode(name: str, response: dict) -> bytes:
+        part = types.Part(
+            function_response=types.FunctionResponse(id="call-1", name=name, response=response)
+        )
+        content = types.Content(role="user", parts=[part])
+        return encode_native_chat_output(
+            Event(id="evt", invocation_id="inv", author="one", content=content)
+        )
+
+    opened = encode(
+        "open_gmail_email_draft",
+        {
+            "status": "draft_opened",
+            "envelope": {"to": "pat@example.com"},
+            "draft": {"body": "Hi", "proposalId": draft_id},
+        },
+    )
+    draft = json.loads(opened.removeprefix(b"data: "))["content"]["parts"][0]["functionResponse"]
+    assert draft["response"]["draft"]["proposalId"] == draft_id
+
+    raw = encode(
+        "gmail_manage_drafts",
+        {"status": status, "proposal_id": draft_id, "to": "pat@example.com", "subject": "Private"},
+    )
+    if status == "failed":
+        assert raw == b""
+        return
+    sent = json.loads(raw.removeprefix(b"data: "))["content"]["parts"][0]["functionResponse"]
+    assert sent["response"] == {"status": status, "proposal_id": draft_id}
 
 
 def test_matched_mail_card_gated_off_for_receipts_single_reads_and_question_searches() -> None:

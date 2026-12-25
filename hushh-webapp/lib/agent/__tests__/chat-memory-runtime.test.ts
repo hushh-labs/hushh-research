@@ -18,6 +18,7 @@ import {
   type ChatMemoryRewrite,
   type ChatMemoryRewriteInput,
 } from "../chat-memory-runtime";
+import { forgetRequest } from "@/lib/pkm/forget-request";
 import { emptyMemoryV2, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -57,6 +58,39 @@ beforeEach(() => {
 afterEach(() => { advanceVaultSessionEpoch(); runtimes.splice(0).forEach(runtime => runtime.clear()); vi.useRealTimers(); });
 
 describe("incremental owner chat memory", () => {
+  it("pays for one rewrite per request, not one for every later message", async () => {
+    const { runtime, rewrite } = create();
+    const asked = source("a", "Forget my address");
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked] });
+    await vi.waitFor(() => expect(memory.chatMemoryCheckpoint.conversations.chat).toContain("a"));
+    const reply: ChatMemoryMessage = { ...source("b", "I'm removing your address from memory."), role: "assistant" };
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply] });
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply, source("c", "Tell me a joke")] });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(rewrite).toHaveBeenCalledTimes(1);
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply, source("c", "Tell me a joke"), source("d", "Forget my old job")] });
+    await vi.waitFor(() => expect(rewrite).toHaveBeenCalledTimes(2));
+  });
+  it("pays once when the screen asks twice and One replies during the rewrite", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const { runtime, rewrite } = create(vi.fn(async () => { await held; return { markdown: "# Memory" }; }));
+    const asked = source("a", "Forget my address");
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked] });
+    await vi.waitFor(() => expect(rewrite).toHaveBeenCalledOnce());
+    const again = runtime.trigger("remember");
+    const reply: ChatMemoryMessage = { ...source("b", "I'm removing your address from memory."), role: "assistant" };
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply] });
+    // The owner's next message waits for this save, and must not add one of its own.
+    const settled = runtime.awaitSettled();
+    release();
+    await Promise.all([again, settled]);
+    expect(rewrite).toHaveBeenCalledOnce();
+    // The reply never pays on its own: it goes with the owner's next words.
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply, source("c", "My sister is called Ana")] });
+    await runtime.trigger("switch");
+    expect(rewrite.mock.calls.at(-1)![0].messages.map((message: ChatMemoryMessage) => message.id)).toEqual(["b", "c"]);
+  });
   it("keeps one owner writer across navigation and cancels it immediately on lock", async () => {
     const owner = { ...session, token: session.vaultOwnerToken, vaultEpoch: snapshotVaultSessionEpoch(), readToken: () => session.vaultOwnerToken };
     const first = ownerChatMemory(owner);
@@ -430,6 +464,16 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(rewrite.mock.calls[0]![0].mode).toBe("import");
   });
 
+  it("names the uploaded file as the source and keeps memory.md short", async () => {
+    memory.markdown = emptyMemoryV2();
+    const facts = Array.from({ length: 160 }, (_, i) => `- Fact ${i} about the house on Elm Street and its garden`);
+    const { runtime } = paged(vi.fn(async () => ({ markdown: emptyMemoryV2().replace("## Facts", `## Facts\n\n${facts.join("\n")}`) })));
+    expect(await runtime.applyOwnerInstruction({ mode: "import", text: "House notes", fileName: "house.txt" }))
+      .toEqual({ ok: true, changedPages: ["memory", "more-facts"], restoredPages: [] });
+    expect(mocks.replace).toHaveBeenLastCalledWith(expect.objectContaining({ upload: { name: "house.txt", text: "House notes" } }));
+    for (const fact of facts) expect(memory.markdown).toContain(`${fact}\n`);
+  });
+
   it("keeps the messages and waits longer after each failed save, unless the owner says remember", async () => {
     vi.useFakeTimers();
     memory.markdown = emptyMemoryV2();
@@ -459,6 +503,170 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(onV2Dropped).toHaveBeenCalledOnce();
     expect(memory.chatMemoryCheckpoint.conversations).toEqual({ chat: ["a"] });
     expect(memory.markdown).toBe(emptyMemoryV2());
+  });
+
+  describe("when the owner wants to be asked first", () => {
+    type Held = { previousMarkdown: string; markdown: string; answer: (save: boolean) => void };
+    const adding = (): Rewrite => vi.fn(async input => ({ markdown: input.messages.reduce((text, message) =>
+      text.replace("## Facts", `## Facts\n\n- ${message.content}`), input.currentMarkdown) }));
+    function asking(rewrite = adding(), ask = true) {
+      memory.markdown = emptyMemoryV2();
+      const held: Held[] = [];
+      const dismiss = vi.fn(), onV2Saved = vi.fn(async () => undefined);
+      const { runtime } = paged(rewrite, { askBeforeSaving: () => ask, onV2Saved,
+        onV2Held: (change: Held) => { held.push(change); return dismiss; } });
+      const say = (id: string, content?: string) => runtime.registerSnapshot({ conversationId: "chat", messages: [source(id, content)] });
+      return { runtime, rewrite, held, dismiss, onV2Saved, say };
+    }
+
+    it("saves by default, and marks it for a quiet note", async () => {
+      const { runtime, held, onV2Saved, say } = asking(adding(), false);
+      await say("a");
+      expect(await runtime.trigger("idle")).toBe(true);
+      expect(held).toEqual([]);
+      expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({ quietly: true }));
+    });
+
+    it("saves nothing until the owner says so, then saves exactly what was shown", async () => {
+      vi.useFakeTimers();
+      const { runtime, rewrite, held, onV2Saved, say } = asking();
+      await say("a");
+      await runtime.trigger("idle");
+      expect(memory.markdown).toBe(emptyMemoryV2());
+      // An open question costs nothing: it is not prepared again and does not slow the next message.
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(rewrite).toHaveBeenCalledOnce();
+      expect(await runtime.awaitSettled(1)).toBe(true);
+      held[0]!.answer(true);
+      await vi.waitFor(() => expect(memory.markdown).toBe(held[0]!.markdown));
+      expect(memory.markdown).toContain("Owner detail a");
+      expect(rewrite).toHaveBeenCalledOnce();
+      expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({ quietly: false }));
+    });
+
+    it("lets a declined change go for good", async () => {
+      const { runtime, rewrite, held, say } = asking();
+      await say("a");
+      await runtime.trigger("idle");
+      held[0]!.answer(false);
+      held[0]!.answer(true);
+      await runtime.waitForCommit();
+      await say("a");
+      expect(await runtime.trigger("remember")).toBe(false);
+      expect(memory.markdown).toBe(emptyMemoryV2());
+      expect(rewrite).toHaveBeenCalledOnce();
+      expect(JSON.stringify(durable)).not.toContain("Owner detail a");
+    });
+
+    it("does what the owner asks outright without saving the unanswered change", async () => {
+      const { runtime, held, say } = asking();
+      await say("a");
+      await runtime.trigger("idle");
+      await say("b", "Remember that I play chess");
+      await runtime.waitForCommit();
+      expect(memory.markdown).toContain("I play chess");
+      expect(memory.markdown).not.toContain("Owner detail a");
+      expect(held).toHaveLength(1);
+      // Memory changed since the question, so it is prepared and asked again.
+      held[0]!.answer(true);
+      await vi.waitFor(() => expect(held).toHaveLength(2));
+      expect(memory.markdown).not.toContain("Owner detail a");
+      expect(held[1]!.markdown).toContain("I play chess");
+      expect(held[1]!.markdown).toContain("Owner detail a");
+    });
+
+    it("never asks again about something declined while the next change was being prepared", async () => {
+      const rewrite = adding();
+      const { runtime, held, dismiss, say } = asking(rewrite);
+      await say("a");
+      await runtime.trigger("idle");
+      const prepare = rewrite.getMockImplementation()!;
+      rewrite.mockImplementationOnce(async input => { held[0]!.answer(false); return prepare(input); });
+      await say("b");
+      await runtime.trigger("idle");
+      expect(held).toHaveLength(2);
+      expect(held[1]!.markdown).toContain("Owner detail b");
+      expect(held[1]!.markdown).not.toContain("Owner detail a");
+      runtime.clear();
+      expect(dismiss).toHaveBeenCalled();
+    });
+
+    it("takes the question away when the chat it came from is deleted", async () => {
+      const { runtime, held, dismiss, say } = asking();
+      await say("a");
+      await runtime.trigger("idle");
+      await runtime.withdrawConversation("chat");
+      expect(dismiss).toHaveBeenCalledOnce();
+      held[0]!.answer(true);
+      await runtime.waitForCommit();
+      expect(memory.markdown).toBe(emptyMemoryV2());
+    });
+  });
+
+  describe("while a request to forget is carried out", () => {
+    const ask = source("a", "Forget my address");
+    function watched(rewrite: Rewrite, options = {}) {
+      memory.markdown = emptyMemoryV2();
+      const events: string[] = [];
+      const onV2RemovalStarted = (chat: string) => { events.push(`start ${chat}`); return () => { events.push(`end ${chat}`); }; };
+      const onV2Removal = async () => { events.push("told"); };
+      return { events, ...paged(rewrite, { onV2RemovalStarted, onV2Removal, ...options }) };
+    }
+    const same: Rewrite = vi.fn(async input => ({ markdown: input.currentMarkdown }));
+
+    it("runs until the owner is told", async () => {
+      const { runtime, events } = watched(same);
+      await runtime.registerSnapshot({ conversationId: "chat", messages: [ask] });
+      await vi.waitFor(() => expect(events).toEqual(["start chat", "told", "end chat"]));
+    });
+
+    it("ends after a failure, and a later retry does not start it again", async () => {
+      const { runtime, events } = watched(vi.fn(async () => { throw new Error("offline"); }));
+      await runtime.registerSnapshot({ conversationId: "chat", messages: [ask] });
+      await vi.waitFor(() => expect(events).toEqual(["start chat", "told", "end chat"]));
+      await runtime.trigger("remember").catch(() => undefined);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(events).toHaveLength(3);
+    });
+
+    it("ends when telling the owner fails", async () => {
+      const { runtime, events } = watched(same, { onV2Removal: async () => { throw new Error("no toast"); } });
+      await runtime.registerSnapshot({ conversationId: "chat", messages: [ask] });
+      await vi.waitFor(() => expect(events).toEqual(["start chat", "end chat"]));
+    });
+
+    it("ends at once on lock, during the rewrite or while the result is awaited", async () => {
+      const never = () => new Promise<never>(() => undefined);
+      for (const [rewrite, options] of [[vi.fn(never), {}], [same, { onV2Removal: never }]] as const) {
+        const { runtime, events } = watched(rewrite as Rewrite, options);
+        await runtime.registerSnapshot({ conversationId: "chat", messages: [ask] });
+        await vi.waitFor(() => expect(events).toEqual(["start chat"]));
+        runtime.clear();
+        expect(events).toEqual(["start chat", "end chat"]);
+        memory.chatMemoryCheckpoint.conversations = {}; durable = null;
+      }
+    });
+
+    it("ends when the chat is deleted during the rewrite", async () => {
+      const { runtime, events } = watched(vi.fn(input => new Promise((_resolve, reject) => {
+        input.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      })));
+      await runtime.registerSnapshot({ conversationId: "chat", messages: [ask] });
+      await vi.waitFor(() => expect(events).toEqual(["start chat"]));
+      await runtime.withdrawConversation("chat");
+      await vi.waitFor(() => expect(events).toEqual(["start chat", "end chat"]));
+    });
+
+    it("does not start for a request that may not be about memory, or in the old format", async () => {
+      const { runtime, events } = watched(same);
+      await runtime.registerSnapshot({ conversationId: "chat", messages: [source("b", "Delete my subscription")] });
+      await vi.waitFor(() => expect(memory.chatMemoryCheckpoint.conversations.chat).toContain("b"));
+      expect(events).not.toContain("start chat");
+      const old = watched(same, { memoryFormat: async () => "v1" });
+      await old.runtime.registerSnapshot({ conversationId: "chat", messages: [ask] });
+      await vi.waitFor(() => expect(memory.chatMemoryCheckpoint.conversations.chat).toContain("a"));
+      expect(old.events).toEqual([]);
+    });
   });
 
   it("waits instead of writing to the old document while the hosting is unknown", async () => {
@@ -525,6 +733,28 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(rewrite).toHaveBeenCalledOnce();
     expect(memory.markdown).not.toContain("Lives in Mumbai");
     expect(memory.markdown).toContain("Wants to build AI tools");
+  });
+
+  // A match starts a paid rewrite at once. Only a clear one hears that nothing was removed.
+  it.each([
+    ["clear", ["Stop remembering where I live", "Please stop bringing up my old job", "You no longer need to keep my address",
+      "You don't need to remember where I live", "Never bring up my old job again", "Don’t mention my old job anymore",
+      "Don't remember my address", "Never remember my address", "I don't want you to remember my address", "Don't bring up my ex",
+      "Drop my address from what you know", "Wipe my address from your memory", "Take my address out of your memory",
+      "Delete everything you know about me", "Erase everything", "Remove that I live in Mumbai", "Clear your memory",
+      "Forget my address", "Can you forget my address?", "I want you to forget my address", "Bhool jao mera address",
+      "Hata do ye memory se", "Don't forget my birthday, but forget my address"]],
+    ["maybe", ["Delete that", "Remove that allergy", "Delete my address", "Delete my email address", "Delete my wife's email",
+      "Get rid of my address", "Clear my address", "Purge my address", "Clear my preference for window seats", "Hata do"]],
+    [null, ["Delete the email that I sent yesterday", "Delete the expense that I added", "Did you forget my birthday?", "Don't forget my address", "Don’t you forget my address", "Never forget my birthday", "Don't let me forget to call mom",
+      "I always forget my keys", "I forget what it's called", "Did I forget anything?", "Forget it",
+      "Remove my name from the guest list", "Delete my last payment", "Delete my home address from the draft",
+      "Delete that draft", "Delete my 3pm meeting", "Can you clear my doubt about recursion?",
+      "Stop reminding me at 9", "Drop me a pin", "Drop the file from the email", "Drop my address in the chat",
+      "You no longer need to call him", "You don't need to save my draft", "Don't mention my salary in the email",
+      "I don't remember my password anymore", "I no longer need to remember my password", "Never mind", "Stop"]],
+  ] as const)("reads requests to forget: %s", (expected, texts) => {
+    expect(texts.filter((text) => forgetRequest(text) !== expected)).toEqual([]);
   });
 
   it("triggers immediate consolidation for natural corrections, personal declarations, and Hinglish cues without firing on questions", async () => {

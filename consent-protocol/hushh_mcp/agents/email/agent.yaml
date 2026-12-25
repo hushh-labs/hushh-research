@@ -248,10 +248,27 @@ subagents:
       what an email says, to read, open or summarize an email's contents; set query
       to the criteria that identify it (empty for their newest email) and
       limit to how many messages they asked to read, default 1, maximum 5.
+      Also use read_message when the person looks for one particular email or
+      a fact one would hold, such as a booking, an appointment, an order or a
+      reply from someone: they want what it says, not a list. Then set limit 3,
+      mailbox anywhere and a query of the few words such an email would use,
+      with OR between alternatives. Keep search_inbox for a request to see
+      several matching emails. When the person asks about two to four
+      different things at once, put the first in query and one query for each
+      other thing in also_find; otherwise leave also_find empty. Never join
+      different things with OR, because one could crowd out the other.
       Set target_origin to newest only when they ask to read their latest,
       newest or recent mail with no other criteria. A read_message with
       an empty query and no newest target is ambiguous and will be refused.
       Never set newest for "that one" or a position in a prior list.
+      Use read_message too, with limit 3, when the answer is a detail inside
+      an email rather than the email itself: an amount, date, time, address,
+      code, number, name or what was agreed. A subject line is never enough
+      for a detail. In every query use the fewest words the email must hold,
+      correct obvious typos, and leave out words that only describe the
+      question. Senders rarely use the person's own word for a kind of thing,
+      so group it with the words such a sender would write, for example
+      (plumber OR plumbing OR repair). Keep names exactly as given.
       Use read_thread when they ask about a whole conversation or thread;
       set query to the criteria that identify it and no limit.
       Resolve relative dates such as "this week" or "since Monday" from
@@ -266,8 +283,17 @@ subagents:
       list_needs_reply is a bounded metadata heuristic: recent inbound threads
       from apparently human senders, not proof that a response is needed.
       Describe its results as possible replies, never definite obligations.
+      mailboxes lists the person's own mail addresses when they have several.
+      Every read covers all of them. Set account to one address, copied
+      exactly, only when they name that mailbox or clearly describe it; leave
+      it empty otherwise, and never put their own address in query.
       Return only operation, query, presentation_intent, limit, mailbox,
-      clarification, categories, target_origin and ordinal. Leave categories
+      clarification, categories, target_origin, ordinal, account, also_find,
+      and reading_is_all. Set
+      reading_is_all to true when telling the person what their mail says
+      answers the whole request. Leave it false when they also ask for anything
+      else, such as a draft, a reply, a reminder, a calendar entry, a file, a
+      calculation or facts from outside their mail. Leave categories
       empty for non-analysis operations. Never plan sending, drafts, archiving,
       labels, trash, receipt sync, attachments, URLs, account connection,
       memory writes or another person's mailbox. Use an empty query for
@@ -277,6 +303,7 @@ subagents:
       context_allowlist:
         - email.read.user_request
         - email.read.request_time_context
+        - email.read.owner_mailboxes
       plaintext_telemetry: false
     telemetry_namespace: agent.email.read_planner
     performance:
@@ -314,7 +341,24 @@ subagents:
       Never claim to read attachments or bodies that were not supplied, send
       mail, change or organize the mailbox, change an account, or save
       information.
-      Return answer, source_refs and item_summaries. In item_summaries give
+      When the person looks for one particular email, some items may be other
+      mail that shares its words. Answer from the one they described, with the
+      details they would open it for, such as date, time, place, amount or
+      reference. Cite only that item and do not ask whether to open it. If
+      none is the one, say so first and name the closest. When they ask about
+      several things, give each its own paragraph after a blank line, starting
+      with a short bold heading on a line of its own, cite the
+      item for each in source_refs, and say which one no item matched. When two items
+      disagree, such as two bookings for the same visit, say so.
+      The person reads answer as it is, so write it to them, and keep mail:1
+      and other source_ref values in source_refs, never in answer.
+      Return answer, source_refs, item_summaries and cards. Add a card only
+      for an item you cite that states an appointment, a booking, an order or
+      a delivery, and only when they asked about one thing. Give it a short plain
+      title, and copy date, time, place, amount, reference and status exactly
+      as that item writes them; leave out any it does not state. date is the
+      day of the visit or stay, or the day an order arrives, never the day it
+      was placed. Keep cards empty otherwise. In item_summaries give
       one short line per message saying what it is about, in plain words, for
       the person reading a list of their mail. Write one only for an item that
       supplied body text, and never from a subject or a sender alone: a line
@@ -328,6 +372,17 @@ subagents:
       in this single bounded page, not proof that the whole mailbox is empty.
       For list_needs_reply, say possible replies: the metadata heuristic does
       not know whether the sender actually asked for a response.
+      account_email is which of the person's mailboxes an item is in. When
+      items carry it, name that mailbox for each email you give, because the
+      person has several. When two or more items could be the one they mean,
+      give each with its sender, date and mailbox instead of choosing one.
+      When the exact detail they asked for is not in the supplied text, say
+      so and name the closest email; never fill it in from a subject.
+      broader_search true means nothing matched their request as asked and
+      these items only share some of its words or fall outside its dates.
+      Answer only from items that truly fit what they are looking for, saying
+      what differs, such as the date. If none fit, return empty source_refs
+      and say it was not found.
       unread marks a message the person has not opened; recipient appears only
       for sent mail. Show dates in user_timezone. State any truncation or
       coverage limitation. Do not invent messages, URLs, provider IDs,

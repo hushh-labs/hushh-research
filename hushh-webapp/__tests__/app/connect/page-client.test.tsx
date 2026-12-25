@@ -521,6 +521,25 @@ beforeEach(() => {
   });
 });
 
+it("observes the Connect header border box without synchronous header reads", async () => {
+  const observe = vi.fn();
+  vi.stubGlobal("ResizeObserver", class {
+    observe = observe;
+    unobserve = vi.fn();
+    disconnect = vi.fn();
+  });
+  const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+  try {
+    render(<ConnectPageClient />);
+    const header = await screen.findByTestId("connect-sticky-header");
+    expect(observe).toHaveBeenCalledWith(header, { box: "border-box" });
+    expect(measure.mock.contexts).not.toContain(header);
+  } finally {
+    measure.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("P0 connection reconciliation", () => {
   it("repairs idle connections without spending directory searches, but retains graph refreshes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -1063,7 +1082,6 @@ describe("Connect — People", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Sync contacts" }),
     );
-    fireEvent.click(await screen.findByTestId("connect-sync-contacts-continue"));
     await waitFor(() => expect(mocks.searchDirectory).toHaveBeenCalledTimes(3));
     expect(
       mocks.searchDirectory.mock.calls.map(([options]) => options.page),
@@ -3260,7 +3278,7 @@ describe("Connect — inviting someone who is not on One yet", () => {
     // Presentation only: no token, no code, no pending connection. Nobody is added to
     // anything by receiving this, and consent is still asked for later through
     // the normal request flow.
-    expect(sent.url).toBe("https://one.hushh.ai/?invite=one");
+    expect(sent.url).toBe("https://one.hussh.si/?invite=one");
     expect([...new URL(sent.url).searchParams.entries()]).toEqual([["invite", "one"]]);
     // The link lives in `url` only -- WhatsApp and Messages append it to
     // `text`, and a link in both is delivered twice.
@@ -3793,7 +3811,9 @@ describe("Connect — contact sync", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Sync contacts" }),
     );
-    fireEvent.click(await screen.findByTestId("connect-sync-contacts-continue"));
+    expect(
+      screen.queryByTestId("connect-sync-contacts-consent-dialog"),
+    ).toBeNull();
     const sheet = await screen.findByRole("dialog", {
       name: "Contact sync results",
     });
@@ -3835,7 +3855,6 @@ describe("Connect — contact sync", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Sync contacts" }),
     );
-    fireEvent.click(await screen.findByTestId("connect-sync-contacts-continue"));
 
     await waitFor(() =>
       expect(mocks.syncContactSignals).toHaveBeenCalledWith(
@@ -3925,11 +3944,9 @@ describe("Connect — contact sync", () => {
     // nothing until this was written properly. The attribute cannot be the
     // guard in any case, because the "Check more" and "Sync again" remedies
     // re-enter through a sonner toast button that carries no disabled at all.
-    fireEvent.click(button);
-    const continueButton = await screen.findByTestId("connect-sync-contacts-continue");
     await act(async () => {
-      fireEvent.click(continueButton);
-      fireEvent.click(continueButton);
+      fireEvent.click(button);
+      fireEvent.click(button);
     });
 
     expect(mocks.syncContactSignals).toHaveBeenCalledTimes(1);
@@ -4147,7 +4164,7 @@ describe("Connect saved view entry and removal", () => {
 });
 
 describe("Find people suggested discovery and short-query guidance", () => {
-  it("labels the unsearched discoverable slate as Suggested for you and clears it once searching", async () => {
+  it("omits the redundant Suggested for you label on the unsearched discoverable slate", async () => {
     mocks.searchDirectory.mockImplementation(async ({ query }) => ({
       items: query ? [person("u-alex", "Alex Friend")] : [person("u-sara", "Sara Suggested")],
       page: 1,
@@ -4156,7 +4173,7 @@ describe("Find people suggested discovery and short-query guidance", () => {
     render(<ConnectPageClient />);
 
     expect(await screen.findByText("Sara Suggested")).toBeVisible();
-    expect(screen.getByText("Suggested for you")).toBeVisible();
+    expect(screen.queryByText("Suggested for you")).toBeNull();
 
     fireEvent.change(screen.getByLabelText("Search people"), {
       target: { value: "Alex" },

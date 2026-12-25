@@ -1,3 +1,4 @@
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { ApiService } from "@/lib/services/api-service";
 import {
   requireFinanceSession,
@@ -70,7 +71,7 @@ export class AdvisorReviewError extends Error {
           ADVISOR_REQUEST_CHANGED:
             "This request has ended or changed. Refresh to see its current status.",
           FINANCE_SHARE_KEY_CHANGED:
-            "Secure sharing changed. Ask the sender for a fresh request after unlocking One.",
+            "Secure sharing changed. Ask the sender for a fresh request after they unlock their vault.",
           ADVISOR_NOT_ELIGIBLE:
             "This advisor is not currently available for an in-app request.",
           ADVISOR_INVITATION_EMAIL_REQUIRED:
@@ -157,7 +158,7 @@ async function prepare(
   requireFinanceSession(context);
   if (!advisor.ready || !advisor.keyId || !advisor.publicKeyJwk)
     throw new Error(
-      "This advisor needs to unlock One before receiving a secure snapshot.",
+      "This advisor needs to unlock their vault before receiving a secure snapshot.",
     );
   const owner = await bootstrapCurrentUserLocationRecipientKey({
     ...context,
@@ -182,7 +183,7 @@ async function prepare(
     return value;
   };
   if (!owner.keyId || !owner.publicKeyJwk)
-    throw new Error("Unlock One to set up secure sharing.");
+    throw new Error(vaultUnlockPrompt("to set up secure sharing."));
   return {
     requestId,
     advisorPersonRef: advisor.personRef,

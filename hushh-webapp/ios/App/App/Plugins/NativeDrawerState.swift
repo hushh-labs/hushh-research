@@ -91,6 +91,7 @@ struct NativeDrawerRow: Codable, Identifiable {
     var historyTopic: NativeHistoryTopic? = nil
     var renameActionId: String? = nil
     var deleteActionId: String? = nil
+    var clearMainActionId: String? = nil
     var iconHex: String? = nil
     var chevron: Bool? = nil
     var trailing: String? = nil
@@ -285,7 +286,7 @@ struct NativeDrawerProjection: Codable {
         for section in allSections {
             guard Set(section.keys).isSubset(of: ["id", "title", "rows"]), let rows = section["rows"] as? [[String: Any]] else { return false }
             for row in rows {
-                guard Set(row.keys).isSubset(of: ["id", "label", "detail", "symbol", "iconHex", "chevron", "trailing", "progress", "options", "toggle", "enabled", "destructive", "selected", "pending", "renameActionId", "deleteActionId", "historyTopic", "readOnly", "artworkId", "portrait", "portraitData"]) else { return false }
+                guard Set(row.keys).isSubset(of: ["id", "label", "detail", "symbol", "iconHex", "chevron", "trailing", "progress", "options", "toggle", "enabled", "destructive", "selected", "pending", "renameActionId", "deleteActionId", "clearMainActionId", "historyTopic", "readOnly", "artworkId", "portrait", "portraitData"]) else { return false }
                 if let topic = row["historyTopic"] {
                     guard let topic = topic as? [String: Any], Set(topic.keys).isSubset(of: ["label", "custom", "actionId"]) else { return false }
                 }
@@ -383,7 +384,11 @@ struct NativeDrawerProjection: Codable {
                 if let topic = row.historyTopic {
                     guard topics.contains(topic.label), row.renameActionId != nil else { return false }
                 }
-                for action in [row.renameActionId, row.deleteActionId, row.historyTopic?.actionId].compactMap({ $0 }) {
+                if row.clearMainActionId != nil {
+                    guard family == "history", section.id == "pinned", row.id == "one-stream",
+                          row.renameActionId == nil, row.deleteActionId == nil, row.readOnly != true else { return false }
+                }
+                for action in [row.renameActionId, row.deleteActionId, row.clearMainActionId, row.historyTopic?.actionId].compactMap({ $0 }) {
                     guard NativeDrawerIdentity.identifier(action), ids.insert(action).inserted else { return false }
                 }
                 if let options = row.options {
@@ -490,7 +495,7 @@ struct NativeDrawerProjection: Codable {
                 return text.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.utf16.count <= 160 } == true
             }
             if let options = $0.options { return text == nil && options.contains { $0.id == row && !$0.selected } }
-            return ($0.id == row || $0.deleteActionId == row) && text == nil
+            return ($0.id == row || $0.deleteActionId == row || $0.clearMainActionId == row) && text == nil
         } }
     }
 }

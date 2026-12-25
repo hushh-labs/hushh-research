@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from typing import Any
 
 from google.adk.sessions import Session
@@ -28,10 +30,12 @@ from hushh_mcp.one_adk.external_read_boundary import (
     STATE_SELECTED_DRIVE_SHARE,
 )
 from hushh_mcp.one_adk.finance_a2ui import native_finance_receipt_kind
+from hushh_mcp.one_adk.follow_up_suggestions import tool_next_steps
 from hushh_mcp.one_adk.native_chat_output import (
     A2UI_TOOL_NAME,
     _browser_task_receipt,
     project_durable_post_tool_a2ui_surfaces,
+    with_connector_card_id,
 )
 from hushh_mcp.one_adk.plaid_connector_tools import (
     PLAID_RESULT_STATUSES,
@@ -96,6 +100,9 @@ _EPHEMERAL = frozenset(
         "temp:hussh:gmail_information_request_workflow_id",
         "temp:hussh:gmail_information_request_context",
         "temp:hussh:pending_email_draft",
+        "temp:hussh:waiting_card",
+        "temp:hussh:card_answer",
+        "hussh:pending_directive:chat.answer_card",
         "hussh:gmail_information_request_context",
         "hussh:pending_directive:gmail_information_request_reply",
         "hussh:pending_directive:agent_email_specialist",
@@ -181,6 +188,24 @@ def _sanitized_calendar_proposal_response(response: Any) -> dict[str, Any]:
     return safe
 
 
+def _redacted_draft(response: Any) -> dict[str, Any]:
+    """Nothing of the draft but its status and the id its send receipt is filed under.
+
+    Without the status, an attempt that failed or asked a question reads later as a draft.
+    """
+    from hushh_mcp.one_adk.action_lifecycle import draft_ref
+
+    if not isinstance(response, dict):
+        return {"content_redacted": True, "status": "unknown"}
+    status, draft = response.get("status"), draft_ref(response)
+    safe: dict[str, Any] = {"content_redacted": True}
+    if isinstance(status, str) and re.fullmatch(r"[a-z_]{1,64}", status):
+        safe["status"] = status
+    if re.fullmatch(r"gmod_[\w-]{1,64}|reply_[0-9a-f]{32}", draft):
+        safe["proposal_id"] = draft
+    return safe
+
+
 def redacted_read_receipt(response: Any) -> dict[str, Any]:
     receipt: dict[str, Any] = {"content_redacted": True}
     if isinstance(response, dict):
@@ -242,6 +267,15 @@ def _browser_creation_metadata(event, response, *, owner_id: str, calls: set[tup
     if metadata["owner_id"] != owner_id:
         return None
     return {"status": "accepted", "binding": metadata}
+
+
+def _connector_card(surface: Any) -> str | None:
+    """The provider a saved connector card is about, or None for any other surface."""
+    create = surface.get("createSurface") if isinstance(surface, dict) else None
+    data = create.get("dataModel") if isinstance(create, dict) else None
+    if not isinstance(data, dict) or data.get("surfaceKind") != "connector_status":
+        return None
+    return str(data.get("provider") or "")
 
 
 def durable_external_read_projection(session: Session) -> Session:
@@ -404,20 +438,37 @@ def durable_external_read_projection(session: Session) -> Session:
         if event.author == "one" and not event.partial:
             from hushh_mcp.one_adk.morphy_a2ui_toolset import sanitize_a2ui_surfaces_for_history
 
-            for part in event.content.parts or []:
+            event_key = str(
+                getattr(event, "id", "") or getattr(event, "invocation_id", "") or "ev"
+            )[:64]
+            for part_idx, part in enumerate(event.content.parts or []):
                 if (
                     part.function_response
                     and part.function_response.name
                     and part.function_response.name != A2UI_TOOL_NAME
                 ):
-                    projected_surfaces = project_durable_post_tool_a2ui_surfaces(
-                        part.function_response.name, part.function_response.response
+                    projected_surfaces = with_connector_card_id(
+                        project_durable_post_tool_a2ui_surfaces(
+                            part.function_response.name, part.function_response.response
+                        ),
+                        part.function_response,
+                        event.id,
                     )
                     if projected_surfaces:
                         scrubbed = sanitize_a2ui_surfaces_for_history(
                             {"validated_a2ui_json": projected_surfaces}
                         )
                         if scrubbed:
+                            call_key = str(getattr(part.function_response, "id", "") or part_idx)[
+                                :64
+                            ]
+                            for s_idx, item in enumerate(scrubbed):
+                                create_obj = item.get("createSurface")
+                                if isinstance(create_obj, dict):
+                                    digest = hashlib.sha256(
+                                        f"{event_key}:{call_key}:{part.function_response.name}:{s_idx}".encode()
+                                    ).hexdigest()[:16]
+                                    create_obj["surfaceId"] = f"hist_{digest}"
                             post_tool_surfaces.extend(scrubbed)
         if post_tool_surfaces:
             existing_meta = (
@@ -425,6 +476,9 @@ def durable_external_read_projection(session: Session) -> Session:
             )
             existing_surfaces = existing_meta.get("a2uiHistorySurfaces")
             merged = list(existing_surfaces) if isinstance(existing_surfaces, list) else []
+            # A chat saved before connector cards had a stable id holds a copy of this one.
+            cards = {card for item in post_tool_surfaces if (card := _connector_card(item))}
+            merged = [item for item in merged if _connector_card(item) not in cards]
             existing_ids = {
                 (item.get("createSurface") or {}).get("surfaceId")
                 for item in merged
@@ -503,9 +557,14 @@ def durable_external_read_projection(session: Session) -> Session:
             if part.thought and part.text:
                 part.text = None
             if part.function_response and part.function_response.name in READ_TOOLS:
-                part.function_response.response = redacted_read_receipt(
-                    part.function_response.response
+                # The choices the owner was shown, in the same words. Nothing else is kept.
+                steps = tool_next_steps(
+                    part.function_response.name, part.function_response.response
                 )
+                part.function_response.response = {
+                    **redacted_read_receipt(part.function_response.response),
+                    **({"next_steps": steps} if steps else {}),
+                }
             if part.function_call and part.function_call.name in WIKI_TOOL_NAMES:
                 part.function_call.args = {}
             if part.function_response and part.function_response.name in WIKI_TOOL_NAMES:
@@ -552,5 +611,7 @@ def durable_external_read_projection(session: Session) -> Session:
                             part.function_response.response
                         )
                     else:
-                        part.function_response.response = {"content_redacted": True}
+                        part.function_response.response = _redacted_draft(
+                            part.function_response.response
+                        )
     return projected

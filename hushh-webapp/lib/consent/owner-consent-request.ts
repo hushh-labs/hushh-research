@@ -17,7 +17,7 @@ import { isAnswerRequestEntry } from "@/lib/consent/answer-request-consent";
 import type { PendingConsent } from "@/lib/consent/use-consent-actions";
 import type { ConsentCenterEntry } from "@/lib/services/consent-center-service";
 import { resolveConsentRequesterLabel } from "@/lib/consent/consent-display";
-import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
+import { buildConsentRequestSheetHref } from "@/lib/consent/consent-decision-contract";
 import { isDriveSharingEntry } from "@/lib/consent/drive-query-consent";
 import { isEmailHelperConsent } from "@/lib/consent/email-helper-consent";
 import {
@@ -179,9 +179,9 @@ function buildRequest(
     durationHours: durationHoursOf(members[0] ?? head),
     members,
     complete: complete && members.length > 0,
-    detailsHref: buildConsentCenterHref("pending", {
+    detailsHref: buildConsentRequestSheetHref({
       requestId: firstRequestId,
-      bundleId: bundleId || undefined,
+      bundleId,
       from: "/one/feed",
     }),
   };

@@ -78,6 +78,7 @@ const SURFACES: Surface[] = [
   "components/consent/owner-consent-unlock-prompt.tsx",
   // The Requests row's ✗ / ✓ and its Undo toast (2026-09-28, CONTRACT-2 C8).
   "components/consent/consent-pending-row.tsx",
+  "lib/consent/consent-decision-contract.ts",
   "lib/consent/deferred-consent-decline.ts",
   // The chat workspace, restricted to the blocks that decide or describe a
   // consent request. The rest of the file is a chat surface with its own
@@ -154,7 +155,9 @@ function bannedWords(): string[] {
   const yaml = readFileSync(AGENT_YAML, "utf8");
   // Match the authored owner-vocabulary rule, not older wording of that rule.
   // Stop at its sentence or clause boundary so later agent instructions are not scanned.
-  const match = yaml.match(/Use everyday words(?: to the owner)?, never ([^.;]+)[.;]/);
+  const match = yaml.match(
+    /(?:Use everyday words(?: to the owner)?|Plain words), never ([^.;]+)[.;]/,
+  );
   if (!match?.[1]) return [];
   return match[1]
     .replace(/`/g, "")

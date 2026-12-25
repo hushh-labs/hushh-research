@@ -10,6 +10,7 @@ import { marketInsightsQuery } from "@/lib/finance/market-insights-query";
  * Offline vault, consent and authentication retain their Capacitor owners.
  */
 
+import { reportNetworkReachable } from "@/lib/runtime/network-status";
 import { MarketInsightsEmptyError, MarketNewsSnapshotChangedError } from "@/lib/services/market-errors";
 export { MarketInsightsEmptyError, MarketNewsSnapshotChangedError, isMarketInsightsEmptyError } from "@/lib/services/market-errors";
 import { readKaiCompanyFacts } from "@/lib/services/finance-company-facts-read";
@@ -36,6 +37,7 @@ import {
 import { AuthService } from "@/lib/services/auth-service";
 import { decodeFirebaseTokenSubject } from "@/lib/auth/firebase-token-subject";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
+import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import type { PersonalAgentStatus } from "@/lib/services/personal-agent-status";
 import { isPrivateHostingMode, supportsPuppyRelay } from "@/lib/one/owner-cloud";
 import * as AzureByoc from "@/lib/services/azure-byoc-contract";
@@ -908,6 +910,7 @@ async function apiFetch(
   const settleAuthenticatedResponse = async (
     response: Response,
   ): Promise<Response> => {
+    reportNetworkReachable();
     if (accountLifecycleOwnsAuthOutcome) {
       recordApiRequestMetric(response.status);
       return response;
@@ -1550,6 +1553,20 @@ export interface AccountPhoneTestStartResponse {
   eligible: boolean;
   verification_id?: string;
   reason?: string;
+}
+
+/**
+ * The web route's answer for a consent call the native plugin rejected: the server's own
+ * status and code, or 504 when no answer came back, so nobody mistakes "lost" for "refused".
+ */
+function nativeConsentFailure(error: unknown, context: string): Response {
+  const { message: text, code } = (error ?? {}) as { message?: unknown; code?: unknown };
+  const status = Number(/HTTP Error: ([45]\d{2})\b/.exec(String(text ?? ""))?.[1] ?? 504);
+  const { message } = sanitizeErrorMessage(error, status, context);
+  return new Response(
+    JSON.stringify({ error: message, ...(typeof code === "string" && code ? { code } : {}) }),
+    { status, headers: { "Content-Type": "application/json" } },
+  );
 }
 
 /**
@@ -2536,7 +2553,9 @@ export class ApiService {
   }
 
   /**
-   * Create/update session
+   * Create/update session (web-only Next.js httpOnly cookie route).
+   * Native static builds authenticate directly against `consent-protocol`,
+   * where `/api/auth/session` is intentionally not a backend route.
    */
   static async createSession(data: {
     userId: string;
@@ -2547,6 +2566,9 @@ export class ApiService {
     emailVerified?: boolean;
     phoneNumber?: string;
   }): Promise<Response> {
+    if (Capacitor.isNativePlatform()) {
+      return new Response(null, { status: 204 });
+    }
     return apiFetch("/api/auth/session", {
       method: "POST",
       body: JSON.stringify(data),
@@ -3057,7 +3079,7 @@ export class ApiService {
       try {
         const { HushhConsent } = await import("@/lib/capacitor");
 
-        await HushhConsent.approve({
+        const { success } = await HushhConsent.approve({
           requestId: requestId!,
           userId: data.userId,
           encryptedData: data.encryptedData,
@@ -3076,6 +3098,7 @@ export class ApiService {
           exportEnvelope: data.exportEnvelope,
           vaultOwnerToken,
         });
+        if (success !== true) throw new Error("Approval was not confirmed");
 
         const response = new Response(JSON.stringify({ success: true }), {
           status: 200,
@@ -3088,18 +3111,11 @@ export class ApiService {
         return response;
       } catch (e) {
         console.error("[ApiService] Native approvePendingConsent error:", e);
-        const { message } = sanitizeErrorMessage(
-          e,
-          500,
-          "approvePendingConsent",
-        );
-        const response = new Response(JSON.stringify({ error: message }), {
-          status: 500,
-        });
+        const response = nativeConsentFailure(e, "approvePendingConsent");
         trackEvent("consent_action_result", {
           action: "approve",
           result: "error",
-          status_bucket: "5xx",
+          status_bucket: toStatusBucketFromStatus(response.status),
         });
         return response;
       }
@@ -3173,11 +3189,13 @@ export class ApiService {
       try {
         const { HushhConsent } = await import("@/lib/capacitor");
 
-        await HushhConsent.deny({
+        const { success } = await HushhConsent.deny({
           requestId: requestId!,
           userId: data.userId,
           vaultOwnerToken,
         });
+        // Earlier iPhone builds resolve a refused or lost decline as success: false.
+        if (success !== true) throw new Error("Decline was not confirmed");
 
         const response = new Response(JSON.stringify({ success: true }), {
           status: 200,
@@ -3190,14 +3208,11 @@ export class ApiService {
         return response;
       } catch (e) {
         console.error("[ApiService] Native denyPendingConsent error:", e);
-        const { message } = sanitizeErrorMessage(e, 500, "denyPendingConsent");
-        const response = new Response(JSON.stringify({ error: message }), {
-          status: 500,
-        });
+        const response = nativeConsentFailure(e, "denyPendingConsent");
         trackEvent("consent_action_result", {
           action: "deny",
           result: "error",
-          status_bucket: "5xx",
+          status_bucket: toStatusBucketFromStatus(response.status),
         });
         return response;
       }
@@ -3293,12 +3308,11 @@ export class ApiService {
         return response;
       } catch (e) {
         console.error("[ApiService] Native revokeConsent error:", e);
-        const { message } = sanitizeErrorMessage(e, 500, "revokeConsent");
-        const response = new Response(message, { status: 500 });
+        const response = nativeConsentFailure(e, "revokeConsent");
         trackEvent("consent_action_result", {
           action: "revoke",
           result: "error",
-          status_bucket: "5xx",
+          status_bucket: toStatusBucketFromStatus(response.status),
         });
         return response;
       }
@@ -3459,6 +3473,8 @@ export class ApiService {
     try { device = await prepareNotificationDevice(userId); }
     catch { device = { deviceId: await notificationDeviceId() }; }
     if (isCurrent && !isCurrent() || device.keyId && activeNotificationKeyId() !== device.keyId) throw new Error("Notification session changed");
+    const { detectLocalIanaTimeZone } = await import("@/lib/services/lifecycle-email-preference-service");
+    const detectedTimeZone = detectLocalIanaTimeZone() ?? undefined;
     if (Capacitor.isNativePlatform()) {
       try {
         const backendUrl = this.getDirectBackendUrl();
@@ -3471,6 +3487,7 @@ export class ApiService {
           deviceId: device.deviceId,
           previewKeyId: device.keyId,
           previewPublicKey: device.publicKey,
+          ...(detectedTimeZone ? { timeZone: detectedTimeZone } : {}),
         });
         return new Response(JSON.stringify({ ...result, chatReady: Boolean(device.keyId && device.publicKey) }), {
           status: result.success ? 200 : 500,
@@ -3496,6 +3513,7 @@ export class ApiService {
         device_id: device.deviceId,
         preview_key_id: device.keyId,
         preview_public_key: device.publicKey,
+        ...(detectedTimeZone ? { time_zone: detectedTimeZone } : {}),
       }),
     });
   }
@@ -3838,16 +3856,18 @@ export class ApiService {
   private static async getFirebaseToken(): Promise<string | undefined> {
     if (Capacitor.isNativePlatform()) {
       try {
-        const { idToken } = await HushhAuth.getIdToken();
-        return idToken || undefined;
+        const result = await HushhAuth.getIdToken();
+        const nativeToken = typeof result?.idToken === "string" ? result.idToken.trim() : "";
+        if (nativeToken) {
+          return nativeToken;
+        }
       } catch (e) {
         console.warn("[ApiService] Failed to get native ID token:", e);
       }
-    } else {
-      const token = await AuthService.getIdToken().catch(() => null);
-      return token || undefined;
     }
-    return undefined;
+    const token = await AuthService.getIdToken().catch(() => null);
+    const normalized = typeof token === "string" ? token.trim() : "";
+    return normalized || undefined;
   }
 
   // ==================== Kai Agent Methods ====================
@@ -4498,17 +4518,57 @@ export class ApiService {
     return response.json();
   }
 
-  static async wakePod(options?: { isEffectCurrent?: () => boolean }): Promise<{ state: "awake" | "waking" | "gone"; etaMs: number; needsFreshSetup?: boolean }> {
-    const token = await ApiService.getFirebaseToken();
-    if (options?.isEffectCurrent && !options.isEffectCurrent())
-      throw new DOMException("The connection session changed.", "AbortError");
-    const response = await ApiService.apiFetch("/api/one/pod/wake", {
-      method: "POST",
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      isEffectCurrent: options?.isEffectCurrent,
+  private static wakePodInFlight: Map<number, Promise<{ state: "awake" | "waking" | "gone"; etaMs: number; needsFreshSetup?: boolean }>> = new Map();
+  private static wakePodLastResult: Map<number, { value: { state: "awake" | "waking" | "gone"; etaMs: number; needsFreshSetup?: boolean }; expiresAt: number }> = new Map();
+  private static readonly WAKE_POD_COOLDOWN_MS = 10_000;
+
+  static resetWakePodCacheForTest(): void {
+    ApiService.wakePodInFlight.clear();
+    ApiService.wakePodLastResult.clear();
+  }
+
+  static async wakePod(options?: { isEffectCurrent?: () => boolean; force?: boolean }): Promise<{ state: "awake" | "waking" | "gone"; etaMs: number; needsFreshSetup?: boolean }> {
+    const generation = getAuthSessionGeneration() ?? 0;
+    if (!options?.force) {
+      const cached = ApiService.wakePodLastResult.get(generation);
+      if (cached && cached.expiresAt > Date.now()) {
+        if (options?.isEffectCurrent && !options.isEffectCurrent())
+          throw new DOMException("The connection session changed.", "AbortError");
+        return cached.value;
+      }
+      const inflight = ApiService.wakePodInFlight.get(generation);
+      if (inflight) {
+        const result = await inflight;
+        if (options?.isEffectCurrent && !options.isEffectCurrent())
+          throw new DOMException("The connection session changed.", "AbortError");
+        return result;
+      }
+    }
+    const run = (async () => {
+      const token = await ApiService.getFirebaseToken();
+      if (options?.isEffectCurrent && !options.isEffectCurrent())
+        throw new DOMException("The connection session changed.", "AbortError");
+      const response = await ApiService.apiFetch("/api/one/pod/wake", {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        isEffectCurrent: options?.isEffectCurrent,
+      });
+      if (!response.ok) throw new Error(`pod wake failed: HTTP ${response.status}`);
+      const value = await response.json() as { state: "awake" | "waking" | "gone"; etaMs: number; needsFreshSetup?: boolean };
+      if ((getAuthSessionGeneration() ?? 0) === generation && value.state !== "gone") {
+        ApiService.wakePodLastResult.set(generation, {
+          value,
+          expiresAt: Date.now() + ApiService.WAKE_POD_COOLDOWN_MS,
+        });
+      }
+      return value;
+    })().finally(() => {
+      if (ApiService.wakePodInFlight.get(generation) === run) {
+        ApiService.wakePodInFlight.delete(generation);
+      }
     });
-    if (!response.ok) throw new Error(`pod wake failed: HTTP ${response.status}`);
-    return response.json();
+    ApiService.wakePodInFlight.set(generation, run);
+    return run;
   }
 
   static async adoptOrphanPod(options?: { isEffectCurrent?: () => boolean }): Promise<{ adopted: boolean; status?: string; hushhId?: string }> {

@@ -113,6 +113,7 @@ import { A2uiInstitutionChip, renderA2uiDisplayPrimitive } from "./a2ui-display-
 import {
   A2uiFollowUpsRetiredContext,
   renderA2uiInputPrimitive,
+  type A2uiHostControls,
   type A2uiInputContext,
 } from "./a2ui-input-primitives";
 import {
@@ -244,6 +245,7 @@ function SurfaceNode({
       if (id === "root" && isConnectorStatusSurface(surface)) {
         return (
           <A2uiConnectorSurfaceCard
+            cardId={inputCtx.surfaceId}
             node={node}
             surface={surface}
             pendingIntent={inputCtx.pendingIntent}
@@ -301,7 +303,10 @@ function SurfaceNode({
           data-slot="a2ui-section-stack"
           className={cn(
             "flex min-w-0",
-            node.direction === "horizontal" ? "flex-row flex-wrap items-center" : "flex-col",
+            node.direction === "horizontal"
+              ? // A nested column takes the free space, so a short action beside it stays on the trailing edge.
+                "flex-row flex-wrap items-center [&>[data-slot=a2ui-section-stack]]:flex-1 [&>[data-slot=a2ui-section-stack]]:basis-40"
+              : "flex-col",
             node.gap === "tight" ? "gap-1.5" : node.gap === "relaxed" ? "gap-4" : "gap-2.5",
           )}
         >
@@ -676,6 +681,8 @@ export function A2uiSurfaceView({
   onFollowUpPrompt,
   onBridgeReady,
   hostOnly = false,
+  hostControls,
+  onFieldValuesChange,
 }: {
   surfaceId?: string;
   surface: A2uiSurface;
@@ -688,6 +695,10 @@ export function A2uiSurfaceView({
   onBridgeReady?: (bridge: A2uiAgentBridgeInstance) => void;
   /** Keep host-owned review controls out of the agent's action bridge. */
   hostOnly?: boolean;
+  /** Stable host ids for commitment buttons, keyed by intent. */
+  hostControls?: A2uiHostControls;
+  /** Tells the host about each edit, so leaving the surface keeps the choice. */
+  onFieldValuesChange?: (values: A2uiSurfaceFieldValues) => void;
 }) {
   const [fieldValues, setFieldValues] = useState<A2uiSurfaceFieldValues>(() =>
     defaultFieldValuesForSurface(surface),
@@ -725,11 +736,13 @@ export function A2uiSurfaceView({
   const surfaceRef = useRef(surface);
   const onSurfaceActionRef = useRef(onSurfaceAction);
   const onBridgeReadyRef = useRef(onBridgeReady);
+  const onFieldValuesChangeRef = useRef(onFieldValuesChange);
 
   useLayoutEffect(() => {
+    onFieldValuesChangeRef.current = onFieldValuesChange;
     onSurfaceActionRef.current = onSurfaceAction;
     onBridgeReadyRef.current = onBridgeReady;
-  }, [onBridgeReady, onSurfaceAction]);
+  }, [onBridgeReady, onFieldValuesChange, onSurfaceAction]);
 
   useEffect(() => {
     surfaceRef.current = surface;
@@ -754,6 +767,7 @@ export function A2uiSurfaceView({
     const next = { ...fieldValuesRef.current, [fieldName]: value };
     fieldValuesRef.current = next;
     setFieldValues(next);
+    onFieldValuesChangeRef.current?.(next);
     notifyActiveA2uiBridgeChanged();
   }, []);
 
@@ -833,6 +847,7 @@ export function A2uiSurfaceView({
       triggerAction,
       triggerFollowUp: onFollowUpPrompt,
       followUpsRetired,
+      hostControls,
     };
     const rootNode = activeSurface.components.get("root");
     if (!rootNode) return null;

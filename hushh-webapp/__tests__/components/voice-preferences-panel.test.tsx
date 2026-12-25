@@ -127,6 +127,7 @@ describe("VoicePreferencesPanel", () => {
     render(<VoicePreferencesPanel userId={userId} />);
 
     expect(screen.getByText("Use your own words")).toBeInTheDocument();
+    expect(screen.getByText(/reply in your own words, in any language\..*always need a tap\.$/)).toBeInTheDocument();
     expect(screen.queryByText("What can I say")).toBeNull();
     expect(screen.queryByText("See all updates")).toBeNull();
   });

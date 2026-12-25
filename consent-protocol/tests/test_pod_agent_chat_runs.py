@@ -50,6 +50,7 @@ def registry(monkeypatch):
 def _client(owner_id: str = "owner-a", log: FakeLog | None = None) -> TestClient:
     owner = SimpleNamespace(
         owner=owner_id,
+        subject_id="",
         hushh_id="hushh-a",
         log=log or FakeLog(),
         require_access=AsyncMock(),
@@ -401,7 +402,7 @@ def _turn(**forwarded):
 
 def _owner():
     authority = SimpleNamespace(environment="uat", local_token=lambda claims: "local-token")
-    return SimpleNamespace(owner="owner-a", authority=authority, claims={})
+    return SimpleNamespace(owner="owner-a", authority=authority, claims={}, subject_id="tdv_a")
 
 
 async def test_location_conversation_requires_a_capable_owner_chat(monkeypatch):
@@ -1039,11 +1040,33 @@ async def test_pod_history_keeps_main_inside_limit_and_protects_unresolved_targe
     sessions.list_sessions.return_value.sessions.append(duplicate)
     result = await pod_agent_chat.conversations("owner", limit=4, owner=owner)
     assert {item["id"]: item["is_main_chat"] for item in result["conversations"]} == {
-        "duplicate": None,
-        "main": None,
+        "duplicate": True,
+        "main": False,
         "legacy": None,
         "other": False,
     }
+    assert result["total_count"] == 4
+    assert result["focused_count"] == 3
+    # Equal update timestamps still select one deterministic canonical Main by session id.
+    tied = row("tied-z", 4, {"hussh:is_main_chat": True})
+    sessions.list_sessions.return_value.sessions.append(tied)
+    tied_result = await pod_agent_chat.conversations("owner", limit=5, owner=owner)
+    assert {item["id"]: item["is_main_chat"] for item in tied_result["conversations"]} == {
+        "tied-z": True,
+        "duplicate": False,
+        "main": False,
+        "legacy": None,
+        "other": False,
+    }
+    # Even when limit=2 and newer secondary chats fill the window, the canonical Main stays pinned.
+    newest_secondary = row("newest", 10, {"hussh:is_main_chat": False})
+    newer_secondary = row("newer", 9, {"hussh:is_main_chat": False})
+    sessions.list_sessions.return_value.sessions.extend([newest_secondary, newer_secondary])
+    capped_multi_main = await pod_agent_chat.conversations("owner", limit=2, owner=owner)
+    assert [(item["id"], item["is_main_chat"]) for item in capped_multi_main["conversations"]] == [
+        ("newest", False),
+        ("tied-z", True),
+    ]
     for target in (main, legacy):
         sessions.get_session.return_value = target
         with pytest.raises(HTTPException) as refused:
@@ -1224,6 +1247,8 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
     first = frames(previous)
     assert await anext(first) == b"partial"
     await first.aclose()  # The browser can detach before the Pod releases its writer.
+    receipt = AsyncMock()
+    monkeypatch.setattr(pod_agent_chat, "keep_receipt", receipt)
     stranger = await pod_agent_chat.stop_agent_turn(thread, SimpleNamespace(owner="other"))
     assert not stranger["stopped"]
     assert not cancelled.is_set()
@@ -1239,6 +1264,8 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
             clock.setattr(transport, "time", SimpleNamespace(monotonic=lambda: expired))
             repeat_res = await pod_agent_chat.stop_agent_turn(thread, owner)
             assert repeat_res["stopped"] and repeat_res["reason"] == "settling"
+            # A stranger's press and a repeat leave the owner no second receipt.
+            receipt.assert_awaited_once()
             assert await asyncio.wait_for(send(), 1) == [b"busy"]
         disconnected = asyncio.create_task(send())
         await asyncio.sleep(0)

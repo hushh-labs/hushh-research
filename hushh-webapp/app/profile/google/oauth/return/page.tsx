@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import calendarType from "@/components/calendar/calendar-presentation.module.css";
+import { cloudReturnReason } from "@/lib/connections/cloud-return-reason";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import {
@@ -99,7 +100,7 @@ async function completeSelectedMailOAuth(params: {
   isEffectCurrent: () => boolean;
 }): Promise<{ service: "gmail"; completed_account_id: string; connected: boolean }> {
   await requireSharedGoogleExchange();
-  if (!params.isEffectCurrent()) throw new Error("Selected Mail connection changed.");
+  if (!params.isEffectCurrent()) throw new Error("Selected Gmail connection changed.");
   const value = await CalendarFollowupsService.post<{
     service: "gmail"; completed_account_id: string; connected: boolean;
   }>("mail/connect/complete", {
@@ -109,7 +110,7 @@ async function completeSelectedMailOAuth(params: {
   }, params.idToken);
   if (!params.isEffectCurrent() || value.service !== "gmail" ||
       value.completed_account_id !== params.accountId || value.connected !== true)
-    throw new Error("Selected Mail connection could not be verified.");
+    throw new Error("Selected Gmail connection could not be verified.");
   return value;
 }
 
@@ -183,11 +184,7 @@ function GoogleOAuthReturnContent() {
         })
         .catch((error: unknown) => {
           if (!current || authority.current.generation !== active.generation || authority.current.ownerId !== active.ownerId) return;
-          const reason =
-            error instanceof Error && error.message && error.message !== "BYOC_AUTHORIZE_FAILED"
-              ? error.message
-              : "We could not finish setting up your cloud. Try again.";
-          router.replace(`${ROUTES.ONE_SETUP_CLOUD}?authorize_error=${encodeURIComponent(reason)}`);
+          router.replace(`${ROUTES.ONE_SETUP_CLOUD}?authorize_error=${encodeURIComponent(cloudReturnReason(error))}`);
         });
       return cleanup;
     }

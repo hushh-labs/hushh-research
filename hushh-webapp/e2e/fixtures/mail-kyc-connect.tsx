@@ -3,13 +3,15 @@ import { createRoot } from "react-dom/client";
 import { AppPageContentRegion, AppPageHeaderRegion, AppPageShell } from "../../components/app-ui/app-page-shell";
 import { PageHeader } from "../../components/app-ui/page-sections";
 import { SurfaceStack } from "../../components/app-ui/surfaces";
-import { type GmailWorkspace, GmailWorkspaceNavigation, GmailWorkspacePanels } from "../../components/gmail/gmail-workspace-navigation";
+import { MailPlaces } from "../../components/gmail/gmail-workspace-navigation";
+import { MailFrame } from "../../components/gmail/mail-inbox-frame";
+import { mailList, type MailPlace } from "../../lib/mail/mail-inbox-sections";
 import { MailConnectionStatus } from "../../components/gmail/mail-kyc-connect-entry";
 import { resolveGmailStatusSummary } from "../../lib/profile/mail-flow";
 
-/** Render the shared disconnected Mail card in each retained workspace tab. */
+/** Render the shared disconnected Mail card in every place in Mail. */
 function Fixture() {
-  const [workspace, setWorkspace] = useState<GmailWorkspace>("overview");
+  const [workspace, setWorkspace] = useState<MailPlace>("overview");
   const [connects, setConnects] = useState(0);
   const revoked = new URLSearchParams(window.location.search).has("revoked");
   const statusSummary = resolveGmailStatusSummary({
@@ -27,7 +29,7 @@ function Fixture() {
   const statusPanel = (
     <MailConnectionStatus
       statusSummary={statusSummary}
-      primaryActionLabel={revoked ? "Reconnect Mail" : "Connect Mail"}
+      primaryActionLabel={revoked ? "Reconnect Gmail" : "Connect Gmail"}
       onConnect={() => setConnects((count) => count + 1)}
     />
   );
@@ -43,23 +45,15 @@ function Fixture() {
       </AppPageHeaderRegion>
       <AppPageContentRegion className="mx-auto !mt-0 max-w-[820px]">
         <SurfaceStack compact>
-          <GmailWorkspaceNavigation value={workspace} onValueChange={setWorkspace} />
-          <GmailWorkspacePanels
+          <MailPlaces
             value={workspace}
-            onValueChange={setWorkspace}
-            panels={{
-              overview: statusPanel,
-              followups: statusPanel,
-              receipts: (
-                <div className="space-y-4">
-                  {statusPanel}
-                  <div data-testid="receipt-rail" className="overflow-x-auto">
-                    <div className="w-[1000px] py-6">Synthetic wide receipt table</div>
-                  </div>
-                </div>
-              ),
-            }}
-          />
+            mail={<MailFrame place={workspace} onPlace={setWorkspace}>{mailList(workspace) ? statusPanel : null}</MailFrame>}
+          >
+            {statusPanel}
+            <div data-testid="wide-rail" className="overflow-x-auto">
+              <div className="w-[1000px] py-6">Synthetic wide content</div>
+            </div>
+          </MailPlaces>
           <output data-testid="kyc-connects" className="sr-only">{connects}</output>
         </SurfaceStack>
       </AppPageContentRegion>

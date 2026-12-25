@@ -302,10 +302,11 @@ export function useMarketplaceConsentActions(
    * scope-level revoke spinner (`isScopeBusy`) lights up correctly.
    */
   const handleRevoke = useCallback(
-    (entry: MarketplaceConsentActionEntry): Promise<void> => {
+    (entry: MarketplaceConsentActionEntry, options?: { quiet?: boolean }): Promise<void> => {
       const ref = parseMarketplaceConsentEntry(entry);
       const requestId = ref.requestId;
       if (!requestId) {
+        if (options?.quiet) return Promise.reject(new Error("This marketplace request can no longer be opened here."));
         toast.error("This marketplace request can no longer be opened here.");
         return Promise.resolve();
       }
@@ -314,15 +315,18 @@ export function useMarketplaceConsentActions(
       return runWithLock(
         { key: actionKey, kind: "revoke", requestId, scope },
         async () => {
-          const vaultOwnerToken = requireToken();
-          if (!vaultOwnerToken) return;
+          const vaultOwnerToken = options?.quiet ? getVaultOwnerToken() : requireToken();
+          if (!vaultOwnerToken) {
+            if (options?.quiet) throw new Error("Unlock your vault to stop sharing.");
+            return;
+          }
 
           const promise = (async () => {
             await OneMarketplaceService.revokeRequest({ vaultOwnerToken, requestId });
             return "Access revoked.";
           })();
 
-          toast.promise(promise, {
+          if (!options?.quiet) toast.promise(promise, {
             id: actionKey,
             loading: "Revoking marketplace access...",
             success: (message) => `✅ ${message}`,
@@ -335,12 +339,13 @@ export function useMarketplaceConsentActions(
             emitComplete({ action: "revoke", requestId, scope });
           } catch (error) {
             console.error("[MarketplaceConsent] revoke failed:", error);
+            if (options?.quiet) throw new Error("Could not stop sharing. Try again.");
             throw error;
           }
         },
       );
     },
-    [emitComplete, requireToken, runWithLock],
+    [emitComplete, getVaultOwnerToken, requireToken, runWithLock],
   );
 
   return {

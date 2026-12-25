@@ -116,6 +116,7 @@ def test_android_release_supports_dark_stage_uat_and_production_fail_closed() ->
         "sha",
         "dry_run",
         "changes_not_sent_for_review",
+        "release_status",
         "notes",
     }
     assert inputs["backend_target"]["type"] == "choice"
@@ -126,11 +127,15 @@ def test_android_release_supports_dark_stage_uat_and_production_fail_closed() ->
     assert set(inputs["track"]["options"]) == {"internal", "internalsharing", "production"}
     assert inputs["changes_not_sent_for_review"]["type"] == "boolean"
     assert inputs["changes_not_sent_for_review"]["default"] is False
+    assert inputs["release_status"]["type"] == "choice"
+    assert inputs["release_status"]["default"] == "completed"
+    assert set(inputs["release_status"]["options"]) == {"completed", "draft"}
     assert workflow["permissions"]["checks"] == "read"
     assert workflow["env"]["PROD_GCP_PROJECT_ID"] == "hushh-pda"
     assert workflow["env"]["GCP_PROJECT_ID"] == "hushh-pda-uat"
     assert workflow["env"]["BACKEND_TARGET"] == "${{ inputs.backend_target || 'stage_dark' }}"
     assert workflow["env"]["TARGET_TRACK"] == "${{ inputs.track }}"
+    assert workflow["env"]["RELEASE_STATUS"] == "${{ inputs.release_status || 'completed' }}"
     assert workflow["jobs"]["ship"]["environment"] == {"name": "production", "deployment": False}
 
     steps = _steps(workflow, "ship")
@@ -279,7 +284,7 @@ def test_android_release_supports_dark_stage_uat_and_production_fail_closed() ->
     assert "github.event_name == 'workflow_dispatch'" in upload["if"]
     assert "inputs.dry_run != true" in upload["if"]
     assert upload["with"]["tracks"] == "${{ env.TARGET_TRACK }}"
-    assert upload["with"]["status"] == "completed"
+    assert upload["with"]["status"] == "${{ env.RELEASE_STATUS }}"
     assert upload["with"]["changesNotSentForReview"] == "${{ inputs.changes_not_sent_for_review }}"
     summary = _named(steps, "Publish job summary")
     assert "printf -- '- **Backend Target**: `%s`" in summary["run"]
@@ -328,6 +333,29 @@ def test_android_release_refuses_unsupported_tracks_and_non_prod_public_uploads(
             env={"BACKEND_TARGET": backend, "TARGET_TRACK": track, "DRY_RUN": dry_run},
         )
         assert result.returncode == 0, result.stderr
+    draft_internal = _run_step(
+        step,
+        cwd=tmp_path,
+        env={
+            "BACKEND_TARGET": "uat",
+            "TARGET_TRACK": "internal",
+            "DRY_RUN": "false",
+            "RELEASE_STATUS": "draft",
+        },
+    )
+    assert draft_internal.returncode == 0, draft_internal.stderr
+    draft_prod = _run_step(
+        step,
+        cwd=tmp_path,
+        env={
+            "BACKEND_TARGET": "production",
+            "TARGET_TRACK": "production",
+            "DRY_RUN": "false",
+            "RELEASE_STATUS": "draft",
+        },
+    )
+    assert draft_prod.returncode != 0
+    assert "Refusing draft release_status on public production track." in draft_prod.stderr
     for backend in ("stage_dark", "uat"):
         for dry_run in ("false", "", "TRUE"):
             result = _run_step(
@@ -358,6 +386,12 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
         _steps(_workflow("ship-android-playstore-v1.yml"), "ship"),
         "Materialize Android frontend contract",
     )
+    # Disable different production capabilities without leaking those choices into UAT.
+    switches = {
+        "ONE_MAIL_PROD_ENABLED": "false",
+        "ONE_CALENDAR_PROD_ENABLED": "true",
+        "ONE_MAIN_CHAT_LOCATION_PROD_ENABLED": "false",
+    }
     secrets = tmp_path / "secrets"
     secrets.mkdir()
     for name in (
@@ -390,6 +424,7 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
             step,
             cwd=tmp_path,
             env={
+                **switches,
                 "PATH": f"{gcloud.parent}:{os.environ['PATH']}",
                 "FAKE_SECRETS": str(secrets),
                 "BACKEND_TARGET": "uat",
@@ -410,6 +445,8 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
     assert "NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY=test-value\n" in exported
     assert "NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY=test-value\n" in exported
     assert "NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED=true\n" in exported
+    assert "NEXT_PUBLIC_ONE_MAIL_ENABLED=true\n" in exported
+    assert "NEXT_PUBLIC_ONE_CALENDAR_ENABLED=true\n" in exported
     assert "NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=true\n" in exported
 
     for refused in (
@@ -433,6 +470,7 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
             step,
             cwd=tmp_path,
             env={
+                **switches,
                 "BACKEND_TARGET": backend_target,
                 "PUPPY_ONE_UAT_ENABLED": "1",
                 "GCP_PROJECT_ID": "hushh-pda-uat",
@@ -466,7 +504,9 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
     assert "NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY=maps-browser\n" in stage_env
     assert "NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY=maps-android\n" in stage_env
     assert "NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED=true\n" in stage_env
-    assert "NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=true\n" in stage_env
+    assert "NEXT_PUBLIC_ONE_MAIL_ENABLED=false\n" in stage_env
+    assert "NEXT_PUBLIC_ONE_CALENDAR_ENABLED=true\n" in stage_env
+    assert "NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=false\n" in stage_env
 
     # Negative controls: stage_dark refuses live prod or UAT; production refuses stage or UAT.
     assert (
@@ -478,9 +518,12 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
         run_prod_lane("production", DARK_STAGE_BACKEND, "https://one.hussh.ai")[0].returncode != 0
     )
     assert run_prod_lane("production", UAT_BACKEND, "https://one.hussh.ai")[0].returncode != 0
-    assert (
-        run_prod_lane("production", PRODUCTION_BACKEND, "https://one.hussh.ai")[0].returncode == 0
-    )
+    switches.update(ONE_MAIL_PROD_ENABLED="true", ONE_CALENDAR_PROD_ENABLED="false")
+    live, live_env = run_prod_lane("production", PRODUCTION_BACKEND, "https://one.hussh.ai")
+    assert live.returncode == 0, live.stderr
+    assert "NEXT_PUBLIC_ONE_MAIL_ENABLED=true\n" in live_env
+    assert "NEXT_PUBLIC_ONE_CALENDAR_ENABLED=false\n" in live_env
+    assert "NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=false\n" in live_env
 
 
 def test_android_bundle_verifier_enforces_exact_selected_backend_target(tmp_path: Path) -> None:

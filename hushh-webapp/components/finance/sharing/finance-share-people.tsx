@@ -126,7 +126,7 @@ export function FinanceSharePeople({
                 {person.displayName}
               </button>
               {person.keyId && person.publicKeyJwk ? null : (
-                <small>Needs to unlock One first</small>
+                <small>Needs to unlock their vault first</small>
               )}
             </span>
           </label>

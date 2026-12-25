@@ -47,8 +47,6 @@ import { FilesEmptyTrash } from "./files-delete-forever";
 import { useFileTextSave } from "@/lib/files/use-file-text-save";
 import { useFilesContentSearch } from "@/lib/files/use-files-content-search";
 import { FilesSearchResults } from "./files-search-results";
-import { useFilesRecent } from "@/lib/files/use-files-recent";
-import { FilesRecent } from "./files-recent";
 import {
   classifyFileLinkFailure,
   isFileLinkId,
@@ -223,19 +221,12 @@ export function FilesWorkspace({
     entries,
     enabled: available && !trash && !inWikiFolder,
   });
-  const recentItems = useFilesRecent({
-    hosting,
-    owner: userId,
-    entries,
-    enabled: available && !trash && parent === "root",
-    includeWiki: memoryFormat === "v1",
-  });
   const switchFilesSection = useCallback((value: "files" | "wiki") => {
     setSelectMode(false);
     setSelectedIds(new Set());
     setTrash(false);
     setSelectedWikiPageFromSearch(null);
-    setFolders(value === "wiki" ? WIKI_FOLDERS : ROOT_FOLDERS);
+    setFolders(value === "wiki" ? [...WIKI_FOLDERS] : ROOT_FOLDERS);
   }, []);
 
   const load = useCallback(
@@ -449,7 +440,8 @@ export function FilesWorkspace({
 
   useBackLayer(
     ROUTES.ONE_FILES,
-    edit ? 2 : folders.length > 1 || trash ? 1 : 0,
+    // A link straight to the wiki folder leaves the way it came, not through the Files list.
+    edit ? 2 : (folders.length > 1 && !(routeFolder === "personal-wiki" && folders === WIKI_FOLDERS)) || trash ? 1 : 0,
     () => {
       if (busy) return true;
       if (edit) setEdit(null);
@@ -795,6 +787,7 @@ export function FilesWorkspace({
                   ariaLabel="Files sections navigation"
                   disabled={busy || Boolean(edit)}
                   value={inWikiFolder ? "wiki" : "files"}
+                  className="[&_[role=tab]]:text-one-label"
                   options={[
                     { value: "files", label: "Files" },
                     { value: "wiki", label: "Personal wiki" },
@@ -972,7 +965,7 @@ export function FilesWorkspace({
                       )}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[13px] font-semibold leading-4 text-foreground">
+                      <p className="truncate text-one-label font-semibold text-foreground">
                         {uploadDock.name}
                       </p>
                       <p className="mt-1 text-[11.5px] tabular-nums text-muted-foreground">
@@ -1136,16 +1129,6 @@ export function FilesWorkspace({
                     onCancel={() => setEdit(null)}
                   />
                 ) : null}
-                {parent === "root" && !trimmedQuery ? (
-                  <FilesRecent
-                    items={recentItems}
-                    onOpenFile={(entryItem) => openEntryRef.current(entryItem)}
-                    onOpenWiki={(page) => {
-                      setSelectedWikiPageFromSearch(page.pageId);
-                      setFolders(WIKI_FOLDERS);
-                    }}
-                  />
-                ) : null}
                 <FilesSearchResults
                   hits={contentHits}
                   shownIds={new Set(visibleEntries.map((item) => item.id))}
@@ -1164,7 +1147,7 @@ export function FilesWorkspace({
                         onClick={() => {
                           setSelectedWikiPageFromSearch(page.pageId);
                           setQuery("");
-                          setFolders(WIKI_FOLDERS);
+                          setFolders([...WIKI_FOLDERS]);
                         }}
                       >
                         <span className="flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
@@ -1285,7 +1268,7 @@ export function FilesWorkspace({
                   />
                 ) : null}
                 {!visibleEntries.length && !wikiSearchHits.length && !contentHits.length && !message && !loading ? (
-                  <p className="p-6 text-sm text-muted-foreground">
+                  <p className="p-6 text-one-body text-muted-foreground">
                     {query
                       ? "No matching files or wiki notes found."
                       : trash
@@ -1300,7 +1283,7 @@ export function FilesWorkspace({
                   data-testid="files-bulk-action-bar"
                   className="sticky bottom-[calc(var(--app-bottom-content-clearance,8rem)+0.5rem)] z-20 flex items-center justify-between gap-3 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-4 py-2.5 shadow-[0_8px_24px_-8px_rgba(15,23,42,0.16)]"
                 >
-                  <span className="text-[13px] font-semibold tabular-nums text-foreground">
+                  <span className="text-one-label font-semibold tabular-nums text-foreground">
                     {selectedIds.size} selected
                   </span>
                   <div className="flex items-center gap-2">

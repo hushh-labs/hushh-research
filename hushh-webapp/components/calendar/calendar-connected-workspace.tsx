@@ -18,6 +18,7 @@ import { CheckCircle, Lock, MoreHorizontal, Plus } from "@/components/icons";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { Button } from "@/components/ui/button";
@@ -404,7 +405,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
       <p className={presentationStyles.sectionLabel}>{availabilityFailure ? "Availability could not be checked." : "Calendar could not be loaded."}</p>
       <p className={`${presentationStyles.support} text-muted-foreground`}>{availabilityFailure && error instanceof GoogleCalendarError && error.reasonCode === "calendar_invalid_response" ? "Calendar information was incomplete or invalid. Try again." : error.message}</p>
       {error instanceof GoogleCalendarError && error.recovery !== "retry" ? (
-        <CalendarCompactAction disabled={busy} onClick={() => onConnect("manage", true)}>{error.recovery === "reconnect" ? "Reconnect Calendar" : "Allow Calendar access"}</CalendarCompactAction>
+        <CalendarCompactAction disabled={busy} onClick={() => onConnect("manage", true)}>{error.recovery === "reconnect" ? "Reconnect Google Calendar" : "Allow Calendar access"}</CalendarCompactAction>
       ) : availabilityFailure ? <div className="flex flex-wrap gap-2"><CalendarCompactAction disabled={availabilityLoading} onClick={() => void checkAvailability()}>Retry</CalendarCompactAction></div> : <p className={`${presentationStyles.support} text-muted-foreground`} role="status">Checking again automatically when connected.</p>}
     </div>
   );
@@ -444,7 +445,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
   const scheduleLoading = view === "today" ? eventsLoading : availabilityLoading;
   const reconnectRequired = [eventsError, availabilityError].some(error => error instanceof GoogleCalendarError && (error.recovery === "reconnect" || error.recovery === "connect"));
 
-  const calendarFooter = <div className="mx-auto flex w-full max-w-[420px] flex-col items-center gap-2 pt-4"><button type="button" disabled={busy || submitting} className={`${presentationStyles.utility} w-full px-3 text-destructive hover:text-destructive/80 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]`} onClick={onDisconnect}>Disconnect Calendar</button></div>;
+  const calendarFooter = <div className="mx-auto flex w-full max-w-[420px] flex-col items-center gap-2 pt-4"><button type="button" disabled={busy || submitting} className={`${presentationStyles.utility} w-full px-3 text-destructive hover:text-destructive/80 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]`} onClick={onDisconnect}>Disconnect Google Calendar</button></div>;
 
   return <AppPageShell width="agent" headerContentSpacing="compact" fitContent className={`relative isolate ${presentationStyles.scope}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: view === "today" ? eventsLoading ? "loading" : eventsError ? "error" : events?.length ? "loaded" : "empty-valid" : availabilityLoading ? "loading" : availabilityError ? "error" : availability ? availability.windows.length ? "loaded" : "empty-valid" : "unavailable-valid" }}>
     <div className={`${presentationStyles.workspace} mx-auto w-full space-y-[var(--page-header-section-gap)]`} data-calendar-workspace data-calendar-presentation>
@@ -458,7 +459,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
           <DropdownMenuItem onSelect={() => { settingsFromMenu.current = true; openSettings(); }}>Settings</DropdownMenuItem>
           <DropdownMenuItem disabled={scheduleLoading} onSelect={() => void (view === "free" ? checkAvailability() : loadEvents())}>Refresh Calendar</DropdownMenuItem>
           <DropdownMenuItem asChild><a href={providerUrl} target="_blank" rel="noopener noreferrer">Open Google Calendar</a></DropdownMenuItem>
-          <DropdownMenuItem onSelect={onDisconnect}>Disconnect Calendar</DropdownMenuItem>
+          <DropdownMenuItem onSelect={onDisconnect}>Disconnect Google Calendar</DropdownMenuItem>
         </DropdownMenuContent></DropdownMenu>
       </>} />
       {connectionNotice}
@@ -469,9 +470,9 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
           </div>
         </TopBarRouteExtension>
       </NativeCalendarReactOnly>
-      {tab === "invitations" ? <div role="tabpanel" id="top-shell-calendar-panel-invitations" aria-labelledby="top-shell-calendar-tab-invitations">
-        <BookingWorkspace key={userId + String(connectionRevision)} getIdToken={getIdToken} status={status} />
-        <CalendarInvitationsBoard userId={userId} accountEmail={status.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={onConnect} onSchedule={value => { setDate(value); setTab("schedule"); }} onBusyChange={setSubmitting} /></div> : tab !== "schedule" ? <div role="tabpanel" id="top-shell-calendar-panel-insights" aria-labelledby="top-shell-calendar-tab-insights"><CalendarInsights key={`${userId}:${calendarAccountKey}:${epoch}:${today}:${zone}`} userId={userId} account={status.accounts?.find(account => account.account_id === "default") || { account_id: "default", google_email: status.google_email || null, connected: status.connected, status: status.status, access_level: status.access_level ?? null, calendar_list_access: status.calendar_list_access ?? false, scope_csv: status.scope_csv }} today={today} zone={zone} connectionRevision={connectionRevision} getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAllowMeetingFiles={onAllowMeetingFiles} /></div> : <div role="tabpanel" id="top-shell-calendar-panel-schedule" className="space-y-3">
+      <SwipeViews tabSetId="calendar" options={MAIN_TABS} activeValue={tab} onSelectionChange={setTab}
+        disabled={submitting || busy} viewportMinHeight="fill" heightMode="active">
+      <>{tab === "schedule" ? <div className="space-y-3">
         <div className="py-1"><SegmentedTabs disabled={submitting || busy} variant="filter" ariaLabel="Schedule views" options={SCHEDULE_TABS} value={view} onValueChange={setView} /></div>
         <CalendarDateNavigation date={date} today={today} disabled={submitting || busy} onChange={setDate} todayRef={refreshButton} />
         {view === "today" ? <section aria-label="Today's events" aria-busy={eventsLoading} className="space-y-3">
@@ -502,7 +503,15 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
           <SurfaceCard className="shadow-none bg-[color:var(--app-card-surface-surface)]"><button type="button" onClick={() => onChat(calendarDaySearchRequest(date, zone, duration), undefined, undefined, undefined, { ownerId: userId, timeZone: zone })} className="flex min-h-[90px] w-full items-start gap-[14px] px-3 py-[14px] text-left sm:gap-[17px] sm:px-4 sm:py-[13px] focus-visible:rounded-[var(--app-card-radius-standard)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"><CalendarHelperIcon /><span><span className={`block ${presentationStyles.windowPrimary}`}>Need a different time?</span><span className={`mt-1 block ${presentationStyles.support} text-muted-foreground`}>Just ask One to find time, schedule a meeting or reschedule for you.</span></span></button></SurfaceCard>
         </section>}
 
-      </div>}
+      </div> : null}</>
+      <>{tab === "invitations" ? <>
+        <BookingWorkspace key={userId + String(connectionRevision)} getIdToken={getIdToken} status={status} />
+        <CalendarInvitationsBoard userId={userId} accountEmail={status.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={onConnect} onSchedule={value => { setDate(value); setTab("schedule"); }} onBusyChange={setSubmitting} />
+      </> : null}</>
+      <>{tab === "insights" ? (
+        <CalendarInsights key={`${userId}:${calendarAccountKey}:${epoch}:${today}:${zone}`} userId={userId} account={status.accounts?.find(account => account.account_id === "default") || { account_id: "default", google_email: status.google_email || null, connected: status.connected, status: status.status, access_level: status.access_level ?? null, calendar_list_access: status.calendar_list_access ?? false, scope_csv: status.scope_csv }} today={today} zone={zone} connectionRevision={connectionRevision} getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAllowMeetingFiles={onAllowMeetingFiles} />
+      ) : null}</>
+      </SwipeViews>
       {tab !== "insights" ? calendarFooter : null}
     </div>
     <Dialog modal open={settingsActive} onOpenChange={open => { if (!open && pendingExclusion) setPendingExclusion(null); else setSettingsOpen(open); }}>

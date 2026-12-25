@@ -47,6 +47,14 @@ name: Ship Android to Google Play Store
         required: false
         default: false
         type: boolean
+      release_status:
+        description: "Google Play release status (completed by default; draft is allowed on non-production tracks to stage a bundle and unlock Play Console policy declarations)"
+        required: false
+        default: completed
+        type: choice
+        options:
+          - completed
+          - draft
       notes:
         description: "Optional release notes / summary of changes"
         required: false
@@ -71,6 +79,7 @@ env:
   ANDROID_PACKAGE_NAME: com.hussh.app
   BACKEND_TARGET: ${{ inputs.backend_target || 'stage_dark' }}
   TARGET_TRACK: ${{ inputs.track }}
+  RELEASE_STATUS: ${{ inputs.release_status || 'completed' }}
   NODE_OPTIONS: --max-old-space-size=8192
 
 concurrency:
@@ -106,6 +115,10 @@ jobs:
       name: production
       deployment: false
     timeout-minutes: 50
+    outputs:
+      play_upload: ${{ steps.play_upload.outcome }}
+      version_name: ${{ steps.versioning.outputs.version_name }}
+      version_code: ${{ steps.versioning.outputs.next_version_code }}
 
     steps:
       - name: Require current-attempt deployment security
@@ -133,8 +146,17 @@ jobs:
             internal|internalsharing|production) ;;
             *) echo "Refusing unsupported Google Play track." >&2; exit 1 ;;
           esac
+          EFFECTIVE_RELEASE_STATUS="${RELEASE_STATUS:-completed}"
+          case "$EFFECTIVE_RELEASE_STATUS" in
+            completed|draft) ;;
+            *) echo "Refusing unsupported Google Play release_status '${EFFECTIVE_RELEASE_STATUS}'." >&2; exit 1 ;;
+          esac
           if [ "$TARGET_TRACK" = "production" ] && [ "${DRY_RUN:-false}" != "true" ] && [ "$BACKEND_TARGET" != "production" ]; then
             echo "Public Android upload is blocked unless backend_target=production (got backend_target=${BACKEND_TARGET}). Verify production routing and customer data transition first." >&2
+            exit 1
+          fi
+          if [ "$TARGET_TRACK" = "production" ] && [ "${DRY_RUN:-false}" != "true" ] && [ "$EFFECTIVE_RELEASE_STATUS" = "draft" ]; then
+            echo "Refusing draft release_status on public production track." >&2
             exit 1
           fi
 
@@ -492,6 +514,9 @@ jobs:
       - name: Materialize Android frontend contract
         shell: bash
         env:
+          ONE_MAIL_PROD_ENABLED: "${{ (vars.ONE_MAIL_PROD_ENABLED == '' || vars.ONE_MAIL_PROD_ENABLED == 'true' || vars.ONE_MAIL_PROD_ENABLED == '1') && 'true' || 'false' }}"
+          ONE_CALENDAR_PROD_ENABLED: "${{ (vars.ONE_CALENDAR_PROD_ENABLED == '' || vars.ONE_CALENDAR_PROD_ENABLED == 'true' || vars.ONE_CALENDAR_PROD_ENABLED == '1') && 'true' || 'false' }}"
+          ONE_MAIN_CHAT_LOCATION_PROD_ENABLED: "${{ (vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == '' || vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == 'true' || vars.ONE_MAIN_CHAT_LOCATION_PROD_ENABLED == '1') && 'true' || 'false' }}"
           PUPPY_ONE_PRODUCTION_ENABLED: "${{ vars.PUPPY_ONE_PRODUCTION_ENABLED == '1' && '1' || '0' }}"
           PUPPY_ONE_UAT_ENABLED: "${{ vars.PUPPY_ONE_UAT_ENABLED == '1' && '1' || '0' }}"
         run: |
@@ -534,6 +559,9 @@ jobs:
             GOOGLE_ANDROID_CONNECTOR="${PROD_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID:-}"
             RUNTIME_PROFILE="prod"
             APP_ENV="production"
+            ONE_MAIL_ENABLED="${ONE_MAIL_PROD_ENABLED:-true}"
+            ONE_CALENDAR_ENABLED="${ONE_CALENDAR_PROD_ENABLED:-true}"
+            ONE_MAIN_CHAT_LOCATION_ENABLED="${ONE_MAIN_CHAT_LOCATION_PROD_ENABLED:-true}"
             PUPPY_ONE_ENABLED="${PUPPY_ONE_PRODUCTION_ENABLED:-0}"
             PASSKEY_RP_ID="one.hushh.ai"
           else
@@ -558,6 +586,9 @@ jobs:
             fi
             RUNTIME_PROFILE="uat"
             APP_ENV="uat"
+            ONE_MAIL_ENABLED="true"
+            ONE_CALENDAR_ENABLED="true"
+            ONE_MAIN_CHAT_LOCATION_ENABLED="true"
             PUPPY_ONE_ENABLED="${PUPPY_ONE_UAT_ENABLED:-0}"
             PASSKEY_RP_ID="uat.one.hushh.ai"
           fi
@@ -635,7 +666,9 @@ jobs:
           put NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY "$MAPS_BROWSER_KEY"
           put NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY "$MAPS_ANDROID_KEY"
           put NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED "true"
-          put NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED "true"
+          put NEXT_PUBLIC_ONE_MAIL_ENABLED "$ONE_MAIL_ENABLED"
+          put NEXT_PUBLIC_ONE_CALENDAR_ENABLED "$ONE_CALENDAR_ENABLED"
+          put NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED "$ONE_MAIN_CHAT_LOCATION_ENABLED"
           put NEXT_PUBLIC_OBSERVABILITY_ENABLED "true"
           put NEXT_PUBLIC_OBSERVABILITY_DEBUG "false"
           put NEXT_PUBLIC_OBSERVABILITY_SAMPLE_RATE "1"
@@ -944,7 +977,7 @@ jobs:
           packageName: ${{ env.ANDROID_PACKAGE_NAME }}
           releaseFiles: hushh-webapp/android/app/build/outputs/bundle/release/app-release.aab
           tracks: ${{ env.TARGET_TRACK }}
-          status: completed
+          status: ${{ env.RELEASE_STATUS }}
           changesNotSentForReview: ${{ inputs.changes_not_sent_for_review }}
 
       - name: Publish job summary
@@ -963,6 +996,7 @@ jobs:
             printf '## Hushh One Android Play Store Ship\n\n'
             printf -- '- **Backend Target**: `%s`\n' "$BACKEND_TARGET"
             printf -- '- **Target Track**: `%s`\n' "$TARGET_TRACK"
+            printf -- '- **Release Status**: `%s`\n' "$RELEASE_STATUS"
             printf -- '- **Changes Not Sent For Review**: `%s`\n' "${CHANGES_NOT_SENT:-false}"
             printf -- '- **Version Name**: `%s` (Release Clock: `UTC`)\n' "${VERSION_NAME:-unknown}"
             printf -- '- **Version Code**: `%s`\n' "$VERSION_CODE"
@@ -976,3 +1010,17 @@ jobs:
             fi
             printf -- '- **Play Console**: [Google Play Console Releases](https://play.google.com/console)\n'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  release-control-center:
+    name: Sync Release Control Center
+    needs: ship
+    if: always()
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/release-control-center-sync.yml
+    with:
+      play_track: ${{ needs.ship.outputs.play_upload == 'success' && inputs.track || '' }}
+      play_version: ${{ needs.ship.outputs.play_upload == 'success' && needs.ship.outputs.version_name || '' }}
+      play_version_code: ${{ needs.ship.outputs.play_upload == 'success' && needs.ship.outputs.version_code || '' }}

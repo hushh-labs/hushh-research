@@ -9,6 +9,7 @@ from contextlib import nullcontext
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 from ag_ui.core import RunFinishedEvent, TextMessageContentEvent
@@ -1308,6 +1309,12 @@ def test_saved_goal_workspace_is_an_owner_review_offer_only(monkeypatch):
     assert review_saved_goal_workspace(**workspace, tool_context=context) == offer
 
 
+def _only_card(event: Event) -> dict:
+    """The one card an event sent. One that cannot be read says so instead of vanishing."""
+    [part] = json.loads(encode_native_chat_output(event)[6:])["content"]["parts"]
+    return part["functionResponse"]["response"]
+
+
 def test_dev_goal_question_survives_native_chat_projection(monkeypatch):
     from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
     from hushh_mcp.one_adk.goal_plan_proposal import (
@@ -1357,7 +1364,10 @@ def test_dev_goal_question_survives_native_chat_projection(monkeypatch):
         **question,
         "answers": ["I own support coverage.", " I own support coverage. "],
     }
-    assert project({**draft, "clarification": invalid_question}) == b""
+    # A card that was offered but cannot be read says so. Silence left words pointing at nothing.
+    unavailable = {"status": "card_unavailable"}
+    lost = json.loads(project({**draft, "clarification": invalid_question})[6:])
+    assert lost["content"]["parts"][0]["functionResponse"]["response"] == unavailable
     approaches = [
         {"label": "Write", "tradeoff": "Prepare alone first.", "steps": ["Draft recommendation"]},
         {"label": "Interview", "tradeoff": "Gather firsthand input.", "steps": ["Talk to support"]},
@@ -1373,16 +1383,16 @@ def test_dev_goal_question_survives_native_chat_projection(monkeypatch):
         json.loads(project(choice)[6:])["content"]["parts"][0]["functionResponse"]["response"]
         == choice
     )
-    assert (
-        project({**choice, "approaches": [*approaches, {**approaches[-1], "label": "Repeat"}]})
-        == b""
-    )
+    repeated = [*approaches, {**approaches[-1], "label": "Repeat"}]
+    lost = json.loads(project({**choice, "approaches": repeated})[6:])
+    assert lost["content"]["parts"][0]["functionResponse"]["response"] == unavailable
 
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     assert propose_goal_plan(*args[:2], [], approaches=approaches, tool_context=context) == {
         "status": "invalid_proposal"
     }
-    assert project(choice) == b""
+    lost = json.loads(project(choice)[6:])
+    assert lost["content"]["parts"][0]["functionResponse"]["response"] == unavailable
     assert not goal_conversation_instruction(state.get)
     assert propose_goal_plan(*args, tool_context=context, clarification=question) == {
         "status": "invalid_proposal"
@@ -1442,12 +1452,12 @@ def test_native_goal_plan_projects_only_valid_review_fields():
     }
     source = event({"result": tampered})
     projected = json.loads(encode_native_chat_output(source)[6:])
-    assert projected["content"]["parts"] == [
-        {"functionResponse": {"name": GOAL_PLAN_TOOL, "response": proposal}}
-    ]
-    assert encode_native_chat_output(event({**proposal, "steps": [""]})) == b""
-    assert encode_native_chat_output(event({**proposal, "target_date": "2027-02-29"})) == b""
-    assert encode_native_chat_output(event({**proposal, "approaches": []})) == b""
+    [part] = projected["content"]["parts"]
+    card = part["functionResponse"]
+    assert UUID(card.pop("id")).version == 5
+    assert card == {"name": GOAL_PLAN_TOOL, "response": proposal}
+    for broken in ({"steps": [""]}, {"target_date": "2027-02-29"}, {"approaches": []}):
+        assert _only_card(event({**proposal, **broken})) == {"status": "card_unavailable"}
     assert encode_native_chat_output(source.model_copy(update={"partial": True})) == b""
 
 
@@ -1470,14 +1480,13 @@ def test_native_file_schedule_projects_only_settled_review_fields():
 
     source = event({"result": {**proposal, "file_id": "untrusted", "authorization": "untrusted"}})
     projected = json.loads(encode_native_chat_output(source)[6:])
-    assert projected["content"]["parts"] == [
-        {"functionResponse": {"name": FILE_SCHEDULE_TOOL, "response": proposal}}
-    ]
+    [part] = projected["content"]["parts"]
+    card = part["functionResponse"]
+    assert UUID(card.pop("id")).version == 5
+    assert card == {"name": FILE_SCHEDULE_TOOL, "response": proposal}
     assert encode_native_chat_output(source.model_copy(update={"partial": True})) == b""
-    assert (
-        encode_native_chat_output(event({**proposal, "run_at": "2026-02-30T10:30:00+00:00"})) == b""
-    )
-    assert encode_native_chat_output(event({**proposal, "repeat": "hourly"})) == b""
+    for broken in ({"run_at": "2026-02-30T10:30:00+00:00"}, {"repeat": "hourly"}):
+        assert _only_card(event({**proposal, **broken})) == {"status": "card_unavailable"}
 
 
 @pytest.mark.parametrize("location_chat_review", [False, True])

@@ -25,6 +25,7 @@ import re
 from typing import Any, cast
 
 from hushh_mcp.onboarding_contract import SETUP_CAPABILITY_IDS
+from hushh_mcp.one_adk.approval_policy import ALWAYS_ALLOW_CATEGORIES
 from hushh_mcp.services.action_gateway import (
     AVAILABLE_ACTION_IDS_CAP,
     get_action_gateway_action,
@@ -268,6 +269,8 @@ def sanitize_agent_context(payload: dict[str, Any]) -> dict[str, Any]:
             or f"{revisions.get('route', '')}:{revisions.get('ui', '')}",
             "signed_in": payload.get("signed_in") is True or auth.get("signed_in") is True,
             "persona": payload.get("persona") or persona.get("active"),
+            "investor_persona": payload.get("investor_persona")
+            or snapshot_map.get("investor_persona"),
             "voice_state": payload.get("voice_state") or voice.get("state"),
             "available_action_ids": payload.get("available_action_ids")
             or snapshot_map.get("available_action_ids"),
@@ -421,6 +424,12 @@ def sanitize_agent_context(payload: dict[str, Any]) -> dict[str, Any]:
         "context_revision": bounded_text(payload.get("context_revision"), 128) or None,
         "signed_in": payload.get("signed_in") is True,
         "persona": bounded_text(payload.get("persona")),
+        **(
+            {"investor_persona": investor_persona}
+            if (investor_persona := bounded_text(payload.get("investor_persona"), 24).lower())
+            in {"careful", "balanced", "growth", "conservative", "moderate", "aggressive"}
+            else {}
+        ),
         "voice_state": bounded_text(payload.get("voice_state"), 32),
         "available_action_ids": submitted_action_ids,
         # Everything this route may run, unbounded by the prompt budget. See
@@ -740,9 +749,18 @@ def sanitize_voice_settings(value: Any) -> dict[str, Any]:
     domain gate, _directive_flags' tap-confirmation gate) independently
     re-derive their own decision from these same bounded values, never from
     payload passed straight through.
+
+    ``always_allow`` is the one field that can remove a question. It is held to the kinds of
+    request that may ever be allowed every time, and approval_policy checks each action again.
     """
     payload = value if isinstance(value, dict) else {}
+    allowed = [
+        kind
+        for kind in bounded_text_list(payload.get("always_allow"), AGENT_MODULE_CAP)
+        if kind in ALWAYS_ALLOW_CATEGORIES
+    ]
     return {
+        **({"always_allow": allowed} if allowed else {}),
         "voice_enabled": payload.get("voice_enabled") is not False,
         "require_tap_confirmation": payload.get("require_tap_confirmation") is True,
         "disabled_domains": [

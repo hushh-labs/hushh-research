@@ -4,8 +4,10 @@ import { boundedAgentEvents } from "../services/agent-event-boundary";
 import { parseMainLocationProposal, type MainLocationProposal } from "../agent/main-chat-location-contract";
 import { readFileScheduleProposal, type FileScheduleProposal } from "../agent/file-schedule-proposal";
 import { readPodScheduleControl, readPodScheduleProposal, type PodScheduleReview } from "../agent/pod-schedule-proposal";
-import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "../agent/follow-up-suggestions";
+import { FILE_OFFER_TOOL_NAME, isFileOffer } from "../agent/file-offer";
+import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions, type NextAction } from "../agent/follow-up-suggestions";
 import { readGoalChatProposal, type GoalChatProposal } from "../goals/goal-plan-proposal";
+import { readActionCardId } from "../agent/chat-action-cards";
 import { RECEIPT_FUNCTIONS, type ReceiptFunction } from "../mail/receipt-analysis";
 import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 
@@ -22,12 +24,16 @@ const MAIL_DRAFT_TOOLS = new Set([
   "open_gmail_reply_draft",
   "open_gmail_forward_draft",
   "open_gmail_information_request_reply",
+  "gmail_manage_drafts",
 ]);
+// "draft_opened" opens the card. The others say that draft was sent, or saved in Gmail, by typing.
+const MAIL_DRAFT_STATUSES = new Set(["draft_opened", "sent", "already_sent", "outcome_unknown", "draft_saved"]);
 export type NativeMailDraftToolName =
   | "open_gmail_email_draft"
   | "open_gmail_reply_draft"
   | "open_gmail_forward_draft"
-  | "open_gmail_information_request_reply";
+  | "open_gmail_information_request_reply"
+  | "gmail_manage_drafts";
 export type NativeMailDraftToolEvent = {
   id: string;
   callId: string;
@@ -82,25 +88,39 @@ export type NativeAdkTurnOutput = {
   /** The runner has closed, but session persistence can still fail. */
   settling?: boolean;
   errorCode?: NativeErrorCode;
+  /** The stream closed after settled text without saying the turn was done. */
+  endedEarly?: true;
   sessionId?: string;
+  /** Names this one run, so a reader that rejoins knows the turn is its own. */
+  turnId?: string;
   serverMessageId?: string;
   activity?: string[];
+  openToolCalls?: string[];
+  /** A tool has run and the text that answers with its result has not settled yet. */
+  awaitingAnswer?: boolean;
   locationChatProposal?: MainLocationProposal;
   locationChatProposals?: MainLocationProposal[];
   goalPlanProposal?: GoalChatProposal;
   fileScheduleProposal?: FileScheduleProposal;
   podScheduleProposal?: PodScheduleReview;
+  /** The server's own id for each proposal, so it is saved once and restores as itself. */
+  goalCardId?: string;
+  scheduleCardId?: string;
+  /** One offered a card of this kind that could not be read. */
+  unreadableCards?: ReadonlySet<"goal" | "schedule">;
   structuredToolResponses?: Array<{
     id: string;
     toolName: string;
     response: Record<string, unknown>;
   }>;
   emailDraftEvents?: NativeMailDraftToolEvent[];
-  followUps?: string[];
+  followUps?: NextAction[];
+  /** The person asked for a file, so this answer offers one. */
+  fileOffered?: true;
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
   plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
   /** Every read this turn asked for: reads asked for together can share one update. */
-  receiptContexts?: Array<{ requestId: string; tool: ReceiptFunction | typeof ACCOUNT_CONTEXT_TOOL; request: unknown }>;
+  receiptContexts?: Array<{ requestId: string; tool: ReceiptFunction | typeof ACCOUNT_CONTEXT_TOOL; request: unknown; inboxReceipts?: true }>;
 };
 
 export function createNativeAdkTurnOutput(): NativeAdkTurnOutput {
@@ -152,9 +172,13 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   let goalPlanProposal = output.goalPlanProposal;
   let fileScheduleProposal = output.fileScheduleProposal;
   let podScheduleProposal = output.podScheduleProposal;
+  let goalCardId = output.goalCardId;
+  let scheduleCardId = output.scheduleCardId;
+  let unreadableCards = output.unreadableCards;
   let structuredToolResponses = output.structuredToolResponses;
   let emailDraftEvents = output.emailDraftEvents;
   let followUps = output.followUps;
+  let fileOffered = output.fileOffered;
   const rawEventId = typeof event.id === "string" && /^[A-Za-z0-9_.:-]{1,160}$/.test(event.id)
     ? event.id : "native";
   let partIdx = 0;
@@ -165,13 +189,17 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
       followUps = parseFollowUpSuggestions(response.response) ?? followUps;
       continue;
     }
+    if (response?.name === FILE_OFFER_TOOL_NAME) {
+      if (isFileOffer(response.response)) fileOffered = true;
+      continue;
+    }
     if (
       output.sessionId &&
       typeof response?.name === "string" &&
       MAIL_DRAFT_TOOLS.has(response.name)
     ) {
       const payload = object(response.response);
-      if (payload && payload.status === "draft_opened") {
+      if (payload && MAIL_DRAFT_STATUSES.has(String(payload.status))) {
         const toolName = response.name as NativeMailDraftToolName;
         const entryId = `${rawEventId}:${toolName}:${partIdx}`;
         const callId =
@@ -210,21 +238,30 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
       // The agent can refine a draft after a lookup. Keep the first action's
       // kind fixed and never replace a saved-item review with a different action.
       const candidate = readGoalChatProposal(response.name, response.response);
-      if (!goalPlanProposal && candidate) {
+      if (!candidate) {
+        unreadableCards = new Set([...(unreadableCards ?? []), "goal"]);
+      } else if (!goalPlanProposal || (!("workspace" in goalPlanProposal) && !("workspace" in candidate) &&
+        (candidate.clarification || candidate.steps?.length))) {
         goalPlanProposal = candidate;
-      } else if (goalPlanProposal && !("workspace" in goalPlanProposal) && candidate && !("workspace" in candidate) &&
-        (candidate.clarification || candidate.steps?.length)) {
-        goalPlanProposal = candidate;
+        goalCardId = readActionCardId(response.id);
       }
       continue;
     }
     if (output.sessionId && (response?.name === "propose_pod_schedule" || response?.name === "review_pod_schedule_control")) {
       const readProposal = response.name === "review_pod_schedule_control" ? readPodScheduleControl : readPodScheduleProposal;
-      podScheduleProposal ??= readProposal(response.response) ?? undefined;
+      if (!podScheduleProposal) {
+        podScheduleProposal = readProposal(response.response) ?? undefined;
+        if (podScheduleProposal) scheduleCardId = readActionCardId(response.id);
+        else unreadableCards = new Set([...(unreadableCards ?? []), "schedule"]);
+      }
       continue;
     }
     if (output.sessionId && response?.name === "propose_file_schedule") {
-      fileScheduleProposal ??= readFileScheduleProposal(response.name, response.response) ?? undefined;
+      if (!fileScheduleProposal) {
+        fileScheduleProposal = readFileScheduleProposal(response.name, response.response) ?? undefined;
+        if (fileScheduleProposal) scheduleCardId = readActionCardId(response.id);
+        else unreadableCards = new Set([...(unreadableCards ?? []), "schedule"]);
+      }
       continue;
     }
     if (locationChatReview && output.sessionId && response?.name === "propose_location_action") {
@@ -248,8 +285,10 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
       locationChatProposals === output.locationChatProposals &&
       goalPlanProposal === output.goalPlanProposal && fileScheduleProposal === output.fileScheduleProposal &&
       podScheduleProposal === output.podScheduleProposal &&
+      unreadableCards === output.unreadableCards &&
       structuredToolResponses === output.structuredToolResponses &&
       emailDraftEvents === output.emailDraftEvents &&
+      fileOffered === output.fileOffered &&
       followUps === output.followUps) return output;
   const next = {
     ...output,
@@ -259,9 +298,13 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     goalPlanProposal,
     fileScheduleProposal,
     podScheduleProposal,
+    ...(goalCardId ? { goalCardId } : {}),
+    ...(scheduleCardId ? { scheduleCardId } : {}),
+    ...(unreadableCards ? { unreadableCards } : {}),
     structuredToolResponses,
     emailDraftEvents,
     followUps,
+    ...(fileOffered ? { fileOffered } : {}),
   };
   if (!text) return next;
   // ADK's settled text is the aggregate from the model call. Replace its
@@ -315,7 +358,13 @@ export function consumeNativeAdkFrames(
       continue;
     }
     if (event === "message") {
-      next = applyNativeAdkEvent(next, value, locationChatReview);
+      const applied = applyNativeAdkEvent(next, value, locationChatReview);
+      // The model step that calls a tool repeats its own text, so only text that
+      // settles with no tool open is the answer.
+      next = applied.awaitingAnswer && !applied.openToolCalls?.length &&
+        applied.settledText !== next.settledText
+        ? { ...applied, awaitingAnswer: false }
+        : applied;
       continue;
     }
     const payload = object(value);
@@ -330,9 +379,18 @@ export function consumeNativeAdkFrames(
       if (directive) onClientDirective?.(directive, next.sessionId);
       continue;
     }
+    if (event === "activity" && typeof payload.callId === "string" &&
+        (payload.phase === "start" || payload.phase === "result")) {
+      const open = (next.openToolCalls ?? []).filter(id => id !== payload.callId);
+      next = payload.phase === "start"
+        ? { ...next, openToolCalls: [...open, payload.callId], awaitingAnswer: true }
+        : { ...next, openToolCalls: open };
+    }
     if (event === "start" && !next.sessionId && typeof payload.sessionId === "string" &&
         /^[A-Za-z0-9_.:-]{1,200}$/.test(payload.sessionId)) {
-      next = { ...next, sessionId: payload.sessionId };
+      const turnId = typeof payload.turnId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(payload.turnId)
+        ? payload.turnId : undefined;
+      next = { ...next, sessionId: payload.sessionId, ...(turnId ? { turnId } : {}) };
     } else if (event === "activity" && typeof payload.label === "string" &&
         /^[A-Za-z0-9_. -]{1,80}$/.test(payload.label) && (next.activity?.length ?? 0) < 32) {
       next = { ...next, activity: [...(next.activity ?? []), payload.label] };
@@ -359,6 +417,7 @@ export function consumeNativeAdkFrames(
         requestId: payload.requestId,
         tool: payload.tool as ReceiptFunction | typeof ACCOUNT_CONTEXT_TOOL,
         request: payload.request,
+        ...(payload.inboxReceipts === true ? { inboxReceipts: true as const } : {}),
       }] };
     } else if (event === "settling" && next.sessionId && next.serverMessageId &&
         payload.messageId === next.serverMessageId && Object.keys(payload).length === 1 &&
@@ -433,11 +492,12 @@ export async function readNativeAdkTurn(
       const hasSettledAnswer =
         Boolean(output.sessionId) &&
         !output.partialText &&
+        (!output.awaitingAnswer || output.settling === true) &&
         (output.settledText.trim().length > 0 ||
           output.surfaces.size > 0 ||
           output.settling === true);
       if (hasSettledAnswer) {
-        output = { ...output, settling: false, status: "complete" };
+        output = { ...output, settling: false, status: "complete", endedEarly: true };
         onOutput(output);
         return output;
       }

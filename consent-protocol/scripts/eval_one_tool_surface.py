@@ -47,7 +47,7 @@ import subprocess
 import sys
 import time
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -97,6 +97,9 @@ class Observation:
     loaded: list[str] = field(default_factory=list)
     steps: int = 1
     prompt_tokens: int | None = None
+    #: The graded call's arguments and, without one, the answer. Synthetic data only.
+    args: dict[str, Any] = field(default_factory=dict)
+    text: str = ""
 
 
 def load_cases(path: Path = DEFAULT_CASES_PATH) -> list[SurfaceCase]:
@@ -330,12 +333,17 @@ def make_probe(*, model: str, thinking_level: str | None) -> Any:
         prompt: str,
         declarations_for: Any,
         state: dict[str, Any],
+        reply_to: Callable[[str], dict[str, Any] | None] = lambda _name: None,
+        max_steps: int = MAX_LOAD_STEPS,
     ) -> Observation:
-        """Run model steps until the first tool that is not a loading step."""
+        """Run model steps until the first tool that is not a loading step.
+
+        ``reply_to`` gives a canned result for a tool the case follows past.
+        """
         context = SimpleNamespace(state=state)
         contents = [user_turn(tail, prompt)]
         observation = Observation(label=None, steps=0)
-        for _step in range(MAX_LOAD_STEPS):
+        for _step in range(max_steps):
             response = generate(instruction, contents, declarations_for(state, contents))
             observation.steps += 1
             if observation.prompt_tokens is None:
@@ -343,14 +351,23 @@ def make_probe(*, model: str, thinking_level: str | None) -> Any:
                 observation.prompt_tokens = getattr(usage, "prompt_token_count", None)
             first_tool_from_response(response)  # same completion validation as v1
             calls = _calls(response)
-            graded = [call for call in calls if call.name not in LOADING_TOOLS]
+            graded = [
+                call
+                for call in calls
+                if call.name not in LOADING_TOOLS and reply_to(call.name) is None
+            ]
             if graded or not calls:
                 observation.label = _label(graded[0]) if graded else None
+                observation.args = dict(graded[0].args or {}) if graded else {}
+                parts = response.candidates[0].content.parts or []
+                observation.text = "".join(
+                    part.text for part in parts if part.text and not part.thought
+                )
                 return observation
             contents.append(response.candidates[0].content)
             replies = []
             for call in calls:
-                result = loading_reply(call, context)
+                result = reply_to(call.name) or loading_reply(call, context)
                 observation.loaded.extend(
                     result.get("loaded")
                     or ([f"skill:{result['skill_name']}"] if "skill_name" in result else [])
@@ -370,7 +387,12 @@ def make_probe(*, model: str, thinking_level: str | None) -> Any:
         return follow(instruction, tail, prompt, lambda _state, _contents: declarations, {})
 
     def after(
-        instruction: str, tail: str, prompt: str, candidates: list[Any], in_use: Sequence[str]
+        instruction: str,
+        tail: str,
+        prompt: str,
+        candidates: list[Any],
+        in_use: Sequence[str],
+        **following: Any,
     ) -> Observation:
         state: dict[str, Any] = {}
         if in_use:
@@ -380,7 +402,7 @@ def make_probe(*, model: str, thinking_level: str | None) -> Any:
             # The production rule: stored families, then history, then continuation.
             return scoped(candidates, active_tool_families(current, contents))
 
-        return follow(instruction, tail, prompt, declarations_for, state)
+        return follow(instruction, tail, prompt, declarations_for, state, **following)
 
     return before, after
 

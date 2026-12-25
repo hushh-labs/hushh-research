@@ -128,3 +128,11 @@ describe("rebaseReferralLinkToAppOrigin", () => {
     ).toBe("https://one.hushh.ai/r/abc123");
   });
 });
+
+it.each(["one.hushh.si", "one.hushh.ai", "one.hussh.ai"])("canonicalizes only newly shared referral links on %s", host => {
+  setWindowOrigin(`https://${host}`);
+  expect(resolveShareableAppOrigin()).toBe(`https://${host}`);
+  expect(rebaseReferralLinkToAppOrigin("/r/abc?x=a%2Bb#invite")).toBe("https://one.hussh.si/r/abc?x=a%2Bb#invite");
+  const callback = `https://${host}/one/profile/google/oauth/return?code=x`;
+  expect(rebaseReferralLinkToAppOrigin(callback)).toBe(callback);
+});

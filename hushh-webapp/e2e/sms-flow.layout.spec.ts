@@ -29,6 +29,17 @@ test.beforeAll(async () => {
     logLevel: "error",
     plugins: [
       {
+        // This web-only fixture does not initialize native presentation or auth.
+        name: "sms-web-presentation-boundary",
+        enforce: "pre",
+        resolveId(id) {
+          if (/(?:^|\/)native-location-workspace(?:\.tsx)?$/.test(id.replaceAll("\\", "/"))) return "\0sms-web-presentation";
+        },
+        load(id) {
+          if (id === "\0sms-web-presentation") return "export const NativeLocationLayer = ({children}) => children; export const useNativeLocationEnabled = () => false;";
+        },
+      },
+      {
         name: "fixture-css-candidates",
         transform(source, id) {
           if (!id.includes("node_modules") && /\.[tj]sx?$/.test(id)) {
@@ -275,6 +286,44 @@ for (const dark of [false, true]) {
       expect(measured.status).toMatchObject({ size: "13px", line: "18px", weight: "600" });
       expect(measured.sms).toMatchObject({ size: "28px", line: "36px", weight: "600" });
       for (const role of Object.values(measured)) expect(role.family).toContain("Google Sans Flex");
+    });
+  }
+}
+
+for (const dark of [false, true]) {
+  for (const width of [390, 1280]) {
+    test(`large SMS Circle summaries fit at ${width}px ${dark ? "dark" : "light"}`, async ({ page }, testInfo) => {
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await page.setViewportSize({ width, height: 900 });
+      await page.setContent(`<html class="${dark ? "dark" : ""}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}body{margin:0;padding:16px;background:var(--background);color:var(--foreground)}#root{max-width:760px;margin:auto}</style></head><body data-recipient-count="20" data-dispatch-status="sent"><div id="root"></div></body></html>`);
+      await mountBrowserFixtureModule(page, script);
+      await awaitProductFont(page);
+      expect(errors).toEqual([]);
+      const summary = page.getByTestId("sos-recipient-summary");
+      await expect(summary).toHaveText("Your SMS circle will receive an alert");
+      const edit = page.getByRole("button", { name: "Edit emergency contacts" });
+      const geometry = await summary.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return { right: box.right, height: box.height, line: parseFloat(getComputedStyle(node).lineHeight), overflow: document.documentElement.scrollWidth - innerWidth };
+      });
+      expect(geometry.overflow).toBeLessThanOrEqual(1);
+      expect(geometry.height).toBeLessThanOrEqual(3 * geometry.line);
+      expect(await edit.evaluate(node => node.getBoundingClientRect().left)).toBeGreaterThanOrEqual(geometry.right);
+      await edit.click();
+      await expect(page.locator("body")).toHaveAttribute("data-edited-contacts", "true");
+      await expect(page.getByText("Alert Contact 1 and 19 more with your live location.", { exact: true })).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("sms-recipient-summary.png"), fullPage: true });
+      // The fixture uses local callbacks only; no emergency alert is sent.
+      const hold = page.getByRole("button", { name: /Press and hold for two seconds/ });
+      await hold.focus();
+      await page.keyboard.down("Space");
+      await expect(page.locator("body")).toHaveAttribute("data-sent-count", "1", { timeout: 4_000 });
+      await page.keyboard.up("Space");
+      await expect(page.getByTestId("sos-status-label")).toHaveText("SMS alert sent to Contact 1 and 19 more.");
+      await page.getByRole("button", { name: "Stop SMS alert" }).click();
+      await expect(page.getByRole("alertdialog")).toHaveAccessibleName("Stop SMS alert and stop sharing location with Contact 1 and 19 more?");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     });
   }
 }

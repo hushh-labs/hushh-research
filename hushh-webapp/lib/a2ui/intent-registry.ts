@@ -230,7 +230,7 @@ export function formatCalendarConfirmationMessage(
   const calendarAction =
     typeof result.action === "string" && result.action.trim()
       ? result.action.trim().toLowerCase()
-      : stringDataField(surface, "calendarAction").trim().toLowerCase() || "create";
+      : stringDataField(surface, "calendarAction").trim().toLowerCase();
   const event =
     result.event && typeof result.event === "object" && !Array.isArray(result.event)
       ? (result.event as Record<string, unknown>)
@@ -252,6 +252,9 @@ export function formatCalendarConfirmationMessage(
     if (title && when) return `Rescheduled calendar event: ${title} to ${when}.`;
     if (title) return `Rescheduled calendar event: ${title}.`;
     return "Calendar event rescheduled.";
+  }
+  if (!calendarAction) {
+    return title ? `Calendar change confirmed: ${title}.` : "Calendar change confirmed.";
   }
   if (title && when) return `Added to your calendar: ${title} on ${when}.`;
   if (title) return `Added to your calendar: ${title}.`;
@@ -1160,6 +1163,56 @@ export async function dispatchA2uiSurfaceIntent(
         ticker ? `Refresh the latest snapshot for ${ticker}.` : "Refresh this stock snapshot.",
       );
       return { handled: true, domain: "finance", action, target: ticker };
+    }
+    if (action === "set_price_alert") {
+      const [rawSym, rawPrice] = target.split(":");
+      const alertTicker = (rawSym || "").trim().toUpperCase();
+      const parsedPrice = Number(rawPrice);
+      const explicitCurrency = stringDataField(ctx.surface, "currency").trim().toUpperCase();
+      const inferredCurrency =
+        /^[A-Z]{3}$/.test(explicitCurrency)
+          ? explicitCurrency
+          : alertTicker.endsWith(".NS") || alertTicker.endsWith(".BO")
+            ? "INR"
+            : alertTicker.endsWith(".L")
+              ? "GBP"
+              : alertTicker.endsWith(".PA") ||
+                  alertTicker.endsWith(".DE") ||
+                  alertTicker.endsWith(".AS") ||
+                  alertTicker.endsWith(".MI") ||
+                  alertTicker.endsWith(".MC")
+                ? "EUR"
+                : alertTicker.endsWith(".TO") || alertTicker.endsWith(".V")
+                  ? "CAD"
+                  : alertTicker.endsWith(".T")
+                    ? "JPY"
+                    : alertTicker.endsWith(".HK")
+                      ? "HKD"
+                      : alertTicker.endsWith(".AX")
+                        ? "AUD"
+                        : alertTicker.endsWith(".SW")
+                          ? "CHF"
+                          : "USD";
+      const formatAlertAmount = (amount: number, currency: string): string => {
+        try {
+          return new Intl.NumberFormat("en-US", {
+            style: "currency",
+            currency,
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          }).format(amount);
+        } catch {
+          return `${currency} ${amount.toFixed(2)}`;
+        }
+      };
+      const prompt =
+        alertTicker && Number.isFinite(parsedPrice) && parsedPrice > 0
+          ? `Set a daily price alert to notify me if ${alertTicker} drops to ${formatAlertAmount(parsedPrice, inferredCurrency)}.`
+          : alertTicker
+            ? `Set a daily price alert for ${alertTicker}.`
+            : "Set a daily price alert for this stock.";
+      emitFollowUp(ctx, prompt);
+      return { handled: true, domain: "finance", action, target: alertTicker || ticker };
     }
     if (action === "start_analysis") {
       const confirmation = ticker

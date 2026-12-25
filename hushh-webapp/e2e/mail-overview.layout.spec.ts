@@ -2,6 +2,9 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { awaitProductFont } from "./fixtures/product-font";
 import { buildMailWorkspaceFixture } from "./fixtures/build-mail-workspace";
+import { atMail, goToMail, mailTab } from "./fixtures/mail-places";
+
+/** Mail's one sidebar. On a phone it is not drawn, but its buttons are there and do the same. */
 
 test.use({ timezoneId: "Asia/Kolkata", locale: "en-IN" });
 
@@ -24,9 +27,12 @@ async function sharedReadingGutter(page: Page): Promise<number> {
   );
 }
 
-for (const width of [360, 393, 430, 768, 1024, 1440]) {
+for (const width of [360, 393, 430, 768, 1024, 1440]) test.describe(() => {
+  // Phones and tablets are touched; desktops are pointed at.
+  const touch = width < 1024;
+  test.use({ hasTouch: touch });
   for (const theme of ["light", "dark"] as const) {
-    for (const workspace of ["overview", "followups", "receipts"] as const) {
+    for (const workspace of ["overview", "followups"] as const) {
       test(`Mail ${workspace} ${theme} at ${width}px uses the Mail agent column`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
         await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
@@ -38,7 +44,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           body: `<!doctype html><html class="${theme}" data-workspace="${workspace}" data-brief-rise="1"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
         }));
         await page.goto("http://localhost/mail-workspace");
-        await expect(page.getByRole("tablist", { name: "Gmail workspace" })).toBeVisible();
+        await expect(mailTab(page, "Inbox")).toBeAttached();
         await awaitProductFont(page);
         const frame = page.locator(".app-page-shell");
         const geometry = await frame.evaluate(element => ({ width: element.getBoundingClientRect().width, gutter: parseFloat(getComputedStyle(element).paddingLeft) }));
@@ -49,58 +55,51 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         await expect(header).toHaveText("Mail");
         const title = await header.locator("span").last().evaluate(element => { const style = getComputedStyle(element); return [style.fontSize, style.lineHeight, style.fontWeight]; });
         expect(title).toEqual(["16px", "22px", "600"]);
-        const tabs = page.getByRole("tablist", { name: "Gmail workspace" });
-        const strip = (await tabs.boundingBox())!;
-        expect(strip.height).toBe(36);
-        for (const tab of await tabs.getByRole("tab").all()) {
-          expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-        }
-        // The strip and the page under it are one column: the strip spans the shell's content box.
+        // The tabs start at the same left edge as the page.
         const shellBox = (await frame.boundingBox())!;
-        expect(strip.x).toBeCloseTo(shellBox.x + geometry.gutter, 0);
-        expect(strip.width).toBeCloseTo(shellBox.width - 2 * geometry.gutter, 0);
-        const tabType = await tabs.locator("[data-ui-role=agent-tab-label]").first().evaluate(element => { const style = getComputedStyle(element); return [style.fontSize, style.lineHeight, style.fontWeight]; });
-        if (width >= 640) {
-          expect(tabType).toEqual(["14px", "20px", "600"]);
-        } else {
-          expect(parseFloat(tabType[0])).toBeLessThanOrEqual(14);
-        }
+        const open = { overview: "Overview", followups: "Follow-ups" }[workspace];
+        await atMail(page, open);
+        expect((await page.getByRole("tablist", { name: "Mail" }).boundingBox())!.x).toBeCloseTo(shellBox.x + geometry.gutter, 0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
         if (workspace === "overview") {
-          // The brief leads: header, three tabs, then the sections in the approved order.
-          await expect(page.getByTestId("mail-header")).toBeVisible();
-          await expect(page.getByTestId("mail-account-chip")).toContainText("neha@hushh.ai");
-          await expect(page.getByTestId("mail-attention-count")).toHaveText("4");
+          // The brief leads: the banner, then the sections in the approved order. One mailbox needs no name.
+          await expect(page.getByTestId("mail-account-chip")).toHaveCount(0);
+          // Four cards; two of them wait on someone else, so two need the owner.
           await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
-          const overviewPanel = page.getByRole("tabpanel", { name: "Overview" });
+          const overviewPanel = page.getByRole("region", { name: "Overview", exact: true });
           const banner = (await overviewPanel.locator('[data-mail-hero="overview"]').boundingBox())!;
           const hero = overviewPanel.locator('[data-mail-hero="overview"]');
           await expect(hero.getByRole("heading")).toHaveCSS("font-size", "16px");
           await expect(hero.getByRole("button", { name: "Review emails" })).toHaveCSS("font-size", "12px");
-          expect(banner.y - strip.y - strip.height).toBeCloseTo(12, 0);
-          // The four-card preview is fully available without the Show all control.
-          await expect(overviewPanel.getByTestId("attention-card")).toHaveCount(4);
-          await expect(page.getByRole("button", { name: /in Follow-ups$/ })).toHaveCount(0);
+          expect(banner.x + banner.width).toBeCloseTo(shellBox.x + shellBox.width - geometry.gutter, 0);
+          await expect(overviewPanel.getByTestId("attention-list").getByTestId("attention-card")).toHaveCount(2);
+          // The two that wait on someone else are in the other tab.
+          await expect(overviewPanel.getByTestId("attention-card").filter({ visible: true })).toHaveCount(2);
+          await expect(page.getByTestId("show-all")).toHaveCount(0);
           await expect(page.getByRole("heading", { name: "Recent updates" })).toBeVisible();
-          // Every control in the brief is a touch target that sits fully inside the frame.
+          // Every control in the brief sits fully inside the frame, at the full 44px
+          // touch size on phones and tablets and at least the compact 32px for a mouse.
           const frameBox = (await frame.boundingBox())!;
-          const controls = await overviewPanel.getByRole("button").evaluateAll((elements, mobile) =>
-            elements.filter(element => (element as HTMLElement).offsetParent !== null && (!mobile || !element.closest('[data-testid="attention-list"]'))).map(element => { const box = element.getBoundingClientRect(); return { name: element.textContent?.trim() ?? "", left: box.left, right: box.right, height: box.height }; }), width < 768);
+          const controls = await overviewPanel.getByRole("button").evaluateAll(elements =>
+            elements.filter(element => (element as HTMLElement).offsetParent !== null).map(element => {
+              const box = element.getBoundingClientRect();
+              // A title is as tall as its words; on a phone the part a finger can reach is drawn around it.
+              const reach = parseFloat(getComputedStyle(element, "::after").height) || 0;
+              return { name: element.textContent?.trim() ?? "", left: box.left, right: box.right, height: Math.max(box.height, reach), title: element.matches("[data-testid=attention-thread], [data-slot=title]") };
+            }));
           for (const control of controls) {
             expect(control.right, control.name).toBeLessThanOrEqual(frameBox.x + frameBox.width + 1);
             expect(control.left, control.name).toBeGreaterThanOrEqual(frameBox.x - 1);
-            expect(control.height, control.name).toBeGreaterThanOrEqual(44);
+            if (width < 768 || !control.title) expect(control.height, control.name).toBeGreaterThanOrEqual(touch ? 44 : 32);
           }
-          for (const name of ["Inbox","Sent","Drafts","Search","Compose","Review emails"]) await expect(overviewPanel.getByRole("button",{name,exact:true})).toBeVisible();
-          await expect(overviewPanel.getByTestId("mail-write")).toHaveCount(0);
-          await expect(page.getByRole("searchbox", { name: "Search mail" })).toBeVisible();
+          await expect(overviewPanel.getByRole("button", { name: "Review emails", exact: true })).toBeVisible();
+          // Finding, writing and tracking mail belong to the Inbox.
+          for (const name of ["Follow-ups", "Sent", "Drafts", "Search", "Compose"]) await expect(overviewPanel.getByRole("button", { name, exact: true })).toHaveCount(0);
+          await expect(overviewPanel.getByRole("searchbox")).toHaveCount(0);
           await expect(page.getByRole("heading", { name: "Recent mail" })).toHaveCount(0);
           await expect(page.getByTestId("mail-row")).toHaveCount(0);
           await expect(overviewPanel.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
           await expect(page.getByText("Draft with One.")).toHaveCount(0);
-          // This shared fixture has only a static address. The private switcher is exercised
-          // with real selectable rows in mail-mailbox-menu-glass.layout.spec.ts.
-          await expect(page.getByTestId("mail-account-chip")).not.toHaveAttribute("aria-haspopup", "menu");
           await overviewPanel.getByRole("button", { name: /history/i }).click();
           const history = page.getByRole("dialog", { name: "Mail history" });
           await expect(history).toBeVisible();
@@ -111,33 +110,54 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           await expect(history).not.toBeVisible();
         }
         if (workspace === "followups") {
-          // The tab opens the Follow-ups inside the same reading frame, with no buttons around them.
-          await expect(page.getByRole("button", { name: "View Overview follow-ups" })).toHaveCount(0);
-          await expect(page.getByRole("heading", { name: "Follow-ups", exact: true, level: 2 })).toBeVisible();
-          const followupsPanel = page.getByRole("tabpanel", { name: "Follow-ups" });
-          await expect(followupsPanel.getByTestId("attention-card")).toHaveCount(4);
-          await expect(followupsPanel.getByTestId("followups-count")).toHaveText("4 need you");
-          // KYC is its own screen: nothing in Follow-ups leads to it or lists it.
-          await expect(page.getByTestId("open-kyc")).toHaveCount(0);
-          await expect(followupsPanel.getByText("Requests for your details")).toHaveCount(0);
-        }
-        if (workspace === "receipts") {
-          await expect(page.getByText("Amazon", { exact: true })).toBeVisible();
-          await expect(page.getByTestId("receipt-controls")).toBeVisible();
-          const hero = page.locator('[data-mail-hero="receipts"]');
+          await expect(page.getByTestId("followups-list").getByTestId("attention-card")).toHaveCount(2);
+          await expect(page.getByRole("heading", { name: "Needs your attention" })).toHaveCount(0);
+          const hero = page.locator('[data-mail-hero="followups"]');
+          await expect(hero.getByRole("heading")).toHaveText("2 waiting on someone else");
           await expect(hero.getByRole("heading")).toHaveCSS("font-size", "16px");
-          await expect(hero.getByRole("button", { name: "Breakdown" })).toHaveCSS("font-size", "12px");
-          const receiptsHeader = page.getByTestId("receipts-header");
-          await expect(receiptsHeader.getByRole("heading", { name: "Receipts", level: 2 })).toHaveClass(/\bsr-only\b/);
-          await expect(receiptsHeader.getByRole("tablist", { name: "Receipts view" })).toBeVisible();
-          const month = await page.getByTestId("receipt-month-group").first().getByRole("heading").evaluate(element => {
-            const style = getComputedStyle(element);
-            return [style.fontSize, style.lineHeight, style.fontWeight, style.letterSpacing];
-          });
-          expect(month).toEqual(["14px", "22px", "600", "normal"]);
         }
         expect(errors).toEqual([]);
         await page.screenshot({ path: testInfo.outputPath(`mail-${workspace}-${width}-${theme}.png`) });
+      });
+    }
+  }
+});
+
+// The fixed layer behind the top bar reaches past the search row's top. At rest it must not paint over it.
+for (const width of [390, 1280]) {
+  for (const theme of ["light", "dark"] as const) {
+    for (const workspace of ["overview", "inbox", "followups"] as const) {
+      test(`the top bar leaves the banner of ${workspace} whole at ${width}px (${theme})`, async ({ page }, testInfo) => {
+        await page.setViewportSize({ width, height: 852 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+        await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
+        await page.route("http://localhost/mail-workspace", route => route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: `<!doctype html><html class="${theme}" data-workspace="${workspace}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+        }));
+        await page.goto("http://localhost/mail-workspace");
+        const hero = page.locator(`[data-mail-hero="${workspace}"]:visible`);
+        await expect(hero).toHaveCount(1);
+        await awaitProductFont(page);
+        const layer = page.locator(".ambient-chrome-mask--top");
+        const box = (await hero.boundingBox())!;
+        const reach = (await layer.boundingBox())!;
+        expect(reach.y + reach.height, "the layer still overlaps the banner, so this check means something").toBeGreaterThan(box.y);
+        const top = { x: 0, y: box.y - 6, width, height: 32 };
+        const shown = await page.screenshot({ clip: top, animations: "disabled", path: testInfo.outputPath(`banner-top-${workspace}-${width}-${theme}.png`) });
+        await layer.evaluate(element => { element.style.visibility = "hidden"; });
+        const bare = await page.screenshot({ clip: top, animations: "disabled" });
+        // Drawing the same page twice can move one pixel by one step of 255, so bytes are not compared.
+        const apart = await page.evaluate(async shots => {
+          const [a, b] = await Promise.all(shots.map(async png => {
+            const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + png)).blob());
+            const ctx = Object.assign(document.createElement("canvas"), { width: bitmap.width, height: bitmap.height }).getContext("2d")!;
+            ctx.drawImage(bitmap, 0, 0);
+            return ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+          }));
+          return a!.reduce((most, value, index) => Math.max(most, Math.abs(value - b![index]!)), 0);
+        }, [shown.toString("base64"), bare.toString("base64")]);
+        expect(apart, "the banner and its rounded corners look the same with and without the layer").toBeLessThanOrEqual(1);
       });
     }
   }
@@ -158,7 +178,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       }));
       await page.goto("http://localhost/mail-workspace");
       await awaitProductFont(page);
-      await expect(page.getByRole("tablist", { name: "Gmail workspace" })).toHaveCount(0);
+      await expect(mailTab(page, "Inbox")).toHaveCount(0);
       await expect(page.getByRole("tab")).toHaveCount(0);
       await expect(page.getByTestId("mail-header")).toHaveCount(0);
       await expect(page.getByTestId("attention-card")).toHaveCount(0);
@@ -204,15 +224,15 @@ async function openOverview(page: import("@playwright/test").Page, input: { widt
   await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
   await page.route("http://localhost/mail-workspace", route => route.fulfill({
     contentType: "text/html; charset=utf-8",
-    body: `<!doctype html><html class="${input.theme ?? "light"}" data-workspace="overview" data-overview="${input.scenario ?? "populated"}" ${input.shell ? 'data-shell="1"' : ""} ${input.attrs ?? ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+    body: `<!doctype html><html ${input.attrs ?? ""} class="${input.theme ?? "light"}" data-workspace="overview" data-overview="${input.scenario ?? "populated"}" ${input.shell ? 'data-shell="1"' : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
   }));
   await page.goto("http://localhost/mail-workspace");
-  await expect(page.getByRole("tablist", { name: "Gmail workspace" })).toBeVisible();
+  await expect(mailTab(page, "Inbox")).toBeAttached();
   await awaitProductFont(page);
   if (input.zoom) await page.evaluate(value => { (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = String(value); }, input.zoom);
 }
 
-test("workspace header, tabs and content share the persistent dock edges", async ({ page }) => {
+test("workspace header and content share the persistent dock edges", async ({ page }) => {
   await openOverview(page, { width: 1440, height: 850, shell: true, attrs: 'data-dock-width-proof="1"' });
   await page.addStyleTag({ content: `
     [data-app-scroll-root] { overflow-y: scroll !important; }
@@ -222,7 +242,6 @@ test("workspace header, tabs and content share the persistent dock edges", async
   const voice = page.getByTestId("one-voice-agent-bar");
   const frames = {
     "top row": page.getByTestId("top-app-bar-row"),
-    "workspace tabs": page.getByRole("tablist", { name: "Gmail workspace" }),
     "page content": page.locator(".app-page-content-region"),
     "voice dock": voice,
   };
@@ -242,16 +261,12 @@ test("workspace header, tabs and content share the persistent dock edges", async
 });
 
 for (const size of [{ width: 1280, height: 900 }, { width: 393, height: 852 }, { width: 360, height: 780 }]) {
-  test(`Mail Overview shows the brief with its five shortcuts, at ${size.width}px`, async ({ page }, testInfo) => {
+  test(`Mail Overview shows the brief and nothing of the Inbox, at ${size.width}px`, async ({ page }, testInfo) => {
     await openOverview(page, { ...size, shell: true, attrs: REFERENCE_ATTRS });
-    const overview = page.getByRole("tabpanel", { name: "Overview" });
+    const overview = page.getByRole("region", { name: "Overview", exact: true });
     await expect(overview.getByTestId("attention-card").first()).toBeVisible();
-    // The search field is always ready. Message results stay out of the brief.
-    await expect(page.getByRole("searchbox", { name: "Search mail" })).toBeVisible();
-    const shortcuts = overview.getByRole("group", { name: "Mail shortcuts" });
-    for (const name of ["Inbox", "Sent", "Drafts", "Search", "Compose"]) {
-      await expect(shortcuts.getByRole("button", { name, exact: true })).toBeVisible();
-    }
+    await expect(overview.getByRole("searchbox")).toHaveCount(0);
+    await expect(overview.getByRole("group", { name: "Mail shortcuts" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Recent mail" })).toHaveCount(0);
     await expect(page.getByTestId("mail-row")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
@@ -265,7 +280,7 @@ for (const size of [{ width: 1280, height: 900 }, { width: 393, height: 852 }, {
 
 test("Mail Overview stays usable at larger text (150% zoom) on a phone", async ({ page }, testInfo) => {
   await openOverview(page, { width: 393, height: 852, zoom: 1.5, shell: true, attrs: REFERENCE_ATTRS });
-  await expect(page.getByRole("tabpanel", { name: "Overview" }).getByTestId("attention-card").first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Overview", exact: true }).getByTestId("attention-card").first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
   await page.screenshot({ path: testInfo.outputPath("mail-overview-zoom-393.png") });
 });
@@ -278,41 +293,44 @@ const REFERENCE_ATTRS = 'data-brief-rise="1"';
 async function openBrief(page: import("@playwright/test").Page, input: { width: number; height?: number; theme?: "light" | "dark"; attrs?: string }) {
   await page.route("**/api/kai/gmail/receipts/notice*", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: { code: "GMAIL_RECEIPT_NOTICE_UNAVAILABLE" } }) }));
   await openOverview(page, { width: input.width, height: input.height ?? (input.width >= 768 ? 1000 : 852), shell: true, theme: input.theme, attrs: input.attrs ?? REFERENCE_ATTRS });
-  const overview = page.getByRole("tabpanel", { name: "Overview" });
+  const overview = page.getByRole("region", { name: "Overview", exact: true });
   await expect(overview.getByTestId("attention-card")).toHaveCount(4);
-  await expect(overview.getByTestId("receipt-update-row")).toHaveCount(1);
+  // The fixture's updates are older than a week, so they wait behind "Show more".
+  await overview.getByTestId("updates-more").click();
   return overview;
 }
 
 // The three tabs sit side by side in a pager. A card that reaches a tab's edge has a soft shadow, and the
 // neighbouring tab used to show it as a faint grey strip along the edge of this one.
-test("A neighbouring tab's card shadow never shows as a grey strip at the edge of the Overview", async ({ page }) => {
-  await openOverview(page, { width: 812, height: 1000, shell: true, attrs: `${REFERENCE_ATTRS} data-brief="one"` });
-  const panel = page.getByRole("tabpanel", { name: "Overview" });
+test("A neighbouring tab's card shadow never shows as a grey strip at the edge of Follow-ups", async ({ page }) => {
+  await openOverview(page, { width: 812, height: 1200, shell: true, attrs: `${REFERENCE_ATTRS} data-brief="one" data-workspace="followups"` });
+  const panel = page.getByRole("region", { name: "Follow-ups", exact: true }).first();
   await expect(panel.getByTestId("attention-card").first()).toBeVisible();
   await page.waitForTimeout(400);
   const edge = (await panel.boundingBox())!;
-  const boxes = await panel.getByTestId("attention-card").evaluateAll(els => els.map(el => { const b = el.getBoundingClientRect(); return { right: b.right, top: b.top, bottom: b.bottom }; }));
-  const alone = boxes[boxes.length - 1]!;
-  // The one card sits in the left column, so the cell beside it is empty page.
-  expect(alone.right).toBeLessThan(edge.x + edge.width - 100);
-  const worst = await page.evaluate(async ({ png, x0, x1, y0, y1, bgX, bgY }) => {
+  // Under the last section there is only empty page, right to the edge, until the grainy fade above the bottom bar.
+  const end = await panel.getByRole("button").evaluateAll(els => Math.max(...els.map(el => el.getBoundingClientRect().bottom)));
+  const empty = { top: end + 80, bottom: (await page.locator("[data-app-bottom-shell]").boundingBox())!.y - 100 };
+  expect(empty.bottom - empty.top).toBeGreaterThan(80);
+  const worst = await page.evaluate(async ({ png, x0, x1, y0, y1, bgX }) => {
     const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + png)).blob());
     const scale = bitmap.width / window.innerWidth;
     const canvas = document.createElement("canvas"); canvas.width = bitmap.width; canvas.height = bitmap.height;
     const ctx = canvas.getContext("2d")!; ctx.drawImage(bitmap, 0, 0);
-    const bg = ctx.getImageData(Math.round(bgX * scale), Math.round(bgY * scale), 1, 1).data;
     let max = 0;
-    for (let x = Math.round(x0 * scale); x < Math.round(x1 * scale); x++)
-      for (let y = Math.round(y0 * scale); y < Math.round(y1 * scale); y++) {
+    for (let y = Math.round(y0 * scale); y < Math.round(y1 * scale); y++) {
+      // The same line further in: the page itself may shade from top to bottom.
+      const bg = ctx.getImageData(Math.round(bgX * scale), y, 1, 1).data;
+      for (let x = Math.round(x0 * scale); x < Math.round(x1 * scale); x++) {
         const d = ctx.getImageData(x, y, 1, 1).data;
         max = Math.max(max, Math.abs(d[0]! - bg[0]!), Math.abs(d[1]! - bg[1]!), Math.abs(d[2]! - bg[2]!));
       }
+    }
     return max;
   }, {
     png: (await page.screenshot()).toString("base64"),
-    x0: edge.x + edge.width - 12, x1: edge.x + edge.width - 1, y0: alone.top + 10, y1: alone.bottom - 10,
-    bgX: edge.x + edge.width - 60, bgY: alone.top + 40,
+    x0: edge.x + edge.width - 12, x1: edge.x + edge.width - 1, y0: empty.top, y1: empty.bottom,
+    bgX: edge.x + edge.width - 60,
   });
   expect(worst).toBeLessThanOrEqual(1);
 });
@@ -326,38 +344,25 @@ for (const width of [1600, 1440, 1280, 1024, 820, 768, 430, 393, 375, 360]) {
     const overview = await openBrief(page, { width, attrs });
     const frame = (await page.locator(".app-page-shell").boundingBox())!;
     const gutter = await sharedReadingGutter(page);
-    const cards = await overview.getByTestId("attention-card").evaluateAll(elements => elements.map(element => { const box = element.getBoundingClientRect(); return { left: box.left, top: box.top, width: box.width, height: box.height, right: box.right }; }));
-    expect(cards).toHaveLength(4);
-    const perRow = width < 768 ? 4 : width >= 1024 ? 3 : 2;
-    expect(cards.filter(card => Math.abs(card.top - cards[0]!.top) <= 1)).toHaveLength(perRow);
-    for (const card of cards) {
-      expect(Math.abs(card.height - cards[0]!.height)).toBeLessThanOrEqual(1);
-      expect(Math.abs(card.width - cards[0]!.width)).toBeLessThanOrEqual(2);
+    const cards = await overview.getByTestId("attention-card").filter({ visible: true }).evaluateAll(elements => elements.map(element => { const box = element.getBoundingClientRect(); return { list: element.closest("ul")!.dataset.testid, left: box.left, top: box.top, width: box.width, height: box.height, right: box.right }; }));
+    expect(cards.length).toBeGreaterThanOrEqual(2);
+    // One list: every row is as wide as the one above it and starts where that one ends.
+    for (const [index, card] of cards.entries()) {
+      expect(card.width).toBeCloseTo(cards[0]!.width, 0);
+      expect(card.left).toBeCloseTo(cards[0]!.left, 0);
+      if (index && card.list === cards[index - 1]!.list) expect(card.top - cards[index - 1]!.top - cards[index - 1]!.height).toBeLessThanOrEqual(2);
     }
-    if (width < 768) {
-      const rail = overview.getByTestId("attention-list");
-      const edge = (await rail.boundingBox())!;
-      expect(cards[0]!.left).toBeGreaterThanOrEqual(frame.x + gutter - 1);
-      expect(edge.x + edge.width).toBeCloseTo(width, 0);
-      expect(edge.x + edge.width - cards[1]!.left).toBeGreaterThan(48);
-      expect(cards[1]!.right).toBeGreaterThan(edge.x + edge.width);
-      const preview = overview.getByTestId("attention-card").nth(1);
-      expect(await preview.evaluate((card, x) => {
-        const box = card.getBoundingClientRect();
-        return card.contains(document.elementFromPoint(x, box.top + 40));
-      }, width - 2)).toBe(true);
-      await expect(rail).toHaveCSS("scroll-snap-type", "x mandatory");
-      await expect(rail).toHaveCSS("scrollbar-width", "none");
-    }
+    expect(cards[0]!.left).toBeGreaterThanOrEqual(frame.x + gutter - 1);
     if (referenceSubjects) {
-      const titles = overview.getByTestId("attention-title");
+      const titles = overview.getByTestId("attention-title").filter({ visible: true });
+      // Bayside Repairs owes the fourth, so it is in the Follow-ups tab.
       await expect(titles).toHaveText([
-        "Get your laptop repair update",
         "Confirm your arrival time",
         "Pay Pine Studio invoice PS-4105",
         "Prepare Q4 vendor report and budget deck",
       ]);
-      const geometry = await titles.evaluateAll(elements => elements.map(title => {
+      const geometry = await titles.evaluateAll(elements => elements.map(heading => {
+        const title = heading.querySelector("span")!;
         const lineHeight = parseFloat(getComputedStyle(title).lineHeight);
         const range = document.createRange();
         range.selectNodeContents(title);
@@ -366,11 +371,10 @@ for (const width of [1600, 1440, 1280, 1024, 820, 768, 430, 393, 375, 360]) {
           .map(rect => Math.round(rect.top))).size;
         return { lines, height: title.clientHeight, lineHeight, scrollHeight: title.scrollHeight };
       }));
-      expect(geometry[1]!.lines).toBe(1);
-      if (width !== 768) expect(geometry[3]!.lines).toBe(2);
+      expect(geometry[0]!.lines).toBe(1);
       for (const subject of geometry) {
         expect(subject.lines).toBeLessThanOrEqual(2);
-        expect(subject.height).toBeCloseTo(2 * subject.lineHeight, 0);
+        expect(subject.height).toBeCloseTo(subject.lines * subject.lineHeight, 0);
         expect(subject.scrollHeight).toBeLessThanOrEqual(subject.height);
       }
     }
@@ -380,13 +384,14 @@ for (const width of [1600, 1440, 1280, 1024, 820, 768, 430, 393, 375, 360]) {
     expect(updates.x + updates.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
     await expect(overview.getByRole("heading", { name: "Recently completed" })).toHaveCount(0);
     // Nothing is clipped or pushed off the side: every control sits inside the frame, and the page does not scroll sideways.
-    const controls = await overview.getByRole("button").evaluateAll((elements, mobile) => elements.filter(element => (element as HTMLElement).offsetParent !== null && (!mobile || !element.closest('[data-testid="attention-list"]'))).map(element => { const box = element.getBoundingClientRect(); return { name: element.textContent?.trim() ?? "", left: box.left, right: box.right, width: box.width }; }), width < 768);
+    const controls = await overview.getByRole("button").evaluateAll(elements => elements.filter(element => (element as HTMLElement).offsetParent !== null).map(element => { const box = element.getBoundingClientRect(); return { name: element.textContent?.trim() ?? "", left: box.left, right: box.right, width: box.width }; }));
     for (const control of controls) {
       expect(control.left, control.name).toBeGreaterThanOrEqual(frame.x - 1);
       expect(control.right, control.name).toBeLessThanOrEqual(frame.x + frame.width + 1);
     }
-    // No label breaks across lines: a control reads as one line wherever it sits, so "All 6 in Follow-ups" never splits mid-word.
-    const wrapped = await overview.getByRole("button").evaluateAll(elements => elements.filter(element => (element as HTMLElement).offsetParent !== null).filter(element => {
+    // No label breaks across lines: a control reads as one line wherever it sits, so "Show all 6" never splits mid-word.
+    // A title is a title: it may take two lines, checked above.
+    const wrapped = await overview.locator("button:not([data-testid=attention-thread])").evaluateAll(elements => elements.filter(element => (element as HTMLElement).offsetParent !== null).filter(element => {
       // Text only: an icon sits at its own height and says nothing about wrapping.
       const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
       const tops = new Set<number>();
@@ -414,74 +419,6 @@ for (const width of [1600, 1440, 1280, 1024, 820, 768, 430, 393, 375, 360]) {
   });
 }
 
-test.describe("Mail Overview touch scrolling", () => {
-  test.use({ hasTouch: true });
-  test("a short 375px touch swipe advances one card, and the last row clears the bottom bar", async ({ page, browserName }, testInfo) => {
-    test.skip(browserName !== "chromium", "Native touch input is driven by the Chromium DevTools Protocol.");
-    const overview = await openBrief(page, { width: 375 });
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    const rail = overview.getByTestId("attention-list");
-    const screen = (await rail.boundingBox())!;
-    const touch = await page.context().newCDPSession(page);
-    const y = Math.round(screen.y + 60);
-    const start = Math.round(screen.x + 170);
-    const cards = rail.getByTestId("attention-card");
-    const inset = (await cards.first().boundingBox())!.x;
-    async function swipe(distance: number) {
-      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: start, y }] });
-      for (let step = 1; step <= 5; step++) {
-        await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: start - distance * step / 5, y }] });
-      }
-      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    }
-    async function expectAligned(index: number) {
-      await expect.poll(async () => Math.abs((await cards.nth(index).boundingBox())!.x - inset)).toBeLessThan(2);
-    }
-    await swipe(60);
-    await expectAligned(1);
-    await page.screenshot({ path: testInfo.outputPath("mail-mobile-next-card-375.png") });
-    await swipe(-60);
-    await expectAligned(0);
-    await swipe(24);
-    await expectAligned(0);
-    await swipe(156);
-    await expectAligned(1);
-    await swipe(60);
-    await expectAligned(2);
-    await swipe(60);
-    await expectAligned(3);
-    await expect(page.getByTestId("attention-detail")).toHaveCount(0);
-    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "false");
-
-    const scroll = page.locator("[data-app-scroll-root]");
-    await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
-    const bottom = (await page.locator("[data-app-bottom-shell]").boundingBox())!.y;
-    const last = overview.getByRole("button").last();
-    const button = (await last.boundingBox())!;
-    expect(button.y + button.height).toBeLessThan(bottom);
-    expect(await last.evaluate(el => {
-      const rect = el.getBoundingClientRect();
-      return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-    })).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath("mail-bottom-clearance-375.png") });
-  });
-});
-
-test("Mail Overview at 375px advances to the next card on a short trackpad scroll", async ({ page }, testInfo) => {
-  const overview = await openBrief(page, { width: 375 });
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  const rail = overview.getByTestId("attention-list");
-  const box = (await rail.boundingBox())!;
-  const cards = rail.getByTestId("attention-card");
-  const inset = (await cards.first().boundingBox())!.x;
-  await page.mouse.move(box.x + 30, box.y + box.height / 2);
-  await page.mouse.wheel(80, 0);
-  await expect.poll(async () => Math.abs((await cards.nth(1).boundingBox())!.x - inset)).toBeLessThan(2);
-  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-  await page.screenshot({ path: testInfo.outputPath("mail-overview-scroll-375.png") });
-});
-
 for (const width of [1440, 393]) {
   test(`Mail Overview in dark mode at ${width}px keeps every section readable`, async ({ page }, testInfo) => {
     const overview = await openBrief(page, { width, theme: "dark" });
@@ -491,53 +428,17 @@ for (const width of [1440, 393]) {
   });
 }
 
-for (const width of [1280, 393]) {
-  test(`Mail Overview at ${width}px: every attention card lines up its date, people and Why this? the same way`, async ({ page }, testInfo) => {
-    const overview = await openBrief(page, { width });
-    const cards = overview.getByTestId("attention-card");
-    const count = await cards.count();
-    expect(count).toBeGreaterThan(1);
-    const rows = [];
-    for (let index = 0; index < count; index += 1) {
-      rows.push(await cards.nth(index).evaluate((card) => {
-        const box = card.getBoundingClientRect();
-        const rect = (selector: string) => card.querySelector(selector)?.getBoundingClientRect() ?? null;
-        const why = rect('[data-testid="why-this"]')!;
-        const people = rect('[data-testid="attention-people"]')!;
-        const meta = rect('[data-testid="attention-meta"]')!;
-        return {
-          whyFromBottom: Math.round(box.bottom - why.bottom),
-          peopleFromBottom: Math.round(box.bottom - people.bottom),
-          peopleTop: people.top,
-          metaTop: meta.top,
-          metaBottom: meta.bottom,
-          whyTop: why.top,
-          metaLeft: meta.left,
-          whyLeft: why.left,
-          peopleRight: people.right,
-        };
-      }));
-    }
-    for (const row of rows) {
-      expect(Math.abs(row.whyFromBottom - rows[0]!.whyFromBottom)).toBeLessThanOrEqual(1);
-      expect(row.metaBottom).toBeLessThanOrEqual(row.whyTop + 1);
-      expect(row.peopleTop).toBeCloseTo(row.metaTop, 0);
-      expect(row.metaLeft).toBe(row.whyLeft);
-      expect(row.peopleRight).toBeLessThan(row.metaLeft);
-    }
-    await page.screenshot({ path: testInfo.outputPath(`attention-cards-${width}.png`) });
-  });
-}
-
 test("Mail Overview: a card's evidence is the exact message, and 'Review follow-up' hands a reviewed reply on that thread to One without sending", async ({ page }) => {
-  const overview = await openBrief(page, { width: 1280 });
+  await openBrief(page, { width: 1280 });
+  await goToMail(page, "Follow-ups");
   const sends: string[] = [];
   page.on("request", request => { if (/email\/(prepare|send)/.test(request.url())) sends.push(request.url()); });
 
-  const first = overview.getByTestId("attention-card").first();
+  const first = page.getByTestId("followups-list").getByTestId("attention-card").first();
   await expect(first).toContainText("IIT KGP · Follow-up");
   await expect(first.getByTestId("attention-meta")).toHaveText("Promised 20 November");
-  await first.getByTestId("why-this").click();
+  await first.getByTestId("attention-open").click({ position: { x: 5, y: 5 } });
+  await page.getByTestId("attention-detail").getByTestId("why-this").click();
   await expect(page.getByTestId("attention-detail")).toHaveCount(0);
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("I will send the signed document by 20 Nov");
@@ -558,65 +459,33 @@ test("Mail Overview: a card's evidence is the exact message, and 'Review follow-
   expect(sends).toEqual([]);
 });
 
-test("Mail Overview: Thank, sent email and Receipts each open the right thing", async ({ page }) => {
+test("Mail Overview: Thank opens a reviewed reply, and a saved price rise is not listed", async ({ page }) => {
   const overview = await openBrief(page, { width: 1280 });
 
-  // Recent updates: the approval has a Thank draft; the renewal opens its exact Receipts finding.
+  // Recent updates: the approval has a Thank draft.
   const approval = overview.getByTestId("update-row");
   await expect(approval).toContainText("Proposal approved");
+  await approval.getByTestId("update-open").click({ position: { x: 5, y: 5 } });
   await expect(approval).toContainText("Scope and ₹2.4 lakh budget confirmed.");
   await approval.getByTestId("update-action").click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __mailHandoff: () => unknown }).__mailHandoff())).toMatchObject({
     intent: "reply", reply: { body: "Thank you, Priya." },
   });
-  const rise = overview.getByTestId("receipt-update-row");
-  await expect(rise).toContainText("Renewal increases by ₹600");
-  await expect(rise).toContainText("You paid ₹1,200. The 26 Nov renewal is ₹1,800.");
-
-  await rise.getByTestId("open-in-receipts").click();
-  // That exact finding's review opens over the Receipts tab.
-  const review = page.getByTestId("insight-review");
-  await expect(review).toBeVisible();
-  await expect(review).toContainText("New price₹1,800");
-  await expect(review).toContainText("Last paid₹1,200");
-  await expect(page.getByRole("dialog")).toContainText("Your plan is going up");
-  // With the modal closed, Receipts is the tab that is showing.
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("tablist", { name: "Gmail workspace" }).getByRole("tab", { name: "Receipts" })).toHaveAttribute("aria-selected", "true");
+  await expect(overview.getByTestId("receipt-update-row")).toHaveCount(0);
 });
 
-test("Mail Overview: 'All N in Follow-ups' shows the real count and opens those same items", async ({ page }) => {
-  await openOverview(page, { width: 393, height: 852, attrs: 'data-brief="many"' });
-  const overview = page.getByRole("tabpanel", { name: "Overview" });
-  await expect(overview.getByTestId("attention-card")).toHaveCount(4);
-  await expect(page.getByTestId("mail-attention-count")).toHaveText("6");
-  await overview.getByRole("button", { name: "All 6 in Follow-ups" }).click();
-  await expect(page.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "true");
-  const followups = page.getByRole("tabpanel", { name: "Follow-ups" });
-  await expect(followups.getByTestId("attention-card")).toHaveCount(6);
-  await expect(followups.getByRole("heading", { name: "Get the signed document" })).toBeVisible();
+test("Follow-ups: what waits on someone else is in its own tab, and a link opens there", async ({ page }) => {
+  await openOverview(page, { width: 393, height: 852, attrs: 'data-brief="many" data-workspace="followups"' });
+  await atMail(page, "Follow-ups");
+  await expect(page.getByTestId("followups-list").getByTestId("attention-card")).toHaveCount(2);
+  await goToMail(page, "Overview");
+  await expect(page.getByRole("heading", { name: /4 emails need you/ })).toBeVisible();
+  await expect(page.getByTestId("attention-list").getByTestId("attention-card")).toHaveCount(4);
 });
-
-for (const [scenario, expectations] of [
-  ["empty", ["No action found.", "No changes to report."]],
-  ["failed", ["One couldn't check your mail just now. Try again."]],
-] as const) {
-  test(`Mail Overview says "${scenario}" truthfully, section by section`, async ({ page }) => {
-    await openOverview(page, { width: 393, height: 852, attrs: `data-brief="${scenario}"` });
-    const overview = page.getByRole("tabpanel", { name: "Overview" });
-    for (const text of expectations) await expect(overview.getByText(text).first()).toBeVisible();
-    await expect(overview.getByTestId("attention-card")).toHaveCount(0);
-    if (scenario === "failed") {
-      // A failed check is never worded as "nothing needs you", and nothing is claimed about the mail that was not read.
-      await expect(overview.getByText(/nothing needs/i)).toHaveCount(0);
-      await expect(overview.getByRole("button", { name: "Try again" }).first()).toBeVisible();
-    }
-  });
-}
 
 test("Mail Overview shows loading, not an empty brief, while One is checking", async ({ page }) => {
   await openOverview(page, { width: 393, height: 852, attrs: 'data-brief="slow"' });
-  const overview = page.getByRole("tabpanel", { name: "Overview" });
+  const overview = page.getByRole("region", { name: "Overview", exact: true });
   await expect(overview.getByLabel("Checking recent mail")).toBeVisible();
   await expect(overview.getByText(/nothing needs/i)).toHaveCount(0);
   await expect(overview.getByTestId("attention-card")).toHaveCount(0);
@@ -667,7 +536,7 @@ for (const width of [350, 351, 620, 621, 767]) {
       body: `<!doctype html><html class="light" data-workspace="overview"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
     }));
     await page.goto("http://localhost/mail-workspace");
-    await expect(page.getByRole("tablist", { name: "Gmail workspace" })).toBeVisible();
+    await expect(mailTab(page, "Inbox")).toBeAttached();
     const gutter = await page.locator(".app-page-shell").evaluate(element => parseFloat(getComputedStyle(element).paddingLeft));
     expect(gutter).toBe(await sharedReadingGutter(page));
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -684,23 +553,20 @@ for (const width of [393, 1024, 1440]) {
       body: `<!doctype html><html class="light" data-workspace="overview" data-connection="disconnected"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
     }));
     await page.goto("http://localhost/mail-workspace");
-    const status = page.getByRole("tabpanel", { name: "Overview" }).getByTestId("mail-connection-status");
+    const status = page.getByRole("region", { name: "Overview", exact: true }).getByTestId("mail-connection-status");
     await expect(status).toBeVisible();
     await awaitProductFont(page);
     const gutter = await sharedReadingGutter(page);
     const left = (width - Math.min(width, 880)) / 2 + gutter;
-    const tabs = page.getByRole("tablist", { name: "Gmail workspace" });
-    for (const control of [tabs, status]) {
-      const box = (await control.boundingBox())!;
-      expect(box.x).toBeCloseTo(left, 0);
-      expect(box.x + box.width).toBeCloseTo(width - left, 0);
-    }
+    const box = (await status.boundingBox())!;
+    expect(box.x).toBeCloseTo(left, 0);
+    expect(box.x + box.width).toBeCloseTo(width - left, 0);
     const headingType = await status.locator("h2").evaluate(element => {
       const style = getComputedStyle(element);
       return [style.fontSize, style.lineHeight, style.fontWeight];
     });
     expect(headingType).toEqual(["16px", "22px", "600"]);
-    const connect = status.getByRole("button", { name: "Connect Mail" });
+    const connect = status.getByRole("button", { name: "Connect Gmail" });
     const geometry = await connect.evaluate(element => {
       const pill = element.querySelector<HTMLElement>("[data-slot=mail-action-pill]")!;
       const style = getComputedStyle(pill);
@@ -776,38 +642,6 @@ for (const width of [393, 1024, 1440]) {
     expect(utility).toEqual(["12px", "18px", "550", 44]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
-
-  test(`Mail saved receipt ${width}px opens the matching detail surface`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 852 });
-    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
-    await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
-    await page.route("http://localhost/mail-workspace", route => route.fulfill({
-      contentType: "text/html; charset=utf-8",
-      body: `<!doctype html><html class="light" data-workspace="receipts"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
-    }));
-    await page.goto("http://localhost/mail-workspace");
-    const row = page.getByText("Amazon", { exact: true }).locator("xpath=ancestor::button[1]");
-    await expect(row).toBeVisible();
-    await row.click();
-    const title = page.getByRole("heading", { name: "Amazon" });
-    await expect(title).toBeVisible();
-    await awaitProductFont(page);
-    const titleType = await title.evaluate(element => {
-      const style = getComputedStyle(element);
-      return [style.fontSize, style.lineHeight, style.fontWeight];
-    });
-    expect(titleType).toEqual(["16px", "22px", "600"]);
-    await expect(page.getByTestId("receipt-detail")).toBeVisible();
-    await expect(page.getByText("Saved receipt details are available. Reconnect Mail or sync again to load the original email and source evidence.")).toBeVisible();
-    const detail = page.getByTestId("receipt-detail");
-    const valueType = await detail.locator("dd").first().evaluate(element => {
-      const style = getComputedStyle(element);
-      return [style.fontSize, style.lineHeight, style.fontWeight];
-    });
-    expect(valueType).toEqual(["12px", "18px", "550"]);
-    await page.getByRole("button", { name: /^Close(?: detail panel)?$/ }).click();
-    await expect(row).toBeFocused();
-  });
 }
 
 for (const width of [360, 393, 430, 768, 1024, 1440]) {
@@ -847,7 +681,7 @@ test("Mail disconnected setup and prerequisite skeleton keep their own labels", 
   }));
   await page.goto("http://localhost/mail-workspace");
   await expect(page.getByRole("button", { name: "Skip Mail setup" })).toBeVisible();
-  await expect(page.getByText("You can connect Mail from setup whenever you are ready.")).toBeVisible();
+  await expect(page.getByText("You can connect Gmail from setup whenever you are ready.")).toBeVisible();
   await page.route("http://localhost/mail-skeleton", route => route.fulfill({
     contentType: "text/html; charset=utf-8",
     body: `<!doctype html><html class="light" data-workspace="skeleton"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
@@ -863,10 +697,43 @@ test("Mail disconnected setup and prerequisite skeleton keep their own labels", 
   await page.goto("http://localhost/mail-hidden-skeleton");
   const firstBanner = page.locator('[data-mail-hero="overview"]');
   await expect(firstBanner).toBeInViewport();
-  await expect(firstBanner).toHaveText("Your mail");
+  await expect(firstBanner).toContainText("Your mail");
   await expect(page.getByRole("heading", { level: 1, name: "Gmail" })).toHaveClass(/sr-only/);
   await expect(page.getByTestId("top-app-bar-breadcrumb-trail")).toHaveText("Mail");
 });
+
+for (const theme of ["light", "dark"] as const) for (const width of [390, 1280]) {
+  test(`KYC monitoring turned off for the owner explains itself, ${width}px ${theme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
+    // The fixture has no agent backend; answer its status read so any other failed load still counts.
+    await page.route("http://localhost/api/one/personal-agent/status", route => route.fulfill({ json: {} }));
+    await page.route("http://localhost/mail-kyc-restart", route => route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<!doctype html><html class="${theme}" data-workspace="kyc" data-queue="1" data-kyc-restart="1"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+    }));
+    await page.goto("http://localhost/mail-kyc-restart");
+    const reason = page.getByText("We turned KYC monitoring off because we couldn’t confirm it was for this Gmail account. Start it again to keep checking.");
+    const start = page.getByRole("button", { name: "Start monitoring" });
+    await expect(start).toBeEnabled();
+    await awaitProductFont(page);
+    const [text, button] = [(await reason.boundingBox())!, (await start.boundingBox())!];
+    expect(button.y).toBeGreaterThan(text.y + text.height);
+    expect(text.x + text.width / 2).toBeCloseTo(button.x + button.width / 2, 0);
+    expect(button.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await expect(page.locator("select")).toHaveCount(0);
+    await testInfo.attach("geometry", { body: JSON.stringify({ width, theme, text, button }), contentType: "application/json" });
+    await page.screenshot({ path: testInfo.outputPath(`kyc-restart-${width}-${theme}.png`) });
+    await start.click();
+    await expect(page.getByRole("alertdialog", { name: "Start monitoring?" })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
 
 test("Mail KYC cold check keeps its readable section heading", async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 852 });
@@ -908,30 +775,6 @@ for (const width of [393, 1024]) {
     expect(title).toEqual(["16px", "22px", "600"]);
     await alert.getByRole("button", { name: "Keep monitoring on" }).click();
     await expect(alert).not.toBeVisible();
-  });
-
-  test(`Mail receipt updates ${width}px keeps the conditional dialog and focus`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 852 });
-    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
-    await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
-    await page.route("http://localhost/mail-workspace", route => route.fulfill({
-      contentType: "text/html; charset=utf-8",
-      body: `<!doctype html><html class="light" data-workspace="receipts" data-updates="disabled"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
-    }));
-    await page.goto("http://localhost/mail-workspace");
-    const view = page.getByRole("button", { name: "View details" });
-    await expect(view).toBeVisible();
-    await view.click();
-    const dialog = page.getByRole("dialog", { name: "Receipt updates" });
-    await expect(dialog).toBeVisible();
-    const title = await dialog.getByRole("heading", { name: "Receipt updates" }).evaluate(element => {
-      const style = getComputedStyle(element);
-      return [style.fontSize, style.lineHeight, style.fontWeight];
-    });
-    expect(title).toEqual(["16px", "22px", "600"]);
-    await expect(dialog.getByText("New receipt updates aren’t supported by your current setup yet. You can still open saved receipts found on this device.")).toBeVisible();
-    await dialog.getByRole("button", { name: "Got it" }).click();
-    await expect(view).toBeFocused();
   });
 }
 
@@ -1001,7 +844,7 @@ test("Cloud callback keeps its existing loading presentation", async ({ page }) 
 });
 
 for (const width of [360, 1024]) {
-  for (const workspace of ["overview", "receipts"] as const) {
+  for (const workspace of ["overview", "followups"] as const) {
     test(`Mail ${workspace} ${width}px keeps long synthetic values within the frame`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
       await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
@@ -1011,85 +854,14 @@ for (const width of [360, 1024]) {
         body: `<!doctype html><html class="light" data-workspace="${workspace}" data-stress="long"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
       }));
       await page.goto("http://localhost/mail-stress");
-      if (workspace === "overview") {
-        // The Overview names the mailbox in its header chip, which shortens a long address instead of pushing past the frame.
-        const chip = page.getByTestId("mail-account-chip");
-        await expect(chip).toContainText("alexander.morgan.with.a.very.long.name@international-research-and-services.example");
-        const box = (await chip.boundingBox())!;
-        expect(box.x + box.width).toBeLessThanOrEqual(width);
-      } else {
-        await expect(page.getByTestId("mail-account-chip")).toContainText("alexander.morgan.with.a.very.long.name@international-research-and-services.example");
-      }
-      if (workspace === "receipts") {
-        const merchant = page.getByText("The Very Long International Merchant and Services Group Limited", { exact: true });
-        await expect(merchant).toBeVisible();
-        await merchant.scrollIntoViewIfNeeded();
-        expect((await merchant.boundingBox())!.x + (await merchant.boundingBox())!.width).toBeLessThanOrEqual(width);
-      }
+      await expect(page.locator(`[data-mail-hero="${workspace}"]:visible`)).toHaveCount(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await page.screenshot({ path: testInfo.outputPath(`mail-${workspace}-${width}-long.png`) });
     });
   }
 }
 
-for (const width of [393, 1440]) {
-  test(`Private Mail summary and original at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 852 });
-    await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript", body: script }));
-    await page.route("http://localhost/mail-workspace", route => route.fulfill({
-      contentType: "text/html",
-      body: `<html data-summary-reader="1"><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
-    }));
-    await page.goto("http://localhost/mail-workspace");
-    const summary = page.getByTestId("brief-summary");
-    const body = page.getByTestId("brief-message-body");
-    await expect(summary).toContainText("Upload A by June 2.");
-    await expect(summary).toContainText("Ask Sam for B.");
-    // A long mail leads with its summary; the whole mail opens on request.
-    await expect(body).toHaveCount(0);
-    await page.getByTestId("brief-show-full").click();
-    await expect(body).toContainText("Original excerpt");
-    await expect(page.getByText("Reviewer", { exact: true })).toHaveCount(1);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await expect(page.getByRole("button", { name: "View original email" })).toHaveCount(0);
-    await expect(page.getByText(/Showing the available portion/)).toBeVisible();
-  });
-}
-
-for (const width of [375, 1024]) {
-  test(`An opened email shows its links, folds its history and lists its files at ${width}px`, async ({ page }, testInfo) => {
-    await page.setViewportSize({ width, height: 852 });
-    await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript", body: script }));
-    await page.route("http://localhost/mail-workspace", route => route.fulfill({
-      contentType: "text/html",
-      body: `<html data-mail-view="1"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
-    }));
-    await page.goto("http://localhost/mail-workspace");
-    const body = page.getByTestId("brief-message-body");
-    await expect(body).toContainText("Please find the timesheet");
-    // Both links are real links that open in a new tab.
-    const links = body.getByRole("link");
-    await expect(links).toHaveCount(2);
-    for (const link of await links.all()) {
-      await expect(link).toHaveAttribute("target", "_blank");
-      await expect(link).toHaveAttribute("href", /^https:\/\/(drive|docs)\.google\.com\//);
-    }
-    // The quoted history is folded, and opens on request without any "> " marks.
-    await expect(body).not.toContainText("October timesheet and the invoice");
-    await page.getByTestId("brief-toggle-history").click();
-    await expect(page.getByTestId("brief-quoted-history")).toContainText("Please send the October timesheet and the invoice.");
-    await expect(page.getByTestId("brief-quoted-history")).not.toContainText(">");
-    // The files are listed with their sizes.
-    const files = page.getByTestId("brief-attachments");
-    await expect(files).toContainText("Timesheet-October-2026.pdf");
-    await expect(files).toContainText("51 KB");
-    await expect(files).toContainText("1.5 MB");
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await page.screenshot({ path: testInfo.outputPath(`mail-view-${width}.png`) });
-  });
-}
-
-test("Shared Mail renders a cartoon face before its mailbox portrait, then keeps the same pair across surfaces", async ({ page }, testInfo) => {
+test("Shared Mail gives a sender one face on the row and in the details, beside the mailbox portrait", async ({ page }, testInfo) => {
   const photo = "https://lh3.googleusercontent.com/a-/fixture-receiver";
   let releasePortrait!: () => void;
   const portraitReady = new Promise<void>(resolve => { releasePortrait = resolve; });
@@ -1102,19 +874,22 @@ test("Shared Mail renders a cartoon face before its mailbox portrait, then keeps
     contentType: "image/svg+xml",
     body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><rect width="28" height="28" fill="#d0eee7"/><circle cx="14" cy="10" r="5" fill="#3c625e"/><path d="M4 28a10 10 0 0 1 20 0z" fill="#3c625e"/></svg>',
   }));
-  await openOverview(page, { width: 1200, height: 850, attrs: 'data-portrait="fixture"' });
+  await openOverview(page, { width: 1200, height: 850, attrs: 'data-portrait="fixture" data-workspace="followups"' });
 
-  const overview = page.getByRole("tabpanel", { name: "Overview" });
-  const card = overview.getByTestId("attention-card").first();
+  const card = page.getByTestId("mail-followups").getByTestId("attention-card").first();
   const sender = card.getByTestId("attention-sender-avatar");
-  const receiver = card.getByTestId("attention-mailbox-avatar");
+  // The row shows who wrote. The mailbox it came to is in the details.
+  await expect(card.getByTestId("attention-mailbox-avatar")).toHaveCount(0);
+  await card.getByTestId("attention-open").click({ position: { x: 5, y: 5 } });
+  const detail = page.getByTestId("attention-detail");
+  const receiver = detail.getByTestId("attention-mailbox-avatar");
   await expect(sender.locator('[data-person-avatar="cartoon"]')).toHaveCount(1);
   await expect(receiver.locator('[data-person-avatar="cartoon"]')).toHaveCount(1);
   const senderFace = await sender.innerHTML();
   const box = await receiver.boundingBox();
   const senderColour = await sender.evaluate(node => getComputedStyle(node).backgroundColor);
-  await card.getByRole("button", { name: "Dana Shaw · dana@example.test" }).hover();
-  await expect(card.getByText("Dana Shaw · dana@example.test")).toBeVisible();
+  await detail.getByRole("button", { name: "Dana Shaw · dana@example.test" }).hover();
+  await expect(detail.getByText("Dana Shaw · dana@example.test")).toBeVisible();
 
   releasePortrait();
   await expect(receiver.locator("img")).toBeVisible();
@@ -1124,63 +899,54 @@ test("Shared Mail renders a cartoon face before its mailbox portrait, then keeps
   await page.mouse.move(10, 10);
   await page.screenshot({ path: testInfo.outputPath("shared-mail-receiver-photo-fixture.png") });
 
-  await card.getByTestId("attention-open").click();
-  const detail = page.getByTestId("attention-detail");
   await expect(detail.getByTestId("attention-mailbox-avatar").locator("img")).toHaveAttribute("src", photo);
   await expect(detail.getByTestId("attention-sender-avatar")).toHaveCSS("background-color", senderColour);
   expect(await detail.getByTestId("attention-sender-avatar").innerHTML()).toBe(senderFace);
-  await page.keyboard.press("Escape");
-
-  await page.getByRole("tab", { name: "Follow-ups" }).click();
-  const followup = page.getByRole("tabpanel", { name: "Follow-ups" }).getByTestId("attention-card").first();
-  expect(await followup.getByTestId("attention-sender-avatar").innerHTML()).toBe(senderFace);
-  await expect(followup.getByTestId("attention-sender-avatar")).toHaveCSS("background-color", senderColour);
-  await expect(followup.getByTestId("attention-mailbox-avatar").locator("img")).toHaveAttribute("src", photo);
 });
 
-test("Mail avatar touch hold exposes identity after release without opening the card", async ({ page, browserName }) => {
+test("Mail avatar touch hold exposes identity after release in the details of a card", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Touch input uses Chromium DevTools");
-  await openOverview(page, { width: 393, height: 852 });
-  const card = page.getByTestId("attention-card").first();
-  const avatar = card.getByRole("button", { name: /neha@hushh\.ai/ });
-  const box = (await avatar.boundingBox())!;
+  // Touch is on before anything is measured: it also gives the toolbar above
+  // its full touch height, which moves the card down.
   const input = await page.context().newCDPSession(page);
   await input.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await openOverview(page, { width: 393, height: 852 });
+  await page.getByTestId("attention-card").first().getByTestId("attention-open").click({ position: { x: 5, y: 5 } });
+  const card = page.getByTestId("attention-detail");
+  const avatar = card.getByRole("button", { name: /neha@hushh\.ai/ });
+  await expect(avatar).toBeVisible();
+  await page.waitForTimeout(400);
+  const box = (await avatar.boundingBox())!;
   const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), id: 0 };
   await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
   const label = card.getByText("neha · neha@hushh.ai", { exact: true });
   await expect(label).toBeVisible();
   await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await expect(label).toBeVisible();
-  await expect(page.getByTestId("attention-detail")).toHaveCount(0);
-
-  await avatar.focus();
-  await avatar.press("Enter");
-  await expect(page.getByTestId("attention-detail")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(avatar).toBeFocused();
 });
 
-test("all three Mail banners are mounted before a warm switch and remain available during it", async ({ page }, info) => {
+test("every Mail banner is on screen in the same moment its place is chosen", async ({ page }, info) => {
   await openOverview(page, { width: 393, height: 852, attrs: REFERENCE_ATTRS });
   await expect(page.getByTestId("attention-card").first()).toBeVisible();
   // A normal motion preference must also place the pane immediately.
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const times: number[] = [];
-  for (const [index, name] of [[1, "followups"], [2, "receipts"], [0, "overview"]] as const) {
-    const tab = page.getByRole("tablist", { name: "Gmail workspace" }).getByRole("tab").nth(index);
+  for (const [tab, name] of [
+    [mailTab(page, "Follow-ups"), "followups"], [mailTab(page, "Overview"), "overview"],
+    [mailTab(page, "Inbox"), "inbox"],
+  ] as const) {
     const elapsed = await tab.evaluate((button, variant) => {
-      const hero = document.querySelector('[data-mail-hero="' + variant + '"]');
-      if (!hero || !hero.getBoundingClientRect().height) throw new Error("Banner was not retained");
+      const banner = () => document.querySelector('[data-mail-hero="' + variant + '"]');
+      // Overview and Follow-ups stay mounted. The Inbox's banner is drawn by the press itself.
+      if (variant !== "inbox" && !banner()) throw new Error("Banner was not retained");
       const start = performance.now();
       button.click();
       return new Promise<number>((resolve) => queueMicrotask(() => {
-        resolve(hero.isConnected && hero.getBoundingClientRect().height > 0 ? performance.now() - start : Infinity);
+        resolve(banner()?.getBoundingClientRect().height ? performance.now() - start : Infinity);
       }));
     }, name);
     times.push(elapsed);
     expect(elapsed).toBeLessThan(100);
-    await expect(tab).toHaveAttribute("aria-selected", "true");
     const inView = await page.locator('[data-mail-hero="' + name + '"]').evaluate(
       hero => new Promise<boolean>(resolve => requestAnimationFrame(() => {
         const { left, right } = hero.getBoundingClientRect();

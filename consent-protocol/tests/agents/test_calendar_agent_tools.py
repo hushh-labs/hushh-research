@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -1045,6 +1046,90 @@ def test_invitation_ordinal_review_is_client_only_and_owner_conversation_grant_b
     )
     assert changed["status"] == "connection_changed"
     assert ctx.state[STATE_INVITATION_OFFER] is None
+
+
+def _full_invitation(index: int) -> dict:
+    return {
+        "id": f"event-{index}",
+        "etag": "tag",
+        "calendar_id": "primary",
+        "calendar_name": "Work",
+        "title": f"Planning {index}",
+        "description": "Agenda and dial-in details. " * 80,
+        "location": "Room 4",
+        "start": {"dateTime": "2030-10-14T09:00:00Z"},
+        "end": {"dateTime": "2030-10-14T09:30:00Z"},
+        "organizer": {"email": "host@example.com", "displayName": "Host", "self": False},
+        "response_status": "needsAction",
+        "can_respond": False,
+        "html_link": "https://calendar.example.com/event",
+        "reminders": {"useDefault": True},
+        "attendees": [
+            {"email": f"guest{n}@example.com", "display_name": f"Guest {n}", "self": n == 0}
+            for n in range(21)
+        ],
+        "conflicts": [
+            {"calendar_id": "primary", "id": f"c{n}", "title": f"Busy {n}", "start": {}, "end": {}}
+            for n in range(6)
+        ],
+    }
+
+
+def _list_invitations(monkeypatch, count: int, **selected):
+    from hushh_mcp.agents.calendar.read_offer import STATE_INVITATION_OFFER
+
+    calendar = _Calendar()
+
+    async def invitations(**_):
+        return {
+            "events": [_full_invitation(i) for i in range(count)],
+            "account_email": "owner@example.com",
+            "pending_count": count,
+            "complete": True,
+            "start_at": "2030-10-14T00:00:00Z",
+            "end_at": "2030-10-15T00:00:00Z",
+        }
+
+    calendar.invitations = invitations
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: calendar)
+    context = _context()
+    context.state["hussh:conversation_id"] = "same-conversation"
+    result = asyncio.run(tools.calendar_invitations(context, **selected))
+    return context, result, context.state[STATE_INVITATION_OFFER]
+
+
+def test_invitation_list_is_short_and_keeps_true_counts(monkeypatch):
+    _, result, _ = _list_invitations(monkeypatch, 1)
+    event = result["events"][0]
+    assert (event["id"], event["calendar_id"], event["ordinal"]) == ("event-0", "primary", 1)
+    assert event["can_respond"] is False
+    assert event["organizer"] == {"displayName": "Host", "email": "host@example.com"}
+    assert event["guest_count"] == 20 and len(event["guests"]) == 5
+    assert event["conflict_count"] == 6 and len(event["conflicts"]) == 3
+    assert len(event["description"]) == 300 and event["description_truncated"] is True
+    assert not {"attendees", "html_link", "reminders", "etag"} & set(event)
+    assert len(json.dumps(event)) < len(json.dumps(_full_invitation(0))) / 3
+
+
+@pytest.mark.parametrize(("index", "position"), [(2, 3), (57, 50)])
+def test_one_chosen_invitation_comes_back_in_full(monkeypatch, index, position):
+    context, result, _ = _list_invitations(
+        monkeypatch, 60, selected_calendar_id="primary", selected_event_id=f"event-{index}"
+    )
+    full = [event for event in result["events"] if "attendees" in event]
+    assert [(event["id"], event["ordinal"]) for event in full] == [(f"event-{index}", position)]
+    assert len(full[0]["attendees"]) == 21 and len(full[0]["description"]) > 300
+    opened = asyncio.run(tools.open_calendar_invitation(context, position))
+    assert opened["directive"]["payload"]["eventId"] == f"event-{index}"
+
+
+def test_long_invitation_list_says_how_many_were_left_out(monkeypatch):
+    context, result, offer = _list_invitations(monkeypatch, 60)
+    assert len(result["events"]) == len(offer["ids"]) == 50
+    assert result["matching_count"] == 60 and result["truncated"] is True
+    opened = asyncio.run(tools.open_calendar_invitation(context, 50))
+    assert opened["directive"]["payload"]["eventId"] == "event-49"
+    assert asyncio.run(tools.open_calendar_invitation(context, 51))["status"] == "input_required"
 
 
 @pytest.mark.parametrize(

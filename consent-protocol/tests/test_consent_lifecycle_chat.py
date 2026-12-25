@@ -73,6 +73,7 @@ from hushh_mcp.services.drive_sharing_projection_store import DriveSharingProjec
 from hushh_mcp.services.information_request_service import (
     InformationRequestService,
 )
+from hushh_mcp.services.one_location_agent_service import OneLocationAgentService
 
 STATE_USER_ID = action_tools._STATE_USER_ID
 STATE_CONSENT_TOKEN = action_tools._STATE_CONSENT_TOKEN
@@ -341,6 +342,80 @@ class TestRevokeAndCancelAreTargetable:
             new=AsyncMock(return_value={"items": [], "hasMore": False}),
         ) as listing:
             yield listing
+
+    @pytest.fixture(autouse=True)
+    def _location(self):
+        """Location answers, with nothing shared, unless a test says otherwise."""
+        with (
+            patch.object(
+                OneLocationAgentService, "list_active_owner_grants", return_value=[]
+            ) as shares,
+            patch.object(
+                OneLocationAgentService,
+                "list_owner_public_links_summary",
+                return_value={"activeCount": 0, "links": []},
+            ) as links,
+        ):
+            yield SimpleNamespace(shares=shares, links=links)
+
+    @staticmethod
+    async def _who_can_see(grants, state=None):
+        listing = AsyncMock(return_value=grants)
+        with _auth(), patch.object(ConsentLifecycleService, "list_active_grants", new=listing):
+            return await list_active_grants(_ctx(_state() if state is None else state))
+
+    @pytest.mark.asyncio
+    async def test_a_cut_off_grant_list_says_there_are_more(self):
+        rows = [
+            {"scope": f"attr.a.f{i}", "requestId": f"req_{i}", "holderLabel": f"P{i}"}
+            for i in range(21)
+        ]
+        full = await self._who_can_see(rows[:20])
+        assert (full["count"], full["hasMore"]) == (20, False)
+        assert "there are more" not in full["nextStep"]
+
+        cut = await self._who_can_see(rows)
+        assert (cut["count"], cut["hasMore"]) == (20, True)
+        assert "there are more" in cut["nextStep"]
+
+    @pytest.mark.asyncio
+    async def test_live_location_shares_are_part_of_who_can_see_my_data(self, _location):
+        _location.shares.return_value = [
+            {
+                "id": "g1",
+                "recipientUserId": "uid_secret",
+                "recipientDisplayName": "Dev Patel",
+                "expiresAt": "2999-01-01T00:00:00Z",
+            },
+            {"recipientDisplayName": "Ended", "expiresAt": "2020-01-01T00:00:00Z"},
+        ]
+        state = _state()
+        result = await self._who_can_see([], state)
+        assert result["locationShares"] == [
+            {"sharedWith": "Dev Patel", "expiresAt": "2999-01-01T00:00:00Z"}
+        ]
+        assert "not sharing anything" not in result["nextStep"]
+        assert "uid_secret" not in json.dumps(result)
+        # One question, one card: no Location card rides along.
+        assert not [key for key in state if "list_my_location_shares" in key]
+
+    @pytest.mark.asyncio
+    async def test_a_live_public_link_is_not_reported_as_sharing_nothing(self, _location):
+        _location.links.return_value = {"activeCount": 1, "links": [{"inviteId": "i1"}]}
+        result = await self._who_can_see([])
+        assert result["publicLocationLinks"] == 1
+        assert "not sharing anything" not in result["nextStep"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("broken", ["shares", "links"])
+    async def test_nothing_shared_is_only_said_once_location_has_answered(self, _location, broken):
+        assert "not sharing anything" in (await self._who_can_see([]))["nextStep"]
+
+        getattr(_location, broken).side_effect = RuntimeError("down")
+        result = await self._who_can_see([])
+        assert result["status"] == "ok"
+        assert "not sharing anything" not in result["nextStep"]
+        assert "could not be fully checked" in result["nextStep"]
 
     @pytest.mark.asyncio
     async def test_active_grants_are_listed_as_words_with_opaque_handles(self):

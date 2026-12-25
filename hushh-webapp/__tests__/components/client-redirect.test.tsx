@@ -1,6 +1,7 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import ProfileAccessPage from "@/app/one/profile/access/page";
 import { ClientRedirect } from "@/components/navigation/client-redirect";
 
 const mocks = vi.hoisted(() => ({
@@ -21,6 +22,12 @@ describe("ClientRedirect", () => {
     cleanup();
     vi.clearAllMocks();
     window.history.replaceState({}, "", "/");
+  });
+
+  it("opens Access from the legacy static Profile page and retains the requested view", () => {
+    window.history.replaceState({}, "", "/one/profile/access?tab=active&q=Alex");
+    render(<ProfileAccessPage />);
+    expect(mocks.replace).toHaveBeenCalledWith("/one/consent?tab=active&q=Alex", { scroll: false });
   });
 
   it("retains provider continuation only on the Plaid compatibility callback without recording it", () => {

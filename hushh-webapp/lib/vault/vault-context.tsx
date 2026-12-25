@@ -1,5 +1,7 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
+import { scheduleIdleSteps } from "@/lib/perf/idle-scheduler";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
 
@@ -503,7 +505,7 @@ export function VaultProvider({ children }: VaultProviderProps) {
             ? beginVaultTokenRenewalForActiveTurn(ownerId, priorVaultEpoch)
             : null;
         try {
-          if (issued.token !== priorToken) advanceVaultSessionEpoch();
+          if (issued.token !== priorToken) advanceVaultSessionEpoch({ renewal: true });
           renewActiveAgentTurnSession({ userId: ownerId, previousEpoch: priorVaultEpoch });
         } finally {
           endTurnRenewal?.();
@@ -760,56 +762,91 @@ export function VaultProvider({ children }: VaultProviderProps) {
     };
   }, [applicationOwnerId, vaultKey, vaultOwnerToken]);
 
+  // One optional warm queue per unlocked key. Renewing authority changes the
+  // token used by pending work, without replaying work that already started.
   useEffect(() => {
-    if (!applicationOwnerId || !vaultKey) {
-      return;
-    }
+    if (!applicationOwnerId || !vaultKey) return;
+    const userId = applicationOwnerId;
+    const routePath = window.location.pathname;
+    let retired = false;
+    const currentToken = () =>
+      !retired && mountedRef.current && authStateRef.current.ready &&
+      authStateRef.current.ownerId === userId && vaultUserIdRef.current === userId &&
+      storedVaultKeyRef.current === vaultKey && Date.now() < (tokenExpiresAtRef.current ?? 0)
+        ? storedVaultOwnerTokenRef.current : null;
 
-    const hydrateFinancialCaches = () => {
-      void import("@/lib/finance/finance-financial-resource")
-        .then(({ KaiFinancialResourceService }) =>
-          KaiFinancialResourceService.hydrateFromSecureCache({
-            userId: applicationOwnerId,
-            vaultKey,
-          }),
-        )
-        .catch(() => null);
-
-      void import("@/lib/pkm/pkm-domain-resource")
-        .then(({ PkmDomainResourceService }) =>
-          PkmDomainResourceService.hydrateFromSecureCache({
-            userId: applicationOwnerId,
-            domain: "financial",
-            vaultKey,
-          }),
-        )
-        .catch(() => null);
-    };
-
-    const routePath =
-      typeof window === "undefined" ? "" : window.location.pathname;
-    if (!isGmailRoute(routePath)) {
-      hydrateFinancialCaches();
-      return;
-    }
-
-    // Gmail needs its connection status immediately after unlock. Financial
-    // cache hydration is unrelated to that decision, so leave it until the
-    // browser has yielded rather than competing for the first backend slots.
-    if ("requestIdleCallback" in window) {
-      const requestIdle = window.requestIdleCallback as (
-        callback: IdleRequestCallback,
-        options?: IdleRequestOptions,
-      ) => number;
-      const cancelIdle = window.cancelIdleCallback as (handle: number) => void;
-      const idleHandle = requestIdle(hydrateFinancialCaches, {
-        timeout: 4_000,
+    const steps: Array<() => void> = [];
+    if (!routePath.startsWith("/one/setup")) {
+      steps.push(() => {
+        const token = currentToken();
+        if (!token) return;
+        // The workspace and the vault reserve the same protected read. Never
+        // wait on optional Firebase credentials to start the conversation list.
+        void warmAgentChatHistoryCache({ userId, vaultOwnerToken: token, vaultKey })
+          .catch((error) => console.warn("[VaultContext] Agent chat history warm-up failed:", error));
+        void AuthService.getIdToken(false).catch(() => null).then((firebaseIdToken) => {
+          const vaultOwnerToken = currentToken();
+          if (!vaultOwnerToken) return;
+          return UnlockWarmOrchestrator.run({
+            userId, vaultKey, vaultOwnerToken, routePath,
+            firebaseIdToken: firebaseIdToken ?? undefined,
+          });
+        }).catch((error) => console.warn("[VaultContext] Unlock warm orchestration failed:", error));
       });
-      return () => cancelIdle(idleHandle);
     }
 
-    const timeoutId = globalThis.setTimeout(hydrateFinancialCaches, 1_000);
-    return () => globalThis.clearTimeout(timeoutId);
+    steps.push(
+      () => {
+        if (!currentToken()) return;
+        void import("@/lib/finance/finance-financial-resource")
+          .then(({ KaiFinancialResourceService }) => currentToken()
+            ? KaiFinancialResourceService.hydrateFromSecureCache({ userId, vaultKey }) : null)
+          .catch(() => null);
+      },
+      () => {
+        if (!currentToken()) return;
+        void import("@/lib/pkm/pkm-domain-resource")
+          .then(({ PkmDomainResourceService }) => currentToken()
+            ? PkmDomainResourceService.hydrateFromSecureCache({ userId, domain: "financial", vaultKey }) : null)
+          .catch(() => null);
+      },
+    );
+    if (!routePath.startsWith("/one/setup")) {
+      steps.push(
+        () => {
+          if (!currentToken()) return;
+          void import("@/lib/services/wallet-presentation-resource")
+            .then(({ WalletPresentationResource }) => {
+              const vaultOwnerToken = currentToken();
+              return vaultOwnerToken ? WalletPresentationResource.load({ userId, vaultKey, vaultOwnerToken }) : undefined;
+            }).catch(() => {});
+        },
+        () => {
+          if (!currentToken()) return;
+          void import("@/lib/services/wallet-card-artwork-service").then(({ loadWalletCardArtwork }) => {
+            if (!currentToken()) return;
+            for (const kind of ["profile", "referral", "nws"] as const) void loadWalletCardArtwork(kind).catch(() => {});
+          }).catch(() => {});
+        },
+      );
+      if (isLocalCrmBuildEnabled()) {
+        steps.push(() => {
+          if (!currentToken()) return;
+          void import("@/lib/services/connected-systems-resource-service")
+            .then(({ ConnectedSystemsResourceService }) => {
+              const vaultOwnerToken = currentToken();
+              return vaultOwnerToken ? ConnectedSystemsResourceService.warmBindingStatuses({ userId, vaultOwnerToken }) : undefined;
+            }).catch(() => undefined);
+        });
+      }
+    }
+
+    const cancel = scheduleIdleSteps(steps, isGmailRoute(routePath)
+      ? { timeout: 4000, fallbackDelay: 1000 } : undefined);
+    return () => {
+      retired = true;
+      cancel();
+    };
   }, [applicationOwnerId, vaultKey]);
 
   useEffect(() => {
@@ -875,82 +912,6 @@ export function VaultProvider({ children }: VaultProviderProps) {
     };
   }, [applicationOwnerId, vaultKey, vaultOwnerToken]);
 
-  /**
-   * Prefetch common data after vault unlock to speed up page loads.
-   * Runs in background - errors are logged but don't block UI.
-   * Declared before unlockVault so it can be called from it (react-hooks/immutability).
-   */
-  const prefetchDashboardData = useCallback(
-    async (
-      userId: string,
-      token: string,
-      key: string,
-      routePath?: string,
-      epoch = sessionEpochRef.current,
-    ) => {
-      try {
-        // Agent history must not wait on Firebase token resolution. The Agent
-        // workspace joins this protected, memory-only single-flight cache, so
-        // starting it here lets the post-unlock work continue while optional
-        // Firebase-authenticated consent warming resolves below.
-        void warmAgentChatHistoryCache({
-          userId,
-          vaultOwnerToken: token,
-          vaultKey: key,
-        }).catch((error) => {
-          console.warn(
-            "[VaultContext] Agent chat history warm-up failed:",
-            error,
-          );
-        });
-        // Wallet joins the same protected read on entry. Start before optional
-        // Firebase-authenticated warming; never retain credentials in its cache.
-        void import("@/lib/services/wallet-presentation-resource")
-          .then(({ WalletPresentationResource }) => {
-            if (mountedRef.current && sessionEpochRef.current === epoch && authStateRef.current.ready && authStateRef.current.ownerId === userId) {
-              return WalletPresentationResource.load({ userId, vaultKey: key, vaultOwnerToken: token });
-            }
-            return undefined;
-          }).catch(() => {});
-        void import("@/lib/services/wallet-card-artwork-service").then(({ loadWalletCardArtwork }) => {
-          for (const kind of ["profile", "referral", "nws"] as const) void loadWalletCardArtwork(kind).catch(() => {});
-        }).catch(() => {});
-        if (isLocalCrmBuildEnabled()) {
-          void import("@/lib/services/connected-systems-resource-service")
-            .then(({ ConnectedSystemsResourceService }) =>
-              ConnectedSystemsResourceService.warmBindingStatuses({
-                userId,
-                vaultOwnerToken: token,
-              }),
-            )
-            .catch(() => undefined);
-        }
-        // The consent center warm step needs a Firebase ID token (its proxy is
-        // Firebase-authenticated). Fetch it best-effort; the orchestrator
-        // skips consent-center warming gracefully if it is unavailable.
-        const firebaseIdToken = await AuthService.getIdToken(false).catch(
-          () => null,
-        );
-        if (
-          !mountedRef.current ||
-          sessionEpochRef.current !== epoch ||
-          authStateRef.current.ownerId !== userId
-        )
-          return;
-        await UnlockWarmOrchestrator.run({
-          userId,
-          vaultKey: key,
-          vaultOwnerToken: token,
-          routePath,
-          firebaseIdToken: firebaseIdToken ?? undefined,
-        });
-      } catch (error) {
-        console.warn("[VaultContext] Unlock warm orchestration failed:", error);
-      }
-    },
-    [],
-  );
-
   const unlockEpoch = sessionEpochRef.current;
   const unlockVault = useCallback(
     (key: string, token: string, expiresAt: number) => {
@@ -972,7 +933,14 @@ export function VaultProvider({ children }: VaultProviderProps) {
       // A same-owner, same-key re-unlock (Kai's token refresh) renews the session rather than starting one.
       const renewsSession = storedVaultKeyRef.current === key && vaultUserIdRef.current === unlockingUserId;
       sessionEpochRef.current += 1;
-      advanceVaultSessionEpoch();
+      const endTurnRenewal = renewsSession ? beginVaultTokenRenewalForActiveTurn(unlockingUserId, priorVaultEpoch) : null;
+      try {
+        advanceVaultSessionEpoch({ renewal: renewsSession });
+        // Carry a live chat reply forward, exactly as a token renewal does.
+        if (renewsSession) renewActiveAgentTurnSession({ userId: unlockingUserId, previousEpoch: priorVaultEpoch });
+      } finally {
+        endTurnRenewal?.();
+      }
       const epoch = sessionEpochRef.current;
       if (renewsSession) {
         // Keep the live activity journal and memory.md sync attached, exactly as a token renewal does.
@@ -1001,9 +969,9 @@ export function VaultProvider({ children }: VaultProviderProps) {
       // recovery here, before optional Firebase-token reads or route deferrals.
       UnlockWarmOrchestrator.queueLocationRecipientKeyBootstrap({ userId: unlockingUserId, vaultOwnerToken: token, vaultKey: key });
 
-      // Start encrypted IndexedDB chat history hydration synchronously on unlock
-      // so decryption overlaps unlock modal dismissal without network latency.
-      if (typeof hydrateAgentChatHistoryFromEncryptedCache === "function") {
+      // Reserve the shared cache flight now. The cache yields for paint before
+      // reading IndexedDB and decrypting the conversation snapshot.
+      if (!renewsSession && typeof hydrateAgentChatHistoryFromEncryptedCache === "function") {
         void hydrateAgentChatHistoryFromEncryptedCache({
           userId: unlockingUserId,
           vaultKey: key,
@@ -1022,51 +990,9 @@ export function VaultProvider({ children }: VaultProviderProps) {
         trackGrowthFunnelStepCompleted({ journey: "investor", step: "vault_ready", dedupeKey: "growth:investor:vault_ready", dedupeWindowMs: 5_000 });
       }
 
-      if (applicationOwnerId && !routePath.startsWith("/one/setup")) {
-        const warmRoutePath = routePath || undefined;
-        const scheduleWarm = () => {
-          if (
-            !mountedRef.current ||
-            sessionEpochRef.current !== epoch ||
-            authStateRef.current.ownerId !== unlockingUserId
-          )
-            return;
-          void prefetchDashboardData(
-            unlockingUserId,
-            token,
-            key,
-            warmRoutePath,
-            epoch,
-          );
-        };
-
-        if (isGmailRoute(routePath)) {
-          // Gmail's protected route resource fetches connection status as soon
-          // as the owner token reaches React state. Keep the dashboard/PKM/RIA/
-          // location warmups off that critical path.
-          if ("requestIdleCallback" in window) {
-            const requestIdle = window.requestIdleCallback as (
-              callback: IdleRequestCallback,
-              options?: IdleRequestOptions,
-            ) => number;
-            requestIdle(scheduleWarm, { timeout: 4_000 });
-          } else {
-            globalThis.setTimeout(scheduleWarm, 1_000);
-          }
-          return true;
-        }
-
-        // Warm the current route's caches immediately after unlock so the first
-        // paint of the revealed page (e.g. /one, /consents) hits a warm cache
-        // instead of a cold loader. Deferring to requestIdleCallback(1500) left
-        // the first post-unlock render cold. We still yield off the unlock
-        // synchronous path via a 0ms timeout so we don't block the state update
-        // that reveals the page, but we no longer wait for idle time.
-        globalThis.setTimeout(scheduleWarm, 0);
-      }
       return true;
     },
-    [user, applicationOwnerId, unlockEpoch, prefetchDashboardData, publishNativeSession],
+    [user, applicationOwnerId, unlockEpoch, publishNativeSession],
   );
 
   const getVaultKey = useCallback(() => {
@@ -1157,7 +1083,7 @@ export function withVaultRequired<T extends object>(
       return (
         <div className="flex items-center justify-center min-h-[200px]">
           <p className="text-muted-foreground">
-            🔒 Vault locked. Please unlock to continue.
+            {vaultUnlockPrompt("to continue.")}
           </p>
         </div>
       );

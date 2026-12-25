@@ -46,6 +46,7 @@ from hushh_mcp.one_adk.agent_tree import (
     build_one_intro_text_agent,
     build_one_text_agent,
 )
+from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
 from hushh_mcp.runtime_providers import (
     ManagedGeminiRuntimeBinding,
     build_gemini_byok_adk_model,
@@ -54,6 +55,7 @@ from hushh_mcp.runtime_providers import (
 from hushh_mcp.runtime_providers.owner_openai import OWNER_HEADS, build_owner_adk_model
 from hushh_mcp.runtime_providers.vertex_failover import is_retryable_vertex_error
 from hushh_mcp.services.action_gateway import get_action_gateway_action
+from hushh_mcp.services.pod_memory_document import has_memory_document
 
 if TYPE_CHECKING:
     # A TYPE ONLY. Importing `memory_review` at module scope would pull
@@ -686,7 +688,9 @@ async def _stream_one_text_turn_once(
     session_service = InMemorySessionService()
     from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
 
-    memory_service = _resolve_pod_memory_service()
+    # Retired Wiki claims and saved chat memory still say what was removed from memory.md.
+    single_memory = await has_memory_document(clean_user_id)
+    memory_service = None if single_memory else _resolve_pod_memory_service()
     # Built once and shared: the memory review (catch-up below) runs on the SAME
     # model object as the conversation, never on a credential path of its own.
     model_object = _runtime_model(
@@ -705,7 +709,11 @@ async def _stream_one_text_turn_once(
     runner = Runner(
         app_name=ONE_APP_NAME,
         plugins=product_activity_plugins("agent_one"),
-        agent=build_one_text_agent(model=model_object, include_client_receipt_tools=False),
+        agent=build_one_text_agent(
+            model=model_object,
+            include_client_receipt_tools=False,
+            single_memory=single_memory,
+        ),
         session_service=session_service,
         # The pod's ONLY turn path runs through here, and this argument was absent --
         # so `resolve_pod_memory_service` had no caller inside a pod at all. Its only
@@ -745,8 +753,8 @@ async def _stream_one_text_turn_once(
         read_pod_wiki_migration_state,
     )
 
-    wiki_lib = optional_pod_wiki_library()
-    wiki_hot_digest = await read_fenced_pod_wiki_hot_digest()
+    wiki_lib = None if single_memory else optional_pod_wiki_library()
+    wiki_hot_digest = "" if single_memory else await read_fenced_pod_wiki_hot_digest()
     if not wiki_hot_digest and wiki_lib is not None:
         try:
             wiki_hot_digest = await build_wiki_hot_digest_context(wiki_lib)
@@ -816,8 +824,12 @@ async def _stream_one_text_turn_once(
         if turn_started_at is not None
         else time.time(),
     }
+    turn_state = dict(invocation_state) if runtime_provider == "puppy" else {}
+    if single_memory:
+        # Sent with the message: a new session drops keys that last one turn.
+        turn_state[STATE_SINGLE_MEMORY] = True
     source = runner.run_async(
-        state_delta=invocation_state if runtime_provider == "puppy" else None,
+        state_delta=turn_state or None,
         user_id=session_key,
         session_id=session.id,
         new_message=new_message,

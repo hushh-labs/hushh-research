@@ -16,8 +16,8 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from typing import Any
 
@@ -40,7 +40,11 @@ from hushh_mcp.one_adk.adk_session_repository import (
     PostgresAdkSessionRepository,
     SessionRecordResult,
 )
-from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT, main_chat_role
+from hushh_mcp.one_adk.conversation_identity import (
+    MAIN_CHAT,
+    canonical_main_chat_id,
+    main_chat_role,
+)
 from hushh_mcp.one_adk.drive_result_privacy import redact_drive_session_json
 from hushh_mcp.one_adk.encrypted_checkpoint_store import (
     EncryptedSessionCheckpointStore as EncryptedSessionCheckpointStore,
@@ -152,6 +156,12 @@ def _carries_nothing_durable(event: Event) -> bool:
         # Live Dev 2026-12-21: this stamp alone kept the empty save in place.
         return True
     return not extra
+
+
+def _without_state(event: Event) -> Event:
+    """``event`` as ADK leaves it once its state delta is trimmed."""
+    actions = event.actions.model_copy(update={"state_delta": {}})
+    return event.model_copy(update={"actions": actions})
 
 
 def _only_run_id_stamp(metadata: dict[str, Any] | None) -> bool:
@@ -370,7 +380,11 @@ class EncryptedAdkSessionService(BaseSessionService):
             raise RuntimeError("Private sessions require the injected owner repository.")
         self._cipher = cipher or ChatCipher()
         self._main_chat_request: tuple[str, str] | None = None
+        self._main_chat_aliases: dict[tuple[str, str, str], str] = {}
         self._turn_read: _TurnRead | None = None
+        # One message turn saves its owner message while the model starts (``saving_beside_model``).
+        self._save_beside_model = False
+        self._saving: asyncio.Task[None] | None = None
         # An explicit runtime may supply its repository. Shared defaults retain the
         # existing SQL adapter and value-free database error boundary.
         self._shared_reply_replace: Callable[..., Awaitable[SessionRecordResult]] | None = None
@@ -778,6 +792,7 @@ class EncryptedAdkSessionService(BaseSessionService):
 
     async def commit_complete_snapshot(self, session: Session, *, create: bool) -> bool:
         """Commit a whole completed turn without rebasing it onto concurrent work."""
+        await self.owner_message_saved()
         self._end_turn_reuse(session.app_name, session.user_id, session.id)
         if getattr(session, "_hushh_partial_history", False):
             raise ValueError("A complete session is required.")
@@ -802,6 +817,10 @@ class EncryptedAdkSessionService(BaseSessionService):
         """Bind a creation hint to this request's owner and exact thread only."""
         self._main_chat_request = (user_id, session_id)
 
+    def _effective_session_id(self, app_name: str, user_id: str, session_id: str) -> str:
+        """Return the canonical Main id if this request routed a fresh Main hint onto it."""
+        return self._main_chat_aliases.get((app_name, user_id, session_id), session_id)
+
     @contextmanager
     def turn_reads(self, *, app_name: str, user_id: str, session_id: str) -> Iterator[None]:
         """Reuse one message turn's read of its conversation until the turn writes it.
@@ -817,6 +836,45 @@ class EncryptedAdkSessionService(BaseSessionService):
         finally:
             self._turn_read = None
 
+    @asynccontextmanager
+    async def saving_beside_model(self) -> AsyncIterator[None]:
+        """Let this turn's model call start while its owner message is still being saved.
+
+        Live UAT 2026-12-23: the save held every first model call for about 0.5 s. It is
+        sealed and sent exactly when it was before; only the waiting moves. Every other
+        read or write here waits for it first, so storage order is unchanged and no tool
+        can run before it lands (ADK stores the call before running the tool). The caller
+        waits with ``owner_message_saved`` before it shows anything. A turn that stops or
+        fails still lets the save finish. A new chat's first message is saved first: that
+        write also decides whether the chat may exist, and a refused one asks no model.
+        """
+        self._save_beside_model = True
+        try:
+            yield
+        except BaseException:
+            if self._saving is not None:
+                await asyncio.wait({self._saving})
+                _ = self._saving.cancelled() or self._saving.exception()
+            raise
+        else:
+            await self.owner_message_saved()
+        finally:
+            self._save_beside_model = False
+
+    async def owner_message_saved(self, showing: Event | None = None) -> None:
+        """Wait for the owner message this turn is saving. A failed save fails the turn.
+
+        Showing an event that stores and says nothing need not wait: ADK pauses on each
+        event, so waiting on the turn-start account check would hold the model again.
+        """
+        saving = self._saving
+        if saving is None or saving is asyncio.current_task():
+            return
+        if showing is not None and _carries_nothing_durable(showing):
+            return
+        await asyncio.shield(saving)
+        self._saving = None
+
     def _reusable_turn_read(
         self, key: tuple[str, str, str], config: GetSessionConfig | None
     ) -> _TurnRead | None:
@@ -830,7 +888,17 @@ class EncryptedAdkSessionService(BaseSessionService):
     def _end_turn_reuse(self, app_name: str, user_id: str, session_id: str) -> None:
         """Every write ends reuse: later reads, including CAS retries, go to storage."""
         slot = self._turn_read
-        if slot is not None and slot.key == (app_name, user_id, session_id):
+        if slot is None:
+            return
+        slot_app, slot_user, slot_session = slot.key
+        if (
+            slot_app == app_name
+            and slot_user == user_id
+            and (
+                slot_session == session_id
+                or self._effective_session_id(slot_app, slot_user, slot_session) == session_id
+            )
+        ):
             slot.open = False
             slot.session = None
 
@@ -842,6 +910,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         owner: str,
         *,
         include_main: bool = False,
+        stop_when_main_found: bool = False,
     ) -> None:
         """Infer missing roles only from a unique Main in this exact pod snapshot."""
         from hushh_mcp.one_adk.pod_adk_session_repository import (
@@ -860,31 +929,46 @@ class EncryptedAdkSessionService(BaseSessionService):
         legacy = [item for item in sessions if MAIN_CHAT not in item.state]
         if not include_main and not legacy:
             return
+        if (
+            stop_when_main_found
+            and not legacy
+            and any(main_chat_role(item) is True for item in sessions)
+        ):
+            return
 
         # Cache only negative evidence, bound to owner key, app, ID and revision.
         # Always open Main with the current key. Never store the inferred role in
         # session.state: a conflicting import must invalidate it on the next read.
         projection = self._repository._projection
         aad = f"chat-role-cache:v1:{projection.hushh_id}:{owner}:{app}"
-        previous = {}
-        if projection.chat_role_cache:
+        previous: dict[str, int] = {}
+        cached = projection.chat_role_cache
+        if cached:
             try:
-                previous = json.loads(
-                    self._cipher.open(projection.chat_role_cache, "proof", owner_id=owner, aad=aad)
-                )
+                previous = json.loads(self._cipher.open(cached, "proof", owner_id=owner, aad=aad))
             except ChatKeyMismatchError:
                 pass
 
         decoded = {item.id: item for item in sessions}
-        negatives = {}
+        snapshot_items = [
+            (key, row)
+            for (namespace, key), row in result.chat_snapshot.items()
+            if namespace == app and not row.get("deleted")
+        ]
+        if stop_when_main_found and not legacy:
+            snapshot_items.sort(key=lambda pair: int(pair[1].get("_sequence") or 0), reverse=True)
+        live_keys = {key for key, _ in snapshot_items}
+        negatives: dict[str, int] = (
+            {key: rev for key, rev in previous.items() if key in live_keys}
+            if (stop_when_main_found and not legacy)
+            else {}
+        )
         mains = []
         complete = True
         # Only the history list may build a cold index across the entire snapshot.
         # Single reads and paginated searches spend at most one extra search page.
         remaining = 5
-        for (namespace, key), row in result.chat_snapshot.items():
-            if namespace != app or row.get("deleted"):
-                continue
+        for key, row in snapshot_items:
             if previous.get(key) == row["revision"] and key not in decoded:
                 negatives[key] = row["revision"]
                 continue
@@ -900,11 +984,15 @@ class EncryptedAdkSessionService(BaseSessionService):
                 complete = False
                 continue
             if main_chat_role(candidate) is True:
+                negatives.pop(key, None)
                 mains.append(candidate)
                 if include_main and key not in decoded:
                     self._set_revision(candidate, row["revision"])
                     sessions.append(candidate)
+                if stop_when_main_found and not legacy:
+                    break
             elif MAIN_CHAT in candidate.state and main_chat_role(candidate) is None:
+                negatives.pop(key, None)
                 complete = False
             else:
                 negatives[key] = row["revision"]
@@ -922,6 +1010,136 @@ class EncryptedAdkSessionService(BaseSessionService):
                     object.__setattr__(
                         target, "_verified_chat_main", (app, owner, target.id, mains[0].id)
                     )
+
+    def _find_canonical_main_in_snapshot(
+        self,
+        snapshot: dict[tuple[str, str], dict],
+        *,
+        app_name: str,
+        user_id: str,
+    ) -> tuple[Session, dict[str, Any]] | None:
+        """Locate the one canonical readable Main session in this pod snapshot."""
+        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
+        from hushh_mcp.services.chat_history_rollout import CHAT_HISTORY_WRITES_ENABLED
+
+        if app_name != "hussh_one" or not isinstance(self._repository, PodAdkSessionRepository):
+            return None
+        projection = self._repository._projection
+        aad = f"chat-role-cache:v1:{projection.hushh_id}:{user_id}:{app_name}"
+        previous: dict[str, int] = {}
+        cached = projection.chat_role_cache
+        if cached:
+            try:
+                previous = json.loads(self._cipher.open(cached, "proof", owner_id=user_id, aad=aad))
+            except ChatKeyMismatchError:
+                pass
+        mains: dict[str, tuple[Session, dict[str, Any]]] = {}
+        negatives: dict[str, int] = {}
+        for (namespace, key), row in snapshot.items():
+            if namespace != app_name or row.get("deleted"):
+                continue
+            if previous.get(key) == row["revision"]:
+                negatives[key] = row["revision"]
+                continue
+            try:
+                candidate = self._decode_timed(
+                    row, app_name=app_name, user_id=user_id, session_id=key
+                )
+            except ChatKeyMismatchError:
+                continue
+            if main_chat_role(candidate) is True:
+                mains[candidate.id] = (candidate, dict(row))
+            elif not (MAIN_CHAT in candidate.state and main_chat_role(candidate) is None):
+                negatives[key] = row["revision"]
+        if negatives != previous and CHAT_HISTORY_WRITES_ENABLED:
+            sealed = self._cipher.seal(json.dumps(negatives), owner_id=user_id, aad=aad)
+            projection.chat_role_cache = {
+                "proof_ciphertext": sealed.ciphertext,
+                "proof_iv": sealed.iv,
+                "proof_tag": sealed.tag,
+            }
+        if not mains:
+            return None
+        canonical_id = canonical_main_chat_id([item for item, _ in mains.values()])
+        if canonical_id is None:
+            return None
+        return mains.get(canonical_id)
+
+    async def _finalize_decoded_session(
+        self,
+        session: Session,
+        *,
+        row: dict[str, Any],
+        result: SessionRecordResult,
+        app_name: str,
+        user_id: str,
+        config: GetSessionConfig | None,
+    ) -> Session:
+        from hushh_mcp.one_adk.mcp_pending_call import restore_current_pending_call
+
+        session = await restore_current_pending_call(session)
+        full_event_count = len(session.events)
+        if config:
+            if config.num_recent_events is not None:
+                session.events = (
+                    session.events[-config.num_recent_events :]
+                    if config.num_recent_events > 0
+                    else []
+                )
+            if config.after_timestamp:
+                session.events = [
+                    event for event in session.events if event.timestamp >= config.after_timestamp
+                ]
+        # A filtered snapshot can be read by ADK, but must recover its full
+        # history before an append replaces the encrypted session document.
+        object.__setattr__(
+            session, "_hushh_partial_history", len(session.events) < full_event_count
+        )
+        self._set_revision(session, int(row["revision"]))
+        self._resolve_chat_roles(result, [session], app_name, user_id)
+        return session
+
+    async def _find_canonical_main(
+        self,
+        *,
+        app_name: str,
+        user_id: str,
+        config: GetSessionConfig | None = None,
+        requested_session_id: str | None = None,
+    ) -> Session | None:
+        from hushh_mcp.one_adk.pod_adk_session_repository import (
+            PodAdkSessionRepository,
+            SessionRows,
+        )
+
+        if app_name != "hussh_one" or not isinstance(self._repository, PodAdkSessionRepository):
+            return None
+        result = await self._repository.list(
+            app=app_name, user=user_id, chat_marker=CHAT_CIPHERTEXT_LIKE, limit=1
+        )
+        if not isinstance(result, SessionRows) or not result.chat_snapshot:
+            return None
+        if requested_session_id is not None:
+            requested_row = result.chat_snapshot.get((app_name, requested_session_id))
+            if requested_row is not None:
+                return None
+        found = await asyncio.to_thread(
+            self._find_canonical_main_in_snapshot,
+            result.chat_snapshot,
+            app_name=app_name,
+            user_id=user_id,
+        )
+        if found is None:
+            return None
+        canonical, row = found
+        return await self._finalize_decoded_session(
+            canonical,
+            row=row,
+            result=result,
+            app_name=app_name,
+            user_id=user_id,
+            config=config,
+        )
 
     def _main_row(self, row: dict, app: str, owner: str) -> bool:
         session = self._decode_timed(row, app_name=app, user_id=owner, session_id=row["session_id"])
@@ -971,10 +1189,15 @@ class EncryptedAdkSessionService(BaseSessionService):
                     return await pod_chat.create(
                         **params, main_exists=lambda row: self._main_row(row, app_name, user_id)
                     )
-                except (PodAdkMainChatExists, ChatKeyMismatchError) as exc:
-                    # The app asks for Main when it has not seen one yet. Another Main, or
-                    # an older chat this key cannot open, must not lose the message: keep
-                    # it as an ordinary chat and never claim a second Main.
+                except ChatKeyMismatchError as exc:
+                    # If a readable canonical Main also exists, route onto it rather
+                    # than spawning an orphaned secondary chat. Only fall back to an
+                    # ordinary chat when an unreadable legacy record prevents proof.
+                    if (
+                        await self._find_canonical_main(app_name=app_name, user_id=user_id)
+                        is not None
+                    ):
+                        raise PodAdkMainChatExists("Main chat already exists.") from None
                     logger.warning("adk_session.main_chat_not_claimed kind=%s", type(exc).__name__)
                     session.state[MAIN_CHAT] = False
                     session.state.pop("hussh:thread_title", None)
@@ -991,6 +1214,16 @@ class EncryptedAdkSessionService(BaseSessionService):
         state: dict[str, Any] | None = None,
         session_id: str | None = None,
     ) -> Session:
+        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkMainChatExists
+
+        if session_id is not None:
+            effective_id = self._effective_session_id(app_name, user_id, session_id)
+            if effective_id != session_id:
+                existing_main = await self.get_session(
+                    app_name=app_name, user_id=user_id, session_id=effective_id
+                )
+                if existing_main is not None:
+                    return existing_main
         session = self._new_session_document(
             app_name=app_name, user_id=user_id, state=state, session_id=session_id
         )
@@ -1003,7 +1236,15 @@ class EncryptedAdkSessionService(BaseSessionService):
             object.__setattr__(session, "_hushh_unsaved", True)
             slot.session = _turn_copy(session)
             return session
-        result = await self._create_record(session)
+        try:
+            result = await self._create_record(session)
+        except PodAdkMainChatExists:
+            canonical = await self._find_canonical_main(app_name=app_name, user_id=user_id)
+            if canonical is not None:
+                self._main_chat_aliases[(app_name, user_id, session.id)] = canonical.id
+                logger.info("adk_session.main_chat_routed_to_canonical")
+                return canonical
+            raise
         if not result.data:
             existing = await self.get_session(
                 app_name=app_name, user_id=user_id, session_id=session.id
@@ -1026,12 +1267,31 @@ class EncryptedAdkSessionService(BaseSessionService):
         session_id: str,
         config: GetSessionConfig | None = None,
     ) -> Session | None:
+        effective_id = self._effective_session_id(app_name, user_id, session_id)
         slot = self._reusable_turn_read((app_name, user_id, session_id), config)
+        if slot is None and effective_id != session_id:
+            slot = self._reusable_turn_read((app_name, user_id, effective_id), config)
         if slot is not None and slot.loaded:
             return None if slot.session is None else _turn_copy(slot.session)
         session = await self._read_session(
-            app_name=app_name, user_id=user_id, session_id=session_id, config=config
+            app_name=app_name, user_id=user_id, session_id=effective_id, config=config
         )
+        if (
+            session is None
+            and effective_id == session_id
+            and self._main_chat_request == (user_id, session_id)
+            and app_name == "hussh_one"
+        ):
+            canonical = await self._find_canonical_main(
+                app_name=app_name,
+                user_id=user_id,
+                config=config,
+                requested_session_id=session_id,
+            )
+            if canonical is not None:
+                self._main_chat_aliases[(app_name, user_id, session_id)] = canonical.id
+                logger.info("adk_session.main_chat_routed_to_canonical")
+                session = canonical
         if slot is not None and slot.open:
             slot.loaded = True
             slot.session = None if session is None else _turn_copy(session)
@@ -1045,6 +1305,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         session_id: str,
         config: GetSessionConfig | None,
     ) -> Session | None:
+        await self.owner_message_saved()
         read_started_at = time.perf_counter()
         try:
             result = await self._repository.get(
@@ -1061,29 +1322,14 @@ class EncryptedAdkSessionService(BaseSessionService):
             return None
         row = dict(result.data[0])
         session = self._decode_timed(row, app_name=app_name, user_id=user_id, session_id=session_id)
-        from hushh_mcp.one_adk.mcp_pending_call import restore_current_pending_call
-
-        session = await restore_current_pending_call(session)
-        full_event_count = len(session.events)
-        if config:
-            if config.num_recent_events is not None:
-                session.events = (
-                    session.events[-config.num_recent_events :]
-                    if config.num_recent_events > 0
-                    else []
-                )
-            if config.after_timestamp:
-                session.events = [
-                    event for event in session.events if event.timestamp >= config.after_timestamp
-                ]
-        # A filtered snapshot can be read by ADK, but must recover its full
-        # history before an append replaces the encrypted session document.
-        object.__setattr__(
-            session, "_hushh_partial_history", len(session.events) < full_event_count
+        return await self._finalize_decoded_session(
+            session,
+            row=row,
+            result=result,
+            app_name=app_name,
+            user_id=user_id,
+            config=config,
         )
-        self._set_revision(session, int(row["revision"]))
-        self._resolve_chat_roles(result, [session], app_name, user_id)
-        return session
 
     def _decode_rows(
         self, rows: list[dict[str, Any]], *, app_name: str, user_id: str
@@ -1108,19 +1354,62 @@ class EncryptedAdkSessionService(BaseSessionService):
             sessions.append(session)
         return sessions, unreadable
 
-    async def _decode_rows_off_loop(
-        self, rows: list[dict[str, Any]], *, app_name: str, user_id: str
+    def _decode_and_resolve_rows(
+        self,
+        result: SessionRecordResult,
+        rows: list[dict[str, Any]],
+        *,
+        app_name: str,
+        user_id: str,
+        include_main: bool,
+        stop_when_main_found: bool = False,
     ) -> tuple[list[Session], int]:
-        """Decode a listing in a worker thread so the pod keeps serving meanwhile.
+        """Decode listed rows and resolve chat roles together off the event loop."""
+        sessions, unreadable = self._decode_rows(rows, app_name=app_name, user_id=user_id)
+        if not (unreadable and not sessions):
+            self._resolve_chat_roles(
+                result,
+                sessions,
+                app_name,
+                user_id,
+                include_main=include_main,
+                stop_when_main_found=stop_when_main_found,
+            )
+        return sessions, unreadable
 
-        Listing opens every saved conversation (decrypt, then a full Session parse),
-        which held a Private Pod event loop for 1.1 to 1.5 s per chat list open on live
-        Dev (2026-12-21) and grows with history. Same rows, same results and errors;
-        the context (turn timing) is carried into the thread by ``asyncio.to_thread``.
+    async def _decode_rows_off_loop(
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        app_name: str,
+        user_id: str,
+        result: SessionRecordResult | None = None,
+        include_main: bool = False,
+        stop_when_main_found: bool = False,
+    ) -> tuple[list[Session], int]:
+        """Decode a listing and resolve chat roles in a worker thread.
+
+        Listing opens saved conversations (decrypt, then a full Session parse) and
+        resolves Main/legacy chat roles; running both off the asyncio loop keeps
+        the Private Pod responsive under concurrent traffic. Same rows, same
+        results and errors; contextvars (chat key, turn timing) are carried into
+        the worker thread by ``asyncio.to_thread``.
         """
         if not rows:
             return [], 0
-        return await asyncio.to_thread(self._decode_rows, rows, app_name=app_name, user_id=user_id)
+        if result is None:
+            return await asyncio.to_thread(
+                self._decode_rows, rows, app_name=app_name, user_id=user_id
+            )
+        return await asyncio.to_thread(
+            self._decode_and_resolve_rows,
+            result,
+            rows,
+            app_name=app_name,
+            user_id=user_id,
+            include_main=include_main,
+            stop_when_main_found=stop_when_main_found,
+        )
 
     async def scan_sessions_page(
         self, *, app_name: str, user_id: str, after_session_id: str = "", limit: int = 5
@@ -1141,35 +1430,55 @@ class EncryptedAdkSessionService(BaseSessionService):
         )
         records = [dict(row) for row in result.data or []]
         sessions, skipped = await self._decode_rows_off_loop(
-            records[:limit], app_name=app_name, user_id=user_id
+            records[:limit],
+            app_name=app_name,
+            user_id=user_id,
+            result=result,
+            include_main=False,
         )
         unreadable = skipped > 0
         after = str(records[limit - 1]["session_id"]) if len(records) > limit else None
-        self._resolve_chat_roles(result, sessions, app_name, user_id)
         return sessions, after, unreadable
 
     async def list_sessions(
-        self, *, app_name: str, user_id: str | None = None
+        self,
+        *,
+        app_name: str,
+        user_id: str | None = None,
+        limit: int | None = None,
     ) -> ListSessionsResponse:
         if not user_id:
             return ListSessionsResponse(sessions=[])
+        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
+
         read_started_at = time.perf_counter()
+        result: SessionRecordResult
         try:
-            result = await self._repository.list(
-                app=app_name, user=user_id, chat_marker=CHAT_CIPHERTEXT_LIKE
-            )
+            if limit is not None and isinstance(self._repository, PodAdkSessionRepository):
+                result = await self._repository.list(
+                    app=app_name,
+                    user=user_id,
+                    chat_marker=CHAT_CIPHERTEXT_LIKE,
+                    limit=limit,
+                )
+            else:
+                result = await self._repository.list(
+                    app=app_name, user=user_id, chat_marker=CHAT_CIPHERTEXT_LIKE
+                )
         finally:
             self._record_phase("read", read_started_at)
         sessions, unreadable = await self._decode_rows_off_loop(
             [dict(result_row) for result_row in result.data or []],
             app_name=app_name,
             user_id=user_id,
+            result=result,
+            include_main=True,
+            stop_when_main_found=limit is not None,
         )
         if unreadable and not sessions:
             raise ChatKeyMismatchError("Chat history did not open with this vault.")
         if unreadable:
             logger.warning("one_adk_session.unreadable_records count=%s", unreadable)
-        self._resolve_chat_roles(result, sessions, app_name, user_id, include_main=True)
         total = getattr(result, "total", None)
         return ConversationList(
             sessions=sessions,
@@ -1389,6 +1698,16 @@ class EncryptedAdkSessionService(BaseSessionService):
         self._end_turn_reuse(session.app_name, session.user_id, session.id)
         # Read before ADK trims ``temp:`` keys from the event in place below.
         invocation_state_only = _only_invocation_state(event)
+        # An event that stores nothing need not wait for the owner message beside it.
+        # Losing it from memory if that save is rebased loses nothing: it has no content,
+        # and its ``temp:`` values are carried over.
+        if not (invocation_state_only and _carries_nothing_durable(_without_state(event))):
+            await self.owner_message_saved()
+        beside_model = (
+            self._save_beside_model
+            and event.author == "user"
+            and getattr(session, "_hushh_unsaved", False) is not True
+        )
         # Only creation sets a role. Manual titles and their receipts belong
         # to the encrypted metadata writer, including on event CAS retries.
         if session.app_name == "hussh_one":
@@ -1435,6 +1754,18 @@ class EncryptedAdkSessionService(BaseSessionService):
             # Live Dev 2026-12-21: this save held every first model call 0.3 to 0.5 s.
             self._record_phase("write_skipped", time.perf_counter())
             return persisted_event
+        if beside_model:
+            self._save_beside_model = False
+            # Started eagerly, so the conversation is sealed before anything else can change it.
+            self._saving = asyncio.Task(
+                self._save_event(session, event), loop=asyncio.get_running_loop(), eager_start=True
+            )
+            return persisted_event
+        await self._save_event(session, event)
+        return persisted_event
+
+    async def _save_event(self, session: Session, event: Event) -> None:
+        """Store ``session`` with ``event`` in it, rebasing onto any concurrent save."""
         from hushh_mcp.one_adk.pod_adk_session_repository import (
             PodAdkMainChatExists,
             PodAdkSessionCapacityReached,
@@ -1447,13 +1778,25 @@ class EncryptedAdkSessionService(BaseSessionService):
             # owner message (``create_session``); the create is the CAS here.
             creating = getattr(session, "_hushh_unsaved", False) is True
             result: SessionRecordResult | None = None
+            routed_main: Session | None = None
             try:
                 if creating:
                     result = await self._create_record(session)
                 else:
                     result = await self._replace_record(session, event)
+            except PodAdkMainChatExists:
+                if not creating:
+                    raise
+                routed_main = await self._find_canonical_main(
+                    app_name=session.app_name, user_id=session.user_id
+                )
+                if routed_main is None:
+                    raise
+                self._main_chat_aliases[(session.app_name, session.user_id, session.id)] = (
+                    routed_main.id
+                )
+                logger.info("adk_session.main_chat_routed_to_canonical")
             except (
-                PodAdkMainChatExists,
                 PodAdkSessionCapacityReached,
                 PodAdkSessionPayloadTooLarge,
             ):
@@ -1465,8 +1808,8 @@ class EncryptedAdkSessionService(BaseSessionService):
             if result is not None and result.data:
                 object.__setattr__(session, "_hushh_unsaved", False)
                 self._set_revision(session, int(result.data[0]["revision"]))
-                return persisted_event
-            latest = await self.get_session(
+                return
+            latest = routed_main or await self.get_session(
                 app_name=session.app_name,
                 user_id=session.user_id,
                 session_id=session.id,
@@ -1492,7 +1835,10 @@ class EncryptedAdkSessionService(BaseSessionService):
             finally:
                 self._record_phase("append", append_started_at)
             latest.state.update(running)
-            session.state = latest.state
+            session.id = latest.id
+            # In place: the turn beside this save may already hold this mapping.
+            session.state.clear()
+            session.state.update(latest.state)
             session.events = latest.events
             session.last_update_time = time.time()
             self._set_revision(session, self._revision(latest))
@@ -1533,6 +1879,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         """
         from hushh_mcp.one_adk.chat_memory import CHECKPOINT_KEY, checkpoint_prefix
 
+        session_id = self._effective_session_id(app_name, user_id, session_id)
         self._end_turn_reuse(app_name, user_id, session_id)
         for _attempt in range(4):
             session = await self.get_session(
@@ -1575,6 +1922,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         """CAS-append a deterministic presentation event once across concurrent requests."""
         if not event.id or event.content is not None:
             raise ValueError("Presentation receipt requires an id and no model content.")
+        session_id = self._effective_session_id(app_name, user_id, session_id)
         self._end_turn_reuse(app_name, user_id, session_id)
         for _attempt in range(4):
             session = await self.get_session(

@@ -43,6 +43,9 @@
       "action_ids": [
         "analysis.confirm_preview",
         "calendar.invitation.review",
+        "chat.switch_model",
+        "chat.switch_to_one",
+        "chat.switch_to_puppy",
         "onboarding.claim_one",
         "wallet.add",
         "wallet.list",
@@ -1269,6 +1272,7 @@
         "auth.open_terms",
         "auth.sign_in_apple",
         "auth.sign_in_google",
+        "auth.sign_in_microsoft",
         "onboarding.back_to_intro"
       ],
       "action_coverage": "inherited",
@@ -4476,49 +4480,45 @@
     {
       "route_pattern": "/one/pkm/recent",
       "page_file": "app/one/pkm/recent/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
-      "instruction_id": "route.one.pkm.recent",
-      "context_policy": "publish",
+      "route_mode": "redirect",
+      "orchestration_class": "transitional",
+      "instruction_id": "route.one.pkm.recent.compatibility",
+      "context_policy": "suppress",
       "voice_playbook": {
-        "playbook_id": "route.one.pkm.recent",
-        "purpose": "Help the person browse the latest memories One has kept, through its generated controls.",
-        "screen": "pkm_recent",
-        "entry_cue": "You can say “Open Memory” to return to the Memory home from this list.",
-        "proactivity": "on_entry",
-        "primary_action_id": "route.one_pkm",
-        "happy_path_action_ids": [
-          "route.one_pkm"
-        ],
+        "playbook_id": "route.one.pkm.recent.compatibility",
+        "purpose": "Compatibility-only redirect to the canonical Memory workspace; no separate Recently learned screen.",
+        "screen": "pkm",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
         "required_inputs": [],
         "recoveries": {
-          "blocked": "Explain the current guard and retain the goal.",
+          "blocked": "Explain that the legacy link is no longer an active workspace and retain the goal.",
           "cancelled": "Respect the cancellation and retain a safe next step.",
-          "failed": "Acknowledge the failure without claiming completion.",
+          "failed": "Acknowledge the redirect failure without claiming completion.",
           "timeout": "Retain the goal and offer one safe retry.",
-          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "callback_error": "Return to the verified root Chat route without claiming success.",
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
-        "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-        "next_route": "/one/pkm/recent",
+        "completion_boundary": "The redirect completes after Memory opens.",
+        "next_route": "/one/pkm",
         "return_policy": "stay",
-        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        "out_of_scope_behavior": "Use the canonical Memory controls."
       },
       "interaction_layer_policy": {
         "allowed_families": []
       },
-      "canonical_screen": "pkm_recent",
+      "canonical_screen": "pkm",
       "voice_contract_file": null,
-      "action_ids": [
-        "route.one_pkm"
-      ],
-      "action_coverage": "inherited",
+      "action_ids": [],
+      "action_coverage": "none",
       "delegation_policy": {
-        "mode": "one_action_gate",
+        "mode": "block_delegation",
         "allowed_delegate_agent_ids": []
       },
-      "trust_boundary": "consent",
-      "native_surface_id": "native-route-pkm-recent"
+      "trust_boundary": "none",
+      "native_surface_id": "native-route-pkm"
     },
     {
       "route_pattern": "/one/profile",
@@ -6579,9 +6579,9 @@
         "playbook_id": "route.one.setup",
         "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
         "screen": "one_setup_hub",
-        "entry_cue": "Choose your setup options, then Continue to the optional memory import.",
+        "entry_cue": "Name your agent, connect what helps today, pick a style, then finish setup.",
         "proactivity": "on_entry",
-        "primary_action_id": "setup.open_cloud",
+        "primary_action_id": "setup.hub_continue",
         "happy_path_action_ids": [
           "setup.open_cloud",
           "setup.open_gmail",
@@ -7813,13 +7813,13 @@
     {
       "route_pattern": "/r/[slug]",
       "page_file": "app/r/[slug]/page.tsx",
-      "route_mode": "redirect",
+      "route_mode": "hidden",
       "orchestration_class": "transitional",
       "instruction_id": "route.r.slug",
       "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.r.slug",
-        "purpose": "Explain that the referral link is being opened and the person is being taken into sign-in.",
+        "purpose": "Introduce One and let the visitor explore the introduction or sign in.",
         "screen": "app",
         "entry_cue": "",
         "proactivity": "ambient",
@@ -7847,7 +7847,7 @@
       "action_ids": [],
       "action_coverage": "none",
       "delegation_policy": {
-        "mode": "block_delegation",
+        "mode": "no_delegation",
         "allowed_delegate_agent_ids": []
       },
       "trust_boundary": "none",

@@ -183,6 +183,7 @@ import { ConnectionStatusBadges } from "@/components/connections/connection-stat
 import {
   CONNECT_DIRECTORY_CONTENT_CLASSNAME,
   CONNECT_PAGER_BUTTON_CLASSNAME,
+  CONNECT_SEARCH_INPUT_CLASSNAME,
   CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME,
   CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
   CONNECT_SEARCH_PLACEHOLDER,
@@ -615,7 +616,6 @@ export default function ConnectPageClient() {
     searchParams.get(CONNECT_SURFACE_PARAM),
   );
   const [surface, setSurface] = useState<ConnectSurface>(routeSurface);
-  const [syncContactsConfirmOpen, setSyncContactsConfirmOpen] = useState(false);
   const [batchPrivacyDetailsOpen, setBatchPrivacyDetailsOpen] = useState(false);
   const requestedSurfaceRef = useRef<ConnectSurface | null>(null);
   const requestedSurfaceTimerRef = useRef<number | null>(null);
@@ -624,6 +624,7 @@ export default function ConnectPageClient() {
       new URLSearchParams(window.location.search).get(CONNECT_SURFACE_PARAM),
     )) return;
     if (
+      requestedSurfaceTimerRef.current !== null &&
       requestedSurfaceRef.current !== null &&
       routeSurface !== requestedSurfaceRef.current
     ) {
@@ -727,7 +728,6 @@ export default function ConnectPageClient() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const nativeInterface = customNativePresentationEnabled();
   const connectStackRef = useRef<HTMLDivElement | null>(null);
-  const [stickyHeader, setStickyHeader] = useState<HTMLDivElement | null>(null);
   const directoryMenuRef = useRef<HTMLDivElement | null>(null);
   const directoryMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
@@ -875,39 +875,23 @@ export default function ConnectPageClient() {
   const [pendingRemoveTarget, setPendingRemoveTarget] = useState<{ ownerId: string; generation: number; connection: ConnectionSummaryEntry } | null>(null);
   const pendingRemoveId = pendingRemoveTarget?.connection.connectionId ?? null;
   const [isSelectionMode, setIsSelectionMode] = useState(false);
-  /**
-   * Publish the pinned header's height so the search row can sit under it.
-   *
-   * Measured rather than assumed: the strip's own height moves with the type
-   * scale and the breakpoint. A hard-coded offset is right at exactly one
-   * width.
-   *
-   * Written to the page's own stack, not `documentElement`, so it inherits down
-   * to the search row and to nothing else, and leaves with the page.
-   */
-  useEffect(() => {
-    const header = stickyHeader;
-    const stack = connectStackRef.current;
-    if (!header || !stack) return;
-    const toolbar = stack.querySelector<HTMLElement>(`[data-testid="${connectionView === "connections" ? "connect-my-connections-group" : "connect-directory-group"}"] > div:first-child`);
-    const publish = () => {
-      const bands = [
-        ["--connect-sticky-header-height", header],
-        ["--connect-list-toolbar-height", toolbar],
-      ] as const;
-      const measurements = bands.map(([name, node]) => [
-        name,
-        `${Math.ceil(node?.getBoundingClientRect().height ?? 0)}px`,
-      ] as const);
-      for (const [name, value] of measurements) {
-        if (stack.style.getPropertyValue(name) !== value) stack.style.setProperty(name, value);
+  // The Circles search sticks beneath the header. Observe its actual portal
+  // lifetime so retained tab reveals need no state update or forced layout.
+  const observeStickyHeader = useCallback((header: HTMLDivElement | null) => {
+    if (!header) return;
+    const publish = ([entry]: ResizeObserverEntry[]) => {
+      const stack = connectStackRef.current;
+      if (!stack || !entry) return;
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? header.getBoundingClientRect().height;
+      const value = `${Math.ceil(height)}px`;
+      if (stack.style.getPropertyValue("--connect-sticky-header-height") !== value) {
+        stack.style.setProperty("--connect-sticky-header-height", value);
       }
     };
-    publish();
     const observer = new ResizeObserver(publish);
-    for (const node of [header, toolbar]) if (node) observer.observe(node);
+    observer.observe(header, { box: "border-box" });
     return () => observer.disconnect();
-  }, [stickyHeader, surface, connectionView, tab]);
+  }, []);
 
   useEffect(() => {
     if (useWebDirectoryPopover) return;
@@ -1674,15 +1658,20 @@ export default function ConnectPageClient() {
   const selectSurface = useCallback(
     (next: ConnectSurface) => {
       const committedSurface = requestedSurfaceRef.current ?? routeSurface;
-      if (next === committedSurface && next === surface) return;
+      // Selection changes at swipe snap, before the route commit. A late
+      // reverse swipe must supersede the prior request even when the visible
+      // pane and the last acknowledged URL already agree.
+      const canRetry = requestedSurfaceTimerRef.current === null && next !== routeSurface;
+      if (!canRetry && next === committedSurface && next === surface) return;
       requestedSurfaceRef.current = next;
       if (requestedSurfaceTimerRef.current !== null) {
         window.clearTimeout(requestedSurfaceTimerRef.current);
         requestedSurfaceTimerRef.current = null;
       }
       if (typeof window !== "undefined") {
+        // End stale-echo suppression, but retain the submitted destination
+        // until the route acknowledges it or another selection supersedes it.
         requestedSurfaceTimerRef.current = window.setTimeout(() => {
-          requestedSurfaceRef.current = null;
           requestedSurfaceTimerRef.current = null;
         }, 1200);
       }
@@ -3401,7 +3390,7 @@ export default function ConnectPageClient() {
       // The 44px tap target centres a ~20px label, so 12px of it is blank
       // below "People". Pull the description up by 8px, leaving a 4px breath;
       // the hit area is unchanged.
-      className="relative -mb-2"
+      className="relative"
     >
       {useWebDirectoryPopover ? (
         <Popover open={directoryMenuOpen} onOpenChange={setDirectoryMenuOpen}>
@@ -3412,7 +3401,7 @@ export default function ConnectPageClient() {
               aria-haspopup="menu"
               aria-expanded={directoryMenuOpen}
               aria-label={`Current directory: ${CONNECT_TAB_LABEL[tab]}`}
-              className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-full text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+              className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3.5 py-1.5 text-left transition-colors hover:bg-[color:var(--app-neutral-fill)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
             >
               <SectionLabel
                 as="span"
@@ -3446,7 +3435,7 @@ export default function ConnectPageClient() {
             aria-haspopup="menu"
             aria-expanded={directoryMenuOpen}
             aria-label={`Current directory: ${CONNECT_TAB_LABEL[tab]}`}
-            className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-full text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+            className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3.5 py-1.5 text-left transition-colors hover:bg-[color:var(--app-neutral-fill)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
             onClick={() => setDirectoryMenuOpen((current) => !current)}
           >
             <SectionLabel
@@ -3475,21 +3464,14 @@ export default function ConnectPageClient() {
   );
 
   const exploreNetworkAction = (
-    <div className="flex flex-wrap items-center justify-between gap-2 py-0.5">
-      <span className="text-[12px] text-[color:var(--app-secondary-label)]">
-        Browse people through your connections
-      </span>
+    <div className="flex justify-center py-2">
       <Button
         type="button"
-        variant="plain"
-        size="compact"
+        variant="blue"
+        effect="fill"
+        size="prominent"
         aria-haspopup="dialog"
         data-voice-control-id="connect-explore-network"
-        className={cn(
-          CONNECT_INLINE_BUTTON_CLASSNAME,
-          CONNECT_SECTION_CONTROL_LABEL_CLASSNAME,
-          "!text-[color:var(--app-accent)]",
-        )}
         onClick={(event) => openPersonProfilePreview({ networkList: "discovery" }, event.currentTarget)}
       >
         Explore the network
@@ -3604,7 +3586,7 @@ export default function ConnectPageClient() {
                 >
                   <TopBarRouteExtension width="connect">
                     <div
-                      ref={setStickyHeader}
+                      ref={observeStickyHeader}
                       data-testid="connect-sticky-header"
                       data-top-chrome-collapse-consumer=""
                       className={CONNECT_STICKY_HEADER_CLASSNAME}
@@ -3623,7 +3605,7 @@ export default function ConnectPageClient() {
                         <Input
                           type="search"
                           aria-label="Search my connections by name, email or phone"
-                          placeholder="Name, email or phone"
+                          placeholder="Search your connections"
                           value={connectionsQuery}
                           maxLength={CONNECT_SEARCH_MAX_LENGTH}
                           onChange={event => setConnectionsQuery(event.target.value.slice(0, CONNECT_SEARCH_MAX_LENGTH))}
@@ -3665,7 +3647,7 @@ export default function ConnectPageClient() {
                               aria-label="Search people"
                               data-voice-control-id="one-connect-search"
                               className={cn(
-                                "h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 shadow-none [--connect-input-size:16px] [--type-input-value-size:var(--connect-input-size)] sm:[--connect-input-size:12px]",
+                                CONNECT_SEARCH_INPUT_CLASSNAME,
                                 query
                                   ? CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME
                                   : CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
@@ -3860,12 +3842,11 @@ export default function ConnectPageClient() {
                           <Button type="button" variant="plain" size="compact"
                             aria-label="Refresh contacts" title="Check for newly accepted connections" aria-busy={connectionsRefreshingFirstPage}
                             disabled={connectionsRefreshingFirstPage} onClick={handleRefreshConnections}
-                            className={cn("min-h-11", styles.utilityAction)}>
+                            className={cn("min-h-11 rounded-full px-3", styles.utilityAction)}>
                             <RefreshCw aria-hidden="true" className={cn("mr-1.5 size-4 shrink-0", connectionsRefreshingFirstPage && "animate-spin")} />
                             {connectionsRefreshingFirstPage ? "Refreshing…" : "Refresh"}
                           </Button>
                         }
-                        description={!connectionsEmptyForNewPerson ? "People you are connected with on hussh." : undefined}
                         separatorInset={false}
                         headingClassName="items-center !mt-0 !mb-1 !px-0"
                         contentId="connect-my-connections-panel"
@@ -3909,7 +3890,7 @@ export default function ConnectPageClient() {
                               {contactSync.available ? (
                                 <Button type="button" size="compact" className="min-h-11" disabled={contactSync.syncing}
                                   aria-busy={contactSync.syncing}
-                                  onClick={() => setSyncContactsConfirmOpen(true)}>
+                                  onClick={() => void contactSync.sync()}>
                                   <ContactsBookIcon aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
                                   {contactSync.syncing ? "Syncing\u2026" : "Sync contacts"}
                                 </Button>
@@ -4157,7 +4138,7 @@ export default function ConnectPageClient() {
                                     aria-busy={contactSync.syncing}
                                     title="Sync contacts"
                                     disabled={contactSync.syncing}
-                                    onClick={() => setSyncContactsConfirmOpen(true)}
+                                    onClick={() => void contactSync.sync()}
                                     className={cn(
                                       CONNECT_INLINE_BUTTON_CLASSNAME,
                                       CONNECT_SECTION_CONTROL_LABEL_CLASSNAME,
@@ -4178,13 +4159,6 @@ export default function ConnectPageClient() {
                                 isSelectionMode ? (
                                   <span id="connect-selection-limit">
                                     Pick up to {MAX_BULK_CONNECTION_REQUESTS}, across pages.
-                                  </span>
-                                ) : !hasQuery && people.length > 0 ? (
-                                  <span className="flex flex-col gap-0.5">
-                                    <span>Suggested for you</span>
-                                    <span className="text-[12px] font-normal text-[color:var(--app-secondary-label)]">
-                                      Search by name, email, or phone, or sync Google Contacts.
-                                    </span>
                                   </span>
                                 ) : undefined
                               }
@@ -4834,60 +4808,6 @@ export default function ConnectPageClient() {
                   </Button>
                 }
               />
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        <Dialog
-          modal
-          open={syncContactsConfirmOpen}
-          onOpenChange={setSyncContactsConfirmOpen}
-        >
-          <DialogContent
-            className="sm:max-w-md"
-            data-testid="connect-sync-contacts-consent-dialog"
-          >
-            <DialogHeader className="text-left">
-              <DialogTitle>Sync Google Contacts</DialogTitle>
-              <DialogDescription>
-                Find people you already know on hussh before connecting your Google account.
-              </DialogDescription>
-            </DialogHeader>
-            <ul className="space-y-2 text-[12px] leading-relaxed text-muted-foreground">
-              <li>
-                <strong className="text-foreground">What hussh reads:</strong> Names, email addresses, and phone numbers from your Google Contacts.
-              </li>
-              <li>
-                <strong className="text-foreground">Who sees it:</strong> Only you. hussh never messages or invites anyone without asking you first.
-              </li>
-              <li>
-                <strong className="text-foreground">How to undo:</strong> You can disconnect Google Contacts anytime in Settings.
-              </li>
-            </ul>
-            <DialogFooter className="gap-2 sm:gap-2">
-              <Button
-                type="button"
-                variant="none"
-                effect="fade"
-                size="standard"
-                onClick={() => setSyncContactsConfirmOpen(false)}
-              >
-                Not now
-              </Button>
-              <Button
-                type="button"
-                variant="blue-gradient"
-                effect="fill"
-                size="standard"
-                disabled={contactSync.syncing}
-                data-testid="connect-sync-contacts-continue"
-                onClick={() => {
-                  setSyncContactsConfirmOpen(false);
-                  void contactSync.sync();
-                }}
-              >
-                Continue to Google
-              </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

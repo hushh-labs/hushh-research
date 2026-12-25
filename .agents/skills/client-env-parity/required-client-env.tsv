@@ -30,5 +30,7 @@ NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY	all	Maps JS in the WKWebView/WebView (on
 NEXT_PUBLIC_GOOGLE_MAPS_IOS_API_KEY	ios-testflight,ios-appstore	Native iOS Maps SDK for the "Your Map" immersive view.
 NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY	android-playstore	Native Android Maps SDK for the "Your Map" immersive view.
 NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED	all	Enables Wallet profile card across Web, iOS, and Android builds.
+NEXT_PUBLIC_ONE_MAIL_ENABLED	all	Keep the Mail connector switch aligned across web and native builds.
+NEXT_PUBLIC_ONE_CALENDAR_ENABLED	all	Keep the Calendar connector switch aligned across web and native builds.
 NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED	all	Enables Main Chat location attachment and sharing parity across Web, iOS, and Android builds.
 NEXT_PUBLIC_OBSERVABILITY_ENABLED	all	Without it a broken build reports nothing and the failure stays invisible.

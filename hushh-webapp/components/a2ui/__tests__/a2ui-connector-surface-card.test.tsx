@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -302,7 +302,7 @@ describe("A2uiConnectorSurfaceCard", () => {
         await act(async () => { notifyCalendarConnectionChanged("owner"); });
         await act(async () => { notifyCalendarConnectionChanged("owner"); });
         expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(3);
-        expect(screen.getByText(mode === "persistent" ? "Reconnect needed" : "2 connected")).toBeVisible();
+        expect(screen.getAllByText(mode === "persistent" ? "Reconnect needed" : "2 connected")[0]).toBeVisible();
         expect(trigger).not.toHaveBeenCalled();
       },
     );
@@ -332,7 +332,7 @@ describe("A2uiConnectorSurfaceCard", () => {
       await act(async () => { notifyCalendarConnectionChanged("owner"); });
       await act(async () => { notifyPrivateGoogleConnectorChanged("calendar"); });
       await act(async () => { finish(); });
-      expect(screen.getByText("Reconnect needed")).toBeVisible();
+      expect(screen.getAllByText("Reconnect needed")[0]).toBeVisible();
       expect(screen.queryByText("Connected")).toBeNull();
       expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(3);
     });
@@ -505,6 +505,67 @@ describe("A2uiConnectorSurfaceCard", () => {
     },
   );
 
+  describe("a card that was used to connect", () => {
+    const connectCard = (cardId: string) => {
+      const { surface, root } = buildConnectorSurface({
+        status: "connect_required", rows: [],
+        actions: [{ label: "Connect Gmail", intent: "connector.connect:gmail", variant: "primary" }],
+      });
+      return <A2uiConnectorSurfaceCard cardId={cardId} node={root} surface={surface} onTriggerAction={vi.fn()} />;
+    };
+    const connect = async (cardId: string) => {
+      mocks.privateGoogleAccounts.mockResolvedValueOnce([]).mockResolvedValue([linked]);
+      const view = render(connectCard(cardId));
+      expect(await screen.findByRole("button", { name: "Connect Gmail" })).toBeVisible();
+      await act(async () => { notifyPrivateGoogleConnectorChanged("gmail", "changed"); });
+      expect(await screen.findByText("Connected")).toBeVisible();
+      return view;
+    };
+    beforeEach(() => {
+      window.localStorage.clear();
+      publishValidatedAuthSessionPrincipal({ ownerId: "owner", firebaseUid: "owner", accountGeneration: 0 });
+    });
+    afterEach(() => publishValidatedAuthSessionPrincipal(null));
+
+    it("settles into Connected with Manage and Add another account, and stays so after a renewal and a reload", async () => {
+      const view = await connect("connector_gmail_1");
+      expect(screen.getByRole("button", { name: "Manage" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Add another account" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
+
+      await act(async () => { advanceVaultSessionEpoch({ renewal: true }); });
+      expect(await screen.findByText("Connected")).toBeVisible();
+
+      view.unmount();
+      render(connectCard("connector_gmail_1"));
+      expect(await screen.findByText("Connected")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Add another account" })).toBeVisible();
+    });
+
+    it("still follows the live accounts when access is later taken away", async () => {
+      const view = await connect("connector_gmail_1");
+      view.unmount();
+      mocks.privateGoogleAccounts.mockResolvedValue([{ ...linked, status: "needs_reauth" }]);
+      render(connectCard("connector_gmail_1"));
+      expect(await screen.findByRole("button", { name: "Reconnect Gmail" })).toBeVisible();
+      cleanup();
+      mocks.privateGoogleAccounts.mockResolvedValue([]);
+      render(connectCard("connector_gmail_1"));
+      expect(await screen.findByText("Not connected")).toBeVisible();
+      expect(screen.queryByText("Connected")).toBeNull();
+    });
+
+    it("does not vouch for another card or another person", async () => {
+      (await connect("connector_gmail_1")).unmount();
+      const other = render(connectCard("connector_gmail_2"));
+      expect(await screen.findByText("Access unverified")).toBeVisible();
+      other.unmount();
+      publishValidatedAuthSessionPrincipal({ ownerId: "someone-else", firebaseUid: "someone-else", accountGeneration: 0 });
+      render(connectCard("connector_gmail_1"));
+      expect(await screen.findByText("Access unverified")).toBeVisible();
+    });
+  });
+
   it("discards an old success on lookup failure and checks again without sending a turn", async () => {
     mocks.privateGoogleAccounts.mockResolvedValueOnce([linked]).mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce([]);
@@ -566,7 +627,7 @@ describe("A2uiConnectorSurfaceCard", () => {
     const { surface, root } = buildConnectorSurface();
     const onTrigger = vi.fn();
     render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={onTrigger} />);
-    expect(await screen.findByText("Sign in again")).toBeVisible();
+    expect((await screen.findAllByText("Reconnect needed"))[0]).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Reconnect Gmail" }));
     expect(onTrigger).toHaveBeenCalledWith("connector.open_hub:gmail");
   });

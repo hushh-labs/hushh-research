@@ -58,7 +58,7 @@ export function ConnectedSystemsOnboardingSetupClient() {
     <CapabilityCinematicIntroGate capabilityId="connected-systems">
       <AppPageShell
         as="main"
-        width="reading"
+        width="agent"
         headerContentSpacing="compact"
         className="pb-[calc(var(--app-bottom-inset)+1rem)]"
       >

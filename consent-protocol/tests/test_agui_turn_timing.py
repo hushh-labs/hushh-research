@@ -14,6 +14,7 @@ import re
 import time
 from collections.abc import AsyncGenerator
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from ag_ui.core import (
@@ -40,6 +41,7 @@ from hushh_mcp.one_adk.agui_turn_timing import (
     OUTCOME_FINISHED,
     TimedADKAgent,
 )
+from mcp_modules.log_redaction import redact_log_value
 from tests.helpers.agui_lifetime import (
     CHAT_KEY,
     DETACHED_ANSWER,
@@ -154,18 +156,40 @@ async def test_disconnect_closes_bridge_before_turn_resources(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_measures_first_visible_and_elapsed_and_counts(monkeypatch, caplog):
+@pytest.mark.parametrize("force_digits", [False, True])
+async def test_measures_first_visible_and_elapsed_and_counts(monkeypatch, caplog, force_digits):
+    from mcp_modules.log_redaction import SensitiveLogFilter, redact_log_value
+
     monkeypatch.setattr(ADKAgent, "run", _scripted_run(_normal_script()))
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    if force_digits:
+        # A legitimate hex label can look like a phone number to the log filter.
+        monkeypatch.setattr(
+            agui_turn_timing, "opaque_correlation_id", {RUN_ID: "012345678901"}.__getitem__
+        )
+    expected = agui_turn_timing.opaque_correlation_id(RUN_ID)
+    logger = agui_turn_timing.logger
+    with (
+        caplog.filtering(SensitiveLogFilter()),
+        patch.object(logger, "info", wraps=logger.info) as info,
+    ):
+        events = await _drain(_agent())
 
-    events = await _drain(_agent())
+    [raw] = [
+        template % tuple(args)
+        for template, *args in (call.args for call in info.call_args_list)
+        if template.startswith(LINE_PREFIX)
+    ]
+    assert _fields(raw)["run"] == expected
+    assert RUN_ID not in raw
 
     assert len(events) == 6, "the wrapper must pass every event through unchanged"
     lines = _timing_lines(caplog)
     assert len(lines) == 1, "exactly one timing line per turn"
     fields = _fields(lines[0])
     assert fields["head"] == HEAD_ONE
-    assert fields["run"] == agui_turn_timing.opaque_correlation_id(RUN_ID)
+    assert fields["run"] == redact_log_value(expected)
+    assert RUN_ID not in lines[0]
     assert int(fields["first_visible_ms"]) >= 25
     assert int(fields["first_answer_token_ms"]) >= 25
     assert int(fields["first_tool_call_ms"]) >= int(fields["first_answer_token_ms"])
@@ -1430,6 +1454,49 @@ def test_a_caller_chosen_id_never_reaches_a_log_even_shortened(raw):
     assert agui_turn_timing.run_label(SimpleNamespace(run_id=raw)) == label
     with agui_turn_timing.native_turn_timing(raw) as timing:
         assert timing.run == label
+
+
+def test_a_label_is_never_mistaken_for_a_phone_number_in_the_logs(monkeypatch):
+    digits = SimpleNamespace(hexdigest=lambda: "997851325796" * 5)
+    monkeypatch.setattr(agui_turn_timing.hmac, "new", lambda *_args: digits)
+    label = agui_turn_timing.opaque_correlation_id(RUN_ID)
+    assert redact_log_value(label) == label
     # An id too long to be one is dropped whole, not cut to a readable start.
     assert agui_turn_timing._sanitize_correlation_id("ada.private." * 8) == "-"
     assert agui_turn_timing.opaque_correlation_id("") == "-"
+
+
+async def test_every_step_and_stage_of_a_turn_is_timed_without_any_words(caplog):
+    """A slow turn has to show which step was slow, and nothing the owner said."""
+    private = "Menasri Vale menasri@example.com"
+    caplog.set_level("INFO", logger=agui_turn_timing.logger.name)
+    plugin = agui_turn_timing.ToolOutcomeTelemetryPlugin()
+    tool = SimpleNamespace(name="propose_calendar_event")
+    context = SimpleNamespace(invocation_id="i", function_call_id="c")
+    with agui_turn_timing.native_turn_timing("run987654321") as timing:
+        timing.begin_model_call(SimpleNamespace())
+        # The first chunk is not the end of a streamed step.
+        timing.finish_model_call(SimpleNamespace(partial=True))
+        assert timing.model_steps_ms == []
+        timing.finish_model_call(SimpleNamespace(partial=False))
+        await plugin.before_tool_callback(tool=tool, tool_args={}, tool_context=context)
+        with agui_turn_timing.turn_stage("people_reading"):
+            pass
+        with agui_turn_timing.turn_stage("people_reading"):
+            pass
+        with agui_turn_timing.turn_stage(private):
+            pass
+        await plugin.after_tool_callback(
+            tool=tool, tool_args={"name": private}, tool_context=context, result={"status": "ok"}
+        )
+        timing.begin_model_call(SimpleNamespace())
+        timing.finish_model_call(SimpleNamespace(partial=False))
+    line = next(r.getMessage() for r in caplog.records if LINE_PREFIX in r.getMessage())
+    assert re.search(r"model_steps_ms=\d+,\d+ tool_steps_ms=propose_calendar_event:\d+", line)
+    assert re.search(r"stages_ms=people_reading:\d+/2 semantic_overrides=none$", line)
+    assert "Menasri" not in line and "example.com" not in line
+
+
+def test_a_stage_outside_a_turn_is_harmless():
+    with agui_turn_timing.turn_stage("scope_check"):
+        pass

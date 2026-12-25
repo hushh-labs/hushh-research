@@ -17,23 +17,23 @@ export function BlogPostView({ post }: { post: BlogPost }) {
       <AppPageHeaderRegion>
         <Link
           href={ROUTES.BLOG}
-          className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-sky-700 dark:hover:text-sky-300"
+          className="mb-6 inline-flex min-h-11 items-center gap-1.5 text-one-label text-muted-foreground transition-colors hover:text-sky-700 dark:hover:text-sky-300"
         >
           <ArrowLeft className="h-4 w-4" />
           All posts
         </Link>
 
-        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-one-caption text-muted-foreground">
           <time dateTime={post.date}>{formatBlogDate(post.date)}</time>
           <span aria-hidden>·</span>
           <span>{post.readingMinutes} min read</span>
         </div>
 
-        <h1 className="text-[30px] font-semibold leading-[1.12] tracking-tight text-foreground sm:text-[36px]">
+        <h1 className="text-one-title font-semibold text-balance text-foreground">
           {post.title}
         </h1>
-        <p className="mt-3 text-lg leading-8 text-muted-foreground">{post.subtitle}</p>
-        <p className="mt-4 border-b border-border/60 pb-6 text-sm text-muted-foreground">
+        <p className="mt-3 text-one-body text-muted-foreground">{post.subtitle}</p>
+        <p className="mt-4 border-b border-border/60 pb-6 text-one-caption text-muted-foreground">
           By{" "}
           {post.author.startsWith("Manish Sainani") ? (
             <>
@@ -55,7 +55,7 @@ export function BlogPostView({ post }: { post: BlogPost }) {
         <ProseMarkdown>{post.body}</ProseMarkdown>
 
         <Figure className="mt-12">
-          <p className="text-sm leading-6 text-muted-foreground">
+          <p className="text-one-body text-muted-foreground">
             PCHP is an open standard, donated to the commons.{" "}
             <Link
               href={ROUTES.RESEARCH_PROTOCOL}

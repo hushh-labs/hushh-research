@@ -164,6 +164,10 @@ export const ApiService = {
       accountId: "a".repeat(32), credentialId: "12345678-1234-4abc-8abc-123456789abc", provider: "google",
       status: "connected", isDefault: true, email: "calendar-owner@synthetic.invalid", capabilities,
     }] });
+    if (path === "connectors/gmail/accounts") return Response.json({ accounts: [{
+      accountId: "b".repeat(32), credentialId: "22345678-1234-4abc-8abc-123456789abc", provider: "google",
+      status: "connected", isDefault: true, email: "mail-owner@synthetic.invalid", capabilities: { read: true, manage: false },
+    }] });
     const connectorId = /^connectors\/(gmail|calendar|drive|contacts)$/.exec(path)?.[1];
     if (!connectorId) return new Response(null, { status: 404 });
     return Response.json({

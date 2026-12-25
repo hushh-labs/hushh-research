@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import os
@@ -20,6 +21,7 @@ from hushh_mcp.operons.pod_workspace import (
     WorkerExecutionOverrideInput,
     WorkerJobSpecInput,
     WorkerJobSpecInvalid,
+    WorkspaceResourceGuard,
     render_azure_container_app_job_spec,
     render_azure_container_app_job_start_body,
     render_gcp_cloud_run_job_overrides,
@@ -33,6 +35,7 @@ from hushh_mcp.services.azure_container_app_jobs import (
 )
 from hushh_mcp.services.gcp_run_client import GcpRunClient
 from hushh_mcp.services.pod_commit_log import ABSENT, LocalObjectStore
+from hushh_mcp.services.pod_resource_snapshot import ResourceSnapshot
 from hushh_mcp.services.pod_workspace import (
     LocalSubprefixWorkerDispatcher,
     WorkspaceCheckpointLibrary,
@@ -287,6 +290,99 @@ def test_gcp_run_jobs_client_and_azure_arm_jobs_transport() -> None:
     assert settled["properties"]["status"] == "Succeeded"
 
 
+@pytest.mark.parametrize("fault", ["", "poll", "poll_and_stop"])
+@pytest.mark.parametrize("cloud", ["gcp", "azure"])
+async def test_cancelling_a_command_stops_its_cloud_job(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, cloud: str, fault: str
+) -> None:
+    """The wait ends at once, and the job is told to stop from the thread that watches it."""
+    import threading
+
+    from hushh_mcp.services.pod_workspace import job_dispatcher
+
+    parent = "projects/proj-one/locations/us-central1"
+    execution = f"{parent}/jobs/hussh-ws-job/executions/hussh-ws-job-x1"
+    running, cancelled = threading.Event(), threading.Event()
+    settled, posts, errors = threading.Event(), [], []
+
+    class _Cloud:
+        def _answer(self, url: str, payload: dict[str, Any]) -> Any:
+            if url.split("?")[0].endswith((":cancel", "/stop")):
+                posts.append(url.split("?")[0])
+                if fault == "poll_and_stop":
+                    raise OSError("the stop failed")
+            return SimpleNamespace(status_code=200, headers={}, content=b"{}", json=lambda: payload)
+
+        def post(self, url: str, **_kw: Any) -> Any:
+            operation = {"name": f"{parent}/operations/op-run", "metadata": {"name": execution}}
+            return self._answer(url, operation)
+
+        def poll(self) -> None:
+            running.set()
+            if fault:
+                cancelled.wait(5)
+                raise OSError("the poll failed")
+
+        def get(self, url: str, **_kw: Any) -> Any:
+            self.poll()
+            return self._answer(url, {"name": f"{parent}/operations/op-run"})
+
+        def request(self, _method: str, url: str, **_kw: Any) -> Any:
+            done = url.split("?")[0].endswith("/stop")
+            if "/executions/" in url and not done:
+                self.poll()
+            status = {} if done else {"properties": {"status": "Running"}}
+            return self._answer(url, {"name": "exec-az-1", **status})
+
+    if cloud == "gcp":
+        creds = SimpleNamespace(valid=True, token="tok", refresh=lambda _req: None)  # noqa: S106
+        dispatcher: Any = job_dispatcher.GcpCloudRunJobDispatcher(
+            run_client=GcpRunClient(project="proj-one", region="us-central1", credentials=creds),
+            job_id="hussh-ws-job",
+            spec_input=SimpleNamespace(),
+            session=_Cloud(),
+            ensure_job_on_first_run=False,
+        )
+        monkeypatch.setattr(job_dispatcher, "render_gcp_cloud_run_job_overrides", lambda _o: {})
+    else:
+        dispatcher = job_dispatcher.AzureContainerAppsJobDispatcher(
+            arm_client=ArmClient(lambda: "tok-az", session=_Cloud()),
+            job_resource_id=workspace_job_resource_id("sub-1", "rg-1"),
+            spec_input=SimpleNamespace(),
+            ensure_job_on_first_run=False,
+        )
+        monkeypatch.setattr(
+            job_dispatcher, "render_azure_container_app_job_start_body", lambda *_a: {}
+        )
+    name = "run_job_execution" if cloud == "gcp" else "run_workspace_job_execution"
+    owner = dispatcher._client if cloud == "gcp" else job_dispatcher
+    run = getattr(owner, name)
+
+    def watched(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return run(*args, **kwargs)
+        except Exception as exc:
+            errors.append(str(exc))
+            raise
+        finally:
+            settled.set()
+
+    monkeypatch.setattr(owner, name, watched)
+    command = asyncio.create_task(
+        dispatcher.dispatch_execution(SimpleNamespace(timeout_seconds=30))
+    )
+    assert await asyncio.to_thread(running.wait, 5)
+    command.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(command, 0.5)
+    cancelled.set()
+    assert await asyncio.to_thread(settled.wait, 5)
+    assert len(posts) == 1
+    assert posts[0].endswith(f"{execution}:cancel" if cloud == "gcp" else "/exec-az-1/stop")
+    assert ("the poll failed" in errors[0]) is bool(fault)
+    assert ("cancel_failed" in caplog.text) is (fault == "poll_and_stop")
+
+
 @pytest.mark.asyncio
 async def test_ephemeral_worker_dispatch_reconciles_checkpoints_fences_forget_and_rejects_poison(
     tmp_path: Path,
@@ -310,12 +406,27 @@ async def test_ephemeral_worker_dispatch_reconciles_checkpoints_fences_forget_an
             "bearerToken": "ephemeral-subprefix-bearer",
         }
 
+    idle_host: ResourceSnapshot = {
+        "status": "partial",
+        "observedAtMs": 0,
+        "memory": {
+            "currentBytes": 0,
+            "peakBytes": None,
+            "limitBytes": None,
+            "unlimited": None,
+            "events": {},
+        },
+        "cpu": {},
+        "sharedMemory": None,
+    }
     dispatcher = LocalSubprefixWorkerDispatcher(
         simulated_job_mode="cloud_run_jobs_v2",
         scratch_parent=tmp_path / "worker_scratch",
         subprefix_store_factory=lambda env: _SubprefixLocalStoreView(
             backing_store, f"workspaces/v1/{env['HUSSH_WS_ID']}"
         ),
+        # Fixed readings: a CI container's own memory use must not refuse these commands.
+        guard=WorkspaceResourceGuard(snapshot_fn=lambda: idle_host),
     )
     runtime = WorkspaceCliRuntime(
         checkpoints,

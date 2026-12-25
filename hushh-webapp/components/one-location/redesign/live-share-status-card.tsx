@@ -372,21 +372,44 @@ export function LiveShareStatusCard({
         </span>
 
         {isUpdatesPaused && onResume ? (
-          <Button
-            variant="link"
-            disableHoverRipple
-            size="sm"
-            onClick={runChildAction(onResume)}
-            className={cn(
-              LIVE_SHARE_ACTION_CLASSNAME,
-              "text-[color:var(--app-accent)]",
-            )}
-            data-ui-contract="occlusion-sensitive"
-            data-ui-role="control"
-            data-ui-id="location-live-share-resume" data-location-type-role="compact-action"
-          >
-            Resume
-          </Button>
+          <div className="flex shrink-0 items-center gap-3">
+            <Button
+              variant="link"
+              disableHoverRipple
+              size="sm"
+              onClick={runChildAction(onResume)}
+              className={cn(
+                LIVE_SHARE_ACTION_CLASSNAME,
+                "text-[color:var(--app-accent)]",
+              )}
+              data-ui-contract="occlusion-sensitive"
+              data-ui-role="control"
+              data-ui-id="location-live-share-resume" data-location-type-role="compact-action"
+            >
+              Resume
+            </Button>
+            {singleGrant && onStop ? (
+              <Button
+                variant="link"
+                disableHoverRipple
+                size="sm"
+                onClick={runChildAction(onStop)}
+                disabled={stopBusy}
+                className={cn(
+                  LIVE_SHARE_ACTION_CLASSNAME,
+                  "text-[color:var(--app-destructive)] hover:text-[color:var(--app-destructive)]",
+                )}
+                data-ui-contract="occlusion-sensitive"
+                data-ui-role="control"
+                data-ui-id="location-live-share-stop" data-location-type-role="compact-action"
+              >
+                {stopBusy ? (
+                  <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+                ) : null}
+                {status.singleGrantIsSms ? "Stop SMS" : "Stop"}
+              </Button>
+            ) : null}
+          </div>
         ) : singleGrant && onStop ? (
           <Button
             variant="link"

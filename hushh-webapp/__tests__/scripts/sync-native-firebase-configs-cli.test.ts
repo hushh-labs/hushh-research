@@ -80,11 +80,25 @@ it("stages UAT Auth and Analytics without a production identity, then preserves 
     const env = { APP_RUNTIME_PROFILE: "uat", NEXT_PUBLIC_BACKEND_URL: backend, NEXT_PUBLIC_FIREBASE_PROJECT_ID: "hushh-pda-uat" };
     expect(() => verifyPrebuiltNativeEnvironment({ appPath, env })).not.toThrow();
 
+    const staged = [bundled, bundledIdentity, path.join(appPath, "Info.plist")];
+    const snapshot = () => staged.map((file) => readFileSync(file));
+    const before = snapshot();
+    vi.stubEnv("APP_RUNTIME_PROFILE", undefined);
+    vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", undefined);
+    vi.stubEnv("NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID", undefined);
+    expect(sync).toThrow(/ios:prepare:uat/);
+    expect(snapshot()).toEqual(before);
+
     vi.stubEnv("APP_RUNTIME_PROFILE", "prod");
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
     vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "hushh-pda");
     vi.stubEnv("NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID", "1006304528804");
-    writeFileSync(path.join(root, "GoogleService-Info.plist"), shared);
+    const source = path.join(root, "GoogleService-Info.plist");
+    writeFileSync(source, shared.replace("com.googleusercontent.apps.fixture", "com.googleusercontent.apps.foreign"));
+    expect(sync).toThrow(/inconsistent Google client/);
+    expect(snapshot()).toEqual(before);
+
+    writeFileSync(source, shared);
     sync();
     expect(readFileSync(bundled, "utf8")).toBe(shared);
     expect(existsSync(bundledIdentity)).toBe(false);

@@ -40,6 +40,7 @@ from hushh_mcp.one_adk.advisor_tools import (
 from hushh_mcp.one_adk.advisor_tools import (
     search_verified_advisors as _search_verified_advisors,
 )
+from hushh_mcp.one_adk.approval_policy import runs_when_asked
 from hushh_mcp.one_adk.earnings_tools import get_my_earnings_summary
 from hushh_mcp.one_adk.finance_live_valuation import VALUATION_KEY, mark_mirror_live
 from hushh_mcp.one_adk.finance_market_tools import (
@@ -727,12 +728,28 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
     )
     direct_tech_pct = pct(direct_tech_val)
     lookthrough_tech_pct = pct(direct_tech_val + etf_lookthrough_tech_val)
-    taxable_note = (
-        f"Gains not yet sold total {total_gain_loss:+,.2f}. Selling winners in a taxable account can "
-        "mean paying capital gains tax; selling holdings that are down can offset those gains."
-        if gain_loss_present and total_gain_loss > 0
-        else "Check whether the account is taxable or a retirement account (IRA or 401k) before selling."
+    currency = str(mirror.get("currency") or "USD").strip().upper() or "USD"
+    ccy_prefix = "$" if currency == "USD" else "₹" if currency == "INR" else f"{currency} "
+    formatted_gain_loss = (
+        f"+{ccy_prefix}{abs(total_gain_loss):,.2f}"
+        if total_gain_loss >= 0
+        else f"-{ccy_prefix}{abs(total_gain_loss):,.2f}"
     )
+    if gain_loss_present and total_gain_loss > 0:
+        if losing_rows:
+            taxable_note = (
+                f"Gains not yet sold total {formatted_gain_loss}. Selling winners in a taxable "
+                "account can mean paying capital gains tax; selling holdings that are down can "
+                "offset those gains."
+            )
+        else:
+            taxable_note = (
+                f"Gains not yet sold total {formatted_gain_loss}. Selling winners in a taxable "
+                "account can mean paying capital gains tax, and none of your holdings are "
+                "currently below what you paid to offset those gains."
+            )
+    else:
+        taxable_note = "Check whether the account is taxable or a retirement account (IRA or 401k) before selling."
 
     sector_breakdown = compute_canonical_sector_breakdown(holdings)
     return {
@@ -1075,7 +1092,10 @@ def _compute_portfolio_optimizer_payload(
     concentration_score = min(100, max(15, int(round(100.0 - single_pen - top5_pen - tech_pen))))
 
     cash_target = 10.0 if risk_profile == "conservative" else 5.0
-    cash_score = min(100, max(35, int(round(100.0 - abs(cash_pct - cash_target) * 2.5))))
+    if cash_pct < cash_target:
+        cash_score = min(100, max(35, int(round(100.0 - (cash_target - cash_pct) * 28.0))))
+    else:
+        cash_score = min(100, max(35, int(round(100.0 - (cash_pct - cash_target) * 2.5))))
     losing_weight_pct = float(
         analytics.get("losers_summary", {}).get("losing_portfolio_weight_pct") or 0.0
     )
@@ -1100,7 +1120,7 @@ def _compute_portfolio_optimizer_payload(
         else f"{position_count} holdings · {'no bonds' if not has_bonds else 'no international'}"
     )
     conc_detail = (
-        f"Top {top_weight:.1f}% · Top 5 {top5_weight:.1f}% · ~{lookthrough_tech_pct:.0f}% look-through tech"
+        f"Top {top_weight:.1f}% · Top 5 {top5_weight:.1f}% · ~{lookthrough_tech_pct:.0f}% total tech (with ETFs)"
         if lookthrough_tech_pct >= 20.0
         else f"Top position {top_weight:.1f}% · Top 3 {top3_weight:.1f}%"
     )
@@ -1117,9 +1137,9 @@ def _compute_portfolio_optimizer_payload(
         },
         {"dimension": "Cash buffer", "score": cash_score, "detail": f"{cash_pct:.1f}% cash"},
         {
-            "dimension": "Drawdown control",
+            "dimension": "Downside protection",
             "score": drawdown_score,
-            "detail": f"{len(losers)} position(s) below cost basis",
+            "detail": f"{len(losers)} position(s) below what you paid",
         },
     ]
 
@@ -1551,7 +1571,10 @@ async def search_verified_advisors(
     locality: str = "",
     max_results: int = 5,
 ) -> dict[str, Any]:
-    """Search SEC/FINRA verified financial advisors ranked by persona, holdings, specialty, and locality."""
+    """Search SEC/FINRA verified financial advisors pre-ranked #1..#N in canonical Finance match order.
+
+    Preserve the exact rank order returned in `advisors` for replies, recommendations, and tables.
+    """
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
         return {"status": "owner_mismatch", "error": auth_err or "unauthorized"}
@@ -1821,20 +1844,26 @@ async def import_portfolio_artifact(
     changed_items = diff_preview.get("changed")
     added_count = len(added_items) if isinstance(added_items, list) else 0
     changed_count = len(changed_items) if isinstance(changed_items, list) else 0
-    confirmed, requested = _request_tool_confirmation(
-        tool_context,
-        hint=(
-            f"Confirm committing statement artifact '{clean_artifact}' "
-            f"({added_count} added, {changed_count} changed holdings) "
-            "to your encrypted portfolio vault."
-        ),
-        payload={
-            "action": "finance.commit_portfolio_artifact",
-            "artifact_id": clean_artifact,
-            "content_sha256": manifest.get("content_sha256"),
-            "currency": diff_preview["currency"],
-            "observation_date": diff_preview["observation_date"],
-        },
+    # The owner asked to save it in their own message, so there is no second question.
+    asked = runs_when_asked(tool_context, "finance.commit_portfolio_artifact")
+    confirmed, requested = (
+        (True, False)
+        if asked
+        else _request_tool_confirmation(
+            tool_context,
+            hint=(
+                f"Confirm committing statement artifact '{clean_artifact}' "
+                f"({added_count} added, {changed_count} changed holdings) "
+                "to your encrypted portfolio vault."
+            ),
+            payload={
+                "action": "finance.commit_portfolio_artifact",
+                "artifact_id": clean_artifact,
+                "content_sha256": manifest.get("content_sha256"),
+                "currency": diff_preview["currency"],
+                "observation_date": diff_preview["observation_date"],
+            },
+        )
     )
     if not confirmed:
         return {
@@ -1882,7 +1911,7 @@ async def import_portfolio_artifact(
                         "currency": diff_preview.get("currency"),
                         "observation_date": diff_preview.get("observation_date"),
                     },
-                    "needsConfirmation": True,
+                    "needsConfirmation": not asked,
                     "trustedActivationRequired": False,
                 },
             }

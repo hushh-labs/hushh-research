@@ -4,8 +4,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
 import re
+from email import message_from_bytes
+from itertools import product
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -469,11 +473,10 @@ async def test_send_prepared_guards_and_clean_owner_confirmation_flow(monkeypatc
     assert sent["status"] == "sent"
     assert sent["sent"] is True
     assert sent["proposal_id"] == pid
-    assert sent["message_id"] == "msg-sent-9001"
     assert sent["to"] == "priya@example.com"
     assert sent["subject"] == "Launch confirmation"
-    assert sent["draft_id"] == "r-draft-send-1"
-    assert _ISO_Z_RE.fullmatch(sent["sent_at"])
+    # One repeats what the tool returns, so neither Gmail's ids nor a UTC time may be in it.
+    assert "msg-sent-9001" not in str(sent) and "sent_at" not in sent
     assert pid not in turn2_ctx.state["hussh:mail_prepared_draft_proposals"]
 
     draft_send_reqs = [c for c in sent_calls if c[1].endswith("/drafts/send")]
@@ -589,7 +592,7 @@ async def test_send_prepared_single_active_fallback_and_direct_send_email_receip
 
     ctx = SimpleNamespace(
         invocation_id="inv-clean-single",
-        state={STATE_EXECUTION_SURFACE: "typed_chat"},
+        state={STATE_EXECUTION_SURFACE: "typed_chat", "hussh:timezone": "Asia/Kolkata"},
     )
     created = await workspace_tools.gmail_manage_drafts(
         ctx,
@@ -600,15 +603,20 @@ async def test_send_prepared_single_active_fallback_and_direct_send_email_receip
     )
     assert created["proposal_id"].startswith("gmod_")
 
+    # A draft is never sent in the turn that prepared it: the owner has not answered yet.
+    same_turn = await workspace_tools.gmail_manage_drafts(ctx, action="send_prepared")
+    assert same_turn["status"] == "confirmation_required"
+    assert not any(path.endswith("/send") for _, path, _ in calls)
+
     # Omitting proposal_id falls back to the single server-stored prepared proposal
+    ctx.invocation_id = "inv-clean-single-reply"
     sent = await workspace_tools.gmail_manage_drafts(ctx, action="send_prepared")
     assert sent["status"] == "sent"
     assert sent["sent"] is True
     assert sent["proposal_id"] == created["proposal_id"]
-    assert sent["message_id"] == "msg-single-sent"
     assert sent["to"] == "maya@example.com"
     assert sent["subject"] == "Dinner"
-    assert _ISO_Z_RE.fullmatch(sent["sent_at"])
+    assert re.fullmatch(r"Today, \d{1,2}:\d{2} [AP]M IST", sent["sent_at"])
 
     # Direct send_email proposal (no draft_id) also returns sent_at, to, subject, message_id
     direct_prop = await mailbox.propose_prepared_draft(
@@ -652,8 +660,7 @@ def test_pending_email_draft_surfaces_proposal_id_and_send_prepared_guidance() -
     assert "PENDING MAIL DRAFT" in instruction
     assert f"Proposal ID: {valid_pid}" in instruction
     assert "send_prepared" in instruction
-    assert "sent_at" in instruction
-    assert "message_id" in instruction
+    assert "message_id" not in instruction and "Never show an ID" in instruction
 
     # Malformed proposalId is rejected
     assert (
@@ -785,6 +792,15 @@ async def test_open_gmail_email_draft_seals_proposal_for_prose_confirm_and_send(
     assert sent_calls == []
 
     # Follow-up turn: explicit owner prose "Confirm and send" sends the sealed envelope
+    ctx.state[STATE_PENDING_EMAIL_DRAFT] = admit_pending_email_draft(
+        {
+            "pendingEmailDraft": {
+                "to": "alex@example.com",
+                "subject": "Dev E2E Check",
+                "body": "Draft body ready for explicit confirmation.",
+            }
+        }
+    )
     sent = await workspace_tools.gmail_manage_drafts(
         ctx,
         action="send_prepared",
@@ -792,9 +808,240 @@ async def test_open_gmail_email_draft_seals_proposal_for_prose_confirm_and_send(
     )
     assert sent["status"] == "sent"
     assert sent["sent"] is True
-    assert sent["message_id"] == "msg-prose-open-draft-1"
     assert sent["to"] == "alex@example.com"
     assert sent["subject"] == "Dev E2E Check"
-    assert _ISO_Z_RE.fullmatch(sent["sent_at"])
     assert any(path.endswith("/messages/send") for _, path in sent_calls)
     assert pid not in ctx.state["hussh:mail_prepared_draft_proposals"]
+
+
+def _open_draft_harness(monkeypatch, gmail_answers):
+    """One open draft with both ways to send it, and what Gmail really accepted."""
+    from hushh_mcp.one_adk import agent_tree, email_draft_tool
+
+    accepted: list[str] = []
+    answers = iter(gmail_answers)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/drafts"):
+            return httpx.Response(200, json={"id": "saved-1", "message": {"threadId": "t-1"}})
+        if request.method == "POST" and request.url.path.endswith("/drafts/send"):
+            accepted.append("saved-1")
+            return httpx.Response(200, json={"id": f"msg-{len(accepted)}"})
+        if not request.url.path.endswith("/messages/send"):
+            return httpx.Response(404, json={})
+        answer = next(answers, "ok")
+        if answer == "refused":
+            return httpx.Response(403, json={})
+        raw = base64.urlsafe_b64decode(json.loads(request.content)["raw"])
+        accepted.append(str(message_from_bytes(raw)["Message-ID"]))
+        if answer == "lost":
+            raise httpx.ReadTimeout("no answer", request=request)
+        return httpx.Response(200, json={"id": f"msg-{len(accepted)}"})
+
+    _, mailbox, store, _ = _setup_pod_runtime(monkeypatch, transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(email_draft_tool, "gmail_send_readiness", AsyncMock(return_value="ready"))
+    monkeypatch.setattr(mailbox, "assert_modify_ready", AsyncMock())
+    ctx = SimpleNamespace(
+        state={
+            "hussh:user_id": OWNER,
+            "temp:hussh:email_draft_envelope": True,
+            STATE_EXECUTION_SURFACE: "typed_chat",
+        }
+    )
+
+    def show(**card: Any) -> None:
+        """What the app reports beside the next message: the card as it is on screen."""
+        ctx.state[STATE_PENDING_EMAIL_DRAFT] = admit_pending_email_draft(
+            {"pendingEmailDraft": card}
+        )
+
+    async def open_draft(body: str = "Friday at 7?") -> dict[str, Any]:
+        show(to="alex@example.com", subject="Dinner", body=body)
+        return await agent_tree.open_gmail_email_draft(
+            request="Draft to alex@example.com",
+            tool_context=ctx,
+            to="alex@example.com",
+            subject="Dinner",
+            body=body,
+        )
+
+    async def card(draft_key: str | None, body: str = "Friday at 7?") -> str:
+        """What the Send button does: prepare the visible draft, then confirm it."""
+        try:
+            prepared = await mailbox.propose_email(
+                user_id=OWNER,
+                action="send_email",
+                require_access=AsyncMock(),
+                draft_payload={"to": "alex@example.com", "subject": "Dinner", "body": body},
+                draft_key=draft_key,
+            )
+            await mailbox.execute(user_id=OWNER, proposal_id=prepared["proposal_id"])
+        except GmailApiError as exc:
+            return str(exc.code)
+        return "sent"
+
+    async def typed(proposal_id: str) -> str:
+        result = await workspace_tools.gmail_manage_drafts(
+            ctx, action="send_prepared", proposal_id=proposal_id
+        )
+        return str(result["status"])
+
+    return SimpleNamespace(
+        accepted=accepted,
+        open=open_draft,
+        card=card,
+        typed=typed,
+        store=store,
+        ctx=ctx,
+        show=show,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("app_sends_key", [True, False])
+@pytest.mark.parametrize("answers", list(product(("ok", "lost", "refused"), repeat=2)))
+@pytest.mark.parametrize("order", list(product(("card", "typed"), repeat=3)))
+async def test_one_draft_reaches_gmail_at_most_once(
+    monkeypatch, order, answers, app_sends_key
+) -> None:
+    """Every order of tap and typed confirm, with a clear, lost or refused Gmail answer."""
+    draft = _open_draft_harness(monkeypatch, answers)
+    key = (await draft.open())["proposal_id"]
+    results = [
+        await (draft.card(key if app_sends_key else None) if step == "card" else draft.typed(key))
+        for step in order
+    ]
+    assert len(draft.accepted) <= 1, results
+    # Nobody is told "sent" unless Gmail said so, and a lost answer is never sent again.
+    outcome = await draft.store.draft_outcome(owner_id=OWNER, draft_key=key)
+    if "sent" in results:
+        assert outcome == "sent"
+    elif draft.accepted:
+        assert outcome == "outcome_unknown"
+    if draft.accepted and "sent" not in results:
+        assert not {"already_sent", "EMAIL_ACTION_ALREADY_USED"} & set(results)
+
+
+@pytest.mark.asyncio
+async def test_two_confirmations_at_once_send_one_copy(monkeypatch) -> None:
+    draft = _open_draft_harness(monkeypatch, ())
+    key = (await draft.open())["proposal_id"]
+    await asyncio.gather(draft.card(key), draft.typed(key), draft.card(key))
+    assert len(draft.accepted) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_edited_card_is_still_the_same_draft_but_a_new_draft_is_not(monkeypatch) -> None:
+    draft = _open_draft_harness(monkeypatch, ())
+    first = (await draft.open())["proposal_id"]
+    assert await draft.card(first, body="Friday at 8?") == "sent"
+    assert await draft.typed(first) == "already_sent"
+    # Asking for the same email again is a new draft, and a new yes.
+    again = (await draft.open())["proposal_id"]
+    assert await draft.typed(again) == "sent"
+    assert len(draft.accepted) == 2 and len(set(draft.accepted)) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_revised_draft_replaces_the_one_that_could_be_typed(monkeypatch) -> None:
+    draft = _open_draft_harness(monkeypatch, ())
+    old = (await draft.open())["proposal_id"]
+    new = (await draft.open("Saturday at 7?"))["proposal_id"]
+    assert await draft.card(new, body="Saturday at 7?") == "sent"
+    assert await draft.typed(old) == "failed"
+    assert len(draft.accepted) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_refused_send_can_be_tried_again_under_the_same_message_id(monkeypatch) -> None:
+    from hushh_mcp.services.pod_action_proposals import draft_message_id
+
+    draft = _open_draft_harness(monkeypatch, ("refused",))
+    key = (await draft.open())["proposal_id"]
+    assert await draft.card(key) == "GMAIL_MODIFY_PERMISSION_REQUIRED"
+    assert await draft.typed(key) == "sent"
+    assert draft.accepted == [draft_message_id(key)] and key not in draft.accepted[0]
+
+
+@pytest.mark.asyncio
+async def test_what_one_says_beside_a_draft_stays_true_after_it_is_sent(monkeypatch) -> None:
+    draft = _open_draft_harness(monkeypatch, ())
+    opened = await draft.open()
+    assert "nothing sent yet" not in opened["message"]
+    assert "Do not write that nothing was saved or sent" in opened["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("on_screen, expected", [("Friday at 7?", "sent"), ("At 8?", "failed")])
+async def test_typing_never_sends_words_the_owner_edited_away(
+    monkeypatch, on_screen, expected
+) -> None:
+    draft = _open_draft_harness(monkeypatch, ())
+    key = (await draft.open())["proposal_id"]
+    draft.show(to="alex@example.com", subject="Dinner", body=on_screen)
+    assert await draft.typed(key) == expected
+    assert len(draft.accepted) == (expected == "sent")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "card",
+    [
+        pytest.param({"to": "alex@exam"}, id="half typed address"),
+        pytest.param({"to": ""}, id="address removed"),
+        pytest.param({"driveFileId": "drive-file-1"}, id="file added"),
+        pytest.param({"sourceBound": True}, id="another reply on screen"),
+        pytest.param({"body": "x" * 12_001}, id="too long to carry"),
+        pytest.param(None, id="card closed"),
+    ],
+)
+async def test_typing_never_sends_a_card_that_cannot_be_compared(monkeypatch, card) -> None:
+    draft = _open_draft_harness(monkeypatch, ())
+    key = (await draft.open())["proposal_id"]
+    shown = {"to": "alex@example.com", "subject": "Dinner", "body": "Friday at 7?"}
+    draft.show(**({**shown, **card} if card else {}))
+    result = await workspace_tools.gmail_manage_drafts(
+        draft.ctx, action="send_prepared", proposal_id=key
+    )
+    assert draft.accepted == []
+    assert (result["status"], result["code"]) == ("failed", "EMAIL_DRAFT_CHANGED")
+    assert "card" in result["message"]
+    # The owner's own tap still sends what they see.
+    assert await draft.card(key) == "sent"
+
+
+@pytest.mark.asyncio
+async def test_a_draft_saved_by_typing_is_still_sent_once(monkeypatch) -> None:
+    """Saving takes the card's place: the card is told, and only one of the two can be sent."""
+    from hushh_mcp.one_adk.native_chat_output import _mail_draft_tool_response
+
+    shown = {"to": "alex@example.com", "subject": "Dinner", "body": "Friday at 7?"}
+    for first in ("card", "saved"):
+        draft = _open_draft_harness(monkeypatch, ())
+        key = (await draft.open())["proposal_id"]
+        assert "Gmail Drafts" in pending_email_draft_instruction(draft.ctx.state.get)
+        saved = await workspace_tools.gmail_manage_drafts(draft.ctx, action="create", **shown)
+        assert (saved["status"], draft.accepted) == ("draft_saved", [])
+        closes = _mail_draft_tool_response("gmail_manage_drafts", saved)
+        assert closes == {"status": "draft_saved", "proposal_id": key}
+        draft.show()  # The app closed the card.
+        if first == "card":
+            assert await draft.card(key) == "sent"
+            assert await draft.typed(saved["proposal_id"]) == "already_sent"
+        else:
+            assert await draft.typed(saved["proposal_id"]) == "sent"
+            assert await draft.card(key) == "EMAIL_ACTION_ALREADY_USED"
+        assert len(draft.accepted) == 1
+
+
+@pytest.mark.asyncio
+async def test_saving_another_email_leaves_the_card_open(monkeypatch) -> None:
+    from hushh_mcp.one_adk.native_chat_output import _mail_draft_tool_response
+
+    draft = _open_draft_harness(monkeypatch, ())
+    key = (await draft.open())["proposal_id"]
+    saved = await workspace_tools.gmail_manage_drafts(
+        draft.ctx, action="create", to="sam@example.com", subject="Lunch", body="Monday?"
+    )
+    assert _mail_draft_tool_response("gmail_manage_drafts", saved) is None
+    assert await draft.typed(key) == "sent"

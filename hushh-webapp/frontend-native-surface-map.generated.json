@@ -147,8 +147,8 @@
       "file": "app/api/consent/history/route.ts"
     },
     {
-      "template": "/api/consent/history/clear-system-logs",
-      "file": "app/api/consent/history/clear-system-logs/route.ts"
+      "template": "/api/consent/history/clear",
+      "file": "app/api/consent/history/clear/route.ts"
     },
     {
       "template": "/api/consent/logout",
@@ -273,6 +273,10 @@
     {
       "template": "/api/marketplace/{path*}",
       "file": "app/api/marketplace/[...path]/route.ts"
+    },
+    {
+      "template": "/api/notifications/clicked",
+      "file": "app/api/notifications/clicked/route.ts"
     },
     {
       "template": "/api/notifications/register",
@@ -817,7 +821,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/c/[token]",
+        "classification": "excluded-web-only",
+        "reason": "Wallet QR codes open a public card for any scanner, including people without the app. The browser resolves the card token and its expiry or revocation."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -1385,7 +1393,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/email/unsubscribe/[token]",
+        "classification": "excluded-web-only",
+        "reason": "Email recipients can unsubscribe without signing in or installing the app. Native deep-link handling explicitly leaves this token in the browser."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -2265,6 +2277,7 @@
         "auth.open_terms",
         "auth.sign_in_apple",
         "auth.sign_in_google",
+        "auth.sign_in_microsoft",
         "onboarding.back_to_intro"
       ],
       "api_dependencies": [],
@@ -5938,7 +5951,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/location/invite/[token]",
+        "classification": "excluded-compatibility-redirect",
+        "reason": "Both native shells translate the shared invite URL to /circle/join?invite=<token>. The native-required /circle/join surface owns review and acceptance."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -6096,7 +6113,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/location/request/[token]",
+        "classification": "excluded-compatibility-redirect",
+        "reason": "Older shared links forward the token to /one/location/view/[token]. The web proxy and static export forwarder preserve the same recipient destination."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -6145,7 +6166,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/location/view/[token]",
+        "classification": "excluded-web-only",
+        "reason": "Recipients open a shared location link in the browser without joining a circle or installing the app. The public token grants access to that view only."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -6608,50 +6633,43 @@
       "page_file": "app/one/pkm/recent/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "standard",
-        "exemption_reason": null,
-        "shell_verification_file": "components/profile/pkm-settings-shell.tsx",
-        "shell_verification_includes": [
-          "AppPageShell",
-          "AppPageHeaderRegion",
-          "AppPageContentRegion",
-          "PageHeader",
-          "SurfaceStack"
-        ],
+        "mode": "redirect",
+        "exemption_reason": "Compatibility-only redirect to the canonical Memory workspace; no separate Recently learned screen.",
+        "shell_verification_file": null,
+        "shell_verification_includes": [],
         "interaction_layer_policy": {
           "allowed_families": []
         },
         "voice_playbook": {
-          "playbook_id": "route.one.pkm.recent",
-          "purpose": "Help the person browse the latest memories One has kept, through its generated controls.",
-          "screen": "pkm_recent",
-          "entry_cue": "You can say “Open Memory” to return to the Memory home from this list.",
-          "proactivity": "on_entry",
-          "primary_action_id": "route.one_pkm",
-          "happy_path_action_ids": [
-            "route.one_pkm"
-          ],
+          "playbook_id": "route.one.pkm.recent.compatibility",
+          "purpose": "Compatibility-only redirect to the canonical Memory workspace; no separate Recently learned screen.",
+          "screen": "pkm",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
           "required_inputs": [],
           "recoveries": {
-            "blocked": "Explain the current guard and retain the goal.",
+            "blocked": "Explain that the legacy link is no longer an active workspace and retain the goal.",
             "cancelled": "Respect the cancellation and retain a safe next step.",
-            "failed": "Acknowledge the failure without claiming completion.",
+            "failed": "Acknowledge the redirect failure without claiming completion.",
             "timeout": "Retain the goal and offer one safe retry.",
-            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "callback_error": "Return to the verified root Chat route without claiming success.",
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
-          "completion_boundary": "Completion is shown only after the correlated browser settlement succeeds.",
-          "next_route": "/one/pkm/recent",
+          "completion_boundary": "The redirect completes after Memory opens.",
+          "next_route": "/one/pkm",
           "return_policy": "stay",
-          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+          "out_of_scope_behavior": "Use the canonical Memory controls."
         }
       },
       "native": {
         "route": "/one/pkm/recent",
         "classification": "native-required-functional",
+        "legacyAlias": true,
         "initialRoute": "/login?redirect=%2Fone%2Fpkm%2Frecent",
-        "expectedMarker": "native-route-pkm-recent",
-        "expectedRoute": "/one/pkm/recent",
+        "expectedMarker": "native-route-pkm",
+        "expectedRoute": "/one/pkm",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -9614,9 +9632,9 @@
           "playbook_id": "route.one.setup",
           "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
           "screen": "one_setup_hub",
-          "entry_cue": "Choose your setup options, then Continue to the optional memory import.",
+          "entry_cue": "Name your agent, connect what helps today, pick a style, then finish setup.",
           "proactivity": "on_entry",
-          "primary_action_id": "setup.open_cloud",
+          "primary_action_id": "setup.hub_continue",
           "happy_path_action_ids": [
             "setup.open_cloud",
             "setup.open_gmail",
@@ -11327,7 +11345,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/products/hushh-tech/launch",
+        "classification": "excluded-web-only",
+        "reason": "The external product starts a browser sign-in handoff. Its same-origin Research web proxy issues a single-use code for the validated HTTPS callback."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -11395,8 +11417,8 @@
       "page_file": "app/r/[slug]/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "redirect",
-        "exemption_reason": "Public referral landing route. It records the attribution on the server before anyone signs in, keeps the opaque id it is given, and hands off to the normal sign-in journey; it owns no signed-in app shell of its own and never reveals who the referrer is.",
+        "mode": "hidden",
+        "exemption_reason": "The public invite owns its welcome and introduction. Only an opaque referral handle crosses sign-in.",
         "shell_verification_file": null,
         "shell_verification_includes": [],
         "interaction_layer_policy": {
@@ -11404,7 +11426,7 @@
         },
         "voice_playbook": {
           "playbook_id": "route.r.slug",
-          "purpose": "Explain that the referral link is being opened and the person is being taken into sign-in.",
+          "purpose": "Introduce One and let the visitor explore the introduction or sign in.",
           "screen": "app",
           "entry_cue": "",
           "proactivity": "ambient",
@@ -11425,9 +11447,13 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/r/[slug]",
+        "classification": "excluded-web-only",
+        "reason": "A public referral link introduces One before sign-in or app installation. The browser resolves the slug and carries only an opaque attribution handle through sign-in."
+      },
       "shell": {
-        "app_page_shell": true,
+        "app_page_shell": false,
         "page_header": false,
         "settings_ui": false,
         "shared_loader": false,
@@ -12677,5 +12703,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "86b7b8729af688c961334b1a59b3747bb7875cf54490a4441f76872958568d14"
+  "content_sha256": "f17b6514a6e46283dc660fa13c399feccf6d5f5a8823ec4911ce893ddee88a14"
 }

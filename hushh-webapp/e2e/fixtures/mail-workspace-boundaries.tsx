@@ -7,6 +7,7 @@ export const useRouter = () => router;
 const user = { uid: 'synthetic-owner', displayName: 'Alex Morgan', email: 'alex@example.com', getIdToken: async () => 'synthetic-id-token' };
 export const useAuth = () => ({ user, userId: user.uid, loading: document.documentElement.dataset.workspace === 'callback-loading' || document.documentElement.dataset.workspace === 'callback-cloud-loading', isAuthenticated: true });
 export const useRequireAuth = useAuth;
+export const useOneDisplayName = () => 'One';
 const vault = { vaultKey: '12'.repeat(32), vaultOwnerToken: 'synthetic-owner-token', isVaultUnlocked: true };
 export const VaultContext = createContext(vault);
 export const useVault = () => vault;
@@ -62,7 +63,7 @@ const syntheticRequest = {
  attachment_review_required: false,
 };
 export const GmailInformationRequestsService = {
- getPreference: async () => ({ user_id: user.uid, monitoring_enabled: document.documentElement.dataset.queue === '1', retention: 'metadata_only', disclosure: 'Only new inbox messages are checked.' }),
+ getPreference: async () => ({ user_id: user.uid, monitoring_enabled: document.documentElement.dataset.queue === '1' && document.documentElement.dataset.kycRestart !== '1', needs_restart: document.documentElement.dataset.kycRestart === '1', retention: 'metadata_only', disclosure: 'Only new inbox messages are checked.' }),
  list: async (input?: { view?: string }) => ({ workflows: document.documentElement.dataset.queue === '1' && input?.view !== 'activity' ? [syntheticRequest] : [], next_offset: null, total_count: document.documentElement.dataset.queue === '1' && input?.view !== 'activity' ? 1 : 0 }),
  scanStream: async () => ({ accepted: true, scanned_count: 0, unchanged_count: 0, matched_count: 0, failed_count: 0, workflow_ids: [] }),
 };

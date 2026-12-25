@@ -148,7 +148,7 @@ describe("top shell breadcrumbs", () => {
       ),
     ).toEqual({
       backHref: "/one/connected-systems",
-      width: "profile",
+      width: "agent",
       align: "center",
       items: [
         { label: "Dashboard", href: "/one" },
@@ -209,7 +209,7 @@ describe("top shell breadcrumbs", () => {
 
     expect(resolveTopShellBreadcrumb("/one/setup/kai", params)).toEqual({
       backHref: "/one?mode=finance",
-      width: "content",
+      width: "agent",
       align: "center",
       // Back is now always available on the wizard so the user is never trapped
       // on the questionnaire; re-entry honors the `from` origin.
@@ -222,7 +222,7 @@ describe("top shell breadcrumbs", () => {
     // than bypassing the gate to /one.
     expect(resolveTopShellBreadcrumb("/one/setup/kai")).toEqual({
       backHref: "/one/setup",
-      width: "content",
+      width: "agent",
       align: "center",
       hideBack: false,
       items: [
@@ -341,7 +341,7 @@ describe("top shell breadcrumbs", () => {
   it("shows shared top-left back navigation for the RIA claim flow", () => {
     expect(resolveTopShellBreadcrumb("/ria/claim")).toEqual({
       backHref: "/ria/onboarding",
-      width: "content",
+      width: "agent",
       align: "center",
       hideBack: false,
       items: [
@@ -355,7 +355,7 @@ describe("top shell breadcrumbs", () => {
 
     expect(resolveTopShellBreadcrumb("/ria/claim", returnToSetup)).toEqual({
       backHref: "/one/setup",
-      width: "content",
+      width: "agent",
       align: "center",
       hideBack: false,
       items: [{ label: "Advisor", href: "/one/setup" }, { label: "Claim profile" }],
@@ -367,7 +367,7 @@ describe("top shell breadcrumbs", () => {
 
     expect(resolveTopShellBreadcrumb("/one/setup/connected-systems")).toEqual({
       backHref: "/one/setup",
-      width: "content",
+      width: "agent",
       align: "center",
       hideBack: false,
       items: [
@@ -412,7 +412,7 @@ describe("top shell breadcrumbs", () => {
       resolveTopShellBreadcrumb("/one/setup/gmail", fromDashboard),
     ).toEqual({
       backHref: "/one",
-      width: "content",
+      width: "agent",
       align: "center",
       hideBack: false,
       items: [
@@ -426,7 +426,7 @@ describe("top shell breadcrumbs", () => {
   it("hides the back arrow on the mandatory AI-choice step, matching the hub it now bypasses", () => {
     expect(resolveTopShellBreadcrumb("/one/setup/connections")).toEqual({
       backHref: "/one/setup",
-      width: "content",
+      width: "agent",
       align: "center",
       hideBack: false,
       items: [
@@ -439,7 +439,7 @@ describe("top shell breadcrumbs", () => {
   it("keeps bare RIA re-entry independent from the completed One setup hub", () => {
     expect(resolveTopShellBreadcrumb("/ria/onboarding")).toEqual({
       backHref: "/one",
-      width: "content",
+      width: "agent",
       align: "center",
       items: [{ label: "Dashboard", href: "/one" }, { label: "Setup" }],
     });
@@ -456,7 +456,7 @@ describe("top shell breadcrumbs", () => {
 
     expect(resolveTopShellBreadcrumb("/one/finance/import", params)).toEqual({
       backHref: "/one/setup/kai?from=/one/setup",
-      width: "content",
+      width: "agent",
       align: "center",
       hideBack: false,
       items: [
@@ -468,7 +468,7 @@ describe("top shell breadcrumbs", () => {
 
     expect(resolveTopShellBreadcrumb("/one/finance/import")).toEqual({
       backHref: "/one/setup",
-      width: "content",
+      width: "agent",
       align: "center",
       hideBack: false,
       items: [
@@ -563,7 +563,7 @@ describe("top shell breadcrumbs", () => {
       resolveTopShellBreadcrumb("/people/person-ref-scoped", fromConnect),
     ).toEqual({
       backHref: "/one/connect",
-      width: "profile",
+      width: "agent",
       align: "center",
       items: [
         { label: "Connect", href: "/one/connect" },
@@ -1161,7 +1161,7 @@ describe("top shell title slot", () => {
     ["/one/profile/preferences/gemini", "", ["Preferences", "AI connection"]],
     // Profile > Memory swapped its trail for a "Profile" chip.
     ["/one/profile/my-data", "", ["Profile", "Memory"]],
-    ["/one/pkm/recent", "", ["Memory", "Recently learned"]],
+    ["/one/pkm/recent", "", ["Memory"]],
     ["/one/pkm/location", "", ["Memory", "Location"]],
     ["/one/pkm/location/detail", "memory=0123456789abcdef", ["Location", "Detail"]],
     // Every other nested route that used to carry a scroll chip.

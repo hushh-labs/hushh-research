@@ -136,6 +136,7 @@ npm run android:release:playstore                                               
 npm run android:release:playstore -- --backend stage_dark --track internal --changes-not-sent-for-review  # commit internal track edit while Play Console declarations are pending
 npm run android:release:playstore -- --backend stage_dark --track internalsharing                     # publish signed Play Internal App Sharing install link
 npm run android:release:playstore -- --backend uat --track internal                                   # live upload of UAT to internal testers
+npm run android:release:playstore -- --backend uat --track internal --release-status draft            # stage an internal draft bundle to unlock Play Console permission declarations
 ```
 
 The dispatcher refreshes `origin/main`, shows the exact SHA/environment/package/track, and requires
@@ -146,7 +147,7 @@ flag. It watches and verifies the exact run ID returned by GitHub.
 
 1. Open repository on GitHub $\rightarrow$ **Actions** $\rightarrow$ **Ship Android to Google Play Store**.
 2. Select **backend_target** (`stage_dark`, `uat`, or `production`) and **track** (`internal`, `internalsharing`, or `production`), first run with **dry_run** enabled, and inspect every gate.
-3. For a live Dark Production internal release, select **backend_target=stage_dark**, **track=internal** (with **changes_not_sent_for_review=true** when Play Console policy declarations are pending review), or **track=internalsharing** for a direct Google Play Internal App Sharing install link, and pass the exact green SHA with **dry_run** disabled. Live `production` track uploads are blocked unless **backend_target=production**.
+3. For a live Dark Production internal release, select **backend_target=stage_dark**, **track=internal** (or **release_status=draft** on non-production tracks when staging a bundle with newly declared permissions so Play Console unlocks App Content declaration forms, and **changes_not_sent_for_review=true** when Managed Publishing or review staging requires it), or **track=internalsharing** for a direct Google Play Internal App Sharing install link, and pass the exact green SHA with **dry_run** disabled. Live `production` track uploads are blocked unless **backend_target=production** and **release_status=completed**.
 
 ## Contacts: the Information safety declaration, and the April 2026 policy
 

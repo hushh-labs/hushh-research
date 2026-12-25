@@ -217,16 +217,16 @@ export function KaiMarketHubPage() {
         heightMode="active"
         holdHeightDuringTransition={false}
         panelInset="none"
-        panelGap={24}
+        panelGap={0}
         viewportMinHeight="fill"
         className="mt-[var(--page-header-section-gap)]"
       >
-        <div className={`w-full ${marketBriefingStyles.typography}`}>
+        <div className={`w-full min-w-0 max-w-full ${marketBriefingStyles.typography}`}>
           <AppPageContentRegion>
             <KaiPreviewRouter />
           </AppPageContentRegion>
         </div>
-        <div className={`mx-auto w-full ${financeStyles.workspace}`}>
+        <div className={`mx-auto w-full min-w-0 max-w-full ${financeStyles.workspace}`}>
           <AppPageContentRegion>
             {portfolioMounted ? (
               <LazyKaiFlow
@@ -238,7 +238,7 @@ export function KaiMarketHubPage() {
             ) : null}
           </AppPageContentRegion>
         </div>
-        <div className={`mx-auto w-full ${financeStyles.workspace}`}>
+        <div className={`mx-auto w-full min-w-0 max-w-full ${financeStyles.workspace}`}>
           <AppPageContentRegion>
             {analysisMounted ? <LazyKaiAnalysisPageContent /> : null}
           </AppPageContentRegion>

@@ -63,9 +63,24 @@ function scrubInternalTierJargon(text: string): string {
     .replace(/\bquantitative\s+CAUTION\s+bias\b/g, "neutral baseline")
     .replace(/\bCAUTION\s+bias\b/g, "cautious baseline")
     .replace(/\bCAUTION\b/g, "cautious")
+    .replace(/\bunavailable\s*\(\s*null\s*\)/gi, "not available")
+    .replace(/\(\s*null\s*\)/gi, "")
+    .replace(/\bthere\s+(?:are|is)\s+insufficient\s+data\b/gi, "there is not enough data")
+    .replace(/\bare\s+insufficient\s+data\b/gi, "do not have enough data")
+    .replace(/\bis\s+insufficient\s+data\b/gi, "does not have enough data")
+    .replace(/\binsufficient\s+data\b/gi, "limited available data")
+    .replace(/\b(?:the\s+)?(?:supplied|observed|provided)\s+dossier\b/gi, "the available market data")
+    .replace(/\bdossier\b/gi, "market data")
+    .replace(/\bForward\s+P\/E(?:\s+ratio)?\b/gi, "projected price-to-earnings")
+    .replace(/\bP\/E\s+ratio\b|\bP\/E\b/gi, "price-to-earnings")
+    .replace(/\bP\/B\s+ratio\b|\bP\/B\b/gi, "price-to-book")
+    .replace(/\blook-through\b/gi, "underlying holdings")
+    .replace(/\bDrawdown\s+control\b/gi, "downside protection")
     .replace(/\bcommittee\s+debate\b/gi, "full analysis")
+    .replace(/\bthe\s+committee\b/gi, "this analysis")
     .replace(/\bspecialist\s+desks?\b/gi, "review")
     .replace(/\bstaged\s+(?:adds?|entry(?:\s+level)?|buys?|tranches?)\b/gi, "buying gradually")
+    .replace(/\s+([,.;:!?])/g, "$1")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
@@ -451,7 +466,7 @@ function AgentVoteBar({ entries }: { entries: [string, string][] }) {
   };
 
   return (
-    <ChartPanel title="Agent votes" icon={Scale} accentClassName="text-accent-strong">
+    <ChartPanel title="Research checks" icon={Scale} accentClassName="text-accent-strong">
       <ChartContainer config={voteChartConfig} className="h-[240px] w-full">
         <BarChart
           accessibilityLayer
@@ -848,7 +863,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
         {pickSourceDisplayLabel ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-border pb-4">
             <Badge variant="outline" className="border-accent-border bg-transparent text-accent-strong">
-              Debate source
+              Research source
             </Badge>
             <p className="text-sm font-medium text-foreground">{pickSourceDisplayLabel}</p>
           </div>
@@ -1130,7 +1145,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
             </AccordionContent>
           </AccordionItem>
           <AccordionItem value="evidence">
-            <AccordionTrigger>Debate evidence &amp; sources</AccordionTrigger>
+            <AccordionTrigger>Research evidence &amp; sources</AccordionTrigger>
             <AccordionContent className="space-y-3">
         {/* DEBATE HIGHLIGHTS */}
         {debateHighlights.length > 0 && (

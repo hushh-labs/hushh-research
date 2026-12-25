@@ -5,11 +5,14 @@ import { createNativeWorkspaceHandles, useNativeWorkspaceHandoff } from "@/lib/c
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { scheduleIdleSteps } from "@/lib/perf/idle-scheduler";
 import { prefetchInternalRoute } from "@/lib/utils/browser-navigation";
 import { OneAgentRosterBody, useOneAgentRosterModel, type OneAgentMode, type OneAgentRosterProps } from "./one-agent-roster";
 import { PublicProfileDiscoveryEntryBody, usePublicProfileDiscoveryEntry } from "@/components/profile/public-profile-discovery-card";
 import { scheduledTaskLabels, useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
+import { formatLocalScheduleDateTime, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
+import { EmailOptInBanner } from "@/components/account/email-optin-banner";
 import { WalletEntryWarmup } from "@/components/wallet/wallet-entry-warmup";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { AGENT_ICON_MAP } from "@/components/icons/agents/agent-icons";
@@ -46,6 +49,7 @@ function LauncherOwner(props: OneAgentRosterProps) {
     {customNativePresentationEnabled()
       ? <LauncherPresentation roster={roster} discovery={discovery} tasks={tasks} frame={frame} fallback={fallback} />
       : fallback}
+    <EmailOptInBanner />
   </AppPageShell>;
 }
 type LauncherModel = {
@@ -90,6 +94,28 @@ export function nativeLauncherAgent(mode: OneAgentMode, id: string, accentHex: s
     // Fixed artwork colors and the authored Goals palette retain their Web treatment.
     iconHex };
 }
+
+/** Show the next run on the clock the reminder was saved with, not the phone's. */
+export function nativeScheduledTaskDetail(task: Pick<ScheduledTask, "state" | "next_run_at" | "timezone">) {
+  return `${scheduledTaskLabels[task.state]} · ${formatLocalScheduleDateTime(task.next_run_at, task.timezone)}`;
+}
+
+/** Keep the launcher interactive while its destinations warm one at a time. */
+export function useNativeLauncherPrefetch(
+  router: Pick<ReturnType<typeof useRouter>, "prefetch">,
+  active: boolean,
+  modes: ReadonlyArray<Pick<OneAgentMode, "href">>,
+) {
+  const hrefs = modes.map((mode) => mode.href).join("\0");
+  useEffect(() => {
+    if (!active || !hrefs || typeof router.prefetch !== "function") return;
+    const destinations = new Set(hrefs.split("\0").filter(Boolean));
+    return scheduleIdleSteps(
+      Array.from(destinations, (href) => () => prefetchInternalRoute(router, href)),
+    );
+  }, [active, hrefs, router]);
+}
+
 function LauncherBody({ roster, discovery, tasks, frame, presentation, openDiscovery, activationRevision }: LauncherModel & {
   presentation: ReturnType<typeof useNativeWorkspacePresentation>; openDiscovery: () => Promise<void>; activationRevision: number;
 }) {
@@ -101,13 +127,7 @@ function LauncherBody({ roster, discovery, tasks, frame, presentation, openDisco
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useLayoutEffect(() => { live.current = { roster, discovery, tasks, pathname }; });
   useLayoutEffect(() => { setPage(0); }, [tasks.open]);
-  const visibleModeHrefsKey = roster.visibleModes.map((mode) => mode.href).join("\0");
-  useEffect(() => {
-    if (pathname !== ROUTES.ONE_HOME || tasks.open || typeof router.prefetch !== "function") return;
-    for (const href of visibleModeHrefsKey ? visibleModeHrefsKey.split("\0") : []) {
-      if (href) prefetchInternalRoute(router, href);
-    }
-  }, [pathname, router, tasks.open, visibleModeHrefsKey]);
+  useNativeLauncherPrefetch(router, pathname === ROUTES.ONE_HOME && !tasks.open, roster.visibleModes);
   const owner = roster.userId!;
   const current = () => mounted.current && live.current.pathname === ROUTES.ONE_HOME && live.current.roster.userId === owner;
   const handles = useMemo(() => createNativeWorkspaceHandles(String(owner)), [owner]);
@@ -132,7 +152,7 @@ function LauncherBody({ roster, discovery, tasks, frame, presentation, openDisco
     const index = Math.min(page, Math.max(0, Math.ceil(all.length / 24) - 1));
     for (const task of all.slice(index * 24, (index + 1) * 24)) {
       const values = [row(`task:${task.id}`, task.title, undefined, {
-        detail: `${scheduledTaskLabels[task.state]} · ${new Date(task.next_run_at * 1000).toLocaleString()}`, pending: tasks.busy === task.id,
+        detail: nativeScheduledTaskDetail(task), pending: tasks.busy === task.id,
       })];
       if (task.last_run?.state === "outcome_uncertain") values.push(row(`uncertain:${task.id}`, "Check the result before scheduling again."));
       const action = (operation: "pause" | "resume" | "cancel", label: string) => row(`${operation}:${task.id}`, label,

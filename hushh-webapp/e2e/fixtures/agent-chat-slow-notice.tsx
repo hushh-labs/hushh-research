@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { nativeFeedbackToast as toast } from "../../lib/capacitor/native-feedback";
 import { Toaster } from "../../components/ui/sonner";
 import { createSlowNoticeToastPort } from "../../components/agent/agent-chat-slow-notice";
 import {
@@ -13,12 +14,14 @@ import {
  * page: a transcript and a composer fixed to the bottom above the home
  * indicator. The safe areas are an iPhone's (59 pt top, 34 pt bottom), set
  * through the same `--app-safe-area-*` tokens the native shell publishes.
- * Only the composer's field is a stand-in: the spec measures the notice
- * against its box, not its contents.
+ * The header and composer stand in for the fixed shell. The spec measures
+ * their bounds using the same safe-area and header tokens as the app.
  */
 declare global {
   interface Window {
     slowNotice: {
+      showToast: (variant: "default" | "success" | "info" | "warning" | "error" | "action" | "bottom") => void;
+      undoCount: number;
       show: (state: SlowNoticeState) => void;
       clear: () => void;
       /** Drive the real controller: begin a turn, raise, and report dismissals. */
@@ -35,6 +38,24 @@ const port = createSlowNoticeToastPort(() => {
 const controller = new SlowTurnNotice(port);
 
 window.slowNotice = {
+  undoCount: 0,
+  showToast(variant) {
+    const options = { duration: Infinity };
+    switch (variant) {
+      case "bottom": toast("Changes saved", { ...options, position: "bottom-center" }); break;
+      case "default": toast("Changes saved", options); break;
+      case "success": toast.success("Changes saved", options); break;
+      case "info": toast.info("Sync complete", options); break;
+      case "warning": toast.warning("Check your connection", options); break;
+      case "error": toast.error("Could not save changes", options); break;
+      case "action":
+        toast("Chat archived", {
+          ...options,
+          action: { label: "Undo", onClick: () => { window.slowNotice.undoCount += 1; } },
+        });
+        break;
+    }
+  },
   show: (state) => port.show(slowNoticeView(state)),
   clear: () => port.clear(),
   controller,
@@ -44,7 +65,14 @@ window.slowNotice = {
 function Fixture() {
   return (
     <div data-one-chat-surface className="min-h-screen bg-[color:var(--one-chat-canvas)] text-foreground">
-      <div className="px-3 pt-[calc(var(--top-inset,0px)+128px)] pb-40">
+      <header
+        data-app-top-bar
+        className="fixed inset-x-0 top-0 flex items-end justify-center pb-4 font-semibold"
+        style={{ height: "var(--top-shell-reserved-height)" }}
+      >
+        One
+      </header>
+      <div className="px-3 pt-[calc(var(--top-shell-reserved-height)+96px)] pb-40">
         <div className="mx-auto flex w-full max-w-[var(--app-bottom-shell-max-width)] flex-col gap-3">
           <div className="ml-auto max-w-[90%] rounded-[20px] bg-foreground/[0.06] px-4 py-2 text-sm leading-6">
             Plan my week around the launch
@@ -60,12 +88,7 @@ function Fixture() {
           <div data-testid="fixture-composer" className="h-14 rounded-[26px] bg-foreground/[0.045]" />
         </div>
       </form>
-      <Toaster
-        position="top-center"
-        closeButton
-        offset={{ top: "calc(var(--top-inset, 0px) + 12px)" }}
-        mobileOffset={{ top: "calc(var(--top-inset, 0px) + 12px)", left: "1rem", right: "1rem" }}
-      />
+      <Toaster visibleToasts={2} closeButton />
     </div>
   );
 }

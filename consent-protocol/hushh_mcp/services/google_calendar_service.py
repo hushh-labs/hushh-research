@@ -28,6 +28,7 @@ from db.db_client import get_db
 from hushh_mcp.consent.audit_logger import get_trace_id
 from hushh_mcp.services import calendar_proposal_options as proposal_options
 from hushh_mcp.services import google_calendar_booking as booking
+from hushh_mcp.services.calendar_opening_selection import SpacedSearch
 from hushh_mcp.services.calendar_read_runtime import (
     calendar_http_client,
     current_server_timing,
@@ -312,40 +313,6 @@ class GoogleCalendarService:
                 if permission_missing
                 else "calendar_not_connected",
             )
-        try:
-            with timed("token"):
-                list_token = getattr(self.connections, "calendar_list_access_token", None)
-                if required_scope == CALENDAR_LIST_READ_SCOPE and callable(list_token):
-                    token = await list_token(user_id=user_id)
-                else:
-                    token = await self.connections.access_token(
-                        user_id=user_id, service="calendar", access_level=access
-                    )
-        except GoogleConnectionError as exc:
-            reason = {
-                "google_not_connected": "calendar_not_connected",
-                "google_permission_required": "calendar_permission_required",
-                "google_reauthorization_required": "calendar_reauthorization_required",
-            }.get(exc.reason_code or "")
-            if exc.status_code == 401:
-                reason = "calendar_reauthorization_required"
-            raise GoogleConnectionError(
-                str(exc), status_code=exc.status_code, reason_code=reason or exc.reason_code
-            ) from exc
-        with timed("authority"):
-            current = (
-                await self.connections.read_grant_binding(user_id=user_id, service="calendar")
-                if access == "read" or expected_binding is not None
-                else None
-            )
-        if (access == "read" or expected_binding is not None) and (
-            current is None or current != before
-        ):
-            raise GoogleConnectionError(
-                "Google Calendar connection changed",
-                status_code=409,
-                reason_code="calendar_connection_changed",
-            )
         with timed("authority"):
             scope_allowed = not required_scope or await self.connections.has_service_scope(
                 user_id=user_id, service="calendar", scope=required_scope
@@ -356,46 +323,73 @@ class GoogleCalendarService:
                 status_code=403,
                 reason_code="calendar_list_permission_required",
             )
-        request_headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-        if headers:
-            request_headers.update(headers)
+
+        async def _mint_and_exchange() -> dict[str, Any]:
+            try:
+                with timed("token"):
+                    list_token = getattr(self.connections, "calendar_list_access_token", None)
+                    if required_scope == CALENDAR_LIST_READ_SCOPE and callable(list_token):
+                        token = await list_token(user_id=user_id)
+                    else:
+                        token = await self.connections.access_token(
+                            user_id=user_id, service="calendar", access_level=access
+                        )
+            except GoogleConnectionError as exc:
+                reason = {
+                    "google_not_connected": "calendar_not_connected",
+                    "google_permission_required": "calendar_permission_required",
+                    "google_reauthorization_required": "calendar_reauthorization_required",
+                }.get(exc.reason_code or "")
+                if exc.status_code == 401:
+                    reason = "calendar_reauthorization_required"
+                raise GoogleConnectionError(
+                    str(exc), status_code=exc.status_code, reason_code=reason or exc.reason_code
+                ) from exc
+            with timed("authority"):
+                current = (
+                    await self.connections.read_grant_binding(user_id=user_id, service="calendar")
+                    if access == "read" or expected_binding is not None
+                    else None
+                )
+            if (access == "read" or expected_binding is not None) and (
+                current is None or current != before
+            ):
+                raise GoogleConnectionError(
+                    "Google Calendar connection changed",
+                    status_code=409,
+                    reason_code="calendar_connection_changed",
+                )
+            request_headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+            if headers:
+                request_headers.update(headers)
+            return await self._provider_exchange(
+                user_id=user_id,
+                method=method,
+                path=path,
+                access=access,
+                params=params,
+                payload=payload,
+                request_headers=request_headers,
+                current=current,
+                expected_binding=expected_binding,
+                before_write=before_write,
+            )
+
         flights = read_flights()
-        if access == "read" and before_write is None and current is not None:
-            # Identical display reads in flight share one Google call. The key carries the owner and the exact
-            # account grant, so one owner's or one account's answer is never served to another.
+        if access == "read" and before_write is None and before is not None:
+            # Identical display reads in flight or cached share one Google call without re-minting
+            # OAuth tokens on a cache hit. The key carries the owner and exact grant binding.
             return await flights.load(
                 flights.key(
                     user_id=user_id,
-                    binding=current,
+                    binding=before,
                     method=method,
                     path=path,
                     params={"query": params, "body": payload, "headers": headers},
                 ),
-                lambda: self._provider_exchange(
-                    user_id=user_id,
-                    method=method,
-                    path=path,
-                    access=access,
-                    params=params,
-                    payload=payload,
-                    request_headers=request_headers,
-                    current=current,
-                    expected_binding=expected_binding,
-                    before_write=before_write,
-                ),
+                _mint_and_exchange,
             )
-        return await self._provider_exchange(
-            user_id=user_id,
-            method=method,
-            path=path,
-            access=access,
-            params=params,
-            payload=payload,
-            request_headers=request_headers,
-            current=current,
-            expected_binding=expected_binding,
-            before_write=before_write,
-        )
+        return await _mint_and_exchange()
 
     async def _provider_exchange(
         self,
@@ -1321,12 +1315,14 @@ class GoogleCalendarService:
         include_subscribed_calendars: bool = False,
         expected_binding: tuple[str, ...] | None = None,
         extra_busy_intervals: list[tuple[datetime, datetime]] | None = None,
+        spread: SpacedSearch | None = None,
     ) -> dict[str, Any]:
-        """Return the earliest free slots of a requested duration.
+        """Return free slots of a requested duration, the earliest ones by default.
 
-        This deliberately does not invent working hours or preferences. The
-        caller supplies the window it is willing to use; the service derives
-        deterministic candidate slots from the owner's live free/busy data.
+        This does not invent working hours or preferences. The caller supplies the
+        window it is willing to use, and ``spread`` when it wants a few separate
+        daytime choices; the service derives deterministic candidate slots from the
+        owner's live free/busy data.
         """
         try:
             duration = int(duration_minutes)
@@ -1360,6 +1356,7 @@ class GoogleCalendarService:
                 limit=max_slots,
                 expected_binding=expected_binding,
                 extra_busy_intervals=extra_busy_intervals,
+                **({"spread": spread} if spread is not None else {}),
             )
         availability = await self.freebusy(
             user_id=user_id,
@@ -1381,7 +1378,7 @@ class GoogleCalendarService:
                 range_start=range_start,
                 range_end=range_end,
             )
-        from hushh_mcp.services.calendar_opening_selection import upcoming_opening_options
+        from hushh_mcp.services.calendar_opening_selection import choose_openings
         from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 
         return {
@@ -1390,11 +1387,13 @@ class GoogleCalendarService:
             "time_zone": availability.get("time_zone"),
             "duration_minutes": duration,
             "coverage_complete": True,
-            **upcoming_opening_options(
+            **choose_openings(
                 CalendarScheduleService._free_gaps(range_start, range_end, busy),
                 duration,
                 max_slots,
                 window_start=range_start,
+                window_end=range_end,
+                spread=spread,
             ),
         }
 

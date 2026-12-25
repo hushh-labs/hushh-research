@@ -6,11 +6,14 @@ import { OneSetupHub } from "@/components/onboarding/setup/one-setup-hub";
 import {
   clearPostSetupStarterPrompts,
   clearValueFirstOnboardingDraft,
+  ONBOARDING_RESUME_STORAGE_KEY,
   readPostSetupStarterPrompts,
 } from "@/lib/onboarding/value-first-onboarding-state";
 
 const state = vi.hoisted(() => ({
   phoneHint: null as boolean | null,
+  contactsAvailable: false,
+  startContacts: vi.fn(),
   cachedPhone: true,
   stalePhone: false,
   cachedPhoneVerified: true,
@@ -71,14 +74,16 @@ vi.mock("@/components/account/use-marketing-preference", () => ({
 }));
 
 vi.mock("@/lib/services/initial-contacts-onboarding-service", () => {
-  const snapshot = { ownerId: null, status: "idle", source: "none" };
+  const none = { ownerId: null, status: "idle", source: "none" };
+  const found = { ownerId: "owner", status: "deferred", source: "google" };
+  const read = () => (state.contactsAvailable ? found : none);
   return {
     InitialContactsOnboardingService: {
       subscribe: () => () => undefined,
-      getSnapshot: () => snapshot,
-      getServerSnapshot: () => snapshot,
+      getSnapshot: read,
+      getServerSnapshot: read,
       wasDismissed: () => false,
-      startSource: vi.fn(),
+      startSource: state.startContacts,
     },
   };
 });
@@ -106,7 +111,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
 }));
 vi.mock("@/components/vault/vault-unlock-dialog", () => ({
   VaultUnlockDialog: ({ open }: { open: boolean }) =>
-    open ? <div role="dialog">Set a lock</div> : null,
+    open ? <div role="dialog">Create your vault</div> : null,
 }));
 vi.mock("@/lib/services/cache-service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/services/cache-service")>()),
@@ -250,9 +255,9 @@ vi.mock("@/lib/agent/agent-pkm-memory", () => ({
 async function advanceToStep3() {
   await screen.findByText("Name your agent");
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  await screen.findByText("Conversation style");
+  await screen.findByText("What I can help with");
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  await screen.findByText("Set up your connectors");
+  await screen.findByText("Conversation style");
   return screen.getByTestId("one-setup-master-ack");
 }
 
@@ -265,6 +270,8 @@ beforeEach(() => {
     accountGeneration: 0,
   });
   state.phoneHint = null;
+  state.contactsAvailable = false;
+  state.startContacts.mockReset();
   state.registerSnapshot.mockReset().mockResolvedValue(undefined);
   state.triggerMemory.mockReset().mockResolvedValue(true);
   state.isSnapshotCommitted.mockReset().mockResolvedValue(true);
@@ -312,7 +319,7 @@ beforeEach(() => {
 });
 
 describe("Value-first conversational A2UI onboarding", () => {
-  it("renders Step 1 immediately at 0ms with zero AI/hosting interrogation and quiet Advanced hosting link", async () => {
+  it("renders Step 1 immediately at 0ms with zero AI/hosting interrogation", async () => {
     state.hasCloudProject = false;
     render(<OneSetupHub />);
 
@@ -321,14 +328,87 @@ describe("Value-first conversational A2UI onboarding", () => {
     expect(screen.queryByText(/Choose where Agent One works/i)).toBeNull();
     expect(screen.queryByRole("progressbar")).toBeNull();
 
-    const advancedLink = screen.getByTestId("one-setup-advanced-hosting-link");
-    expect(advancedLink).toHaveAttribute("href", "/one/setup/cloud");
-    expect(advancedLink).toHaveTextContent("Advanced hosting");
+    expect(screen.queryByText(/hosting/i)).toBeNull();
+    expect(screen.queryByText("Import memory")).toBeNull();
+  });
+
+  it("keeps the quiet links below the last step only", async () => {
+    state.saved = true;
+    render(<OneSetupHub />);
+    const finish = await advanceToStep3();
+
+    const hosting = screen.getByTestId("one-setup-hosting-settings-link");
+    expect(hosting).toHaveAttribute("href", "/one/setup/cloud");
+    expect(hosting).toHaveTextContent("Hosting settings");
+    for (const link of [
+      hosting,
+      screen.getByTestId("one-setup-import-memory-link"),
+    ]) {
+      expect(
+        finish.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
+
+  it("offers only apps it can really connect, and opens the one you tap", async () => {
+    render(<OneSetupHub />);
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByText("What I can help with");
+
+    expect(screen.queryByText("Drive")).toBeNull();
+    for (const app of ["Mail", "Calendar", "Finance"]) {
+      expect(screen.getByText(app)).toBeInTheDocument();
+    }
+    // Contacts has nothing to connect to for this account, so it is not offered.
+    expect(screen.queryByText("Contacts")).toBeNull();
+    const connect = document.querySelector<HTMLElement>(
+      '[data-a2ui-intent="onboarding.connect:gmail"]',
+    )!;
+    expect(connect).toHaveTextContent("Connect");
+    fireEvent.click(connect);
+    expect(state.push).toHaveBeenCalledWith("/one/setup/gmail");
+  });
+
+  it("keeps the chosen style when Import memory is opened before finishing", async () => {
+    state.saved = true;
+    state.unlocked = true;
+    render(<OneSetupHub />);
+    await advanceToStep3();
+    fireEvent.click(screen.getByLabelText("Direct and concise"));
+    fireEvent.click(screen.getByTestId("one-setup-import-memory-link"));
+    await screen.findByRole("textbox", { name: "Bring the reply to One" });
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await waitFor(() =>
+      expect(state.saveOwnerStyleSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          settings: expect.objectContaining({ tone: "direct", length: "short" }),
+        }),
+      ),
+    );
+  });
+
+  it("opens on the step the person left when sign-in reloaded the page", async () => {
+    window.sessionStorage.setItem(
+      ONBOARDING_RESUME_STORAGE_KEY,
+      JSON.stringify({
+        ownerId: "owner",
+        agentName: "Jarvis",
+        step: "connectors",
+        expiresAt: Date.now() + 60_000,
+      }),
+    );
+    render(<OneSetupHub />);
+
+    // No wait: the first frame is already the right step.
+    expect(screen.getByText("What I can help with")).toBeInTheDocument();
+    expect(screen.getByText(/You can call me Jarvis/i)).toBeInTheDocument();
+    expect(screen.queryByText("Name your agent")).toBeNull();
   });
 
   it("persists custom agent name, custom style note, curated starter prompts, and marks chat onboarding complete", async () => {
     state.saved = true;
     state.unlocked = true;
+    state.contactsAvailable = true;
     render(<OneSetupHub />);
 
     // Step 1: Custom agent name
@@ -337,20 +417,22 @@ describe("Value-first conversational A2UI onboarding", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
-    // Step 2: Custom style note
-    await screen.findByText("Conversation style");
+    // Step 2: connect Contacts
+    await screen.findByText("What I can help with");
     expect(screen.getByText(/You can call me Jarvis/i)).toBeInTheDocument();
+    fireEvent.click(
+      document.querySelector('[data-a2ui-intent="onboarding.connect:contacts"]')!,
+    );
+    expect(state.startContacts).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    // Step 3: Custom style note, then finish in the same step
+    await screen.findByText("Conversation style");
     fireEvent.click(screen.getByLabelText("Custom style"));
     fireEvent.change(
       screen.getByPlaceholderText(/Lead with a one-line answer/i),
       { target: { value: "Always lead with 2 crisp bullets." } },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-
-    // Step 3: Select Drive & Contacts connectors, then finish
-    await screen.findByText("Set up your connectors");
-    fireEvent.click(screen.getByTestId("onboarding-connector-drive"));
-    fireEvent.click(screen.getByTestId("onboarding-connector-contacts"));
     const finish = screen.getByTestId("one-setup-master-ack");
     await waitFor(() => expect(finish).toBeEnabled());
     fireEvent.click(finish);
@@ -383,10 +465,14 @@ describe("Value-first conversational A2UI onboarding", () => {
     );
     expect(readPostSetupStarterPrompts("owner")).toEqual([
       "Who has access to my information right now?",
-      "What do you remember about me?",
-      "What's on my calendar this week?",
+      "Where can you help me?",
+      "Connect my mail",
     ]);
-    expect(state.replace).toHaveBeenCalledWith("/");
+    expect(
+      window.sessionStorage.getItem(ONBOARDING_RESUME_STORAGE_KEY),
+    ).toBeNull();
+    // Contacts still has its own welcome to show after setup.
+    expect(state.replace).toHaveBeenCalledWith("/one/welcome?return_to=%2F");
   });
 
   it("silently provisions Private Sandbox + managed Gemini Helium without interrupting the user", async () => {
@@ -426,7 +512,7 @@ describe("Setup saved AI choice & security invariants", () => {
     const view = render(<OneSetupHub />);
     const finish = await advanceToStep3();
     expect(finish).toBeDisabled();
-    expect(screen.getByTestId("one-setup-byok-guardrail")).toBeVisible();
+    expect(screen.getByText("Finish your AI key")).toBeVisible();
 
     state.stagedGeminiKey = true;
     act(() => state.listener?.({ type: "set", key: "bootstrap:owner" }));
@@ -493,9 +579,11 @@ describe("Setup saved AI choice & security invariants", () => {
     render(<OneSetupHub />);
 
     const finish = await advanceToStep3();
-    expect(screen.getByTestId("pwm-research-disclosure")).toHaveTextContent(
-      /public information about you/,
-    );
+    // Readable while the section is still closed, and above the final action.
+    const notice = screen.getByText(/looks up public information about you/);
+    expect(
+      notice.compareDocumentPosition(finish) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.queryByRole("checkbox")).toBeNull();
     fireEvent.click(finish);
 
@@ -563,7 +651,7 @@ describe("reset phone admission", () => {
     state.saved = true;
     render(<OneSetupHub />);
     const finish = await advanceToStep3();
-    expect(screen.getByTestId("one-setup-phone-guardrail")).toBeVisible();
+    expect(screen.getByText("Verify your phone")).toBeVisible();
     expect(finish).toBeDisabled();
     expect(state.acknowledgeSetupExit).not.toHaveBeenCalled();
   });
@@ -596,7 +684,7 @@ describe("reset phone admission", () => {
     state.saved = true;
     render(<OneSetupHub />);
     const finish = await advanceToStep3();
-    expect(screen.getByTestId("one-setup-phone-guardrail")).toBeVisible();
+    expect(screen.getByText("Verify your phone")).toBeVisible();
     expect(finish).toBeDisabled();
     expect(state.refreshPhone).toHaveBeenCalled();
   });
@@ -607,7 +695,7 @@ describe("reset phone admission", () => {
     state.saved = true;
     render(<OneSetupHub />);
     const finish = await advanceToStep3();
-    expect(screen.getByTestId("one-setup-phone-guardrail")).toBeVisible();
+    expect(screen.getByText("Verify your phone")).toBeVisible();
     expect(finish).toBeDisabled();
   });
 });
@@ -642,10 +730,11 @@ describe("optional onboarding memory import", () => {
     act(() => {
       expect(unwindBackLayer("/one/setup")).toBe(true);
     });
-    expect(screen.queryByRole("textbox")).toBeNull();
+    const reply = { name: "Bring the reply to One" };
+    expect(screen.queryByRole("textbox", reply)).toBeNull();
     expect(state.registerSnapshot).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("one-setup-import-memory-link"));
-    expect(await screen.findByRole("textbox")).toHaveValue("");
+    expect(await screen.findByRole("textbox", reply)).toHaveValue("");
   });
 
   it("hands off to Chat's background writer and navigates without awaiting inference", async () => {

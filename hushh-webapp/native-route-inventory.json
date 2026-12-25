@@ -1,8 +1,8 @@
 {
   "generated_at": "2026-11-26",
-  "total_routes": 166,
+  "total_routes": 173,
   "native_required_routes": 135,
-  "excluded_routes": 31,
+  "excluded_routes": 38,
   "routes": [
     {
       "route": "/",
@@ -29,6 +29,11 @@
       "route": "/blog/[slug]",
       "classification": "excluded-web-only",
       "reason": "Public marketing content. The native shell ships the signed-in product; the public site is web."
+    },
+    {
+      "route": "/c/[token]",
+      "classification": "excluded-web-only",
+      "reason": "Wallet QR codes open a public card for any scanner, including people without the app. The browser resolves the card token and its expiry or revocation."
     },
     {
       "route": "/calendar/book",
@@ -86,6 +91,11 @@
       "route": "/developers",
       "classification": "excluded-web-only",
       "reason": "Public developer documentation, part of the marketing site rather than the signed-in product."
+    },
+    {
+      "route": "/email/unsubscribe/[token]",
+      "classification": "excluded-web-only",
+      "reason": "Email recipients can unsubscribe without signing in or installing the app. Native deep-link handling explicitly leaves this token in the browser."
     },
     {
       "route": "/getting-started",
@@ -835,6 +845,11 @@
       "reason": "Fail-closed hotel partner route. It remains invisible until a supported stay provider exists."
     },
     {
+      "route": "/one/location/invite/[token]",
+      "classification": "excluded-compatibility-redirect",
+      "reason": "Both native shells translate the shared invite URL to /circle/join?invite=<token>. The native-required /circle/join surface owns review and acceptance."
+    },
+    {
       "route": "/one/location/map",
       "classification": "native-required-functional",
       "initialRoute": "/login?redirect=%2Fone%2Flocation%2Fmap",
@@ -847,6 +862,16 @@
         "empty-valid",
         "unavailable-valid"
       ]
+    },
+    {
+      "route": "/one/location/request/[token]",
+      "classification": "excluded-compatibility-redirect",
+      "reason": "Older shared links forward the token to /one/location/view/[token]. The web proxy and static export forwarder preserve the same recipient destination."
+    },
+    {
+      "route": "/one/location/view/[token]",
+      "classification": "excluded-web-only",
+      "reason": "Recipients open a shared location link in the browser without joining a circle or installing the app. The public token grants access to that view only."
     },
     {
       "route": "/one/marketplace",
@@ -935,9 +960,10 @@
     {
       "route": "/one/pkm/recent",
       "classification": "native-required-functional",
+      "legacyAlias": true,
       "initialRoute": "/login?redirect=%2Fone%2Fpkm%2Frecent",
-      "expectedMarker": "native-route-pkm-recent",
-      "expectedRoute": "/one/pkm/recent",
+      "expectedMarker": "native-route-pkm",
+      "expectedRoute": "/one/pkm",
       "autoReviewerLogin": true,
       "expectedAuth": "authenticated",
       "allowedDataStates": [
@@ -1709,6 +1735,16 @@
       "route": "/privacy",
       "classification": "excluded-web-only",
       "reason": "Public Privacy Policy page for people without the app (Google OAuth consent screen and store listing URL). It is static text with no native bridge; the native build still bundles it, and sign-in and Profile link to it."
+    },
+    {
+      "route": "/products/hushh-tech/launch",
+      "classification": "excluded-web-only",
+      "reason": "The external product starts a browser sign-in handoff. Its same-origin Research web proxy issues a single-use code for the validated HTTPS callback."
+    },
+    {
+      "route": "/r/[slug]",
+      "classification": "excluded-web-only",
+      "reason": "A public referral link introduces One before sign-in or app installation. The browser resolves the slug and carries only an opaque attribution handle through sign-in."
     },
     {
       "route": "/register-phone",

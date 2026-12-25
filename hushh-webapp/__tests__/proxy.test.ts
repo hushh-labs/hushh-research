@@ -46,10 +46,13 @@ describe("Next proxy root-entry contract", () => {
   });
 
   it.each([
+    ["/one/profile/access", "/one/consent", null],
+    ["/profile/access/?tab=active", "/one/consent/", "active"],
     ["/one/profile/receipts", "/one/gmail", null],
     ["/profile/receipts", "/one/gmail", null],
     ["/one/profile/pkm", "/one/pkm", null],
     ["/one/profile/referrals", "/one/referrals", null],
+    ["/one/pkm/recent", "/one/pkm", null],
     ["/one/pkm/logins", "/one/vault", "logins"],
   ])("redirects retired destination %s directly to %s without collapsing into profile_pane", (source, expectedPath, expectedTab) => {
     const response = proxy(request(source));
@@ -83,6 +86,7 @@ describe("Next proxy root-entry contract", () => {
   });
 
   it.each([
+    ["access/connection?id=demo", "my-data", "connection:demo"],
     ["preferences/kai", "preferences", "kai-preferences"],
     ["preferences/voice/changelog", "preferences", "voice"],
     ["preferences/voice/examples", "preferences", "voice"],
@@ -190,4 +194,81 @@ it("scopes API CSP strictly and preserves one-copy sandbox handler CSP", () => {
     ),
   );
   expect(oneCopyResp.headers.get("content-security-policy")).toBeNull();
+});
+
+it("mirrors a valid ?att= handle into a shared-domain first-party cookie and ignores malformed or exempt routes", () => {
+  const siReq = new NextRequest("https://one.hussh.si/login?redirect=%2Fone&att=att-handle-123");
+  const siResp = proxy(siReq);
+  const cookie = siResp.cookies.get("hussh_pending_attribution");
+  expect(cookie?.value).toMatch(/^att-handle-123\|\d+$/);
+  expect(cookie?.sameSite).toBe("lax");
+  expect(cookie?.domain).toBe(".hussh.si");
+
+  // Negative controls: malformed handle and analytics-exempt / API routes must not set the cookie.
+  const badResp = proxy(new NextRequest("https://one.hussh.si/login?att=bad%20value!"));
+  expect(badResp.cookies.get("hussh_pending_attribution")).toBeUndefined();
+
+  const apiResp = proxy(new NextRequest("https://one.hussh.si/api/one/referrals/resolve?att=att-handle-123"));
+  expect(apiResp.cookies.get("hussh_pending_attribution")).toBeUndefined();
+});
+
+describe("production One entry redirects", () => {
+  function enable() {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+    vi.stubEnv("HUSHH_ONE_ALIAS_REDIRECTS", "1");
+  }
+
+  it.each(["one.hushh.si", "one.hussh.ai", "one.hushh.ai"])("moves a fresh %s entry exactly once", host => {
+    enable();
+    for (const path of ["/", "/?invite=one", "/one", "/welcome?tab=blog", "/r/abc?ref=a%2Bb&utm_source=a&utm_source=b"]) {
+      const response = proxy(new NextRequest(`https://${host}${path}`));
+      const location = response.headers.get("location");
+      expect(response.status).toBe(301);
+      expect(location).toBe(`https://one.hussh.si${path}`);
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(proxy(new NextRequest(location!)).headers.get("location")).toBeNull();
+    }
+  });
+
+  it("requires explicit activation in production and ignores forwarded hosts", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+    vi.stubEnv("HUSHH_ONE_ALIAS_REDIRECTS", "");
+    expect(proxy(request("/")).status).toBe(200);
+    enable();
+    const head = proxy(new NextRequest("http://localhost:3000/", {
+      method: "HEAD", headers: { host: "ONE.HUSSH.AI:443", "x-forwarded-host": "example.org" },
+    }));
+    expect(head.headers.get("location")).toBe("https://one.hussh.si/");
+    for (const host of ["id.hussh.ai", "dev.one.hussh.ai", "uat.one.hussh.ai", "stage.one.hushh.ai", "one.hussh.ai.evil.invalid", "one.hussh.ai:8443"]) {
+      expect(proxy(new NextRequest(`https://${host}/`, { headers: { "x-forwarded-host": "one.hussh.ai" } })).status).toBe(200);
+    }
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    expect(proxy(request("/")).status).toBe(200);
+  });
+
+  it.each([
+    "/?code=abc&state=xyz", "/?error=denied", "/?unknown=value", "/?redirect=%2Fone",
+    "/one?stripe_return=1", "/one/profile/account?commerceReturn=1&commerceAttemptId=opaque_attempt_12345",
+    "/api/auth/session", "/__/auth/handler", "/oauth/authorize", "/logout", "/login", "/delete-account",
+    "/.well-known/apple-app-site-association", "/.well-known/assetlinks.json", "/.well-known/webauthn",
+    "/one/profile/gmail/oauth/return", "/one/profile/google/oauth/return", "/one/profile/connectors/oauth/return",
+    "/one/setup/cloud/azure/return", "/one/finance/plaid/oauth/return", "/one/identity-verification",
+  ])("keeps existing origin and route behavior for %s", path => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+    vi.stubEnv("HUSHH_ONE_ALIAS_REDIRECTS", "");
+    const before = proxy(request(path));
+    enable();
+    const after = proxy(request(path));
+    expect([after.status, after.headers.get("location")]).toEqual([before.status, before.headers.get("location")]);
+  });
+
+  it("leaves mutations, prefetches and non-document reads alone", () => {
+    enable();
+    const cases: ConstructorParameters<typeof NextRequest>[1][] = [{ method: "POST" }, { headers: { rsc: "1" } },
+      { headers: { "sec-fetch-dest": "empty" } }, { headers: { purpose: "prefetch" } }];
+    for (const init of cases) {
+      expect(proxy(new NextRequest("https://one.hussh.ai/", init)).status).toBe(200);
+    }
+  });
 });

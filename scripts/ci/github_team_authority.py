@@ -24,6 +24,8 @@ from github_security_authority import NoRedirect, Refused, UnavailableRead, retr
 
 REPOSITORY = "hushh-labs/hushh-research"
 WORKFLOW = ".github/workflows/deployment-security.yml"
+POLICY_PATH = Path(__file__).resolve().parents[2] / "config/ci-governance.json"
+DEFAULT_OWNER_RING_TEAMS = ("pipeline-editors", "deploy-production")
 TEAM_IDS = {
     "allowed-maintainers-to-approve": 17036409,
     "pipeline-editors": 19355842,
@@ -35,6 +37,7 @@ LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 AUTHORITY_WAIT_SECONDS = 420
 AUTHORITY_QUEUE_WAIT_SECONDS = 1800
 _QUEUED_RUN_STATUSES = frozenset({"queued", "pending", "waiting", "requested"})
+_ACTIVE_QUEUE_RUN_STATUSES = _QUEUED_RUN_STATUSES | frozenset({"in_progress"})
 _STRUCTURED_REFUSAL_NAMES = frozenset({
     "QueueEntryRejected",
     "PolicyError",
@@ -121,7 +124,47 @@ def team_reader(token):
     return lambda path: retry_read(lambda: read_once(path))
 
 
-def read_teams(read):
+def require_owner_ring_ceiling(policy, teams):
+    auth = (policy or {}).get("authorization") if isinstance(policy, dict) else None
+    if not isinstance(auth, dict) or "owner_ring_ceiling_users" not in auth:
+        return
+    raw_ceiling = auth.get("owner_ring_ceiling_users")
+    require(
+        isinstance(raw_ceiling, list)
+        and bool(raw_ceiling)
+        and all(
+            isinstance(user, str) and LOGIN.fullmatch(user)
+            for user in raw_ceiling
+        )
+        and len({user.lower() for user in raw_ceiling}) == len(raw_ceiling),
+        "Committed owner-ring ceiling is missing or malformed",
+    )
+    raw_teams = auth.get("owner_ring_teams", list(DEFAULT_OWNER_RING_TEAMS))
+    require(
+        isinstance(raw_teams, list)
+        and set(DEFAULT_OWNER_RING_TEAMS) <= set(raw_teams)
+        and set(raw_teams) <= set(TEAM_IDS),
+        "Committed owner-ring teams must cover pipeline-editors and deploy-production",
+    )
+    ceiling = set(raw_ceiling)
+    for slug in raw_teams:
+        require(
+            set(teams[slug]) <= ceiling,
+            "Owner/production team authority exceeds committed ceiling",
+        )
+
+
+def require_team_invariants(teams, policy=None):
+    require(set(teams) == set(TEAM_IDS), "Team authority is incomplete")
+    maintainers = set(teams["allowed-maintainers-to-approve"])
+    require(
+        all(set(users) <= maintainers for users in teams.values()),
+        "Deployment/protected authority exceeds the maintainer team",
+    )
+    require_owner_ring_ceiling(policy, teams)
+
+
+def read_teams(read, *, policy=None):
     result = {}
     for slug, identity in TEAM_IDS.items():
         prefix = f"orgs/hushh-labs/teams/{slug}"
@@ -156,17 +199,14 @@ def read_teams(read):
             "Team contains duplicate identities",
         )
         result[slug] = sorted(users)
-    maintainers = set(result["allowed-maintainers-to-approve"])
-    require(
-        all(set(users) <= maintainers for users in result.values()),
-        "Deployment/protected authority exceeds the maintainer team",
-    )
+    require_team_invariants(result, policy=policy)
     return result
 
 
 def project_policy(policy, teams):
     """Project current teams into existing interfaces, never mutate their roster."""
     require(set(teams) == set(TEAM_IDS), "Team authority is incomplete")
+    require_owner_ring_ceiling(policy, teams)
     result = copy.deepcopy(policy)
     owners, production = teams["pipeline-editors"], teams["deploy-production"]
     result["main"].update(
@@ -202,7 +242,7 @@ def local_policy(policy, *, actor=None, read=cli_read):
             actor == observed["login"],
             "Requested operator is not the authenticated CLI user",
         )
-    return project_policy(policy, read_teams(read))
+    return project_policy(policy, read_teams(read, policy=policy))
 
 
 def enforced(policy):
@@ -751,12 +791,18 @@ def operation_source(read, request):
     return run
 
 
-def produce_operation_request(env, read, request):
+def produce_operation_request(env, read, request, *, policy=None):
     from deployment_security import verify_run
     producer = verify_run(read, env, broker=True)
     run = operation_source(read, request)
+    active_policy = (
+        json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+        if policy is None
+        else policy
+    )
     member_read = team_reader(env.get("CI_TEAM_MEMBERS_TOKEN", ""))
     teams = read_teams(member_read)
+    require_owner_ring_ceiling(active_policy, teams)
     admitted = set(teams[f"deploy-{request['surface']}"])
     for field in ("actor", "triggering_actor"):
         user = run.get(field, {})
@@ -765,12 +811,30 @@ def produce_operation_request(env, read, request):
         if request.get("protected"):
             require(user["login"] in teams["pipeline-editors"],
                     "Emergency operation requires current pipeline-editor authority")
-    require(operation_source(read, request) == run and read_teams(member_read) == teams,
+    rechecked = read_teams(member_read)
+    require_owner_ring_ceiling(active_policy, rechecked)
+    require(operation_source(read, request) == run and rechecked == teams,
             "Operation identity or membership changed")
     return {"schema_version": 1, "request": request, "producer": producer,
             "decision": {"surface": request["surface"], "actor": run["actor"],
                          "triggering_actor": run["triggering_actor"]},
             "recorded_at": datetime.now(timezone.utc).isoformat()}
+
+
+def _is_active_queue_source(source):
+    return (
+        source.get("event") == "merge_group"
+        and source.get("status") in _ACTIVE_QUEUE_RUN_STATUSES
+        and source.get("conclusion") is None
+    )
+
+
+def _queue_source_fingerprint(source):
+    # A live merge_group run can transition between queued/waiting and
+    # in_progress (bumping updated_at) across job-runner handoffs while
+    # authorization runs. Keep every other field immutable and still require
+    # the run to remain active and non-terminal.
+    return {k: v for k, v in source.items() if k not in {"status", "updated_at"}}
 
 
 def produce_queue_request(env, read, request):
@@ -782,28 +846,27 @@ def produce_queue_request(env, read, request):
             and request["phase"] in {"admission", "finish"}, "Malformed merge authorization request")
     producer = verify_run(read, env, broker=True)
     source = source_identity(read, request)
-    require(source.get("event") == "merge_group" and source.get("status") == "in_progress",
+    require(_is_active_queue_source(source),
             "Merge authorization needs the current running queue attempt")
+    policy = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
     teams_read = team_reader(env.get("CI_TEAM_MEMBERS_TOKEN", ""))
-    teams = read_teams(teams_read)
-    policy = json.loads((Path(__file__).resolve().parents[2] / "config/ci-governance.json").read_text())
+    teams = read_teams(teams_read, policy=policy)
     decision = authorize_queue(read, source, project_policy(policy, teams))
-    require(read_teams(teams_read) == teams and source_identity(read, request) == source,
-            "Queue or membership changed during authorization")
+    refreshed_source = source_identity(read, request)
+    require(
+        read_teams(teams_read, policy=policy) == teams
+        and _is_active_queue_source(refreshed_source)
+        and _queue_source_fingerprint(refreshed_source)
+        == _queue_source_fingerprint(source),
+        "Queue or membership changed during authorization",
+    )
     return {"schema_version": 1, "request": request, "producer": producer,
             "decision": decision, "recorded_at": datetime.now(timezone.utc).isoformat()}
 
 
-def _request_authority(env, request, *, read=cli_read, monotonic=None, sleep=None):
-    """One explicit Main request per queue boundary; no PR observer or roster export."""
-    import time
-    from github_security_receipt import archive_read, unpack, timestamp
-    monotonic, sleep = monotonic or time.monotonic, sleep or time.sleep
+def _dispatch_authority(env, request):
+    """Store one dispatch intent. An uncertain POST must never be retried."""
     queue_request = request.get("kind") == "queue"
-    verify = source_identity if queue_request else operation_source
-    require(env.get("GITHUB_REPOSITORY") == REPOSITORY,
-            "Only canonical workflows request team admission")
-    verify(read, request)
     phase = request.get("phase", request.get("surface"))
     if not queue_request:
         step = env.get("GITHUB_ACTION", "operation")
@@ -829,6 +892,25 @@ def _request_authority(env, request, *, read=cli_read, monotonic=None, sleep=Non
         require(type(identifier) is int and identifier > 0 and dispatched.get("html_url") ==
                 f"https://github.com/{REPOSITORY}/actions/runs/{identifier}", "Permission dispatch response unproved")
         intent.write_text(json.dumps({"request": request, "run_id": identifier, "state": "dispatched"}))
+    return identifier
+
+
+def _request_authority(env, request, *, dispatched_id=None, read=cli_read, monotonic=None, sleep=None):
+    """One explicit Main request per queue boundary; no PR observer or roster export."""
+    import time
+    from github_security_receipt import archive_read, unpack, timestamp
+    monotonic, sleep = monotonic or time.monotonic, sleep or time.sleep
+    queue_request = request.get("kind") == "queue"
+    verify = source_identity if queue_request else operation_source
+    require(env.get("GITHUB_REPOSITORY") == REPOSITORY,
+            "Only canonical workflows request team admission")
+    verify(read, request)
+    if dispatched_id is None:
+        identifier = _dispatch_authority(env, request)
+    else:
+        require(queue_request and request["phase"] == "admission" and request["run_attempt"] == 1
+                and type(dispatched_id) is int and dispatched_id > 0, "Invalid admission dispatch")
+        identifier = dispatched_id
     started = monotonic()
     queue_deadline = started + AUTHORITY_QUEUE_WAIT_SECONDS
     execution_deadline = None
@@ -909,11 +991,34 @@ def _request_authority(env, request, *, read=cli_read, monotonic=None, sleep=Non
     return receipt["decision"]
 
 
+def _queue_request(env, phase):
+    require(env.get("GITHUB_REPOSITORY") == REPOSITORY
+            and env.get("GITHUB_EVENT_NAME") == "merge_group" and phase in {"admission", "finish"},
+            "Only canonical merge-group boundaries request queue authorization")
+    return {"kind": "queue", "phase": phase, "id": int(env["GITHUB_RUN_ID"]),
+            "run_attempt": int(env["GITHUB_RUN_ATTEMPT"]), "head_sha": env["GITHUB_SHA"]}
+
+
+def dispatch_queue_admission(env, *, read=cli_read):
+    """Return a locator only. The admission job must verify the complete Main receipt."""
+    request = _queue_request(env, "admission")
+    require(request["run_attempt"] == 1, "Reruns request fresh permission inline")
+    source = source_identity(read, request)
+    require(source.get("event") == "merge_group" and source.get("status") == "in_progress",
+            "Admission dispatch requires the current running queue attempt")
+    return _dispatch_authority(env, request)
+
+
 def request_queue_authority(env, phase, **kwargs):
-    require(env.get("GITHUB_EVENT_NAME") == "merge_group" and phase in {"admission", "finish"},
-            "Only merge-group boundaries request queue authorization")
-    return _request_authority(env, {"kind": "queue", "phase": phase, "id": int(env["GITHUB_RUN_ID"]),
-        "run_attempt": int(env["GITHUB_RUN_ATTEMPT"]), "head_sha": env["GITHUB_SHA"]}, **kwargs)
+    request = _queue_request(env, phase)
+    # A partial rerun may retain a successful upstream job's old outputs.
+    # Never consume them for a different attempt or for the final boundary.
+    if phase == "admission" and request["run_attempt"] == 1 and "QUEUE_ADMISSION_RUN_ID" in env:
+        value = env["QUEUE_ADMISSION_RUN_ID"]
+        require(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,19}", value),
+                "Missing or malformed admission dispatch ID")
+        return _request_authority(env, request, dispatched_id=int(value), **kwargs)
+    return _request_authority(env, request, **kwargs)
 
 
 def request_operation_authority(env, surface, actor, *, protected=False, **kwargs):
@@ -1086,7 +1191,7 @@ def write_check(token, payload, *, read=cli_read):
     return result["id"]
 
 
-def publish_main(env, read=cli_read, memberships=None, publish=None):
+def publish_main(env, read=cli_read, memberships=None, publish=None, *, policy=None):
     """Main inspects source objects as data; candidate code is never executed."""
     require(
         env.get("GITHUB_REPOSITORY") == REPOSITORY
@@ -1121,22 +1226,26 @@ def publish_main(env, read=cli_read, memberships=None, publish=None):
         state = "failure"
         try:
             validation_passed(read, run)
-            policy = json.loads(
-                (
-                    Path(__file__).resolve().parents[2] / "config/ci-governance.json"
-                ).read_text()
+            active_policy = (
+                json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+                if policy is None
+                else policy
             )
             teams = read_teams(
-                memberships or team_reader(env.get("CI_TEAM_MEMBERS_TOKEN"))
+                memberships or team_reader(env.get("CI_TEAM_MEMBERS_TOKEN")),
+                policy=active_policy,
             )
-            policy = project_policy(policy, teams)
+            projected_policy = project_policy(active_policy, teams)
             details = (
-                authorize_pr(read, run, policy)
+                authorize_pr(read, run, projected_policy)
                 if run["event"] == "pull_request"
-                else authorize_queue(read, run, policy)
+                else authorize_queue(read, run, projected_policy)
             )
             require(
-                read_teams(memberships or team_reader(env.get("CI_TEAM_MEMBERS_TOKEN")))
+                read_teams(
+                    memberships or team_reader(env.get("CI_TEAM_MEMBERS_TOKEN")),
+                    policy=active_policy,
+                )
                 == teams,
                 "Team authority changed during validation",
             )

@@ -617,6 +617,7 @@ def test_every_root_tool_is_core_or_reachable_through_load_tools(
 
     from hushh_mcp.one_adk.agent_tree import _one_roster_tools
     from hushh_mcp.one_adk.tool_scoping import (
+        CONNECTOR_COMPANIONS,
         CONNECTOR_FRONT_DOORS,
         CORE_TOOLS,
         LOAD_TOOLS_TOOL_NAME,
@@ -657,9 +658,13 @@ def test_every_root_tool_is_core_or_reachable_through_load_tools(
     fresh = _build_req("adjust verbosity posture")
     scope_tools_on_use_before_model(SimpleNamespace(state={}), fresh)
     fresh_names = {d.name for d in fresh.config.tools[0].function_declarations}
-    # Core, plus one front-door entry tool per connected gated connector.
+    # Core, plus the front-door entry tools and companions of each connected gated connector.
     front_doors = set(fresh_names) - CORE_TOOLS
-    assert front_doors <= set(CONNECTOR_FRONT_DOORS.values())
+    assert front_doors <= {
+        door
+        for doors in (*CONNECTOR_FRONT_DOORS.values(), *CONNECTOR_COMPANIONS.values())
+        for door in doors
+    }
     assert fresh_names - front_doors == {n for n in roster_names if tool_family(n) is None}
     # Declarations are scoped; the callable table is never narrowed.
     assert set(fresh.tools_dict) == set(roster_names)
@@ -813,9 +818,21 @@ async def test_pod_mode_consent_and_connection_read_tools_route_via_owner_feed(
     assert pending["status"] == "ok"
     assert pending["stagedConsentDecision"] == {"requestIds": ["req_kt_01"], "expiryHours": 72}
 
+    async def pod_location(owner: str) -> dict[str, Any]:
+        assert owner == "owner_kushal"
+        return {"ownerGrants": [{"status": "active", "recipientDisplayName": "Dev"}]}
+
+    async def pod_location_summary(owner: str) -> dict[str, Any]:
+        assert owner == "owner_kushal"
+        return {"publicLinks": {"links": [{"status": "active"}]}}
+
+    monkeypatch.setattr(action_tools, "_pod_location_state", pod_location)
+    monkeypatch.setattr(action_tools, "_pod_location_summary_state", pod_location_summary)
     grants = await action_tools.list_active_grants(tc)
     assert grants["status"] == "ok"
     assert grants["count"] == 1
+    assert [share["sharedWith"] for share in grants["locationShares"]] == ["Dev"]
+    assert grants["publicLocationLinks"] == 1
 
     conns = await action_tools.list_my_connections(tc)
     assert conns["status"] == "ok"

@@ -72,7 +72,7 @@ export function openDriveOAuthPopup(): Window | null {
   // A refused popup falls back to a new tab with the same settlement contract.
   const popup = openOAuthWindow(`one-drive-${crypto.randomUUID()}`)?.target ?? null;
   if (popup) {
-    popup.document.title = "Connecting Drive";
+    popup.document.title = "Connecting Google Drive";
     popup.document.body.textContent = "Opening secure Google sign-in…";
   }
   return popup;
