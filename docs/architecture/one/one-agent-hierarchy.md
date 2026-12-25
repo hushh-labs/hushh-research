@@ -442,13 +442,15 @@ In typed chat One ends an answer that leaves a real choice with one last line,
 `[[next: first choice | second choice]]`. `closing_line.py` takes the line out of the
 words before they stream or save, and makes the `suggest_follow_ups` call from it. The
 model may also make that call itself. `[[connect: gmail]]` works the same way for an account
-this turn found missing: it opens that account's Connect card, and no other account's. The tool validates two or three steps and sets ADK
+this turn found missing: it opens that account's Connect card, and no other account's. The tool validates two to four steps and sets ADK
 `skip_summarization`, so the turn costs no second model call. It ends the turn only beside
 other presentation calls in a response that already carries answer text; otherwise it
-returns `ignored` and the model continues as usual.
+returns `ignored` and the model continues as usual. A step is offered only when One can
+finish it on the next turn, so it never asks for a link or an account One cannot open.
 
-`calendar_free_slots` builds its own steps from the times it found. One's own choice wins,
-and a later card that needs the owner's tap clears them.
+`calendar_free_slots` builds its own steps from the times it found, each naming only the
+guests it settled. One's own choice wins, and a later card that needs the owner's tap clears
+them.
 
 The browser shows the steps as buttons under the latest answer only, live and in a
 reopened chat. A tap sends the step's words as a normal typed turn, so the approval policy
@@ -460,8 +462,19 @@ email address is dropped.
 | Owning agent | `agent_one` (typed-chat instruction added at runtime by `follow_up_instruction`) |
 | Manifest | `consent-protocol/hushh_mcp/agents/one/agent.yaml` (tool `suggest_follow_ups`) |
 | Output contract | `{"status": "shown", "suggestions": [labels], "nextActions": [{label, prompt, kind}]}`, or `ignored` / `unavailable` with no buttons |
-| Validator rules | Single-line labels of at most 80 characters, distinct, first three kept; fewer than two valid is `ignored`. Nothing is rewritten. |
+| Validator rules | Single-line labels of at most 80 characters, distinct, first four kept; fewer than two valid is `ignored`. Nothing is rewritten. |
 | Live eval before promotion | How often and how well One suggests on `gemini-3.6-flash` is model behaviour; it needs a live sample before it is described as tuned. The one-call contract is proven offline in `consent-protocol/tests/test_one_follow_up_suggestions.py` and `consent-protocol/tests/test_one_closing_line.py`. |
+
+### One look at the day
+
+"How can you help me today?" is answered by `read_my_day`
+(`consent-protocol/hushh_mcp/one_adk/day_brief.py`), one read-only tool on `agent_one`. It
+reads every connected calendar, every connected mailbox and the open tasks together, each
+with its own time limit and its own owner check. A source that fails is returned as
+`not_checked` and one that is absent as `not_connected`, never as empty. Overlaps, declined
+invitations and waiting replies are computed facts. The order of urgency is the model's. No
+email address is returned, and the tool is not on the background-turn allow-list. Proof:
+`consent-protocol/tests/test_one_day_brief.py`.
 
 ### Hermes-local bounded product leaf
 

@@ -5988,7 +5988,7 @@
         "voice": true,
         "web": true
       },
-      "system_instruction_sha256": "d3210084ec6f3624946ca3d496b4550d5fbf4fc7f346e4f9ff922bdf39a5032d",
+      "system_instruction_sha256": "03d0ab074bdbc8ea59606fc7a7f307e63013ce55138b518aa635dedb8a730fcb",
       "telemetry_namespace": "agent.one",
       "tools": [
         {
@@ -6052,7 +6052,7 @@
           "required_scope": "vault.owner"
         },
         {
-          "description": "Check whether the authenticated owner can open private connector setup in Chat. Returns safe saved names and setup state, not credentials or callable authority.",
+          "description": "Check an outside app the owner named (GitHub, Slack), or open custom connection setup when they ask for it. Returns whether it is supported and safe saved names, not credentials or callable authority.",
           "name": "inspect_private_connectors",
           "py_func": "hushh_mcp.one_adk.registered_mcp_toolset.inspect_private_connectors",
           "required_scope": "vault.owner"
@@ -6154,13 +6154,19 @@
           "required_scope": "vault.owner"
         },
         {
+          "description": "Read all of the owner's calendars, mailboxes and open tasks together for a day brief. Changes nothing.",
+          "name": "read_my_day",
+          "py_func": "hushh_mcp.one_adk.day_brief.read_my_day",
+          "required_scope": "cap.one.invoke"
+        },
+        {
           "description": "Add one optional contextual emoji to the latest typed-chat user message; presentation only, never ends the answer or persists a reaction.",
           "name": "react_to_message",
           "py_func": "hushh_mcp.one_adk.message_reactions.react_to_message",
           "required_scope": "cap.one.invoke"
         },
         {
-          "description": "Give two or three buttons for the choice a typed-chat answer leaves open, in the same response; a tap sends that message as the person and approves nothing.",
+          "description": "Give two to four buttons for the choice a typed-chat answer leaves open, in the same response; a tap sends that message as the person and approves nothing.",
           "name": "suggest_follow_ups",
           "py_func": "hushh_mcp.one_adk.follow_up_suggestions.suggest_follow_ups",
           "required_scope": "cap.one.invoke"

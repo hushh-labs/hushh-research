@@ -36,7 +36,8 @@
           "propose_calendar_cancellation",
           "propose_calendar_event",
           "propose_calendar_reschedule",
-          "propose_calendar_schedule"
+          "propose_calendar_schedule",
+          "read_my_day"
         ],
         "pod_agent_tool": false,
         "pod_chat_helper": false,
