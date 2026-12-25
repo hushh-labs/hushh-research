@@ -19,7 +19,12 @@ from fastapi import HTTPException
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 from hushh_mcp.agents.email.runtime import FREE_JSON, run_email_gene
-from hushh_mcp.services import mail_delegate, mail_group_read, mail_roles
+from hushh_mcp.services import (
+    mail_delegate,
+    mail_group_read,
+    mail_meeting_settlement,
+    mail_roles,
+)
 from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
@@ -777,7 +782,7 @@ async def run_mail(
         from hushh_mcp.services.pod_mail_sync_state import resolve_store
         from hushh_mcp.services.private_mail_brief_batches import brief_batches
 
-        return brief_batches(
+        frames = brief_batches(
             new_reader,
             current,
             owner,
@@ -796,8 +801,12 @@ async def run_mail(
             read_now=selection.read_now,
             background=selection.background,
         )
+        # A meeting already on the calendar is not asked for again.
+        return mail_meeting_settlement.settle_frames(
+            frames, mail_meeting_settlement.calendar_lookup(owner, held.account_email)
+        )
 
-    return await assess_mail(
+    result = await assess_mail(
         operation,
         selection,
         owner=owner,
@@ -811,6 +820,13 @@ async def run_mail(
         settlement=settlement,
         free_time=free_time,
     )
+    if operation == "brief" and isinstance(result, dict):
+        result = await mail_meeting_settlement.settle(
+            result,
+            mail_meeting_settlement.calendar_lookup(owner, held.account_email),
+            now=time.time(),
+        )
+    return result
 
 
 async def _inbox_page(selection: InboxPage, reader, place: dict[str, Any]) -> dict[str, Any]:
