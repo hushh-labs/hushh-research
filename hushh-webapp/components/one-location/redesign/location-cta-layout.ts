@@ -5,9 +5,9 @@
  * measures the exact classes rendered by the product.
  */
 
-/** Keeps the public-link controls together and aligned to the card's content edge. */
+/** Keeps the public-link controls spanning cleanly across the card's content width. */
 export const PUBLIC_LINK_CONTROLS_CLASSNAME =
-  "w-full space-y-3 sm:max-w-[320px]";
+  "w-full border-t border-[color:var(--app-separator)]";
 
 /** Aligns the create-link form with the row's 16px gutter. */
 export const PUBLIC_LINK_CREATE_FORM_CLASSNAME =
@@ -24,9 +24,8 @@ export const DURATION_EQUAL_BUTTONS_GROUP_CLASSNAME =
   "grid w-full grid-cols-3 gap-2";
 export const DURATION_EQUAL_BUTTON_CLASSNAME = "min-h-11 min-w-0 px-3";
 
-/** The final share action stays prominent without becoming a full-card slab. */
-export const SHARE_CONFIRM_ACTIONS_CLASSNAME =
-  "mx-auto w-full max-w-[18rem] space-y-2.5";
+/** The final share action aligns cleanly with the card's left and right edges. */
+export const SHARE_CONFIRM_ACTIONS_CLASSNAME = "w-full";
 
 export const SHARE_CONFIRM_PRIMARY_CTA_CLASSNAME =
   "ui-text-button-label h-[50px] min-h-[50px] w-full rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] hover:bg-[color:var(--app-accent)]/90 disabled:bg-black/10 disabled:text-black/35 disabled:opacity-100 dark:disabled:bg-white/10 dark:disabled:text-white/35";

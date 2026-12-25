@@ -480,6 +480,72 @@ def test_simulator_boots_after_package_resolution() -> None:
     ] == [order[2]]
 
 
+@pytest.mark.parametrize(
+    ("failure", "expected", "calls"),
+    [
+        ("none", 0, ["unit", "cleanup", "ui", "cleanup"]),
+        ("unit", 65, ["unit", "cleanup"]),
+        ("cleanup", 1, ["unit", "cleanup"]),
+        ("ui", 65, ["unit", "cleanup", "ui", "cleanup"]),
+    ],
+)
+def test_ios_ci_verifies_host_exit_before_ui_launch(tmp_path, failure, expected, calls):
+    """Execute the workflow shell, with no Xcode or simulator side effects."""
+    steps = _steps(_load_workflow(MONO_WORKFLOW_PATH), "ios-native-check")
+    run = _step_running(steps, "xcodebuild test")["run"]
+    device = "12345678-1234-1234-1234-123456789abc"
+    for tool in ("python3", "xcodebuild"):
+        stub = tmp_path / tool
+        stub.write_text(
+            """#!/bin/bash
+set -eu
+echo "$0 $*" >> "$RUNNER_TEMP/commands"
+if [[ "$0" == */python3 ]]; then
+    [[ "$1" == hushh-webapp/scripts/native/ios-simulator-cleanup.py && "$2" == "$SIMULATOR_ID" ]]
+    stage=cleanup
+elif [[ "$*" == *"-only-testing:AppTests"* ]]; then
+    stage=unit
+else
+    stage=ui
+fi
+echo "$stage" >> "$RUNNER_TEMP/stages"
+echo "$stage"
+if [[ "$FAIL_STAGE" == "$stage" ]]; then
+    if [[ "$stage" == cleanup ]]; then exit 1; fi
+    exit 65
+fi
+"""
+        )
+        stub.chmod(0o700)
+    result = subprocess.run(  # noqa: S603 - repository workflow step with stub tools
+        ["bash", "--noprofile", "--norc", "-c", run],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "RUNNER_TEMP": str(tmp_path),
+            "XCODE_PROJECT": "App.xcodeproj",
+            "XCODE_SCHEME": "App",
+            "SIMULATOR_ID": device,
+            "FAIL_STAGE": failure,
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == expected, result.stderr
+    assert (tmp_path / "stages").read_text().splitlines() == calls
+    commands = (tmp_path / "commands").read_text().splitlines()
+    for stage, command in zip(calls, commands, strict=True):
+        if stage == "cleanup":
+            continue
+        assert command.count("-only-testing:") == 1
+        assert f"platform=iOS Simulator,id={device}" in command
+        assert f"-derivedDataPath {tmp_path}/derived-data" in command
+        suite = "AppTests" if stage == "unit" else "AppUITests"
+        assert f"-resultBundlePath {tmp_path}/{suite}.xcresult" in command
+        assert stage in (tmp_path / "xcodebuild-ios-tests.log").read_text().splitlines()
+
+
 def test_editor_performance_stays_local_without_an_automatic_job() -> None:
     ci = _load_workflow(MONO_WORKFLOW_PATH)
     jobs = ci["jobs"]

@@ -247,7 +247,7 @@ ingestion and native requirements do not gate the live request journey above.
   same-current-user Google verification and separate Firebase/Vault headers. Public person
   references resolve server-side; B needs no Drive connection. Memory-only unchanged retries
   reuse their request ID, dismissal/navigation is disabled during submission, and cancellation
-  does not falsely deny an earlier uncertain submission. Sent documents in the existing
+  does not falsely deny an earlier uncertain submission. Sent in the existing
   Consent Center uses separate bounded counts/pages; no new inbox or incoming approval count.
   Native identity verification uses an additive same-user reauthentication bridge;
   it does not imply native Drive OAuth/Picker completion.

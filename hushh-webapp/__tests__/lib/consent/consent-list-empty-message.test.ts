@@ -24,6 +24,6 @@ describe("consentListEmptyMessage", () => {
     );
     expect(
       consentListEmptyMessage({ surface: "requests", query: "", sentDocumentRequests: true }),
-    ).toBe("No document requests are waiting for a response.");
+    ).toBe("Nothing you sent is waiting for a response.");
   });
 });

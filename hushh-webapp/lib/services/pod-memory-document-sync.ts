@@ -9,6 +9,7 @@
 
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
 import { snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import type { MemoryProvenance } from "@/lib/pkm/memory-v3";
 import { ApiService } from "@/lib/services/api-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -16,7 +17,9 @@ const TIMEOUT_MS = 10_000;
 const RETRY_DELAYS_MS = [200, 600, 1_400] as const;
 const DEFERRED_RETRY_MS = 15_000;
 
-type Copy = { markdown: string; updatedAt: string };
+/** `provenance` is left out when unknown; the sandbox then keeps what it has. */
+type Copy = { markdown: string; updatedAt: string; provenance?: MemoryProvenance };
+type Body = { markdown: string | null; updatedAt: string; provenance?: MemoryProvenance };
 type Sync = {
   current: () => boolean;
   running: Promise<void> | null;
@@ -25,6 +28,8 @@ type Sync = {
   stored: Copy | null;
   /** The sandbox confirmed that the last text sent is what it now holds. */
   confirmed: boolean;
+  /** Its last answer said it takes `provenance`. An older sandbox refuses the whole save over it. */
+  takesProvenance: boolean;
   retryTimer: ReturnType<typeof setTimeout> | null;
   wakeSleep: (() => void) | null;
 };
@@ -58,7 +63,7 @@ function interruptibleSleep(state: Sync, ms: number): Promise<void> {
   });
 }
 
-async function put(state: Sync, body: { markdown: string | null; updatedAt: string }): Promise<Response> {
+async function put(state: Sync, body: Body): Promise<Response> {
   return ApiService.ownerPodRequest("memory/document", {
     method: "PUT",
     signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -69,7 +74,7 @@ async function put(state: Sync, body: { markdown: string | null; updatedAt: stri
 
 async function putWithRetry(
   state: Sync,
-  body: { markdown: string | null; updatedAt: string },
+  body: Body,
   options: { stopOnSupersede?: boolean } = {},
 ): Promise<{ response: Response | null; superseded: boolean }> {
   let response: Response | null = null;
@@ -107,10 +112,14 @@ function scheduleDeferredRetry(state: Sync, copy: Copy): void {
 }
 
 /** Only the sandbox's own word counts: an unreadable answer or a kept newer copy is not a save. */
-async function saysStored(response: Response): Promise<boolean> {
-  const answer = await response.json().catch(() => null) as { stored?: unknown } | null;
+async function saysStored(state: Sync, response: Response): Promise<boolean> {
+  const answer = await response.json().catch(() => null) as { stored?: unknown; provenanceVersion?: unknown } | null;
+  state.takesProvenance = answer?.provenanceVersion === 1;
   return answer?.stored === true;
 }
+
+const sameProvenance = (a: Copy, b: Copy) =>
+  !a.provenance || JSON.stringify(a.provenance) === JSON.stringify(b.provenance ?? null);
 
 async function drain(state: Sync): Promise<void> {
   clearDeferredRetry(state);
@@ -119,22 +128,34 @@ async function drain(state: Sync): Promise<void> {
     state.wanted = null;
     // Same rule as the sandbox. A later save of an old text is sent again: another
     // device may have stored something else in between.
-    if (copy.markdown === state.stored?.markdown && Date.parse(copy.updatedAt) <= Date.parse(state.stored.updatedAt)) {
+    if (state.stored && copy.markdown === state.stored.markdown && sameProvenance(copy, state.stored) && Date.parse(copy.updatedAt) <= Date.parse(state.stored.updatedAt)) {
       state.confirmed = true;
       continue;
     }
     state.confirmed = false;
     state.stored = null;
-    const { response, superseded } = await putWithRetry(state, copy, { stopOnSupersede: true });
+    const text: Body = { markdown: copy.markdown, updatedAt: copy.updatedAt };
+    const described = copy.provenance ? { ...text, provenance: copy.provenance } : null;
+    const full = state.takesProvenance ? described : null;
+    let { response, superseded } = await putWithRetry(state, full ?? text, { stopOnSupersede: true });
     if (superseded) continue;
+    if (full && response?.status === 422 && state.current()) {
+      // The provenance may be what it refused, so the text gets its own chance before being cleared.
+      state.takesProvenance = false;
+      ({ response, superseded } = await putWithRetry(state, text, { stopOnSupersede: true }));
+      if (superseded) continue;
+    }
     if (response?.ok) {
-      state.confirmed = await saysStored(response);
+      state.confirmed = await saysStored(state, response);
       if (state.confirmed) state.stored = copy;
+      // First save since unlocking: it has just said it takes the rest. The text is already safe there.
+      if (state.confirmed && described && !full && state.takesProvenance && !state.wanted && state.current())
+        state.takesProvenance = (await put(state, described).catch(() => null))?.status !== 422;
     } else if (response?.status === 422 && state.current()) {
       // The sandbox refused this text (it looks like it holds a secret). An older
       // copy could still name something the owner has removed, so clear it with retries.
       const cleared = await putWithRetry(state, { markdown: null, updatedAt: copy.updatedAt });
-      state.confirmed = cleared.response?.ok === true && await saysStored(cleared.response);
+      state.confirmed = cleared.response?.ok === true && await saysStored(state, cleared.response);
     } else if (isRetryableFailure(response) && state.current()) {
       // Pod stayed unavailable across bounded retries (e.g. cold restart): re-enqueue
       // so the latest save or delete durably converges once the pod comes back.
@@ -149,7 +170,8 @@ async function drain(state: Sync): Promise<void> {
 }
 
 /** Resolves true only when the sandbox confirmed it holds this text or a later one from this app. */
-export function syncMemoryDocumentToPod(input: { userId: string; markdown: string; updatedAt: string | null }): Promise<boolean> {
+export function syncMemoryDocumentToPod(input: { userId: string; markdown: string; updatedAt: string | null;
+  provenance?: MemoryProvenance }): Promise<boolean> {
   const principal = snapshotValidatedAuthSessionPrincipal();
   if (!principal || principal.ownerId !== input.userId) return Promise.resolve(false);
   if (sync?.userId !== input.userId || !sync.current()) {
@@ -159,7 +181,7 @@ export function syncMemoryDocumentToPod(input: { userId: string; markdown: strin
     }
     const epoch = snapshotVaultSessionEpoch();
     sync = {
-      userId: input.userId, running: null, wanted: null, stored: null, confirmed: false, retryTimer: null, wakeSleep: null,
+      userId: input.userId, running: null, wanted: null, stored: null, confirmed: false, takesProvenance: false, retryTimer: null, wakeSleep: null,
       current: () => isFirebaseSessionOwnerCurrent(principal) && isVaultSessionEpochCurrent(epoch),
     };
   }
@@ -167,7 +189,8 @@ export function syncMemoryDocumentToPod(input: { userId: string; markdown: strin
   if (!state.current()) return Promise.resolve(false);
   clearDeferredRetry(state);
   // A memory never saved yet has no date: any later save must win over it.
-  state.wanted = { markdown: input.markdown, updatedAt: input.updatedAt ?? new Date(0).toISOString() };
+  state.wanted = { markdown: input.markdown, updatedAt: input.updatedAt ?? new Date(0).toISOString(),
+    ...(input.provenance ? { provenance: input.provenance } : {}) };
   // Wake any in-flight retry backoff immediately so the newer save/delete takes over.
   state.wakeSleep?.();
   state.running ??= drain(state).finally(() => { state.running = null; });

@@ -26,6 +26,7 @@ import { KaiWorkspaceHeader } from "@/components/finance/finance-workspace-heade
 import { normalizePortfolioData, normalizeTickerSymbol, parseMaybeNumber } from "@/lib/finance/import/normalize-statement";
 import { MAX_STATEMENT_FILE_SIZE_MESSAGE, readStatementImportResult, statementFileError, statementImportForm } from "@/lib/finance/import/statement-upload";
 import { useCache } from "@/lib/cache/cache-context";
+import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { PortfolioImportView } from "./views/portfolio-import-view";
 import { PortfolioDashboardEmpty } from "./views/portfolio-dashboard-empty";
@@ -846,7 +847,7 @@ export function KaiFlow({
   const importReconnectAttemptsRef = useRef(0);
   const importReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scheduleImportReconnect = useCallback(() => {
-    if (importReconnectTimerRef.current || document.visibilityState === "hidden" || !navigator.onLine) return;
+    if (importReconnectTimerRef.current || document.visibilityState === "hidden" || !isNetworkOnline()) return;
     if (importReconnectAttemptsRef.current >= 3) return;
     importReconnectAttemptsRef.current += 1;
     importReconnectTimerRef.current = setTimeout(() => {
@@ -857,7 +858,7 @@ export function KaiFlow({
 
   useEffect(() => {
     const resume = () => {
-      if (document.visibilityState === "hidden" || !navigator.onLine) return;
+      if (document.visibilityState === "hidden" || !isNetworkOnline()) return;
       if (loadImportBackgroundSnapshot(userId)?.status !== "running") return;
       importReconnectAttemptsRef.current = 0;
       scheduleImportReconnect();

@@ -1,3 +1,4 @@
+import { watchPuppyPairing } from "@/lib/services/puppy-link-store";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -97,7 +98,43 @@ describe("the shared Puppy One link store", () => {
     expect(getPuppyLinkSnapshot()?.state).toBe("unlinked");
   });
 
+  it.each(["unlinked", "revoked"])("pauses idle reads while %s and resumes after pairing", async state => {
+    const mac = { platform: "macos", device_id: "mac" };
+    mocks.listTrustedDevices.mockResolvedValue(devices(state === "revoked" ? [{ ...mac, status: "revoked" }] : []));
+    subscribePuppyLink(vi.fn());
+    await vi.advanceTimersByTimeAsync(PUPPY_LINK_POLL_MS * 3);
+    expect(getPuppyLinkSnapshot()?.state).toBe(state);
+    expect(mocks.listTrustedDevices).toHaveBeenCalledTimes(1);
+
+    const closeMenu = watchPuppyPairing();
+    const closeCard = watchPuppyPairing();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.listTrustedDevices).toHaveBeenCalledTimes(2);
+    closeMenu();
+    await vi.advanceTimersByTimeAsync(PUPPY_LINK_POLL_MS);
+    expect(mocks.listTrustedDevices).toHaveBeenCalledTimes(3);
+    closeCard();
+    await vi.advanceTimersByTimeAsync(PUPPY_LINK_POLL_MS * 2);
+    expect(mocks.listTrustedDevices).toHaveBeenCalledTimes(3);
+
+    mocks.listTrustedDevices.mockResolvedValue(devices([{ ...mac, status: "active" }]));
+    expect((await refreshPuppyLink()).state).toBe("quiet");
+    await vi.advanceTimersByTimeAsync(PUPPY_LINK_POLL_MS);
+    expect(mocks.listTrustedDevices).toHaveBeenCalledTimes(5);
+  });
+
+  it("does not apply one owner's idle state to another owner", async () => {
+    subscribePuppyLink(vi.fn());
+    await vi.advanceTimersByTimeAsync(0);
+    publishValidatedAuthSessionOwner("owner-2");
+    await vi.advanceTimersByTimeAsync(PUPPY_LINK_POLL_MS);
+    expect(mocks.listTrustedDevices).toHaveBeenCalledTimes(2);
+  });
+
   it("polls on one interval, not one per subscriber", async () => {
+    mocks.listTrustedDevices.mockResolvedValue(devices([{
+      platform: "macos", device_id: "mac", status: "active", last_heartbeat_at: Date.now(),
+    }]));
     subscribePuppyLink(() => {});
     subscribePuppyLink(() => {});
     await vi.advanceTimersByTimeAsync(0);
@@ -111,6 +148,7 @@ describe("the shared Puppy One link store", () => {
   });
 
   it("stops polling when the last subscriber leaves", async () => {
+    mocks.listTrustedDevices.mockResolvedValue({ ok: false });
     const stopFirst = subscribePuppyLink(() => {});
     const stopSecond = subscribePuppyLink(() => {});
     await vi.advanceTimersByTimeAsync(0);

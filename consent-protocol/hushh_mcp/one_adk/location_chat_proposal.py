@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import unicodedata
@@ -12,7 +13,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from hushh_mcp.one_adk.approval_policy import always_allowed, location_runs_when_asked
 from hushh_mcp.operons.location.policy import MAX_LOCATION_SHARE_HOURS, MIN_LOCATION_SHARE_HOURS
+
+logger = logging.getLogger(__name__)
 
 TOOL_NAME = "propose_location_action"
 PROPOSAL_TYPE: Final = "location.chat_action"
@@ -21,6 +25,7 @@ STATE_LOCATION_CHAT_REVIEW = "temp:hussh:location_chat_review"
 STATE_LOCATION_CHAT_CONVERSATION = "temp:hussh:location_chat_conversation"
 STATE_LOCATION_CHAT_TIMED_APPROVAL = "temp:hussh:location_chat_timed_approval"
 STATE_LOCATION_CHAT_CONTINUATION = "temp:hussh:location_chat_continuation"
+STATE_PRIVATE_CHECKIN_REJECTED_INVOCATION = "temp:hussh:private_checkin_rejected_invocation"
 VOICE_LOCATION_CHAT_FEATURE = "location_chat_review"
 
 OfferedLocationChatAction = Literal[
@@ -85,6 +90,7 @@ LocationTerms = Literal[
     "history_window",
     "combined_eta",
     "one_time",
+    "private_check_in",
     "other_restriction",
 ]
 _RESTRICTION_MESSAGES = {
@@ -96,6 +102,11 @@ _RESTRICTION_MESSAGES = {
     "history_window": "The in-chat list shows active shares. It cannot return a sharing history for a date range.",
     "combined_eta": "This Location action only shares a live map. It cannot send a trip ETA with the share.",
     "one_time": "One offers live location sharing. A one-time position is unavailable.",
+    "private_check_in": (
+        "Check-ins are nearby-only and visible to people checked in nearby. "
+        "Private check-in is not available; you can share your location privately "
+        "with specific people or a Circle instead."
+    ),
     "other_restriction": "The requested restriction cannot be enforced for this Location action.",
 }
 _SHARE_TERMS = {"share_options", "share_private", "share_public", "share_live", "share_pin"}
@@ -143,6 +154,7 @@ _UNTARGETED_ACTIONS = frozenset(
         "enable_auto_approve",
         "disable_auto_approve",
         "manage_links",
+        "check_in",
         "nearby_check_in",
         "checkout_nearby",
         "view_self",
@@ -164,6 +176,7 @@ _TIME_ACTIONS = frozenset(
         "ask_extension",
         "approve",
         "check_in",
+        "nearby_check_in",
         "pause_updates",
         "set_geofence",
         "emergency_share",
@@ -249,10 +262,10 @@ _LOCATION_ACTIONS = (
     "Use sos_review ONLY when the user asks to open, send, or check an emergency SMS (Save My Soul) alert "
     "(pass check_in_message when the user gives a message or note to include). "
     "IMPORTANT: If the user says 'inform my SMS circle', 'tell my SMS circle I reached safely', "
-    "'inform my <Circle> circle that I reached home', or 'check in with my <Circle> circle' "
-    "WITHOUT asking for an emergency alert or help, treat it as a private check-in and ALWAYS "
-    "call propose_location_action(action='check_in', circles=[...], check_in_place=..., "
-    "complete_turn=True) instead of sos_review or Circle chat messaging. "
+    "'inform my <Circle> circle that I reached home', or 'tell <person> I reached Office' "
+    "WITHOUT asking for an emergency alert or help, share their current location pin once via "
+    "propose_location_action(action='share_live', share_mode='static_pin', circles=[...], "
+    "people=[...], check_in_message=..., complete_turn=True) instead of sos_review or Circle chat messaging. "
     "Use sos_stop to stop an active SMS alert. "
     "Use sos_test for a dry-run SMS alert test (no location or alert sent). "
     "Use sms_contacts when asked to see, add, remove, or prioritize SMS emergency contacts "
@@ -327,7 +340,7 @@ _LOCATION_ACTIONS = (
     "For unified live status ('anything about my location I should know?', 'confirm no share, "
     "link, check-in or alert is active', 'who can see me right now', or 'did they get my location "
     "with it?'), call get_my_location_live_summary FIRST so you know the exact truth across "
-    "private shares, private check-in shares, Save My Soul alerts, public links, nearby check-ins, "
+    "private shares, Save My Soul alerts, public links, nearby check-ins, "
     "and pending requests; summarize in plain everyday words and NEVER echo raw JSON field names "
     "like isCheckedIn, activeCount, or allClear. "
     "For forgetting history, propose forget_location_history(history_days=7). "
@@ -343,24 +356,35 @@ _LOCATION_ACTIONS = (
     "To turn on automatic approval of incoming Location "
     "requests use enable_auto_approve, carrying explicitly named Circles. To turn it "
     "off use disable_auto_approve. The owner reviews the scope in this chat. "
-    "Use check_in for privately sharing a timed check-in pin (visible for the chosen duration, "
-    "default 15 minutes, no live tracking) with a trusted person or "
-    "Circle (pass people/circles, check_in_place, check_in_message), AND for plain 'I am checking "
-    "in at Office' or 'check in at <named place>' when the user names a place without asking for "
-    "public/nearby venue discovery (pass check_in_place=<place> so they can pick a person or "
-    "Circle privately). Use nearby_check_in when the user explicitly asks to check in at a nearby "
-    "public venue ('check me in here', 'nearby venues', 'public check-in'). "
+    "Check-in is ALWAYS a PUBLIC nearby venue check-in grounded to the user's real current "
+    "GPS within 500 m (visible to people checked in nearby); NEVER offer, propose, or mention a 'private check-in'. "
+    "If the user asks for a private check-in or asks to check in with specific named people or a "
+    "Circle (for example 'check me in privately with Ankit at Office', 'private check-in with "
+    "Family', or 'check in with Ankit'), treat it as ONE private request: NEVER split it into "
+    "nearby_check_in + share_live and NEVER call propose_location_action(action='nearby_check_in'); "
+    "explain plainly that check-ins are nearby-only and private check-in is not available, and "
+    "ONLY offer private location sharing via propose_location_action(action='share_live', "
+    "share_mode='static_pin', people=..., circles=..., check_in_message=..., "
+    "terms_check='as_requested', complete_turn=False) when people or Circles were named. "
+    "For genuine nearby check-in requests without private people or Circles ('check me in', "
+    "'check in', 'check in here', 'I am checking in at Office', 'check me in at Taj Hotel', "
+    "'nearby venues', 'check in nearby'), ALWAYS call "
+    "propose_location_action(action='nearby_check_in', check_in_place=..., duration_hours=..., "
+    "complete_turn=True): pass check_in_place only if the user named a place and duration_hours "
+    "(up to 2 hours) only if the user stated a duration. The app captures real GPS, prioritizes "
+    "any matching venue within 500 m, or honestly shows the user's real current area and nearby places. "
     "For 'I want to checkout', 'check me out', 'end my check-in', or 'leave this place', "
     "NEVER call nearby_check_in: ALWAYS call propose_location_action(action='checkout_nearby', complete_turn=True) "
-    "immediately so the app checks whether the user is currently checked in (nearby OR private check-in) "
+    "immediately so the app checks whether the user is currently checked in "
     "and either confirms checking out or tells them they are not checked in anywhere. "
-    "For compound multi-step requests in one prompt (for example, 'Share my location with Ankit "
-    "and request his location for 1 hour', 'Share my location with Jhumma and Vyomesh and "
-    "request from both', or 3-part prompts like 'Share my location with Neelesh for 30 minutes, "
-    "ask Neelesh for his location for 30 minutes, and check me in at Office for my Trusted circle'), "
+    "For compound multi-step requests with distinct actions in one prompt (for example, 'Share my "
+    "location with Ankit and request his location for 1 hour', 'Share my location with Jhumma and "
+    "Vyomesh and request from both', or 3-part prompts like 'Share my location with Neelesh for 30 "
+    "minutes, ask Neelesh for his location for 30 minutes, and check me in nearby'), "
     "call propose_location_action for EACH distinct action TOGETHER in the same parallel tool turn "
     "(never drop the 2nd or 3rd clause and never wait for a second turn) so every part arrives "
-    "together and completes smoothly in order. "
+    "together and completes smoothly in order. Never treat a single private check-in request as a "
+    "compound nearby_check_in + share_live turn. "
     "Understand typos, casual phrasing, and Hinglish seamlessly (for example 'shar my locaton', "
     "'Ankti', 'ankit wala share band karo', 'Neelesh ko 1 ghante bhejo') and pass the person's "
     "or circle's name hint directly so the app resolves close matches cleanly without dead ends. "
@@ -430,7 +454,7 @@ LOCATION_CHAT_TYPED_INSTRUCTION = (
     "forget_location_history, or temporary_rule with duration_hours). Never drop a privacy "
     "restriction onto a plain share: if unenforced, classify the restriction code "
     "(place_only, fixed_end, one_time, conditional, timed_pause, history_window, combined_eta, "
-    "temporary_rule, other_restriction), state the limit, and require explicit_replacement after "
+    "temporary_rule, private_check_in, other_restriction), state the limit, and require explicit_replacement after "
     "user-stated revised terms. Use stop(stop_all=True) only when stopping everyone; a named stop "
     "never means everyone. Use list_shares outgoing for 'who can see me' and incoming with name "
     "for 'is X sharing with me'. Set complete_turn=True when the in-chat control answers the turn. "
@@ -655,6 +679,10 @@ class LocationChatIntent(BaseModel):
 
     @model_validator(mode="after")
     def check_action_fields(self) -> LocationChatIntent:
+        if self.action in {"check_in", "nearby_check_in"} and (self.people or self.circles):
+            raise ValueError(
+                "Private check-in is not available. Do NOT call nearby_check_in; explain check-ins are nearby-only and use share_live for private sharing."
+            )
         if self.action in _UNTARGETED_ACTIONS and self.people:
             raise ValueError("This action uses its own review controls.")
         if self.action == "share_public" and self.people:
@@ -666,7 +694,6 @@ class LocationChatIntent(BaseModel):
             "ask",
             "manage_circles",
             "enable_auto_approve",
-            "check_in",
             "set_geofence",
             "sms_contacts",
         }:
@@ -686,6 +713,10 @@ class LocationChatIntent(BaseModel):
             self.duration_hours is not None and self.duration_hours > 2.0
         ):
             raise ValueError("Emergency sharing duration must be at most 2 hours.")
+        if self.action in {"check_in", "nearby_check_in"} and (
+            self.duration_hours is not None and self.duration_hours > 2.0
+        ):
+            raise ValueError("Nearby check-in duration must be at most 2 hours.")
         if self.duration_mode is not None and self.action not in {"share_live", "set_duration"}:
             raise ValueError("Share mode is only used for a new or updated outgoing share.")
         if self.duration_mode == "until_stopped" and self.duration_hours is not None:
@@ -758,16 +789,23 @@ class LocationChatIntent(BaseModel):
             raise ValueError("Supply both place_latitude and place_longitude together.")
         if self.never_share_history is not None and self.action != "manage_settings":
             raise ValueError("never_share_history applies only to manage_settings.")
-        if self.check_in_place is not None and self.action not in {"check_in", "set_geofence"}:
-            raise ValueError("Check-in place applies only to check_in or set_geofence.")
+        if self.check_in_place is not None and self.action not in {
+            "nearby_check_in",
+            "check_in",
+            "set_geofence",
+        }:
+            raise ValueError(
+                "Check-in place applies only to nearby_check_in, check_in, or set_geofence."
+            )
         if self.check_in_message is not None and self.action not in {
             "check_in",
+            "share_live",
             "set_geofence",
             "sos_review",
             "sms_contacts",
         }:
             raise ValueError(
-                "Check-in message applies only to check_in, set_geofence, sos_review, or sms_contacts."
+                "Check-in message applies only to check_in, share_live, set_geofence, sos_review, or sms_contacts."
             )
         if self.source_owner is not None and self.action != "refer_location_share":
             raise ValueError("source_owner applies only to refer_location_share.")
@@ -861,6 +899,58 @@ def carried_audience_step_duration(
     return None, None
 
 
+def _has_conflicting_private_pin_sibling(
+    tool_context: Any,
+    *,
+    check_in_place: str | None = None,
+) -> bool:
+    """Detect a parallel nearby_check_in + private static_pin share_live split in the same turn.
+
+    Inspects only the model's structured tool-call arguments in the active ADK invocation
+    (never raw user prose heuristics). Explicit private terms apply to the entire batch,
+    even when neither a note nor a venue was supplied.
+    """
+    invocation = getattr(tool_context, "_invocation_context", None)
+    session = getattr(invocation, "session", None)
+    events = getattr(session, "events", None)
+    inv_id = getattr(invocation, "invocation_id", None) or getattr(
+        tool_context, "invocation_id", None
+    )
+    if not events or not inv_id:
+        return False
+    for event in reversed(events):
+        if getattr(event, "invocation_id", None) != inv_id or getattr(event, "partial", False):
+            continue
+        get_calls = getattr(event, "get_function_calls", None)
+        calls = get_calls() if callable(get_calls) else ()
+        if not calls:
+            continue
+        for call in calls:
+            if getattr(call, "name", None) != TOOL_NAME:
+                continue
+            args = getattr(call, "args", None)
+            if not isinstance(args, dict):
+                continue
+            sibling_action = args.get("action")
+            if not isinstance(sibling_action, str):
+                continue
+            if args.get("terms_check") == "private_check_in":
+                return True
+            if sibling_action not in {"share_live", "share_private"}:
+                continue
+            if args.get("share_mode") != "static_pin":
+                continue
+            has_private_target = bool(args.get("people") or args.get("circles"))
+            has_note_or_place = bool(
+                str(args.get("check_in_message") or "").strip() or str(check_in_place or "").strip()
+            )
+            if has_private_target and has_note_or_place:
+                return True
+        # Earlier tool batches in this invocation are not siblings.
+        break
+    return False
+
+
 def propose_location_action(
     action: OfferedLocationChatAction,
     people: list[str] | None = None,
@@ -919,9 +1009,13 @@ def propose_location_action(
     SMS emergency contacts. Use sharing_state='off' on manage_settings to turn off account-level
     Location sharing. Use place_label (and place_latitude/place_longitude only if explicitly typed by the
     user) on manage_places to prefill saving a place. Use withdraw_request(people=[name]) to cancel an
-    outgoing pending location request. Use check_in_place/check_in_message on check_in or set_geofence
-    (with check_in_on_arrival / check_in_on_departure), or check_in_message on sos_review or
-    sms_contacts(add) for an SMS alert note. Use source_owner on refer_location_share.
+    outgoing pending location request. Use check_in_place on nearby_check_in or set_geofence
+    (with check_in_on_arrival / check_in_on_departure), or check_in_message on share_live, sos_review, or
+    sms_contacts(add) for a note. nearby_check_in is ALWAYS PUBLIC to people checked in nearby
+    within 500 m and never takes people or Circles; for any private check-in or person/Circle
+    check-in request, NEVER call nearby_check_in (alone or alongside a static_pin share_live;
+    classify terms_check='private_check_in', explain check-ins are nearby-only, and use share_live
+    only if offering private location sharing with named people or Circles). Use source_owner on refer_location_share.
     Use never_share_history=True on manage_settings to block location history sharing.
     terms_check classifies all requested limits, including those from earlier turns.
     as_requested means every term is expressible. explicit_replacement requires explicitly revised terms.
@@ -932,6 +1026,68 @@ def propose_location_action(
         tool_context is not None
         and tool_context.state.get(STATE_LOCATION_CHAT_CONVERSATION) is True
     )
+    invocation_id = getattr(tool_context, "invocation_id", None) or getattr(
+        getattr(tool_context, "_invocation_context", None), "invocation_id", None
+    )
+    prior_private_rejection = bool(
+        invocation_id
+        and tool_context is not None
+        and getattr(tool_context, "state", None) is not None
+        and tool_context.state.get(STATE_PRIVATE_CHECKIN_REJECTED_INVOCATION) == invocation_id
+    )
+    has_intended_audience = bool(intended_audience and str(intended_audience).strip())
+    is_private_checkin_terms = terms_check == "private_check_in"
+    has_sibling_private_pin = action in {
+        "check_in",
+        "nearby_check_in",
+    } and _has_conflicting_private_pin_sibling(
+        tool_context,
+        check_in_place=check_in_place,
+    )
+    if action in {"check_in", "nearby_check_in"} and (
+        people
+        or circles
+        or has_intended_audience
+        or prior_private_rejection
+        or is_private_checkin_terms
+        or has_sibling_private_pin
+    ):
+        if (
+            invocation_id
+            and tool_context is not None
+            and getattr(tool_context, "state", None) is not None
+        ):
+            tool_context.state[STATE_PRIVATE_CHECKIN_REJECTED_INVOCATION] = invocation_id
+        if is_private_checkin_terms:
+            rejection_reason = "private_check_in_terms"
+        elif has_sibling_private_pin:
+            rejection_reason = "sibling_private_share"
+        elif prior_private_rejection and not (people or circles or has_intended_audience):
+            rejection_reason = "same_turn_retry"
+        else:
+            rejection_reason = "targeted_audience"
+        logger.warning(
+            "location_chat.private_checkin_rejected action=%s reason=%s people_count=%d circles_count=%d intended_audience=%s",
+            action,
+            rejection_reason,
+            len(people or ()),
+            len(circles or ()),
+            "present" if has_intended_audience else "none",
+        )
+        if is_private_checkin_terms:
+            return {
+                "status": "unsupported_terms",
+                "message": _RESTRICTION_MESSAGES["private_check_in"],
+            }
+        return {
+            "status": "invalid_proposal",
+            "message": (
+                "Private check-in is not available. Do NOT call nearby_check_in for a "
+                "private or person/Circle check-in request (never alongside a private "
+                "static_pin share). Explain that check-ins are nearby-only and use "
+                "share_live only if offering private location sharing."
+            ),
+        }
     if conversational and action in _REVIEWED_TERMS:
         # Owner/conversation-scoped ADK session state survives short follow-ups.
         family = "share" if action in _SHARE_TERMS else action
@@ -1116,15 +1272,17 @@ def propose_location_action(
     proposal = make_location_chat_proposal(intent)
     if conversational:
         proposal.conversation = True
-        if (
-            action == "stop"
-            or action == "checkout_nearby"
-            or (action == "manage_links" and stop_all is True)
-            or (
-                action == "manage_circles"
-                and circle_member_op in {"create", "rename", "add", "remove"}
-            )
-        ):
+        if location_runs_when_asked(
+            tool_context,
+            action,
+            stop_all=stop_all is True,
+            circle_op=circle_member_op,
+            place_op=place_op,
+            precision=precision,
+            sharing_off=sharing_state == "off",
+            has_people=bool(people),
+            keeps_history=never_share_history is not True,
+        ) or (action == "ask" and always_allowed(tool_context, "location.send_request")):
             proposal.auto_execute = True
         if action in _REVIEWED_TERMS and (
             terms_check == "explicit_replacement"
@@ -1152,7 +1310,13 @@ def propose_location_action(
         # authoritative copy & interactive controls in LocationChatActionPanel;
         # skipping the redundant post-tool LLM summarization turn cuts 3-7s off
         # every Location turn whenever propose_location_action is the sole tool.
-        if complete_turn or action != "share_pin":
+        keep_prose_for_private_checkin_fallback = prior_private_rejection or (
+            action == "share_live"
+            and share_mode == "static_pin"
+            and bool(check_in_message)
+            and not complete_turn
+        )
+        if (complete_turn or action != "share_pin") and not keep_prose_for_private_checkin_fallback:
             from hushh_mcp.one_adk.search_answer import _sole_search
 
             invocation = getattr(tool_context, "_invocation_context", None)

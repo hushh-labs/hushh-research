@@ -440,12 +440,32 @@ def test_each_owner_keeps_at_most_three_streams_and_the_oldest_yields():
     assert [lease.user_id for lease in admission.active()] == ["owner"] * 3
 
 
+@pytest.mark.parametrize(
+    "workers,expected",
+    [("1", 16), ("2", 8), ("4", 4), ("16", 3), (None, 8), ("", 8), ("0", 8), ("two", 8)],
+)
+def test_each_worker_gets_its_share_of_the_instance_budget(workers, expected):
+    assert stream.streams_per_worker(workers) == expected
+
+
+def test_five_people_with_every_stream_open_all_fit_on_one_worker():
+    admission = StreamAdmission(per_worker=stream.streams_per_worker("1"))
+    leases = [admission.admit(f"user-{index % 5}", 2, 840) for index in range(15)]
+    assert None not in leases
+    assert not any(lease.evicted for lease in leases)
+    for lease in leases:
+        lease.release()
+    assert admission.active() == []
+
+
 def test_a_full_worker_refuses_new_streams_with_retry_after():
     admission = StreamAdmission()
-    for index in range(3):
+    per_worker = stream.MAX_STREAMS_PER_WORKER
+    per_user = stream.MAX_STREAMS_PER_USER
+    for index in range(per_worker - per_user):
         assert admission.admit(f"user-{index}", 2, 840) is not None
-    owner = [admission.admit("owner", 1, 120) for _ in range(3)]
-    assert len(admission.active()) == 6
+    owner = [admission.admit("owner", 1, 120) for _ in range(per_user)]
+    assert len(admission.active()) == per_worker
 
     with pytest.raises(HTTPException) as exc:
         open_document_feed_stream("newcomer", CONNECTED, version=2, admission=admission)
@@ -458,11 +478,11 @@ def test_a_full_worker_refuses_new_streams_with_retry_after():
     # An owner at their own cap replaces their oldest stream even on a full worker.
     response = open_document_feed_stream("owner", CONNECTED, version=2, admission=admission)
     assert owner[0] is not None and owner[0].evicted
-    assert len(admission.active()) == 6
+    assert len(admission.active()) == per_worker
     owner[1].release()
-    assert len(admission.active()) == 5
+    assert len(admission.active()) == per_worker - 1
     owner[1].release()
-    assert len(admission.active()) == 5
+    assert len(admission.active()) == per_worker - 1
     assert response.headers["cache-control"] == "no-cache, no-store"
 
 

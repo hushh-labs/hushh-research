@@ -34,7 +34,7 @@ def _has_tool_result(content: Any) -> bool:
 
 
 _SKIP_SUMMARIZATION_COMPLETED_TOOLS = frozenset(
-    {"propose_location_action", "suggest_follow_ups", "react_to_message"}
+    {"propose_location_action", "suggest_follow_ups", "offer_file_download", "react_to_message"}
 )
 
 

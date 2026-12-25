@@ -331,8 +331,8 @@ describe("Top app bar responsive contract", () => {
       '<PkmSettingsShell title="Memory" titleRole="agent" titleVisuallyHidden shellWidth="agent">',
     );
     const recentMemory = read("app/one/pkm/recent/page.tsx");
-    expect(recentMemory).toMatch(/<PkmSettingsShell\s+title="Recently learned"/);
-    expect(recentMemory).not.toContain("titleVisuallyHidden");
+    expect(recentMemory).toContain("<ClientRedirect to={ROUTES.PKM} />");
+    expect(recentMemory).not.toContain("Recently learned");
     expect(read("components/profile/pkm-settings-shell.tsx")).toContain(
       "titleVisuallyHidden={titleVisuallyHidden}",
     );
@@ -620,7 +620,6 @@ describe("Top app bar responsive contract", () => {
       "components/one-location/redesign/location-redesign-hub.tsx",
       "components/calendar/calendar-connected-workspace.tsx",
       "components/calendar/calendar-account-board.tsx",
-      "components/gmail/gmail-workspace-navigation.tsx",
       "components/ria/ria-page-shell.tsx",
       "components/files/files-workspace.tsx",
     ]) {

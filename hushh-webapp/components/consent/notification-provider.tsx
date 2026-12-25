@@ -1213,6 +1213,85 @@ export function ConsentNotificationProvider({
   }, [user, applicationOwnerId]);
 
   useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onRetryRequested = () => retryPushRegistration();
+    window.addEventListener("hushh:retry_push_registration", onRetryRequested);
+    return () => {
+      window.removeEventListener("hushh:retry_push_registration", onRetryRequested);
+    };
+  }, [retryPushRegistration]);
+
+  const lastHeartbeatAtRef = useRef<number>(0);
+  const lastHeartbeatTzRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!user || !applicationOwnerId || typeof window === "undefined") return undefined;
+    const subagentFromPath = (path: string | null): string | undefined => {
+      const p = String(path || "").toLowerCase();
+      if (p.startsWith("/one/connect")) return "connect";
+      if (p.startsWith("/one/email")) return "mail";
+      if (p.startsWith("/one/calendar")) return "calendar";
+      if (p.startsWith("/one/finance")) return "finance";
+      if (p.startsWith("/one/location")) return "location";
+      if (p.startsWith("/one/files")) return "files";
+      if (p.startsWith("/one/pkm") || p.startsWith("/one/profile/world-model")) return "memory";
+      if (p.startsWith("/one/wallet")) return "wallet";
+      if (p.startsWith("/one/consent")) return "consent";
+      if (p.startsWith("/one/career")) return "career";
+      if (p.startsWith("/one/tasks")) return "scheduled";
+      if (p.startsWith("/one/referrals")) return "referrals";
+      if (p === "/") return "one";
+      return undefined;
+    };
+
+    const sendHeartbeat = async (force = false) => {
+      try {
+        const { detectLocalIanaTimeZone } = await import(
+          "@/lib/services/lifecycle-email-preference-service"
+        );
+        const tz = detectLocalIanaTimeZone();
+        const nowMs = Date.now();
+        const tzChanged = Boolean(tz && tz !== lastHeartbeatTzRef.current);
+        if (!force && !tzChanged && nowMs - lastHeartbeatAtRef.current < 15 * 60 * 1000) {
+          return;
+        }
+        const token = await ApiService.getFirebaseIdTokenForOwner(applicationOwnerId);
+        if (!token) return;
+        lastHeartbeatAtRef.current = nowMs;
+        if (tz) lastHeartbeatTzRef.current = tz;
+        const platform = Capacitor.isNativePlatform()
+          ? (Capacitor.getPlatform() as "ios" | "android")
+          : "web";
+        const touchedSubagent = subagentFromPath(pathname);
+        await ApiService.apiFetch("/api/one/presence/heartbeat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            ...(tz ? { timeZone: tz } : {}),
+            ...(touchedSubagent ? { touchedSubagent } : {}),
+            platform,
+          }),
+        }).catch(() => {});
+      } catch {
+        // Presence heartbeat is best-effort telemetry; never interrupt app flows.
+      }
+    };
+
+    void sendHeartbeat(false);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void sendHeartbeat(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [user, applicationOwnerId, pathname]);
+
+  useEffect(() => {
     void prepareFCMListeners().catch((error) => {
       console.warn(
         "[NotificationProvider] Push listener setup will retry:",

@@ -69,7 +69,11 @@ import {
   decryptLocationEnvelope,
   encryptLocationForRecipient,
 } from "@/lib/one-location/encryption";
-import { buildCheckInHrefFromYourMap, checkInReturnHref } from "@/lib/one-location/check-in-navigation";
+import {
+  buildCheckInHrefFromYourMap,
+  checkInReturnHref,
+  parseRequestedCheckInDurationMinutes,
+} from "@/lib/one-location/check-in-navigation";
 import {
   readLocationWorkspaceMemory,
   writeLocationWorkspaceMemory,
@@ -4141,7 +4145,7 @@ export function LocationImmersiveMap({
         className="pointer-events-none absolute inset-x-0 top-0 z-30 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 p-4 pt-[max(1rem,env(safe-area-inset-top))] sm:grid-cols-[1fr_auto_1fr]"
       >
         <div className="col-start-1 row-start-1 flex min-w-0 items-center">
-          {!framed || (isCheckInSurface && !nearbyCheckInOpen) ? (
+          {!framed ? (
             <LocationMapCloseControl owner={auth.userId} surface={surface} toneClassName={MAP_ACCENT_CONTROL_CLASSNAME} closing={closing} onClose={closeMap} />
           ) : null}
         </div>
@@ -5104,6 +5108,9 @@ export function LocationImmersiveMap({
         <NearbyCheckInSheet
           portalContainer={frameElement}
           open={nearbyCheckInOpen}
+          initialRequestedDurationMinutes={
+            isCheckInSurface ? parseRequestedCheckInDurationMinutes(searchParams) : null
+          }
           presentationReady={isCheckInSurface ? checkInStartupReady && (mapReady || status === "unavailable") && !rendererPreparationPending && !rendererPreparationError : true}
           onStartupReadyChange={setCheckInStartupReady}
           rendererAccess={!rendererReady && !rendererPreparationPending && !rendererPreparationError && mapReady && status !== "unavailable" ? <MapRendererAccess inline onAccept={() => void acceptRenderer()} /> : undefined}

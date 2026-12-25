@@ -1792,8 +1792,10 @@ class TestGmailEmailDraftDirective:
         assert "person@example.com" not in durable_json
         assert "Hello there" not in durable_json
         assert durable.events[0].content.parts[0].function_call.args == {}
+        # Where the draft stands is kept, so a failed one is never read as prepared.
         assert durable.events[1].content.parts[0].function_response.response == {
-            "content_redacted": True
+            "content_redacted": True,
+            "status": "draft_opened",
         }
 
     @pytest.mark.asyncio
@@ -6367,22 +6369,28 @@ async def test_lexical_disconnect_match_never_redirects_or_falls_back(wording):
 
 
 @pytest.mark.asyncio
-async def test_explicit_disconnect_still_requires_the_published_control_and_owner_review():
+async def test_explicit_disconnect_runs_from_chat_only_for_the_owners_own_typed_request():
     action = "connect.remove_connection"
     state = {STATE_USER_ID: "owner", _tree.STATE_EXECUTION_SURFACE: "typed_chat"}
     context = _tool_context(state)
     slots = {"person": "Casey", "connectionId": "c-1", "confirmed": True}
-    screen = {"screen": "connect", "available_action_ids": []}
-    state[STATE_VOICE_CONTEXT] = screen
+    state[STATE_VOICE_CONTEXT] = {"screen": "chat", "available_action_ids": []}
     with patch.object(ConnectionsService, "remove_connection", autospec=True) as disconnect:
-        unavailable = await run_app_action(action, slots, context)
-        assert unavailable["status"] == "use_start_app_goal"
-        assert "directive" not in unavailable
-        screen["available_action_ids"] = [action]
+        # A turn that cannot be shown to be the owner's own words keeps the review.
+        context.invocation_id = None
         review = await run_app_action(action, slots, context)
         assert review["status"] == "confirm_pending"
         assert review["directive"]["needsConfirmation"] is True
         assert review["directive"]["slots"] == {"person": "Casey", "connectionId": "c-1"}
+        context.invocation_id = "turn-1"
+        asked = await run_app_action(action, slots, context)
+        assert asked["directive"]["needsConfirmation"] is False
+        assert "Do not say it is done" in asked["next_step"]
+        # Voice still goes through Connect's own control.
+        state[_tree.STATE_EXECUTION_SURFACE] = "live_voice"
+        voice = await run_app_action(action, slots, context)
+        assert voice["status"] == "use_start_app_goal"
+        assert "directive" not in voice
     disconnect.assert_not_called()
 
 

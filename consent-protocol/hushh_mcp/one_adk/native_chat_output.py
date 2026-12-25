@@ -15,20 +15,19 @@ from google.adk.events import Event
 from pydantic import ValidationError
 
 from hushh_mcp.adk_bridge.contract import SpecialistReadResult
-from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
-from hushh_mcp.one_adk.file_schedule_proposal import (
-    FILE_SCHEDULE_TOOL,
-    file_schedule_proposal_from_result,
+from hushh_mcp.one_adk.action_card_history import (
+    ACTION_CARD_TOOLS,
+    CARD_UNAVAILABLE,
+    action_card,
 )
+from hushh_mcp.one_adk.approval_policy import CHAT_CONNECTION_ACTIONS
+from hushh_mcp.one_adk.card_answer import ACTION_ID as CARD_ANSWER_ACTION
+from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
+from hushh_mcp.one_adk.file_offer import FILE_OFFER_TOOL_NAME, offers_file
 from hushh_mcp.one_adk.follow_up_suggestions import (
     FOLLOW_UP_TOOL_NAME,
     MIN_SUGGESTIONS,
     normalize_follow_ups,
-)
-from hushh_mcp.one_adk.goal_plan_proposal import (
-    GOAL_PLAN_TOOL,
-    SAVED_GOALS_TOOL,
-    goal_plan_proposal_from_result,
 )
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, location_chat_proposal_from_result
 from hushh_mcp.one_adk.morphy_a2ui import (
@@ -58,12 +57,6 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_verified_advisors_surface,
     validate_surface_message,
 )
-from hushh_mcp.one_adk.pod_schedule_proposal import (
-    POD_SCHEDULE_CONTROL_TOOL,
-    POD_SCHEDULE_TOOL,
-    pod_schedule_control_from_result,
-    pod_schedule_proposal_from_result,
-)
 from hushh_mcp.one_adk.state_keys import STATE_GMAIL_TODO_REVIEW, STATE_PENDING_DIRECTIVE
 from hushh_mcp.services.chat_key import current_chat_key_markers
 from hushh_mcp.services.email_mail_brief import MailBrief
@@ -82,6 +75,7 @@ _HIDDEN_NATIVE_TOOLS = frozenset(
         A2UI_TOOL_NAME,
         "adk_request_confirmation",
         "suggest_follow_ups",
+        FILE_OFFER_TOOL_NAME,
         "react_to_message",
     }
 )
@@ -113,6 +107,10 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "drive.connect",
         "contacts.connect",
         "consent.cancel_request",
+        "consent.deny",
+        "consent.revoke",
+        "connect.send_request",
+        *CHAT_CONNECTION_ACTIONS,
         "finance.review_portfolio_import",
         "finance.commit_portfolio_artifact",
     }
@@ -123,6 +121,12 @@ _CALENDAR_STATE_PROVENANCE_DIRECTIVES: dict[str, str] = {
 }
 _STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
     {
+        "consent.deny",
+        "consent.revoke",
+        "connect.send_request",
+        # Only the reading of the owner's own message answers a card, never a tool result.
+        CARD_ANSWER_ACTION,
+        *CHAT_CONNECTION_ACTIONS,
         "finance.review_portfolio_import",
         "finance.commit_portfolio_artifact",
     }
@@ -261,12 +265,18 @@ def _validate_client_directive(
         action_key = _extract_directive_action_key(payload)
         if action_key is None or action_key in _CALENDAR_STATE_PROVENANCE_DIRECTIVES:
             return None
-        # Finance statement review and commit directives must originate strictly
-        # from server-authored session state_delta keys, never from inline MCP
-        # or tool function_response payloads.
+        # Finance statement review and commit directives, and connection requests, must
+        # originate strictly from server-authored session state_delta keys, never from
+        # inline MCP or tool function_response payloads.
         if action_key in _STATE_PROVENANCE_DIRECTIVE_ACTIONS:
             expected_state_key = f"{STATE_PENDING_DIRECTIVE}:{action_key}"
             if state_key != expected_state_key or kind != "action":
+                return None
+        if action_key == "connect.send_request":
+            from hushh_mcp.one_adk.people_offers import is_card  # noqa: PLC0415
+
+            # No card the server resolved, no card on screen.
+            if not is_card(payload.get("slots")):
                 return None
     try:
         sanitized = _sanitize_directive_value(payload)
@@ -279,7 +289,8 @@ def _validate_client_directive(
     return kind, sanitized
 
 
-def _client_directive_frames(event: Event) -> list[str]:
+def client_directives(event: Event) -> list[dict[str, Any]]:
+    """The reviewed actions this event asks the app to show, live or read back from history."""
     if event.partial is True:
         return []
     candidates: list[tuple[str | None, Any]] = []
@@ -319,7 +330,7 @@ def _client_directive_frames(event: Event) -> list[str]:
     )
     markers = current_chat_key_markers()
     seen: set[str] = set()
-    out: list[str] = []
+    out: list[dict[str, Any]] = []
     for state_key, raw_candidate in candidates:
         validated = _validate_client_directive(raw_candidate, state_key=state_key)
         if validated is None:
@@ -335,20 +346,26 @@ def _client_directive_frames(event: Event) -> list[str]:
             continue
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         directive_id = f"{event_prefix}:{digest[:16]}" if event_prefix else f"dir_{digest[:24]}"
-        encoded = json.dumps(
-            {"id": directive_id, "kind": kind, "payload": sanitized_payload},
-            allow_nan=False,
-            separators=(",", ":"),
-        )
+        directive = {"id": directive_id, "kind": kind, "payload": sanitized_payload}
+        encoded = json.dumps(directive, allow_nan=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > _MAX_CLIENT_DIRECTIVE_BYTES:
             continue
         if any(marker in encoded for marker in markers):
             continue
         seen.add(canonical)
-        out.append(f"event: client_directive\ndata: {encoded}\n\n")
+        out.append(directive)
         if len(out) >= _MAX_CLIENT_DIRECTIVES_PER_EVENT:
             break
     return out
+
+
+def _client_directive_frames(event: Event) -> list[str]:
+    return [
+        "event: client_directive\ndata: "
+        + json.dumps(directive, allow_nan=False, separators=(",", ":"))
+        + "\n\n"
+        for directive in client_directives(event)
+    ]
 
 
 def _browser_task_receipt(event: Event, response: Any) -> dict[str, Any] | None:
@@ -1253,6 +1270,27 @@ def _format_change_pct(raw_change: Any) -> str | None:
 _INTERNAL_CARD_TIERS = frozenset({"ACE", "KING", "QUEEN", "JACK", "CORE"})
 
 
+_COMPANY_NAME_FIXES: dict[str, str] = {
+    "exxonmobil holdings corporation": "Exxon Mobil Corp",
+    "exxon mobil holdings corporation": "Exxon Mobil Corp",
+}
+
+
+def _canonical_company_name(ticker: str, *candidates: Any) -> str | None:
+    clean_ticker = str(ticker or "").strip().upper()
+    fallback: str | None = None
+    for raw in candidates:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        fixed = _COMPANY_NAME_FIXES.get(text.lower(), text)
+        if fixed.upper() != clean_ticker:
+            return fixed[:120]
+        if fallback is None:
+            fallback = fixed[:120]
+    return fallback
+
+
 def _finance_tool_a2ui_surfaces(
     tool_name: str, payload: dict[str, Any], status: str
 ) -> list[dict[str, Any]]:
@@ -1274,6 +1312,19 @@ def _finance_tool_a2ui_surfaces(
             staged_opt = pop_ephemeral_optimizer_surface(opt_call_id)
             if staged_opt is not None:
                 surfaces.append(staged_opt)
+        if not surfaces and isinstance(payload.get("optimizer_history_meta"), dict):
+            meta = payload["optimizer_history_meta"]
+            surfaces.append(
+                build_portfolio_optimizer_surface(
+                    overall_score=int(meta.get("overall_score") or 0),
+                    risk_profile=str(meta.get("risk_profile") or "balanced"),
+                    currency=str(meta.get("currency") or "USD"),
+                    observation_date=str(meta.get("observation_date") or "") or None,
+                    health_radar=(),
+                    losers=(),
+                    plans=(),
+                )
+            )
         if not surfaces:
             raw_section = str(payload.get("section") or "holdings").strip().lower()
             section: Any = raw_section if raw_section in _VALID_PORTFOLIO_SECTIONS else "holdings"
@@ -1314,11 +1365,12 @@ def _finance_tool_a2ui_surfaces(
                 surfaces.append(
                     build_stock_preview_surface(
                         ticker=str(row["ticker"]),
-                        company_name=str(row.get("name") or "") or None,
+                        company_name=_canonical_company_name(str(row["ticker"]), row.get("name")),
                         price_label=_format_spot_price(raw_price),
                         change_label=_format_change_pct(raw_chg),
                         as_of_label=f"As of {as_of}" if as_of else None,
                         price_points=price_points,
+                        currency=str(row.get("currency") or "") or None,
                     )
                 )
             elif len(valid) > 1:
@@ -1433,31 +1485,55 @@ def _finance_tool_a2ui_surfaces(
             elif verdict:
                 quality_badge = verdict.replace("_", " ").title()
             price_label = _format_spot_price(quote.get("price") or payload.get("price"))
-            if tool_name == "run_stock_debate" and status == "partial":
-                if price_label is None:
-                    price_label = "Unavailable"
-                if quote.get("is_stale"):
-                    quality_badge = "Stale quote"
-                elif quote and not screening:
-                    quality_badge = "Screening unavailable"
-                elif quote:
-                    quality_badge = "Quote details incomplete"
-            as_of = str(quote.get("as_of") or payload.get("as_of") or "").strip()[:19]
-            surfaces.append(
-                build_stock_preview_surface(
-                    ticker=ticker,
-                    company_name=str(quote.get("name") or payload.get("company_name") or "")
-                    or None,
-                    price_label=price_label,
-                    change_label=_format_change_pct(
-                        quote.get("change_percent_today")
-                        if "change_percent_today" in quote
-                        else payload.get("change_percent_today")
-                    ),
-                    as_of_label=f"As of {as_of}" if as_of else None,
-                    quality_badge=quality_badge,
-                )
+            has_rated_screening = bool(screening.get("is_investable")) or bool(
+                screening.get("is_avoid")
             )
+            if price_label is None and not has_rated_screening:
+                pass
+            else:
+                if tool_name == "run_stock_debate" and status == "partial":
+                    if price_label is None:
+                        price_label = "Unavailable"
+                    if quote.get("is_stale"):
+                        quality_badge = "Stale quote"
+                    elif quote and not screening:
+                        quality_badge = "Screening unavailable"
+                    elif quote:
+                        quality_badge = "Quote details incomplete"
+                raw_watch = (
+                    raw_prelim.get("pullback_entry_price") if isinstance(raw_prelim, dict) else None
+                )
+                watch_price = (
+                    float(raw_watch)
+                    if isinstance(raw_watch, (int, float))
+                    and not isinstance(raw_watch, bool)
+                    and math.isfinite(float(raw_watch))
+                    and float(raw_watch) > 0
+                    else None
+                )
+                as_of = str(quote.get("as_of") or payload.get("as_of") or "").strip()[:19]
+                surfaces.append(
+                    build_stock_preview_surface(
+                        ticker=ticker,
+                        company_name=_canonical_company_name(
+                            ticker,
+                            quote.get("name"),
+                            screening.get("company_name"),
+                            payload.get("company_name"),
+                        ),
+                        price_label=price_label,
+                        change_label=_format_change_pct(
+                            quote.get("change_percent_today")
+                            if "change_percent_today" in quote
+                            else payload.get("change_percent_today")
+                        ),
+                        as_of_label=f"As of {as_of}" if as_of else None,
+                        quality_badge=quality_badge,
+                        currency=str(quote.get("currency") or payload.get("currency") or "")
+                        or None,
+                        watch_price=watch_price,
+                    )
+                )
 
     elif tool_name in _FINANCE_UPLOAD_TOOLS and status in {
         "ok",
@@ -1551,6 +1627,7 @@ _DURABLE_HISTORY_POST_TOOLS = frozenset(
         "sync_plaid_connector",
         "read_portfolio_context",
         "read_portfolio_snapshot",
+        "run_portfolio_optimizer",
         "record_compact_activity_receipt",
     }
 )
@@ -1567,6 +1644,23 @@ def _mail_surfaces(result: Any) -> list[dict[str, Any]]:
         return [build_mail_fact_surface(card) for card in result.get("mail_cards") or ()]
     except (KeyError, TypeError, ValueError):
         return []
+
+
+def with_connector_card_id(
+    surfaces: list[dict[str, Any]], response: Any, event_id: Any
+) -> list[dict[str, Any]]:
+    """Give a connector card one id, the same in the live reply and in saved history.
+
+    The app remembers a card it settled by this id. Each projection builds its own surface,
+    so an id made there would leave a reloaded card asking to connect again.
+    """
+    from hushh_mcp.one_adk.action_card_history import action_card_id
+
+    for surface in surfaces:
+        create = surface.get("createSurface") or {}
+        if (create.get("dataModel") or {}).get("surfaceKind") == "connector_status":
+            create["surfaceId"] = action_card_id(response.id, event_id, response.name)
+    return surfaces
 
 
 def project_post_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict[str, Any]]:
@@ -1601,6 +1695,19 @@ def project_durable_post_tool_a2ui_surfaces(
         }
         return _enriched_tool_a2ui_surfaces(tool_name, redacted_payload)
     if tool_name in {"read_plaid_mirror", "read_plaid_financial_posture", "sync_plaid_connector"}:
+        # Once redacted by an earlier history save, never re-synthesize a Connect Bank card.
+        if payload.get("content_redacted") is True:
+            return []
+        plaid_status = str(payload.get("status") or "").strip().lower()
+        if (
+            tool_name == "read_plaid_financial_posture"
+            and plaid_status == "not_connected"
+            and (
+                payload.get("explicit_connect_prompt") is False
+                or isinstance(payload.get("first_step"), dict)
+            )
+        ):
+            return []
         redacted_plaid = {
             "status": payload.get("status"),
             "connected": payload.get("connected", True),
@@ -1613,11 +1720,35 @@ def project_durable_post_tool_a2ui_surfaces(
             "explicit_connect_prompt": payload.get("explicit_connect_prompt") is True,
         }
         return _enriched_tool_a2ui_surfaces(tool_name, redacted_plaid)
+    if tool_name == "run_portfolio_optimizer":
+        if payload.get("content_redacted") is True:
+            return []
+        if str(payload.get("status") or "").strip().lower() != "ok":
+            return []
+        return [
+            build_portfolio_optimizer_surface(
+                overall_score=int(payload.get("overall_score") or 0),
+                risk_profile=str(payload.get("risk_profile") or "balanced"),
+                currency=str(payload.get("currency") or "USD"),
+                observation_date=str(payload.get("observation_date") or "") or None,
+                health_radar=(),
+                losers=(),
+                plans=(),
+            )
+        ]
     if tool_name in _FINANCE_PORTFOLIO_TOOLS:
-        redacted_portfolio = {
+        redacted_portfolio: dict[str, Any] = {
             "status": payload.get("status"),
             "section": payload.get("section") or "holdings",
         }
+        raw_opt_meta = payload.get("optimizer_history_meta")
+        if isinstance(raw_opt_meta, dict):
+            redacted_portfolio["optimizer_history_meta"] = {
+                "overall_score": int(raw_opt_meta.get("overall_score") or 0),
+                "risk_profile": str(raw_opt_meta.get("risk_profile") or "balanced"),
+                "currency": str(raw_opt_meta.get("currency") or "USD"),
+                "observation_date": str(raw_opt_meta.get("observation_date") or "") or None,
+            }
         return _enriched_tool_a2ui_surfaces(tool_name, redacted_portfolio)
     if tool_name == "get_my_location":
         return _enriched_tool_a2ui_surfaces(tool_name, {"status": payload.get("status")})
@@ -1803,6 +1934,46 @@ def _structured_review_response(tool_name: str, raw: Any) -> dict[str, Any] | No
     return sanitized if isinstance(sanitized, dict) else None
 
 
+_FINANCE_CHAT_JARGON_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"\bP/E\s*/\s*Forward\s+P/E\b", re.IGNORECASE),
+        "Price vs earnings (current / forward)",
+    ),
+    (re.compile(r"\bForward\s+P/E(?:\s+Ratio)?\b", re.IGNORECASE), "Forward price vs earnings"),
+    (re.compile(r"\bP/E\s+Ratio\b", re.IGNORECASE), "Price vs earnings"),
+    (re.compile(r"\bPrice-to-Book\s*\(\s*P/B\s*\)", re.IGNORECASE), "Price vs book value"),
+    (re.compile(r"\bP/B\s+Ratio\b", re.IGNORECASE), "Price vs book value"),
+    (re.compile(r"(?<=\d)\s+P/E\b", re.IGNORECASE), " price vs earnings"),
+    (re.compile(r"(?<=\d)\s+P/B\b", re.IGNORECASE), " price vs book value"),
+    (re.compile(r"\blook-through\s+exposure\b", re.IGNORECASE), "total exposure including ETFs"),
+    (re.compile(r"\blook-through\b", re.IGNORECASE), "including underlying ETF holdings"),
+    (re.compile(r"\bDrawdown\s+control\b", re.IGNORECASE), "Downside protection"),
+)
+
+
+def _scrub_finance_chat_jargon(text: str) -> str:
+    """Replace Finance valuation/portfolio jargon with plain English without altering layout."""
+    if not text or not any(
+        token in text
+        for token in (
+            "P/E",
+            "p/e",
+            "P/B",
+            "p/b",
+            "Price-to-Book",
+            "look-through",
+            "Look-through",
+            "Drawdown",
+            "drawdown",
+        )
+    ):
+        return text
+    out = text
+    for pattern, repl in _FINANCE_CHAT_JARGON_RULES:
+        out = pattern.sub(repl, out)
+    return out
+
+
 def encode_native_chat_output(event: Event, *, location_chat_review: bool = False) -> bytes:
     """Project an admitted One event without exposing provider or session state."""
     if event.author != "one":
@@ -1815,7 +1986,7 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
         if part.thought:
             continue
         if content is not None and content.role == "model" and part.text:
-            parts.append({"text": part.text})
+            parts.append({"text": _scrub_finance_chat_jargon(part.text)})
         response = part.function_response
         if event.partial or response is None:
             continue
@@ -1836,6 +2007,17 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                         }
                     )
             continue
+        if response.name == FILE_OFFER_TOOL_NAME:
+            if offers_file(response):
+                parts.append(
+                    {
+                        "functionResponse": {
+                            "name": FILE_OFFER_TOOL_NAME,
+                            "response": {"status": "shown"},
+                        }
+                    }
+                )
+            continue
         if response.name == "start_browser_task":
             if receipt := _browser_task_receipt(event, response):
                 frames.append(
@@ -1850,31 +2032,16 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 if proposal:
                     parts.append({"functionResponse": {"name": TOOL_NAME, "response": proposal}})
             continue
-        if response.name in (GOAL_PLAN_TOOL, SAVED_GOALS_TOOL):
-            proposal = goal_plan_proposal_from_result(
-                response.response, workspace=response.name == SAVED_GOALS_TOOL
-            )
-            if proposal:
-                parts.append({"functionResponse": {"name": response.name, "response": proposal}})
-            continue
-        if response.name in (POD_SCHEDULE_TOOL, POD_SCHEDULE_CONTROL_TOOL):
-            project = (
-                pod_schedule_control_from_result
-                if response.name == POD_SCHEDULE_CONTROL_TOOL
-                else pod_schedule_proposal_from_result
-            )
-            proposal = project(response.response)
-            if proposal:
-                parts.append({"functionResponse": {"name": response.name, "response": proposal}})
-            continue
-        if response.name == FILE_SCHEDULE_TOOL:
-            schedule_proposal = file_schedule_proposal_from_result(response.response)
-            if schedule_proposal:
+        if response.name in ACTION_CARD_TOOLS:
+            card = action_card(response, event.id)
+            if card:
+                # An offered card that cannot be read says so, and the app offers it again.
                 parts.append(
                     {
                         "functionResponse": {
-                            "name": FILE_SCHEDULE_TOOL,
-                            "response": schedule_proposal,
+                            "id": card["id"],
+                            "name": card["tool"],
+                            "response": card["payload"] or {"status": CARD_UNAVAILABLE},
                         }
                     }
                 )
@@ -1922,7 +2089,9 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 )
             continue
         if response.name and response.name != A2UI_TOOL_NAME:
-            enriched = _enriched_tool_a2ui_surfaces(response.name, response.response)
+            enriched = with_connector_card_id(
+                _enriched_tool_a2ui_surfaces(response.name, response.response), response, event.id
+            )
             if enriched:
                 parts.append(
                     {

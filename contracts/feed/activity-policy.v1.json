@@ -1048,7 +1048,7 @@
   "attention_contract": {
     "version": 1,
     "defaults": {
-      "act_today_cap": 7,
+      "act_today_cap": 5,
       "informational_batch_hours": 4,
       "max_consecutive_source": 2,
       "snooze_days": 30,
@@ -1153,7 +1153,7 @@
       "consent_granted": { "intent": "consent", "materiality": "change" },
       "consent_requested": { "intent": "consent", "materiality": "decision", "actionability": "approve", "next_action": "Review" },
       "consent_revoked": { "intent": "consent", "materiality": "change", "exception": true },
-      "direct_message_received": { "intent": "reply", "materiality": "decision", "actionability": "act", "next_action": "Reply" },
+      "direct_message_received": { "intent": "message", "materiality": "outcome" },
       "drive_bulk_completed": { "intent": "file_operation", "materiality": "outcome" },
       "drive_bulk_failed": { "intent": "file_operation", "materiality": "blocker", "actionability": "act", "next_action": "Review", "exception": true },
       "drive_bulk_partial": { "intent": "file_operation", "materiality": "blocker", "actionability": "act", "next_action": "Review remaining", "exception": true },
@@ -1169,7 +1169,7 @@
       "kai_analysis_completed": { "intent": "analysis", "materiality": "requested_result" },
       "kai_analysis_failed": { "intent": "analysis", "materiality": "blocker", "actionability": "act", "next_action": "Retry", "exception": true },
       "kyc_status_changed": { "intent": "kyc", "materiality": "change" },
-      "location_circle_message": { "intent": "reply", "materiality": "decision", "actionability": "act", "next_action": "Reply" },
+      "location_circle_message": { "intent": "message", "materiality": "outcome" },
       "mail_delivery_unconfirmed": { "intent": "mail_send", "materiality": "blocker", "actionability": "act", "next_action": "Check delivery" },
       "mail_mailbox_failed": { "intent": "mailbox", "materiality": "blocker", "actionability": "act", "next_action": "Review", "exception": true },
       "mail_message_failed": { "intent": "mail_send", "materiality": "blocker", "actionability": "act", "next_action": "Review send", "exception": true },

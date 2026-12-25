@@ -172,12 +172,47 @@
   --art-dot: #ff715d;
   --art-symbol: #8a601b;
 }
+.artwork[data-request-artwork="location"] {
+  --art-petal: #f7b5d5;
+  --art-orbit: #ffde72;
+  --art-dot: #ff715d;
+  --art-symbol: var(--app-accent);
+}
+@keyframes artworkEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes artworkFloat {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes symbolPop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) rotate(0deg) scale(0.84);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) rotate(7deg) scale(1);
+  }
+}
 .shapes {
   position: absolute;
   inset: 4px 0 0;
   width: 168px;
   height: 99px;
   overflow: visible;
+  animation: artworkEnter var(--morphy-spring-route-modal-duration) var(--morphy-spring-route-modal-ease) both;
 }
 .petal {
   fill: var(--art-petal);
@@ -195,6 +230,9 @@
   object-fit: contain;
   left: 13px;
   bottom: -8px;
+  animation:
+    artworkEnter var(--morphy-spring-route-modal-duration) var(--morphy-spring-route-modal-ease) both,
+    artworkFloat 3.6s ease-in-out 360ms infinite;
 }
 .symbol {
   position: absolute;
@@ -209,6 +247,14 @@
   border: 1px solid var(--app-card-border-standard);
   border-radius: 11px;
   transform: rotate(7deg);
+  animation: symbolPop var(--morphy-spring-route-modal-duration) var(--morphy-spring-route-modal-ease) 80ms both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shapes,
+  .artwork img,
+  .symbol {
+    animation: none;
+  }
 }
 .symbol svg {
   width: 19px;
@@ -352,16 +398,16 @@
   padding: 0 4px;
 }
 
-/* File and card requests use the shared form measure and action heights. */
-.frame.frame.frame:is([data-request-dialog="files"], [data-request-dialog="card"]) {
+/* File, card, and location dialogs use the shared form measure and action heights. */
+.frame.frame.frame:is([data-request-dialog="files"], [data-request-dialog="card"], [data-request-dialog="location"]) {
   --task-surface-width: 560px;
   --task-surface-pad: 18px;
   border-radius: 18px;
 }
-.frame:is([data-request-dialog="files"], [data-request-dialog="card"]) .header.header {
+.frame:is([data-request-dialog="files"], [data-request-dialog="card"], [data-request-dialog="location"]) .header.header {
   padding: 18px;
 }
-.frame:is([data-request-dialog="files"], [data-request-dialog="card"]) .header :global([data-slot="dialog-title"]) {
+.frame:is([data-request-dialog="files"], [data-request-dialog="card"], [data-request-dialog="location"]) .header :global([data-slot="dialog-title"]) {
   --one-type-title-size: 20px;
   --one-type-title-line: 28px;
   --one-type-title-weight: 600;
@@ -369,5 +415,5 @@
   font-size: 20px;
   font-weight: 600;
 }
-.frame:is([data-request-dialog="files"], [data-request-dialog="card"]) .actions :global([data-action-priority="primary"]) > :is(button, a) { min-height: 50px; }
-.frame:is([data-request-dialog="files"], [data-request-dialog="card"]) .actions :global([data-action-priority="secondary"]) > :is(button, a) { min-height: 44px; padding-block: 8px; }
+.frame:is([data-request-dialog="files"], [data-request-dialog="card"], [data-request-dialog="location"]) .actions :global([data-action-priority="primary"]) > :is(button, a) { min-height: 50px; }
+.frame:is([data-request-dialog="files"], [data-request-dialog="card"], [data-request-dialog="location"]) .actions :global([data-action-priority="secondary"]) > :is(button, a) { min-height: 44px; padding-block: 8px; }

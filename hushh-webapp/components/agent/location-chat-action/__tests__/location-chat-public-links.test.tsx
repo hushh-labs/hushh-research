@@ -68,7 +68,7 @@ test("a changed or ambiguous public link review cannot stop a replacement link",
   expect(text).toHaveBeenLastCalledWith(expect.stringContaining("link changed"));
 });
 
-test("only the typed confirmation creates a public link and its bearer token stays out of the transcript", async () => {
+test("only a tap creates a public link and its bearer token stays out of the transcript", async () => {
   const router: { reply?: LocationConversationReply | null } = {};
   const text = vi.fn();
   const loadState = vi.fn().mockResolvedValue({ publicInvites: [] });
@@ -85,8 +85,9 @@ test("only the typed confirmation creates a public link and its bearer token sta
   await waitFor(() => expect(text).toHaveBeenLastCalledWith(expect.stringContaining("Anyone who has it")));
   expect(capture).not.toHaveBeenCalled();
   expect(router.reply?.("yes", durationQuestion)).toBe(false);
+  expect(router.reply?.("yes", text.mock.lastCall?.[0])).toEqual({ tap: "Create public link" });
   expect(service.createPublicInvite).not.toHaveBeenCalled();
-  await act(async () => { router.reply?.("yes", text.mock.lastCall?.[0]); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create public link" })); });
   expect(service.createPublicInvite).toHaveBeenCalledExactlyOnceWith({ vaultOwnerToken: "token", durationHours: 0.5, locationSnapshot: point });
   expect(await screen.findByRole("link", { name: "Open your location link" })).toHaveAttribute("href", expect.stringContaining("/one/location/view/bearer-secret"));
   expect(JSON.stringify(text.mock.calls)).not.toContain("bearer-secret");

@@ -129,7 +129,6 @@ class ScheduledTasks:
         if validate:
             validate(request)
         terms = await capability.prepare(request.parameters)
-        await self.check()
 
         def edit(rows):
             previous = rows.get(schedule_id)
@@ -176,14 +175,26 @@ class ScheduledTasks:
             }
 
         try:
+            await self.check()
             row = await self._change(
                 edit, authorize=authorize, background=require_background_access
             )
         except ExistingSchedule as existing:
             row = existing.row
+        except ScheduleRefused:
+            # Only a refusal proves nothing was saved. Any other failure may have scheduled it.
+            await self._release(capability, terms)
+            raise
         if row["state"] == "pending_delivery":
             await self._offer(row, caller_check=caller_check)
         return await self.get(schedule_id)
+
+    @staticmethod
+    async def _release(capability, terms: dict) -> None:
+        """Let go of whatever ``prepare`` holds for a schedule that will never run."""
+        release = getattr(capability, "release", None)
+        if release:
+            await release(terms)
 
     async def _offer(
         self, row: dict, *, caller_check: Callable[[], Awaitable[None]] | None = None
@@ -417,6 +428,8 @@ class ScheduledTasks:
         )
         if needs_delivery and row["state"] == "pending_delivery":
             await self._offer(row, caller_check=caller_check)
+        if row["state"] == "cancelled":
+            await self._release(self.capabilities.get(row["capability"]), row["terms"])
         return await self.get(row["id"])
 
     async def _snapshot(self):

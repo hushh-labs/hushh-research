@@ -70,6 +70,8 @@ export type FilesMarkdownDocumentTarget =
       updatedAt: string | null;
       storedMarkdown: string;
       isDefaultTemplate: boolean;
+      /** Pages this one links to as `[[slug]]`. */
+      linkedPages?: readonly { slug: string; title: string }[];
     }
   | {
       kind: "wiki";
@@ -129,6 +131,7 @@ export function FilesMarkdownDocumentSheet({
   onSaveWiki,
   onForgetWikiClaim,
   onSaveFile,
+  onOpenPage,
 }: {
   open: boolean;
   target: FilesMarkdownDocumentTarget | null;
@@ -151,7 +154,9 @@ export function FilesMarkdownDocumentSheet({
   onForgetWikiClaim?: (params: { pageId: string; claimId: string; statement: string }) => Promise<void>;
   /** Present only where the library can save text (owner's own agent). */
   onSaveFile?: (params: { entry: FileEntry; text: string }) => Promise<boolean>;
+  onOpenPage?: (slug: string) => void;
 }) {
+  const linkedPages = target?.kind === "core" ? target.linkedPages ?? [] : [];
   useInterfaceRevision();
   const isMobile = useIsMobile();
   const nativePage = customNativePresentationEnabled();
@@ -508,10 +513,23 @@ export function FilesMarkdownDocumentSheet({
                   {draftBody}
                 </pre>
               ) : fullMarkdownForPreview.trim() ? (
-                <AgentMarkdown text={fullMarkdownForPreview} className="text-[14.5px] leading-[1.65]" />
+                <AgentMarkdown className="text-[14.5px] leading-[1.65]" text={target.kind !== "core" ? fullMarkdownForPreview
+                  : fullMarkdownForPreview.replace(/\[\[([a-z0-9][a-z0-9-]{0,63})\]\]/g, (_, slug: string) =>
+                      linkedPages.find((page) => page.slug === slug)?.title ?? slug.replace(/-/g, " "))} />
               ) : (
                 <p className="text-sm text-muted-foreground">This document is empty.</p>
               )}
+              {linkedPages.length && onOpenPage ? (
+                <nav aria-label="Related pages" className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-muted-foreground">Related pages</span>
+                  {linkedPages.map((page) => (
+                    <Button key={page.slug} type="button" variant="outline" size="compact" disabled={saving || busy || dirty}
+                      onClick={() => onOpenPage(page.slug)}>
+                      {page.title}
+                    </Button>
+                  ))}
+                </nav>
+              ) : null}
 
               {(() => {
                 if (target.kind !== "wiki" || activeClaims.length === 0) {

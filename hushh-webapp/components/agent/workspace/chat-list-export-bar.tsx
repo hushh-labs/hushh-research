@@ -7,8 +7,8 @@ import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { downloadFileBlob } from "@/lib/utils/native-download";
 import { cn } from "@/lib/utils";
 
-export const MIN_EXPORT_TABLE_ROWS = 3;
-export const MIN_EXPORT_LIST_ITEMS = 6;
+const MIN_EXPORT_TABLE_ROWS = 3;
+const MIN_EXPORT_LIST_ITEMS = 2;
 const MIN_SUBSTANTIVE_LIST_ITEM_CHARS = 4;
 
 export type StructuredChatExport = {
@@ -78,18 +78,27 @@ function isTableSeparatorLine(line: string, expectedCols: number): boolean {
   return parts.every((cell) => TABLE_SEPARATOR_CELL_RE.test(cell));
 }
 
-function inferExportTitle(lines: string[], kind: "table" | "list"): string {
+function inferExportTitle(
+  lines: string[],
+  kind: "table" | "list",
+  options?: { preferNearestHeading?: boolean },
+): string {
+  const headings: string[] = [];
   for (const line of lines) {
     const headingMatch = line.match(HEADING_RE);
     if (headingMatch?.[1]) {
       const cleaned = stripMarkdownInline(headingMatch[1]);
-      if (cleaned.length >= 2) return cleaned.slice(0, 80);
+      if (cleaned.length >= 2) headings.push(cleaned.slice(0, 80));
+      continue;
     }
     const boldMatch = line.match(BOLD_HEADING_RE);
     if (boldMatch?.[1]) {
       const cleaned = stripMarkdownInline(boldMatch[1]);
-      if (cleaned.length >= 2) return cleaned.slice(0, 80);
+      if (cleaned.length >= 2) headings.push(cleaned.slice(0, 80));
     }
+  }
+  if (headings.length > 0) {
+    return options?.preferNearestHeading ? headings[headings.length - 1]! : headings[0]!;
   }
   for (const line of lines) {
     const trimmed = line.trim();
@@ -124,18 +133,30 @@ function splitListItemFields(rawItem: string): { item: string; details: string }
   return { item: plain, details: "" };
 }
 
+/** Real data, not prose in two columns: three or more columns, or a column of figures. */
+function holdsData(headers: string[], rows: string[][]): boolean {
+  return headers.length >= 3 ||
+    headers.some((_, column) => rows.every((row) => /\p{Nd}/u.test(row[column] ?? "")));
+}
+
 /**
- * Extracts a structured Markdown table (>= 3 data rows) or long list (>= 6 substantive items)
- * from a settled assistant message. Returns null when below export threshold.
+ * The table or list in a settled reply that is worth a PDF or a spreadsheet.
+ *
+ * A table of real data qualifies on its own. A list, or a smaller table, only
+ * qualifies when the person asked for a file. The server says so for any
+ * language, so this never reads the reply for English words.
  */
-export function extractStructuredChatExport(markdown: string): StructuredChatExport | null {
+export function extractStructuredChatExport(
+  markdown: string,
+  { fileRequested = false }: { fileRequested?: boolean } = {},
+): StructuredChatExport | null {
   const sanitized = markdown.replace(FENCED_CODE_BLOCK_RE, "").trim();
   if (!sanitized) return null;
 
   const lines = sanitized.split(/\r?\n/);
 
   // 1. Scan for Markdown tables with >= MIN_EXPORT_TABLE_ROWS data rows.
-  let bestTable: { headers: string[]; rows: string[][] } | null = null;
+  let bestTable: { headers: string[]; rows: string[][]; startLine: number } | null = null;
   for (let i = 0; i < lines.length - 2; i += 1) {
     const headerLine = lines[i];
     const separatorLine = lines[i + 1];
@@ -159,16 +180,20 @@ export function extractStructuredChatExport(markdown: string): StructuredChatExp
     }
 
     if (
-      rows.length >= MIN_EXPORT_TABLE_ROWS &&
+      (fileRequested || (rows.length >= MIN_EXPORT_TABLE_ROWS && holdsData(headers, rows))) &&
+      rows.length > 0 &&
       (!bestTable || rows.length > bestTable.rows.length)
     ) {
-      bestTable = { headers, rows };
+      bestTable = { headers, rows, startLine: i };
     }
     i = j - 1;
   }
 
   if (bestTable) {
-    const title = inferExportTitle(lines, "table");
+    // Only infer title from lines ABOVE the table so trailing headings below the table
+    // (such as "Why this fits your goals") never mislabel the exported spreadsheet/PDF.
+    const leadingLines = lines.slice(0, bestTable.startLine);
+    const title = inferExportTitle(leadingLines, "table", { preferNearestHeading: true });
     return {
       kind: "table",
       title,
@@ -179,7 +204,8 @@ export function extractStructuredChatExport(markdown: string): StructuredChatExp
     };
   }
 
-  // 2. Scan for long numbered/bulleted lists with >= MIN_EXPORT_LIST_ITEMS substantive items.
+  // 2. An ordinary list is part of the conversation. It becomes a file only on request.
+  if (!fileRequested) return null;
   let activeSection = "";
   const items: ParsedListItem[] = [];
   for (const line of lines) {
@@ -211,27 +237,28 @@ export function extractStructuredChatExport(markdown: string): StructuredChatExp
     return null;
   }
 
-  const title = inferExportTitle(lines, "list");
-  const distinctSections = new Set(items.map((entry) => entry.section).filter(Boolean));
+  const distinctSectionsList = Array.from(
+    new Set(items.map((entry) => entry.section).filter(Boolean)),
+  );
+  const distinctSections = new Set(distinctSectionsList);
   const includeSection = distinctSections.size >= 2;
+  let title = inferExportTitle(lines, "list");
+  // When a multi-section comparison/brief has peer section headings (e.g. "Apple (AAPL)" &
+  // "NVIDIA (NVDA)") and no parent title above them, combine peer section names instead of
+  // naming the entire export after only the first section.
+  if (
+    includeSection &&
+    distinctSectionsList.length >= 2 &&
+    title.toLowerCase() === distinctSectionsList[0]!.toLowerCase()
+  ) {
+    const combined =
+      distinctSectionsList.length === 2
+        ? `${distinctSectionsList[0]} & ${distinctSectionsList[1]}`
+        : `${distinctSectionsList.slice(0, 2).join(", ")} & more`;
+    title = combined.slice(0, 80);
+  }
   const detailsCount = items.filter((entry) => entry.details.length > 0).length;
   const includeDetails = detailsCount >= Math.ceil(items.length / 2);
-
-  // Avoid attaching a noisy PDF/Sheet export bar to short conversational
-  // Location/Circle status confirmations or plain member rosters.
-  const isLocationStatusConfirmation =
-    items.length <= 12 &&
-    /(?:active location shares|active public links|pending location requests|active check-in|active (?:save my soul|sms|emergency) alerts|everything is (?:currently )?clear on your location)/i.test(
-      sanitized,
-    );
-  const isPlainCircleLocationRoster =
-    !includeDetails &&
-    /(?:circle members|location|trusted|sms circle|everything is clear|sharing)/i.test(
-      `${title} ${sanitized.slice(0, 220)}`,
-    );
-  if (isLocationStatusConfirmation || isPlainCircleLocationRoster) {
-    return null;
-  }
 
   const headers = ["#"];
   if (includeSection) headers.push("Section");
@@ -455,14 +482,19 @@ export async function generateChatExportPdfBlob(
 
 export type ChatListExportBarProps = {
   text: string;
+  /** The person asked for a file, so a list qualifies too. */
+  fileRequested?: boolean;
   className?: string;
 };
 
 const EXPORT_BUTTON_CLASSNAME =
   "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-black/[0.08] bg-background/80 px-2.5 text-[12px] font-medium text-foreground/85 transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/[0.14] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-55 dark:border-white/[0.10] dark:bg-white/[0.04] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/[0.18] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.08] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-100";
 
-export function ChatListExportBar({ text, className }: ChatListExportBarProps) {
-  const structured = useMemo(() => extractStructuredChatExport(text), [text]);
+export function ChatListExportBar({ text, fileRequested = false, className }: ChatListExportBarProps) {
+  const structured = useMemo(
+    () => extractStructuredChatExport(text, { fileRequested }),
+    [fileRequested, text],
+  );
   const [busyFormat, setBusyFormat] = useState<"pdf" | "csv" | null>(null);
   const [doneFormat, setDoneFormat] = useState<"pdf" | "csv" | null>(null);
   const mountedRef = useRef(true);

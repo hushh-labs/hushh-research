@@ -26,6 +26,10 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, 
 from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_todo_sources import _HEADERS, _admit, _calendar_event, _door, _key, _refuse
 from api.utils.private_no_store import PrivateNoStoreRoute
+from hushh_mcp.services.calendar_read_runtime import (
+    lookup_event_digest,
+    remember_event_digest,
+)
 from hushh_mcp.services.pod_connector_credentials import read_login
 
 router = APIRouter(
@@ -228,8 +232,25 @@ async def run_schedule_today(day: ScheduleDay, **door: Any) -> dict[str, Any]:
         events = result.get("events")
         if not isinstance(events, list):
             raise _refuse(502, "CALENDAR_INVALID_RESPONSE")
+        shaped_events = []
+        for item in events:
+            shaped = _event(item, owner, held.account_subject)
+            shaped_events.append(shaped)
+            if (
+                isinstance(item, dict)
+                and isinstance(item.get("calendar_id"), str)
+                and isinstance(item.get("id"), str)
+            ):
+                remember_event_digest(
+                    user_id=owner,
+                    account_id=day.account_id,
+                    subject=held.account_subject,
+                    digest=shaped["id"],
+                    calendar_id=item["calendar_id"],
+                    event_id=item["id"],
+                )
         return {
-            "events": [_event(item, owner, held.account_subject) for item in events],
+            "events": shaped_events,
             "date": day.date,
             **({"through": day.through} if day.through else {}),
             "time_zone": day.time_zone,
@@ -290,29 +311,70 @@ async def run_free_time(window: FreeTime, **door: Any) -> dict[str, Any]:
 async def run_schedule_event(ref: ScheduleEvent, **door: Any) -> dict[str, Any]:
     """One meeting's guests, notes and links for the owner's own session.
 
-    The event is found by re-reading that civil day and matching the keyed digest, so a
-    caller can only open an event the day read already showed it, on this pod's own login.
+    Uses the owner+subject digest lookup index to fetch the targeted event directly
+    when warm, falling back to a live civil-day read on cold cache.
     """
     owner = await _admit(door)
     calendar, schedule = _schedule(ref.account_id)
     try:
         held = await read_login(calendar.connections.require_current)
-        result = await schedule.today(
+        matched_item: dict[str, Any] | None = None
+        matched_shaped: dict[str, Any] | None = None
+        cached_ids = lookup_event_digest(
             user_id=owner,
-            date=ref.date,
-            time_zone=ref.time_zone,
-            include_hidden_invitations=True,
+            account_id=ref.account_id,
+            subject=held.account_subject,
+            digest=ref.id,
         )
+        get_event_fn = getattr(calendar, "get_event", None)
+        if cached_ids is not None and callable(get_event_fn):
+            cal_id, ev_id = cached_ids
+            try:
+                raw_event = await get_event_fn(user_id=owner, calendar_id=cal_id, event_id=ev_id)
+                if isinstance(raw_event, dict):
+                    candidate = {**raw_event, "calendar_id": raw_event.get("calendar_id") or cal_id}
+                    shaped_candidate = _event(candidate, owner, held.account_subject)
+                    if shaped_candidate["id"] == ref.id:
+                        matched_item = candidate
+                        matched_shaped = shaped_candidate
+            except Exception:  # noqa: BLE001 - fall back to civil-day scan when direct fetch misses
+                matched_item = None
+        if matched_item is None or matched_shaped is None:
+            result = await schedule.today(
+                user_id=owner,
+                date=ref.date,
+                time_zone=ref.time_zone,
+                include_hidden_invitations=True,
+            )
+            events = result.get("events")
+            if not isinstance(events, list):
+                raise _refuse(502, "CALENDAR_INVALID_RESPONSE")
+            for item in events:
+                shaped = _event(item, owner, held.account_subject)
+                if (
+                    isinstance(item, dict)
+                    and isinstance(item.get("calendar_id"), str)
+                    and isinstance(item.get("id"), str)
+                ):
+                    remember_event_digest(
+                        user_id=owner,
+                        account_id=ref.account_id,
+                        subject=held.account_subject,
+                        digest=shaped["id"],
+                        calendar_id=item["calendar_id"],
+                        event_id=item["id"],
+                    )
+                if shaped["id"] == ref.id:
+                    matched_item = item
+                    matched_shaped = shaped
+                    break
         await _admit(door)
         await read_login(calendar.connections.require_current)
-        events = result.get("events")
-        if not isinstance(events, list):
-            raise _refuse(502, "CALENDAR_INVALID_RESPONSE")
-        for item in events:
-            shaped = _event(item, owner, held.account_subject)
-            if shaped["id"] != ref.id:
-                continue
-            organizer = item.get("organizer") if isinstance(item.get("organizer"), dict) else {}
+        if matched_item is not None and matched_shaped is not None:
+            item = matched_item
+            shaped = matched_shaped
+            raw_organizer = item.get("organizer")
+            organizer: dict[str, Any] = raw_organizer if isinstance(raw_organizer, dict) else {}
             description = item.get("description")
             location = item.get("location")
             return {

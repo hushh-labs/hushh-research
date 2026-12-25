@@ -233,6 +233,9 @@ class GoogleLinkProvider:
             raise incomplete()
         return result
 
+    async def recover_move(self, owner, record, provider_event_id: str):
+        return await self.find_created(owner, record, provider_event_id)
+
     async def meet(self, owner, record):
         result = await self.find_created(owner, record, record["provider"]["id"])
         return result["meet"] if result else None

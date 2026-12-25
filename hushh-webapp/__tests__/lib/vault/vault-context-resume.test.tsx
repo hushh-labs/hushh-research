@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { primeCachedGmailReceipts, getCachedGmailReceipts, clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
+import { clearActiveAgentTurnSession, peekActiveAgentTurnSession, setActiveAgentTurnSession } from "@/lib/agent/active-agent-turn-session";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const mocks = vi.hoisted(() => ({
@@ -245,6 +246,22 @@ describe("VaultProvider app-resume expiry recovery", () => {
     fireEvent.click(screen.getByRole("button", { name: "Unlock other key" }));
     expect(mocks.renewLiveActivitySession).not.toHaveBeenCalled();
     expect(mocks.renewMarkdownMemorySession).not.toHaveBeenCalled();
+  });
+
+  it("lets a reply in progress finish across a same-key re-unlock, and ends it on a new key", () => {
+    renderVault();
+    fireEvent.click(screen.getByRole("button", { name: "Unlock long-lived" }));
+    const abort = vi.fn();
+    const turnToken = Symbol("turn");
+    setActiveAgentTurnSession({ ownerId: "vault-owner", vaultEpoch: snapshotVaultSessionEpoch(), turnToken, abort,
+      conversationId: "chat-1", messages: [], isChatLoading: true, isStreaming: true, stoppableTurn: true, stop: null } as never);
+    fireEvent.click(screen.getByRole("button", { name: "Unlock refreshed token" }));
+    expect(abort).not.toHaveBeenCalled();
+    expect(peekActiveAgentTurnSession("vault-owner", snapshotVaultSessionEpoch())?.turnToken).toBe(turnToken);
+    fireEvent.click(screen.getByRole("button", { name: "Unlock other key" }));
+    expect(abort).toHaveBeenCalled();
+    expect(peekActiveAgentTurnSession("vault-owner", snapshotVaultSessionEpoch())).toBeNull();
+    clearActiveAgentTurnSession("vault-owner", { abort: false });
   });
 
   it("renews authority before expiry without another local unlock", async () => {
