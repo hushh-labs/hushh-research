@@ -106,7 +106,7 @@ describe("nearby check-in sheet leaves the map operable", () => {
     // With the controls behind it live again, the sheet itself must not be the
     // thing covering them or the nearby search-area legend pill on phones.
     expect(source).toContain(
-      "max-h-[calc(100dvh-env(safe-area-inset-top)-9.25rem-var(--kb-height,0px))]",
+      "max-h-[calc(100dvh-env(safe-area-inset-top)-9.75rem-var(--kb-height,0px))]",
     );
   });
 });

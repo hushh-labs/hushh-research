@@ -92,7 +92,9 @@ const LiveMap = dynamic(
         aria-label="Loading map preview"
         className="flex h-52 w-full items-center justify-center rounded-xl bg-muted/40 text-xs text-muted-foreground"
       >
-        <span>Loading map...</span>
+        <div className="flex items-center gap-2 rounded-full border border-border/60 bg-background/85 px-3 py-1.5 shadow-xs">
+          <span>Loading map...</span>
+        </div>
       </div>
     ),
   },

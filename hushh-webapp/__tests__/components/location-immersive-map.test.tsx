@@ -5516,4 +5516,32 @@ describe("LocationImmersiveMap reported map defects", () => {
       }),
     );
   });
+
+  it("anchors the nearby legend below the measured header stack so it never collides with 56px controls or a 2-row phone Sharing row", async () => {
+    experienceHarness.demoMode = false;
+    experienceHarness.nearbyAvailable = true;
+    platformHarness.native = false;
+    seedConsentedRenderer();
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.tagName === "CAPACITOR-GOOGLE-MAP") {
+        return { x: 0, y: 0, top: 0, left: 0, width: 390, height: 844, right: 390, bottom: 844, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.tagName === "HEADER") {
+        // Two-row mobile header: 16px safe top + 56px Row 1 + 8px gap + 32px Sharing row + 16px bottom padding = 128px.
+        return { x: 0, y: 0, top: 0, left: 0, width: 390, height: 128, right: 390, bottom: 128, toJSON: () => ({}) } as DOMRect;
+      }
+      return { x: 0, y: 0, top: 0, left: 0, width: 0, height: 0, right: 0, bottom: 0, toJSON: () => ({}) } as DOMRect;
+    });
+
+    render(<LocationImmersiveMap surface="check-in" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("one-location-map")).toHaveAttribute("data-map-ready", "true");
+    });
+
+    fireEvent.click(screen.getByTestId("publish-nearby-search-area"));
+    const legend = await screen.findByTestId("one-location-nearby-search-area-legend");
+    await waitFor(() => {
+      expect(legend.style.top).toBe("128px");
+    });
+  });
 });

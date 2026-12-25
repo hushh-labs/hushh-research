@@ -1240,6 +1240,14 @@ export function SavedLocationsSection({
                   const visitDate = checkedIn && Number.isFinite(Date.parse(dateValue))
                     ? new Date(dateValue)
                     : null;
+                  const addressText = address || (findingAddress ? "Finding address…" : "Address unavailable");
+                  const formattedVisitDate = visitDate
+                    ? visitDate.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
+                    : "";
+                  const visitDateAnnouncement = visitDate
+                    ? `${!location.checkedInAt ? "Saved " : ""}${formattedVisitDate}`
+                    : "";
+                  const rowAriaLabel = [name, addressText, visitDateAnnouncement].filter(Boolean).join(", ");
                   return (
                     <div
                       key={location.id}
@@ -1258,7 +1266,7 @@ export function SavedLocationsSection({
                             current === location.id ? null : location.id,
                           )
                         }
-                        aria-label={address ? `${name}, ${address}` : name}
+                        aria-label={rowAriaLabel}
                         aria-expanded={expanded}
                         className="press-scale flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left"
                       >
@@ -1268,7 +1276,7 @@ export function SavedLocationsSection({
                             {name}
                           </p>
                           <p data-location-type-role="row-description" className={cn("mt-0.5 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]", checkedIn ? "break-words" : "truncate")}>
-                            {address || (findingAddress ? "Finding address…" : "Address unavailable")}
+                            {addressText}
                           </p>
                         </div>
                         {visitDate ? (
@@ -1278,7 +1286,7 @@ export function SavedLocationsSection({
                             className="shrink-0 self-start whitespace-nowrap pt-0.5 text-right text-[10px] font-normal leading-[14px] tabular-nums text-[color:var(--app-secondary-label)]"
                           >
                             {!location.checkedInAt ? <span>Saved </span> : null}
-                            {visitDate.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+                            {formattedVisitDate}
                           </time>
                         ) : null}
                         <ChevronRight

@@ -4341,7 +4341,10 @@ export function LocationImmersiveMap({
         <div
           className="pointer-events-none absolute left-4 right-4 z-20 flex max-w-[18rem] flex-col gap-1 rounded-2xl border border-[var(--app-accent-border)] bg-background/90 px-3 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md md:right-auto md:gap-1.5 md:py-2"
           style={{
-            top: "calc(max(1rem, env(safe-area-inset-top)) + 3.5rem)",
+            top:
+              mapBox.insetTop > 8
+                ? `${Math.round(mapBox.insetTop - 8)}px`
+                : "calc(max(1rem, env(safe-area-inset-top)) + 4.5rem)",
           }}
           data-testid="one-location-nearby-search-area-legend"
         >
