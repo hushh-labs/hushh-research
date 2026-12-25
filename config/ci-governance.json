@@ -258,7 +258,15 @@
     "require_code_owner_reviews": true
   },
   "authorization": {
-    "native_teams": true
+    "native_teams": true,
+    "owner_ring_ceiling_users": [
+      "ankitkumarsingh1702",
+      "kushaltrivedi5"
+    ],
+    "owner_ring_teams": [
+      "pipeline-editors",
+      "deploy-production"
+    ]
   },
   "ci_compute_backend": {
     "doc": "docs/operations/ci/cloud-build-compute-mirror.md",

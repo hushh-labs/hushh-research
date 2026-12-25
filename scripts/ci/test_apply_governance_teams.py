@@ -383,6 +383,7 @@ def _policy() -> dict:
     from github_team_authority import project_policy
     # Retained rollout fixtures use explicit historical sample identities; no
     # runtime membership is derived from this test data or committed policy.
+    policy.pop("authorization", None)  # Retained historical rollout fixtures.
     maintainers = ["kushaltrivedi5", "ankitkumarsingh1702", "RGlodAkshat", "imsharukhan", "parthmawai", "DamriaNeelesh", "azfx"]
     policy = project_policy(policy, {
         "allowed-maintainers-to-approve": maintainers,
@@ -390,7 +391,6 @@ def _policy() -> dict:
         "deploy-dev": maintainers, "deploy-uat": maintainers,
         "deploy-production": maintainers[:4],
     })
-    policy.pop("authorization", None)  # Retained historical rollout fixtures.
     return policy
 
 
