@@ -1196,10 +1196,22 @@ jobs:
       - name: Read backup compute identity
         id: compute-policy
         if: *compute_planning
-        run: python3 scripts/ci/ci_compute_backend.py identity >> "$GITHUB_OUTPUT"
+        run: |
+          if [ ! -f scripts/ci/ci_compute_backend.py ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "Backup compute planner absent on base branch; falling back to GitHub compute."
+            exit 0
+          fi
+          python3 scripts/ci/ci_compute_backend.py identity >> "$GITHUB_OUTPUT"
+          echo "available=true" >> "$GITHUB_OUTPUT"
       - name: Authenticate backup compute
         id: compute-auth
-        if: *compute_planning
+        if: >-
+          (vars.CI_COMPUTE_BACKEND == 'cloudbuild' || vars.CI_COMPUTE_BACKEND == 'auto' || vars.CI_COMPUTE_BACKEND == 'shadow') &&
+          (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+          inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' &&
+          steps.compute-policy.outputs.available == 'true'
         continue-on-error: true
         uses: google-github-actions/auth@v3
         with: &compute_auth
@@ -1223,7 +1235,14 @@ jobs:
           CI_COMPUTE_EXACT_SOURCE: ${{ inputs.uat_candidate_sha }}${{ inputs.production_recovery_sha }}
           CI_COMPUTE_NEEDS_JSON: ${{ toJSON(needs) }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/ci_compute_backend.py plan
+        run: |
+          if [ ! -f scripts/ci/ci_compute_backend.py ]; then
+            echo "compute=github" >> "$GITHUB_OUTPUT"
+            printf '### Linux lane compute\n\n**github**: base branch lacks scripts/ci/ci_compute_backend.py\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "compute=github (base branch lacks scripts/ci/ci_compute_backend.py)"
+            exit 0
+          fi
+          python3 scripts/ci/ci_compute_backend.py plan
 
   web-core-check:
     name: "Web Core (Next.js)"
