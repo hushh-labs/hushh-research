@@ -1114,7 +1114,8 @@ def test_a_later_payment_needs_no_period_to_be_seen(form, when, gap, end):
     "event",
     ["stock arrives", "goods are ready", "inventory becomes available", "booking is confirmed",
      "the booking is confirmed", "ready", "a room is assigned", "an appointment is confirmed",
-     "a week has passed", "every guest confirms", "in stock"],
+     "a week has passed", "a week's stay is confirmed",
+     "a day-pass is issued", "every guest confirms", "in stock"],
 )  # fmt: skip
 @pytest.mark.parametrize(
     "form",

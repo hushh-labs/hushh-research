@@ -177,7 +177,7 @@ _LATER_DAY = (
 # "Charged once, not twice" is not a time. "Once it ships" is.
 _JUST_ONCE = (
     r"once(?=[ \t\r]*(?:[^\w\s]|\n|$)| (?:not|only|per|for|and|on your|in (?:full|total|usd|eur|gbp|cad|aud))\b"
-    r"| (?:an?|each|every) (?:(?:billing|calendar) )?(?:day|week|fortnight|month|quarter|year|cycle|period)\b(?! (?:ha[sd]|is|passes|goes|later|after|before|from)\b))"
+    r"| (?:an?|each|every) (?:(?:billing|calendar) )?(?:day|week|fortnight|month|quarter|year|cycle|period)\b(?!['’-]| (?:ha[sd]|is|passes|goes|later|after|before|from)\b))"
 )
 _SAYS_WHEN = rf"(?=[^.!?\n]{{0,60}}?(?!{_JUST_ONCE}){_LATER_DAY}| (?:if|unless|pending|provided|subject to)\b)"
 _PAYS_LATER = re.compile(
