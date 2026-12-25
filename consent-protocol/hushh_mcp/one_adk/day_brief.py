@@ -96,7 +96,8 @@ def _event_facts(events: list[dict[str, Any]], now: datetime) -> tuple[list[dict
 
     def begins(event: dict[str, Any]) -> datetime:
         if span := event_span(event):
-            return span[0]
+            start: datetime = span[0]
+            return start
         if day := _all_day_start(event):
             return datetime.combine(day, time(), tzinfo=zone)
         return datetime.max.replace(tzinfo=zone)

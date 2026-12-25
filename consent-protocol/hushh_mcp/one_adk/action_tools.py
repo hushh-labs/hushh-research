@@ -2935,8 +2935,9 @@ async def list_my_connections(
     tool_context: ToolContext,
     query: str = "",
 ) -> dict[str, Any]:
-    """Look up existing connections and contact details. For new connections start
-    here with names in query to show Send request. For relationship changes use
+    """Look up existing connections and contact details. A request to connect with
+    someone new also starts here, never with ask_consent_agent: with the name in query,
+    their card with Send request appears. To change a relationship that already exists use
     ask_consent_agent target="connections" first when offered. This read changes
     nothing. For each name use people to distinguish exact, ambiguous, unconnected,
     similar, absent or unchecked matches. Never guess. State sources searched

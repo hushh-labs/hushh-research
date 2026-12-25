@@ -200,6 +200,13 @@ _STATE_GROUNDING_REASON = "hussh:grounding_reason"
 _STATE_MEMORY_DIGEST = "hussh:memory_digest"
 _STATE_MEMORY_AVAILABLE = "hussh:memory_available"
 
+# The core style leads briefs with a note box and tables. A short typed answer needs neither.
+_SHORT_REPLY_RULE = (
+    "\n\nSHORT REPLIES: no note box, table or header. A short reply that leaves a choice or "
+    "asks a question still ends with its next steps line. In every reply use commas or "
+    "periods, never em or en dashes."
+)
+
 # Life news and profile interviews select no skill, so this rides every typed
 # turn. The stable prefix and context layer have no budget left for it.
 _LIFE_NEWS_FOLLOW_UP_RULE = (
@@ -948,7 +955,7 @@ def build_one_instruction_blocks(
         + pkm_instruction
         + goals_grounding_instruction
         + memory_instruction
-        + (_LIFE_NEWS_FOLLOW_UP_RULE if is_typed_chat else "")
+        + (_LIFE_NEWS_FOLLOW_UP_RULE + _SHORT_REPLY_RULE if is_typed_chat else "")
         + owner_identity_instruction
         + style_instruction
         + consent_continuation_block

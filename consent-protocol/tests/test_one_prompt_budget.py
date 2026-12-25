@@ -118,6 +118,18 @@ async def test_one_step_needs_no_tool_lookup_for_what_it_is_told_to_do():
     } <= declared.keys()
 
 
+@pytest.mark.asyncio
+async def test_connecting_with_someone_new_goes_to_the_tool_that_shows_their_card():
+    """Without this line One asked the consent specialist, and no Send request card appeared."""
+    description = json.loads(_tools(await _first_request(ACCOUNTS))["list_my_connections"])[
+        "description"
+    ]
+    said = " ".join(description.split())
+
+    assert "connect with someone new also starts here, never with ask_consent_agent" in said
+    assert "Send request appears" in said
+
+
 def _declaration(schema: dict[str, Any], name: str = "calendar_events") -> Any:
     return types.FunctionDeclaration(name=name, description="d", parameters_json_schema=schema)
 
