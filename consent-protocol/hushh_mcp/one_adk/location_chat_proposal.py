@@ -1052,7 +1052,7 @@ def propose_location_action(
         if is_private_checkin_terms:
             rejection_reason = "private_check_in_terms"
         elif has_sibling_private_pin:
-            rejection_reason = "sibling_private_static_pin"
+            rejection_reason = "sibling_private_share"
         elif prior_private_rejection and not (people or circles or has_intended_audience):
             rejection_reason = "same_turn_retry"
         else:
