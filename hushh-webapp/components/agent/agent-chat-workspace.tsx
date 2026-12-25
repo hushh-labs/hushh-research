@@ -15561,10 +15561,19 @@ export function AgentChatWorkspace({
       if (dispatched.status === "tap") {
         // The card is unchanged, and stays the one the next message answers.
         const prompt = tapToConfirm(dispatched.button);
+        const thread = conversationIdRef.current;
+        const replyScope =
+          applicationOwnerId &&
+          thread &&
+          liveLocationOrigin.current?.id === proposalId &&
+          liveLocationOrigin.current.current()
+            ? { ownerId: applicationOwnerId, vaultEpoch: vaultSessionEpoch, conversationId: thread }
+            : undefined;
         const said = { ...stampNow(), status: "done" as const, locationReplyFor: proposalId };
         setMessages((current) => [...current,
           { id: crypto.randomUUID(), role: "user", text: submittedText.trim(), ...said },
           { id: crypto.randomUUID(), role: "assistant", text: prompt, locationChatText: prompt,
+            ...(replyScope ? { locationTextScope: replyScope } : {}),
             locationQuestion: activeLocation.question, ...said, renderAsPlainAssistantMessage: true },
         ]);
         pulseActiveReviewCard();

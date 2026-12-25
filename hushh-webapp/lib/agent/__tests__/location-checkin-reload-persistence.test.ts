@@ -13,6 +13,14 @@ import {
   preserveLiveLocationMessages,
   sanitizeHistoricalLocationText,
 } from "@/lib/agent/main-chat-location-conversation";
+import {
+  discardLocationChatDirectory,
+  markLocationProposalDismissed,
+  markLocationProposalSettled,
+  isLocationProposalDismissed,
+  readLocationProposalSettlement,
+} from "@/lib/agent/location-chat-cache-store";
+import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import type { AgentChatMessage } from "@/lib/services/agent-chat-client";
 
 const mockEncryptedStore = vi.hoisted(() => ({
@@ -433,5 +441,47 @@ describe("Location check-in reload persistence", () => {
       title: "Checked in nearby",
       status: "Checked in at Venue B for 30 minutes.",
     });
+  });
+
+  it("preserves settled/dismissed proposals across CacheSyncService location mutations and strips Tap-to-confirm CTAs", () => {
+    const owner = "owner-cache-sync-settlement";
+    const propSettled = "prop-settled-mutation-1";
+    const propDismissed = "prop-dismissed-mutation-1";
+    discardLocationChatDirectory(owner);
+
+    markLocationProposalSettled(owner, propSettled, {
+      title: "Checked in nearby",
+      status: "Checked in at Praveen Shiksha Niketan for 30 minutes.",
+    });
+    markLocationProposalDismissed(owner, propDismissed);
+
+    // Normal location and connection mutations must invalidate the directory cache
+    // without wiping active proposal settlement or dismissal receipts.
+    CacheSyncService.onOneLocationStateMutated(owner, ["workspace"]);
+    CacheSyncService.onConnectionGraphMutated(owner);
+
+    expect(readLocationProposalSettlement(owner, propSettled)).toMatchObject({
+      title: "Checked in nearby",
+      status: "Checked in at Praveen Shiksha Niketan for 30 minutes.",
+    });
+    expect(isLocationProposalDismissed(owner, propDismissed)).toBe(true);
+
+    // Security boundary (vault lock / explicit discard) still clears everything.
+    discardLocationChatDirectory(owner);
+    expect(readLocationProposalSettlement(owner, propSettled)).toBeNull();
+    expect(isLocationProposalDismissed(owner, propDismissed)).toBe(false);
+
+    // Tap-only approval tier CTAs without ", or Cancel" must strip cleanly on history restore.
+    expect(
+      sanitizeHistoricalLocationText(
+        "Selected Praveen Shiksha Niketan for 1 hour. Tap Check in here to confirm.",
+      ),
+    ).toBe("Selected Praveen Shiksha Niketan for 1 hour.");
+    expect(
+      sanitizeHistoricalLocationText(
+        "Selected 30 minutes at Praveen Shiksha Niketan. Tap Check in here to confirm.",
+      ),
+    ).toBe("Selected 30 minutes at Praveen Shiksha Niketan.");
+    expect(sanitizeHistoricalLocationText("Tap Check in here to confirm.")).toBe("");
   });
 });
