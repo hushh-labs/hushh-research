@@ -14,6 +14,7 @@ test("the artwork is not positioned from the viewport", async ({ page }) => {
   for (const height of [667, 812, 844, 932]) {
     await page.setViewportSize({ width: 390, height });
     await openFixture(page);
+    await page.getByRole("button", { name: "Use my location", exact: true }).click();
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await expect(page.getByRole("button", { name: "Save & continue" })).toBeEnabled();
     const map = page.locator("[data-location-picker-surface]");
@@ -50,6 +51,7 @@ for (const viewport of VIEWPORTS) {
     await expect(page.getByText("Share live · Check in · SMS (Save My Soul)")).toHaveCount(0);
     const placeHeadingSize = await page.getByRole("heading", { level: 1, name: "Save your first place" }).evaluate(node => parseFloat(getComputedStyle(node).fontSize));
     expect(placeHeadingSize).toBeCloseTo(16, 0);
+    await page.getByRole("button", { name: "Use my location", exact: true }).click();
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await expect(page.getByRole("button", { name: "Save & continue" })).toBeEnabled();
     await expect(page.getByRole("button", { name: "Save & continue" })).toBeInViewport({ ratio: 1 });
@@ -96,6 +98,7 @@ for (const width of [390, 1440]) {
   test(`stacks capture recovery below the map at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await openFixture(page, { dark: width === 390, locationUnavailable: true });
+    await page.getByRole("button", { name: "Use my location", exact: true }).click();
 
     const map = page.getByTestId("onboarding-place-map");
     const controls = page.getByTestId("onboarding-place-controls");
@@ -135,10 +138,12 @@ async function expectCompactJoinActions(page: Page) {
 test("uses local Back and keeps optional work in focused sheets", async ({ page }) => {
   await page.setViewportSize({ width: 560, height: 844 });
   await openFixture(page);
-  await page.getByRole("button", { name: "Set up later" }).click();
-  await page.getByRole("button", { name: "Join someone else’s circle" }).click();
-  await expect(page.getByRole("dialog", { name: "Join with a code" })).toBeVisible();
-  const joinDialog = page.getByRole("dialog", { name: "Join with a code" });
+  await page.getByRole("button", { name: "Use my location", exact: true }).click();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("button", { name: "Save & continue" }).click();
+  await page.getByRole("button", { name: "Join a circle with a code" }).click();
+  await expect(page.getByRole("dialog", { name: "Join a circle with a code" })).toBeVisible();
+  const joinDialog = page.getByRole("dialog", { name: "Join a circle with a code" });
   const bounds = (await joinDialog.boundingBox())!;
   expect(bounds.x).toBeGreaterThanOrEqual(16);
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(544);
@@ -181,6 +186,8 @@ for (const width of [320, 390, 1440]) {
 test("keeps actions reachable in a short landscape or zoomed viewport", async ({ page }) => {
   await page.setViewportSize({ width: 667, height: 375 });
   await openFixture(page);
+  await page.getByRole("button", { name: "Use my location", exact: true }).click();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
   await expect(page.getByRole("button", { name: "Save & continue" })).toBeEnabled();
   await page.getByRole("button", { name: "Save & continue" }).click();
   await expect(page.getByRole("heading", { name: "Build your circle" })).toBeVisible();
@@ -195,8 +202,8 @@ test("keeps the join dialog reachable above a simulated keyboard on a short scre
   await page.setViewportSize({ width: 320, height: 540 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openFixture(page, { ready: true, dark: true });
-  await page.getByRole("button", { name: "Join someone else’s circle" }).click();
-  const dialog = page.getByRole("dialog", { name: "Join with a code" });
+  await page.getByRole("button", { name: "Join a circle with a code" }).click();
+  const dialog = page.getByRole("dialog", { name: "Join a circle with a code" });
   await page.evaluate(() => {
     document.documentElement.classList.add("kb-open");
     document.documentElement.style.setProperty("--kb-height", "220px");

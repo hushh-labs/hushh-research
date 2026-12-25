@@ -19,17 +19,37 @@ export function isSharedDevIosSimulator(): boolean {
     (window as Window & { __HUSHH_SHARED_DEV_SIMULATOR__?: boolean }).__HUSHH_SHARED_DEV_SIMULATOR__ === true;
 }
 
-export function resolveAppEnvironment(): AppEnvironment {
+function declaredEnvironment(): AppEnvironment | null {
   const explicit = normalizeEnvironment(process.env.NEXT_PUBLIC_APP_ENV);
   if (explicit) return explicit;
 
   const observabilityFallback = normalizeEnvironment(process.env.NEXT_PUBLIC_OBSERVABILITY_ENV);
   if (observabilityFallback) return observabilityFallback;
 
-  const legacyFallback = normalizeEnvironment(process.env.NEXT_PUBLIC_ENVIRONMENT_MODE);
-  if (legacyFallback) return legacyFallback;
+  return normalizeEnvironment(process.env.NEXT_PUBLIC_ENVIRONMENT_MODE);
+}
 
-  return process.env.NODE_ENV === "production" ? "production" : "development";
+export function resolveAppEnvironment(): AppEnvironment {
+  return declaredEnvironment() ?? (process.env.NODE_ENV === "production" ? "production" : "development");
+}
+
+/** Display only. Local dev uses the UAT app identity to keep auth gates closed. */
+export function browserTitlePrefix(): string {
+  const profile = process.env.APP_RUNTIME_PROFILE?.trim().toLowerCase();
+  const app = process.env.NEXT_PUBLIC_APP_ENV?.trim().toLowerCase();
+  if (app === "production" || profile === "prod") return "";
+  if (profile === "local") return "[LOCAL]";
+  if (profile === "dev") return "[DEV]";
+  if (profile === "uat") return "[UAT]";
+  if (app === "local") return "[LOCAL]";
+
+  // NODE_ENV indicates optimization, not a deployment identity.
+  switch (declaredEnvironment()) {
+    case "production": return "";
+    case "uat": return "[UAT]";
+    case "development": return "[DEV]";
+    default: return "[LOCAL]";
+  }
 }
 
 /** Console diagnostics need an explicit build identity, with no fallback. */

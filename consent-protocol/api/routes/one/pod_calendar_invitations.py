@@ -134,6 +134,27 @@ class InvitationReply(InvitationRef):
     expected_account_email: str | None = Field(default=None, max_length=512)
 
 
+class MeetingReply(BaseModel):
+    """The owner's answer on a meeting opened from the Schedule. It can be changed at any time."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    account_id: str = Field(default="default", pattern=_ACCOUNT)
+    time_zone: str = Field(min_length=1, max_length=128)
+    event_ref: str = Field(pattern=r"^[a-f0-9]{64}$")
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    response_status: Literal["accepted", "declined", "tentative"]
+
+    @model_validator(mode="after")
+    def real_day(self) -> MeetingReply:
+        try:
+            ZoneInfo(self.time_zone)
+        except (ValueError, KeyError, OSError):
+            raise ValueError("Choose a valid time zone") from None
+        datetime.fromisoformat(self.date)  # 2026-02-30 is a ValueError, not a day to read.
+        return self
+
+
 class _OfferedTime(BaseModel):
     """An exact time the owner offers instead, in full instants."""
 
@@ -588,6 +609,59 @@ async def run_invitation_reply(reply: InvitationReply, **door: Any) -> dict[str,
         raise _failure(exc) from None
 
 
+async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
+    """Set the owner's answer on one meeting of their day. Calendar only; no email is sent."""
+    owner = await _admit_act(door)
+    calendar, schedule = _schedule(reply.account_id)
+    try:
+        held = await read_login(calendar.connections.require_current)
+        known = {
+            "user_id": owner,
+            "account_id": reply.account_id,
+            "subject": held.account_subject,
+            "digest": reply.event_ref,
+        }
+        # The Schedule read that showed this meeting already named it; read the day only if not.
+        ids = lookup_event_digest(**known)
+        if ids is None:
+            # A declined meeting stays answerable, so the day is read with hidden invitations.
+            day = await schedule.today(
+                user_id=owner,
+                date=reply.date,
+                time_zone=reply.time_zone,
+                include_hidden_invitations=True,
+            )
+            _remember_snapshot_digests(
+                day, owner=owner, account_id=reply.account_id, subject=held.account_subject
+            )
+            ids = lookup_event_digest(**known)
+        if ids is None:
+            raise _refuse(404, "CALENDAR_EVENT_NOT_FOUND")
+        calendar_id, event_id = ids
+        result = await schedule.respond_direct(
+            user_id=owner,
+            event_id=event_id,
+            calendar_id=calendar_id,
+            response_status=reply.response_status,
+            time_zone=reply.time_zone,
+            # The meeting is already on the owner's calendar; any clash is shown on their day.
+            accept_conflicts=True,
+            allow_change=True,
+        )
+        await _admit_act(door)
+        await read_login(calendar.connections.require_current)
+        return {
+            "calendar": result.get("calendar"),
+            "email": "not_sent",
+            "calendar_error": result.get("calendar_error"),
+            "email_error": None,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _failure(exc) from None
+
+
 _OFFER_HORIZON = timedelta(days=60)
 _OFFER_LENGTH = (timedelta(minutes=5), timedelta(hours=12))
 
@@ -869,6 +943,7 @@ _read_route("/calendar/invitations/decision", InvitationDecision, run_invitation
 _read_route("/calendar/invitations/day-view", InvitationDayView, run_invitation_day_view)
 _read_route("/calendar/invitations/draft", InvitationDraft, run_invitation_draft)
 _act_route("/actions/calendar/invitation-response", InvitationReply, run_invitation_reply)
+_act_route("/actions/calendar/meeting-response", MeetingReply, run_meeting_reply)
 _act_route("/actions/calendar/invitation-offer", InvitationOffer, run_invitation_offer)
 _act_route("/actions/calendar/holds", HoldsRead, run_holds)
 _act_route("/actions/calendar/holds/release", HoldRelease, run_hold_release)

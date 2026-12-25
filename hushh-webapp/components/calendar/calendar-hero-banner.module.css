@@ -14,7 +14,7 @@
 .art { width: 100%; height: auto; }
 .summary { text-align: start; padding: 12px 6px 12px 0; overflow-wrap: anywhere; }
 .summary h2, .summary p { margin: 0; font: 600 16px/22px var(--font-app-body), sans-serif; color: inherit; letter-spacing: normal; }
-.summary p { margin-top: 2px; font-size: 12px; line-height: 18px; font-weight: 400; opacity: .84; }
+.summary p { margin-top: 4px; font-size: 12px; line-height: 18px; font-weight: 400; opacity: .84; }
 .trailing { --s-ink: var(--banner-link); color: var(--banner-link); }
 .trailing h2 { margin: 0; }
 .trailing button, .trailing .link {
@@ -23,6 +23,12 @@
   font: 500 14px/21px var(--font-app-body), sans-serif; cursor: pointer;
 }
 .trailing button svg { color: currentColor; }
+.holiday { position: relative; }
+.holiday::after { content: ""; position: absolute; inset: -8px 0; }
+.holiday { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; margin-top: 6px; padding: 2px 10px; border: 0; border-radius: 999px; background: #fff; color: #8a3b12; font: 600 12px/18px var(--font-app-body), sans-serif; text-align: start; cursor: pointer; }
+.trailing button.today { min-height: 44px; padding: 0 16px; border-radius: 999px; background: #fff; font-weight: 600; }
+:global(.dark) .holiday { background: #2b4a40; color: #ffd9c2; }
+:global(.dark) .trailing button.today { background: #2b4a40; }
 .pending { display: inline-block; width: 1.4em; border-radius: 4px; background: currentColor; opacity: .14; }
 :global(.dark) .banner { background: #193b32; color: #ebfaf4; --banner-link: #a4d5ff; }
 @media (max-width: 540px) {

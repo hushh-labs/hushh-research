@@ -497,9 +497,7 @@ vi.mock("@/lib/one-location/service", () => ({
     createCircleInvite: mockCreateCircleInvite,
     revokePublicInvite: mockRevokePublicInvite,
     revokeCircleInvite: vi.fn(),
-    // Named-circle surface: the mandatory onboarding invite screen
-    // find-or-creates the user's first owned Circle and issues its
-    // member-visible invite code before the people step opens.
+    // Provisioning a code requires an explicit action in the invite screen.
     listCircles: mockListCircles,
     getCircle: mockGetCircle,
     getCircleOverview: mockGetCircle,
@@ -656,6 +654,8 @@ vi.mock("sonner", () => {
   };
 });
 
+import { LocationAccountSettingsResource, normalizeLocationAccountSettings } from "@/lib/location/account-settings";
+import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationAgentPage } from "@/app/one/location/page";
 import { prepareLocalOnboardingAction, resolveLocalOnboardingHandler } from "@/lib/agent/local-onboarding-actions";
 import { CONSENT_STATE_CHANGED_EVENT } from "@/lib/consent/consent-events";
@@ -863,13 +863,14 @@ function locationFinishButton() {
 }
 
 async function reachLocationOnboardingFinalStep() {
-  await openLocationPermissionsStep();
   await expectLocationInviteStep();
   expect(await locationFinishButton()).toBeEnabled();
 }
 
-async function leaveLocationFeatureStep() {
-  await openLocationPermissionsStep();
+// Tests for optional contacts and completion resume their own screen.
+// Deferring the place now exits onboarding, so it cannot prepare this fixture.
+function resumeReadyScreen(mode: "setup" | "workspace" = "workspace") {
+  window.sessionStorage.setItem(`one_location_onboarding_progress_v1:${mode}:user_a`, "ready");
 }
 
 async function openReadyContactsPanel() {
@@ -955,7 +956,9 @@ async function skipLocationEntryFlow(options: { expectMain?: boolean } = {}) {
   // helper's job is "get past the entry flow", which is already true.
   const onboardingShowing = screen.queryByTestId("one-location-onboarding");
   if (onboardingShowing) {
-    await finishLocationOnboarding();
+    const later = await screen.findByRole("button", { name: "Set up later" });
+    await waitFor(() => expect(later).toBeEnabled());
+    fireEvent.click(later);
   }
 
   // Completion settles asynchronously now that it is driven by a press rather
@@ -973,10 +976,6 @@ async function skipLocationEntryFlow(options: { expectMain?: boolean } = {}) {
     ).toBeTruthy();
   }
 
-  // Tests after this helper exercise workspace actions. Ignore the deliberate
-  // onboarding picker capture so their assertions count only the action under
-  // test (share, request, Nearby, emergency, and public-link flows).
-  mockCaptureCurrentPosition.mockClear();
 }
 
 function mockLocationSearchParams(query: string) {
@@ -989,8 +988,7 @@ function mockLocationSearchParams(query: string) {
 /**
  * Hold the next device fix open and hand back its release. Lets a test assert
  * what the UI does DURING the capture — the window the Location switch used to
- * spend frozen. Call it after `skipLocationEntryFlow`, which needs a real fix
- * of its own to get through the entry picker.
+ * spend frozen. Install it just before the action under test.
  */
 function holdNextCapture(): () => void {
   let release: (() => void) | null = null;
@@ -1011,14 +1009,6 @@ function holdNextCapture(): () => void {
     if (!release) throw new Error("No capture was in flight to release.");
     release();
   };
-}
-
-async function openLocationPermissionsStep() {
-  await openLocationFeatureStep();
-  const later = await screen.findByRole("button", { name: "Set up later" });
-  await waitFor(() => expect(later).toBeEnabled());
-  fireEvent.click(later);
-  await expectLocationInviteStep();
 }
 
 async function switchLocationTab(
@@ -1156,6 +1146,9 @@ describe("OneLocationAgentPage", () => {
     Element.prototype.scrollIntoView = vi.fn();
     window.localStorage.clear();
     window.sessionStorage.clear();
+    LocationAccountSettingsResource.__resetForTests();
+    // Existing workspace fixtures model a user with active grants and shares.
+    LocationAccountSettingsResource.write("user_a", normalizeLocationAccountSettings({ sharing_state: "on" }));
     const { clearSosIncident } = await import("@/lib/one-location/sos-incident");
     clearSosIncident();
     // Most page-flow tests are not about the optional saved-place prompt.
@@ -3233,7 +3226,7 @@ describe("OneLocationAgentPage", () => {
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
 
-    // Held open only from here: entry onboarding needs a real capture first.
+    // Hold only the explicit action under test.
     const releaseFix = holdNextCapture();
     fireEvent.click(
       await screen.findByRole("switch", { name: "Turn location on" }),
@@ -5350,6 +5343,36 @@ describe("OneLocationAgentPage", () => {
     expect(mockReverseGeocode).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["defer", "complete"] as const)(
+    "keeps first-use Location inert through %s and lands in the workspace",
+    async (action) => {
+      LocationAccountSettingsResource.write("user_a", normalizeLocationAccountSettings({ sharing_state: "unset" }));
+      mockGetState.mockResolvedValue({ ...locationState(), ownerGrants: [], receivedGrants: [] });
+      const expectNoEffects = () => {
+        for (const effect of [
+          mockRequestLocationPermission, mockCaptureCurrentPosition, mockBusEnsure,
+          mockSyncCurrentUser, mockBootstrapKey, mockEnsureKey, mockRegisterKey, mockEnsureSmsSystemCircle,
+          OneLocationService.createNamedCircle, OneLocationService.createNamedCircleInviteCode,
+          mockCreateCircleInvite, mockCreateGrant, mockUpdateLocationAccountSettings,
+        ]) expect(effect).not.toHaveBeenCalled();
+      };
+      if (action === "complete") resumeReadyScreen();
+      render(<OneLocationAgentPage />);
+      const control = await screen.findByRole("button", {
+        name: action === "defer" ? "Set up later" : "Open One Location",
+      });
+      await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 0)); });
+      expectNoEffects();
+      fireEvent.click(control);
+      expect(await screen.findByRole("button", { name: "People" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Links" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Now" })).toBeVisible();
+      expect(screen.queryByTestId("one-location-onboarding")).toBeNull();
+      expect(window.localStorage.getItem("one_location_onboarding_v2:user_a")).toBe("1");
+      expectNoEffects();
+    },
+  );
+
   it("leaves setup through the shared top-shell back resolver, not browser history, without marking onboarding complete or skipped", async () => {
     // Was router.back(): WKWebView has no native history stack for Next
     // routes (lib/navigation/top-shell-back.ts), so leaving the onboarding
@@ -5363,6 +5386,7 @@ describe("OneLocationAgentPage", () => {
       onNavigationRequest,
     );
 
+    resumeReadyScreen("setup");
     render(
       <OneLocationAgentPage
         mode="setup"
@@ -5371,15 +5395,7 @@ describe("OneLocationAgentPage", () => {
       />,
     );
 
-    expect(
-      await screen.findByRole("heading", {
-        level: 1,
-        name: "Save your first place",
-      }),
-    ).toBeTruthy();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Set up later" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Set up later" }));
-    expect(await screen.findByTestId("one-location-onboarding-ready")).toBeTruthy();
+    await expectLocationInviteStep();
     fireEvent.click(screen.getByRole("button", { name: "Go back" }));
     expect(screen.getByTestId("one-location-onboarding-features")).toBeTruthy();
     expect(onNavigationRequest).not.toHaveBeenCalled();
@@ -5403,8 +5419,10 @@ describe("OneLocationAgentPage", () => {
   it.each(["setup", "workspace"] as const)(
     "resumes the invite step after auth validation and route remount in %s",
     async (mode) => {
+      resumeReadyScreen(mode);
       const page = render(<OneLocationAgentPage mode={mode} />);
       await reachLocationOnboardingFinalStep();
+      fireEvent.click(screen.getByRole("button", { name: "Get circle code" }));
       fireEvent.click(
         await screen.findByRole("button", { name: "Share", exact: true }),
       );
@@ -5447,6 +5465,7 @@ describe("OneLocationAgentPage", () => {
   );
 
   it("retains the invite checkpoint when setup completion fails", async () => {
+    resumeReadyScreen("setup");
     const onSetupComplete = vi.fn().mockRejectedValue(new Error("Try again"));
     const page = render(
       <OneLocationAgentPage mode="setup" onSetupComplete={onSetupComplete} />,
@@ -5462,6 +5481,7 @@ describe("OneLocationAgentPage", () => {
   });
 
   it("does not replay Location onboarding after setup completes into the workspace", async () => {
+    resumeReadyScreen("setup");
     const onSetupComplete = vi.fn();
     const setup = render(
       <OneLocationAgentPage mode="setup" onSetupComplete={onSetupComplete} />,
@@ -5494,6 +5514,7 @@ describe("OneLocationAgentPage", () => {
   });
 
   it("keeps Location setup inert while durable completion is settling", async () => {
+    resumeReadyScreen("setup");
     let resolveCompletion: (() => void) | undefined;
     const onSetupComplete = vi.fn(
       () =>
@@ -5520,6 +5541,7 @@ describe("OneLocationAgentPage", () => {
   });
 
   it("never makes a location grant a condition of finishing the introduction", async () => {
+    resumeReadyScreen("setup");
     const onSetupComplete = vi.fn();
     mockGetPermissionState.mockResolvedValue({ state: "denied", precise: null, background: "foreground-only", locationServicesEnabled: true });
     render(<OneLocationAgentPage mode="setup" onSetupComplete={onSetupComplete} />);
@@ -5531,16 +5553,17 @@ describe("OneLocationAgentPage", () => {
     expect(mockStageSavedLocation).not.toHaveBeenCalled();
   });
 
-  it("defers saving and goes to Build your circle without a third screen", async () => {
-    mockGetPermissionState.mockResolvedValue({ state: "granted", precise: null, background: "foreground-only", locationServicesEnabled: true });
-    render(<OneLocationAgentPage mode="setup" />);
+  it("routes setup deferral to the wizard without saving or preparing a Circle", async () => {
+    const onSetupSkip = vi.fn();
+    const onSetupComplete = vi.fn();
+    render(<OneLocationAgentPage mode="setup" onSetupSkip={onSetupSkip} onSetupComplete={onSetupComplete} />);
     await openLocationFeatureStep();
-    await screen.findByLabelText("Mock location picker");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Set up later" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Set up later" }));
-    await expectLocationInviteStep();
-    expect(screen.queryByTestId("one-location-onboarding-save-place-surface")).toBeNull();
-    await waitFor(() => expect(screen.queryByTestId("save-location-modal")).toBeNull());
+    await waitFor(() => expect(onSetupSkip).toHaveBeenCalledOnce());
+    expect(onSetupComplete).not.toHaveBeenCalled();
+    expect(mockCaptureCurrentPosition).not.toHaveBeenCalled();
+    expect(OneLocationService.createNamedCircle).not.toHaveBeenCalled();
+    expect(OneLocationService.createNamedCircleInviteCode).not.toHaveBeenCalled();
     expect(mockStageSavedLocation).not.toHaveBeenCalled();
   });
 
@@ -5555,10 +5578,7 @@ describe("OneLocationAgentPage", () => {
     expect(screen.queryByText("Workspace state unavailable")).toBeNull();
   });
 
-  it.each([
-    ["LocationPermissionDeniedError", false],
-    ["TimeoutError", true],
-  ] as const)("handles %s during passive setup capture with a prior point", async (name, reuse) => {
+  it.each(["LocationPermissionDeniedError", "TimeoutError"] as const)("does not reuse stale coordinates after explicit capture fails with %s", async (name) => {
     const { writeLocationWorkspaceMemory } = await import("@/lib/one-location/location-workspace-memory");
     const onboarding = await import("@/components/one-location/onboarding/one-location-onboarding-flow");
     const point = { latitude: 12, longitude: 34, capturedAt: new Date().toISOString(), sourcePlatform: "web" as const };
@@ -5566,7 +5586,7 @@ describe("OneLocationAgentPage", () => {
     mockGetPermissionState.mockResolvedValue({ state: "prompt", precise: null, background: "foreground-only", locationServicesEnabled: true });
     mockCaptureCurrentPosition.mockRejectedValue(Object.assign(new Error("Capture failed"), { name }));
 
-    // Drive the page callback directly so no child retry can mask a failed entry.
+    // Exercise the page callback independently of the screen retry control.
     const flow = vi.spyOn(onboarding, "OneLocationOnboardingFlow").mockImplementation(() => <></>);
     try {
       render(<OneLocationAgentPage mode="setup" />);
@@ -5574,24 +5594,19 @@ describe("OneLocationAgentPage", () => {
       const prepare = flow.mock.lastCall![0].onPrepareLocation!;
       flow.mockClear();
       let accepted: boolean | undefined;
-      await act(async () => { accepted = await prepare("entry"); });
+      await act(async () => { accepted = await prepare("retry"); });
       expect(mockCaptureCurrentPosition).toHaveBeenCalled();
-      expect(accepted).toBe(reuse);
+      expect(accepted).toBe(false);
       const previews = flow.mock.calls.flatMap(([props]) => props.place?.mapInitial ?? []);
-      if (reuse) {
-        expect(previews).toContainEqual(expect.objectContaining(point));
-        expect(mockReverseGeocode).toHaveBeenCalledTimes(1);
-        expect(mockReverseGeocode).toHaveBeenCalledWith(expect.objectContaining({ lat: 12, lng: 34 }));
-      } else {
-        expect(previews).toHaveLength(0);
-        expect(mockReverseGeocode).not.toHaveBeenCalled();
-      }
+      expect(previews).toHaveLength(0);
+      expect(mockReverseGeocode).not.toHaveBeenCalled();
     } finally {
       flow.mockRestore();
     }
   });
 
   it("keeps pre-vault setup from staging a place the person did not save", async () => {
+    resumeReadyScreen("setup");
     mockUseVault.mockReturnValue({ isVaultUnlocked: false, vaultKey: null, vaultOwnerToken: null });
     render(<OneLocationAgentPage mode="setup" />);
     await reachLocationOnboardingFinalStep();
@@ -5600,28 +5615,30 @@ describe("OneLocationAgentPage", () => {
     expect(mockStageSavedLocation).not.toHaveBeenCalled();
   });
 
-  it("captures the finale point before the vault exists without staging a saved place", async () => {
+  it("captures a point only after Use my location before vault setup without staging a saved place", async () => {
     mockUseVault.mockReturnValue({ isVaultUnlocked: false, vaultKey: null, vaultOwnerToken: null });
     render(<OneLocationAgentPage mode="setup" />);
     await openLocationFeatureStep();
+    expect(mockCaptureCurrentPosition).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Use my location" }));
     await screen.findByLabelText("Mock location picker");
     await waitFor(() => expect(screen.getByRole("button", { name: "Set up later" })).toBeEnabled());
     expect(screen.getByLabelText("Mock location picker")).toHaveAttribute("data-initial-point", "28.6139,77.209");
-    fireEvent.click(screen.getByRole("button", { name: "Set up later" }));
-    await expectLocationInviteStep();
+
     expect(mockCaptureCurrentPosition).toHaveBeenCalled();
-    expect(screen.getByTestId("onboarding-live-map")).toHaveAttribute("data-map-point", "ready");
+    expect(mockUpdateLocationAccountSettings).not.toHaveBeenCalled();
     expect(mockStageSavedLocation).not.toHaveBeenCalled();
     expect(mockAddSavedLocation).not.toHaveBeenCalled();
   });
 
-  it.each(["denied", "services-off"] as const)("recovers the setup point automatically after Settings fixes %s", async (blocked) => {
+  it.each(["denied", "services-off"] as const)("requires a retry tap even after Settings fixes %s", async (blocked) => {
     mockUseVault.mockReturnValue({ isVaultUnlocked: false, vaultKey: null, vaultOwnerToken: null });
     mockGetPermissionState.mockResolvedValue({ state: blocked === "denied" ? "denied" : "granted", precise: null, background: "foreground-only", locationServicesEnabled: blocked !== "services-off" });
     mockCaptureCurrentPosition.mockRejectedValue(Object.assign(new Error("Location permission denied"), { code: 1 }));
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     try {
       render(<OneLocationAgentPage mode="setup" />);
+      fireEvent.click(await screen.findByRole("button", { name: "Use my location" }));
       await screen.findByText(/Couldn't find your location/);
       const initialCaptures = mockCaptureCurrentPosition.mock.calls.length;
       let finishCapture!: (point: { latitude: number; longitude: number; accuracyM: number; capturedAt: string; sourcePlatform: string }) => void;
@@ -5631,6 +5648,8 @@ describe("OneLocationAgentPage", () => {
         window.dispatchEvent(new Event("focus"));
         window.dispatchEvent(new Event("focus"));
       });
+      expect(mockCaptureCurrentPosition).toHaveBeenCalledTimes(initialCaptures);
+      fireEvent.click(screen.getByRole("button", { name: "Retry location capture" }));
       await waitFor(() => expect(mockCaptureCurrentPosition).toHaveBeenCalledTimes(initialCaptures + 1));
       expect(screen.getByRole("button", { name: /Finding location/ })).toBeDisabled();
       expect(screen.queryByText(/Couldn't find your location/)).toBeNull();
@@ -5801,7 +5820,7 @@ describe("OneLocationAgentPage", () => {
     const capture = new Promise((_, reject) => { rejectCapture = reject; });
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
-    // Held only now: onboarding's foreground-location attempt has settled.
+    // Hold only the explicit action under test.
     mockCaptureCurrentPosition.mockReturnValue(capture);
     await screen.findByRole("button", { name: "Save a place" });
     fireEvent.click(screen.getByRole("switch", { name: "Turn location on" }));
@@ -6808,6 +6827,7 @@ describe("OneLocationAgentPage", () => {
   });
 
   it("creates one encrypted share without exposing phone-derived labels", async () => {
+    LocationAccountSettingsResource.write("user_a", normalizeLocationAccountSettings({ sharing_state: "unset" }));
     mockGetState.mockResolvedValue({
       ...locationState(),
       ownerGrants: [],
@@ -6818,9 +6838,13 @@ describe("OneLocationAgentPage", () => {
 
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
     await openShareConfirmStep();
+    expect(mockUpdateLocationAccountSettings).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /Start sharing/i }));
 
     await waitFor(() => expect(mockCreateGrant).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockUpdateLocationAccountSettings).toHaveBeenCalledWith(
+      "vault-token", expect.objectContaining({ sharingState: "on" }),
+    ));
     expect(mockCreateGrant).toHaveBeenCalledWith({
       vaultOwnerToken: "vault-token",
       recipientUserId: "user_b",
@@ -8441,6 +8465,7 @@ describe("OneLocationAgentPage", () => {
     function Gate({ blocked = false }: { blocked?: boolean }) {
       return <ContactInvitationSessionProvider>{blocked ? <p>Checking session</p> : <OneLocationAgentPage />}</ContactInvitationSessionProvider>;
     }
+    if (entry === "onboarding") resumeReadyScreen();
     const view = render(<Gate />);
     if (entry === "people") {
       await skipLocationEntryFlow();
@@ -8449,7 +8474,7 @@ describe("OneLocationAgentPage", () => {
         await screen.findByRole("button", { name: /^Find contacts$/i }),
       );
     } else {
-      await leaveLocationFeatureStep();
+      await expectLocationInviteStep();
       const panel = await openReadyContactsPanel();
       fireEvent.click(within(panel).getByRole("button", { name: "Check my contacts" }));
     }
@@ -8563,8 +8588,9 @@ describe("OneLocationAgentPage", () => {
       },
     );
 
+    resumeReadyScreen();
     render(<OneLocationAgentPage />);
-    await leaveLocationFeatureStep();
+    await expectLocationInviteStep();
     const contactsPanel = await openReadyContactsPanel();
     fireEvent.click(
       within(contactsPanel).getByRole("button", {
@@ -8995,9 +9021,8 @@ describe("OneLocationAgentPage", () => {
       configurable: true,
     });
     try {
+      resumeReadyScreen();
       render(<OneLocationAgentPage />);
-      await leaveLocationFeatureStep();
-
       await expectLocationInviteStep();
       const disclosure = screen.getByRole("button", { name: "Find contacts" });
       expect(disclosure).toHaveAttribute("aria-expanded", "false");
@@ -9012,8 +9037,9 @@ describe("OneLocationAgentPage", () => {
   it("gates Location onboarding before Google or device contact access", async () => {
     mockGoogleAvailability = () => "connectable";
     mockRequestContactCheck.mockReturnValue(false);
+    resumeReadyScreen();
     render(<OneLocationAgentPage />);
-    await leaveLocationFeatureStep();
+    await expectLocationInviteStep();
 
     const contactsPanel = await openReadyContactsPanel();
     const checkContacts = within(contactsPanel).getByRole("button", {
@@ -9030,9 +9056,8 @@ describe("OneLocationAgentPage", () => {
   it("omits the contact disclosure when no contact source is available", async () => {
     // jsdom is that browser, and so is every desktop Chrome and Safari. The
     // step used to render here as an apology over an empty panel.
+    resumeReadyScreen();
     render(<OneLocationAgentPage />);
-    await leaveLocationFeatureStep();
-
     await expectLocationInviteStep();
     expect(screen.queryByTestId("onboarding-contacts-disclosure")).toBeNull();
   });
@@ -9080,11 +9105,12 @@ describe("OneLocationAgentPage", () => {
       },
     );
 
+    resumeReadyScreen();
     render(<OneLocationAgentPage />);
     await waitFor(() =>
       expect(mockPreloadGoogleContactsAuth).toHaveBeenCalledTimes(1),
     );
-    await leaveLocationFeatureStep();
+    await expectLocationInviteStep();
 
     const contactsPanel = await openReadyContactsPanel();
     const connect = within(contactsPanel).getByRole("button", {
@@ -9119,8 +9145,9 @@ describe("OneLocationAgentPage", () => {
     cancelled.name = "AbortError";
     mockRequestGoogleContactsToken.mockRejectedValueOnce(cancelled);
 
+    resumeReadyScreen();
     render(<OneLocationAgentPage />);
-    await leaveLocationFeatureStep();
+    await expectLocationInviteStep();
     const contactsPanel = await openReadyContactsPanel();
     fireEvent.click(
       within(contactsPanel).getByRole("button", { name: "Check my contacts" }),
@@ -9146,8 +9173,9 @@ describe("OneLocationAgentPage", () => {
       )
       .mockResolvedValueOnce("google-token");
 
+    resumeReadyScreen();
     render(<OneLocationAgentPage />);
-    await leaveLocationFeatureStep();
+    await expectLocationInviteStep();
     const contactsPanel = await openReadyContactsPanel();
     fireEvent.click(
       within(contactsPanel).getByRole("button", { name: "Check my contacts" }),
@@ -9190,8 +9218,9 @@ describe("OneLocationAgentPage", () => {
       .mockResolvedValueOnce(emptyGoogleRead())
       .mockResolvedValueOnce(emptyGoogleRead());
 
+    resumeReadyScreen();
     render(<OneLocationAgentPage />);
-    await leaveLocationFeatureStep();
+    await expectLocationInviteStep();
     const contactsPanel = await openReadyContactsPanel();
     fireEvent.click(
       within(contactsPanel).getByRole("button", { name: "Check my contacts" }),
@@ -9240,8 +9269,9 @@ describe("OneLocationAgentPage", () => {
         }),
     );
 
+    resumeReadyScreen();
     render(<OneLocationAgentPage />);
-    await leaveLocationFeatureStep();
+    await expectLocationInviteStep();
     const contactsPanel = await openReadyContactsPanel();
     fireEvent.click(
       within(contactsPanel).getByRole("button", { name: "Check my contacts" }),
@@ -9272,8 +9302,9 @@ describe("OneLocationAgentPage", () => {
         partial: true,
       }),
     );
+    resumeReadyScreen();
     render(<OneLocationAgentPage />);
-    await leaveLocationFeatureStep();
+    await expectLocationInviteStep();
     const contactsPanel = await openReadyContactsPanel();
     fireEvent.click(
       within(contactsPanel).getByRole("button", { name: "Check my contacts" }),
@@ -9346,8 +9377,9 @@ describe("OneLocationAgentPage", () => {
           }),
         );
       try {
+        resumeReadyScreen();
         render(<OneLocationAgentPage />);
-        await leaveLocationFeatureStep();
+        await expectLocationInviteStep();
         const contactsPanel = await openReadyContactsPanel();
         fireEvent.click(
           within(contactsPanel).getByRole("button", {

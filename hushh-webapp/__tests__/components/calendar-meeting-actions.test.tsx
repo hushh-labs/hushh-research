@@ -1,0 +1,366 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  privateOwner: false,
+  reviewRsvp: vi.fn(), confirmRsvp: vi.fn(), executeProposal: vi.fn(), reviewBoardBooking: vi.fn(),
+  prepare: vi.fn(), send: vi.fn(), sendStatus: vi.fn(), podRequest: vi.fn(), mailAccounts: vi.fn(), mailbox: vi.fn(),
+  unlocked: true,
+}));
+
+vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner" }) }));
+vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ isVaultUnlocked: mocks.unlocked }) }));
+
+vi.mock("@/lib/one/connector-custody", () => ({ ownerUsesPrivateConnectorCustody: async () => mocks.privateOwner }));
+vi.mock("@/lib/calendar/calendar-board-booking", () => ({ reviewBoardBooking: mocks.reviewBoardBooking }));
+vi.mock("@/lib/services/google-calendar-service", () => ({
+  GoogleCalendarService: { reviewRsvp: mocks.reviewRsvp, confirmRsvp: mocks.confirmRsvp, executeProposal: mocks.executeProposal },
+}));
+vi.mock("@/lib/services/email-delivery-service", () => ({
+  EmailDeliveryError: class EmailDeliveryError extends Error {
+    constructor(message: string, readonly status: number, readonly code: string | null = null) { super(message); }
+  },
+  EmailDeliveryService: { prepare: mocks.prepare, send: mocks.send, sendStatus: mocks.sendStatus },
+}));
+vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: mocks.podRequest } }));
+vi.mock("@/lib/services/private-google-connections", () => ({ privateMailAccounts: mocks.mailAccounts }));
+vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { account: mocks.mailbox } }));
+
+import { EmailDeliveryError } from "@/lib/services/email-delivery-service";
+import { CalendarMeetingReply } from "@/components/calendar/calendar-meeting-reply";
+import { CalendarOverlapCard, overlapClusters } from "@/components/calendar/calendar-overlap-cards";
+import { CalendarReminderHost } from "@/components/calendar/calendar-reminder-host";
+import { dedupeOccurrences } from "@/lib/calendar/calendar-schedule-model";
+import { noteState, removeMeeting, type MeetingTarget } from "@/lib/calendar/calendar-meeting-reply";
+import { dismissReminder, dueReminder, forgetMeeting, forgetReminders, rememberMeetings, setReminderChoice } from "@/lib/calendar/calendar-reminders";
+import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
+
+const event = (id: string, title: string, start: string, end: string, over: Partial<CalendarEventSummary> = {}): CalendarEventSummary => ({
+  id, title, account_id: "work", account_email: "me@example.com", calendar_id: "primary",
+  start: { dateTime: start }, end: { dateTime: end }, ...over,
+} as CalendarEventSummary);
+
+const target = (meeting: CalendarEventSummary): MeetingTarget => ({
+  userId: "owner", accountId: "work", accountEmail: "me@example.com", event: meeting, date: "2026-12-28", zone: "UTC",
+  getIdToken: async () => "id-token", getVaultOwnerToken: () => "vault-token",
+});
+
+let invite = event("invite", "Design review", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z");
+let run = 0;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.privateOwner = false;
+  // Each test answers a different meeting: a sent note is remembered for the life of the tab.
+  invite = event(`invite-${run += 1}`, "Design review", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z");
+  mocks.reviewRsvp.mockImplementation(async () => ({ review_id: "r", review_token: "t" }));
+  mocks.confirmRsvp.mockImplementation(async () => ({ calendar: mocks.reviewRsvp.mock.calls.at(-1)![0].responseStatus }));
+  mocks.prepare.mockResolvedValue({ actionId: "action", senderToken: "sender" });
+  mocks.send.mockResolvedValue({ outcomeUnknown: false });
+  mocks.unlocked = true;
+});
+afterEach(cleanup);
+
+const reply = (props: Partial<Parameters<typeof CalendarMeetingReply>[0]> = {}) =>
+  <CalendarMeetingReply target={target(invite)} organizerEmail="boss@example.com" current={null} disabled={false} onAnswered={vi.fn()} {...props} />;
+
+describe("Yes, No or Maybe", () => {
+  it("saves the answer at once, offers a note to the organiser, and sends it once with no second question", async () => {
+    const onAnswered = vi.fn();
+    render(reply({ onAnswered }));
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    expect(screen.getByRole("radio", { name: "Yes" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("To: boss@example.com")).toBeInTheDocument();
+    await waitFor(() => expect(onAnswered).toHaveBeenCalledWith("accepted"));
+    expect(mocks.reviewRsvp).toHaveBeenCalledWith(expect.objectContaining({ responseStatus: "accepted", allowChange: true, accountId: "work" }));
+    expect(mocks.send).not.toHaveBeenCalled();
+
+    const send = screen.getByRole("button", { name: "Send" });
+    fireEvent.click(send);
+    fireEvent.click(send);
+    expect(await screen.findByText("Sent")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.prepare).toHaveBeenCalledWith(expect.objectContaining({
+      idempotencyKey: expect.stringMatching(/^calendar-reply-[0-9a-f]{48}$/),
+      draft: expect.objectContaining({ to: "boss@example.com", subject: "Accepted: Design review", body: "Yes, I'll be there. See you then." }),
+    }));
+  });
+
+  it("can be dismissed without sending, and never drafts a note to the owner", async () => {
+    const view = render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "No" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("textbox", { name: "Note to the organiser" })).toBeNull();
+    view.unmount();
+    render(reply({ organizerEmail: "ME@example.com" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Maybe" }));
+    await waitFor(() => expect(mocks.confirmRsvp).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("textbox", { name: "Note to the organiser" })).toBeNull();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("puts the old answer back and offers no note when Calendar refuses", async () => {
+    mocks.confirmRsvp.mockRejectedValue(new Error("Calendar refused that."));
+    render(reply({ current: "accepted" }));
+    fireEvent.click(screen.getByRole("radio", { name: "No" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Calendar refused that.");
+    expect(screen.getByRole("radio", { name: "Yes" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("textbox", { name: "Note to the organiser" })).toBeNull();
+  });
+
+  it("answers through the private agent and sends from the mailbox of the invited account", async () => {
+    mocks.privateOwner = true;
+    mocks.podRequest.mockResolvedValue({ ok: true, json: async () => ({ calendar: "tentative" }) });
+    mocks.mailAccounts.mockResolvedValue([
+      { status: "connected", capabilities: { manage: true }, email: "other@example.com", accountId: "a", credentialId: "c1" },
+      { status: "connected", capabilities: { manage: true }, email: "me@example.com", accountId: "b", credentialId: "c2" },
+    ]);
+    mocks.mailbox.mockResolvedValue({ account: "b", connection: "c2", address: "me@example.com" });
+    render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Maybe" }));
+    await waitFor(() => expect(mocks.podRequest).toHaveBeenCalledWith("actions/calendar/meeting-response", expect.anything()));
+    expect(JSON.parse(mocks.podRequest.mock.calls[0]![1].body)).toEqual({ account_id: "work", time_zone: "UTC", event_ref: invite.id, date: "2026-12-28", response_status: "tentative" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Sent")).toBeInTheDocument();
+    expect(mocks.mailbox).toHaveBeenCalledWith("b", "c2", expect.anything());
+    expect(mocks.prepare).toHaveBeenCalledWith(expect.objectContaining({ draft: expect.objectContaining({ proposalId: expect.stringMatching(/^gmod_/) }) }));
+  });
+
+  it("sends nothing when the connected Gmail is not the address that was invited", async () => {
+    mocks.prepare.mockResolvedValue({ actionId: "action", senderToken: "sender", senderLabel: "other@example.com" });
+    render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Gmail here is other@example.com.");
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("never calls an unconfirmed send Sent, and locks the answers while one is on its way", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.send.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+    expect(screen.getByRole("radio", { name: "No" })).toBeDisabled();
+    await act(async () => { finish({ outcomeUnknown: true }); });
+    expect(screen.getByRole("status")).toHaveTextContent("Not confirmed. Check Sent Mail.");
+    expect(screen.queryByText("Sent")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  });
+
+  it.each([
+    ["an unknown outcome", () => new EmailDeliveryError("Check Sent Mail.", 502, "EMAIL_ACTION_OUTCOME_UNKNOWN")],
+    ["a dropped connection", () => new TypeError("Failed to fetch")],
+  ])("offers no second Send after %s, even when the meeting is reopened", async (_name, failure) => {
+    mocks.send.mockRejectedValue(failure());
+    mocks.sendStatus.mockResolvedValue({ actionId: "action", state: "outcome_unknown" });
+    const view = render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Not confirmed. Check Sent Mail.")).toBeInTheDocument();
+    view.unmount();
+
+    render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    expect(await screen.findByText("Not confirmed. Check Sent Mail.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(mocks.send).toHaveBeenCalledOnce();
+    expect(mocks.sendStatus).toHaveBeenLastCalledWith(expect.objectContaining({ actionId: "action" }));
+  });
+
+  it("offers Send again once the server says the mail never went out", async () => {
+    mocks.send.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    mocks.sendStatus.mockResolvedValue({ actionId: "action", state: "failed" });
+    render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(mocks.sendStatus).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Sending…")).toBeNull());
+    await expect(noteState("owner", invite.id!, "accepted")).resolves.toBeNull();
+  });
+
+  it("keeps the answer and offers to connect Gmail when there is no mailbox for that account", async () => {
+    mocks.privateOwner = true;
+    mocks.podRequest.mockResolvedValue({ ok: true, json: async () => ({ calendar: "accepted" }) });
+    mocks.mailAccounts.mockResolvedValue([]);
+    const onConnectMail = vi.fn(async () => {});
+    render(reply({ onConnectMail }));
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
+    expect(onConnectMail).toHaveBeenCalledOnce();
+    expect(screen.getByRole("radio", { name: "Yes" })).toHaveAttribute("aria-checked", "true");
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("overlaps", () => {
+  const first = event("a", "Planning", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z");
+  const second = event("b", "Client call", "2026-12-28T10:30:00Z", "2026-12-28T11:30:00Z");
+  const third = event("c", "Stand-up", "2026-12-28T14:00:00Z", "2026-12-28T14:30:00Z");
+  const fourth = event("d", "Hiring", "2026-12-28T14:15:00Z", "2026-12-28T15:00:00Z");
+
+  it("makes one group per clash", () => {
+    expect(overlapClusters([first, second, third, fourth]).map(group => group.map(item => item.id))).toEqual([["a", "b"], ["c", "d"]]);
+  });
+
+  it("keeps a meeting with one tap when the other is only declined", async () => {
+    const onKeep = vi.fn(async () => {});
+    render(<CalendarOverlapCard events={[first, second]} zone="UTC" disabled={false} onKeep={onKeep} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep Planning" })); });
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith(first, [second]);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("asks before cancelling the owner's own meeting, and Go back changes nothing", async () => {
+    const hosted = { ...second, can_manage: true };
+    const onKeep = vi.fn(async () => {});
+    render(<CalendarOverlapCard events={[first, hosted]} zone="UTC" disabled={false} onKeep={onKeep} />);
+    fireEvent.click(screen.getByRole("button", { name: "Keep Planning" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be cancelled. Any guests will be told.");
+    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onKeep).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep Planning" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep this one" })); });
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith(first, [hosted]);
+  });
+
+  it("keeps the owner's own meeting with one tap, as nothing of theirs is cancelled", async () => {
+    const hosted = { ...first, can_manage: true };
+    const onKeep = vi.fn(async () => {});
+    render(<CalendarOverlapCard events={[hosted, second]} zone="UTC" disabled={false} onKeep={onKeep} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep Planning" })); });
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith(hosted, [second]);
+  });
+
+  it("names every meeting it will change, and survives a re-read while asking", async () => {
+    const trio = () => [{ ...first }, { ...second, can_manage: true },
+      event("e", "Hiring", "2026-12-28T10:45:00Z", "2026-12-28T11:15:00Z")] as const;
+    const onKeep = vi.fn(async () => {});
+    const view = render(<CalendarOverlapCard events={[...trio()]} zone="UTC" disabled={false} onKeep={onKeep} />);
+    fireEvent.click(screen.getByRole("button", { name: "Keep Planning" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Client call will be cancelled.");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Hiring will be declined.");
+
+    const [kept, mine, theirs] = trio();
+    view.rerender(<CalendarOverlapCard events={[kept, mine, theirs]} zone="UTC" disabled={false} onKeep={onKeep} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep this one" })); });
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith(kept, [mine, theirs]);
+  });
+
+  it("leaves a meeting alone when it only shares the card, not the time", async () => {
+    const early = event("a", "Planning", "2026-12-28T09:00:00Z", "2026-12-28T10:00:00Z");
+    const middle = event("b", "Client call", "2026-12-28T09:45:00Z", "2026-12-28T10:15:00Z");
+    const late = event("c", "Hiring", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z");
+    const onKeep = vi.fn(async () => {});
+    render(<CalendarOverlapCard events={[early, middle, late]} zone="UTC" disabled={false} onKeep={onKeep} canRemove={item => item.id !== "c"} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep Planning" })); });
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith(early, [middle]);
+  });
+
+  it("offers Keep only when the other meeting can be removed", () => {
+    render(<CalendarOverlapCard events={[first, second]} zone="UTC" disabled={false} onKeep={vi.fn()} canRemove={item => item.id === "a"} />);
+    const card = screen.getByRole("heading", { name: "These overlap. Keep one." }).parentElement!;
+    expect(within(card).queryByRole("button", { name: "Keep Planning" })).toBeNull();
+    expect(within(card).getByRole("button", { name: "Keep Client call" })).toBeInTheDocument();
+  });
+
+  it("cancels the owner's own meeting and declines someone else's", async () => {
+    mocks.reviewBoardBooking.mockResolvedValue({ proposal_id: "p" });
+    mocks.executeProposal.mockResolvedValue({ action: "cancel" });
+    await expect(removeMeeting(target({ ...first, can_manage: true }), "Kept another meeting")).resolves.toBe("cancelled");
+    expect(mocks.reviewBoardBooking).toHaveBeenCalledWith(expect.objectContaining({ change: expect.objectContaining({ kind: "cancel", id: "a" }) }));
+    expect(mocks.reviewRsvp).not.toHaveBeenCalled();
+    await expect(removeMeeting(target(second), "Kept another meeting")).resolves.toBe("declined");
+    expect(mocks.reviewRsvp).toHaveBeenCalledWith(expect.objectContaining({ responseStatus: "declined", eventId: "b" }));
+    expect(mocks.executeProposal).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("one meeting on two accounts", () => {
+  it("shows a private agent's two copies once, keeping the one the owner organises", () => {
+    const shared = { occurrence_ref: "f".repeat(64) };
+    const invited = event("a", "Planning", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z", { ...shared, account_id: "home" });
+    const hosted = event("b", "Planning", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z", { ...shared, can_manage: true });
+    expect(dedupeOccurrences([invited, hosted])).toEqual([hosted]);
+    expect(overlapClusters(dedupeOccurrences([invited, hosted]))).toEqual([]);
+  });
+});
+
+describe("locking the vault", () => {
+  it("takes the reminder off the screen and forgets the meetings and sent notes", async () => {
+    render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Sent");
+    await expect(noteState("owner", invite.id!, "accepted")).resolves.toBe("sent");
+
+    const meeting = { key: "work:a", title: "Planning", startAt: Date.now() + 5 * 60_000, joinUrl: null, accountEmail: "me@example.com" };
+    rememberMeetings("owner", [meeting]);
+    const host = render(<CalendarReminderHost />);
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Planning");
+
+    mocks.unlocked = false;
+    host.rerender(<CalendarReminderHost />);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(dueReminder("owner", Date.now())).toBeNull();
+    await expect(noteState("owner", invite.id!, "accepted")).resolves.toBeNull();
+  });
+});
+
+describe("meeting reminders", () => {
+  const start = Date.parse("2026-12-28T10:00:00Z");
+  const meeting = { key: "work:a", title: "Planning", startAt: start, joinUrl: null, accountEmail: "me@example.com" };
+  afterEach(() => forgetReminders());
+
+  it("stops ringing for a meeting that was cancelled or moved, and keeps it through a partial read", () => {
+    const held = { ...meeting, key: ["work", "primary", "a"].join("\u001f") };
+    const day = { start: Date.parse("2026-12-28T00:00:00Z"), end: Date.parse("2026-12-29T00:00:00Z"), listed: new Set<string>() };
+    const due = () => dueReminder("owner", start - 5 * 60_000);
+
+    rememberMeetings("owner", [held]);
+    rememberMeetings("owner", []); // A partial read lists nothing and proves nothing.
+    expect(due()).toEqual(held);
+    rememberMeetings("owner", [], [], day); // A complete day without it: cancelled elsewhere.
+    expect(due()).toBeNull();
+
+    rememberMeetings("owner", [held]);
+    forgetMeeting("owner", "work", "a"); // Cancelled or moved here.
+    expect(due()).toBeNull();
+
+    const moved = { ...held, startAt: start + 3 * 60 * 60_000 };
+    rememberMeetings("owner", [moved], [], { ...day, listed: new Set([moved.key]) });
+    expect(due()).toBeNull();
+    expect(dueReminder("owner", moved.startAt - 5 * 60_000)).toEqual(moved);
+  });
+
+  it("comes due ten minutes before by default, once, and only for its owner", () => {
+    rememberMeetings("owner", [meeting]);
+    expect(dueReminder("owner", start - 11 * 60_000)).toBeNull();
+    expect(dueReminder("owner", start - 10 * 60_000)).toEqual(meeting);
+    expect(dueReminder("someone-else", start - 5 * 60_000)).toBeNull();
+    dismissReminder(meeting);
+    expect(dueReminder("owner", start - 5 * 60_000)).toBeNull();
+  });
+
+  it("follows the chosen lead time, and says nothing when turned off or the meeting is gone", () => {
+    setReminderChoice("owner", meeting, "30");
+    expect(dueReminder("owner", start - 29 * 60_000)).toEqual(meeting);
+    setReminderChoice("owner", meeting, "none");
+    expect(dueReminder("owner", start - 1 * 60_000)).toBeNull();
+    setReminderChoice("owner", meeting, "5");
+    rememberMeetings("owner", [], [meeting.key]);
+    expect(dueReminder("owner", start - 1 * 60_000)).toBeNull();
+  });
+});

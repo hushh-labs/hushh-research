@@ -392,3 +392,49 @@ it("derives All Mail and single mailbox Follow-ups from one read, excluding repl
   expect(selected.tasks.map(row => row.id)).toEqual(["A", "decided-A"]);
   expect(mocks.tasks).toHaveBeenCalledOnce();
 });
+
+it("starts no model scan by itself in a read-only review, and still runs the one the owner asks for", async () => {
+  vi.useFakeTimers();
+  try {
+    localStorage.clear();
+    mocks.brief.mockReset();
+    mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: null});
+    mocks.list.mockReset();
+    mocks.list.mockResolvedValue([{accountId: "R", credentialId: "grant-R", email: "R@example.test", status: "connected", capabilities: {read: true}}]);
+    mocks.tasks.mockResolvedValue({tasks: []});
+    mocks.brief.mockResolvedValue({account: "summary-R", attention: []});
+    function Review() {
+      const session = usePrivateMailSession()!;
+      useMailOnScreen();
+      return <><p>{"updating:" + String(session.briefUpdating) + " error:" + String(session.briefError)}</p>
+        <p>{session.brief?.account}</p><button onClick={session.retryBrief}>Try again</button></>;
+    }
+    const settle = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    window.__HUSHH_NATIVE_TEST__ = { enabled: true, autoReviewerLogin: true, reviewerMutationPolicy: "read_only" };
+    const review = render(<PrivateMailSessionProvider><Review /></PrivateMailSessionProvider>);
+    await settle(10 * 60_000);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await settle(1_000);
+    expect(mocks.brief).not.toHaveBeenCalled();
+    // Nothing is saved on this device, so the screen offers Try again instead of loading forever.
+    expect(screen.getByText("updating:false error:true")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", {name: "Try again"}));
+    await settle(1_000);
+    expect(mocks.brief).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("summary-R")).toBeDefined();
+    await settle(10 * 60_000);
+    expect(mocks.brief).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("updating:false error:false")).toBeDefined();
+    review.unmount();
+
+    window.__HUSHH_NATIVE_TEST__ = undefined;
+    mocks.brief.mockClear();
+    render(<PrivateMailSessionProvider><Review /></PrivateMailSessionProvider>);
+    await settle(1_000);
+    expect(mocks.brief).toHaveBeenCalledTimes(1);
+  } finally {
+    window.__HUSHH_NATIVE_TEST__ = undefined;
+    vi.useRealTimers();
+  }
+});
