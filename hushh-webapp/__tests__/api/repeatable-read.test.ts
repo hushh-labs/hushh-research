@@ -95,7 +95,6 @@ describe("page-load reads bound to a starting instance", () => {
     ["one", "feed/unread-count"],
     ["account", "trusted-devices"],
     ["pkm", "domain-data/user-1/identity"],
-    ["pkm", "metadata/user-1"],
   ])("recovers /api/%s/%s", async (base, path) => {
     const route = base === "one" ? await import("@/app/api/one/[...path]/route")
       : base === "account" ? await import("@/app/api/account/[...path]/route")
@@ -124,6 +123,14 @@ describe("page-load reads bound to a starting instance", () => {
     const route = await import("@/app/api/one/[...path]/route");
     const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => undefined));
     void call(route[method as "GET" | "POST"] as Handler, "one", path, method);
+    await vi.advanceTimersByTimeAsync(REPEAT_READ_AFTER_MS * 5);
+    expect(upstream).toHaveBeenCalledTimes(1);
+  });
+
+  it("never repeats a memory metadata read, which can settle an upgrade", async () => {
+    const { GET } = await import("@/app/api/pkm/[...path]/route");
+    const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => undefined));
+    void call(GET as Handler, "pkm", "metadata/user-1");
     await vi.advanceTimersByTimeAsync(REPEAT_READ_AFTER_MS * 5);
     expect(upstream).toHaveBeenCalledTimes(1);
   });

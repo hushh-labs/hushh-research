@@ -215,7 +215,8 @@ async function proxyPkmRequest(
           : pathStr.startsWith("upgrade/status/")
             ? PKM_UPGRADE_STATUS_PROXY_TIMEOUT_MS
           : PKM_PROXY_TIMEOUT_MS;
-      const repeatable = method === "GET" && /^(?:domain-data|metadata)\//.test(pathStr);
+      // Metadata can also settle an upgrade, so it is not read twice at once.
+      const repeatable = method === "GET" && pathStr.startsWith("domain-data/");
       const attemptFetch = async (): Promise<Response> =>
         (repeatable ? fetchRepeatableRead : fetch)(backendUrl, {
           method,
