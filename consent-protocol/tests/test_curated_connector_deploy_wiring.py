@@ -123,11 +123,13 @@ def test_the_coverage_check_sees_the_generic_binding():
 def test_empty_default_secret_binding_retains_missing_lane_enforcement(
     tmp_path, monkeypatch, capsys
 ):
-    secret = "_DIRECT_MESSAGE_ENCRYPTION_KEY_V1_SECRET"
+    secret = "_HUSHH_TECH_LAUNCH_PEPPER_SECRET"
     assert secret in coverage_check.bound_substitutions()
+    assert "_DIRECT_MESSAGE_ENCRYPTION_KEY_V1_SECRET" in coverage_check.bound_substitutions()
     assert coverage_check.main() == 0
 
     baseline = json.loads(coverage_check.BASELINE.read_text(encoding="utf-8"))
+    assert "_DIRECT_MESSAGE_ENCRYPTION_KEY_V1_SECRET" not in baseline["lanes"]["deploy-dev.yml"]["absent"]
     baseline["lanes"]["deploy-dev.yml"]["absent"].remove(secret)
     baseline["lanes"]["deploy-dev.yml"]["reasons"].pop(secret)
     fixture = tmp_path / "coverage.json"
