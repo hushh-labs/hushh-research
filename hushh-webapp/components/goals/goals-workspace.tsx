@@ -50,7 +50,28 @@ const STATUS_LABEL = { active: "Active", completed: "Completed", archived: "Arch
 const TARGET_DATE_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 
 function targetDateLabel(value: string): string {
-  return "Target " + TARGET_DATE_FORMAT.format(new Date(value + "T12:00:00Z"));
+  const trimmed = value.trim();
+  if (!trimmed) return "Target";
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+    ? new Date(`${trimmed}T12:00:00Z`)
+    : new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return `Target ${trimmed}`;
+  }
+  return "Target " + TARGET_DATE_FORMAT.format(parsed);
+}
+
+function matchesGoalFilter(goal: Goal, query: string, activeZoneFilter: GoalZoneId | "all"): boolean {
+  if (activeZoneFilter !== "all" && goal.zoneId !== activeZoneFilter) {
+    return false;
+  }
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  return (
+    goal.title.toLocaleLowerCase().includes(needle) ||
+    goal.outcome.toLocaleLowerCase().includes(needle) ||
+    (goal.category?.toLocaleLowerCase().includes(needle) ?? false)
+  );
 }
 
 function GoalsShell({ title = "Goals", actions, dataState, children, frame }: {
@@ -925,10 +946,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
           ) : null}
           {(["active", "completed", "archived"] as const).map(status => {
             const matches = goals.filter(
-              goal =>
-                goal.status === status &&
-                (activeZoneFilter === "all" || goal.zoneId === activeZoneFilter) &&
-                goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+              goal => goal.status === status && matchesGoalFilter(goal, query, activeZoneFilter),
             );
             return matches.length ? <section key={status} aria-label={STATUS_LABEL[status]} className="space-y-2">
               <h2 data-one-type-role="label" className="text-one-label font-medium text-muted-foreground">{STATUS_LABEL[status]}</h2>
@@ -943,7 +961,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
               </li>)}</ul>
             </section> : null;
           })}
-          {!goals.some(goal => (activeZoneFilter === "all" || goal.zoneId === activeZoneFilter) && goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ? <HelperText>No goals match your search.</HelperText> : null}
+          {!goals.some(goal => matchesGoalFilter(goal, query, activeZoneFilter)) ? <HelperText>No goals match your search.</HelperText> : null}
         </div>
       ) : workspace && !loadError ? (
         <SurfaceCard className="space-y-1 p-4 sm:p-5">
@@ -996,7 +1014,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     { key: "new", label: "New goal", web: true, enabled: !saving, run: () => openEditor(null) },
   ] }];
   for (const status of ["active", "completed", "archived"] as const) {
-    const matches = goals.filter(goal => goal.status === status && goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+    const matches = goals.filter(goal => goal.status === status && matchesGoalFilter(goal, query, activeZoneFilter));
     if (matches.length) sections.push({ key: status, title: STATUS_LABEL[status], rows: matches.map(goal => ({
       key: `goal:${goal.id}`, label: goal.title, detail: goalProgress(goal, tasksById),
       trailing: goal.targetDate ? targetDateLabel(goal.targetDate) : undefined,
