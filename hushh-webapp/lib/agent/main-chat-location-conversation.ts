@@ -779,12 +779,24 @@ export function locationReviewText(plans: readonly MainLocationPlan[], targets: 
   return terms.every(Boolean) ? [...terms, decisionLine].join("\n") : "";
 }
 
+export const locationAudienceNames = (proposal: MainLocationProposal) =>
+  [...(proposal.people ?? []), ...(proposal.circles ?? [])];
+
+/** "Family" and "Family circle" are one name. */
+export const sameLocationAudienceName = (left: string, right: string) =>
+  circleName(canonicalName(left)) === circleName(canonicalName(right));
+
+export const namesLocationAudience = (proposal: MainLocationProposal, name: string) =>
+  locationAudienceNames(proposal).some((item) => sameLocationAudienceName(item, name));
+
 /**
  * Normalize compound Location proposal queues containing both a share
  * (`share_live`/`share_private`) and a reciprocal `ask` regardless of order
  * (for example `[ask, nearby_check_in, share_live]`). Places share primary,
- * pairs `ask` directly behind it (inheriting the share duration if `ask`
- * omitted an explicit duration), and preserves any remaining clauses in order.
+ * pairs `ask` directly behind it, and preserves any remaining clauses in order.
+ * A time said once covers both halves: `ask` takes the share's, and the share
+ * takes the request's only when both are for the same people. The share still
+ * shows that time for review and starts only from the owner's tap.
  */
 export function normalizeCompoundLocationProposals(
   queue: readonly MainLocationProposal[],
@@ -807,6 +819,16 @@ export function normalizeCompoundLocationProposals(
   const normalizedAsk: MainLocationProposal = shouldInheritDuration
     ? { ...rawAsk, durationHours: share.durationHours }
     : rawAsk;
+  const shareHasNoTime = share.durationHours == null && !share.durationMode && !share.shareMode &&
+    !share.startsAt && !share.endsAt;
+  const requested = locationAudienceNames(rawAsk);
+  const shared = locationAudienceNames(share);
+  const samePeople = !requested.length || (requested.length === shared.length &&
+    requested.every((name) => namesLocationAudience(share, name)));
+  const normalizedShare: MainLocationProposal =
+    shareHasNoTime && samePeople && typeof rawAsk.durationHours === "number" && rawAsk.durationHours > 0
+      ? { ...share, durationHours: rawAsk.durationHours }
+      : share;
   const rest = queue.filter((_, idx) => idx !== shareIdx && idx !== askIdx);
-  return [share, normalizedAsk, ...rest];
+  return [normalizedShare, normalizedAsk, ...rest];
 }

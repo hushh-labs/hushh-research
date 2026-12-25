@@ -209,4 +209,18 @@ describe("main-chat-location-conversation natural phrase parsing", () => {
     expect(preserved.map((item) => item.action)).toEqual(["share_live", "ask"]);
     expect(preserved[1]?.durationHours).toBe(2);
   });
+
+  it.each([
+    ["the same person", { people: ["Ankit"] }, {}, 1],
+    ["no name on the request", {}, {}, 1],
+    ["someone else", { people: ["Priya"] }, {}, undefined],
+    ["a share that already has an end", { people: ["Ankit"] }, { endsAt: "2090-01-01T12:00:00Z" }, undefined],
+    ["a share that runs until stopped", { people: ["Ankit"] }, { durationMode: "until_stopped" as const }, undefined],
+  ])("gives the share the request's hour only for the same people: %s", (_case, asked, terms, hours) => {
+    const [share] = normalizeCompoundLocationProposals([
+      { id: "share", action: "share_live", people: ["Ankit"], ...terms },
+      { id: "ask", action: "ask", durationHours: 1, ...asked },
+    ]);
+    expect(share?.durationHours).toBe(hours);
+  });
 });
