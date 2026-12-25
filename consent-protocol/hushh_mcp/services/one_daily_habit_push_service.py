@@ -491,9 +491,9 @@ async def _claim_proactive_push_outbox(
         INSERT INTO one_proactive_push_outbox (
             user_id, subagent_key, trigger_key, tier, priority, dedup_key,
             deep_link, title_safe, body_safe, notification_tag, daypart_slot,
-            due_at, expires_at, state, updated_at
+            due_at, expires_at, state, created_at, updated_at
         ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'pending', NOW()
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'pending', $12, NOW()
         )
         ON CONFLICT (user_id, dedup_key)
           WHERE state IN ('pending', 'sending', 'sent', 'suppressed')
