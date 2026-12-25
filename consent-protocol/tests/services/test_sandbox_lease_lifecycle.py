@@ -298,6 +298,13 @@ async def test_failed_claim_rollback_is_retried_before_another_admission(monkeyp
 # Per-owner bulkhead and background admission (#9744 decision record, rules 1 and 2).
 _CHAT = "api/one/pod/agent-chat"
 _READINESS = "api/one/pod/live/readiness"
+_READ_ONLY_GOOGLE = (
+    "calendar/events",
+    "calendar/schedule/today",
+    "calendar/schedule/availability",
+    "gmail/followups/account",
+    "gmail/followups/inbox",
+)
 
 
 def _auth(owner: str) -> dict[str, str]:
@@ -591,10 +598,12 @@ async def test_background_read_on_a_stopped_agent_never_claims(monkeypatch):
             assert response.headers["x-hussh-pod-state"] == "waking"
             assert int(response.headers["retry-after"]) > 0
             assert response.json()["code"] == edge.SANDBOX_NOT_RUNNING_CODE
-        brief = await client.post(
-            "/u/alice/api/one/pod/gmail/followups/brief", headers=_auth("alice"), content=b"{}"
-        )
-        assert brief.json()["code"] == edge.SANDBOX_NOT_RUNNING_CODE
+        for path in ("gmail/followups/brief", *(f"read-only/{p}" for p in _READ_ONLY_GOOGLE)):
+            response = await client.post(
+                f"/u/alice/api/one/pod/{path}", headers=_auth("alice"), content=b"{}"
+            )
+            assert response.status_code == 503, path
+            assert response.json()["code"] == edge.SANDBOX_NOT_RUNNING_CODE
     claim.assert_not_awaited()
     send.assert_not_awaited()
     assert not manager.claim_client.active_claims
@@ -649,6 +658,17 @@ async def test_background_read_on_a_running_agent_does_not_keep_it_awake(monkeyp
         assert lease.active_http_count == 0
         # Background reads get a short upstream deadline; chat keeps the stream deadline.
         assert seen[-1].extensions["timeout"]["read"] == edge.BACKGROUND_READ_TIMEOUT_S
+        for path, deadline in (
+            ("read-only/gmail/followups/inbox", edge.BACKGROUND_READ_TIMEOUT_S),
+            ("gmail/followups/brief", manager.proxy_read_timeout_s),
+        ):
+            response = await client.post(
+                f"/u/alice/api/one/pod/{path}", headers=_auth("alice"), content=b"{}"
+            )
+            assert response.status_code == 200
+            assert seen[-1].url.path == f"/api/one/pod/{path}"
+            assert seen[-1].extensions["timeout"]["read"] == deadline
+            assert lease.last_activity_s == 400.0
         # With nothing in flight, the idle reaper may now retire it.
         assert await manager.reap_idle_leases() == ["alice"]
         manager._leases["alice"] = lease
@@ -672,6 +692,11 @@ async def test_background_read_on_a_running_agent_does_not_keep_it_awake(monkeyp
         ("GET", "api/one/pod/connectors/custom", False),
         ("POST", "api/one/pod/gmail/followups/brief", True),
         ("POST", "api/one/pod/gmail/followups/draft", False),
+        *(("POST", f"api/one/pod/{p}", False) for p in _READ_ONLY_GOOGLE),
+        ("GET", "api/one/pod/read-only/calendar/events", False),
+        ("POST", "api/one/pod/read-only/calendar/schedule/event", False),
+        ("POST", "api/one/pod/read-only/gmail/followups/draft", False),
+        ("POST", "api/one/pod/read-only/gmail/followups/inbox/extra", False),
         ("POST", "api/one/pod/agent-chat", False),
         ("GET", "health", False),
         ("POST", "api/one/pod/tasks/worker", False),

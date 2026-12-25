@@ -453,6 +453,11 @@ OWNER_REACHABLE_PATHS = frozenset(
         # Bounded To-do metadata; the routes still require an owner app session,
         # pkm.read and the current local Google grant (test_pod_todo_sources.py).
         "/api/one/pod/calendar/events",
+        "/api/one/pod/read-only/calendar/events",
+        "/api/one/pod/read-only/calendar/schedule/today",
+        "/api/one/pod/read-only/calendar/schedule/availability",
+        "/api/one/pod/read-only/gmail/followups/account",
+        "/api/one/pod/read-only/gmail/followups/inbox",
         "/api/one/pod/calendar/schedule/today",
         "/api/one/pod/calendar/schedule/availability",
         "/api/one/pod/calendar/schedule/event",

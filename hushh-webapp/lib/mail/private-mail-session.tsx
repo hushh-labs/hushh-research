@@ -496,11 +496,18 @@ function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope,
     let liveResult = false;
     // Race the small sealed projection and the encrypted local copy against the live stream.
     // A pending or older pod must never block either source.
-    void MailFollowupsService.overviewBanner?.({account, connection, address}, abort.signal).then(overviewBanner => {
-      if (!current() || liveResult || !overviewBanner) return;
-      setSaved(old => old[briefScope]?.brief ? old :
-        { ...old, [briefScope]: { ...old[briefScope], overviewBanner } });
-    }).catch(() => {});
+    // Read-only rehearsals can start outside Mail. Defer the optional
+    // projection until a consumer enters, then load it once for this lane.
+    let overviewStarted = false;
+    const readOverview = () => {
+      if (overviewStarted) return;
+      overviewStarted = true;
+      void MailFollowupsService.overviewBanner?.({account, connection, address}, abort.signal).then(overviewBanner => {
+        if (!current() || liveResult || !overviewBanner) return;
+        setSaved(old => old[briefScope]?.brief ? old :
+          { ...old, [briefScope]: { ...old[briefScope], overviewBanner } });
+      }).catch(() => {});
+    };
     const savedCopy = readEncryptedOwnerUiRecord<unknown>(cache).then(record => {
       if (!current() || liveResult || !record) return false;
       const brief = parseMailBrief(record.value);
@@ -529,7 +536,9 @@ function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope,
     };
     const update = (force = false) => {
       if (pending || !current()) return;
-      if (!asked && shouldSkipReviewerBackgroundWritesForAutomation()) {
+      const skipBackground = !asked && shouldSkipReviewerBackgroundWritesForAutomation();
+      if (!skipBackground || screens.current > 0) readOverview();
+      if (skipBackground) {
         // A scan runs the model and saves what it finds, so a read-only review never starts one by itself.
         void savedCopy.then(found => { if (current() && !pending) summarize(false, !found && !liveResult); });
         return;

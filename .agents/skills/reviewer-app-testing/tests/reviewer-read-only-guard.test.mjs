@@ -4,7 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 import { createReviewerSessionHarness, installReadOnlyMutationGuard, installReviewerBridge, shouldRetryReviewerBootstrap } from "../scripts/reviewer-session-harness.mjs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -572,4 +572,96 @@ test("human and operator bridges never retain reviewer credentials", () => {
     assert.equal(typeof window.__HUSHH_NATIVE_TEST__.requestOperatorReviewerToken,
       reviewerAuthMode === "operator_issued_token" ? "function" : "undefined");
   }
+});
+
+test("the pooled Calendar and Files walk distinguishes Google queries without admitting them", async () => {
+  const { guard, handler } = await guardedContext();
+  const pod = "https://edge.example/u/private-owner/api/one/pod/";
+  const queries = ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability",
+    "gmail/followups/account", "gmail/followups/inbox"];
+  for (const operation of queries) {
+    const result = await requestFor(handler, "POST", pod + operation);
+    assert.equal(result.forwarded, false);
+    assert.equal(result.response?.status, 409);
+  }
+  for (const [method, url, body] of [
+    ["POST", pod + "gmail/followups/brief", { summary_only: true }],
+    ["POST", pod + "gmail/followups/brief", { summary_only: false }],
+    ["POST", pod + "agent-chat/migration/import"],
+    ["POST", APP_ORIGIN + "/api/one/pod/wake"],
+    ["POST", pod + "calendar/events/private-id"],
+    ["PATCH", pod + "calendar/events"],
+    ["POST", APP_ORIGIN + "/api/account/trusted-devices/private-device/puppy-activation"],
+    ["PATCH", APP_ORIGIN + "/api/one/location/account-settings"],
+  ]) {
+    const result = await requestFor(handler, method, url, body);
+    assert.equal(result.forwarded, false);
+    assert.equal(result.response?.status, 409);
+  }
+  assert.throws(() => guard.assertNoBlockedMutation(), error => {
+    for (const operation of queries)
+      assert.ok(error.message.includes("POST /u/[owner]/api/one/pod/" + operation + " (Google query"));
+    assert.equal(error.message.match(/Google query/g)?.length, queries.length);
+    assert.match(error.message, /full scan can save findings/);
+    assert.match(error.message, /agent-chat\/migration\/import/);
+    assert.match(error.message, /POST \/api\/one\/pod\/wake/);
+    assert.match(error.message, /\[device\]\/puppy-activation/);
+    assert.match(error.message, /PATCH \/api\/one\/location\/account-settings/);
+    assert.doesNotMatch(error.message, /private-|summary_only/);
+    assert.equal(shouldRetryReviewerBootstrap(error), false);
+    return true;
+  });
+});
+
+test("only an exact in-flight signed-in Google read may leave the selected app page", async () => {
+  const owner = "test-owner";
+  const body = '{"window":"synthetic"}';
+  const authorization = "Bearer pst1.synthetic";
+  const origin = "https://edge.invalid/u/ha1_test";
+  const base = origin + "/api/one/pod/read-only/";
+  const proof = url => createHash("sha256").update(JSON.stringify([owner, url, authorization, body])).digest("hex");
+  async function attempt(url, variation = {}) {
+    let handler, forwarded = false, evaluations = 0;
+    const frame = {
+      url: () => variation.origin ?? APP_ORIGIN,
+      evaluate: async (fn, value) => {
+        evaluations++;
+        assert.match(value, /^[a-f0-9]{64}$/);
+        const window = { __HUSHH_NATIVE_TEST__: { consumeReviewerGoogleRead: hash => hash === proof(variation.expected ?? url) } };
+        const result = vm.runInNewContext('(' + fn.toString() + ')(value)', { window, value });
+        if (variation.retire) active = null;
+        return result;
+      },
+    };
+    let active = { mainFrame: () => frame };
+    await installReadOnlyMutationGuard({ route: async (_, callback) => { handler = callback; } }, {
+      appOrigin: APP_ORIGIN, currentReviewerPage: () => active, reviewerUid: variation.owner ?? owner,
+    });
+    await handler({
+      request: () => ({
+        method: () => variation.method ?? "POST", url: () => url, isNavigationRequest: () => !!variation.navigation,
+        frame: () => variation.otherFrame ? {} : frame, redirectedFrom: () => variation.redirect,
+        resourceType: () => "fetch", postData: () => variation.body ?? body,
+        allHeaders: async () => ({ "content-type": "application/json", authorization: variation.auth ?? authorization }),
+      }),
+      continue: async () => { forwarded = true; },
+      fulfill: async response => assert.equal(response.status, 409),
+    });
+    return { forwarded, evaluations };
+  }
+  for (const path of ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability",
+    "gmail/followups/account", "gmail/followups/inbox"]) {
+    for (const prefix of [base, base.replace("/u/ha1_test", "")])
+      assert.deepEqual(await attempt(prefix + path), { forwarded: true, evaluations: 1 });
+    assert.equal((await attempt(base.replace("read-only/", "") + path)).forwarded, false);
+  }
+  const url = base + "calendar/events";
+  for (const candidate of [url + "?x", url + "#x", url + "/", url.replace("https:", "http:"),
+    base + "gmail/followups/brief", base + "wake", base + "agent-chat/migration/import",
+    base + "calendar/sync", base + "calendar/schedule/brief", url.replace("edge.invalid", "edge.invalid:8080")])
+    assert.deepEqual(await attempt(candidate), { forwarded: false, evaluations: 0 });
+  for (const variation of [{ owner: "different" }, { navigation: true }, { method: "PATCH" }, { redirect: true },
+    { otherFrame: true }, { origin: "https://other.invalid" }, { retire: true }, { auth: "Bearer pst1.changed" },
+    { body: "{}" }, { expected: url.replace("ha1_test", "another") }])
+    assert.equal((await attempt(url, variation)).forwarded, false);
 });
