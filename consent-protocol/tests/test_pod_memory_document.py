@@ -118,7 +118,7 @@ def test_voice_gets_whole_pages_and_is_told_what_is_missing():
     excerpt = store.memory_excerpt(long, 2_000)
     assert len(excerpt) < 2_200
     assert "# identity.md" in excerpt and "# soul.md" in excerpt and "Likes tea" in excerpt
-    assert excerpt.endswith("(Pages not supplied in full here: memory, travel)")
+    assert "(Pages not supplied in full here: memory, travel. Use search_wiki" in excerpt
 
 
 @pytest.mark.asyncio
@@ -214,21 +214,26 @@ def test_wiki_rules_leave_the_prompt_for_single_memory_turns(monkeypatch):
     assert not prompt_kernel._wiki_tools_ready({STATE_SINGLE_MEMORY: True}.get)
 
 
-def test_single_memory_roster_has_no_other_recall_tools(monkeypatch):
+def test_single_memory_roster_looks_things_up_only_in_the_one_memory(monkeypatch):
     from hushh_mcp.one_adk import agent_tree
+    from hushh_mcp.one_adk.memory_page_tools import MEMORY_PAGE_TOOLS
 
     monkeypatch.setattr(agent_tree, "pod_mode", lambda: True)
     monkeypatch.setenv("POD_FILES_ENABLED", "true")
-    recall = {"load_memory", "search_wiki", "read_wiki_page", "trace_claim"}
-    recall.add("optimize_personal_memory")
+    lookup = {"search_wiki", "read_wiki_page", "trace_claim"}
 
-    def names(**options):
+    def roster(**options):
         tools = agent_tree._one_roster_tools(memory_available=True, **options)
-        return {getattr(tool, "name", None) or getattr(tool, "__name__", "") for tool in tools}
+        return {
+            getattr(tool, "name", None) or getattr(tool, "__name__", ""): tool for tool in tools
+        }
 
-    before, after = names(), names(single_memory=True)
-    assert recall <= before
-    assert before - after == recall
+    before, after = roster(), roster(single_memory=True)
+    assert lookup <= set(before)
+    assert set(before) - set(after) == {"load_memory", "optimize_personal_memory"}
+    # Same names, but these read the one memory.md and never the agent's older wiki.
+    assert {after[name] for name in lookup} == set(MEMORY_PAGE_TOOLS)
+    assert not {before[name] for name in lookup} & set(MEMORY_PAGE_TOOLS)
 
 
 PAGED = (
@@ -331,6 +336,17 @@ def test_a_removed_fact_is_still_hidden_whatever_page_it_was_on():
     note = "- Standing note: I am dyslexic, use short sentences"
     fence = _style_fence(page.format("style", note), page.format("style", ""))
     assert fence.matches_text("I am dyslexic so use short sentences")
+
+
+def test_a_fact_moved_to_a_topic_page_is_not_treated_as_deleted():
+    core = "<!-- PAGE: memory -->\n# memory.md\n\n## Facts\n\n{}"
+    topic = "\n\n<!-- PAGE: more-facts | folder: notes -->\n# More facts\n\n## Facts\n\n{}"
+    before = core.format("- Allergic to walnuts\n- Learned to sail in Goa")
+    moved = core.format("- Learned to sail in Goa") + topic.format("- Allergic to walnuts")
+    assert _style_fence(before, moved).entries == ()
+    # Dropping it instead still hides it.
+    dropped = core.format("- Learned to sail in Goa") + topic.format("- Plays chess")
+    assert _style_fence(before, dropped).matches_text("I am allergic to walnuts")
 
 
 def test_single_memory_prompt_names_four_core_pages_and_puts_the_document_first():

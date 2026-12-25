@@ -1,0 +1,277 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hushh
+"""Personal Wiki lookup over the owner's one ``memory.md``, in typed chat, voice and scheduled tasks.
+
+A short memory is put in the turn whole. In a long one the model gets the core pages and one
+line for each topic page (``memory_for_turn``), and reads the rest with these tools. Pages,
+page ids and fact ids are worked out from the text on every call. Nothing is indexed or
+stored, so there is no second copy to forget from. The app derives the same fact ids
+(``lib/pkm/memory-v3.ts``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import os
+import re
+import unicodedata
+from typing import Any
+
+from google.adk.tools.tool_context import ToolContext
+
+from hushh_mcp.one_adk.request_secrets import resolve_request_secret
+from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+from hushh_mcp.one_adk.wiki_recall_tools import (
+    WIKI_FUNCTION_DESCRIPTIONS,
+    _envelope,
+    execute_pod_wiki_tool,
+)
+from hushh_mcp.services.wiki_memory.contracts import WikiRefused
+
+logger = logging.getLogger(__name__)
+
+_MARKER_RE = re.compile(r"^<!--\s*PAGE:\s*(.+?)\s*-->\s*$")
+_MARKER_LINE_RE = re.compile(r"(?m)^<!--[ \t]*PAGE:")
+_BULLET_RE = re.compile(r"^\s*[-*+]\s+(\S.*)$")
+_LINK_RE = re.compile(r"\[\[([a-z0-9][a-z0-9-]{0,63})\]\]")
+_STATE_PKM_CONTEXT = "hussh:pkm_context"
+
+CORE_PAGES = ("memory", "identity", "soul", "style")
+#: About 4,000 tokens. A memory up to this size is given whole, as before.
+WHOLE_MEMORY_MAX_CHARS = 16_000
+_LINE_SUMMARY_CHARS = 160
+_OVERVIEW_NOTE = "Pages not shown in full:"
+
+
+def _fact_key(text: str) -> str:
+    folded = unicodedata.normalize("NFKC", text).lower()
+    kept = "".join(ch if unicodedata.category(ch)[0] in "LMN" else " " for ch in folded)
+    return " ".join(kept.split())
+
+
+def _short_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def memory_page_id(slug: str) -> str:
+    return f"wpg_{_short_hash(f'memory_page|{slug}')}"
+
+
+def memory_claim_id(statement: str) -> str:
+    return f"wcl_{_short_hash(f'memory_claim|{_fact_key(statement)}')}"
+
+
+def _page(meta: list[str], lines: list[str]) -> dict[str, Any]:
+    slug = meta[0].strip().lower()
+    fields = dict(part.split(":", 1) for part in meta[1:] if ":" in part)
+    values = {key.strip().lower(): value.strip() for key, value in fields.items()}
+    body = "\n".join(lines).strip()
+    updated = values.get("updated", "")
+    heading = next((line[2:].strip() for line in lines if line.startswith("# ")), slug)
+    claims: dict[str, dict[str, Any]] = {}
+    for line in lines:
+        if (match := _BULLET_RE.match(line)) and _fact_key(match.group(1)):
+            statement = match.group(1).strip()
+            claims.setdefault(
+                memory_claim_id(statement),
+                {
+                    "claim_id": memory_claim_id(statement),
+                    "statement": statement,
+                    "status": "active",
+                    "observed_at": updated,
+                },
+            )
+    text = (line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#"))
+    return {
+        "page_id": memory_page_id(slug),
+        "slug": slug,
+        "revision": 1,
+        "title": heading[:120],
+        "folder": values.get("folder") or "root",
+        "status_as_of": updated,
+        "tldr": re.sub(r"^[-*+]\s+", "", next(text, ""))[:280],
+        "body": body,
+        "claims": list(claims.values()),
+        "links": sorted(set(_LINK_RE.findall(body)) - {slug}),
+        "source_ids": [],
+    }
+
+
+class MemoryDocumentPages:
+    """The pages of one ``memory.md``, in the shape the Personal Wiki tools read."""
+
+    def __init__(self, markdown: str) -> None:
+        sections: list[tuple[list[str], list[str]]] = []
+        for line in markdown.replace("\r\n", "\n").split("\n"):
+            if match := _MARKER_RE.match(line):
+                sections.append((match.group(1).split("|"), []))
+            elif sections:
+                sections[-1][1].append(line)
+        pages = [_page(meta, lines) for meta, lines in sections]
+        by_slug = {page["slug"]: page["page_id"] for page in pages}
+        for page in pages:
+            page["links"] = [
+                {"target_page_id": by_slug[slug], "relation": "relates_to"}
+                for slug in page["links"]
+                if slug in by_slug
+            ]
+        self._pages = {page["page_id"]: page for page in pages}
+
+    @property
+    def pages(self) -> list[dict[str, Any]]:
+        return list(self._pages.values())
+
+    async def list_tombstones(self) -> list[dict[str, Any]]:
+        """A forgotten fact is not in the document at all, so there is nothing to hide."""
+        return []
+
+    async def search(
+        self, query: str, *, limit: int = 10, folder: str | None = None
+    ) -> list[dict[str, Any]]:
+        from hushh_mcp.services.pod_memory_document import _extract_all_tokens, _meaningful_tokens
+
+        wanted = set(_meaningful_tokens(query))
+        hits = []
+        for page in self._pages.values():
+            if folder is not None and page["folder"] != folder:
+                continue
+            title = f"{page['slug'].replace('-', ' ')} {page['title']}"
+            in_title = wanted & _extract_all_tokens(title)
+            found = wanted & _extract_all_tokens(page["body"]) | in_title
+            if not found:
+                continue
+            lines = [line.strip() for line in page["body"].split("\n") if line.strip()]
+            snippet = max(lines, key=lambda line: len(wanted & _extract_all_tokens(line)))
+            hits.append(
+                {
+                    **{
+                        key: page[key]
+                        for key in ("page_id", "revision", "title", "folder", "status_as_of")
+                    },
+                    "score": len(found) + len(in_title),
+                    "matched_terms": sorted(found),
+                    "snippet": snippet[:400],
+                }
+            )
+        return sorted(hits, key=lambda hit: (-hit["score"], hit["title"]))[:limit]
+
+    async def read_page(
+        self, page_id: str, *, revision: int | None = None, require_settled: bool = False
+    ) -> dict[str, Any]:
+        page = self._pages.get(page_id)
+        if page is None or revision not in (None, 1):
+            raise WikiRefused("WIKI_NOT_FOUND", 404)
+        return dict(page)
+
+    async def trace_claim(self, claim_id: str, *, as_of_date: str | None = None) -> dict[str, Any]:
+        for page in self._pages.values():
+            for claim in page["claims"]:
+                if claim["claim_id"] == claim_id:
+                    return {
+                        "status": "ok",
+                        "claim": claim,
+                        "page_id": page["page_id"],
+                        "title": page["title"],
+                    }
+        return {"status": "absent", "claim_id": claim_id}
+
+
+def memory_for_turn(text: str, *, only_memory: bool = False) -> str:
+    """What the model sees of ``text``, a paged memory with any turn context after it.
+
+    Long memories keep the core pages and list the topic pages by id. The last page is
+    listed only when it is known where the memory ends, so turn context is never hidden.
+    """
+    from hushh_mcp.one_adk.core_files_tools import _AFTER_MEMORY
+    from hushh_mcp.services.pod_memory_document import EXCERPT_NOTE
+
+    if len(text) <= WHOLE_MEMORY_MAX_CHARS or EXCERPT_NOTE in text or _OVERVIEW_NOTE in text:
+        return text
+    starts = [match.start() for match in re.finditer(r"(?m)^<!--[ \t]*PAGE:[^\n]*-->[ \t]*$", text)]
+    if not starts:
+        return text
+    tail = None if only_memory else _AFTER_MEMORY.search(text, starts[-1])
+    end = tail.start() if tail else len(text)
+    if end - starts[0] <= WHOLE_MEMORY_MAX_CHARS:
+        return text
+    kept, listed = [text[: starts[0]]], []
+    for start, stop in zip(starts, [*starts[1:], end], strict=True):
+        section = text[start:stop]
+        page = next(iter(MemoryDocumentPages(section).pages), None)
+        ends_unknown = stop == end and tail is None and not only_memory
+        if page is None or page["slug"] in CORE_PAGES or ends_unknown:
+            kept.append(section)
+            continue
+        about = ", ".join(filter(None, (page["folder"], page["status_as_of"])))
+        listed.append(
+            f"- {page['title']} ({about}) page_id={page['page_id']}: "
+            f"{page['tldr'][:_LINE_SUMMARY_CHARS]}"
+        )
+    if not listed:
+        return text
+    overview = (
+        f"{_OVERVIEW_NOTE} the owner's memory has more. Before saying something is not saved, "
+        "use search_wiki, or read_wiki_page with the page_id.\n" + "\n".join(listed)
+    )
+    return "".join(kept).rstrip() + f"\n\n{overview}\n\n" + text[end:]
+
+
+def _supplied_memory(tool_context: ToolContext) -> str:
+    """The whole memory the app sent with this turn, or "" when it sent none or only part."""
+    from hushh_mcp.one_adk.core_files_tools import _AFTER_MEMORY
+    from hushh_mcp.services.pod_memory_document import EXCERPT_NOTE
+
+    text = resolve_request_secret(tool_context.state.get(_STATE_PKM_CONTEXT))
+    if not isinstance(text, str) or not _MARKER_LINE_RE.search(text):
+        return ""
+    if EXCERPT_NOTE in text or _OVERVIEW_NOTE in text:
+        return ""
+    after = _AFTER_MEMORY.search(text)
+    return text[: after.start()] if after else text
+
+
+async def _look_up(name: str, args: dict[str, Any], tool_context: ToolContext) -> dict[str, Any]:
+    from hushh_mcp.services.pod_memory_document import read_memory_document
+    from hushh_mcp.services.pod_memory_service import _resolve_log
+
+    owner = str(tool_context.state.get(STATE_USER_ID) or "").strip()
+    if not owner:
+        return _envelope("unavailable", code="vault_required")
+    if supplied := _supplied_memory(tool_context):
+        return await execute_pod_wiki_tool(MemoryDocumentPages(supplied), name, args)
+    try:
+        # Read again on each call, so a fact forgotten during the conversation is gone from it.
+        document = await read_memory_document(
+            await asyncio.to_thread(_resolve_log),
+            hushh_id=(os.getenv("HUSSH_ID") or "").strip(),
+            owner_user_id=owner,
+        )
+    except Exception as exc:  # noqa: BLE001 - the conversation continues without the lookup
+        logger.warning("memory_pages.unavailable kind=%s", type(exc).__name__)
+        return _envelope("unavailable", code="memory_unavailable")
+    if document is None or not document.markdown:
+        return _envelope("absent", code="memory_not_supplied")
+    return await execute_pod_wiki_tool(MemoryDocumentPages(document.markdown), name, args)
+
+
+async def search_wiki(query: str, tool_context: ToolContext, limit: int = 5) -> dict[str, Any]:
+    return await _look_up("search_wiki", {"query": query, "limit": limit}, tool_context)
+
+
+async def read_wiki_page(page_id: str, tool_context: ToolContext) -> dict[str, Any]:
+    return await _look_up("read_wiki_page", {"page_id": page_id}, tool_context)
+
+
+async def trace_claim(claim_id: str, tool_context: ToolContext) -> dict[str, Any]:
+    return await _look_up("trace_claim", {"claim_id": claim_id}, tool_context)
+
+
+MEMORY_PAGE_TOOLS = (search_wiki, read_wiki_page, trace_claim)
+for _tool in MEMORY_PAGE_TOOLS:
+    _tool.__doc__ = WIKI_FUNCTION_DESCRIPTIONS[_tool.__name__]
+
+
+def memory_page_tools() -> list[Any]:
+    return list(MEMORY_PAGE_TOOLS)

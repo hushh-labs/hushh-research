@@ -781,7 +781,9 @@ async def test_scheduled_run_reads_the_one_memory_copy_instead_of_the_pods_old_m
     assert result["last_run"]["state"] == "completed"
     [(prompt, tools)] = seen
     assert "Prefers window seats" in prompt
-    assert not {name for name in tools if "wiki" in name or name == "load_memory"}
+    # The page lookup is offered; opening either older store raises above.
+    assert {"search_wiki", "read_wiki_page", "trace_claim"} <= tools
+    assert "load_memory" not in tools
     rows, _ = await world.task.runtime.journal.snapshot()
     assert "Prefers window seats" not in str(rows[created["id"]]["checkpoint"])
 

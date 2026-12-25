@@ -849,6 +849,10 @@ async def has_memory_document(owner_user_id: str, *, hushh_id: str = "", log: An
     return fence is not None and (fence.has_document or fence.unreadable)
 
 
+#: How a shortened copy is told from the whole document.
+EXCERPT_NOTE: Final = "(Pages not supplied in full here:"
+
+
 def memory_excerpt(markdown: str, limit: int) -> str:
     """Whole pages up to ``limit`` characters, then the start of the first that did not fit.
 
@@ -868,7 +872,10 @@ def memory_excerpt(markdown: str, limit: int) -> str:
     if missing and room > 500:
         kept.append(missing[0][:room].rstrip() + "\n")
     names = [m.group(1) for page in missing if (m := re.match(r"<!-- PAGE: ([\w-]+)", page))]
-    return "".join(kept) + f"\n(Pages not supplied in full here: {', '.join(names)})"
+    return (
+        "".join(kept) + f"\n{EXCERPT_NOTE} {', '.join(names)}. "
+        "Use search_wiki when the answer may be on one of them.)"
+    )
 
 
 async def write_memory_document(
