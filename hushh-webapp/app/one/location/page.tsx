@@ -7,7 +7,7 @@ import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { prepareCircleManagement, verifyCircleManagementReceipt, circleManagementResult,
   type CircleManagementAction, type CircleManagementBinding } from "@/lib/one-location/command-circle-management";
-import { OwnerOperationGate, SosOperationGate, stopSosShares } from "@/lib/one-location/command-sos";
+import { OwnerOperationGate, SosOperationGate, stopSosOnServer } from "@/lib/one-location/command-sos";
 import { locationConnectionPrerequisite } from "@/lib/one-location/command-connection";
 import { prepareCircleMembership, executeCircleMembership, type CircleMembershipBinding } from "@/lib/one-location/command-circle-membership";
 import { prepareLocationAudience, resolveAuthoritativePreparedAudience } from "@/lib/one-location/command-audience";
@@ -351,7 +351,8 @@ import {
   loadSosIncident,
   mergeSosGrantIds,
   reconcileSosIncident,
-  saveSosIncident,
+  replaceSosIncident,
+  settleSosStop,
   sosAlertSentMessage,
   type SosIncident,
 } from "@/lib/one-location/sos-incident";
@@ -4063,7 +4064,7 @@ export function OneLocationAgentPageContent({
       : null;
     const reconciled = reconcileSosIncident(current, activeIds, stateLoadedAt);
     if (reconciled !== current) {
-      if (reconciled) saveSosIncident(reconciled);
+      if (reconciled) replaceSosIncident(reconciled);
       else clearSosIncident();
       setSosIncident(reconciled);
     }
@@ -6280,7 +6281,11 @@ export function OneLocationAgentPageContent({
           // callers. This screen can show the full per-contact partial result
           // and still run the authorized email fallback for created grants.
           if (error instanceof SosPanicError && error.partialIncident) {
-            return { ...error.partialIncident, delivery: error.delivery };
+            return {
+              ...error.partialIncident,
+              createdGrantIds: error.createdGrantIds,
+              delivery: error.delivery,
+            };
           }
           throw error;
         });
@@ -6318,7 +6323,7 @@ export function OneLocationAgentPageContent({
         // that was already accepted before this callback resumed.
         const mail = sendIntent.isCurrent() ? await OneLocationService.sendSosEmails({
           vaultOwnerToken,
-          grantIds: incident.grantIds,
+          grantIds: incident.createdGrantIds,
           latitude: point.latitude,
           longitude: point.longitude,
           accuracyM: point.accuracyM ?? null,
@@ -6462,7 +6467,11 @@ export function OneLocationAgentPageContent({
           sendIntent,
         }).catch((error: unknown) => {
           if (error instanceof SosPanicError && error.partialIncident) {
-            return { ...error.partialIncident, delivery: error.delivery };
+            return {
+              ...error.partialIncident,
+              createdGrantIds: error.createdGrantIds,
+              delivery: error.delivery,
+            };
           }
           throw error;
         });
@@ -6493,7 +6502,7 @@ export function OneLocationAgentPageContent({
         const mail = sendIntent.isCurrent()
           ? await OneLocationService.sendSosEmails({
               vaultOwnerToken,
-              grantIds: incident.grantIds,
+              grantIds: incident.createdGrantIds,
               withoutLocation: true,
               note,
               emergencyNumber: sosEmergency?.number ?? null,
@@ -7988,47 +7997,34 @@ export function OneLocationAgentPageContent({
   ]);
 
   const handleStopSos = useCallback(async (signal?: AbortSignal, boundIncident?: SosIncident) => {
-    const recorded = boundIncident || sosIncidentRef.current;
     const owner = auth.userId;
-    // Everything a stop must end: the ids this device recorded plus every SOS
-    // grant the server still holds (armed by voice on another route, or by
-    // another device). Mirrors the Save My Soul screen's own stop.
-    const grantIds = mergeSosGrantIds(recorded, activeSosGrantsRef.current.map((grant) => grant.id));
-    if (!vaultOwnerToken || !grantIds.length) throw new Error(vaultUnlockPrompt("and review the active SMS first."));
+    const grantIds = boundIncident
+      ? mergeSosGrantIds(boundIncident, [])
+      : mergeSosGrantIds(sosIncidentRef.current, activeSosGrantsRef.current.map((grant) => grant.id));
+    if (!vaultOwnerToken) throw new Error(vaultUnlockPrompt("and review the active SMS first."));
     if (!owner) throw new Error("Sign in to review the active SMS.");
+    if (boundIncident && !grantIds.length) return { revoked: [], unresolved: [] };
     const operation = sosOperations.current.begin(owner);
     if (!operation) throw new Error("An SMS operation is still finishing. Review its result first.");
     setBusy("sos");
     try {
-      const result = await stopSosShares({ grantIds, signal,
-        revoke: (grantId) => OneLocationService.revokeGrant({ vaultOwnerToken, grantId }),
-      });
+      if (signal?.aborted) return { revoked: [], unresolved: grantIds };
+      const { revoked, ended, unresolved } = await stopSosOnServer(vaultOwnerToken, grantIds, Boolean(boundIncident));
+      const result = { revoked, unresolved };
       if (sosOwnerRef.current !== owner) return result;
-      // A record that changed underneath the stop (another tab, a re-arm) is
-      // left alone; only the record this stop covered is narrowed or cleared.
-      const current = sosIncidentRef.current;
-      if (recorded) {
-        if (!current || current.startedAt !== recorded.startedAt
-          || current.grantIds.some((id) => !grantIds.includes(id))) return result;
-      } else if (current && current.grantIds.some((id) => !grantIds.includes(id))) {
-        return result;
-      }
-      // Keep every unresolved share available to the same stop/review control.
-      // A failed refresh or notification cannot erase that pending work.
-      if (result.unresolved.length) {
-        const remaining: SosIncident = {
-          startedAt: recorded?.startedAt ?? new Date().toISOString(),
-          ownerUserId: owner,
-          grantIds: result.unresolved,
-        };
-        saveSosIncident(remaining);
-        setSosIncident(remaining);
-        toast.error(`${result.revoked.length} shares stopped; ${result.unresolved.length} still need review.`);
+
+      const next = settleSosStop(owner, ended, unresolved, boundIncident?.startedAt);
+      setSosIncident(next);
+      if (unresolved.length) {
+        toast.error(
+          `${revoked.length} ${revoked.length === 1 ? "share" : "shares"} stopped; ${unresolved.length} still need review.`,
+        );
+      } else if (next) {
+        toast.success("Stopped selected SMS shares. Another emergency alert is still active.");
       } else {
-        clearSosIncident(); setSosIncident(null);
         setSosDispatch(null);
         setSosSentRecipientNames([]);
-        toast.success("SMS alert stopped");
+        toast.success(revoked.length ? "SMS alert stopped" : "No active SMS shares were found.");
       }
       scheduleOneLocationStateRefresh("location_share_revoked");
       return result;
@@ -13211,14 +13207,14 @@ export function OneLocationAgentPageContent({
       return { status: "blocked", summary: "Review this SMS before stopping its shares." };
     const result = await handleStopSos(
       context?.signal,
-      // An empty startedAt means no device record: the stop covers the live SOS
-      // grants the server holds, so nothing is bound to a record that is not there.
-      binding.startedAt ? { startedAt: binding.startedAt, grantIds: binding.grantIds as string[] } : undefined,
+      { startedAt: binding.startedAt, grantIds: binding.grantIds as string[] },
     );
     return { status: result.unresolved.length ? "blocked" : "succeeded",
       summary: result.unresolved.length
         ? `Stopped ${result.revoked.length} SMS shares. ${result.unresolved.length} remain unresolved; review the SMS screen.`
-        : `SMS stopped. Verified ${result.revoked.length} shares ended.`,
+        : result.revoked.length
+          ? `SMS stopped. Verified ${result.revoked.length} shares ended.`
+          : "No active SMS shares matched that request.",
     };
   }, { prepare: () => {
     const grantIds = mergeSosGrantIds(sosIncident, activeSosGrants.map((grant) => grant.id));
@@ -15538,9 +15534,6 @@ export function OneLocationAgentPageContent({
         : !sosDispatch.incidentStartedAt)
       ? sosDispatch.status : undefined,
     sosBusy: busy === "sos",
-    sosStartedAtLabel: sosIncident
-      ? formatDateTime(sosIncident.startedAt)
-      : null,
     sosEmergency,
     sosEmergencyStatus,
     onResolveSosLocation: resolveSosLocation,
@@ -15557,7 +15550,17 @@ export function OneLocationAgentPageContent({
             ),
           ],
     onPrepareSosSend: prepareSosSend,
-    onStopSos: async () => { await handleStopSos(); },
+    onStopSos: async () => {
+      try {
+        await handleStopSos();
+      } catch (caught) {
+        toast.error(
+          caught instanceof Error && caught.message
+            ? caught.message
+            : "Could not stop SMS alert.",
+        );
+      }
+    },
     onAddSmsContact: (recipientUserId) =>
       void handleAddSmsContact(recipientUserId),
     onAddSmsCircle: handleAddSmsCircle,

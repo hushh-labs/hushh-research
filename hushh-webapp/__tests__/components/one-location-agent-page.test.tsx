@@ -89,6 +89,7 @@ const {
   mockViewEnvelope,
   mockRevokeGrant,
   mockRevokeAllOwnerGrants,
+  mockStopEmergencySos,
   mockShortenGrant,
   mockSetGrantDuration,
   mockRequestAccess,
@@ -162,6 +163,7 @@ const {
   mockViewEnvelope: vi.fn(),
   mockRevokeGrant: vi.fn(),
   mockRevokeAllOwnerGrants: vi.fn(),
+  mockStopEmergencySos: vi.fn(),
   mockShortenGrant: vi.fn(),
   mockSetGrantDuration: vi.fn(),
   mockRequestAccess: vi.fn(),
@@ -484,6 +486,7 @@ vi.mock("@/lib/one-location/service", () => ({
     viewEnvelope: mockViewEnvelope,
     revokeGrant: mockRevokeGrant,
     revokeAllOwnerGrants: mockRevokeAllOwnerGrants,
+    stopEmergencySos: mockStopEmergencySos,
     shortenGrant: mockShortenGrant,
     setGrantDuration: mockSetGrantDuration,
     requestAccess: mockRequestAccess,
@@ -658,6 +661,7 @@ vi.mock("sonner", () => {
 
 import { OneLocationAgentPage } from "@/app/one/location/page";
 import { prepareLocalOnboardingAction, resolveLocalOnboardingHandler } from "@/lib/agent/local-onboarding-actions";
+import { loadSosIncident, saveSosIncident } from "@/lib/one-location/sos-incident";
 import { CONSENT_STATE_CHANGED_EVENT } from "@/lib/consent/consent-events";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { dispatchOneLocationStateChanged } from "@/lib/one-location/one-location-state-events";
@@ -1128,7 +1132,7 @@ describe("OneLocationAgentPage", () => {
     vi.clearAllMocks();
     // Clear queued one-shot responses before reinstalling these defaults.
     for (const mock of [
-      mockGetState, mockCaptureCurrentPosition, mockCreateGrant, mockRevokeGrant,
+      mockGetState, mockCaptureCurrentPosition, mockCreateGrant, mockRevokeGrant, mockStopEmergencySos,
       mockViewEnvelope, mockReverseGeocode, mockGetCircle, mockListRecipientsPage,
     ]) mock.mockReset();
     // The shared store, holding a fix measured now — what a session with a
@@ -1364,6 +1368,7 @@ describe("OneLocationAgentPage", () => {
       sourcePlatform: "web",
     });
     mockRevokeGrant.mockResolvedValue({});
+    mockStopEmergencySos.mockResolvedValue({ revokedGrantIds: [] });
     mockShortenGrant.mockResolvedValue({});
     mockSetGrantDuration.mockResolvedValue({});
     mockRequestAccess.mockResolvedValue({});
@@ -5021,7 +5026,7 @@ describe("OneLocationAgentPage", () => {
     const smsGrant = { ...baseState.ownerGrants[0]!, id: "grant_email_pending", shareKind: "sos", expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString() };
     let active = false;
     mockCreateGrant.mockImplementation(async () => { active = true; return smsGrant; });
-    mockRevokeGrant.mockImplementation(async () => { active = false; return { ...smsGrant, status: "revoked" }; });
+    mockStopEmergencySos.mockImplementation(async () => { active = false; return { revokedGrantIds: [smsGrant.id] }; });
     mockGetState.mockImplementation(async () => ({ ...baseState, ownerGrants: active ? [smsGrant] : [] }));
     let finishEmail!: (value: { emailed: number; attempted: number; configured: boolean; withoutEmail: string[] }) => void;
     mockSendSosEmails.mockReturnValueOnce(new Promise((resolve) => { finishEmail = resolve; }));
@@ -5037,7 +5042,7 @@ describe("OneLocationAgentPage", () => {
     expect(stop).toBeEnabled();
     fireEvent.click(stop);
     fireEvent.click(within(await screen.findByRole("alertdialog", { name: /^Stop SMS alert and / })).getByRole("button", { name: "Stop alert" }));
-    await waitFor(() => expect(mockRevokeGrant).toHaveBeenCalled());
+    await waitFor(() => expect(mockStopEmergencySos).toHaveBeenCalledWith("vault-token"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop SMS alert" })).toBeNull());
     const calls = vi.mocked(toast.success).mock.calls.length;
     await act(async () => finishEmail({ emailed: 1, attempted: 1, configured: true, withoutEmail: [] }));
@@ -5110,7 +5115,7 @@ describe("OneLocationAgentPage", () => {
     const smsGrant = { ...baseState.ownerGrants[0]!, id: "grant_new", shareKind: "sos", expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString() };
     let alertActive = false;
     mockCreateGrant.mockImplementation(async () => { alertActive = true; return smsGrant; });
-    mockRevokeGrant.mockImplementation(async () => { alertActive = false; return { ...smsGrant, status: "revoked" }; });
+    mockStopEmergencySos.mockImplementation(async () => { alertActive = false; return { revokedGrantIds: [smsGrant.id] }; });
     mockGetState.mockImplementation(async () => ({ ...baseState, ownerGrants: alertActive ? [smsGrant] : [] }));
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
@@ -5131,8 +5136,63 @@ describe("OneLocationAgentPage", () => {
     expect(mockCreateGrant).toHaveBeenCalledTimes(grantsAfter);
     fireEvent.click(screen.getByRole("button", { name: "Stop SMS alert" }));
     fireEvent.click(within(await screen.findByRole("alertdialog", { name: /^Stop SMS alert and / })).getByRole("button", { name: "Stop alert" }));
-    await waitFor(() => expect(mockRevokeGrant).toHaveBeenCalled());
+    await waitFor(() => expect(mockStopEmergencySos).toHaveBeenCalledWith("vault-token"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop SMS alert" })).toBeNull());
+  });
+
+  it("scopes confirmed voice stop_sos to prepared grant ids and keeps a newer alert active", async () => {
+    const baseState = locationState();
+    const sosGrant = (id: string, recipientUserId: string) => ({ ...baseState.ownerGrants[0]!, id, recipientUserId, shareKind: "sos", expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString() });
+    const recordIncident = (startedInMs = 0) => saveSosIncident({
+      grantIds: liveGrants.map((grant) => grant.id),
+      startedAt: new Date(Date.now() + startedInMs).toISOString(),
+      ownerUserId: "user_a",
+    });
+    const expectOnlyBobLeft = () => {
+      expect(liveGrants.map((grant) => grant.id)).toEqual(["grant_bob"]);
+      expect(loadSosIncident("user_a")?.grantIds).toEqual(["grant_bob"]);
+    };
+    const prepareStop = async () => {
+      const prepared = await prepareLocalOnboardingAction("location.stop_sos", {});
+      if (prepared?.status !== "ready") throw new Error("Missing stop preparation");
+      return prepared.binding;
+    };
+    const confirmStop = (operationId: string, preparedBinding: Awaited<ReturnType<typeof prepareStop>>) =>
+      act(async () => resolveLocalOnboardingHandler("location.stop_sos")!({}, { operationId, preparedBinding }));
+
+    let liveGrants = [sosGrant("grant_alice", "user_b")];
+    recordIncident();
+    mockGetState.mockImplementation(async () => ({ ...baseState, ownerGrants: liveGrants }));
+    mockStopEmergencySos.mockImplementation(async (_token: string, options?: { grantIds?: string[] }) => {
+      const revokedGrantIds = options?.grantIds ?? liveGrants.map((grant) => grant.id);
+      liveGrants = liveGrants.filter((grant) => !revokedGrantIds.includes(grant.id));
+      return { revokedGrantIds };
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow();
+    fireEvent.click(screen.getByRole("button", { name: "SMS — Send your location to emergency contacts." }));
+    await screen.findByRole("button", { name: "Stop SMS alert" });
+
+    const aliceOnly = await prepareStop();
+    expect(aliceOnly).toMatchObject({ grantIds: ["grant_alice"] });
+    liveGrants = [...liveGrants, sosGrant("grant_bob", "user_c")];
+    recordIncident(5_000);
+
+    await confirmStop("voice-stop-alice", aliceOnly);
+    expect(mockStopEmergencySos).toHaveBeenCalledWith("vault-token", { grantIds: ["grant_alice"] });
+    expectOnlyBobLeft();
+    expect(screen.getByRole("button", { name: "Stop SMS alert" })).toBeInTheDocument();
+
+    expect(await confirmStop("voice-stop-alice-stale", aliceOnly)).toMatchObject({ status: "blocked" });
+    expectOnlyBobLeft();
+
+    // The server names nothing and the state read fails, so Bob's share stays unresolved.
+    const bobOnly = await prepareStop();
+    mockStopEmergencySos.mockResolvedValueOnce({ revokedGrantIds: [] });
+    mockGetState.mockRejectedValueOnce(new Error("Temporary network error"));
+    expect(await confirmStop("voice-stop-bob-fail", bobOnly)).toMatchObject({ status: "blocked" });
+    expectOnlyBobLeft();
   });
 
   it("resolves a fresh local emergency number as Save My Soul opens", async () => {
