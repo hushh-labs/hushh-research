@@ -94,7 +94,7 @@ async function runCheck(): Promise<void> {
   // The signal recovered or the last subscriber left while this was in flight.
   if (probe !== controller) return;
   probe = undefined;
-  if (reachable) {
+  if (reachable || platformReportsOnline()) {
     markReachable();
     return;
   }
@@ -105,22 +105,29 @@ async function runCheck(): Promise<void> {
   recheckMs = Math.min(recheckMs * 2, RECHECK_MAX_MS);
 }
 
-/** Returns true when this reply overturned an offline signal. */
-function markReachable(): boolean {
+function markReachable(): void {
   recheckMs = RECHECK_MIN_MS;
   const overturned = !isNetworkOnline();
   if (overturned) provenReachable = true;
   setConfirmedOffline(false);
   // Work paused on the offline signal resumes on this event, as after a real one.
   if (overturned) window.dispatchEvent(new Event("online"));
-  return overturned;
 }
 
 /** Call when a server reply arrives. It clears a false offline state at once. */
 export function reportNetworkReachable(): void {
-  if (typeof window === "undefined" || isNetworkOnline()) return;
-  // A reply can land just as the connection drops, so still check once.
-  if (markReachable() && listeners.size > 0 && timer === undefined && !probe) {
+  if (typeof window === "undefined") return;
+  if (platformReportsOnline()) {
+    // The platform can recover without dispatching an online event.
+    if (confirmedOffline || timer !== undefined || probe || provenReachable) verifyNetworkReachability();
+    return;
+  }
+  // A real reply supersedes an older probe, but can coincide with a drop.
+  // Keep one fresh check while the platform still reports offline.
+  if (provenReachable && !probe) return;
+  if (probe) cancelCheck();
+  markReachable();
+  if (listeners.size > 0 && timer === undefined) {
     scheduleCheck(CONFIRM_DELAY_MS);
   }
 }
@@ -148,7 +155,7 @@ function onOfflineSignal(): void {
 
 function onOnlineSignal(): void {
   // Also fired by markReachable, where the platform signal is still wrong.
-  if (!provenReachable) verifyNetworkReachability();
+  if (!provenReachable || platformReportsOnline()) verifyNetworkReachability();
 }
 
 function onWake(): void {
