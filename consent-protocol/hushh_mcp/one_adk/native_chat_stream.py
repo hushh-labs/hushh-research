@@ -17,10 +17,12 @@ from hushh_mcp.one_adk.account_context_contract import ACCOUNT_CONTEXT_TOOL
 from hushh_mcp.one_adk.follow_up_suggestions import (
     FINANCE_FOLLOW_UP_TOOL_NAMES,
     FOLLOW_UP_TOOL_NAME,
+    GOAL_FOLLOW_UP_TOOL_NAMES,
     LOCATION_FOLLOW_UP_TOOL_NAMES,
     SIDECAR_PRESENTATION_TOOL_NAMES,
     encode_follow_up_suggestions_frame,
     synthesize_finance_follow_ups,
+    synthesize_goals_follow_ups,
     synthesize_location_follow_ups,
 )
 from hushh_mcp.one_adk.native_chat_output import (
@@ -222,6 +224,7 @@ async def native_chat_frames(
         saw_location_proposal = False
         saw_non_location_domain_tool = False
         finance_tool_calls: list[tuple[str, dict[str, Any]]] = []
+        goal_tool_calls: list[str] = []
         location_tool_calls: list[str] = []
         location_follow_up_meta: dict[str, Any] = {}
         seen_thoughts: set[str] = set()
@@ -317,6 +320,17 @@ async def native_chat_frames(
                                         _extract_finance_follow_up_meta(resp.name, raw_payload),
                                     )
                                 )
+                        elif resp.name in GOAL_FOLLOW_UP_TOOL_NAMES:
+                            raw_payload = resp.response if isinstance(resp.response, dict) else {}
+                            raw_status = str(raw_payload.get("status") or "").strip().lower()
+                            if raw_status not in {
+                                "blocked",
+                                "unavailable",
+                                "error",
+                                "invalid_proposal",
+                                "invalid_request",
+                            }:
+                                goal_tool_calls.append(resp.name)
                         elif resp.name == "propose_location_action":
                             saw_location_proposal = True
                         elif resp.name in LOCATION_FOLLOW_UP_TOOL_NAMES:
@@ -400,6 +414,11 @@ async def native_chat_frames(
                     answer_text=final_answer_text,
                     location_meta=location_follow_up_meta,
                     multi_domain_turn=saw_non_location_domain_tool,
+                )
+            elif goal_tool_calls:
+                fallback_chips = synthesize_goals_follow_ups(
+                    goal_tool_calls,
+                    answer_text=final_answer_text,
                 )
             if fallback_chips and (
                 fallback_frame := encode_follow_up_suggestions_frame(fallback_chips)

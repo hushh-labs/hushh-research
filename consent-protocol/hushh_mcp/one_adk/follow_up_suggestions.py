@@ -78,6 +78,15 @@ LOCATION_FOLLOW_UP_TOOL_NAMES = frozenset(
     }
 )
 
+GOAL_FOLLOW_UP_TOOL_NAMES = frozenset(
+    {
+        "propose_goal_plan",
+        "review_saved_goal_workspace",
+        "start_app_goal",
+        "continue_app_goal",
+    }
+)
+
 _BROAD_MARKET_INDICES = frozenset({"SPY", "QQQ", "DIA", "IWM"})
 _SAFE_TICKER_RE = re.compile(r"^[A-Z][A-Z0-9.-]{0,15}$")
 _SKIP_FOLLOW_UP_PATTERNS = (
@@ -711,6 +720,44 @@ def synthesize_location_follow_ups(
     return normalize_follow_ups(candidates)[:2]
 
 
+def synthesize_goals_follow_ups(
+    goal_tools: Sequence[str],
+    *,
+    answer_text: str = "",
+) -> list[str]:
+    """Synthesize 2 relevant, zero-PII Goals follow-up chips when suggest_follow_ups was omitted."""
+    text_clean = (answer_text or "").strip()
+    if not text_clean or not goal_tools:
+        return []
+    lowered = text_clean.casefold()
+    if any(marker in lowered for marker in _SKIP_FOLLOW_UP_PATTERNS):
+        return []
+
+    tool_set = set(goal_tools)
+    candidates: list[str]
+    if "propose_goal_plan" in tool_set:
+        candidates = [
+            "Adjust the timeline",
+            "Add another step",
+        ]
+    elif "review_saved_goal_workspace" in tool_set:
+        candidates = [
+            "Add a step to this goal",
+            "Show my active goals",
+        ]
+    elif tool_set & {"start_app_goal", "continue_app_goal"}:
+        candidates = [
+            "Show my active goals",
+            "Adjust the timeline",
+        ]
+    else:
+        candidates = [
+            "Show my active goals",
+            "Start a new goal",
+        ]
+    return normalize_follow_ups(candidates)[:2]
+
+
 def encode_follow_up_suggestions_frame(suggestions: Sequence[str]) -> bytes:
     """Encode a validated suggest_follow_ups native SSE frame matching encode_native_chat_output."""
     clean = normalize_follow_ups(list(suggestions))
@@ -749,6 +796,7 @@ __all__ = [
     "FINANCE_FOLLOW_UP_TOOL_NAMES",
     "FOLLOW_UP_INSTRUCTION",
     "FOLLOW_UP_TOOL_NAME",
+    "GOAL_FOLLOW_UP_TOOL_NAMES",
     "LOCATION_FOLLOW_UP_TOOL_NAMES",
     "encode_follow_up_suggestions_frame",
     "ends_turn_after_answer_and_only_call",
@@ -757,5 +805,6 @@ __all__ = [
     "normalize_follow_ups",
     "suggest_follow_ups",
     "synthesize_finance_follow_ups",
+    "synthesize_goals_follow_ups",
     "synthesize_location_follow_ups",
 ]
