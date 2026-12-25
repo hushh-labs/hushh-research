@@ -34,6 +34,7 @@ test.beforeAll(async () => {
       { find: /^@\/lib\/pkm\/use-memory-format$/, replacement: ports },
       { find: /^@\/lib\/pkm\/use-memory-pages$/, replacement: ports },
       { find: /^@\/hooks\/use-auth$/, replacement: ports },
+      { find: /^@\/lib\/agent\/chat-memory-owner$/, replacement: ports },
       { find: /^@\/lib\/pkm\/secrets-vault-service$/, replacement: secrets },
       { find: /^@\/lib\/services\/wallet-service$/, replacement: secrets },
       { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
@@ -71,10 +72,13 @@ test.beforeAll(async () => {
 });
 
 async function expectInsideViewport(page: Page, locator: Locator) {
-  const box = (await locator.boundingBox())!;
   const width = page.viewportSize()!.width;
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5);
+  // Retried, because a side panel slides in before it settles.
+  await expect(async () => {
+    const box = (await locator.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5);
+  }).toPass({ timeout: 3000 });
 }
 
 async function expectNoSidewaysScroll(page: Page) {
@@ -161,17 +165,40 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await page.getByTestId("memory-files-back").click();
       await expect(memoryFile).toBeVisible();
 
-      // The options menu sits in the top bar, holds only More, and stays on screen.
-      const trigger = page.getByRole("button", { name: "Memory options" });
-      await expect(page.getByTestId("fixture-top-bar").getByRole("button", { name: "Memory options" })).toBeVisible();
-      // Same 36px size as every other top-bar control.
-      expect((await trigger.boundingBox())!.height).toBeGreaterThanOrEqual(36);
-      await trigger.click();
-      const more = page.getByRole("menuitem", { name: "More" });
-      await expect(page.getByRole("menuitem")).toHaveCount(1);
-      await expectInsideViewport(page, page.getByRole("menu"));
-      await page.screenshot({ path: testInfo.outputPath(`3-menu-${device}-${theme}.png`) });
-      await more.click();
+      // Asking first is off until the owner turns it on, and the switch is easy to hit.
+      const asking = page.getByRole("switch", { name: "Ask before saving memory" });
+      await expect(asking).toHaveAttribute("aria-checked", "false");
+      expect((await page.getByTestId("memory-saving-settings").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await expectInsideViewport(page, asking);
+      await expect(page.locator("select")).toHaveCount(0);
+
+      // The question and the saved note stay within the single-block two-line ceiling, with both choices on screen.
+      const notes = page.locator("[data-sonner-toast]");
+      await page.evaluate(() => (window as unknown as { showSaveQuestion: () => void }).showSaveQuestion());
+      await expect(notes.getByText("Save to memory? Likes masala chai with no sugar (+2 more)")).toBeVisible();
+      await expect(notes.locator("[data-description]")).toHaveCount(0);
+      expect(await notes.locator("[data-title]").evaluate((node) =>
+        node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight + 1)).toBe(true);
+      for (const name of ["Save", "Don't save"]) await expectInsideViewport(page, notes.getByRole("button", { name, exact: true }));
+      await page.screenshot({ path: testInfo.outputPath(`3-question-${device}-${theme}.png`) });
+      await notes.getByRole("button", { name: "Don't save" }).click();
+      await expect(page.locator("body")).toHaveAttribute("data-last-answer", "false");
+      await expect(notes).toHaveCount(0);
+      await page.evaluate(() => (window as unknown as { showSavedNote: () => void }).showSavedNote());
+      await expectInsideViewport(page, notes.getByRole("button", { name: "Undo" }));
+      await expect(notes.getByText("Saved to memory: Likes masala chai with no sugar (+2 more)")).toBeVisible();
+      await expect(notes.locator("[data-description]")).toHaveCount(0);
+      expect(await notes.locator("[data-title]").evaluate((node) =>
+        node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight + 1)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`3-saved-${device}-${theme}.png`) });
+
+      // Memory sharing is a named action in the top bar, never a menu with one item.
+      await expect(page.getByRole("button", { name: "Memory options" })).toHaveCount(0);
+      const sharing = page.getByTestId("fixture-top-bar").getByRole("button", { name: "Memory sharing" });
+      // Same 36px size as every other top-bar control, on one line.
+      expect((await sharing.boundingBox())!.height).toBeCloseTo(36, 0);
+      await expectInsideViewport(page, sharing);
+      await sharing.click();
       await expect(page.getByTestId("synthetic-more")).toBeVisible();
       await expect(files).toHaveCount(0);
       await expectNoSidewaysScroll(page);
@@ -200,6 +227,65 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expectNoSidewaysScroll(page);
       await page.screenshot({ path: testInfo.outputPath(`5-vault-${device}-${theme}.png`), fullPage: true });
 
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+for (const [device, width, height] of [["iphone", 390, 844], ["desktop", 1280, 800]] as const) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`Memory pages: upload and older notes on ${device} (${width}px), ${theme}`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.route("http://localhost/one/pkm**", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${theme === "dark" ? "dark" : ""}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body class="bg-background text-foreground"><div id="root"></div></body></html>` }));
+      await page.goto("http://localhost/one/pkm?pages");
+      await mountBrowserFixtureModule(page, script);
+      await awaitProductFont(page);
+
+      const upload = page.getByRole("button", { name: "Upload", exact: true });
+      for (const name of ["Update with One", "Upload", "History", "Download"])
+        await expectInsideViewport(page, page.getByRole("button", { name, exact: true }));
+      await page.screenshot({ path: testInfo.outputPath(`6-pages-${device}-${theme}.png`) });
+
+      // One writes the file up as a page. The file itself never appears.
+      const chooser = page.waitForEvent("filechooser");
+      await upload.click();
+      await (await chooser).setFiles({ name: "garden notes.txt", mimeType: "text/plain",
+        buffer: Buffer.from("raw notes: tomatoes after mar 15, balcony") });
+      await expect(page.getByText("One is writing up your file…")).toBeVisible();
+      await expect(upload).toBeDisabled();
+      await page.screenshot({ path: testInfo.outputPath(`7-uploading-${device}-${theme}.png`) });
+      await expect(page.getByTestId("memory-notice")).toContainText("One wrote up garden notes.txt in garden-plan.md.");
+      const written = page.getByTestId("memory-page-garden-plan");
+      await expectInsideViewport(page, written);
+      await expect(page.getByText("raw notes")).toHaveCount(0);
+      await expectNoSidewaysScroll(page);
+      await page.screenshot({ path: testInfo.outputPath(`8-uploaded-${device}-${theme}.png`), fullPage: true });
+      await written.click();
+      const sheet = page.getByTestId("files-markdown-document-sheet");
+      await expect(sheet).toContainText("From garden notes.txt");
+      await expect(sheet).toContainText("Tomatoes go in after March 15");
+      await expect(sheet).not.toContainText("[[");
+      await expectInsideViewport(page, sheet.getByRole("navigation", { name: "Related pages" }).getByRole("button"));
+      await page.screenshot({ path: testInfo.outputPath(`9-written-page-${device}-${theme}.png`) });
+      await page.keyboard.press("Escape");
+      await expect(sheet).toHaveCount(0);
+
+      // Older notes are listed in full before anything is added.
+      await page.getByRole("button", { name: "History", exact: true }).click();
+      const find = page.getByRole("button", { name: "Find older notes" });
+      await expectInsideViewport(page, find);
+      await page.screenshot({ path: testInfo.outputPath(`10-history-${device}-${theme}.png`) });
+      await find.click();
+      const dialog = page.getByRole("alertdialog", { name: "Add 3 older notes?" });
+      for (const fact of ["Has two cats, Miso and Pepper", "Learned to sail in Goa", "Allergic to walnuts"])
+        await expect(dialog.getByText(fact)).toBeVisible();
+      for (const name of ["Cancel", "Add to memory"]) await expectInsideViewport(page, dialog.getByRole("button", { name }));
+      await page.screenshot({ path: testInfo.outputPath(`11-older-notes-${device}-${theme}.png`) });
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toHaveCount(0);
       expect(errors).toEqual([]);
     });
   }

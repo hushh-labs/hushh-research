@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
@@ -9,17 +9,14 @@ import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
-import { ArrowLeft, FolderSimpleIcon, MoreHorizontal } from "@/components/icons";
+import { ArrowLeft, FolderSimpleIcon } from "@/components/icons";
 import { SecretsListGroup } from "@/components/secrets/secrets-list-group";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { Switch } from "@/components/ui/switch";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { CORE_AGENT_MARKDOWN_IDS, CORE_AGENT_MARKDOWN_META } from "@/lib/pkm/agent-core-markdown-files";
+import { asksBeforeSavingMemory, setAskBeforeSavingMemory, subscribeMarkdownMemory } from "@/lib/pkm/markdown-memory";
 import { groupMemoryPages, memoryPageFilename, memoryPageSize } from "@/lib/pkm/memory-pages";
 import type { MemoryV2Page } from "@/lib/pkm/memory-v2";
 import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
@@ -119,34 +116,50 @@ function FileTile() {
   );
 }
 
-function MemoryMoreMenu({ onMore }: { onMore: () => void }) {
+function MemorySharingAction({ onOpen }: { onOpen: () => void }) {
   return (
     <TopBarRouteAccessory>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <ShellActionSurface variant="icon" aria-label="Memory options" data-testid="memory-options-trigger">
-            <MoreHorizontal className="size-5" />
-          </ShellActionSurface>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          sideOffset={8}
-          className="w-[220px] rounded-[14px] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] p-1 shadow-[var(--app-card-shadow-standard)]"
-          data-one-type-scale="16-14-12"
-        >
-          <DropdownMenuItem onSelect={onMore} className="rounded-[10px] px-3 py-2.5" data-testid="memory-option-more">
-            More
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <ShellActionSurface variant="pill" data-testid="memory-sharing-action" onClick={onOpen}>
+        Memory sharing
+      </ShellActionSurface>
     </TopBarRouteAccessory>
   );
 }
 
+/** Off by default: One saves as you talk and shows a note with Undo. */
+function AskBeforeSavingRow({ ownerId, vaultKey, vaultOwnerToken }: { ownerId: string; vaultKey: string; vaultOwnerToken: string }) {
+  const saved = useSyncExternalStore(
+    useCallback((listener: () => void) => subscribeMarkdownMemory(ownerId, listener), [ownerId]),
+    () => asksBeforeSavingMemory(ownerId),
+    () => false,
+  );
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const latest = useRef(0);
+  const change = async (enabled: boolean) => {
+    const mine = (latest.current += 1);
+    setChosen(enabled);
+    const ok = await setAskBeforeSavingMemory({ userId: ownerId, vaultKey, vaultOwnerToken, enabled }).catch(() => false);
+    if (mine !== latest.current) return;
+    setChosen(null);
+    if (!ok) morphyToast.error("That setting wasn’t saved. Try again.");
+  };
+  return (
+    <SettingsGroup testId="memory-saving-settings">
+      <SettingsRow
+        title="Ask before saving memory"
+        description="See each change first. “Remember” and “forget” still work right away."
+        trailing={
+          <Switch checked={chosen ?? saved} onCheckedChange={(value) => void change(value)} aria-label="Ask before saving memory" />
+        }
+      />
+    </SettingsGroup>
+  );
+}
+
 /**
- * Memory home: Files and Vault & Secrets, with everything else behind the
- * top-bar menu's More. `more` is the existing Memory content (wiki,
- * categories, earnings, sharing), shown there unchanged. Files open in the
+ * Memory home: Files and Vault & Secrets, with a named Memory sharing action
+ * in the top bar. `more` is the existing Memory content behind it (wiki,
+ * categories, earnings, sharing), unchanged. Files open in the
  * same Personal wiki viewer as before, so reading and editing memory work as
  * they always have.
  */
@@ -183,12 +196,10 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
   const entries = useMemo(() => memoryFileEntries(path, pages, CORE_AGENT_MARKDOWN_IDS), [path, pages]);
   const openDoc = (doc: string) =>
     router.push(`${ROUTES.ONE_FILES}?folder=personal-wiki&doc=${encodeURIComponent(doc)}`);
-  const menu = <MemoryMoreMenu onMore={() => update((current) => ({ ...current, view: "more" }))} />;
 
   if (view === "more") {
     return (
       <div data-testid="memory-more-view">
-        {menu}
         {more}
       </div>
     );
@@ -203,7 +214,7 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
 
   return (
     <div className="space-y-4" data-testid="memory-files-home">
-      {menu}
+      <MemorySharingAction onOpen={() => update((current) => ({ ...current, view: "more" }))} />
       <SegmentedTabs
         ariaLabel="Memory sections"
         tabSetId="memory-home"
@@ -276,6 +287,17 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
                       }
                     />
                   ))}
+                  {memoryFormat === "v1" && path.length === 0 ? (
+                    <SettingsRow
+                      leading={<FolderTile />}
+                      title="Personal wiki"
+                      description="Folder"
+                      chevron
+                      ariaLabel="Open folder Personal wiki"
+                      testId="memory-entry-folder-personal-wiki"
+                      onClick={() => router.push(`${ROUTES.ONE_FILES}?folder=personal-wiki`)}
+                    />
+                  ) : null}
                 </SettingsGroup>
               ) : null}
 
@@ -297,6 +319,9 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
                 <p className="px-4 text-xs text-[color:var(--app-tertiary-label)]">
                   Encrypted with your vault key. Open a file to read it or edit it with One.
                 </p>
+              ) : null}
+              {path.length === 0 && memoryFormat === "v2" && ownerId && vaultKey && vaultOwnerToken && !pagesPending && !pagesFailed ? (
+                <AskBeforeSavingRow key={ownerId} ownerId={ownerId} vaultKey={vaultKey} vaultOwnerToken={vaultOwnerToken} />
               ) : null}
             </section>
           ) : null}

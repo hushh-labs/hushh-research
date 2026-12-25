@@ -9,18 +9,14 @@ import {
   privateLongTitle,
   privateLongLocation,
   assertActionsClearChrome,
+  disconnectCalendarButton,
+  combinedMeetings,
 } from "./fixtures/calendar-connected-workspace-harness";
 
 registerCalendarConnectedFixture();
 
 /** The Invitations hero's headline: the count and what it asks, or the all-clear. It is on screen before any read lands. */
 const invitationsHeadline = (page: Page) => page.locator('[data-calendar-hero-banner="invitations"]').getByRole("heading", { level: 2, name: /invitations?$/ });
-
-/** Move the Schedule to a day the way a person does: the month opens the Choose date dialog, and a day in its grid is the choice. */
-async function chooseDay(page: Page, day: string) {
-  await page.getByRole("heading", { level: 2, name: /^[A-Z][a-z]+ \d{4}$/ }).getByRole("button").click();
-  await page.getByRole("dialog", { name: "Choose date" }).locator(`[data-date="${day}"]`).click();
-}
 
 test("Calendar product font and real action targets survive responsive boundaries", async ({ page }) => {
   test.setTimeout(60_000);
@@ -44,6 +40,12 @@ test("Calendar product font and real action targets survive responsive boundarie
   for (const target of [card.getByRole("button", { name: "Original invitation from Priya Mehta" }), card.getByRole("button", { name: /^View .* in Schedule$/ })]) {
     expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(36);
   }
+  // Visibility precedes the end of the swipe. Measure hover only at the snapped position.
+  await expect.poll(() => card.evaluate(element => {
+    const panel = element.closest('[role="tabpanel"]')!;
+    const viewport = panel.closest("[data-swipe-views-root]")!;
+    return panel.getBoundingClientRect().left - viewport.getBoundingClientRect().left;
+  })).toBe(0);
   for (const name of ["Decline QA Product Sync", "Accept"]) {
     const button = card.getByRole("button", { name, exact: true });
     await page.mouse.move(0, 0);
@@ -74,7 +76,7 @@ test("Calendar product font and real action targets survive responsive boundarie
 });
 
 test("@presentation Calendar account pickers show verified portraits and readable initials for transparent photos", async ({ page }) => {
-  const { errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, true, "transparent");
+  const { errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, true, { workPhoto: "transparent" });
   for (const section of ["Insights", "Invitations"]) {
     await page.getByRole("tab", { name: section, exact: true }).click();
     const picker = page.getByTestId("calendar-account-chip");
@@ -97,13 +99,18 @@ test("@presentation Calendar account pickers show verified portraits and readabl
   expect(errors).toEqual([]);
 });
 
-test("the three Calendar tabs keep the app's own 36px bar on every tab", async ({ page }) => {
+// TopShellTabs renders 44px targets with 2px of padding above and below.
+const calendarStripHeight = 44 + 2 * 2;
+
+test("the Calendar navigation strip keeps its height on every tab", async ({ page }) => {
   await openFixture(page, 1100, false, "standard", false, true);
-  const bar = () => page.evaluate(() => Math.round(document.querySelector('[data-top-shell-tab-set="calendar"] [role="tablist"]')!.getBoundingClientRect().height));
-  expect(await bar()).toBe(36);
-  for (const tab of ["Invitations", "Insights"]) {
-    await page.getByRole("tab", { name: tab, exact: true }).click();
-    expect(await bar()).toBe(36);
+  const tabs = page.getByRole("tablist", { name: "Calendar sections navigation" });
+  for (const name of ["Schedule", "Invitations", "Insights"]) {
+    const tab = tabs.getByRole("tab", { name, exact: true });
+    if (name !== "Schedule") await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await tabs.boundingBox())!.height).toBe(calendarStripHeight);
   }
 });
 
@@ -137,7 +144,7 @@ for (const width of [320, 390, 1440]) {
     const { errors, unexpectedRequests, calls, failAvailability } = await openFixture(page, width);
     const tabs = page.getByRole("tablist", { name: "Calendar navigation" });
     const tabBounds = (await tabs.boundingBox())!;
-    expect(tabBounds.height).toBe(36);
+    expect(tabBounds.height).toBe(calendarStripHeight);
     expect(Math.abs((await page.locator("[data-calendar-workspace]").boundingBox())!.width - tabBounds.width)).toBeLessThanOrEqual(1);
     if (width > 1000) expect(tabBounds.width).toBe(824);
     const segments = await tabs.getByRole("tab").evaluateAll(elements => elements.map(element => element.getBoundingClientRect().width));
@@ -269,7 +276,7 @@ for (const width of [320, 390, 1440]) {
     await expect(page.getByRole("heading", { name: /available slots on this day/ })).toBeVisible();
     await expect(page.getByRole("alert")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Try Calendar Agent with One", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Disconnect Calendar", exact: true }).click(); await expect(page.getByTestId("calendar-action")).toHaveText("disconnect-calendar");
+    await disconnectCalendarButton(page).click(); await expect(page.getByTestId("calendar-action")).toHaveText("disconnect-calendar");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors.every(error => /Failed to load resource.*(?:502|Bad Gateway)/i.test(error))).toBe(true);
     // A connected Firebase owner can read Schedule without a vault token;
@@ -320,7 +327,7 @@ for (const width of [320, 390, 1440]) {
     await expect(page.getByRole("link", { name: "Open Google Calendar" })).toHaveAttribute("href", "https://calendar.google.com/calendar/u/0/r/day/2026/10/14?authuser=qa-owner%40example.com");
     await page.getByTestId("calendar-scroll-root").evaluate(element => { element.scrollTop = element.scrollHeight; });
     const emptyChrome = (await page.getByTestId("reserved-bottom-chrome").boundingBox())!;
-    const emptyDisconnect = (await page.getByRole("button", { name: "Disconnect Calendar", exact: true }).boundingBox())!;
+    const emptyDisconnect = (await disconnectCalendarButton(page).boundingBox())!;
     expect(emptyDisconnect.y + emptyDisconnect.height).toBeLessThanOrEqual(emptyChrome.y);
     expect(empty.errors).toEqual([]);
     expect(empty.unexpectedRequests).toEqual([]);
@@ -391,7 +398,7 @@ for (const width of [320, 375, 390, 1440]) {
   test(`Invitations cards, compare times, clash confirmation and accept at ${width}px`, async ({ page }, testInfo) => {
     const { errors, unexpectedRequests, calls } = await openFixture(page, width);
     await expect(page.getByRole("button", { name: "Try Calendar Agent with One", exact: true })).toHaveCount(0);
-    const cta = page.getByRole("button", { name: "Disconnect Calendar", exact: true });
+    const cta = disconnectCalendarButton(page);
     const scheduleBounds = (await cta.boundingBox())!;
     expect(scheduleBounds.width).toBeLessThanOrEqual(420);
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
@@ -489,7 +496,9 @@ for (const width of [390, 820, 1200]) {
       await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark);
       for (const tab of ["Schedule", "Invitations", "Insights"]) {
         await page.getByRole("tab", { name: tab, exact: true }).click();
-        const banner = page.locator("[data-calendar-summary]");
+        const panel = page.getByRole("tabpanel", { name: tab, exact: true });
+        const heroBanner = panel.locator("[data-calendar-hero-banner]");
+        const banner = heroBanner.locator("[data-calendar-summary]");
         await expect(page.locator('[role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"]').first())
           .toHaveCSS("color", dark ? "rgb(145, 201, 255)" : "rgb(7, 85, 168)");
         await expect(banner.locator("h2")).toHaveCSS("font-size", "14px");
@@ -499,9 +508,9 @@ for (const width of [390, 820, 1200]) {
         const canvas = await page.locator("body").evaluate(body => getComputedStyle(body).backgroundColor);
         await expect(page.locator("[data-app-top-bar]")).toHaveCSS("background-color", canvas);
         await expect(page.locator("[data-app-shell-root]")).toHaveCSS("background-color", canvas);
-        expect((await page.locator("[data-calendar-hero-banner]").boundingBox())!.width).toBeLessThanOrEqual(880);
+        expect((await heroBanner.boundingBox())!.width).toBeLessThanOrEqual(880);
         if (tab !== "Schedule") continue;
-        const hero = (await page.locator("[data-calendar-hero-banner]").boundingBox())!;
+        const hero = (await heroBanner.boundingBox())!;
         const selected = (await page.locator("button[data-date][aria-pressed=true]").boundingBox())!;
         expect(selected.y).toBeGreaterThanOrEqual(hero.y + hero.height);
         await expect(page.locator("[data-calendar-timeline]")).toHaveCSS("height", "232px");
@@ -516,6 +525,9 @@ for (const width of [390, 820, 1200]) {
         await expect(dialog.getByRole("button", { name: /connect|allow access/i })).toHaveCount(0);
         await dialog.getByRole("button", { name: "Close meeting details" }).click();
         await expect(dialog).toHaveCount(0);
+        // SwipeViews retains the Schedule pane between theme passes.
+        await toggle.click();
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
       }
     }
     expect(errors).toEqual([]);
@@ -525,22 +537,26 @@ for (const width of [390, 820, 1200]) {
 
 for (const width of [390, 768, 1280]) {
   test(`Calendar header covers the scrolled Insights page at ${width}px`, async ({ page }) => {
-    await openFixture(page, width, false, "standard", false, true);
-    await page.setViewportSize({ width, height: 620 });
     // Enough past meetings that the page scrolls well beyond the 620px viewport.
-    await page.route("**/api/one/calendar/meetings", route => {
+    const beforeOpen = () => page.route("**/api/one/calendar/meetings", route => {
       const { account_id, mode } = route.request().postDataJSON() as { account_id: string; mode?: string };
-      const events = mode === "archive" && account_id === "default" ? Array.from({ length: 12 }, (_, index) => ({
+      if (mode !== "combined") return route.fallback();
+      const events = account_id === "default" ? Array.from({ length: 12 }, (_, index) => ({
         id: `past-${index}`, title: `QA past meeting ${index + 1}`, account_id, calendar_id: "primary", status: "confirmed", can_edit: true, revision: "b".repeat(64),
         start: { dateTime: `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:00:00Z` },
         end: { dateTime: `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:30:00Z` },
       })) : [];
-      return route.fulfill({ json: { account_id, complete: true, memory_complete: true, next_offset: null, events } });
+      return route.fulfill({ json: combinedMeetings(account_id, events) });
     });
+    await openFixture(page, width, false, "standard", false, true, { beforeOpen });
+    await page.setViewportSize({ width, height: 620 });
     await page.getByRole("tab", { name: "Insights", exact: true }).click();
     const past = page.getByRole("heading", { name: "Past meetings" });
     const header = page.locator("[data-app-top-bar]");
     await expect(past).toBeVisible();
+    // The collapsed preview is too short to move its heading under the bar.
+    await page.getByRole("region", { name: "Past meetings" }).getByRole("button", { name: "See all" }).click();
+    await expect(page.getByRole("button", { name: "Show less" })).toBeVisible();
     await page.getByTestId("calendar-scroll-root").evaluate(scroll => {
       const heading = [...scroll.querySelectorAll("h2")].find(node => node.textContent === "Past meetings")!;
       scroll.scrollTop += heading.getBoundingClientRect().top - 20;
@@ -677,20 +693,13 @@ test("decline drafts the email from one line, sends it once and stays on the sam
 
 for (const width of [320, 390, 480, 481, 768, 1440]) {
   test(`Meeting inspector title, Join, close and invitation reply stay aligned at ${width}px`, async ({ page }, testInfo) => {
-    const { errors, unexpectedRequests, calls } = await openFixture(page, width, false, "busy", false, true);
     const title = width === 390 ? "Hushh Growth Sync" : "QA Client Call with a deliberately long title for the invitation header";
-    await page.route("**/api/one/calendar/board/day", async route => {
-      const body = route.request().postDataJSON() as Record<string, unknown>;
-      const board = (await import("./fixtures/calendar-board-day")).calendarBoardDayFixture({
-        day: String(body.date), zone: String(body.time_zone), durationMinutes: Number(body.duration_minutes), now: qaNow, busy: true,
-        instant: (day, clock) => Date.parse(`${day}T${clock}:00+05:30`),
-      });
-      board.accounts[1]!.events[0]!.title = title;
-      await route.fulfill({ json: board });
-    });
-    // The account menu no longer carries Refresh; moving off the day and back reads the overridden day again.
-    await chooseDay(page, "2026-10-15");
-    await chooseDay(page, "2026-10-14");
+    const { errors, unexpectedRequests, calls } = await openFixture(page, width, false, "busy", false, true, { workMeetingTitle: title });
+    const schedule = page.locator("[data-calendar-schedule]");
+    const timeline = schedule.locator("[data-calendar-timeline]");
+    const day = (await schedule.boundingBox())!;
+    const grid = (await timeline.boundingBox())!;
+    expect(grid.x + grid.width).toBeLessThanOrEqual(day.x + day.width + 1);
     await page.getByRole("button", { name: new RegExp(`^${title}`) }).click();
     // Meeting opens in centered Dialog (>= 768px) or bottom Sheet (< 768px) with zero split view.
     const panel = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: title }) });
@@ -838,8 +847,10 @@ test("Schedule marks today and returns to a remembered day without a loading sta
   await expect(page.locator("[data-calendar-schedule]")).toHaveCount(0);
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
+  // Past the one-minute freshness window, still within the ten-minute preview lifetime.
+  await page.clock.setFixedTime(new Date(qaNow + 61_000));
   let requested = 0;
-  await page.route("**/api/one/calendar/board/day", async route => { requested += 1; await gate; await route.fallback(); });
+  await page.route(/\/api\/one\/calendar\/board\/day(\?.*)?$/, async route => { requested += 1; await gate; await route.fallback(); });
   await page.getByTestId("calendar-fixture-toggle-mounted").evaluate(button => (button as HTMLButtonElement).click());
   await expect(page.getByRole("button", { name: /^QA Design Review/ }).first()).toBeVisible({ timeout: 2000 });
   await expect(page.getByRole("status", { name: "Checking all connected calendars" })).toHaveCount(0);
@@ -850,25 +861,26 @@ test("Schedule marks today and returns to a remembered day without a loading sta
 });
 
 test("Insights keeps both libraries below From One and filters notes by participant", async ({ page }) => {
-  await openFixture(page, 1280, false, "standard", false, true);
-  await page.route("**/api/one/calendar/meetings", route => {
-    const { account_id, date, time_zone, mode } = route.request().postDataJSON();
+  const beforeOpen = () => page.route("**/api/one/calendar/meetings", route => {
+    const { account_id, date, time_zone, mode, days } = route.request().postDataJSON();
     const event = {
       id: "review", calendar_id: "primary", title: "QA review", status: "confirmed",
       start: { dateTime: "2026-10-13T06:00:00Z" }, end: { dateTime: "2026-10-13T06:30:00Z" },
       attendees: [{ display_name: "Ari", email: "ari@example.test" }],
     };
-    if (mode) return route.fulfill({ json: { account_id, complete: true, memory_complete: true,
-      next_offset: null, events: mode === "archive" && account_id === "default" ? [event] : [] } });
+    if (mode === "combined") {
+      return route.fulfill({ json: combinedMeetings(account_id, account_id === "default" ? [event] : []) });
+    }
     return route.fulfill({ json: {
       account_id, date, time_zone, complete: true, calendar_complete: true, next_cursor: null,
       limitations: [], checked_events: 1, meeting_file_access: "ready",
-      meetings: date === "2026-10-13" && account_id === "default" ? [{
+      meetings: (date === "2026-10-13" || (date === "2026-10-14" && days >= 2)) && account_id === "default" ? [{
         ...event, grant_id: "b".repeat(64), occurrence_id: "a".repeat(64), sources: [],
         discovery: "checked", availability: {}, file_state: "available", artifact_kinds: ["notes", "recording"],
       }] : [],
     } });
   });
+  await openFixture(page, 1280, false, "standard", false, true, { beforeOpen });
   await page.getByRole("tab", { name: "Insights" }).click();
   const notes = page.getByRole("button", { name: "Notes, 1 meeting" });
   const recordings = page.getByRole("button", { name: "Recordings, 1 meeting" });
