@@ -510,4 +510,59 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
     expect(screen.getByText("Plan steps")).toBeInTheDocument();
     expect(screen.queryByText(/Tap Done on a step, or tell me in chat/i)).toBeNull();
   });
+
+  it("saves immediately in one tap via Just save it without stepping through questions", () => {
+    const onSave = vi.fn();
+    render(
+      <GoalsIntakeSheet
+        open
+        existingGoals={[]}
+        saving={false}
+        onSave={onSave}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Just save it" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
+      target: { value: "Run a 5K in 6 weeks" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Just save it" }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const saved = onSave.mock.calls[0]?.[0];
+    expect(saved.title).toBe("Run a 5K in 6 weeks");
+    expect(saved.zoneId).toBe("health");
+    expect(saved.checkin).toBeNull();
+  });
+
+  it("saves optional check-in cadence and highlights first step in preview", () => {
+    const onSave = vi.fn();
+    render(
+      <GoalsIntakeSheet
+        open
+        existingGoals={[]}
+        saving={false}
+        onSave={onSave}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
+      target: { value: "Learn Spanish" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save now" }));
+
+    expect(screen.getByText("First step")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Weekly" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0]?.[0].checkin).toEqual({
+      enabled: true,
+      channel: "feed",
+      cadence: "weekly",
+    });
+  });
 });

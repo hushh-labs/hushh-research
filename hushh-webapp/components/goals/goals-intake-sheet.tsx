@@ -22,7 +22,7 @@ import { TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfac
 import { HelperText } from "@/components/app-ui/typography";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
-import type { Goal, GoalStage, GoalZoneId } from "@/lib/goals/goal-model";
+import type { Goal, GoalCheckinConfig, GoalStage, GoalZoneId } from "@/lib/goals/goal-model";
 import {
   BUYING_GOAL_STAGES,
   BUYING_QUESTIONS,
@@ -36,6 +36,14 @@ import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
 import { cn } from "@/lib/utils";
 
 type IntakePhase = "start" | "questions" | "preview";
+type CheckinChoice = "none" | GoalCheckinConfig["cadence"];
+
+const CHECKIN_CHOICES: readonly { value: CheckinChoice; label: string }[] = [
+  { value: "none", label: "No reminders" },
+  { value: "weekly", label: "Weekly" },
+  { value: "biweekly", label: "Every 2 weeks" },
+  { value: "monthly", label: "Monthly" },
+] as const;
 
 const EXAMPLE_GOAL_CHIPS = [
   "Buy an iPhone 16",
@@ -129,6 +137,7 @@ export function GoalsIntakeSheet({
   const [personalNotes, setPersonalNotes] = useState("");
   const [targetDate, setTargetDate] = useState("");
   const [targetDateTouched, setTargetDateTouched] = useState(false);
+  const [checkinChoice, setCheckinChoice] = useState<CheckinChoice>("none");
 
   const inferredZoneId = useMemo(() => inferGoalZoneFromTitle(goalTitle), [goalTitle]);
   const activeZoneId: GoalZoneId = zoneId ?? inferredZoneId ?? "career";
@@ -240,7 +249,14 @@ export function GoalsIntakeSheet({
         ...stage,
         steps: stage.steps.map((step) => ({ ...step })),
       })),
-      checkin: null,
+      checkin:
+        checkinChoice === "none"
+          ? null
+          : {
+              enabled: true,
+              channel: "feed",
+              cadence: checkinChoice,
+            },
     };
   }
 
@@ -347,6 +363,17 @@ export function GoalsIntakeSheet({
                   <ActionButton type="button" variant="secondary" size="action" onClick={handleClose}>
                     Cancel
                   </ActionButton>
+                  {goalTitle.trim() ? (
+                    <ActionButton
+                      type="button"
+                      variant="secondary"
+                      size="action"
+                      disabled={saving || readbackPending}
+                      onClick={handleSaveGoal}
+                    >
+                      Just save it
+                    </ActionButton>
+                  ) : null}
                   <ActionButton
                     type="button"
                     size="flow"
@@ -487,8 +514,43 @@ export function GoalsIntakeSheet({
                       }}
                     />
                   </div>
+                  <div className="space-y-1.5 pt-1">
+                    <p className="text-xs text-muted-foreground">Check-ins (optional)</p>
+                    <div role="group" aria-label="Check-in cadence" className="flex flex-wrap gap-1.5">
+                      {CHECKIN_CHOICES.map((option) => {
+                        const selected = checkinChoice === option.value;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            aria-pressed={selected}
+                            disabled={saving || readbackPending || saveUncertain}
+                            onClick={() => setCheckinChoice(option.value)}
+                            className={cn(
+                              "min-h-8 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                              selected
+                                ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)]/55 text-foreground"
+                                : "border-border bg-background text-muted-foreground hover:bg-muted/50",
+                            )}
+                          >
+                            {option.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               </div>
+              {previewStages[0]?.steps[0] ? (
+                <div className="rounded-xl border border-[color:var(--app-accent)]/30 bg-[color:var(--app-accent-tint)]/20 px-3 py-2.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    First step
+                  </p>
+                  <p className="mt-0.5 text-sm font-medium text-foreground">
+                    {previewStages[0].steps[0].title}
+                  </p>
+                </div>
+              ) : null}
               <div className="space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Plan stages ({previewStages.length})
