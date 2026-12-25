@@ -10,7 +10,7 @@ import { isChatCardAnswered, markChatCardAnswered } from "@/lib/agent/chat-card-
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import type { Goal } from "@/lib/goals/goal-model";
-import type { GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
+import type { SavedGoalsOffer } from "@/lib/agent/chat-action-cards";
 import { beginGoalTaskReview, type GoalTaskReview } from "@/lib/goals/goal-task-review";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -113,11 +113,15 @@ function GoalProgress({
 }
 
 export function ChatSavedGoalsCard({
-  cardId, offer, credentials, active, busy, onEditorOpenChange, receiptGoalId,
+  cardId, offer, credentials, active, busy, onEditorOpenChange, receiptGoalId, finishesAlone = false, onFinishDecided,
 }: {
   /** The server's id for this card, so what it did by itself is done once. */
   cardId?: string;
-  offer: GoalWorkspaceOffer["workspace"];
+  offer: SavedGoalsOffer;
+  /** The reply that asked for this just finished, so one clear match needs no question. */
+  finishesAlone?: boolean;
+  /** Called once, before anything is written, so the caller can take that permission back. */
+  onFinishDecided?: () => void;
   receiptGoalId?: string;
   credentials: TodoWriteParams;
   active: boolean;
@@ -293,21 +297,27 @@ export function ChatSavedGoalsCard({
   const heading = offer.target === "goal" ? "Saved goals" : "Saved tasks";
   const controlsDisabled = busy || saving || status !== "ready";
 
-  // The owner asked for this in their own words and it can be undone, so one clear match
-  // just happens. "Tap to confirm", a second match or a card from history still ask.
-  const runsNow = active && offer.runsNow && query === offer.query && !controlsDisabled && matches.length === 1 && selected &&
-    !isGoal(selected) && selected.status === "pending" && approvalTier("tasks.complete") === "auto_execute" &&
-    !readVoicePreferences(credentials.userId).requireTapConfirmation &&
-    Boolean(cardId) && !isChatCardAnswered(credentials.userId, cardId!) ? selected : undefined;
-  const ranOnce = useRef(false);
+  // The owner asked for this in their own words and it can be undone, so one clear match just
+  // happens. Only the first look at the saved tasks counts. A second match, a failed load or a
+  // later refresh leaves the card for the owner to tap.
+  const onlyMatch = query === offer.query && offer.query && offer.intent === "complete" && matches.length === 1 &&
+    selected && !isGoal(selected) && selected.status === "pending" ? selected : undefined;
+  const firstMatchId = useRef<string | null | undefined>(undefined);
+  const decided = useRef(false);
   useEffect(() => {
-    if (!runsNow || ranOnce.current || inFlight.current || !isCurrent()) return;
-    ranOnce.current = true;
-    setUndoTaskId(runsNow.id);
-    setTaskStatus(runsNow, "done", cardId);
-    // One run per card. It is answered once the save succeeds, which also holds after a remount.
+    if (!active || status === "loading") return;
+    if (firstMatchId.current === undefined) firstMatchId.current = (status === "ready" && onlyMatch?.id) || null;
+    if (!finishesAlone || decided.current || (firstMatchId.current && controlsDisabled)) return;
+    decided.current = true;
+    onFinishDecided?.();
+    if (!onlyMatch || onlyMatch.id !== firstMatchId.current || !cardId || inFlight.current || !isCurrent() ||
+      isChatCardAnswered(credentials.userId, cardId) || approvalTier("tasks.complete") !== "auto_execute" ||
+      readVoicePreferences(credentials.userId).requireTapConfirmation) return;
+    setUndoTaskId(onlyMatch.id);
+    setTaskStatus(onlyMatch, "done", cardId);
+    // It is answered once the save succeeds, which also holds after a remount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runsNow?.id]);
+  }, [active, status, controlsDisabled, finishesAlone, onlyMatch?.id]);
 
   if (!active) return null;
 

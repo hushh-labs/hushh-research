@@ -21,13 +21,23 @@ export type ChatAppDirective = {
 };
 
 /**
+ * What a saved-goals card keeps. Finishing a task by itself belongs to the live reply that
+ * asked, never to the card, so no stopped, saved or restored card can carry it.
+ */
+export type SavedGoalsOffer = Omit<GoalWorkspaceOffer["workspace"], "runsNow"> & { runsNow?: never };
+
+export function savedGoalsOffer({ runsNow: _live, ...offer }: GoalWorkspaceOffer["workspace"]): SavedGoalsOffer {
+  return offer;
+}
+
+/**
  * A card One offered that still waits on the owner. It lives on its own message, live and
  * after a reload, until the owner acts on it. `unavailable` means One offered a card this
  * app cannot show, so the answer never points at nothing.
  */
 export type ChatActionCard = { id: string } & (
   | { kind: "goal"; proposal: GoalPlanProposal }
-  | { kind: "saved_goals"; offer: GoalWorkspaceOffer["workspace"] }
+  | { kind: "saved_goals"; offer: SavedGoalsOffer }
   | { kind: "schedule"; proposal: FileScheduleProposal | PodScheduleReview }
   | { kind: "app"; directive: ChatAppDirective }
   | { kind: "unavailable"; of: ChatActionCardGroup }
@@ -78,8 +88,7 @@ function readActionCard(value: unknown): ChatActionCard | null {
     if (tool === "propose_goal_plan" || tool === "review_saved_goal_workspace") {
       const proposal = readGoalChatProposal(tool, payload);
       if (proposal && "workspace" in proposal) {
-        // Only the live turn may finish a task by itself. History never writes.
-        return { id, kind: "saved_goals", offer: { ...proposal.workspace, runsNow: undefined } };
+        return { id, kind: "saved_goals", offer: savedGoalsOffer(proposal.workspace) };
       }
       // A direct save writes only from its own live turn. History never saves.
       if (proposal && !("directDraftId" in proposal)) return { id, kind: "goal", proposal };

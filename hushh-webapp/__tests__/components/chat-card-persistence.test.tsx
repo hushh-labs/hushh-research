@@ -34,7 +34,11 @@ vi.mock("@/lib/services/private-google-connections", async original => ({
  */
 type Card = { id: string; tool: string; payload: unknown };
 type Turn = { say: string; frames?: string[]; card?: Card; drops?: true; renews?: true; locks?: true; file?: true;
-  metadata?: unknown };
+  metadata?: unknown;
+  /** The reply stays open after its cards until this settles, then ends as usual. */
+  until?: Promise<void>;
+  /** The Pod reports an error after the cards. */
+  fails?: true };
 
 const frame = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
 const toolFrame = (card: Card, name = card.tool) => frame("message", { author: "one", content: { role: "user", parts: [
@@ -84,6 +88,10 @@ function pod(script: Turn[]) {
   }));
   vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
     if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+    if (/^agent-chat\/runs\/[^/]+\/stop$/.test(path)) {
+      return Response.json({ stopped: true, returned: [], reason: "cancelled" });
+    }
+    if (init?.method === "DELETE" && path.includes("/messages/")) return Response.json({ deleted: true });
     // The dropped turn is over on the server too, so there is nothing to rejoin.
     if (path.startsWith("agent-chat/runs/")) return Response.json({}, { status: 404 });
     const card = /^agent-chat\/conversations\/[^/]+\/answered-cards\/(.+)$/.exec(path)?.[1];
@@ -95,14 +103,23 @@ function pod(script: Turn[]) {
     asked.push(JSON.stringify(body));
     if (turn.renews) renewToken();
     if (turn.locks) advanceVaultSessionEpoch();
-    return new Response([
-      frame("start", { sessionId: body.threadId, turnId: crypto.randomUUID() }),
-      ...(turn.frames ?? []),
-      ...(turn.drops ? [] : [
-        frame("message", { id: `a${asked.length}`, author: "one", content: { role: "model", parts: [{ text: turn.say }] } }),
-        frame("done", {}),
-      ]),
-    ].join(""), { headers: { "Content-Type": "text/event-stream" } });
+    const opening = [frame("start", { sessionId: body.threadId, turnId: crypto.randomUUID() }), ...(turn.frames ?? [])];
+    const ending = turn.drops ? [] : turn.fails ? [frame("error", { code: "MODEL_UNAVAILABLE" })] : [
+      frame("message", { id: `a${asked.length}`, author: "one", content: { role: "model", parts: [{ text: turn.say }] } }),
+      frame("done", {}),
+    ];
+    const headers = { "Content-Type": "text/event-stream" };
+    if (!turn.until) return new Response([...opening, ...ending].join(""), { headers });
+    const { until } = turn;
+    return new Response(new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (frames: string[]) => controller.enqueue(new TextEncoder().encode(frames.join("")));
+        send(opening);
+        await until;
+        // The reader may be gone by now, as after Stop.
+        try { send(ending); controller.close(); } catch { /* closed by the reader */ }
+      },
+    }), { headers });
   });
   vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async ({ conversationId }) => Response.json({
     conversation_id: conversationId,
@@ -476,11 +493,116 @@ describe("a Gmail card built by the server", { timeout: 20000 }, () => {
   });
 });
 
-describe("an older saved-goals card", { timeout: 20000 }, () => {
-  const task = (id: string, title: string) => ({ id, title, type: "manual", date: null, time: null, status: "pending",
-    sourceAgent: null, sourceId: null, link: null, notes: null, revision: 1, createdAt: "2026-12-01T00:00:00.000Z",
-    updatedAt: "2026-12-01T00:00:00.000Z", completedAt: null, deletedAt: null });
+const task = (id: string, title: string) => ({ id, title, type: "manual", date: null, time: null, status: "pending",
+  sourceAgent: null, sourceId: null, link: null, notes: null, revision: 1, createdAt: "2026-12-01T00:00:00.000Z",
+  updatedAt: "2026-12-01T00:00:00.000Z", completedAt: null, deletedAt: null });
 
+describe("a task One may finish by itself", { timeout: 20000 }, () => {
+  const card = { id: uuid(30), tool: "review_saved_goal_workspace", payload: { status: "workspace_requested",
+    type: "goals.workspace", workspace: { target: "task", intent: "complete", query: "Draft agenda", runs_now: true } } };
+  const SAY = "I found it in your saved tasks.";
+  const oneMatch = { goals: [], tasks: [task("t1", "Draft agenda")] } as never;
+  let setStatus: ReturnType<typeof vi.spyOn>;
+  let load: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    setStatus = vi.spyOn(TodoListPkmService, "setStatus").mockResolvedValue({ success: true } as never);
+    load = vi.spyOn(GoalsPkmService, "loadWorkspace").mockResolvedValue(oneMatch);
+  });
+  /** Closes the chat and opens it again from what this device kept. The Pod cannot be read. */
+  async function reopenFromDevice(view: ReturnType<typeof render>) {
+    vi.mocked(ApiService.getAgentChatHistory).mockRejectedValue(new Error("offline"));
+    view.unmount();
+    clearActiveAgentTurnSession("owner", { abort: true });
+    const next = render(ui());
+    await quiet();
+    return next;
+  }
+
+  it("finishes it once when the reply ends, and never again", async () => {
+    pod([{ say: SAY, card, frames: [toolFrame(card)] }]);
+    const view = render(ui());
+    await ask("I finished the agenda", SAY);
+    await waitFor(() => expect(setStatus).toHaveBeenCalledOnce());
+    expect(setStatus).toHaveBeenCalledWith(expect.objectContaining({ status: "done", task: expect.objectContaining({ id: "t1" }) }));
+    await reload(await reopenFromDevice(view));
+    expect(setStatus).toHaveBeenCalledOnce();
+  });
+
+  it.each(["before the reply ends", "and the end still arrives"])("writes nothing after Stop, %s", async (when) => {
+    let end = () => {};
+    pod([{ say: SAY, card, frames: [toolFrame(card)], until: new Promise<void>(resolve => { end = resolve; }) }]);
+    const view = render(ui());
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "I finished the agenda" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await quiet();
+    fireEvent.click(await screen.findByRole("button", { name: "Stop One" }));
+    if (when === "and the end still arrives") end();
+    // The card stays, so the owner can still finish the task with a tap.
+    const tap = await screen.findByRole("button", { name: "Mark task complete" });
+    await waitFor(() => expect(tap).toBeEnabled());
+    await quiet();
+    end();
+    await quiet();
+    expect(setStatus).not.toHaveBeenCalled();
+
+    await reopenFromDevice(view);
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+
+  it.each(["fails", "drops"] as const)("writes nothing when the reply %s after its card", async (how) => {
+    pod([{ say: SAY, card, frames: [toolFrame(card)], [how]: true }]);
+    render(ui());
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "I finished the agenda" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(load).toHaveBeenCalled(), { timeout: 8000 });
+    await quiet();
+    await quiet();
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing when a newer message is deleted and its card is the newest again", async () => {
+    load.mockReturnValue(new Promise(() => {}) as never);
+    pod([{ say: SAY, card, frames: [toolFrame(card)] }, { say: "It is sunny." }]);
+    render(ui());
+    await ask("I finished the agenda", SAY);
+    await ask("what is the weather", "It is sunny.");
+    load.mockResolvedValue(oneMatch);
+    for (const newest of ["It is sunny.", "what is the weather"]) {
+      fireEvent.click(screen.getAllByRole("button", { name: "Delete message" }).at(-1)!);
+      await waitFor(() => expect(screen.queryByText(newest)).toBeNull());
+    }
+    expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
+    await quiet();
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing when the chat was closed before the tasks loaded", async () => {
+    load.mockReturnValue(new Promise(() => {}) as never);
+    pod([{ say: SAY, card, frames: [toolFrame(card)] }]);
+    const view = render(ui());
+    await ask("I finished the agenda", SAY);
+    load.mockResolvedValue(oneMatch);
+    await reopenFromDevice(view);
+    expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
+    await quiet();
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+
+  it("asks when two tasks match, and still asks when only one is left", async () => {
+    load.mockResolvedValue({ goals: [], tasks: [task("t1", "Draft agenda"), task("t2", "Draft agenda again")] } as never);
+    pod([{ say: SAY, card, frames: [toolFrame(card)] }]);
+    const view = render(ui());
+    await ask("I finished the agenda", SAY);
+    await screen.findByRole("group", { name: "Matching items" });
+    load.mockResolvedValue(oneMatch);
+    await reopenFromDevice(view);
+    expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
+    await quiet();
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("an older saved-goals card", { timeout: 20000 }, () => {
   it("stays asleep when a later reply offers a goal draft, and never finishes a task", async () => {
     const setStatus = vi.spyOn(TodoListPkmService, "setStatus").mockResolvedValue({ success: true } as never);
     // Two tasks match at first, so One asks. Later only one does, which is what an old card must not act on.
