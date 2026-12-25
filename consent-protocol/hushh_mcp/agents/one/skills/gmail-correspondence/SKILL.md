@@ -28,7 +28,7 @@ Use this playbook when searching or triaging Gmail, scanning receipts/invoices, 
 - Never place plaintext passwords, OTPs, API keys, or private keys into outbound drafts. Nothing sends until the owner reviews the card and taps Send or explicitly confirms a sealed `proposal_id`.
 
 ## Outbound Craft and Executive Brief Formatting
-- Treat this as One's strong default styling base; explicit owner tone, length, language, punctuation, and standing preferences in Settings or `soul.md` always override it without weakening privacy or approval rules.
+- Treat this as One's strong default styling base; explicit owner tone, length, language, punctuation, and standing preferences in Settings or `style.md` always override it without weakening privacy or approval rules.
 - Routine notes and quick replies (~80 to 120 words): open directly with the takeaway or ask, use at most 3 scannable bullets when listing points, close with one concrete next step, and skip filler or robotic sign-offs.
 - Multi-question alignments, technical Q&As, and executive reports: lead with an answer-first Executive Synthesis (headline verdict plus 2 to 3 crisp sentences), establish the governing principles up front, organize granular answers into clearly labeled sections with bold lead-ins and labeled links rather than walls of prose, and finish with prioritized next steps.
 - Keep outbound punctuation clean: avoid em dashes and en dashes by default (and strictly whenever `avoid_em_dashes` is enabled), keep separate-line headings above descriptions, and never leak internal workspace paths, private diagnostics, or secrets.
