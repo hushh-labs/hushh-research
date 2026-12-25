@@ -944,6 +944,8 @@ jobs:
             # Bind Google Drive connector OAuth and document keys on shared Dev
             # (parity with UAT and Production; secrets already exist in hushh-pda-dev).
             SUBSTITUTIONS="${SUBSTITUTIONS}##_GOOGLE_DRIVE_OAUTH_CLIENT_ID_SECRET=GOOGLE_DRIVE_OAUTH_CLIENT_ID##_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET_SECRET=GOOGLE_DRIVE_OAUTH_CLIENT_SECRET##_GOOGLE_DRIVE_PICKER_API_KEY_SECRET=GOOGLE_DRIVE_PICKER_API_KEY##_EXTERNAL_CONNECTOR_CREDENTIAL_KEY_SECRET=EXTERNAL_CONNECTOR_CREDENTIAL_KEY##_DRIVE_DOCUMENT_KEY_V1_SECRET=DRIVE_DOCUMENT_KEY_V1##_DRIVE_SHARING_KEY_V1_SECRET=DRIVE_SHARING_KEY_V1"
+            # Bind Direct Messages encryption key on shared Dev (parity with UAT and Production).
+            SUBSTITUTIONS="${SUBSTITUTIONS}##_DIRECT_MESSAGE_ENCRYPTION_KEY_V1_SECRET=DIRECT_MESSAGE_ENCRYPTION_KEY_V1"
             # Enable Production-live protected document delivery on shared Dev.
             SUBSTITUTIONS="${SUBSTITUTIONS}##_PROTECTED_DOCUMENT_DELIVERY_ENABLED=true"
           fi

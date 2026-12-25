@@ -75,7 +75,6 @@
     },
     "deploy-dev.yml": {
       "absent": [
-        "_DIRECT_MESSAGE_ENCRYPTION_KEY_V1_SECRET",
         "_HUSHH_TECH_LAUNCH_PEPPER_SECRET",
         "_RATE_LIMIT_STORAGE_URI_SECRET",
         "_HUSHH_UAT_PHONE_TEST_CHALLENGE_SECRET_SECRET",
@@ -99,7 +98,6 @@
         "_REVIEWER_COUNTERPART_VAULT_PASSPHRASE_SECRET"
       ],
       "reasons": {
-        "_DIRECT_MESSAGE_ENCRYPTION_KEY_V1_SECRET": "Direct-message ciphertext must use environment-specific key material; dev must not borrow the UAT secret.",
         "_HUSHH_TECH_LAUNCH_PEPPER_SECRET": "Pre-existing omission, recorded when this check was added on 2026-09-08. Inherited, not reviewed. Verify against the live service before assuming it is intended.",
         "_RATE_LIMIT_STORAGE_URI_SECRET": "Pre-existing omission, recorded when this check was added on 2026-09-08. Inherited, not reviewed. Verify against the live service before assuming it is intended.",
         "_HUSHH_UAT_PHONE_TEST_CHALLENGE_SECRET_SECRET": "UAT-only test/reviewer credential; must not leak into this lane.",
