@@ -12,7 +12,7 @@ import type { useMarketingPreference } from "./use-marketing-preference";
 
 type EmailPreferenceModel = ReturnType<typeof useMarketingPreference>;
 
-export const EMAIL_UPDATES_DESCRIPTION = "Weekly workflow guides, agent tips, and product updates. Unsubscribe in one click.";
+export const EMAIL_UPDATES_DESCRIPTION = "Optional product news and tips. Unsubscribe anytime.";
 export const PRODUCT_UPDATES_TITLE = "Product updates and digests";
 
 function EmailFrequencySelect({ model }: { model: EmailPreferenceModel }) {

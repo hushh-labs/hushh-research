@@ -572,6 +572,13 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     normalizedShellPathname === ROUTES.AGENT ||
     normalizedShellPathname.startsWith(`${ROUTES.AGENT}/`);
   const isOneHomeSurfaceRoute = normalizedShellPathname === ROUTES.ONE_HOME;
+  const isConsentSurfaceRoute =
+    normalizedShellPathname === ROUTES.CONSENTS ||
+    normalizedShellPathname.startsWith(`${ROUTES.CONSENTS}/`) ||
+    normalizedShellPathname === "/one/consents" ||
+    normalizedShellPathname.startsWith("/one/consents/") ||
+    normalizedShellPathname === ROUTES.LEGACY_CONSENTS ||
+    normalizedShellPathname.startsWith(`${ROUTES.LEGACY_CONSENTS}/`);
   const isConnectSurfaceRoute =
     normalizedShellPathname === ROUTES.CONNECT ||
     normalizedShellPathname.startsWith(`${ROUTES.CONNECT}/`) ||
@@ -594,6 +601,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     !chromeState.useOnboardingChrome &&
     !isPublicRoute(normalizedShellPathname) &&
     !isOneSetupSurfaceRoute(normalizedShellPathname) &&
+    !isConsentSurfaceRoute &&
     !isProfileSurfaceRoute &&
     !focusedLocationMap &&
     !focusedLocationChromeFlow &&
@@ -607,6 +615,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     !shouldLockFullscreenRoot &&
     !isChatSurfaceRoute &&
     !isOneHomeSurfaceRoute &&
+    !isConsentSurfaceRoute &&
     !isConnectSurfaceRoute &&
     !chromeState.useOnboardingChrome &&
     !isPublicRoute(normalizedShellPathname) &&

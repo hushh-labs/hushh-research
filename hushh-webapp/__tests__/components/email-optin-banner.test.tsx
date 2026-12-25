@@ -2,11 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { EmailOptInBanner } from "@/components/account/email-optin-banner";
-import {
-  ACTION_REMINDERS_TITLE,
-  LifecycleEmailPreferencePanel,
-  NUDGES_AND_GUIDES_TITLE,
-} from "@/components/account/lifecycle-email-preference-panel";
+import { LifecycleEmailPreferencePanel } from "@/components/account/lifecycle-email-preference-panel";
 import {
   MarketingPreferencePanel,
   PRODUCT_UPDATES_TITLE,
@@ -103,46 +99,42 @@ afterEach(() => {
   publishValidatedAuthSessionOwner(null);
 });
 
-describe("EmailOptInBanner (strict opt-in cookie-style prompt)", () => {
-  it("shows all 3 optional email toggles strictly OFF by default and keeps Save disabled until chosen", async () => {
+describe("EmailOptInBanner (lightweight single-question opt-in prompt)", () => {
+  it("renders a simple toggle-free prompt and dismisses on Not now with ZERO write requests", async () => {
     render(<EmailOptInBanner />);
 
     const banner = await screen.findByTestId("one-email-optin-banner");
     expect(banner).toBeInTheDocument();
+    expect(screen.getByText("Get email reminders?")).toBeInTheDocument();
+    expect(screen.queryAllByRole("switch")).toHaveLength(0);
+    expect(screen.getByRole("link", { name: "More options" })).toHaveAttribute(
+      "href",
+      "/one/profile/account#email-updates",
+    );
 
-    expect(screen.getByRole("switch", { name: ACTION_REMINDERS_TITLE })).not.toBeChecked();
-    expect(screen.getByRole("switch", { name: NUDGES_AND_GUIDES_TITLE })).not.toBeChecked();
-    expect(screen.getByRole("switch", { name: PRODUCT_UPDATES_TITLE })).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "Save choices" })).toBeDisabled();
-
-    // Clicking "Keep push only" dismisses with ZERO write requests
-    fireEvent.click(screen.getByRole("button", { name: "Keep push only" }));
+    // Clicking "Not now" dismisses with ZERO write requests
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     expect(mocks.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });
 
-  it("saves explicitly selected opt-in choices and dismisses cleanly", async () => {
+  it("opts into action reminders only on explicit Allow emails tap and dismisses cleanly", async () => {
     render(<EmailOptInBanner />);
 
-    const actionSwitch = await screen.findByRole("switch", { name: ACTION_REMINDERS_TITLE });
-    const nudgesSwitch = screen.getByRole("switch", { name: NUDGES_AND_GUIDES_TITLE });
-    fireEvent.click(actionSwitch);
-    fireEvent.click(nudgesSwitch);
-
-    const saveBtn = screen.getByRole("button", { name: "Save choices" });
-    expect(saveBtn).toBeEnabled();
+    const allowBtn = await screen.findByRole("button", { name: "Allow emails" });
+    expect(allowBtn).toBeEnabled();
 
     mocks.fetch.mockResolvedValueOnce(
       jsonResponse({
         ...defaultLifecycle,
         enabled: true,
         actionRemindersEnabled: true,
-        nudgesAndGuidesEnabled: true,
+        nudgesAndGuidesEnabled: false,
         revision: 1,
       }),
     );
 
-    fireEvent.click(saveBtn);
+    fireEvent.click(allowBtn);
     await waitFor(() => {
       expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
     });
@@ -153,11 +145,17 @@ describe("EmailOptInBanner (strict opt-in cookie-style prompt)", () => {
     expect(patchCall).toBeDefined();
     expect(JSON.parse(patchCall![1].body)).toMatchObject({
       actionRemindersEnabled: true,
-      nudgesAndGuidesEnabled: true,
+      nudgesAndGuidesEnabled: false,
       quietHoursEnabled: false,
       timeZone: null,
       expectedRevision: 0,
     });
+    // Strict opt-in: Allow emails never silently turns on marketing digests
+    const marketingWrites = mocks.fetch.mock.calls.filter(
+      ([url, options]) =>
+        !url.includes("/api/one/lifecycle-email-preferences") && options.method !== "GET",
+    );
+    expect(marketingWrites).toHaveLength(0);
   });
 
   it("stays hidden when user already made an explicit email choice or is on Account settings", async () => {
@@ -197,6 +195,8 @@ describe("EmailOptInBanner (strict opt-in cookie-style prompt)", () => {
   });
 
   it.each([
+    "/consents",
+    "/one/consent",
     "/one/consents",
     "/one/pkm",
     "/one/files",
@@ -240,7 +240,7 @@ describe("EmailOptInBanner (strict opt-in cookie-style prompt)", () => {
     expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBeNull();
   });
 
-  it("names the email choices in everyday words", async () => {
+  it("uses simple everyday words without internal jargon", async () => {
     render(<EmailOptInBanner />);
     const banner = await screen.findByTestId("one-email-optin-banner");
     expect(banner.textContent).not.toMatch(/workflow|nudge|post-visit/i);
@@ -249,11 +249,9 @@ describe("EmailOptInBanner (strict opt-in cookie-style prompt)", () => {
   it("stays open with an alert and does not dismiss when saving fails", async () => {
     render(<EmailOptInBanner />);
 
-    const actionSwitch = await screen.findByRole("switch", { name: ACTION_REMINDERS_TITLE });
-    fireEvent.click(actionSwitch);
-
+    const allowBtn = await screen.findByRole("button", { name: "Allow emails" });
     mocks.fetch.mockResolvedValueOnce(jsonResponse({ detail: "Backend unavailable" }, 503));
-    fireEvent.click(screen.getByRole("button", { name: "Save choices" }));
+    fireEvent.click(allowBtn);
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.getByTestId("one-email-optin-banner")).toBeInTheDocument();
