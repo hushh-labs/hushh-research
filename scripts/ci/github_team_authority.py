@@ -34,6 +34,9 @@ TEAM_IDS = {
     "deploy-production": 19355846,
 }
 LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+# A normal download finishes well inside one attempt. Both together fit the five minute job.
+FETCH_ATTEMPTS = 2
+FETCH_TIMEOUT_SECONDS = 90
 AUTHORITY_WAIT_SECONDS = 420
 AUTHORITY_QUEUE_WAIT_SECONDS = 1800
 _QUEUED_RUN_STATUSES = frozenset({"queued", "pending", "waiting", "requested"})
@@ -615,12 +618,15 @@ def fetch_objects(*revisions):
         revisions and all(SHA.fullmatch(str(value)) for value in revisions),
         "Immutable Git object identities are required",
     )
-    subprocess.run(
-        ["git", "fetch", "--no-tags", "origin", *dict.fromkeys(revisions)],
-        capture_output=True,
-        check=True,
-        timeout=90,
-    )
+    command = ["git", "fetch", "--no-tags", "origin", *dict.fromkeys(revisions)]
+    for attempt in range(FETCH_ATTEMPTS):
+        try:
+            subprocess.run(command, capture_output=True, check=True, timeout=FETCH_TIMEOUT_SECONDS)
+            return
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+            reason = "timed out" if isinstance(error, subprocess.TimeoutExpired) else "failed"
+            print(f"Git object download {reason}, attempt {attempt + 1} of {FETCH_ATTEMPTS}", file=sys.stderr)
+    raise Refused(f"Git object download {reason} {FETCH_ATTEMPTS} times")
 
 
 def authorize_pr(read, run, policy):

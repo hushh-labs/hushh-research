@@ -44,6 +44,34 @@ def _overlap(build, cutoff, now):
     return max(0, (min(end, now) - max(start, cutoff)).total_seconds())
 
 
+# Read-only us-central1 worker pool observations, 2026-12-25. The Cloud Build
+# submitter may have workerpools.use without workerpools.get. Never extrapolate
+# this price across an unobserved resize or onto a pool with a similar name.
+VERIFIED_POOL = "projects/hussh-ci-compute/locations/us-central1/workerPools/hussh-ci-mirror"
+VERIFIED_FROM = _timestamp("2026-12-23T02:26:11Z")  # rounded up from updateTime
+VERIFIED_THROUGH = _timestamp("2026-12-25T18:32:09Z")
+
+
+def _pool_rate_source(api, policy):
+    # A current SKU only describes builds that started after the last configuration
+    # change. Do not assume the configured default was always the pool's SKU.
+    config = api.pool_config(policy.worker_pool)
+    if not config:
+        if (
+            policy.worker_pool == VERIFIED_POOL
+            and policy.raw.get("worker_pool_machine_type") == "e2-standard-4"
+        ):
+            return "e2-standard-4", VERIFIED_FROM, VERIFIED_THROUGH
+        return None
+    try:
+        machine, updated = config
+        if machine in RATES:
+            return machine, _timestamp(updated), None
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
 def _machine(build, policy):
     tags = build.get("tags", [])
     if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
@@ -52,10 +80,16 @@ def _machine(build, policy):
     pool = build.get("options", {}).get("pool", {}).get("name")
     if not pool or pool != policy.worker_pool:
         raise ValueError
-    if not machines:
-        # Legacy builds have no historical SKU. Never backfill from today's pool.
-        return None
+    override = build["options"].get("machineType", "UNSPECIFIED")
+    if override in ("UNSPECIFIED", "MACHINE_TYPE_UNSPECIFIED"):
+        override = None
+    elif not isinstance(override, str) or not override:
+        raise ValueError
+    if not machines or machines == ["unresolved"]:
+        return override
     if len(machines) != 1 or machines[0] not in RATES:
+        raise ValueError
+    if override and override != machines[0]:
         raise ValueError
     return machines[0]
 
@@ -68,6 +102,9 @@ def snapshot(api, policy, *, now=None):
         "estimated_usd": None,
         "builds_examined": 0,
         "legacy_builds": 0,
+        "pool_priced_builds": 0,
+        "pinned_pool_builds": 0,
+        "max_rate_builds": 0,
         "uncertainty": None,
     }
     if policy.region != "us-central1":
@@ -82,13 +119,15 @@ def snapshot(api, policy, *, now=None):
     seen_tokens = set()
     seen_ids = set()
     dollar_seconds = Decimal(0)
+    pool_checked = False
+    pool_source = None
     for _ in range(MAX_PAGES):
         try:
             page = api._build_page(
                 query,
                 PAGE_SIZE,
                 token,
-                fields="nextPageToken,builds(id,status,startTime,finishTime,tags,options(pool))",
+                fields="nextPageToken,builds(id,status,startTime,finishTime,tags,options(pool,machineType))",
             )
         except Exception:  # noqa: BLE001 - token, HTTP or decoding failure denies admission.
             return dict(result, uncertainty="inventory_unavailable")
@@ -108,9 +147,21 @@ def snapshot(api, policy, *, now=None):
                     machine = _machine(build, policy)
                     if machine is None:
                         result["legacy_builds"] += 1
-                        rate = max(RATES.values())
-                    else:
+                        if not pool_checked:
+                            pool_source = _pool_rate_source(api, policy)
+                            pool_checked = True
+                        if pool_source and _timestamp(build["startTime"]) >= pool_source[1]:
+                            sku, _, through = pool_source
+                            if through is None or _timestamp(build["startTime"]) <= through:
+                                machine = sku
+                                result["pool_priced_builds"] += 1
+                                if through is not None:
+                                    result["pinned_pool_builds"] += 1
+                    if machine in RATES:
                         rate = RATES[machine]
+                    else:
+                        result["max_rate_builds"] += 1
+                        rate = max(RATES.values())
                     dollar_seconds += Decimal(str(seconds)) * Decimal(str(rate))
                 result["builds_examined"] += 1
             except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
@@ -120,7 +171,7 @@ def snapshot(api, policy, *, now=None):
             return dict(result, uncertainty="invalid_pagination")
         if not token:
             result["estimated_usd"] = float(dollar_seconds / 60)
-            if result["legacy_builds"]:
+            if result["max_rate_builds"]:
                 result["uncertainty"] = "legacy_max_rate"
             return result
         seen_tokens.add(token)

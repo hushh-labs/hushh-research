@@ -594,7 +594,8 @@ class CloudBuildApi:
         )
         return [name for name in permissions if name not in granted]
 
-    def pool_machine(self, pool: str) -> str | None:
+    def pool_config(self, pool: str) -> tuple[str, str | None] | None:
+        """Read the current SKU and the start of its provable configuration epoch."""
         try:
             request = urllib.request.Request(
                 f"https://cloudbuild.googleapis.com/v1/{pool}",
@@ -602,10 +603,19 @@ class CloudBuildApi:
             )
             with self._open_result(request) as response:
                 info = json.loads(response.read(65536))
-            return info["privatePoolV1Config"]["workerConfig"]["machineType"]
+            machine = info["privatePoolV1Config"]["workerConfig"]["machineType"]
+            # GET addresses the exact policy pool. The response canonicalizes the
+            # project ID to its numeric project number, unlike build.options.pool.
+            if not isinstance(machine, str) or not machine:
+                return None
+            return machine, info.get("updateTime")
         except Exception:
-            print("Cloud Build pool configuration unavailable for telemetry.", file=sys.stderr)
+            print("Cloud Build pool configuration unavailable.", file=sys.stderr)
             return None
+
+    def pool_machine(self, pool: str) -> str | None:
+        config = self.pool_config(pool)
+        return config[0] if config else None
 
     def read_object(self, bucket: str, name: str) -> bytes | None:
         url = (
@@ -936,12 +946,25 @@ def submit_attempt(
         lane_tags(run.lane, run.payload, run.key),
         run.timeout_minutes,
     )
-    if run.machine is not None:
-        sku = run.machine if run.machine in telemetry.RATES else "unknown"
-        body["tags"].append(f"machine-{sku}")
+    # Always distinguish a failed lookup from an unsupported, unpriced SKU.
+    sku = run.machine if run.machine in telemetry.RATES else "unknown"
+    body["tags"].append(f"machine-{sku if run.machine else 'unresolved'}")
     run.build_id = api.create(body)
     run.status = "QUEUED"
     run.attempts.append(("submit", {"id": run.build_id, "status": run.status}))
+
+
+def start_lanes(
+    runs: Sequence[LaneRun], api: CloudBuildApi, policy: Policy, config: Mapping[str, Any]
+) -> str | None:
+    """Resolve once for both developer and GitHub submissions, including their retries."""
+    machine = (
+        api.pool_machine(policy.worker_pool) if policy.worker_pool else policy.fallback_machine_type
+    )
+    for run in runs:
+        run.machine = machine
+        start(run, api, policy, config)
+    return machine
 
 
 def start(run: LaneRun, api: CloudBuildApi, policy: Policy, config: Mapping[str, Any]) -> None:
@@ -1188,7 +1211,7 @@ def cmd_plan(_: argparse.Namespace) -> int:
             _append(
                 "GITHUB_STEP_SUMMARY",
                 f"24h CI estimate USD {spend['estimated_usd']} / {policy.daily_spend_cap_usd} "
-                f"({spend.get('uncertainty') or 'tagged'}). "
+                f"({spend.get('uncertainty') or 'priced'}). "
                 f"fallback_reason: {reason or 'none'}\n\n",
             )
     except Exception as error:  # noqa: BLE001 - every planner doubt keeps GitHub compute
@@ -1231,16 +1254,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         run_id=env.get("GITHUB_RUN_ID", ""),
         run_attempt=env.get("GITHUB_RUN_ATTEMPT", "1"),
     )
-    machine = (
-        api.pool_machine(policy.worker_pool) if policy.worker_pool else policy.fallback_machine_type
-    )
     if runs and facts.event == "pull_request" and facts.pr:
         import cloudbuild_reaper
 
         cloudbuild_reaper.reap(api, policy, config, facts, env)
-    for run in runs:
-        run.machine = machine
-        start(run, api, policy, config)
+    machine = start_lanes(runs, api, policy, config)
     longest = max((r.timeout_minutes for r in runs), default=0)
     wait_all(
         runs,
@@ -1359,8 +1377,8 @@ def cmd_submit(args: argparse.Namespace) -> int:
         print(f"{reason}. Use GitHub compute.", file=sys.stderr)
         return 2
     runs = prepare(lanes, facts, workflow, policy, cfg, origin="dev")
+    start_lanes(runs, api, policy, config)
     for run in runs:
-        start(run, api, policy, config)
         print(f"{run.lane.id}: {run.action} {run.build_id} {console_url(policy, run.build_id)}")
     if args.wait:
         longest = max(r.timeout_minutes for r in runs)

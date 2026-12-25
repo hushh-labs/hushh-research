@@ -740,6 +740,113 @@ class BaseImage(unittest.TestCase):
                 self.assertEqual(cache.with_suffix(".rejected").is_dir(), installs)
 
 
+class CheckoutRetry(unittest.TestCase):
+    """The real checkout step, run with real git against a local origin."""
+
+    # Stands in for coreutils `timeout`. It logs each try, and for a stalled one leaves
+    # the half-written files a killed git can leave, then reports a timeout.
+    TIMEOUT = """#!/bin/bash
+echo "$1 $2 $3" >> "$LOG"
+for last; do :; done
+if [[ $(wc -l < "$LOG") -le $STALLS ]]; then
+  mkdir -p "$last/.git/objects/pack"
+  touch "$last/.git/index.lock" "$last/.git/objects/pack/tmp_pack_x"
+  exit 137
+fi
+shift 3
+exec "$@"
+"""
+    FILES = (
+        "scripts/ci/cloudbuild_lane_runner.py",
+        "scripts/ci/gha_workflow.py",
+        "scripts/ci/cloudbuild_cache.py",
+        "scripts/ci/cloudbuild-lane-bootstrap.sh",
+        "config/ci-governance.json",
+    )
+
+    def checkout(self, stalls, *, sha=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        origin, work, bin_dir = root / "origin", root / "workspace", root / "bin"
+        for path in (origin / "scripts/ci", origin / "config", work, bin_dir):
+            path.mkdir(parents=True)
+        config = {
+            f"url.{origin}.insteadOf": "https://github.com/hushh-labs/hushh-research.git",
+            "user.name": "ci",
+            "user.email": "ci@example.invalid",
+        }
+        env = {
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "HOME": str(root),
+            "LOG": str(root / "log"),
+            "STALLS": str(stalls),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_COUNT": str(len(config)),
+        }
+        for index, (key, value) in enumerate(config.items()):
+            env |= {f"GIT_CONFIG_KEY_{index}": key, f"GIT_CONFIG_VALUE_{index}": value}
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=origin, env=env, text=True).strip()
+
+        for name in self.FILES:
+            (origin / name).write_text(name)
+        git("init", "--quiet", "--initial-branch=main")
+        git("add", ".")
+        git("commit", "--quiet", "-m", "base")
+        base = git("rev-parse", "HEAD")
+        # The tested commit is reachable only through the pull request refs, as on GitHub.
+        # A candidate change must never replace the trusted cache helper.
+        (origin / "scripts/ci/cloudbuild_cache.py").write_text("candidate")
+        git("add", "scripts/ci/cloudbuild_cache.py")
+        head = git("commit-tree", git("write-tree"), "-p", "HEAD", "-m", "merge")
+        git("update-ref", "refs/pull/7/merge", head)
+        git("update-ref", "refs/pull/7/head", head)
+
+        for name, text in (("timeout", self.TIMEOUT), ("sleep", "#!/bin/bash\n")):
+            (bin_dir / name).write_text(text)
+            (bin_dir / name).chmod(0o755)
+        step = next(
+            s for s in gha.load_yaml(cb.CLOUDBUILD_CONFIG)["steps"] if s["id"] == "checkout"
+        )
+        script = step["args"][1]
+        for key, value in {"_PR": "7", "_SHA": sha or head, "_BASE_SHA": base}.items():
+            script = script.replace("${" + key + "}", value)
+        script = script.replace("$$", "$").replace("/workspace", str(work))
+        done = subprocess.run(
+            ["bash", "-c", script], cwd=work, env=env, capture_output=True, text=True
+        )
+        return done, (root / "log").read_text().splitlines(), work, head
+
+    def test_checkout_recovers_from_stalled_downloads(self):
+        for stalls in (0, 1, 2):
+            with self.subTest(stalls=stalls):
+                done, tries, work, head = self.checkout(stalls)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn(f"Checked out {head}", done.stdout)
+                self.assertEqual(len(tries), stalls + 1)
+                for name in self.FILES:
+                    self.assertEqual((work / "trusted" / name).read_text(), name)
+                leftovers = {p.name for p in (work / "repo/.git").rglob("*")}
+                self.assertFalse(leftovers & {"index.lock", "tmp_pack_x"})
+
+    def test_checkout_fails_after_three_stalls_or_an_unknown_commit(self):
+        for case in ({"stalls": 3}, {"stalls": 0, "sha": "f" * 40}):
+            with self.subTest(case=case):
+                done, tries, work, _head = self.checkout(**case)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(len(tries), 3)
+                self.assertNotIn("Checked out", done.stdout)
+                self.assertFalse((work / "repo").exists())
+
+    def test_every_try_fits_inside_the_bootstrap_slack(self):
+        _done, tries, _work, _head = self.checkout(3)
+        self.assertEqual({line.rsplit(" ", 1)[0] for line in tries}, {"-s KILL"})
+        longest = sum(int(line.rsplit(" ", 1)[1]) + 5 for line in tries)
+        self.assertLess(longest, POLICY.bootstrap_slack_minutes * 60)
+
+
 class AdoptionDecision(unittest.TestCase):
     def rec(self, status, minute, attempt="1", origin="github"):
         return cb.BuildRecord(

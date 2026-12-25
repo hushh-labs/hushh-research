@@ -7,6 +7,8 @@ import importlib.util
 import copy
 import json
 from pathlib import Path
+import re
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -1060,6 +1062,61 @@ class MainTeamPublisherTest(unittest.TestCase):
             with self.assertRaisesRegex(team.Refused, 'Main-owned'):
                 team.publish_main(env, read=read, memberships=fixture.read, policy=synthetic_policy)
 
+
+    def _fetch(self, *outcomes):
+        import github_team_authority as team
+        with patch.object(team.subprocess, "run", side_effect=outcomes) as run, patch("sys.stderr"):
+            try:
+                return team.fetch_objects(HEAD, "b" * 40, HEAD), run
+            except team.Refused as error:
+                return error, run
+
+    def test_object_download_recovers_once_from_a_timeout_or_transport_failure(self):
+        for failure in (subprocess.TimeoutExpired("git", 90), subprocess.CalledProcessError(128, "git")):
+            with self.subTest(type(failure).__name__):
+                result, run = self._fetch(failure, None)
+                self.assertIsNone(result)
+                self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+                self.assertEqual(run.call_args.args[0], ["git", "fetch", "--no-tags", "origin", HEAD, "b" * 40])
+
+    def test_object_download_succeeds_without_a_second_attempt(self):
+        result, run = self._fetch(None)
+        self.assertIsNone(result)
+        self.assertEqual(run.call_count, 1)
+
+    def test_object_download_refuses_when_both_attempts_fail(self):
+        for failure in (subprocess.TimeoutExpired("git", 90), subprocess.CalledProcessError(128, "git")):
+            with self.subTest(type(failure).__name__):
+                result, run = self._fetch(failure, failure, None)
+                self.assertIn("2 times", str(result))
+                self.assertEqual(run.call_count, 2)
+
+    def test_object_download_never_starts_for_an_unsafe_name(self):
+        import github_team_authority as team
+        for names in ((), ("--upload-pack=x",), (HEAD, "main")):
+            with self.subTest(names), patch.object(team.subprocess, "run") as run:
+                with self.assertRaises(team.Refused):
+                    team.fetch_objects(*names)
+                run.assert_not_called()
+
+    def test_a_refused_download_authorizes_nothing(self):
+        import github_team_authority as team
+        import queue_combined_result as queue
+        ref = "gh-readonly-queue/dev/pr-42"
+        run = {"head_sha": HEAD, "head_branch": ref}
+        def read(path):
+            return {"object": {"sha": HEAD if path.endswith(ref) else "b" * 40}}
+        with patch.object(queue, "queue_entries", return_value=[]), patch.object(queue, "authorize") as authorize, \
+             patch.object(team.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 90)), patch("sys.stderr"):
+            with self.assertRaisesRegex(team.Refused, "timed out 2 times"):
+                team.authorize_queue(read, run, {})
+        authorize.assert_not_called()
+
+    def test_both_download_attempts_leave_time_inside_the_job_limit(self):
+        import github_team_authority as team
+        workflow = (Path(__file__).resolve().parents[2] / team.WORKFLOW).read_text(encoding="utf-8")
+        minutes = int(re.search(r"timeout-minutes: (\d+)", workflow)[1])
+        self.assertLessEqual(team.FETCH_ATTEMPTS * team.FETCH_TIMEOUT_SECONDS, minutes * 60 - 90)
 
     def test_run_pr_association_cannot_be_replaced_by_another_pr_sharing_its_sha(self):
         import github_team_authority as team

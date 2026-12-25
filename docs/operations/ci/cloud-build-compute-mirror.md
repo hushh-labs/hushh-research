@@ -68,7 +68,13 @@ over the preceding 24 hours. At or above the configured USD 750 estimate,
 GitHub retains the lanes. Incomplete inventory also keeps the lanes on
 GitHub. The step summary and admission artifact explain spend fallbacks.
 A manual developer submission refuses further work in either case.
-Untagged history on the configured pool uses the highest supported rate.
+GitHub and developer submissions record the observed pool SKU in a machine tag.
+A failed lookup records `machine-unresolved`. For untagged or unresolved builds,
+use an explicit machine override first. Otherwise read the exact configured
+pool once per inventory and use its rate only for builds started at or after
+its last update. Older or unverifiable history uses the highest supported
+rate. The artifact counts pool-priced builds separately. Invalid explicit
+tags, contradictory machine evidence and foreign pools deny admission.
 This check cannot reserve budget across concurrent preflights or stop
 already admitted work. The estimate excludes disk and network costs.
 
@@ -109,6 +115,9 @@ running twice and keep stale work from wasting quota.
   ignored, logged, and run fresh.
 - **Pull request results never satisfy the merge queue.** The event is part of
   the key and is checked again before reuse.
+- **Bounded download.** Fetching the code normally takes about a minute. A stalled
+  fetch is stopped after 4 minutes and tried again in an empty folder, three times
+  at most, then the build fails.
 - **Cancellation parity.** A cancelled GitHub run cancels the builds it started.
   A new PR head attempts to cancel verified older GitHub builds for that PR.
   Only queued or working builds with earlier run IDs and different head and merge SHAs qualify.

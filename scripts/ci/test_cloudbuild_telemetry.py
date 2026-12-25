@@ -101,6 +101,31 @@ class TelemetryTest(unittest.TestCase):
             self.assertIsNone(data["submitted_totals"]["cache_misses"])
             self.assertIsNone(data["attempts"][1]["machine_type"])
 
+    def test_developer_submission_tags_actual_pool_like_github(self):
+        facts = cb.Facts("merge_group", "sha", "base", "dev", "", "", POLICY.repository, {})
+        args = Namespace(project=None, lane=POLICY.lanes[0], wait=False)
+        for machine, tag in (
+            ("e2-standard-4", "machine-e2-standard-4"),
+            (None, "machine-unresolved"),
+        ):
+            api = Mock()
+            api.pool_machine.return_value = machine
+            api.missing_permissions.return_value = []
+            api.list_builds.return_value = []
+            api.create.return_value = "first"
+            workflow = {"jobs": {args.lane: {}}}
+            with (
+                patch.object(cb, "CloudBuildApi", return_value=api),
+                patch.object(cb, "developer_facts", return_value=facts),
+                patch.object(cb, "yaml_at", return_value=(b"", workflow)),
+                patch.object(cb, "base_cloudbuild_config", return_value=(b"", {"steps": []})),
+                patch.object(cb.cloudbuild_spend, "snapshot", return_value={"estimated_usd": 1}),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(cb.cmd_submit(args), 0)
+            api.pool_machine.assert_called_once_with(POLICY.worker_pool)
+            self.assertIn(tag, api.create.call_args.args[0]["tags"])
+
     def test_retry_json_summary_and_verdict(self):
         api = Mock()
         api.pool_machine.return_value = "n2d-standard-8"
