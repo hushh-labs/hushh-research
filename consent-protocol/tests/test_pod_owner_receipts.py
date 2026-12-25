@@ -517,6 +517,45 @@ async def test_the_same_deletion_asked_twice_in_one_process_leaves_one_receipt(l
     assert [r["event"] for r in await receipts.waiting_receipts()] == ["memory_deleted"]
 
 
+@pytest.mark.parametrize("what", ["fact", "device"])
+async def test_every_receipt_lost_to_a_kill_is_found_not_only_one_beats_worth(
+    hub, log, ledger, monkeypatch, what
+):
+    total = receipts.MAX_RECEIPTS_PER_BEAT + 1
+    with monkeypatch.context() as killed:
+        killed.setattr(receipts, "_save", AsyncMock(side_effect=OSError("killed")))
+        if what == "fact":
+            service = _facts(log)
+            for number in range(total):
+                await service.revoke([await service.remember(f"Fact number {number}")])
+        else:
+            authority = await _authority(log)
+            for number in range(total):
+                device = {"hushh_id": HUSHH_ID, "subject_id": f"tdv_{number}", "role": "device"}
+                await authority.store.record_trust({**device, "version": 1})
+                await authority.revoke_subject(f"tdv_{number}", reason="owner_revoked")
+        await _finish_saves()
+    _restart(monkeypatch)
+    sent = []
+    for _ in range(3):
+        assert await _beat(hub)
+        sent.append(len(hub.bodies[-1].get("ownerReceipts", [])))
+    assert sent == [total - 1, 1, 0] and len(ledger()) == total
+    _restart(monkeypatch)
+    assert await _beat(hub)
+    assert "ownerReceipts" not in hub.bodies[-1] and len(ledger()) == total
+
+
+async def test_recovered_receipts_never_push_out_a_newer_one(log):
+    await receipts.keep_receipt(receipts.new_receipt("reply_stopped"))
+    for number in range(receipts._MAX_KEPT):
+        old = receipts.new_receipt("memory_deleted", at_ms=number + 1)
+        receipts._UNSAVED[old["id"]] = old
+    offered = await receipts.waiting_receipts()
+    assert len(offered) == receipts.MAX_RECEIPTS_PER_BEAT
+    assert offered[-1]["event"] == "reply_stopped"
+
+
 async def test_the_agents_own_tidying_leaves_no_receipt(log):
     service = _facts(log)
     fact = await service.remember("Likes tea")

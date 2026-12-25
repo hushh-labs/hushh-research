@@ -111,6 +111,7 @@ async def _save(log: Any, settled: Sequence[str] = ()) -> list[Receipt]:
             known.setdefault(receipt_id, receipt)
         stored = [*before[1], *(receipt_id for receipt_id in settled if receipt_id in known)]
         waiting = [receipt for receipt_id, receipt in known.items() if receipt_id not in stored]
+        waiting.sort(key=lambda receipt: receipt["atMs"])  # A recovered one is an old one.
         after = (waiting[-_MAX_KEPT:], stored[-_MAX_KEPT:])
         if after != before:
             # On an open log and conditional, so a late write cannot undo an erasure.
@@ -163,18 +164,17 @@ async def _find_lost_receipts(log: Any) -> None:
     raw, _ = await log.object_store.get_with_generation(MEMORY_DOCUMENT_KEY)
     deletion = _open(log, raw, MEMORY_DOCUMENT_KIND).get("deletion_receipt")
     found = [deletion] if deletion else []
-    facts = [
+    found += [
         receipt
         for record in await replay_owner_records(log)
         if record.get("kind") == MEMORY_KIND_REVOKE
         and (receipt := deletion_receipt(record.get("payload") or {}))
     ]
-    found.extend(facts[-MAX_RECEIPTS_PER_BEAT:])
     authority = active_session_authority()
     removed = (
         [tomb for tomb in authority.store.tombstones() if tomb.receipt_id] if authority else []
     )
-    for tomb in sorted(removed, key=lambda tomb: tomb.recorded_at_ms)[-MAX_RECEIPTS_PER_BEAT:]:
+    for tomb in removed:
         # What the device was running then is no longer known.
         found.append(
             new_receipt(
@@ -184,7 +184,8 @@ async def _find_lost_receipts(log: Any) -> None:
                 step_may_have_finished=True,
             )
         )
-    for receipt in found:
+    # As many as are kept. Beats offer them a page at a time.
+    for receipt in sorted(found, key=lambda receipt: receipt["atMs"])[-_MAX_KEPT:]:
         _UNSAVED.setdefault(receipt["id"], receipt)
     _restart_checked = True
 
