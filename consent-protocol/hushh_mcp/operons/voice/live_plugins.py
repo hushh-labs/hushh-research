@@ -89,6 +89,7 @@ _CHANGES_NOTHING = (
         "load_skill_resource",
         "suggest_follow_ups",
         "react_to_message",
+        "offer_file_download",
         "finance",
         "investor",
         "get_my_location",

@@ -109,6 +109,7 @@ from hushh_mcp.services.pod_hub_client import (  # noqa: E402
     PodHubUnavailable,
     hub_base_url,
 )
+from hushh_mcp.services.pod_owner_receipts import receipts_stored, waiting_receipts
 from hushh_mcp.services.pod_platform import pod_revision_name  # noqa: E402
 from hushh_mcp.services.pod_self_registration import (  # noqa: E402
     pod_key_is_durable,
@@ -839,6 +840,7 @@ async def _heartbeat_once(client: Any) -> bool:
     connectors = connectors_capability()
     if connectors is not None:
         body["connectors"] = connectors
+    authority = None
     try:
         from hushh_mcp.services.pod_consent_revocation import current_revocation_binding
         from hushh_mcp.services.pod_session_authority import active_session_authority
@@ -846,6 +848,11 @@ async def _heartbeat_once(client: Any) -> bool:
         authority = active_session_authority()
         if authority is not None:
             await authority.require_held()
+            receipts = await waiting_receipts()
+            if receipts:
+                # Finding them takes time. A pod replaced meanwhile says nothing about its owner.
+                await authority.require_held(force=True)
+                body["ownerReceipts"] = receipts
             body["consentIncarnation"] = current_revocation_binding().to_dict()
     except PodSessionRefused as exc:
         if exc.code == "fenced":
@@ -889,6 +896,7 @@ async def _heartbeat_once(client: Any) -> bool:
     # The courier leg: owner-signed revocations the hub held while this pod was
     # unreachable. Verified here against this pod's own trust record, never taken
     # on the hub's word; see pod_session_authority.apply_pending_tombstones.
+    payload: Any = None
     try:
         payload = response.json() if callable(getattr(response, "json", None)) else None
         if isinstance(payload, dict) and payload.get("pendingTombstones"):
@@ -911,6 +919,17 @@ async def _heartbeat_once(client: Any) -> bool:
         logger.warning("pod.tombstone_courier_failed %s", type(exc).__name__)
     except Exception as exc:  # noqa: BLE001 - the beat was recorded; courier work is best effort
         logger.warning("pod.tombstone_courier_failed %s", type(exc).__name__)
+    if authority is not None and "ownerReceipts" in body and isinstance(payload, dict):
+        try:
+            # The pod may have been replaced during the request. The list is then not its own.
+            await authority.require_held(force=True)
+            await receipts_stored(payload.get("storedReceipts"))
+        except PodSessionRefused as exc:
+            if exc.code == "fenced":
+                schedule_fenced_pod_retirement("heartbeat_fenced")
+            logger.info("pod.receipts_not_settled reason=%s", type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 - offered again on the next beat
+            logger.info("pod.receipts_not_settled reason=%s", type(exc).__name__)
     return True
 
 

@@ -1,0 +1,168 @@
+{
+  "live": "data: {\"id\":\"t-one-manage_connector\",\"author\":\"one\",\"partial\":false,\"content\":{\"parts\":[{\"functionResponse\":{\"name\":\"send_a2ui_json_to_client\",\"response\":{\"validated_a2ui_json\":[{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"f8cdb5dd-0bb2-5598-b90c-802132526550\",\"catalogId\":\"hussh.ai:morphy-one/v1\",\"components\":[{\"id\":\"root\",\"component\":\"SurfaceCard\",\"title\":\"Connect Gmail to continue\",\"capabilityAccent\":\"mail\",\"children\":[\"status_badge\",\"connector_purpose\",\"actions\"],\"subtitle\":\"One uses only what you allow, and your sign-in stays private to you.\"},{\"id\":\"status_badge\",\"component\":\"StatusBadge\",\"label\":\"Not connected\",\"semanticRole\":\"action\"},{\"id\":\"connector_purpose\",\"component\":\"TextBlock\",\"text\":\"Read mail, summarize threads, and stage drafts within the permissions you grant.\",\"emphasis\":\"muted\"},{\"id\":\"actions\",\"component\":\"ActionRow\",\"align\":\"end\",\"actions\":[{\"label\":\"All connectors\",\"intent\":\"connector.open_hub:gmail\",\"variant\":\"outline\",\"density\":\"default\"},{\"label\":\"Connect Gmail\",\"intent\":\"connector.connect:gmail\",\"variant\":\"primary\",\"semanticRole\":\"action\",\"density\":\"default\"}]}],\"dataModel\":{\"surfaceKind\":\"connector_status\",\"provider\":\"gmail\",\"status\":\"connect_required\"}}}]}}}]}}\n\n",
+  "messages": [
+    {
+      "id": "a-one",
+      "role": "assistant",
+      "content": "Connect Gmail here.",
+      "metadata": {
+        "kind": "structured_experience",
+        "structuredExperiences": [
+          {
+            "id": "t-one-manage_connector:meta:a2ui:0",
+            "activityType": "one.a2ui_surface.v1",
+            "content": {
+              "type": "one.a2ui_surface.v1",
+              "surfaceId": "f8cdb5dd-0bb2-5598-b90c-802132526550",
+              "message": {
+                "version": "1.0",
+                "createSurface": {
+                  "surfaceId": "f8cdb5dd-0bb2-5598-b90c-802132526550",
+                  "catalogId": "hussh.ai:morphy-one/v1",
+                  "components": [
+                    {
+                      "id": "root",
+                      "component": "SurfaceCard",
+                      "title": "Connect Gmail to continue",
+                      "capabilityAccent": "mail",
+                      "children": [
+                        "status_badge",
+                        "connector_purpose",
+                        "actions"
+                      ],
+                      "subtitle": "One uses only what you allow, and your sign-in stays private to you."
+                    },
+                    {
+                      "id": "status_badge",
+                      "component": "StatusBadge",
+                      "label": "Not connected",
+                      "semanticRole": "action"
+                    },
+                    {
+                      "id": "connector_purpose",
+                      "component": "TextBlock",
+                      "text": "Read mail, summarize threads, and stage drafts within the permissions you grant.",
+                      "emphasis": "muted"
+                    },
+                    {
+                      "id": "actions",
+                      "component": "ActionRow",
+                      "align": "end",
+                      "actions": [
+                        {
+                          "label": "All connectors",
+                          "intent": "connector.open_hub:gmail",
+                          "variant": "outline",
+                          "density": "default"
+                        },
+                        {
+                          "label": "Connect Gmail",
+                          "intent": "connector.connect:gmail",
+                          "variant": "primary",
+                          "semanticRole": "action",
+                          "density": "default"
+                        }
+                      ]
+                    }
+                  ],
+                  "dataModel": {
+                    "surfaceKind": "connector_status",
+                    "provider": "gmail",
+                    "status": "connect_required"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "t-one-manage_connector:adk-gmail-1",
+            "activityType": "one.workspace_connector_setup.v1",
+            "content": {
+              "provider": "gmail",
+              "status": "connect_required"
+            }
+          }
+        ],
+        "structuredExperience": {
+          "activityType": "one.a2ui_surface.v1",
+          "content": {
+            "type": "one.a2ui_surface.v1",
+            "surfaceId": "f8cdb5dd-0bb2-5598-b90c-802132526550",
+            "message": {
+              "version": "1.0",
+              "createSurface": {
+                "surfaceId": "f8cdb5dd-0bb2-5598-b90c-802132526550",
+                "catalogId": "hussh.ai:morphy-one/v1",
+                "components": [
+                  {
+                    "id": "root",
+                    "component": "SurfaceCard",
+                    "title": "Connect Gmail to continue",
+                    "capabilityAccent": "mail",
+                    "children": [
+                      "status_badge",
+                      "connector_purpose",
+                      "actions"
+                    ],
+                    "subtitle": "One uses only what you allow, and your sign-in stays private to you."
+                  },
+                  {
+                    "id": "status_badge",
+                    "component": "StatusBadge",
+                    "label": "Not connected",
+                    "semanticRole": "action"
+                  },
+                  {
+                    "id": "connector_purpose",
+                    "component": "TextBlock",
+                    "text": "Read mail, summarize threads, and stage drafts within the permissions you grant.",
+                    "emphasis": "muted"
+                  },
+                  {
+                    "id": "actions",
+                    "component": "ActionRow",
+                    "align": "end",
+                    "actions": [
+                      {
+                        "label": "All connectors",
+                        "intent": "connector.open_hub:gmail",
+                        "variant": "outline",
+                        "density": "default"
+                      },
+                      {
+                        "label": "Connect Gmail",
+                        "intent": "connector.connect:gmail",
+                        "variant": "primary",
+                        "semanticRole": "action",
+                        "density": "default"
+                      }
+                    ]
+                  }
+                ],
+                "dataModel": {
+                  "surfaceKind": "connector_status",
+                  "provider": "gmail",
+                  "status": "connect_required"
+                }
+              }
+            }
+          }
+        },
+        "structuredExperienceId": "t-one-manage_connector:meta:a2ui:0",
+        "turnActivity": {
+          "activityType": "one.turn_activity.v1",
+          "content": {
+            "steps": [
+              {
+                "id": "adk-gmail-1",
+                "tool": "manage_connector",
+                "status": "done",
+                "provider": "gmail"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

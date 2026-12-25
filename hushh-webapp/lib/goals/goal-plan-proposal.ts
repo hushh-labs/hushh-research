@@ -46,6 +46,8 @@ export type GoalWorkspaceOffer = {
     intent: "view" | "edit" | "complete";
     query: string;
     updates?: GoalEdits;
+    /** The owner asked for this in their own words, so one clear match needs no question. */
+    runsNow?: true;
   };
 };
 
@@ -75,7 +77,10 @@ export function readGoalChatProposal(
     typeof query !== "string" || query.length > 160 || /[\p{C}\p{Zl}\p{Zp}]/u.test(query)) return null;
   const updates = readGoalEdits(request.updates);
   if (request.updates !== undefined && (intent !== "edit" || !updates)) return null;
-  return { workspace: { target, intent, query: query.trim(), ...(updates ? { updates } : {}) } };
+  const runsNow = request.runs_now === true && target === "task" && intent === "complete" && query.trim() !== "";
+  return { workspace: {
+    target, intent, query: query.trim(), ...(updates ? { updates } : {}), ...(runsNow ? { runsNow } : {}),
+  } };
 }
 
 function readGoalEdits(value: unknown): GoalEdits | null {

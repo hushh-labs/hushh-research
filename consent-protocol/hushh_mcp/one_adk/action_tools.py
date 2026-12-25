@@ -6872,6 +6872,14 @@ async def start_app_goal(
                 "or do this by tap instead."
             ),
         }
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
+    if (
+        clean_id in CHAT_CONNECTION_ACTIONS
+        and tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+    ):
+        # Chat does these itself. Opening Connect first would only add a card and a tap.
+        return await run_app_action(clean_id, slots, tool_context)
     if entry is not None:
         journey = _settled_journey_definition(entry, clean_id)
         if journey is not None:
@@ -6953,8 +6961,6 @@ async def start_app_goal(
         require_tap_confirmation=_voice_settings(tool_context).get("require_tap_confirmation")
         is True,
     )
-    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
-
     typed_chat_staged = tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
     if typed_chat_staged:
         navigation_flags = {**navigation_flags, "needsConfirmation": True}

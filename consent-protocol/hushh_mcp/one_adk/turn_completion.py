@@ -24,7 +24,11 @@ from collections.abc import Sequence
 from typing import Any
 
 from hushh_mcp.branding import PRODUCT_NAME
-from hushh_mcp.one_adk.follow_up_suggestions import A2UI_SIDECAR_TOOL_NAME, FOLLOW_UP_TOOL_NAME
+from hushh_mcp.one_adk.follow_up_suggestions import (
+    A2UI_SIDECAR_TOOL_NAME,
+    FILE_OFFER_TOOL_NAME,
+    FOLLOW_UP_TOOL_NAME,
+)
 from hushh_mcp.one_adk.message_reactions import REACTION_TOOL_NAME
 from hushh_mcp.one_adk.output_privacy import public_text
 from hushh_mcp.services.chat_key import MAX_BINDING_SECONDS
@@ -91,9 +95,12 @@ def newest_turn_settled(events: Sequence[Any]) -> bool:
     return any(_is_final(event) for event in _newest_turn(events))
 
 
+_CLOSING_SIDECARS = frozenset({FOLLOW_UP_TOOL_NAME, FILE_OFFER_TOOL_NAME, REACTION_TOOL_NAME})
+
+
 def _is_shown_sidecar_response(response: Any) -> bool:
     payload = response.response if isinstance(getattr(response, "response", None), dict) else {}
-    if response.name in {FOLLOW_UP_TOOL_NAME, REACTION_TOOL_NAME}:
+    if response.name in _CLOSING_SIDECARS:
         return payload.get("status") == "shown"
     if response.name == A2UI_SIDECAR_TOOL_NAME:
         status = payload.get("status")
@@ -125,7 +132,7 @@ def _ends_on_answer_sidecar(event: Any) -> bool:
     responses = event.get_function_responses() if hasattr(event, "get_function_responses") else []
     if not responses or not all(_is_shown_sidecar_response(response) for response in responses):
         return False
-    if any(r.name in {FOLLOW_UP_TOOL_NAME, REACTION_TOOL_NAME} for r in responses):
+    if any(r.name in _CLOSING_SIDECARS for r in responses):
         return True
     # Sealed history strips react_to_message via without_message_reactions, leaving
     # the redacted send_a2ui_json_to_client receipt on the skip_summarization final event.

@@ -9,14 +9,21 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from google.adk.events import Event
+from google.genai import types
 
 from api.routes.one.agent_context import sanitize_voice_settings
 from hushh_mcp.one_adk import approval_policy as policy
 from hushh_mcp.one_adk import tasks_feed_tools
-from hushh_mcp.one_adk.action_tools import run_app_action
+from hushh_mcp.one_adk.action_card_history import turn_action_cards
+from hushh_mcp.one_adk.action_tools import run_app_action, start_app_goal
 from hushh_mcp.one_adk.external_read_boundary import (
     STATE_EXECUTION_SURFACE,
     STATE_PROBE_UNTRUSTED,
+)
+from hushh_mcp.one_adk.goal_plan_proposal import (
+    goal_plan_proposal_from_result,
+    review_saved_goal_workspace,
 )
 from hushh_mcp.one_adk.native_chat_output import _validate_client_directive
 from hushh_mcp.one_adk.state_keys import (
@@ -195,3 +202,62 @@ async def test_accepting_a_request_asks_and_says_a_typed_yes_works() -> None:
 def test_a_location_card_runs_by_itself_only_to_give_less_away(action, terms, runs) -> None:
     assert policy.location_runs_when_asked(_ctx(), action, **terms) is runs
     assert not policy.location_runs_when_asked(_ctx(read=True), action, **terms)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", sorted(policy.CHAT_CONNECTION_ACTIONS))
+async def test_an_answer_to_a_connection_never_opens_connect_first(action: str) -> None:
+    """The older journey route put an "Open Connect" card in front of what chat does itself."""
+    context = _ctx()
+    result = await start_app_goal(action, {"person": "Neelesh Rao"}, context)
+    assert result["status"] in {"ready_to_run", "confirm_pending"}
+    directive = context.state[f"{STATE_PENDING_DIRECTIVE}:{action}"]["payload"]
+    assert directive["actionId"] == action
+    assert directive["needsConfirmation"] is (action not in policy.AUTO_EXECUTE_ACTIONS)
+    assert not any("route." in str(value) for value in context.state.values())
+
+
+def _finish_task(context: SimpleNamespace, **request: str) -> dict[str, Any]:
+    return review_saved_goal_workspace(
+        request.get("target", "task"),
+        request.get("intent", "complete"),
+        request.get("query", "Buy shoes"),
+        tool_context=context,
+    )
+
+
+def test_a_task_the_owner_finished_in_their_own_words_needs_no_card() -> None:
+    result = _finish_task(_ctx())
+    assert result["workspace"]["runs_now"] is True and "Do not say it is done" in result["message"]
+    projected = goal_plan_proposal_from_result(result, workspace=True)
+    assert projected["workspace"]["runs_now"] is True and "message" not in projected
+
+    for context, request in (
+        (_ctx(read=True), {}),
+        (_ctx(settings={"require_tap_confirmation": True}), {}),
+        (_ctx(), {"query": " "}),
+        (_ctx(), {"intent": "view"}),
+        (_ctx(), {"target": "goal"}),
+    ):
+        assert "runs_now" not in _finish_task(context, **request)["workspace"]
+
+
+def test_chat_history_never_brings_back_the_right_to_run() -> None:
+    event = Event(
+        id="event-1",
+        author="one",
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="review_saved_goal_workspace", response=_finish_task(_ctx())
+                )
+            ],
+        ),
+    )
+    [card] = turn_action_cards([event], latest=True)
+    assert card["payload"]["workspace"] == {
+        "target": "task",
+        "intent": "complete",
+        "query": "Buy shoes",
+    }

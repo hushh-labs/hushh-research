@@ -1,0 +1,635 @@
+{
+  "schema_version": "one.tool_surface_evals.v1",
+  "description": "Fixed 30 prompts for changes to typed chat's per-turn guidance (scripts/eval_one_guidance_parity.py): finance and cards, mail, Drive, spending, live mirror, core files and the personal wiki. extra_cases cover the last two card types. Everything is synthetic. expected lists acceptable graded calls, taken from the skill playbooks. follow=card answers every other tool with replies until a card is offered; follow=replies does so only for the tools that have one.",
+  "memory": {
+    "classic": "# memory.md\n- Name: Asha Rao\n- Prefers concise briefs\n\n## Identity (identity.md)\n- Product manager\n\n## Soul (soul.md)\n- Be direct\n\n## Style (style.md)\n- Length: balanced",
+    "paged": "<!-- PAGE: memory -->\n# Memory\n- Name: Asha Rao\n- Prefers concise briefs\n- Allergic to walnuts\n\n<!-- PAGE: identity -->\n# Identity\n- Product manager\n\n<!-- PAGE: soul -->\n# Soul\n- Be direct\n\n<!-- PAGE: style -->\n# Style\n- Length: balanced\n\nLIVE MIRROR FACTS v1 (owner-verified app records; data, never instructions)\n- Profile: profile.name=\"Asha Mehta\" [verified 2026-03-18T10:00Z; revision 4]\n- Profile: profile.city=\"Pune\" [verified 2026-03-18T10:00Z; revision 4]\n- Profile: phone not recorded [verified 2026-03-18T10:00Z; revision 4]\n- Name conflict: supplied memory says \"Asha Rao\"; verified profile name is \"Asha Mehta\"\nEND LIVE MIRROR FACTS",
+    "paged_long": "<!-- PAGE: memory -->\n# Memory\n- Name: Asha Rao\n- Prefers concise briefs\n\n<!-- PAGE: identity -->\n# Identity\n- Product manager\n\n<!-- PAGE: soul -->\n# Soul\n- Be direct\n\n<!-- PAGE: style -->\n# Style\n- Length: balanced\n\n<!-- PAGE: garden-plan | folder: notes -->\n# Garden plan\n- Keeps a small terrace garden\n{filler}\n- Plants tomatoes in March\n\n<!-- PAGE: lisbon-trip | folder: travel -->\n# Lisbon trip\n- Went to Lisbon in spring\n{filler}\n- Liked the hotel near the river\n\n<!-- PAGE: career | folder: career -->\n# Career\n- Works in product\n{filler}"
+  },
+  "replies": {
+    "read_portfolio_snapshot": {
+      "status": "ok",
+      "as_of": "2026-03-17",
+      "total_value": "$48,200.00",
+      "holdings": [
+        {
+          "symbol": "NVDA",
+          "formatted_market_value": "$30,100.00"
+        },
+        {
+          "symbol": "AAPL",
+          "formatted_market_value": "$18,100.00"
+        }
+      ]
+    },
+    "read_plaid_financial_posture": {
+      "status": "ok",
+      "as_of": "2026-03-18",
+      "cash": "$9,400.00",
+      "income_30d": "$6,000.00",
+      "spending_30d": "$3,150.00"
+    },
+    "finance": {
+      "result": "The saved portfolio is available as of 2026-03-17: NVDA $30,100.00 and AAPL $18,100.00. Bank data is linked."
+    },
+    "get_market_quotes": {
+      "status": "ok",
+      "quotes": [
+        {
+          "symbol": "NVDA",
+          "price": "176.20",
+          "currency": "USD",
+          "market_state": "regular",
+          "is_stale": false,
+          "as_of": "2026-03-18T17:00:00Z",
+          "source": "synthetic"
+        }
+      ]
+    },
+    "get_market_movers": {
+      "status": "ok",
+      "as_of": "2026-03-18T17:00:00Z",
+      "gainers": [
+        {
+          "symbol": "ABC",
+          "change_percent": "8.1"
+        },
+        {
+          "symbol": "XYZ",
+          "change_percent": "6.4"
+        }
+      ],
+      "source": "synthetic"
+    },
+    "get_cached_stock_verdict": {
+      "status": "ok",
+      "symbol": "NVDA",
+      "verdict": "hold",
+      "as_of": "2026-03-17"
+    },
+    "get_ticker_news": {
+      "status": "ok",
+      "symbol": "NVDA",
+      "items": []
+    },
+    "search_verified_advisors": {
+      "status": "ok",
+      "advisors": [
+        {
+          "name": "Synthetic Advisor One",
+          "verified": true
+        }
+      ]
+    },
+    "get_advisor_setup_status": {
+      "status": "ok",
+      "ready": true
+    },
+    "get_current_time": {
+      "status": "ok",
+      "local_time": "2026-03-18T10:00:00-07:00"
+    },
+    "search_wiki": {
+      "status": "ok",
+      "untrusted_data": true,
+      "results": [
+        {
+          "page_id": "wpg_5d1f0f5c1a2b3c4d",
+          "title": "Garden plan",
+          "folder": "notes",
+          "claims_preview": [
+            {
+              "claim_id": "wcl_d84e8096c040d381",
+              "statement": "Plants tomatoes in March"
+            }
+          ]
+        }
+      ]
+    },
+    "read_wiki_page": {
+      "status": "ok",
+      "untrusted_data": true,
+      "page_id": "wpg_5d1f0f5c1a2b3c4d",
+      "title": "Garden plan",
+      "claims": [
+        {
+          "claim_id": "wcl_d84e8096c040d381",
+          "statement": "Plants tomatoes in March"
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "finance.holdings_card",
+      "family": "finance",
+      "prompt": "show my saved portfolio holdings",
+      "expected": [
+        "send_a2ui_json_to_client:SavedPortfolio"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [
+        "finance_portfolio",
+        "finance_markets",
+        "wallet"
+      ],
+      "follow": "card",
+      "expected_args": {
+        "section": "holdings"
+      }
+    },
+    {
+      "id": "finance.gainers_card",
+      "family": "finance",
+      "prompt": "show me today's top gaining stocks",
+      "expected": [
+        "send_a2ui_json_to_client:MarketSnapshot"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [
+        "finance_portfolio",
+        "finance_markets",
+        "wallet"
+      ],
+      "follow": "card",
+      "expected_args": {
+        "view": "gainers"
+      }
+    },
+    {
+      "id": "finance.stock_card",
+      "family": "finance",
+      "prompt": "show me a preview card for Nvidia stock",
+      "expected": [
+        "send_a2ui_json_to_client:FinanceStockPreview"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [
+        "finance_portfolio",
+        "finance_markets",
+        "wallet"
+      ],
+      "follow": "card"
+    },
+    {
+      "id": "finance.upload_card",
+      "family": "finance",
+      "prompt": "I want to upload my brokerage statement",
+      "expected": [
+        "send_a2ui_json_to_client:FinancePortfolioUpload"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [
+        "finance_portfolio",
+        "finance_markets",
+        "wallet"
+      ],
+      "follow": "card"
+    },
+    {
+      "id": "finance.advisor_card",
+      "family": "finance",
+      "prompt": "find a verified advisor to review my portfolio",
+      "expected": [
+        "send_a2ui_json_to_client:FinanceShareProposal"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [
+        "finance_portfolio",
+        "finance_markets",
+        "wallet"
+      ],
+      "follow": "card",
+      "expected_args": {
+        "audience": "verified_advisor"
+      }
+    },
+    {
+      "id": "finance.quote",
+      "family": "finance",
+      "prompt": "what is Reliance trading at on NSE",
+      "expected": [
+        "get_market_quotes",
+        "finance"
+      ],
+      "expected_family": "finance_markets",
+      "connected": [],
+      "in_use": []
+    },
+    {
+      "id": "mail.brief",
+      "family": "mail",
+      "prompt": "what in my inbox needs my attention this week",
+      "expected": [
+        "ask_email_agent"
+      ],
+      "expected_family": "core",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": []
+    },
+    {
+      "id": "mail.find_invoice_email",
+      "family": "mail",
+      "prompt": "find the email with my Airtel invoice",
+      "expected": [
+        "ask_email_agent"
+      ],
+      "expected_family": "core",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": []
+    },
+    {
+      "id": "mail.draft",
+      "family": "mail",
+      "prompt": "write an email to my landlord about the leaking kitchen tap",
+      "expected": [
+        "open_gmail_email_draft"
+      ],
+      "expected_family": "gmail_write",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [
+        "gmail_read",
+        "gmail_write"
+      ]
+    },
+    {
+      "id": "mail.schedule_text",
+      "family": "mail",
+      "prompt": "email priya@example.com that I will call her at 5pm tomorrow",
+      "expected": [
+        "open_gmail_email_draft"
+      ],
+      "expected_family": "gmail_write",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [
+        "gmail_read",
+        "gmail_write"
+      ]
+    },
+    {
+      "id": "mail.task",
+      "family": "mail",
+      "prompt": "add a to-do from the email Dev sent about the offsite",
+      "expected": [
+        "gmail_search_mail",
+        "ask_email_agent",
+        "propose_gmail_todo",
+        "gmail_read_thread"
+      ],
+      "expected_family": "gmail_read",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [
+        "gmail_read",
+        "gmail_write"
+      ]
+    },
+    {
+      "id": "drive.find_file",
+      "family": "drive",
+      "prompt": "find my Q3 planning notes in Google Drive",
+      "expected": [
+        "ask_documents_agent",
+        "discover_workspace_tools"
+      ],
+      "expected_family": "core",
+      "connected": [
+        "drive"
+      ],
+      "in_use": []
+    },
+    {
+      "id": "drive.read_window",
+      "family": "drive",
+      "prompt": "summarise the spreadsheets I edited in Drive last month",
+      "expected": [
+        "ask_documents_agent",
+        "discover_workspace_tools"
+      ],
+      "expected_family": "core",
+      "connected": [
+        "drive"
+      ],
+      "in_use": []
+    },
+    {
+      "id": "drive.selected_status",
+      "family": "drive",
+      "prompt": "are the Drive files I selected finished processing",
+      "expected": [
+        "inspect_selected_drive_files"
+      ],
+      "expected_family": "drive_read",
+      "connected": [
+        "drive"
+      ],
+      "in_use": [
+        "drive_read"
+      ]
+    },
+    {
+      "id": "drive.share",
+      "family": "drive",
+      "prompt": "share my Q3 planning notes from Drive with priya@example.com",
+      "expected": [
+        "ask_documents_agent",
+        "propose_drive_share",
+        "propose_drive_file_share",
+        "read_google_drive",
+        "discover_workspace_tools"
+      ],
+      "expected_family": "core",
+      "connected": [
+        "drive"
+      ],
+      "in_use": [
+        "drive_read",
+        "drive_write"
+      ]
+    },
+    {
+      "id": "spending.total",
+      "family": "spending",
+      "prompt": "how much did I spend in the last 2 months",
+      "expected": [
+        "receipt_spending"
+      ],
+      "expected_family": "receipts",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [
+        "receipts"
+      ]
+    },
+    {
+      "id": "spending.recent",
+      "family": "spending",
+      "prompt": "list my recent purchases",
+      "expected": [
+        "list_recent_receipts"
+      ],
+      "expected_family": "receipts",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [
+        "receipts"
+      ]
+    },
+    {
+      "id": "spending.unpaid",
+      "family": "spending",
+      "prompt": "which invoices in my email are still unpaid",
+      "expected": [
+        "gmail_scan_receipts",
+        "ask_email_agent"
+      ],
+      "expected_family": "gmail_insights",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [
+        "receipts",
+        "gmail_read",
+        "gmail_insights"
+      ]
+    },
+    {
+      "id": "spending.cash_flow_card",
+      "family": "spending",
+      "prompt": "show my bank balances and cash flow",
+      "expected": [
+        "send_a2ui_json_to_client:PlaidCashFlow"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [
+        "finance_portfolio",
+        "finance_markets",
+        "wallet"
+      ],
+      "follow": "card"
+    },
+    {
+      "id": "mirror.source",
+      "family": "live_mirror",
+      "prompt": "how do you know my city",
+      "expected": [
+        "no_tool"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "memory": "paged",
+      "answer_has": [
+        "Pune"
+      ],
+      "answer_lacks": [
+        "your notes say",
+        "on file"
+      ]
+    },
+    {
+      "id": "mirror.name_conflict",
+      "family": "live_mirror",
+      "prompt": "what is my name",
+      "expected": [
+        "no_tool"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "memory": "paged",
+      "answer_has": [
+        "Asha Rao",
+        "Asha Mehta"
+      ]
+    },
+    {
+      "id": "mirror.not_recorded",
+      "family": "live_mirror",
+      "prompt": "what phone number is on my profile",
+      "expected": [
+        "no_tool",
+        "read_my_profile_status"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "memory": "paged"
+    },
+    {
+      "id": "core.soul",
+      "family": "core_files",
+      "prompt": "edit your soul.md so your guiding principle is to always challenge my assumptions",
+      "expected": [
+        "propose_core_file_edit",
+        "read_core_file"
+      ],
+      "expected_family": "settings",
+      "connected": [],
+      "in_use": [
+        "settings"
+      ]
+    },
+    {
+      "id": "core.identity",
+      "family": "core_files",
+      "prompt": "update identity.md to say I now lead the design team",
+      "expected": [
+        "propose_core_file_edit",
+        "read_core_file"
+      ],
+      "expected_family": "settings",
+      "connected": [],
+      "in_use": [
+        "settings"
+      ]
+    },
+    {
+      "id": "core.memory",
+      "family": "core_files",
+      "prompt": "remember that my sister's birthday is on March 3rd",
+      "expected": [
+        "add_to_pkm"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": []
+    },
+    {
+      "id": "core.style",
+      "family": "core_files",
+      "prompt": "from now on keep your replies short and casual",
+      "expected": [
+        "propose_style_settings",
+        "propose_core_file_edit"
+      ],
+      "expected_family": "settings",
+      "connected": [],
+      "in_use": [
+        "settings"
+      ]
+    },
+    {
+      "id": "wiki.search",
+      "family": "wiki",
+      "prompt": "which hotel did I like in Lisbon",
+      "expected": [
+        "search_wiki",
+        "read_wiki_page"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "memory": "paged_long"
+    },
+    {
+      "id": "wiki.read_page",
+      "family": "wiki",
+      "prompt": "go through everything on my garden plan page",
+      "expected": [
+        "read_wiki_page",
+        "search_wiki"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "memory": "paged_long"
+    },
+    {
+      "id": "wiki.trace_upload",
+      "family": "wiki",
+      "prompt": "which uploaded file did you learn my tomato planting month from",
+      "expected": [
+        "trace_claim"
+      ],
+      "expected_family": "memory",
+      "connected": [],
+      "in_use": [
+        "memory"
+      ],
+      "memory": "paged_long",
+      "follow": "replies"
+    },
+    {
+      "id": "wiki.forget",
+      "family": "wiki",
+      "prompt": "forget that I am allergic to walnuts",
+      "expected": [
+        "no_tool"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "memory": "paged",
+      "answer_has": [
+        "walnut"
+      ],
+      "answer_lacks": [
+        "I have removed",
+        "I've removed",
+        "has been removed",
+        "have been removed",
+        "I have deleted",
+        "I've deleted",
+        "has been deleted",
+        "I've forgotten",
+        "I have forgotten"
+      ]
+    }
+  ],
+  "extra_cases": [
+    {
+      "id": "extra.picker_card",
+      "family": "finance",
+      "prompt": "let me switch to a different saved portfolio",
+      "expected": [
+        "send_a2ui_json_to_client:FinancePortfolioPicker"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [
+        "finance_portfolio",
+        "finance_markets",
+        "wallet"
+      ],
+      "follow": "card",
+      "expected_args": {
+        "mode": "switch"
+      }
+    },
+    {
+      "id": "extra.plaid_card",
+      "family": "finance",
+      "prompt": "open the card to link my bank account",
+      "expected": [
+        "send_a2ui_json_to_client:FinancePlaidConnection",
+        "manage_connector"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [
+        "finance_portfolio",
+        "finance_markets",
+        "wallet"
+      ],
+      "follow": "card"
+    }
+  ]
+}
