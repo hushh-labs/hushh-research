@@ -442,8 +442,8 @@ function NearbyCheckout({
               markLocationProposalSettled(ownerId, proposalId, { title: "Check-in ended", status: summary });
             }
             setPhase("checked-out");
-            onChangedRef.current();
             onConversationTextRef.current?.(summary);
+            onChangedRef.current();
           } else if (isNearbyLive && presence) {
             setPhase("active");
             const rem = formatRemainingTime(presence.expiresAt);
@@ -492,7 +492,6 @@ function NearbyCheckout({
       }
       if (!mountedRef.current) return;
       setPhase("checked-out");
-      onChanged();
       const summary = hasNearbyLive
         ? `Checked out of ${placeLabel}. Nobody can see your check-in now.`
         : "Check-in ended. Nobody can see your check-in now.";
@@ -500,6 +499,7 @@ function NearbyCheckout({
         markLocationProposalSettled(ownerId, proposalId, { title: "Check-in ended", status: summary });
       }
       onConversationTextRef.current?.(summary);
+      onChanged();
     } catch (caught) {
       if (!mountedRef.current) return;
       const msg = caught instanceof Error ? caught.message : "Couldn’t check out right now. Try again.";
@@ -994,8 +994,8 @@ function NearbyReview({
         setCheckedInName(label);
         setExistingExpiresAt(expiresIso);
         setSwitchingVenue(false);
-        onChangedRef.current();
         onConversationTextRef.current?.(summary);
+        onChangedRef.current();
       } catch (caught) {
         if (!mountedRef.current) return;
         const message =
@@ -1023,8 +1023,8 @@ function NearbyReview({
           status: "Check-in ended. Nobody can see it now.",
         });
       }
-      onChangedRef.current();
       onConversationTextRef.current?.("Check-in ended. Nobody can see it now.");
+      onChangedRef.current();
     } catch (caught) {
       if (!mountedRef.current) return;
       const message =

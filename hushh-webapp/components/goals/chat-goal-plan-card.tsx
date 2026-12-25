@@ -15,7 +15,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 import { GoalsPkmService, type GoalPlanInput } from "@/lib/services/goals-pkm-service";
 import type { TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
-import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 
 const NO_SAVED_TASKS: readonly TodoItem[] = [];
 
@@ -89,18 +89,18 @@ export function ChatGoalDraft({ plan, controls }: {
               </ul>
             </div>
           ))}
-          <p className="text-xs text-muted-foreground">
-            Tap Done on a step, or tell me in chat. I keep the count.
-          </p>
         </div>
       ) : (!approaches || controls?.selection) && Boolean(plan.steps?.length) ? (
-        <div className="space-y-1.5">
-          <ul aria-label="Proposed tasks" className="list-disc space-y-1 break-words pl-5 text-sm">
-            {plan.steps?.map(step => <li key={step}>{step}</li>)}
+        <div className="rounded-xl border border-border/70 bg-foreground/[0.02] px-3 py-2.5">
+          <p className="text-xs font-semibold text-foreground/90">Plan steps</p>
+          <ul aria-label="Proposed tasks" className="mt-1.5 space-y-1.5 text-sm">
+            {plan.steps?.map(step => (
+              <li key={step} className="flex items-start gap-2 break-words">
+                <span className="mt-2 size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)]" aria-hidden="true" />
+                <span>{step}</span>
+              </li>
+            ))}
           </ul>
-          <p className="text-xs text-muted-foreground">
-            Tap Done on a step, or tell me in chat. I keep the count.
-          </p>
         </div>
       ) : null}
       {clarification && (
@@ -177,19 +177,25 @@ export function ChatGoalDraft({ plan, controls }: {
 }
 
 export function ChatGoalPlanCard({
-  proposal, credentials, onSettled, onEditorOpenChange, hidden, conversational = false,
-  actionsDisabled = false, onAnswer, earlierTurn = false, initialDraftId,
+  draftId, restored = false, answered = false, proposal, credentials, onSettled, onEditorOpenChange, hidden, conversational = false,
+  actionsDisabled = false, onAnswer, earlierTurn = false,
 }: {
+  /** The goal is saved under this id, so saving this card twice still makes one goal. */
+  draftId: string;
+  /** Read back from an earlier session, where the owner may already have saved it. */
+  restored?: boolean;
+  /** The owner finished with this draft on this device. It shows what came of it, not Save. */
+  answered?: boolean;
   proposal: GoalPlanProposal;
   credentials: TodoWriteParams;
-  onSettled?: (outcome: ChatPlanningOutcome) => void;
+  /** `found` means an earlier save turned up. Nothing was saved just now. */
+  onSettled?: (outcome: ChatPlanningOutcome, found?: boolean) => void;
   onEditorOpenChange?: (open: boolean) => void;
   hidden?: boolean;
   earlierTurn?: boolean;
   conversational?: boolean;
   actionsDisabled?: boolean;
   onAnswer?: (answer: string) => void;
-  initialDraftId?: string;
 }) {
   const { approaches, clarification, ...basePlan } = proposal;
   const [open, setOpen] = useState(false);
@@ -212,20 +218,37 @@ export function ChatGoalPlanCard({
   const [checking, setChecking] = useState(false);
   const [canRetry, setCanRetry] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [draftId] = useState(() => initialDraftId || crypto.randomUUID());
+  const [mustCheck] = useState(restored || answered);
+  const [checkingSaved, setCheckingSaved] = useState(mustCheck);
+  const [removed, setRemoved] = useState(false);
+  // A silent token renewal keeps the review. Locking, or another owner, ends it.
   const [admission] = useState(() => ({
     owner: snapshotValidatedAuthSessionOwner(),
-    epoch: snapshotVaultSessionEpoch(),
+    unlock: snapshotVaultUnlockGeneration(),
   }));
   const reviewVersion = useRef(0);
   const inFlight = useRef(false);
   useEffect(() => () => { reviewVersion.current += 1; }, []);
+  // Ask once whether this draft was already saved. Saving again is safe either way.
+  const settledRef = useRef(settle);
+  settledRef.current = settle;
+  const checkedFor = useRef(credentials);
+  useEffect(() => {
+    if (!mustCheck) return;
+    let current = true;
+    GoalsPkmService.findSavedDraft({ ...checkedFor.current, draftId, title: proposal.title }).then(goal => {
+      if (!current) return;
+      if (goal && goal.status !== "deleted") settledRef.current({ kind: "goal", state: "saved", goalId: goal.id }, true);
+      else if (goal || answered) setRemoved(true);
+    }).catch(() => { if (current && answered) setRemoved(true); }).finally(() => { if (current) setCheckingSaved(false); });
+    return () => { current = false; };
+  }, [mustCheck, answered, draftId, proposal.title]);
 
   function currentReview() {
-    const { owner, epoch } = admission;
+    const { owner, unlock } = admission;
     const version = reviewVersion.current;
     return () => reviewVersion.current === version && owner?.userId === credentials.userId &&
-      isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch);
+      isValidatedAuthSessionOwnerCurrent(owner) && isVaultUnlockGenerationCurrent(unlock);
   }
 
   function close() {
@@ -254,9 +277,9 @@ export function ChatGoalPlanCard({
 
   useBackLayer(ROUTES.HOME, open ? 3 : 0, back);
 
-  function settle(next: Extract<ChatPlanningOutcome, { kind: "goal" }>) {
+  function settle(next: Extract<ChatPlanningOutcome, { kind: "goal" }>, found?: boolean) {
     setOutcome(next);
-    onSettled?.(next);
+    onSettled?.(next, found);
   }
 
   async function loadSavedTasks() {
@@ -365,8 +388,8 @@ export function ChatGoalPlanCard({
   const stepCount = basePlan.steps?.length ?? 0;
   const description = submitted ? "Save needs confirmation" : approaches ? `${approaches.length} approaches` :
     stepCount ? `${stepCount} proposed ${stepCount === 1 ? "task" : "tasks"}` : "Goal proposal";
-  const inlineDisabled = Boolean(hidden || actionsDisabled || saving || checking || open);
-  if (earlierTurn && !submitted && !outcome) return <ChatGoalDraft plan={proposal} />;
+  const inlineDisabled = Boolean(hidden || actionsDisabled || saving || checking || checkingSaved || open);
+  if ((earlierTurn || removed) && !submitted && !outcome) return <ChatGoalDraft plan={proposal} />;
   // A different review can temporarily own the controls. Keep the agent's question in the transcript.
   if (conversational && hidden && clarification && !submitted && !outcome) {
     return <p className="my-2 break-words text-sm">{clarification.question}</p>;

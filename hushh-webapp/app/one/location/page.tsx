@@ -4758,6 +4758,13 @@ export function OneLocationAgentPageContent({
       fastNetworkFallback?: boolean;
       getMaxAgeMs?: () => number;
       requirePoint?: boolean;
+      /**
+       * False for non-gesture background probes (e.g. onboarding screen mount).
+       * On web, mobile browsers like iOS Safari and Google app can silently reject
+       * non-gesture getCurrentPosition() calls without showing the OS prompt, so a
+       * non-gesture web denial must not lock the UI into the "browser is blocking" state.
+       */
+      userInitiated?: boolean;
     }): Promise<{
       ready: boolean;
       point?: PlainLocationPoint;
@@ -4905,11 +4912,19 @@ export function OneLocationAgentPageContent({
         if (nextPermission) {
           setPermission(nextPermission);
         }
-        // Only an attempt can prove a denial. Record it so the UI can say
-        // "blocked" and offer settings, instead of guessing from a query.
-        const denied = isLocationPermissionDeniedError(error);
-        observedLocationDenialRef.current = denied;
-        setLocationDenialObserved(denied);
+        // Only a real user gesture (or native OS permission check) can prove a
+        // standing denial. Background web mount probes can be rejected by iOS
+        // browsers without ever showing the system dialog.
+        const rawDenied = isLocationPermissionDeniedError(error);
+        const userInitiated = options?.userInitiated !== false;
+        const denied = rawDenied && (!isWeb() || userInitiated);
+        if (denied) {
+          observedLocationDenialRef.current = true;
+          setLocationDenialObserved(true);
+        } else if (!rawDenied) {
+          observedLocationDenialRef.current = false;
+          setLocationDenialObserved(false);
+        }
 
         // Not a refusal, and we are holding a position. Use it and say
         // nothing: this is the case that produced most of the noise, because
@@ -14550,6 +14565,7 @@ export function OneLocationAgentPageContent({
               isStale: () => !intentIsCurrent(),
               autoOpenSettings: false,
               announce: showModal,
+              userInitiated: activateLocation || showModal || retryCapture,
               ...(!showModal ? { getMaxAgeMs: () => 0 } : {}),
             });
         if (!intentIsCurrent()) return false;

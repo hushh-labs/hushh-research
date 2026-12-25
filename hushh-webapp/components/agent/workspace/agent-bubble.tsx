@@ -646,7 +646,8 @@ export const AgentBubble = memo(function AgentBubble({
       ? visibleAssistantText
       : "";
   const hasStructuredListExport = Boolean(
-    exportSourceText && extractStructuredChatExport(exportSourceText),
+    exportSourceText &&
+      extractStructuredChatExport(exportSourceText, { fileRequested: message.fileOffered }),
   );
   // Give the assistant turn the same rounded-card shape as the user bubble
   // (just in a neutral tone, not primary) so both sides of the conversation
@@ -1312,7 +1313,7 @@ export const AgentBubble = memo(function AgentBubble({
             {userActionButtons}
           </div>
         ) : null}
-        {hasStructuredListExport ? <ChatListExportBar text={exportSourceText} /> : null}
+        {hasStructuredListExport ? <ChatListExportBar text={exportSourceText} fileRequested={message.fileOffered} /> : null}
         {!isUser && message.memoryCapture ? <AgentMemoryCaptureStatus status={message.memoryCapture} onConfirmNeedsOwner={onConfirmMemoryNeedsOwner} onRetry={onRetryMemorySave} pendingCards={pendingMemoryCards} canConfirmNeedsOwner={canConfirmMemoryNeedsOwner} onUnlock={onUnlockVault} /> : null}
         {!isUser && !isStreaming && !isError ? driveMemoryReview : null}
         {showResponseActions ? (

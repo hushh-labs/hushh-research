@@ -178,7 +178,7 @@ import styles from "./direct-messages-page.module.css";
 import { MessageDeliveryStatus } from "./message-delivery-status";
 import { connectionChoiceDetails } from "@/lib/direct-messages/connection-choice-details";
 import quietStyles from "./messages-quiet-action.module.css";
-import { DirectMessageSharedContent, MessageSearchText, directMessagePlainText } from "./direct-message-shared-content";
+import { DirectMessageSharedContent, MessageSearchText, directMessagePlainText, canEditDirectMessage } from "./direct-message-shared-content";
 import { messageSearchHasMatch } from "@/lib/direct-messages/message-search";
 import { DirectMessageSharedLedgerProvider } from "./direct-message-shared-ledger-context";
 import {
@@ -188,7 +188,6 @@ import {
 } from "./direct-message-share-request-dialogs";
 import { DirectMessageCardRequestDialog } from "./direct-message-card-request-dialog";
 import { copyToClipboard } from "@/lib/utils/clipboard";
-import { isWalletCardShare } from "@/lib/wallet/wallet-card-share";
 import { connectionMessagePreview as walletMessagePreview } from "@/lib/finance-sharing/message-preview";
 
 type ThreadState = {
@@ -2635,10 +2634,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   };
 
   const startEditing = (message: DirectMessage) => {
+    const latest = messagesRef.current.find(item => item.id === message.id && item.conversationId === message.conversationId);
+    if (!latest || !canEditDirectMessage(latest)) return;
     const opening = messageMenuOpening.current;
     if (!opening || opening.generation !== operationGeneration.current ||
         opening.messageId !== message.id || opening.conversationId !== message.conversationId) return;
-    editFocus.current = { opening, message };
+    editFocus.current = { opening, message: latest };
     setOpenMessageMenu(null);
     setActiveMessageActions(null);
   };
@@ -2680,8 +2681,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   };
 
   const saveEdit = () => {
-    if (savingEdit || !user || !isCurrentRead || !editingMessage || editingMessage.conversationId !== activeConversationId || !editingContent.trim()) return;
-    if (editingContent.trim() === editingMessage.content.trim()) return;
+    const trimmedEdit = editingContent.trim();
+    if (savingEdit || !user || !isCurrentRead || !editingMessage || editingMessage.conversationId !== activeConversationId || !trimmedEdit) return;
+    const latest = messagesRef.current.find(message => message.id === editingMessage.id && message.conversationId === editingMessage.conversationId);
+    if (!latest || !canEditDirectMessage(latest) || !canEditDirectMessage({ ...editingMessage, content: trimmedEdit })) return;
+    if (trimmedEdit === editingMessage.content.trim()) return;
     if (editingContent.length > DIRECT_MESSAGE_MAX_LENGTH) { setEditLimitError(MESSAGE_LIMIT_FEEDBACK); return; }
     const message = editingMessage;
     const content = editingContent;
@@ -3175,7 +3179,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         aria-label="Pinned chat"
                       />
                     ) : null}
-                    {conversation.favorite ? <Star weight="fill" className="h-3 w-3 text-muted-foreground" aria-label="Favorite chat" /> : null}
                     {conversation.muted ? (
                       <BellOff
                         className="h-3 w-3 text-muted-foreground"
@@ -3813,7 +3816,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         {bookmarks.pinnedMessageId === message.id ? "Unpin" : "Pin"}
                                       </DropdownMenuItem>
                                     ) : null}
-                                    {message.senderIsViewer && !message.deletedForEveryoneAt && !isWalletCardShare(message.content) ? (
+                                    {canEditDirectMessage(message) ? (
                                       <DropdownMenuItem onSelect={() => startEditing(message)}>
                                         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                                         Edit
@@ -4164,13 +4167,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         saveEdit();
                       }
                     }} />
-                  <p id="message-edit-length-feedback" className={editLimitError || editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH ? "m-0 text-xs text-destructive" : editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH * 0.9 ? "m-0 text-xs text-muted-foreground" : "sr-only"} role={editLimitError || editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH ? "status" : undefined} aria-live="polite">
-                    {editLimitError ?? messageLengthLabel(editingContent.length)}
-                  </p>
-                  <div className={styles.messageEditActions}>
-                    <Button disabled={savingEdit} onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }}>Cancel</Button>
-                    <Button variant="blue-gradient" disabled={savingEdit || !editingContent.trim() || editingContent.trim() === (editingMessage?.content ?? "").trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH} onClick={saveEdit}>{savingEdit ? "Saving…" : "Save"}</Button>
-                  </div>
+                  {(() => {
+                    const trimmedEdit = editingContent.trim();
+                    const editingDisallowed = Boolean(
+                      editingMessage &&
+                      trimmedEdit &&
+                      !canEditDirectMessage({ ...editingMessage, content: trimmedEdit }),
+                    );
+                    const feedbackText = editingDisallowed
+                      ? "Documents and shared request cards cannot be edited in Messages."
+                      : editLimitError ?? messageLengthLabel(editingContent.length);
+                    const showAlert = Boolean(editingDisallowed || editLimitError || editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH);
+                    return <>
+                      <p id="message-edit-length-feedback" className={showAlert ? "m-0 text-xs text-destructive" : editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH * 0.9 ? "m-0 text-xs text-muted-foreground" : "sr-only"} role={showAlert ? "status" : undefined} aria-live="polite">
+                        {feedbackText}
+                      </p>
+                      <div className={styles.messageEditActions}>
+                        <Button disabled={savingEdit} onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }}>Cancel</Button>
+                        <Button variant="blue-gradient" disabled={savingEdit || !trimmedEdit || trimmedEdit === (editingMessage?.content ?? "").trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH || editingDisallowed} onClick={saveEdit}>{savingEdit ? "Saving…" : "Save"}</Button>
+                      </div>
+                    </>;
+                  })()}
                   </div>
                 </DialogContent>
               </Dialog>

@@ -245,6 +245,7 @@ function SurfaceNode({
       if (id === "root" && isConnectorStatusSurface(surface)) {
         return (
           <A2uiConnectorSurfaceCard
+            cardId={inputCtx.surfaceId}
             node={node}
             surface={surface}
             pendingIntent={inputCtx.pendingIntent}

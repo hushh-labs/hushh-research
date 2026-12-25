@@ -68,6 +68,7 @@ CORE_TOOLS: frozenset[str] = frozenset(
         "google_search",
         "send_a2ui_json_to_client",
         "suggest_follow_ups",
+        "offer_file_download",
         "react_to_message",
         # The person's own memory and account: read and remember.
         "read_my_pkm_domain_summary",
@@ -510,7 +511,7 @@ SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
     "gmail-correspondence": ("gmail_read",),
     "goals-and-schedules": ("planning_goals", "planning_schedules"),
     "location-and-safety": ("location",),
-    "vault-memory-and-secrets": ("memory",),
+    "vault-memory-and-secrets": ("memory", "settings"),
 }
 _LOAD_SKILL_TOOL_NAME = "load_skill"
 

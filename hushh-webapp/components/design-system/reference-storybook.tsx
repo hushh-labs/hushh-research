@@ -839,9 +839,9 @@ export function ReferenceStorybook() {
                       <Pencil className="size-3.5" aria-hidden="true" />
                       Edit memory
                     </Button>
-                    <Button size="compact" variant="outline" onClick={() => setLastAction("Import .md")}>
+                    <Button size="compact" variant="outline" onClick={() => setLastAction("Upload")}>
                       <Upload className="size-3.5" aria-hidden="true" />
-                      Import .md
+                      Upload
                     </Button>
                     <Button size="compact" onClick={() => setLastAction("Upload file")}>
                       <Upload className="size-3.5" aria-hidden="true" />

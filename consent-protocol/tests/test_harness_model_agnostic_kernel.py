@@ -145,15 +145,6 @@ def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
             assert forbidden not in lowered
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Budget regression reported for a product decision: the typed-chat Layer 2 "
-        "admissions block measures 4,662 chars against the 4,500 budget (finance 672, "
-        "mail 1,062, drive 759, spending 435, live mirror 740, core files 865). Every "
-        "clause is pinned by a CI-gated test, so trimming needs the owning lanes."
-    ),
-)
 def test_layer_two_context_stays_within_its_budget() -> None:
     ctx = SimpleNamespace(
         state={
@@ -168,6 +159,11 @@ def test_layer_two_context_stays_within_its_budget() -> None:
     )
     blocks = agent_tree.build_one_instruction_blocks(ctx, split_clock=True)
     assert len(blocks.context) < 4_500
+    # "See 'finance-and-wallet'" is shorter, and cost the advisor card in 12 of 12 live runs.
+    assert "Load skill 'finance-and-wallet'" in blocks.context
+    # The tool lists these too, but without them here One sent fewer cards for live data.
+    for card in ("SavedPortfolio", "PlaidCashFlow", "MarketSnapshot", "FinanceStockPreview"):
+        assert card in blocks.context
 
 
 def test_strengthened_single_source_domain_skills_cover_required_playbooks() -> None:
@@ -605,15 +601,17 @@ def test_before_external_read_model_does_not_short_circuit_multi_domain_turns() 
 async def test_pod_chat_memory_prepare_runs_catch_up_review_off_critical_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The review here cannot finish until prepare() has returned, so waiting for it would hang."""
+    prepared = asyncio.Event()
     started = asyncio.Event()
     finished = asyncio.Event()
 
-    async def _slow_catch_up(**_kwargs: Any) -> None:
+    async def _held_catch_up(**_kwargs: Any) -> None:
         started.set()
-        await asyncio.sleep(0.25)
+        await prepared.wait()
         finished.set()
 
-    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._catch_up_memory_review", _slow_catch_up)
+    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._catch_up_memory_review", _held_catch_up)
     monkeypatch.setattr(
         "hushh_mcp.one_adk.text_runtime._memory_digest", AsyncMock(return_value="Digest line")
     )
@@ -634,18 +632,27 @@ async def test_pod_chat_memory_prepare_runs_catch_up_review_off_critical_path(
         require_access=AsyncMock(return_value=None),
         sessions=SimpleNamespace(get_session=AsyncMock(return_value=None)),
     )
-    memory = pod_chat_memory.PodChatMemory(context, service)
+    # An hour, so even a bounded wait for the review would hang here rather than pass slowly.
+    memory = pod_chat_memory.PodChatMemory(context, service, catch_up_wait_seconds=3600)
     turn_input = SimpleNamespace(thread_id="thr-1", state={})
 
-    t0 = time.monotonic()
-    await memory.prepare(turn_input, model="m", provider="gemini", model_id="gemini-4-hydrogen")
-    elapsed = time.monotonic() - t0
-
-    assert elapsed < 0.1, f"prepare() blocked on catch-up review ({elapsed:.3f}s)"
+    # The limit only turns a hang into a failure. A slow machine never comes near it.
+    await asyncio.wait_for(
+        memory.prepare(turn_input, model="m", provider="gemini", model_id="gemini-4-hydrogen"),
+        timeout=30,
+    )
     assert not finished.is_set()
-    await asyncio.wait_for(started.wait(), timeout=0.5)
-    cancelled = await pod_chat_memory.cancel_pending_catch_up_reviews()
-    assert cancelled >= 1
+
+    # It was scheduled, not dropped, and one still running is cancelled on teardown.
+    await asyncio.wait_for(started.wait(), timeout=30)
+    assert await pod_chat_memory.cancel_pending_catch_up_reviews() == 1
+    assert not finished.is_set()
+
+    # Left alone, it finishes after the turn was prepared.
+    prepared.set()
+    await memory.prepare(turn_input, model="m", provider="gemini", model_id="gemini-4-hydrogen")
+    await asyncio.wait_for(finished.wait(), timeout=30)
+    await pod_chat_memory.cancel_pending_catch_up_reviews()
 
 
 @pytest.mark.asyncio
@@ -817,3 +824,27 @@ def test_life_news_rule_reaches_typed_chat_once_and_never_voice() -> None:
 def test_life_news_rule_stays_short() -> None:
     # Every typed message pays for this text.
     assert 0 < len(_LIFE_NEWS_FOLLOW_UP_RULE) <= 1_200
+
+
+def test_finance_card_names_reach_the_model_through_the_card_tool():
+    """The finance cue names the card tool; the tool's description carries the names."""
+    from typing import get_args
+
+    from hushh_mcp.one_adk import finance_a2ui, morphy_a2ui_toolset
+
+    names = {n for n in get_args(morphy_a2ui_toolset.SemanticSurfaceComponent)}
+    assert {
+        "SavedPortfolio",
+        "PlaidCashFlow",
+        "MarketSnapshot",
+        "FinanceStockPreview",
+        "FinancePortfolioUpload",
+        "FinancePortfolioPicker",
+        "FinancePlaidConnection",
+        "FinanceShareProposal",
+    } <= names
+    description = morphy_a2ui_toolset.send_a2ui_json_to_client.__doc__ or ""
+    assert [n for n in sorted(names) if n not in description] == []
+    assert {n for n in names if n.startswith("Finance")} <= set(
+        get_args(finance_a2ui.FinanceComponent)
+    )

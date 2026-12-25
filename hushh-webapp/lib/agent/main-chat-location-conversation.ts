@@ -238,13 +238,14 @@ export function parseQuickAudienceReply(text: string): {
  */
 export function sanitizeHistoricalLocationText(text: string): string {
   const cleaned = text
-    .replace(/\s*Tap [^.]+ to confirm,\s*or Cancel\.?/gi, "")
-    .replace(/\s*Tap [^.]+ to continue,\s*or Cancel\.?/gi, "")
-    .replace(/\s*Confirm below,\s*or Cancel\.?/gi, "")
-    .replace(/\s*Reply yes to ask or no to cancel\.?/gi, "")
     .replace(/\s*Reply\s+[“"']?yes[”"']?\s+or\s+tap\s+[^.]+?\./gi, "")
     .replace(/\s*Reply yes or tap Try again[^.]*\.?/gi, "")
+    .replace(/\s*Reply yes to ask or no to cancel\.?/gi, "")
     .replace(/\s*Reply yes to [^.]+?\./gi, "")
+    .replace(/\s*Tap [^.]+ to confirm,\s*or Cancel\.?/gi, "")
+    .replace(/\s*Tap [^.]+ to confirm\.?/gi, "")
+    .replace(/\s*Tap [^.]+ to continue,\s*or Cancel\.?/gi, "")
+    .replace(/\s*Confirm below,\s*or Cancel\.?/gi, "")
     .replace(/\s*Tap Try again[^.]*\.?/gi, "")
     .replace(/\s*Tap Send (?:Save My Soul|SMS) alert[^.]*\.?/gi, "")
     .replace(/\s*Tap Stop (?:Save My Soul|SMS) alert[^.]*\.?/gi, "")

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 from google.genai import types
@@ -302,9 +303,9 @@ def test_schedule_review_delivers_terms_without_a_second_card(monkeypatch, lane)
     )
     raw = encode_native_chat_output(event)
     decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
-    assert decoded["content"]["parts"] == [
-        {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
-    ]
+    [part] = decoded["content"]["parts"]
+    assert UUID(part["functionResponse"].pop("id"))
+    assert part == {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
     assert proposal["ends_at"] == "2026-12-28T15:30:00+00:00"
     assert "7:30 AM PST" in proposal["display_time"]
 
@@ -344,8 +345,13 @@ def test_schedule_controls_project_only_valid_terms_in_every_environment(monkeyp
     )
     raw = encode_native_chat_output(event)
     decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
-    assert decoded["content"]["parts"] == [
-        {"functionResponse": {"name": "review_pod_schedule_control", "response": control}}
+    # An offered card nobody can read says only that, so the app can offer it again.
+    assert [
+        (part["functionResponse"]["name"], part["functionResponse"]["response"])
+        for part in decoded["content"]["parts"]
+    ] == [
+        ("review_pod_schedule_control", control),
+        ("propose_pod_schedule", {"status": "card_unavailable"}),
     ]
 
 
