@@ -13,6 +13,7 @@ import {
   QUIET_HOURS_DESCRIPTION,
   QUIET_HOURS_TITLE,
 } from "@/components/account/lifecycle-email-preference-panel";
+import { PushNotificationPreferencePanel } from "@/components/account/push-notification-preference-panel";
 import { useLifecycleEmailPreference } from "@/components/account/use-lifecycle-email-preference";
 import { buildTimeZoneOptions } from "@/lib/services/lifecycle-email-preference-service";
 
@@ -5599,16 +5600,8 @@ function NotificationsPreferenceGroup() {
   const pushPrompt = useFeedPushPrompt("settings");
   return (
     <SettingsGroup title="Notifications">
-      {pushPrompt ? (
-        <FeedPushPromptView model={pushPrompt} />
-      ) : (
-        <SettingsRow
-          icon={PROFILE_ICONS.bell}
-          iconTone="capability"
-          title="Device alerts"
-          description="Messages, shares, and requests"
-        />
-      )}
+      {pushPrompt ? <FeedPushPromptView model={pushPrompt} /> : null}
+      <PushNotificationPreferencePanel />
     </SettingsGroup>
   );
 }

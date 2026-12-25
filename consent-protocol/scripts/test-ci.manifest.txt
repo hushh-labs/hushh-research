@@ -1979,3 +1979,8 @@ tests/test_one_chat_fuzzy_intelligence_and_location_wave2.py
 tests/services/test_mail_rules.py
 tests/test_private_mail_group.py
 tests/test_private_mail_one_request.py
+
+# Omnichannel push governance, multi-timezone 6-slot dayparting & win-back engine.
+tests/services/test_omnichannel_notification_engine.py
+tests/services/test_one_inactivity_winback_service.py
+tests/services/test_omnichannel_push_e2e_local.py
