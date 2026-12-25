@@ -223,7 +223,7 @@ async def read_attendee_freebusy(
 
 
 class CalendarReadOptions(BaseModel):
-    """Bounded primary-calendar reads; never owner selection or mutations."""
+    """Bounded calendar reads. No caller-specified account, owner or mutation."""
 
     model_config = ConfigDict(extra="forbid")
     operation: Literal["events", "availability", "openings"] = "events"
@@ -232,6 +232,7 @@ class CalendarReadOptions(BaseModel):
     duration_minutes: int | None = Field(default=None, ge=5, le=720)
     limit: int = Field(default=3, ge=1, le=20)
     event_limit: int = Field(default=100, ge=1, le=250)
+    all_accounts: bool = False
     query: str | None = Field(default=None, max_length=512)
     attendee_emails: list[str] | None = Field(default=None, max_length=_MAX_FREEBUSY_ATTENDEES)
 
@@ -240,6 +241,14 @@ class CalendarReadOptions(BaseModel):
         window = self.end_at - self.start_at
         if not timedelta(0) < window <= timedelta(days=31):
             raise ValueError("calendar window must be positive and at most 31 days")
+        # A day brief covers today and tomorrow, including a possible DST fallback.
+        if self.all_accounts and (
+            self.operation != "events"
+            or self.query is not None
+            or self.event_limit > 100
+            or window > timedelta(hours=49)
+        ):
+            raise ValueError("all-account reads require a bounded day brief")
         if self.operation == "openings" and self.duration_minutes is None:
             raise ValueError("opening duration required")
         if self.operation != "openings" and self.duration_minutes is not None:
@@ -553,12 +562,37 @@ def project_calendar_state(raw: dict[str, Any]) -> dict[str, Any]:
 
 def project_calendar_read(raw: dict[str, Any], options: CalendarReadOptions) -> dict[str, Any]:
     """Project only the selected read, with explicit query coverage."""
+    if options.all_accounts:
+        from hushh_mcp.services.calendar_event_facts import same_events_once
+
+        # Use participant replies and occurrence keys only inside the hub. No
+        # event handles, account labels or attendee details cross the door.
+        events = same_events_once(raw.get("events") or [])
+        raw = {**raw, "events": events[: options.event_limit]}
     result = project_calendar_state(raw)
     result.update(
         range_start=options.start_at.isoformat(),
         range_end=options.end_at.isoformat(),
         operation=options.operation,
     )
+    if options.all_accounts:
+        statuses = [
+            {"status": account["status"]}
+            for account in raw.get("accounts") or []
+            if account.get("status") in {"checked", "partial", "unavailable"}
+        ]
+        truncated = len(events) > options.event_limit or any(
+            item["status"] == "partial" for item in statuses
+        )
+        complete = result["connected"] and raw.get("complete") is True and not truncated
+        result.update(
+            accounts=statuses,
+            complete=complete,
+            coverage_complete=complete,
+            returned_count=len(result["events"]),
+            truncated=truncated,
+        )
+        return result
     if options.operation == "events":
         result["coverage_complete"] = bool(result["connected"] and raw.get("has_more") is False)
         result["returned_count"] = len(result["events"])
@@ -2038,7 +2072,18 @@ async def _read_calendar(
     end_at = options.end_at.isoformat() if options else (now + _CALENDAR_HORIZON).isoformat()
     try:
         service = get_google_calendar_service()
-        if options and options.operation == "availability":
+        if options and options.all_accounts:
+            from hushh_mcp.agents.calendar.tools import read_account_event_facts
+
+            listed = await read_account_event_facts(
+                owner_id,
+                service,
+                start_at=start_at,
+                end_at=end_at,
+                query=None,
+                limit=options.event_limit,
+            )
+        elif options and options.operation == "availability":
             listed = await service.freebusy(user_id=owner_id, start_at=start_at, end_at=end_at)
             if options.attendee_emails:
                 attendee_entries, _ = await read_attendee_freebusy(

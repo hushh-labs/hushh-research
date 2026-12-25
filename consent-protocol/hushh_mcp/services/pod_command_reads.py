@@ -4,18 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from typing import Any, Literal
 
 from pydantic import Field
 
 from hushh_mcp.operons.location.plan import CommandValue
 from hushh_mcp.operons.location.references import LocationObservation, fresh_observations
-from hushh_mcp.services.connect_person_ref import is_chat_digest, seal_connect_person
+from hushh_mcp.services.connect_person_ref import (
+    ConnectRefError,
+    card_read_chat,
+    seal_connect_person,
+)
 from hushh_mcp.services.location_command_reads import (
     CommandReadInputError,
     LocationCommandReadService,
 )
 from hushh_mcp.services.pod_hub_client import PodHubClient, PodHubUnavailable
+
+logger = logging.getLogger(__name__)
 
 
 class CommandReadOptions(CommandValue):
@@ -51,25 +58,33 @@ class MetadataCommandReadOptions(CommandValue):
 
 
 class _MetadataCommandReads(LocationCommandReadService):
-    # The chat a directory search is for, when the agent named one. See _connect_facts.
-    _chat = ""
+    # The chat a directory search asked card details for: None asked for none, "" has no chat.
+    _chat: str | None = None
     _query = ""
 
     async def read(self, kind: str, **kwargs: Any) -> dict[str, Any]:
         reference = str(kwargs.get("reference") or "")
-        self._chat = reference if kind == "directory" and is_chat_digest(reference) else ""
+        self._chat = card_read_chat(reference) if kind == "directory" else None
         self._query = str(kwargs.get("query") or "")
         return await super().read(kind, **kwargs)
 
     def _project(self, kind: str, value: Any, page: int, limit: int) -> dict[str, Any]:
         result = super()._project(kind, value, page, limit)
-        if self._chat:
-            for item, row in zip(result["items"], value["items"], strict=False):
-                if row.get("userId"):
-                    item["connect"] = self._connect_facts(row)
+        if kind != "directory":
+            return result
+        for item, row in zip(result["items"], value["items"], strict=False):
+            if self._chat is None:
+                # An earlier agent refuses an answer holding a field it does not know.
+                item.pop("mutualConnections", None)
+            elif self._chat and row.get("userId"):
+                try:
+                    item["connect"] = self._connect_facts(row, self._chat)
+                except ConnectRefError:
+                    # The person is still found. The agent says their card could not be made.
+                    logger.warning("one.connect_card outcome=not_sealed")
         return result
 
-    def _connect_facts(self, row: dict[str, Any]) -> dict[str, str]:
+    def _connect_facts(self, row: dict[str, Any], chat: str) -> dict[str, str]:
         """What a profile card may show, and the sealed reference its button sends back.
 
         Only public card fields. An email, a phone number and the account id never leave here.
@@ -79,7 +94,7 @@ class _MetadataCommandReads(LocationCommandReadService):
         return {
             "ref": seal_connect_person(
                 owner=self.user_id,
-                chat=self._chat,
+                chat=chat,
                 target=str(row.get("userId") or ""),
                 query=self._query,
                 relationship=str(row.get("relationship") or "unknown"),

@@ -160,6 +160,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
             }
         ),
     ),
+    "my_day": ("calendar, mail and tasks in one look", frozenset({"read_my_day"})),
     "calendar_insights": (
         "changes, patterns, meeting notes, shared free time, evidence",
         frozenset(
@@ -510,6 +511,7 @@ SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
     ),
     "gmail-correspondence": ("gmail_read",),
     "goals-and-schedules": ("planning_goals", "planning_schedules"),
+    "how-to-help": ("my_day",),
     "location-and-safety": ("location",),
     "vault-memory-and-secrets": ("memory", "settings"),
 }
@@ -721,9 +723,11 @@ CONNECTOR_FRONT_DOORS: dict[str, tuple[str, ...]] = {
 }
 
 
-# A tool from outside the connector that answers its most common dead end: when someone's
-# calendar is private, the next step is to ask them for their free times.
-CONNECTOR_COMPANIONS: dict[str, tuple[str, ...]] = {"calendar": ("propose_information_request",)}
+# A private calendar can require an immediate request for the guest's free times.
+# The cross-provider day brief belongs to One's how-to-help skill instead.
+CONNECTOR_COMPANIONS: dict[str, tuple[str, ...]] = {
+    "calendar": ("propose_information_request",),
+}
 
 
 def connected_connector_families(declarations: Iterable[Any]) -> dict[str, tuple[str, ...]]:

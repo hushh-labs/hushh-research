@@ -110,6 +110,47 @@ def test_a_search_over_several_days_passes_a_holiday_and_says_so(offered):
     assert options["skipped_holidays"] == ["Wed, Dec 25 (Christmas Day)"]
 
 
+def test_a_holiday_the_owner_is_working_is_not_skipped(offered):
+    meeting = (at(25, 14), at(25, 15))
+    starts, options = offered(at(25, 8), at(25, 8), at(31, 8), [meeting], own_busy=(meeting,))
+    assert starts == ["25 09:00", "25 12:00", "25 15:00"]
+    assert "skipped_holidays" not in options
+    # A guest's meeting that day is not the owner's work.
+    assert offered(at(25, 8), at(25, 8), at(31, 8), [meeting])[1]["skipped_holidays"]
+
+
+def test_tonight_is_offered_only_to_an_owner_already_working_tonight(offered):
+    now, week = at(26, 20, 44), at(26, 20, 44) + timedelta(days=7)
+    tonight = ((at(26, 19), at(26, 21, 30)), (at(26, 23), at(27, 1)))
+    assert offered(now, now, week, tonight, own_busy=tonight)[0] == [
+        "26 21:30",
+        "27 09:00",
+        "27 12:00",
+    ]
+    # The same evening on a guest's calendar, or nothing on the owner's, waits for the morning.
+    assert offered(now, now, week, tonight)[0][0] == "27 09:00"
+    # Being away all day is not working late.
+    away = ((at(26, 0), at(27, 0)),)
+    assert offered(now, now, week, own_busy=away)[0][0] == "27 09:00"
+
+
+def test_nothing_after_eleven_and_a_later_evening_never_beats_the_day(offered):
+    late = tuple((at(day, 20), at(day, 21)) for day in range(26, 32))
+    starts, _ = offered(at(26, 22, 50), at(26, 22, 50), at(29, 0), late, own_busy=late, limit=5)
+    assert starts and all("09:00" <= start[3:] <= "22:30" for start in starts)
+    day = offered(NOW, at(27, 0), at(28, 0), late, own_busy=late)[0]
+    assert day == ["27 09:00", "27 10:00", "27 11:00"]
+
+
+def test_a_block_of_days_is_told_apart_from_meetings():
+    meeting, days = (at(24, 10), at(24, 11)), (at(25, 0), at(28, 0))
+    halves = [(at(25, 0), at(26, 12)), (at(26, 12), at(28, 0))]
+    assert selection.split_long_blocks([days, meeting]) == ([meeting], [days])
+    assert selection.split_long_blocks([*halves, meeting]) == ([meeting], [days])
+    # One day off is still a day to plan around.
+    assert selection.split_long_blocks([(at(25, 0), at(26, 0))])[1] == []
+
+
 def test_a_search_for_the_holiday_itself_is_answered(offered):
     starts, options = offered(NOW, at(25, 0), at(26, 0))
     assert starts == ["25 09:00", "25 10:00", "25 11:00"]

@@ -15,6 +15,7 @@ import re
 from collections.abc import Mapping, Sequence
 from datetime import date as _dt_date
 from datetime import datetime as _dt_datetime
+from datetime import timedelta as _dt_timedelta
 from functools import lru_cache
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -3179,6 +3180,18 @@ def format_human_a2ui_datetime(
         return val
 
 
+def _format_all_day(first_day: str, end_day: str) -> str:
+    """The days an all-day event covers. A calendar stores the day after it as its end."""
+    first = format_human_a2ui_datetime(first_day)
+    try:
+        last_day = _dt_date.fromisoformat(end_day) - _dt_timedelta(days=1)
+    except ValueError:
+        last_day = None
+    if last_day and last_day.isoformat() > first_day:
+        return f"{first} to {format_human_a2ui_datetime(last_day.isoformat())} · All day"
+    return f"{first} · All day"
+
+
 def _format_calendar_event_when(ev: dict[str, Any], *, time_zone: str | None = None) -> str:
     ev_tz = (
         time_zone
@@ -3189,6 +3202,11 @@ def _format_calendar_event_when(ev: dict[str, Any], *, time_zone: str | None = N
     if isinstance(explicit, str) and explicit.strip() and not explicit.strip().startswith("{"):
         formatted = format_human_a2ui_datetime(explicit, time_zone=ev_tz, include_tz=bool(ev_tz))
         return formatted or explicit.strip()
+
+    first_day = ev["start"].get("date") if isinstance(ev.get("start"), dict) else None
+    end_day = ev["end"].get("date") if isinstance(ev.get("end"), dict) else None
+    if first_day:
+        return _format_all_day(str(first_day), str(end_day or ""))
 
     start_raw = (
         ev.get("local_start_at")
@@ -3272,7 +3290,7 @@ def build_calendar_schedule_surface(
             {
                 "id": "schedule_table",
                 "component": "DataTable",
-                "label": "Upcoming events",
+                "label": "Events",
                 "columns": ["When", "Event", "Details"],
                 "rows": rows,
                 "previewRows": 5,

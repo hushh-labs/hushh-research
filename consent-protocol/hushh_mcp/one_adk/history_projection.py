@@ -17,7 +17,7 @@ from hushh_mcp.one_adk.external_read_boundary import READ_TOOLS
 from hushh_mcp.one_adk.external_read_projection import redacted_read_receipt
 from hushh_mcp.one_adk.feed_attention import FEED_ATTENTION_LABEL, opened_feed_items
 from hushh_mcp.one_adk.file_offer import offers_file
-from hushh_mcp.one_adk.follow_up_suggestions import turn_next_steps
+from hushh_mcp.one_adk.follow_up_suggestions import split_next_steps, turn_next_steps
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME as LOCATION_CHAT_TOOL_NAME
 from hushh_mcp.one_adk.location_chat_proposal import location_chat_proposal_from_result
 from hushh_mcp.one_adk.text_attachments import history_text_attachments
@@ -297,6 +297,7 @@ _ACTIVITY_TOOLS = frozenset(
         "calendar_calendars",
         "calendar_event_detail",
         "calendar_events",
+        "read_my_day",
         "calendar_availability",
         "calendar_schedules",
         "calendar_booking_links",
@@ -815,7 +816,7 @@ def project_conversation_history(
                     and turn not in receipts
                     and (steps := turn_next_steps(results))
                 ):
-                    metadata = {**(metadata or {}), "nextActions": steps}
+                    metadata = {**(metadata or {}), **split_next_steps(steps)}
             if is_model_text and turn in receipts and answer_index == index:
                 metadata = {**(metadata or {}), "specialist_read": receipts[turn]}
         if event.author == "user" and text in outcome_labels:

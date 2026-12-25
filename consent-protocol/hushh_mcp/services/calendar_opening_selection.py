@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal, NotRequired, Self, TypedDict
 from zoneinfo import ZoneInfo
 
@@ -104,11 +104,19 @@ Interval = tuple[datetime, datetime]
 _NAMED_HOURS = timedelta(hours=12)
 _SEVERAL_DAYS = timedelta(hours=36)
 _DAYTIME = (9, 21)
+# An owner with something on after eight is working that evening, so times until eleven suit
+# them too. Nothing later is offered unless they name those hours.
+_LATE = (20, 23)
+# One block this long is time off or a hold, and says nothing about when somebody works.
+_WHOLE_DAY = timedelta(hours=12)
+# Busy for longer than this without a break is time away, not a meeting to plan around.
+_LONG_BLOCK = timedelta(hours=36)
 _WAKING = (8, 21)
 _THEIR_WAKING = (7, 22)
 # More choices than this is a list of what is free, not a few times to pick from.
 _MAX_SPACED = 5
-# Closed nearly everywhere. A search over several days passes them; a search for the day does not.
+# Closed nearly everywhere. A search over several days passes one with nothing on the owner's
+# calendar. A day they are working, or a search for the day itself, is answered.
 _HOLIDAYS = {(12, 25): "Christmas Day", (1, 1): "New Year's Day"}
 
 
@@ -122,6 +130,8 @@ class SpacedSearch:
     their_time_zone: str | None = None
     # False when the owner's own weekly hours have already cut the free time.
     daytime_only: bool = True
+    # What is on the owner's own calendar, never a guest's: it shows when the owner works.
+    own_busy: tuple[Interval, ...] = ()
 
 
 def _utc(value: datetime) -> str:
@@ -138,15 +148,43 @@ def _within(start: datetime, length: timedelta, zone: ZoneInfo, hours: tuple[int
     )
 
 
-def _daytime(start: datetime, end: datetime, zone: ZoneInfo) -> list[Interval]:
-    """The owner's daytime on every local day this window touches."""
+def _meets(begin: datetime, end: datetime, busy: Iterable[Interval]) -> bool:
+    return any(left < end and right > begin for left, right in busy)
+
+
+def _hour(day: date, hour: int, zone: ZoneInfo) -> datetime:
+    return datetime(day.year, day.month, day.day, hour, tzinfo=zone).astimezone(UTC)
+
+
+def _works_late(day: date, zone: ZoneInfo, busy: Iterable[Interval]) -> bool:
+    evening = _hour(day, _LATE[0], zone), _hour(day + timedelta(days=1), 0, zone)
+    return _meets(*evening, (one for one in busy if one[1] - one[0] < _WHOLE_DAY))
+
+
+def split_long_blocks(busy: Iterable[Interval]) -> tuple[list[Interval], list[Interval]]:
+    """A guest's busy time as meetings to plan around, and blocks that last for days.
+
+    Planning around a block of days would quietly move every choice to the week after.
+    """
+    joined: list[Interval] = []
+    for left, right in sorted(busy):
+        if joined and left <= joined[-1][1]:
+            joined[-1] = (joined[-1][0], max(joined[-1][1], right))
+        else:
+            joined.append((left, right))
+    long = [one for one in joined if one[1] - one[0] >= _LONG_BLOCK]
+    return [one for one in joined if one not in long], long
+
+
+def _daytime(
+    start: datetime, end: datetime, zone: ZoneInfo, busy: tuple[Interval, ...]
+) -> list[Interval]:
+    """The owner's daytime on every local day this window touches, and evenings they work."""
     day, last = start.astimezone(zone).date(), end.astimezone(zone).date()
     windows = []
     while day <= last:
-        opens, closes = (
-            datetime(day.year, day.month, day.day, hour, tzinfo=zone).astimezone(UTC)
-            for hour in _DAYTIME
-        )
+        opens = _hour(day, _DAYTIME[0], zone)
+        closes = _hour(day, (_LATE if _works_late(day, zone, busy) else _DAYTIME)[1], zone)
         if max(opens, start) < min(closes, end):
             windows.append((max(opens, start), min(closes, end)))
         day += timedelta(days=1)
@@ -221,7 +259,7 @@ def spaced_opening_options(
     named_hours = window_end - earliest <= _NAMED_HOURS
     several_days = window_end - earliest > _SEVERAL_DAYS
     windows = (
-        _daytime(earliest, window_end, zone)
+        _daytime(earliest, window_end, zone, spread.own_busy)
         if spread.daytime_only and not named_hours
         else [(earliest, window_end)]
         if earliest < window_end
@@ -234,6 +272,9 @@ def spaced_opening_options(
             day: name
             for day in days.values()
             if (name := _HOLIDAYS.get((day.month, day.day))) is not None
+            and not _meets(
+                _hour(day, 0, zone), _hour(day + timedelta(days=1), 0, zone), spread.own_busy
+            )
         }
         windows = [one for one in windows if days[one[0]] not in skipped]
     free = _cut([(left.astimezone(UTC), right.astimezone(UTC)) for left, right in gaps], windows)
@@ -260,6 +301,18 @@ def spaced_opening_options(
     tiers = [best]
     if named_hours:
         tiers.insert(0, [one for one in best if _within(one[0], length, zone, _WAKING)])
+    elif spread.daytime_only:
+        # Tonight is as good as tomorrow for someone working tonight. A later evening is not.
+        today = next_minute().astimezone(zone).date()
+        tiers.insert(
+            0,
+            [
+                one
+                for one in best
+                if one[0].astimezone(zone).date() == today
+                or _within(one[0], length, zone, _DAYTIME)
+            ],
+        )
     if spread.their_time_zone:
         theirs = ZoneInfo(spread.their_time_zone)
         tiers.insert(0, [o for o in tiers[0] if _within(o[0], length, theirs, _THEIR_WAKING)])
@@ -282,6 +335,7 @@ def choose_openings(
     window_start: datetime,
     window_end: datetime,
     spread: SpacedSearch | None = None,
+    own_busy: Iterable[Interval] = (),
 ) -> OpeningOptions:
     """Separate daytime times when asked for, otherwise the earliest ones as they come."""
     if spread is None:
@@ -292,7 +346,7 @@ def choose_openings(
         limit,
         window_start=window_start,
         window_end=window_end,
-        spread=spread,
+        spread=replace(spread, own_busy=tuple(own_busy)),
     )
 
 

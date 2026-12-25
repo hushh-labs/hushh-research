@@ -2935,18 +2935,13 @@ async def list_my_connections(
     tool_context: ToolContext,
     query: str = "",
 ) -> dict[str, Any]:
-    """Look up existing connections and their contact details.
-
-    For trusted-person or relationship changes, use ask_consent_agent with
-    target="connections" first when offered. Listing people cannot change a relationship.
-    Pass optional query with one or more person names to find matching active connections
-    and surface close spelling or phonetic near-matches ("Did you mean ...?") when no exact
-    match exists, without guessing. For each queried name, people says whether they are a
-    connection, one of several, on Hussh but not connected, only similar, not found, or not
-    checked because a source failed. Say which sources were searched before offering another.
-
-    A request to connect with someone new also starts here, not with ask_consent_agent or an
-    app action: with the person's name in query, their card with Send request appears.
+    """Look up existing connections and contact details. A request to connect with
+    someone new also starts here, never with ask_consent_agent: with the name in query,
+    their card with Send request appears. To change a relationship that already exists use
+    ask_consent_agent target="connections" first when offered. This read changes
+    nothing. For each name use people to distinguish exact, ambiguous, unconnected,
+    similar, absent or unchecked matches. Never guess. State sources searched
+    before offering another.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
@@ -2991,9 +2986,9 @@ async def list_my_connections(
             if any(person.get("status") != "matched_unique" for person in result["people"]):
                 result["next_step"] = PLAIN_REPLY
             if any(
-                match.get("number")
+                len(matches) > 1 and matches[0].get("number")
                 for person in result["people"]
-                for match in person.get("directory_matches") or ()
+                if (matches := person.get("directory_matches"))
             ):
                 result["next_step"] = (
                     "Show the numbered people and ask which one. When the owner answers, call "
@@ -3033,22 +3028,10 @@ _PKM_READABLE_DOMAIN_KEYS = tuple(
 
 
 async def read_my_pkm_domain_summary(domain: str, tool_context: ToolContext) -> dict[str, Any]:
-    """Read the person's own redacted PKM summary for one domain and report it.
-
-    Covers every general information domain (financial, health, travel,
-    subscriptions, professional, identity, and the rest of the canonical PKM
-    registry) through one tool rather than one per domain, since they are all
-    read the same way -- the discovery-only index, never decrypted holdings.
-    Live app data with its own service (Connect's actual connections list,
-    Location's circles) is deliberately out of scope here; use the
-    dedicated read tools for those instead.
-
-    It returns an index, never the saved values, so it cannot fill an email. To email
-    the person's saved details, call open_gmail_email_draft instead.
-
-    The summary is whatever sanitized, non-sensitive metadata
-    update_domain_summary() has accumulated for that domain -- it may be
-    partial or empty even when the domain itself exists.
+    """Read the owner's redacted discovery index for a PKM domain such as financial,
+    health, travel or identity. It can be partial or empty even for saved domains.
+    Never returns saved values. Use open_gmail_email_draft to email saved details.
+    Use dedicated tools for live connections and Location circles.
     """
     user_id, blocked = await _read_tool_user_id(tool_context)
     if blocked is not None:
@@ -3940,17 +3923,10 @@ async def list_pending_information_requests(
     requester_query: str = "",
     staged_duration_hours: int | None = None,
 ) -> dict[str, Any]:
-    """List the information requests waiting on the owner's decision, and optionally pre-stage terms on the live card.
-
-    Labels only, never a raw scope or an internal id. Approval is not a tool:
-    the browser shows each request as an interactive AG-UI card and the owner's
-    tap approves and seals it, because the export is encrypted in their unlocked
-    browser. When the owner replies in natural language to adjust the duration or
-    prepare a specific requester's card (for example, "allow KT's request for 3 days"
-    or "stage Kushal's request for 24 hours"), pass ``requester_query`` and
-    ``staged_duration_hours`` (such as 24, 72, 168, or 720) so the card updates in
-    place ready for one-tap confirmation. To decline one, run consent.deny with its
-    requestId; the app shows the confirmation.
+    """List pending requests by label, never raw scope or ID. To stage terms on a
+    requester's card, pass requester_query and staged_duration_hours (3 days = 72).
+    Only the owner's tap in the unlocked browser approves and seals the encrypted
+    export. To decline, run consent.deny with requestId for confirmation.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:

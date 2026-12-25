@@ -1471,9 +1471,12 @@ export function syncHeaderScrollCompaction(
       } else {
         target.removeAttribute("data-one-header-settling");
       }
-      // Write strictly to the 2-node GPU identity region (never the transcript
-      // wrapper or header backdrop-filter ancestor) so scrolling stays 120fps.
+      // The header veil cannot inherit from its identity child. Publish the same
+      // frame to both without invalidating the transcript or measuring layout.
       target.style.setProperty("--one-header-compact", formatted);
+      if (activeState.headerEl && target !== activeState.headerEl) {
+        activeState.headerEl.style.setProperty("--one-header-compact", formatted);
+      }
     }
     const isScrolled = activeState.lastScrollTop > HEADER_SCROLLED_TOP_PX;
     if (isScrolled !== activeState.lastScrolled) {
@@ -1507,9 +1510,7 @@ export function syncHeaderScrollCompaction(
     }
   };
 
-  // Passive scroll events already align with display vsync (60/120Hz), and
-  // `target` is isolated to the 2-node GPU identity pill (never the transcript
-  // wrapper), so flushing directly gives 0ms thumb tracking with zero reflow.
+  // Passive scroll events already align with display vsync. Keep both writes in this frame.
   flush(false);
 }
 
@@ -12724,7 +12725,9 @@ export function AgentChatWorkspace({
               : { id: admittedGoalCardId, kind: "goal", proposal });
           },
           onCardUnreadable: (group) => {
-            if (!mayReceiveCard() || (group === "goal" ? admittedGoal : hasPodScheduleReview)) return;
+            const held = { goal: admittedGoal, schedule: hasPodScheduleReview, app: nativeReviews.length,
+              mail: emailDraftCardValueRef.current }[group];
+            if (!mayReceiveCard() || held) return;
             receiveCard({ id: `${assistantMessageId}:${group}`, kind: "unavailable", of: group });
           },
           onLocationProposal: (proposal) => {
@@ -18717,6 +18720,7 @@ export function AgentChatWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mayRestoreAppCard, restoredAppCard?.id, restoredAppMessageId, conversationId]);
 
+  const [cardAsk, setCardAsk] = useState<{ thread: string; prompt: string } | null>(null);
   /** Put a card back: from this chat's own record first, then by asking One. */
   const showCardAgain = async (message: AgentMessage, card: ChatActionCard) => {
     const token = getVaultOwnerToken();
@@ -18735,9 +18739,16 @@ export function AgentChatWorkspace({
     const at = visibleMessages.findIndex(row => row.id === message.id);
     const asked = message.id === latestVisibleMessage?.id ? undefined
       : visibleMessages.slice(0, at).findLast(row => row.role === "user")?.text.trim().slice(0, 240);
-    submitSuggestedPromptRef.current(asked
-      ? `Show me the card again for this request: ${asked}` : "Show me that card again.");
+    setCardAsk({ thread, prompt: asked
+      ? `Show me the card again for this request: ${asked}` : "Show me that card again." });
   };
+  // Reading the chat again can give the reply a new id, and a prompt belongs to the reply on
+  // screen. So it is sent once that reply has rendered, or the first tap would do nothing.
+  useEffect(() => {
+    if (!cardAsk) return;
+    setCardAsk(null);
+    if (conversationIdRef.current === cardAsk.thread) submitSuggestedPromptRef.current(cardAsk.prompt);
+  }, [cardAsk]);
 
   /** One pointed at a card that is not on screen. Every other reason for that is already visible. */
   const missingCard = (message: AgentMessage) => {

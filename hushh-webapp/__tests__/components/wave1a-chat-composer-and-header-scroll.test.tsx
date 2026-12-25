@@ -168,6 +168,30 @@ describe("Wave 1A chat composer clickability & header scroll-up expansion", () =
     expect(section.style.getPropertyValue("--one-header-compact")).toBe("1.0000");
   });
 
+  it("publishes the same frame to the header veil and its identity child", () => {
+    const section = document.createElement("section");
+    section.dataset.oneChatSplitSection = "true";
+    const header = document.createElement("header");
+    header.className = "agent-chat-header";
+    const identity = document.createElement("div");
+    identity.dataset.agentChatHeaderRegion = "identity";
+    header.append(identity);
+    const scroller = document.createElement("div");
+    section.append(header, scroller);
+    document.body.appendChild(section);
+    try {
+      for (const [scrollTop, expected] of [[1200, "1.0000"], [1152, "0.5000"], [1104, "0.0000"]] as const) {
+        AgentChatWorkspaceModule.syncHeaderScrollCompaction(scroller, { scrollTop });
+        expect(header.style.getPropertyValue("--one-header-compact")).toBe(expected);
+        expect(identity.style.getPropertyValue("--one-header-compact")).toBe(expected);
+        expect(section.style.getPropertyValue("--one-header-compact")).toBe("");
+      }
+      expect(section.dataset.oneScrolled).toBe("true");
+    } finally {
+      section.remove();
+    }
+  });
+
   it("retires Cloud's pending header snap when Puppy opens and restores the active scroll position", () => {
     vi.useFakeTimers();
     const section = document.createElement("section");

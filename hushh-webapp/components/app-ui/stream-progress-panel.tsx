@@ -167,6 +167,7 @@ const HUMAN_TOOL_BADGE_LABELS: Readonly<Record<string, string>> = {
   calendar_shared_free_slots: "Shared free times",
   calendar_availability: "Availability check",
   calendar_events: "Calendar events",
+  read_my_day: "Your day",
   calendar_summary: "Schedule summary",
   calendar_calendars: "Calendars",
   calendar_event_detail: "Event details",

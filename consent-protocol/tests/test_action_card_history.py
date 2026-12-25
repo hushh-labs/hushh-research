@@ -226,7 +226,29 @@ def test_only_the_newest_reply_brings_back_a_card_that_reaches_someone() -> None
 def test_people_the_server_never_resolved_do_not_come_back() -> None:
     slots = {"person": "Asha", "people": [{**PERSON, "personRef": "made-up"}]}
     forged = _connect("t1", slots={**slots, "resume": False, "otherQuestion": False})
-    assert turn_action_cards([forged], latest=True) == []
+    cards = turn_action_cards([forged], latest=True)
+    assert [(card["tool"], card["payload"]) for card in cards] == [("app_action", None)]
+    assert "made-up" not in json.dumps([cards, _live(forged)])
+
+
+@pytest.mark.parametrize(
+    ("tool", "response", "told"),
+    [
+        ("propose_location_action", {"status": "proposal_ready", "type": 7}, "app_action"),
+        (
+            "propose_information_request",
+            {"status": "proposal_ready", "size": float("inf")},
+            "app_action",
+        ),
+        ("open_gmail_reply_draft", {"status": "draft_opened", "body": "no thread"}, "mail_draft"),
+    ],
+)
+def test_every_kind_of_card_that_cannot_be_shown_says_so(tool, response, told) -> None:
+    [frame] = _live(_tool("t1", tool, response))
+    [part] = frame["content"]["parts"]
+    assert part["functionResponse"] == {"name": told, "response": {"status": "card_unavailable"}}
+    # The same tool without an offer has no card to miss.
+    assert _live(_tool("t1", tool, {"status": "failed", "body": "x"})) == []
 
 
 @pytest.mark.parametrize("asked", [False, None])

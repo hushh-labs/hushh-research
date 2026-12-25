@@ -10,7 +10,7 @@ import pytest
 
 from hushh_mcp.agents.calendar import open_times, tools
 from hushh_mcp.agents.calendar.offered_times import held_for_others
-from hushh_mcp.agents.calendar.open_times import BUTTONS_NEXT
+from hushh_mcp.agents.calendar.open_times import BUTTONS_NEXT, RECOMMEND_NEXT
 from hushh_mcp.one_adk.external_read_boundary import (
     STATE_EXTERNAL_READ,
     STATE_EXTERNAL_READ_CONTINUATION,
@@ -100,7 +100,7 @@ async def test_a_name_is_enough_and_a_private_calendar_is_no_dead_end(chat):
         "Ask Ari for free times",
     ]
     assert [step["kind"] for step in result["next_steps"]] == ["time", "time", "ask"]
-    assert result["next_step"] == BUTTONS_NEXT
+    assert result["next_step"] == f"{RECOMMEND_NEXT} {BUTTONS_NEXT}"
 
 
 async def test_no_address_reaches_one_or_the_saved_chat_state(chat):
@@ -129,6 +129,49 @@ async def test_a_visible_calendar_is_worked_around(chat):
     assert len(buttons(result)) == 3 and "Ask" not in " ".join(buttons(result))
 
 
+async def test_a_guest_away_for_days_is_said_plainly_and_moves_nothing(chat):
+    away = (datetime(2099, 11, 5, tzinfo=UTC), datetime(2099, 11, 8, tzinfo=UTC))
+    chat.visible["cy@example.com"] = [away]
+    result = await chat.times("cy friday evening", "cy")
+    assert starts(result) == ["17:00", "18:00", "19:00"]
+    [person] = result["away_for_days"]["people"]
+    assert person == {
+        "name": "Cy Hale",
+        "busy_without_a_break": "Thu 5 Nov, 12:00 AM to Sun 8 Nov, 12:00 AM",
+    }
+    assert "open for the owner only" in result["away_for_days"]["note"]
+
+
+async def test_the_owners_next_events_show_who_declined_and_never_an_address(chat):
+    span = {
+        "start": {"dateTime": "2099-11-06T18:00:00Z"},
+        "end": {"dateTime": "2099-11-06T18:30:00Z"},
+    }
+    guests = [
+        {"email": "ari@example.com", "response_status": "declined"},
+        {"email": "else@example.com", "response_status": "accepted"},
+    ]
+    declined = {**span, "title": "Not going", "self_response_status": "declined"}
+    chat.service.list_events.return_value = {
+        "events": [
+            {**span, "title": "Growth review kim@vendor.example", "attendees": guests},
+            declined,
+        ]
+    }
+    result = await chat.times("ari friday evening", "ari")
+    assert result["owner_events_soon"] == [
+        {
+            "title": "Growth review k… (vendor.example)",
+            "time": "Fri 6 Nov, 6:00 to 6:30 PM UTC",
+            "replies": {"Ari Vale": "declined"},
+        }
+    ]
+    # A failed read costs the reasons, never the times.
+    chat.service.list_events.side_effect = RuntimeError("down")
+    result = await chat.times("ari friday evening", "ari")
+    assert starts(result) and "owner_events_soon" not in result
+
+
 async def test_a_misspelled_name_is_asked_about_beside_the_owners_own_times(chat):
     result = await chat.times("30 min with Sharkh and Neelm friday evening", "Sharkh", "Neelm")
     assert {p["name"]: p["status"] for p in result["people"]} == {
@@ -144,11 +187,46 @@ async def test_a_misspelled_name_is_asked_about_beside_the_owners_own_times(chat
     assert "A suggestion is not that person until the owner says so" in result["next_step"]
 
 
+async def test_someone_known_only_from_the_owners_accounts_is_looked_at_never_invited(
+    chat, monkeypatch
+):
+    today = datetime.now(UTC).date().isoformat()
+    rows = [
+        {"name": "Jhumma", "email": f"jhumma@{domain}.example", "source": "past_meeting", **used}
+        for domain, used in (("work", {"last_used": today, "took_part": True}), ("old", {}))
+    ]
+
+    async def read(_context, _owner, names):
+        return {name: rows for name in names if name.casefold() == "jhumma"}
+
+    monkeypatch.setattr("hushh_mcp.one_adk.people_context.past_addresses", read)
+    chat.visible["jhumma@work.example"] = []
+    result = await chat.times("best time to meet jhumma on friday evening", "jhumma")
+    assert chat.service.attendee_freebusy.await_args.kwargs["emails"] == ["jhumma@work.example"]
+    assert result["readable_attendees"] == ["Jhumma"] and "people" not in result
+    [looked] = result["looked_at"]
+    assert looked["mailbox_hint"] == "j… (work.example)" and looked["last_used"] == today
+    assert "@" not in json.dumps(result, default=str)
+    assert buttons(result)[0] == "Fri 6 Nov, 5:00 to 5:30 PM UTC with Jhumma"
+    # The invitation still asks which address, and nothing is prepared.
+    asked = await chat.say("invite jhumma at 5", attendee_names=["jhumma"])
+    assert asked["status"] == "input_required" and len(asked["people"][0]["past_addresses"]) == 2
+    chat.service.propose.assert_not_awaited()
+
+
 async def test_two_people_with_one_name_get_no_button_that_picks_one(chat):
     result = await chat.times("find time with bo", "bo")
     assert result["people"][0]["status"] == "ambiguous"
     assert "next_steps" not in result
     chat.service.attendee_freebusy.assert_not_awaited()
+
+
+async def test_a_button_names_only_the_guests_who_were_found(chat):
+    result = await chat.times("30 min with ari and zorblat friday evening", "ari", "zorblat")
+    assert {p["name"]: p["status"] for p in result["people"]}["zorblat"] == "not_found"
+    assert all(" with Ari" in one and "orblat" not in one for one in buttons(result))
+    # With nobody found there is no one a time could be for.
+    assert "next_steps" not in await chat.times("30 min with zorblat friday evening", "zorblat")
 
 
 async def test_the_next_meeting_keeps_clear_of_times_put_to_someone_else(chat):
@@ -287,14 +365,14 @@ async def test_only_someone_connected_in_the_app_can_be_asked_there():
     """A person known only from past mail has no account here to receive the request."""
     slot = {"start_at": "2099-11-06T17:00:00+00:00", "end_at": "2099-11-06T17:30:00+00:00"}
     later = {"start_at": "2099-11-06T18:00:00+00:00", "end_at": "2099-11-06T18:30:00+00:00"}
-    private = [{"name": "Lani Okafor", "status": "unknown", "reason": "not_shared"}]
+    private = [{"name": "Jhumma Okafor", "status": "unknown", "reason": "not_shared"}]
 
     def labels(connected):
         people = open_times.SearchPeople(
-            names={"lani@example.com": "Lani Okafor"}, connected=connected, on_button=["Lani"]
+            names={"jhumma@example.com": "Jhumma Okafor"}, connected=connected, on_button=["Jhumma"]
         )
         steps = open_times.next_steps([slot, later], people, private, "UTC")
         return [step["label"] for step in steps]
 
-    assert "Ask Lani for free times" in labels({"lani@example.com"})
+    assert "Ask Jhumma for free times" in labels({"jhumma@example.com"})
     assert not [label for label in labels(set()) if label.startswith("Ask")]

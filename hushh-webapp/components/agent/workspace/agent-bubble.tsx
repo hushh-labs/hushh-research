@@ -645,9 +645,22 @@ export const AgentBubble = memo(function AgentBubble({
     !isUser && !message.ephemeral && !isStreaming && !isError
       ? visibleAssistantText
       : "";
+  const hasTurnCard = Boolean(
+    message.structuredExperience ||
+      (structuredExperiences && structuredExperiences.length > 0) ||
+      nativeSurfaces?.size ||
+      backgroundCard ||
+      canRenderConsentActions ||
+      canRenderPendingConsentRequest ||
+      canRenderOneStreamEvent,
+  );
+  const exportBesideCard = hasTurnCard || Boolean(message.actionCards?.length);
   const hasStructuredListExport = Boolean(
     exportSourceText &&
-      extractStructuredChatExport(exportSourceText, { fileRequested: message.fileOffered }),
+      extractStructuredChatExport(exportSourceText, {
+        fileRequested: message.fileOffered,
+        besideCard: exportBesideCard,
+      }),
   );
   // Give the assistant turn the same rounded-card shape as the user bubble
   // (just in a neutral tone, not primary) so both sides of the conversation
@@ -671,15 +684,7 @@ export const AgentBubble = memo(function AgentBubble({
   // the prose, place the response controls in the bottom flow row below them so
   // icons never collide with card borders or brand badges.
   const hasAttachedTurnCards = Boolean(
-    message.structuredExperience ||
-      (structuredExperiences && structuredExperiences.length > 0) ||
-      nativeSurfaces?.size ||
-      backgroundCard ||
-      turnPanelOpportunities ||
-      hasStructuredListExport ||
-      canRenderConsentActions ||
-      canRenderPendingConsentRequest ||
-      canRenderOneStreamEvent,
+    hasTurnCard || turnPanelOpportunities || hasStructuredListExport,
   );
   const hoverResponseActions = showResponseActions && !isError && !hasAttachedTurnCards;
   const userActionButtons = showUserActions ? (
@@ -1313,7 +1318,7 @@ export const AgentBubble = memo(function AgentBubble({
             {userActionButtons}
           </div>
         ) : null}
-        {hasStructuredListExport ? <ChatListExportBar text={exportSourceText} fileRequested={message.fileOffered} /> : null}
+        {hasStructuredListExport ? <ChatListExportBar text={exportSourceText} fileRequested={message.fileOffered} besideCard={exportBesideCard} /> : null}
         {!isUser && message.memoryCapture ? <AgentMemoryCaptureStatus status={message.memoryCapture} onConfirmNeedsOwner={onConfirmMemoryNeedsOwner} onRetry={onRetryMemorySave} pendingCards={pendingMemoryCards} canConfirmNeedsOwner={canConfirmMemoryNeedsOwner} onUnlock={onUnlockVault} /> : null}
         {!isUser && !isStreaming && !isError ? driveMemoryReview : null}
         {showResponseActions ? (
