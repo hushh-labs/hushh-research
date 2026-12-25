@@ -36,17 +36,26 @@ const DAY = 86_400_000;
 /** A payment this many days late has probably been cancelled, so it is no longer listed. */
 const LATE_DAYS: Record<Cadence, number> = { weekly: 4, monthly: 15, quarterly: 30, yearly: 45 };
 
-/** "Notely, Inc." and "Notely" are one shop. */
+/** "Notely, Inc." and "Notely" are one shop. So are Google Play and Google, which bill for the same plans. */
 export const shopName = (shop: string) =>
-  shop.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\b(?:inc|llc|ltd|limited|corp|gmbh|pvt)\b/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
+  shop.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\b(?:inc|llc|ltd|limited|corp|gmbh|pvt)\b/g, " ").replace(/\s+/g, " ").trim().replace(/^google play$/, "google").slice(0, 150);
 
 const day = (row: PaidReceipt) => isoDate(new Date(row.received_at));
 const middle = (values: readonly number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+
+/** Monthly with one receipt missing in the middle. Only for a price that never changed. */
+function missesOne(rows: readonly PaidReceipt[]): boolean {
+  if (rows.length < 3 || rows.some(({ money }) => money.minor !== rows[0]!.money.minor)) return false;
+  const gaps = rows.slice(1).map((row, index) => (Date.parse(row.received_at) - Date.parse(rows[index]!.received_at)) / DAY);
+  const odd = gaps.filter((gap) => gap < 26 || gap > 35);
+  return odd.length === 1 && odd[0]! >= 52 && odd[0]! <= 70;
+}
 
 /** The rhythm of these payments, oldest first, or null when they are not one repeating payment. */
 function rhythm(rows: readonly PaidReceipt[], strict: boolean): Cadence | null {
   // Two on one day are two purchases, or two plans. They are looked at by amount instead.
   if (new Set(rows.map(day)).size !== rows.length) return null;
+  if (missesOne(rows)) return "monthly";
   const points = rows.map((row) => ({ at: new Date(row.received_at) }));
   const every = detectCadence(points);
   if (!every) return null;

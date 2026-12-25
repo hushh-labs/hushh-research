@@ -53,6 +53,15 @@ describe("a payment that repeats", () => {
   });
 });
 
+describe("a payment with little to go on", () => {
+  it("is still monthly when one receipt is missing and the price never changed", () => {
+    const on = (dates: string[], amounts: number[]) => dates.map((day, index) => paid(index ? "Google" : "Google Play", day, amounts[index]!));
+    const dates = ["2026-08-12", "2026-09-12", "2026-11-12", "2026-12-12"];
+    expect(find(...on(dates, [199, 199, 199, 199]))[0]).toMatchObject({ every: "monthly", nextOn: "2027-01-12" });
+    expect(find(...on(["2026-09-12", "2026-11-12", "2026-12-12"], [199, 299, 249]))).toEqual([]);
+  });
+});
+
 describe("what is not a repeating payment", () => {
   it.each([
     ["two payments", monthly("Notely", [999, 999])],
