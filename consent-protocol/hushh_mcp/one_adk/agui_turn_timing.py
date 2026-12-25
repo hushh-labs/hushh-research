@@ -315,11 +315,12 @@ def opaque_correlation_id(value: Any) -> str:
     Callers choose their own run and conversation ids, so one could hold an email.
     The key lives only in this process: a label cannot be guessed back from a list
     of addresses, and the same id keeps one label until the process restarts.
+    It starts with a letter because log redaction hides an all-digit label as a phone.
     """
     raw = str(value or "")
     if not raw:
         return "-"
-    return hmac.new(_CORRELATION_KEY, raw.encode(), hashlib.sha256).hexdigest()[:12]
+    return "a" + hmac.new(_CORRELATION_KEY, raw.encode(), hashlib.sha256).hexdigest()[:11]
 
 
 def run_label(input_data: RunAgentInput) -> str:
