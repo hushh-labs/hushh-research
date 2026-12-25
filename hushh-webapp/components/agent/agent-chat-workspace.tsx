@@ -12835,7 +12835,8 @@ export function AgentChatWorkspace({
             if (isSilentMemoryToolEvent(toolEvent)) return;
             const opened = openGmailEmailDraftFromDirective(toolEvent, assistantMessageId);
             if (opened) {
-              emailDraftCardIdRef.current = toolEvent.callId;
+              // An email still being scheduled keeps its place, so its end must not answer this card.
+              if (!emailScheduleOpenRef.current) emailDraftCardIdRef.current = toolEvent.callId;
               // The draft's words stay on the draft. The answer only remembers that it opened one.
               receiveCard({ id: toolEvent.callId, kind: "unavailable", of: "mail" });
             }
