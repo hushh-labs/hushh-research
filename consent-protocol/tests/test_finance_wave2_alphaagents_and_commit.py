@@ -59,7 +59,7 @@ async def test_wave2a_alphaagents_default_model_is_gemini_4_hydrogen_and_risk_we
     )
 
     assert DEFAULT_COMMITTEE_MODEL == "gemini-default"
-    assert constants_mod.FLEET_TEXT_MODEL_DEFAULT == "gemini-4-hydrogen"
+    assert constants_mod.FLEET_TEXT_MODEL_DEFAULT == "gemini-helium"
     assert (
         constants_mod.fleet_text_model_from_env({"HUSSH_GEMINI_TEXT_MODEL": "gemini-2.5-pro"})
         == "gemini-2.5-pro"

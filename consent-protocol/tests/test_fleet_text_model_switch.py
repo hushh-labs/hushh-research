@@ -112,22 +112,22 @@ def test_registry_holds_exactly_the_last_two_gemini_releases() -> None:
         assert entry.supports_prompt_caching is True
     assert registry.default_model_for_provider("gemini") == GEMINI_MODEL
     assert gemini_config.SUPPORTED_GEMINI_TEXT_MODELS == ("gemini-4-hydrogen", "gemini-helium")
-    # Owner decision 2026-12-22: One offers both, and Helium is the default on local,
-    # Dev, and UAT. Production stays on Hydrogen until promoted on a future Release Train.
+    # Owner decision 2026-12-25: One offers both, and Helium is the default across
+    # local, Dev, UAT, and Production.
     assert model_catalog.FLEET_TEXT_MODEL_CHOICES == ("gemini-helium", "gemini-4-hydrogen")
     assert {lane: load_profile(lane)["text_model"] for lane in _LANES} == {
         "local": "gemini-helium",
         "dev": "gemini-helium",
         "uat": "gemini-helium",
-        "production": "gemini-4-hydrogen",
+        "production": "gemini-helium",
     }
     assert load_scoped_text_policy("one_text_chat", environment="uat")["model"] == "gemini-helium"
     assert (
         load_scoped_text_policy("drive_document_requests", environment="uat")["model"]
         == "gemini-helium"
     )
-    # The fallback for a lane that names nothing stays on the release proven everywhere.
-    assert FLEET_TEXT_MODEL_DEFAULT == "gemini-4-hydrogen"
+    # The fallback for a lane that names nothing matches the release proven everywhere.
+    assert FLEET_TEXT_MODEL_DEFAULT == "gemini-helium"
     assert set(model_catalog._LABELS) == set(model_catalog.FLEET_TEXT_MODEL_CHOICES)
     assert FLEET_TEXT_MODEL_DEFAULT in model_catalog.FLEET_TEXT_MODEL_CHOICES
     for retired in (
