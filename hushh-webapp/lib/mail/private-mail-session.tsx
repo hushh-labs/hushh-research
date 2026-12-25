@@ -20,6 +20,7 @@ import {
   privateMailAccounts,
   type PrivateMailAccount,
 } from "@/lib/services/private-google-connections";
+import { shouldSkipReviewerBackgroundWritesForAutomation } from "@/lib/testing/native-test";
 import { useVault } from "@/lib/vault/vault-context";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -500,15 +501,18 @@ function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope,
       setSaved(old => old[briefScope]?.brief ? old :
         { ...old, [briefScope]: { ...old[briefScope], overviewBanner } });
     }).catch(() => {});
-    void readEncryptedOwnerUiRecord<unknown>(cache).then(record => {
-      if (!current() || liveResult || !record) return;
+    const savedCopy = readEncryptedOwnerUiRecord<unknown>(cache).then(record => {
+      if (!current() || liveResult || !record) return false;
       const brief = parseMailBrief(record.value);
-      if (brief.account !== account) return;
+      if (brief.account !== account) return false;
       setSaved(old => old[briefScope]?.brief ? old : { ...old, [briefScope]: { ...old[briefScope], brief } });
-    }).catch(() => {});
+      return true;
+    }).catch(() => false);
     let pending = false;
     let requestedHistory: HistoryRequest | undefined;
     let readNow = manual.current.has("read");
+    // True until the owner's own ask is answered or given up. The timers never set it.
+    let asked = manual.current.has("*") || manual.current.has(briefScope);
     let failedScans = 0;
     let stalls = 0;
     let rests = 0;
@@ -519,11 +523,17 @@ function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope,
       grouped && screens.current > 0 && document.visibilityState === "visible" ? keepPlaces(previous, fresh) : fresh;
     let retryTimer: number | undefined;
     const rest = () => {
+      asked = false;
       restUntil = Date.now() + BRIEF_REST_MS[Math.min(rests, BRIEF_REST_MS.length - 1)]!;
       rests += 1;
     };
     const update = (force = false) => {
       if (pending || !current()) return;
+      if (!asked && shouldSkipReviewerBackgroundWritesForAutomation()) {
+        // A scan runs the model and saves what it finds, so a read-only review never starts one by itself.
+        void savedCopy.then(found => { if (current() && !pending) summarize(false, !found && !liveResult); });
+        return;
+      }
       if (!force && Date.now() < restUntil) return;
       if (!force && Date.now() - (checkedAt.current.get(briefScope) ?? 0) < BRIEF_FRESH_MS) {
         // Not due: a quiet poll never cancels a check already waiting for its moment.
@@ -586,6 +596,7 @@ function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope,
           return;
         }
         readNow = false;
+        asked = false;
         pausedAt.current.delete(briefScope);
         stalls = 0;
         rests = 0;
@@ -634,9 +645,10 @@ function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope,
       if (!current()) return;
       // Only the latest explicit choice waits behind an active live-history read.
       requestedHistory = choice;
+      asked = true;
       update(true);
     });
-    update(manual.current.has("*") || manual.current.has(briefScope));
+    update(asked);
     manual.current.delete(briefScope);
     const wake = () => {
       if (document.visibilityState !== "visible") return;
