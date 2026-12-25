@@ -422,7 +422,7 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
         unwindBackLayer(ROUTES.ONE_GOALS);
       });
     }
-    expect(screen.getByText("Start a guided goal")).toBeInTheDocument();
+    expect(screen.getByText("New goal")).toBeInTheDocument();
 
     // start -> closed
     act(() => {
