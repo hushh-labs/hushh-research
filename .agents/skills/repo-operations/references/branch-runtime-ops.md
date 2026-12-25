@@ -31,30 +31,20 @@ push safety, local runtime terminals, deploy cadence, and UAT release gates.
 
 ## Shared Branch A Teammate Is Actively Pushing
 
-Use this when asked to "pull main into" or "update" a feature branch that
-another developer is also pushing from a different machine (for example a
-long-lived integration branch like `kai-voice-level3`).
+When updating a branch another developer is pushing from a different machine, such as `kai-voice-level3`, check the remote first.
 
-1. Identify the canonical branch name exactly. A `feat/<name>` and a bare
-   `<name>` (and any `<name>-main` or `backup/<name>-*`) can all coexist on
-   `origin`; confirm with `git ls-remote --heads origin '*<name>*'` and treat the
-   most recently advanced, least-behind-`main` ref as canonical.
-2. `git fetch origin <branch> main` first, then read `git rev-list
-   --left-right --count origin/main...origin/<branch>`.
-3. If `origin/<branch>` is already `0` behind `origin/main`, the teammate has
-   already merged `main`. Do not start a local `git merge origin/main` — that
-   races their push and can manufacture hundreds of phantom conflicts against a
-   stale local line.
-4. In that case, sync local to their authoritative remote with
-   `git merge --ff-only origin/<branch>` (or `git switch -c <branch> --track
-   origin/<branch>` if absent locally), then verify
-   `origin/<branch>..origin/main` is empty.
-5. Only run an actual `git merge origin/main` when `origin/<branch>` is
-   genuinely behind `main` AND no teammate push is in flight. If a merge yields
-   a very large conflict set, the local base is almost always stale — re-fetch
-   and re-check canonical identity before resolving anything.
-6. Never force-push or reset a shared branch a teammate is pushing. Preserve any
-   superseded local line under a `_safety/<name>-...` tag before discarding it.
+1. Confirm the exact branch with `git ls-remote --heads origin '*<name>*'`.
+   Compare `feat/<name>`, `<name>`, `<name>-main` and `backup/<name>-*` on `origin`.
+   Treat the most recently advanced ref with the least lag behind `main` as canonical.
+2. Run `git fetch origin <branch> main`, then `git rev-list --left-right --count origin/main...origin/<branch>`.
+3. If the left count is zero, the remote already contains `main`.
+   Do not run `git merge origin/main`. It can race a teammate's push and create phantom conflicts on a stale branch.
+   Sync with `git merge --ff-only origin/<branch>` or, if absent locally, `git switch -c <branch> --track origin/<branch>`.
+   Verify `origin/<branch>..origin/main` is empty.
+4. Run `git merge origin/main` only if the remote branch is behind and no teammate push is in flight.
+   If conflicts are extensive, suspect a stale base. Fetch again and recheck branch identity before resolving anything.
+5. Never force-push or reset a shared branch a teammate is pushing.
+   Tag any superseded local line under `_safety/<name>-...` before discarding it.
 
 ## Commit And Push Safety
 
@@ -94,36 +84,21 @@ direct source push.
 
 Session Naming Standard: At completion, name and summarize the task/session with a clear, professional, descriptive title reflecting the scope (e.g., `Fix Setup Onboarding, Morphy KYC Polish & Local Server Stack`).
 
-Notes:
-
-- `--reload` on the backend is the native hot-restart: code edits auto-restart
-  the worker, so most "restart" needs are handled without a manual kill.
-- The proxy must be running (terminal 1) before the backend. The backend
-  auto-detects an existing proxy listener on `127.0.0.1:<CLOUDSQL_PROXY_PORT>`
-  (local default `6543`) and reuses it instead of spawning its own. If you run
-  the backend without a standalone proxy, it will still start its own proxy as a
-  child — but the canonical, telemetry-isolated flow is the three terminals
-  above.
-- Visible OS terminal windows (`./bin/hushh terminal proxy|backend|web`) are
-  opt-in: use when the developer explicitly wants to watch logs themselves, or
-  for a detached long-running session the agent does not need to read.
+Use visible OS terminals (`./bin/hushh terminal proxy|backend|web`) only on explicit request to watch logs or for a detached long-running session the agent need not read.
 
 ### What each component binds (all three)
 
-1. Cloud SQL proxy (`./bin/hushh proxy --mode local` →
-   `scripts/runtime/run_proxy_local.sh`) binds `127.0.0.1:6543` (local default
-   `CLOUDSQL_PROXY_PORT`) to the configured Cloud SQL instance (e.g.
-   `hushh-pda-uat:...:hushh-uat-pg`). Confirm in logs:
-   `Starting Cloud SQL proxy for <instance> on 127.0.0.1:6543`.
-2. Backend (`./bin/hushh backend --mode local --reload`) runs uvicorn on `:8000`
-   (ENVIRONMENT=development for local). Confirm: `Uvicorn running on
-   http://127.0.0.1:8000` and `Application startup complete`.
-3. The frontend uses Turbopack on `:3000`. If the worktree has a verified shared
-   dependency link outside the resolver root and Turbopack cannot resolve Next,
-   stop only that web process. Keep the activated local profile and use
+1. Start the proxy first in terminal 1 to isolate logs. `scripts/runtime/run_proxy_local.sh` binds `127.0.0.1:<CLOUDSQL_PROXY_PORT>` (default `6543`) to the configured Cloud SQL instance, such as `hushh-pda-uat:...:hushh-uat-pg`.
+   At the default address `127.0.0.1:6543`, look for `Starting Cloud SQL proxy for <instance> on 127.0.0.1:6543`.
+2. The backend reuses that listener automatically and otherwise starts its own child proxy.
+   Local uvicorn uses `ENVIRONMENT=development` on `:8000`.
+   Confirm `Uvicorn running on http://127.0.0.1:8000` and `Application startup complete`.
+3. The web server uses Turbopack on `:3000`.
+   If Next resolution fails with a verified shared dependency link outside the resolver root, stop only that web process.
+   Check the manifest and lockfile match the dependency owner. Never install through the link.
+   Keep the activated local profile and run
    `npm --prefix hushh-webapp run dev:webpack -- --hostname 127.0.0.1 --port 3000`.
-   Check the package manifest and lockfile match the dependency owner. Never
-   install through the link. Follow the host resource guard for both commands.
+   Follow the host resource guard for both web commands.
 
 ### Connected Chat on localhost
 
@@ -173,24 +148,14 @@ PY
 
 ### Native restart playbook (agent-driven)
 
-1. Prefer the built-in hot-reload first: with `--reload` running, a code change
-   restarts the backend worker automatically — no manual restart needed.
-2. For a full restart, stop only the affected task-owned process. Confirm
-   its listener has closed on the intended address before relaunching.
-3. Relaunch the same in-session command(s) from the three-terminal list; keep
-   each terminal in the agent so telemetry resumes streaming immediately.
-   Restart only the component that changed — e.g. backend code edits restart the
-   backend terminal, frontend edits restart the web terminal, and the proxy
-   rarely needs a restart.
-4. Do not claim restart success until backend health and web origin respond
-   (probe `./bin/hushh doctor --mode local` and the web origin / backend
-   `/docs`).
-5. If the frontend does not bind, verify package-local Next resolution and
-   repair through canonical bootstrap (`./bin/hushh bootstrap --mode local`)
-   before retrying.
-6. For container-based local stacks, use `./bin/hushh compose up`,
-   `./bin/hushh compose logs <service>`, and `./bin/hushh compose health` for
-   the equivalent in-session telemetry and restart loop.
+1. Prefer hot reload. With `--reload`, backend edits restart the worker automatically.
+2. For a full restart, stop only the affected task-owned process.
+   Verify its listener closed on the intended address.
+   Relaunch its original command in the same agent terminal to resume telemetry.
+   Restart only the changed backend or web server. The proxy rarely needs a restart.
+3. Before reporting success, run `./bin/hushh doctor --mode local` and verify backend health, backend `/docs` and the web origin respond.
+4. If the frontend fails to bind, verify package-local Next resolution and repair via `./bin/hushh bootstrap --mode local` before retrying.
+5. For containers, use `./bin/hushh compose up`, `./bin/hushh compose logs <service>` and `./bin/hushh compose health` for the same in-session restart and telemetry loop.
 
 ## Merge, Deploy, And UAT
 
