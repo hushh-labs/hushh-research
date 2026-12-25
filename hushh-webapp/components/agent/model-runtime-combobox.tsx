@@ -10,7 +10,7 @@ import { formatOwnerModelDisplayLabel, OneModelProviderIcon } from "@/components
 import { focusModelSearch, matchesModel, MODEL_SEARCH_MIN, ModelSearchField, noModelMatch } from "@/components/agent/model-search-field";
 import { usePuppyModelMenu, type PuppyModelMenu } from "@/lib/agent/puppy-model-menu";
 import type { ModelPreference } from "@/lib/services/model-preference-service";
-import type { PuppyLinkState } from "@/lib/services/puppy-link-store";
+import { watchPuppyPairing, type PuppyLinkState } from "@/lib/services/puppy-link-store";
 import { cn } from "@/lib/utils";
 
 type Surface = "one" | "puppy";
@@ -103,6 +103,11 @@ export function ModelRuntimeCombobox({
     if (focusModelSearch(event, list.current?.parentElement ?? null, focusSelected)) return;
     if (focusSelected()) event.preventDefault();
   }
+
+  // The workspace subscribes on open, so the closed picker can have no state
+  // even when the store has a cached unpaired result.
+  const pairingOpen = open && puppyLive && (puppyState === null || unpaired);
+  useEffect(() => (pairingOpen ? watchPuppyPairing() : undefined), [pairingOpen]);
 
   useEffect(() => () => puppyModels?.setOpen(false), [puppyModels]);
 
