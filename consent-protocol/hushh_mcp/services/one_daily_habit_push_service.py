@@ -798,7 +798,7 @@ async def _claim_due_workflow_checkpoints(
          WHERE c.completed_at IS NULL
            AND c.dismissed_at IS NULL
            AND c.expires_at > $1
-           AND c.started_at <= $1 - INTERVAL '30 minutes'
+           AND c.started_at <= $1::timestamptz - INTERVAL '30 minutes'
            AND p.proactive_opt_in_at IS NOT NULL
            AND p.nudges_and_unfinished_work_enabled = TRUE
            AND NOT EXISTS (
@@ -905,7 +905,7 @@ async def _claim_upcoming_calendar_meetings(
           INNER JOIN one_push_notification_preferences p ON p.user_id = c.user_id
           LEFT JOIN one_lifecycle_email_preferences ep ON ep.user_id = c.user_id
           LEFT JOIN one_user_engagement_state e ON e.user_id = c.user_id
-         WHERE c.start_at BETWEEN $1 + INTERVAL '10 minutes' AND $1 + INTERVAL '20 minutes'
+         WHERE c.start_at BETWEEN $1::timestamptz + INTERVAL '10 minutes' AND $1::timestamptz + INTERVAL '20 minutes'
            AND COALESCE(c.status, 'confirmed') <> 'cancelled'
            AND p.agent_activity_enabled = TRUE
            AND NOT EXISTS (
