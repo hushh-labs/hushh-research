@@ -2553,7 +2553,9 @@ export class ApiService {
   }
 
   /**
-   * Create/update session
+   * Create/update session (web-only Next.js httpOnly cookie route).
+   * Native static builds authenticate directly against `consent-protocol`,
+   * where `/api/auth/session` is intentionally not a backend route.
    */
   static async createSession(data: {
     userId: string;
@@ -2564,6 +2566,9 @@ export class ApiService {
     emailVerified?: boolean;
     phoneNumber?: string;
   }): Promise<Response> {
+    if (Capacitor.isNativePlatform()) {
+      return new Response(null, { status: 204 });
+    }
     return apiFetch("/api/auth/session", {
       method: "POST",
       body: JSON.stringify(data),
@@ -3851,16 +3856,18 @@ export class ApiService {
   private static async getFirebaseToken(): Promise<string | undefined> {
     if (Capacitor.isNativePlatform()) {
       try {
-        const { idToken } = await HushhAuth.getIdToken();
-        return idToken || undefined;
+        const result = await HushhAuth.getIdToken();
+        const nativeToken = typeof result?.idToken === "string" ? result.idToken.trim() : "";
+        if (nativeToken) {
+          return nativeToken;
+        }
       } catch (e) {
         console.warn("[ApiService] Failed to get native ID token:", e);
       }
-    } else {
-      const token = await AuthService.getIdToken().catch(() => null);
-      return token || undefined;
     }
-    return undefined;
+    const token = await AuthService.getIdToken().catch(() => null);
+    const normalized = typeof token === "string" ? token.trim() : "";
+    return normalized || undefined;
   }
 
   // ==================== Kai Agent Methods ====================
