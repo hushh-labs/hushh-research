@@ -180,7 +180,8 @@ RiskSnapshot.load(str(manifest))
     _check("live-memory-pr-context", "python3", "scripts/ci/test_live_memory_pr_context.py", groups=("operations",)),
     _check("github-security-authority", "python3", "scripts/ci/test_github_security_authority.py", groups=("operations",)),
     _check("github-security-receipt", "python3", "scripts/ci/test_github_security_receipt.py", groups=("operations",)),
-    _check("comment-secret-guard", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_comment_secret_guard.py", groups=("controller", "operations")),
+    _check("comment-secret-guard", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_comment_secret_guard.py",
+           "scripts/ci/test_pr_review_routing_workflow.py", "scripts/ci/test_auto_deploy_rings.py", groups=("controller", "operations")),
     _check("pr-base-policy", "python3", "scripts/ci/verify-pr-base-policy.py", "--self-test", groups=("operations",)),
     _check("queue-combined-authority", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_queue_combined_result.py", "scripts/ci/test_qualify_akshat_sandbox_deploy_source.py", groups=("controller",)),
     _check("queue-entry-reuse", "python3", "scripts/ci/verify-queue-entry-reuses-pr-validation.py", "--self-test", groups=("operations",)),
@@ -450,6 +451,10 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
         return frozenset({"controller"}), None
     if path == "consent-protocol/tests/test_memory_judge.py":
         return frozenset({"agent"}), None
+    if path == ".agents/skills/repo-operations/scripts/pr_review_routing.py":
+        return frozenset({"agent", "controller"}), None
+    if path == "scripts/ci/test_pr_review_routing_workflow.py":
+        return frozenset({"controller"}), None
     if root == ".agents":
         return frozenset({"agent"}), None
     if root in {".github", "config", "deploy", "bin"}:
