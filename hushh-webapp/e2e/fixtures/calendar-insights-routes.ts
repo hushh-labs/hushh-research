@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { combinedMeetings } from "./calendar-connected-workspace-harness";
 
 /** Meetings on three accounts. The fixture clock is Wednesday 14 October 2026, 09:35 in Kolkata. */
 export const insightsEvents = [
@@ -42,18 +43,25 @@ export async function routeInsights(page: Page) {
     ],
   } }));
   await page.route("**/api/one/calendar/meetings", route => {
-    const body = route.request().postDataJSON() as { date: string; time_zone: string; account_id: string; mode?: string };
-    if (body.mode === "activity" || body.mode === "archive") {
+    const body = route.request().postDataJSON() as { date: string; time_zone: string; account_id: string; mode?: string; days?: number };
+    const eventsFor = (mode: "activity" | "archive") => {
       const week = (day: string) => day >= "2026-10-12" && day <= "2026-10-18";
-      const rows = insightsEvents.filter(event => event.account === body.account_id && (body.mode === "activity") === week(event.start.slice(0, 10)))
+      return insightsEvents.filter(event => event.account === body.account_id && (mode === "activity") === week(event.start.slice(0, 10)))
         .map(({ start, end, attendees, ...event }) => ({
           status: "confirmed", can_edit: true, revision: "b".repeat(64), calendar_id: "primary", account_id: body.account_id, ...event,
           start: { dateTime: start }, end: { dateTime: end },
           attendees: attendees.map(([email, display_name]) => ({ email, display_name })),
         }));
-      return route.fulfill({ json: { account_id: body.account_id, complete: true, memory_complete: true, next_offset: null, events: rows } });
+    };
+    if (body.mode === "combined" || body.mode === "activity" || body.mode === "archive") {
+      const combined = combinedMeetings(body.account_id, eventsFor("archive"), eventsFor("activity"));
+      return route.fulfill({ json: body.mode === "combined" ? combined : combined[body.mode] });
     }
-    const meetings = (filesByDay[body.date] ?? []).filter(row => row.account === body.account_id).map(row => ({
+    // The file index requests a lookback window ending on the selected civil date.
+    const end = Date.parse(body.date);
+    const start = end - ((body.days ?? 1) - 1) * 86_400_000;
+    const files = Object.entries(filesByDay).flatMap(([day, rows]) => Date.parse(day) >= start && Date.parse(day) <= end ? rows : []);
+    const meetings = files.filter(row => row.account === body.account_id).map(row => ({
       id: row.id, calendar_id: "primary", account_id: row.account, occurrence_id: "a".repeat(64), grant_id: "b".repeat(64),
       sources: [{ calendar_id: "primary", event_id: row.id }], title: row.title, start: { dateTime: row.start },
       artifact_kinds: row.kinds, availability: {}, discovery: "checked", file_state: "available",
