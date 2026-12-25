@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
@@ -437,7 +438,10 @@ def durable_external_read_projection(session: Session) -> Session:
         if event.author == "one" and not event.partial:
             from hushh_mcp.one_adk.morphy_a2ui_toolset import sanitize_a2ui_surfaces_for_history
 
-            for part in event.content.parts or []:
+            event_key = str(
+                getattr(event, "id", "") or getattr(event, "invocation_id", "") or "ev"
+            )[:64]
+            for part_idx, part in enumerate(event.content.parts or []):
                 if (
                     part.function_response
                     and part.function_response.name
@@ -455,6 +459,16 @@ def durable_external_read_projection(session: Session) -> Session:
                             {"validated_a2ui_json": projected_surfaces}
                         )
                         if scrubbed:
+                            call_key = str(getattr(part.function_response, "id", "") or part_idx)[
+                                :64
+                            ]
+                            for s_idx, item in enumerate(scrubbed):
+                                create_obj = item.get("createSurface")
+                                if isinstance(create_obj, dict):
+                                    digest = hashlib.sha256(
+                                        f"{event_key}:{call_key}:{part.function_response.name}:{s_idx}".encode()
+                                    ).hexdigest()[:16]
+                                    create_obj["surfaceId"] = f"hist_{digest}"
                             post_tool_surfaces.extend(scrubbed)
         if post_tool_surfaces:
             existing_meta = (
