@@ -522,6 +522,7 @@ def test_preview_cloudbuild_preserves_iam_until_workflow_admission(prefix, dark)
             "commerce_preview_prefix": prefix,
             "_TRAFFIC_POSTURE": "stage_dark" if dark else "live",
             "_DARK_EDGE_ROUTE": "dark-123-1:fixture" if dark else "",
+            "backend_revision_min_instances": "1" if dark else "0",
             "worker_count": "1",
             "_DB_POOL_MAX_SIZE": "4",
             "_DB_SQLALCHEMY_POOL_SIZE": "3",
@@ -540,5 +541,5 @@ def test_preview_cloudbuild_preserves_iam_until_workflow_admission(prefix, dark)
         if dark:
             assert not any(flag.startswith(("--max=", "--min=")) for flag in flags)
             if section == backend:
-                assert "--max-instances=2" in flags and "--min-instances=0" in flags
+                assert "--max-instances=2" in flags and "--min-instances=1" in flags
         assert "--no-allow-unauthenticated" not in result.stdout

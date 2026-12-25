@@ -1519,7 +1519,7 @@ else
   cmd+=("--max=${_CLOUD_RUN_MAX_INSTANCES}" "--min=${_CLOUD_RUN_MIN_INSTANCES}" "--max-instances=${_CLOUD_RUN_MAX_INSTANCES}")
 fi
 
-if [[ -z "$_DARK_EDGE_ROUTE" && "${backend_revision_min_instances:-0}" == "1" ]]; then
+if [[ "${backend_revision_min_instances:-0}" == "1" ]]; then
   cmd+=("--min-instances=1")
 else
   cmd+=("--min-instances=0")

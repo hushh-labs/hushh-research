@@ -2178,6 +2178,7 @@ jobs:
             BACKEND_SUBSTITUTIONS="${BACKEND_SUBSTITUTIONS},_PUPPY_ONE_ENABLED=${PUPPY_ONE_ENABLED:-0}"
           fi
           if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
+            BACKEND_SUBSTITUTIONS="${BACKEND_SUBSTITUTIONS/,_CLOUD_RUN_MIN_INSTANCES=2,/,_CLOUD_RUN_MIN_INSTANCES=2:1,}"
             BACKEND_SUBSTITUTIONS+=",_DARK_EDGE_ROUTE=${{ steps.sandbox-baseline.outputs.tag }}:${{ steps.sandbox-baseline.outputs.public }}"
           fi
           # Same sizing as UAT: two gunicorn workers plus the E5 query leaf
@@ -2844,6 +2845,11 @@ jobs:
                 --region="${{ env.GCP_REGION }}" \
                 --update-tags="stage=${{ steps.candidate-state.outputs.backend_revision }}"
               bash scripts/ci/cloudrun-http-health.sh "https://stage.api.hussh.ai" "/health" 3 30 5 200
+              python3 scripts/deploy/dark_sandbox_route.py \
+                --retire-service "${{ env.BACKEND_SERVICE }}" \
+                --retire-prefix "account-deletion-" --retire-prefix "phone-rollback-" \
+                --keep-tag "account-deletion-${{ github.run_id }}" \
+                --keep-tag "phone-rollback-${{ github.run_id }}" >/dev/null
             fi
             if [ "${{ steps.scope.outputs.deploy_frontend }}" = "true" ]; then
               gcloud run services update-traffic "${{ env.FRONTEND_SERVICE }}" \
@@ -2871,8 +2877,16 @@ jobs:
               --project="${{ env.GCP_PROJECT_ID }}" \
               --region="${{ env.GCP_REGION }}" \
               --to-revisions="${{ steps.candidate-state.outputs.frontend_revision }}=100"
+            if [ "$PROMOTE_DARK_TRAIN" = "true" ]; then
+              gcloud run services update-traffic "${{ env.FRONTEND_SERVICE }}" \
+                --project="${{ env.GCP_PROJECT_ID }}" \
+                --region="${{ env.GCP_REGION }}" \
+                --update-tags="stage=${{ steps.candidate-state.outputs.frontend_revision }}"
+            fi
             # Never remove the frontend stage tag during live promotions: pre-prod
-            # (stage.one.hussh.ai) must stay reachable on its stage_dark bundle.
+            # (stage.one.hussh.ai) must stay reachable on its stage_dark bundle, or
+            # advance onto the newly promoted live revision when promote_dark_train=true
+            # so the superseded warm stage revision retires to minScale=0.
           fi
 
       - name: Quarantine production Drive jobs after disabling live Drive
@@ -3776,7 +3790,9 @@ jobs:
             exit 0
           fi
           preserve_stage_args=()
-          if [ "$PROMOTE_DARK_TRAIN" != "true" ] && [ -f deploy/production-dark-stage-hold.json ]; then
+          if [ "$PROMOTE_DARK_TRAIN" = "true" ]; then
+            preserve_stage_args=(--preserve-tag stage)
+          elif [ -f deploy/production-dark-stage-hold.json ]; then
             if python3 -c "import json,sys; from pathlib import Path; sys.exit(0 if json.loads(Path('deploy/production-dark-stage-hold.json').read_text()).get('active') is True else 1)"; then
               preserve_stage_args=(--preserve-tag stage)
             fi

@@ -93,6 +93,7 @@ def test_dark_reconcile_cannot_change_public_resources(tmp_path):
     stubs = r"""
 python3() {
   case "$*" in
+    *dark_sandbox_route.py*--retire-service*) printf '%s\n' "$*" > "$OUT/retire" ;;
     *dark_sandbox_route.py*--image*) printf '%s\n' "$*" > "$OUT/proof"; echo "$DARK_URL" ;;
     *dark_sandbox_route.py*) echo "$PUBLIC_EDGE_REVISION" ;;
     *) command python3 "$@" ;;
@@ -217,9 +218,14 @@ source scripts/deploy/reconcile-sandbox-cluster.sh
     executable = env["REPO"] + "@" + child
     assert "--image=" + executable in cloud
     assert "--image " + executable in (tmp_path / "proof").read_text()
-    assert "--no-traffic" in cloud and "--min-instances=0" in cloud
+    assert "--no-traffic" in cloud and "--min-instances=1" in cloud
     assert "--allow-unauthenticated" not in cloud and "--tag=" + TAG in cloud
     assert "services update" not in cloud and cloud.count("run deploy ") == 1
+    retire_cmd = (tmp_path / "retire").read_text().strip()
+    assert (
+        f"--retire-service sandbox-edge-gateway --retire-prefix dark- --keep-tag {TAG}"
+        in retire_cmd
+    )
     kube = (tmp_path / "kube").read_text()
     assert kube.count("apply -f") == 1 and "delete" not in kube and "create " not in kube
     template, pool = yaml.safe_load_all((tmp_path / "rendered.yaml").read_text())
@@ -453,3 +459,77 @@ def test_chat_tasks_in_the_ordinary_sandbox_pool(tmp_path, environment, expected
     template, _ = yaml.safe_load_all((tmp_path / "sandbox-template-and-pool.yaml").read_text())
     sandbox = template["spec"]["podTemplate"]["spec"]["containers"][0]
     assert {v["name"]: v.get("value") for v in sandbox["env"]}["ONE_CHAT_TASKS_ENABLED"] == expected
+
+
+def test_stale_zero_traffic_tags_and_retirement(monkeypatch):
+    route = load_route()
+    # Cloud Run may split a 100% serving revision and its tag across two rows;
+    # tags belonging to the serving revision must never be retired.
+    doc = {
+        "status": {
+            "traffic": [
+                {"revisionName": LIVE, "percent": 100},
+                {"revisionName": LIVE, "percent": 0, "tag": "account-deletion-100"},
+                {"revisionName": "rev-old-stage", "percent": 0, "tag": "account-deletion-200"},
+                {"revisionName": "rev-old-rollback", "percent": 0, "tag": "phone-rollback-200"},
+                {"revisionName": "rev-new-stage", "percent": 0, "tag": "account-deletion-300"},
+                {"revisionName": "rev-new-stage", "percent": 0, "tag": "stage"},
+                {"revisionName": "edge-old", "percent": 0, "tag": "dark-100-1"},
+                {"revisionName": "edge-new", "percent": 0, "tag": TAG},
+            ]
+        }
+    }
+    assert route.stale_zero_traffic_tags(
+        doc,
+        prefixes=("account-deletion-", "phone-rollback-"),
+        keep_tags=("account-deletion-300", "phone-rollback-300"),
+    ) == ["account-deletion-200", "phone-rollback-200"]
+    assert route.stale_zero_traffic_tags(doc, prefixes=("dark-",), keep_tags=(TAG,)) == [
+        "dark-100-1"
+    ]
+    assert route.stale_zero_traffic_tags(doc, prefixes=("dark-",)) == ["dark-100-1", TAG]
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(route, "describe", lambda kind, name: doc)
+    monkeypatch.setattr(route.subprocess, "check_call", lambda cmd, **kw: calls.append(cmd))
+    removed = route.retire_stale_tags(route.EDGE, prefixes=("dark-",), keep_tags=(TAG,))
+    assert removed == ["dark-100-1"]
+    assert len(calls) == 1
+    assert "--remove-tags=dark-100-1" in calls[0]
+
+    # No-op when no superseded tags remain.
+    clean_doc = {
+        "status": {
+            "traffic": [
+                {"revisionName": LIVE, "percent": 100},
+                {"revisionName": "edge-new", "percent": 0, "tag": TAG},
+            ]
+        }
+    }
+    calls.clear()
+    monkeypatch.setattr(route, "describe", lambda kind, name: clean_doc)
+    assert route.retire_stale_tags(route.EDGE, prefixes=("dark-",), keep_tags=(TAG,)) == []
+    assert calls == []
+
+
+def test_stage_dark_warm_lifecycle_and_promotion_retirement_in_workflow():
+    steps = workflow_steps()
+    deploy_backend = steps["Deploy backend using Cloud Build"]["run"]
+    assert "_CLOUD_RUN_MIN_INSTANCES=2," in deploy_backend
+    assert "_CLOUD_RUN_MIN_INSTANCES=2:1," in deploy_backend
+
+    promote = steps["Promote deployed revisions to production traffic"]["run"]
+    assert '--retire-service "${{ env.BACKEND_SERVICE }}"' in promote
+    assert '--retire-prefix "account-deletion-" --retire-prefix "phone-rollback-"' in promote
+    assert '--update-tags="stage=${{ steps.candidate-state.outputs.frontend_revision }}"' in promote
+
+    prune = steps["Retire unused production tags after a healthy release"]["run"]
+    assert 'if [ "$PROMOTE_DARK_TRAIN" = "true" ]; then' in prune
+    assert "preserve_stage_args=(--preserve-tag stage)" in prune
+
+    reconcile_script = (SCRIPT / "reconcile-sandbox-cluster.sh").read_text()
+    assert (
+        '--retire-service "${EDGE_SERVICE}" --retire-prefix "dark-" --keep-tag "${DARK_EDGE_TAG}"'
+        in reconcile_script
+    )
+    assert '--retire-service "${EDGE_SERVICE}" --retire-prefix "dark-"' in reconcile_script

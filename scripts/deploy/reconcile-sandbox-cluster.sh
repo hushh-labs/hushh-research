@@ -996,7 +996,7 @@ echo "Reconciling Cloud Run ${EDGE_SERVICE} in ${PROJECT_ID} (${REGION}) with im
 # Keep --max-instances=1 while _leases and _owner_locks remain process-local in edge_gateway_app.py.
 edge_flags=(--min-instances=1 --allow-unauthenticated)
 if [[ -n "$DARK_EDGE_TAG" ]]; then
-  edge_flags=(--no-traffic --min-instances=0 "--tag=$DARK_EDGE_TAG" "--revision-suffix=$DARK_EDGE_TAG")
+  edge_flags=(--no-traffic --min-instances=1 "--tag=$DARK_EDGE_TAG" "--revision-suffix=$DARK_EDGE_TAG")
 fi
 gcloud run deploy "${EDGE_SERVICE}" \
   --project="${PROJECT_ID}" \
@@ -1025,6 +1025,8 @@ if [[ -n "$DARK_EDGE_TAG" ]]; then
     --public "$PUBLIC_EDGE_REVISION" --image "$EDGE_IMAGE_REF")"
   [[ "$DEPLOYED_EDGE_URL" == "$EXISTING_EDGE_URL" ]] || exit 1
   curl -fsS --max-time 60 "${DEPLOYED_EDGE_URL}/health" >/dev/null
+  python3 scripts/deploy/dark_sandbox_route.py \
+    --retire-service "${EDGE_SERVICE}" --retire-prefix "dark-" --keep-tag "${DARK_EDGE_TAG}" >/dev/null
   exit 0
 fi
 
@@ -1048,4 +1050,8 @@ fi
 
 echo "Verifying ${DEPLOYED_EDGE_URL}/health..."
 curl -fsS --max-time 20 "${DEPLOYED_EDGE_URL}/health" >/dev/null
+if [[ "${DEPLOY_ENV}" == "production" ]]; then
+  python3 scripts/deploy/dark_sandbox_route.py \
+    --retire-service "${EDGE_SERVICE}" --retire-prefix "dark-" >/dev/null
+fi
 echo "Confidential Sandbox cluster (${CLUSTER_NAME}) and ${EDGE_SERVICE} healthy at ${DEPLOYED_EDGE_URL}."

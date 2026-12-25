@@ -428,7 +428,7 @@ steps:
 
         if [[ "${_TRAFFIC_POSTURE}" == stage_dark ]]; then
           [[ "${_DEPLOY_ENV}" == production && "${_CLOUD_RUN_NO_TRAFFIC}" == true && -n "$stage_backend_env" ]] || exit 1
-          frontend_min_flags=("--min-instances=0")
+          frontend_min_flags=("--min-instances=1")
         elif [[ "${_CLOUD_RUN_MIN_INSTANCES}" == *:* ]]; then
           frontend_raw_min="${_CLOUD_RUN_MIN_INSTANCES}"
           frontend_min_flags=(

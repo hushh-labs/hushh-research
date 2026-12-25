@@ -172,6 +172,65 @@ def verify_stage(
         )
 
 
+def stale_zero_traffic_tags(
+    document: dict[str, Any],
+    *,
+    prefixes: tuple[str, ...] | list[str],
+    keep_tags: tuple[str, ...] | list[str] = (),
+) -> list[str]:
+    """Return sorted zero-traffic tags on non-serving revisions matching prefixes."""
+    traffic = (document.get("status") or {}).get("traffic") or []
+    serving = {
+        row.get("revisionName")
+        for row in traffic
+        if isinstance(row, dict) and row.get("percent", 0) and row.get("revisionName")
+    }
+    keep = set(keep_tags)
+    stale = {
+        tag
+        for row in traffic
+        if isinstance(row, dict)
+        and not row.get("percent", 0)
+        and row.get("revisionName") not in serving
+        and isinstance((tag := row.get("tag")), str)
+        and tag not in keep
+        and any(tag.startswith(prefix) for prefix in prefixes)
+    }
+    return sorted(stale)
+
+
+def retire_stale_tags(
+    service: str,
+    *,
+    prefixes: tuple[str, ...] | list[str],
+    keep_tags: tuple[str, ...] | list[str] = (),
+) -> list[str]:
+    """Remove superseded zero-traffic tags so Cloud Run retires their minScale=1 revisions."""
+    require(
+        bool(service) and bool(prefixes),
+        "retire_stale_tags requires service and prefixes",
+    )
+    stale = stale_zero_traffic_tags(
+        describe("services", service), prefixes=prefixes, keep_tags=keep_tags
+    )
+    if stale:
+        subprocess.check_call(
+            [
+                "gcloud",
+                "run",
+                "services",
+                "update-traffic",
+                service,
+                f"--project={PROJECT}",
+                f"--region={REGION}",
+                f"--remove-tags={','.join(stale)}",
+                "--quiet",
+            ],
+            timeout=45,
+        )
+    return stale
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
@@ -179,8 +238,19 @@ if __name__ == "__main__":
     parser.add_argument("--public", default="")
     parser.add_argument("--image", default="")
     parser.add_argument("--candidate", default="")
+    parser.add_argument("--retire-service", default="")
+    parser.add_argument("--retire-prefix", action="append", default=[])
+    parser.add_argument("--keep-tag", action="append", default=[])
     args = parser.parse_args()
-    if args.live:
+    if args.retire_service:
+        removed = retire_stale_tags(
+            args.retire_service,
+            prefixes=args.retire_prefix,
+            keep_tags=args.keep_tag,
+        )
+        for tag in removed:
+            print(tag)
+    elif args.live:
         print(verify_live(image=args.image))
     else:
         require(args.tag, "missing --tag")
