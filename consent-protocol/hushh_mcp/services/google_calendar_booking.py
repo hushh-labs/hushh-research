@@ -464,6 +464,7 @@ def validate_plan(
                 "location",
                 "attendees",
                 "add_attendees",
+                "remove_attendees",
                 "reminder_minutes",
                 "add_reminder_minutes",
                 "add_meet_link",
@@ -531,6 +532,21 @@ def validate_plan(
                 "Add verified guest addresses without replacing the existing guest list."
             )
         plan["add_attendees"] = list(dict.fromkeys(item.strip().lower() for item in raw_additions))
+    if payload.get("remove_attendees") is not None:
+        raw_removals = payload["remove_attendees"]
+        if (
+            action != "reschedule"
+            or payload.get("attendees") is not None
+            or (
+                not isinstance(raw_removals, list)
+                or len(raw_removals) > 100
+                or any(not isinstance(item, str) or "@" not in item for item in raw_removals)
+            )
+        ):
+            raise options.invalid("Name the guests to remove without replacing the guest list.")
+        plan["remove_attendees"] = list(
+            dict.fromkeys(item.strip().lower() for item in raw_removals)
+        )
     if action != "create" and any(
         payload.get(key) is not None and payload.get(key) is not False
         for key in ("repeat_weekly", "repeat_count", "repeat_until")

@@ -90,6 +90,9 @@ class CalendarProposal(_UserRequest):
     end_at: str | None = Field(default=None, max_length=64)
     time_zone: str | None = Field(default=None, max_length=128)
     attendees: list[str] = Field(default_factory=list, max_length=100)
+    # An edit names the guests it adds or removes; everyone else stays as Calendar has them.
+    add_attendees: list[str] | None = Field(default=None, max_length=100)
+    remove_attendees: list[str] | None = Field(default=None, max_length=100)
     description: str | None = Field(default=None, max_length=8000)
     location: str | None = Field(default=None, max_length=1024)
     send_updates: bool = True

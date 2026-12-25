@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AlertTriangle } from "@/components/icons";
-import { eventInterval, isBusyMeeting, occurrenceKey, rangeLabel, sortByStart } from "@/lib/calendar/calendar-schedule-model";
+import { eventInterval, isBusyMeeting, occurrenceKey, overlaps, rangeLabel, sortByStart } from "@/lib/calendar/calendar-schedule-model";
 import { ownsMeeting } from "@/lib/calendar/calendar-meeting-reply";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import styles from "./calendar-overlap-cards.module.css";
@@ -23,12 +23,16 @@ export function overlapClusters(events: readonly CalendarEventSummary[]): Calend
   return groups;
 }
 
+/** The meetings that run into this one. A chain also holds some that never meet it, and Keep leaves those. */
+const clashingWith = (event: CalendarEventSummary, events: CalendarEventSummary[]) =>
+  events.filter(other => other !== event && overlaps(eventInterval(event)!, eventInterval(other)!));
+
 export type KeepMeeting = (kept: CalendarEventSummary, others: CalendarEventSummary[]) => Promise<void>;
 
-/** One card for one clash: tap Keep and the others are declined, or cancelled when they are yours. */
+/** One card for one clash: tap Keep and what overlaps it is declined, or cancelled when it is yours. */
 export function CalendarOverlapCard({ events, zone, disabled, canRemove, onKeep, onOpen }: {
   events: CalendarEventSummary[]; zone: string; disabled: boolean; onKeep: KeepMeeting;
-  /** Keep is offered only when every other meeting in the clash can actually be declined or cancelled. */
+  /** Keep is offered only when every meeting it overlaps can actually be declined or cancelled. */
   canRemove?: (event: CalendarEventSummary) => boolean;
   onOpen?: (event: CalendarEventSummary, trigger: HTMLButtonElement) => void;
 }) {
@@ -36,7 +40,7 @@ export function CalendarOverlapCard({ events, zone, disabled, canRemove, onKeep,
   const keep = async (kept: CalendarEventSummary) => {
     if (busy) return;
     setBusy(occurrenceKey(kept));
-    try { await onKeep(kept, events.filter(event => event !== kept)); }
+    try { await onKeep(kept, clashingWith(kept, events)); }
     finally { setBusy(null); }
   };
   return <div className={styles.clash} data-calendar-clash data-leaving={busy ? "true" : undefined}>
@@ -47,7 +51,7 @@ export function CalendarOverlapCard({ events, zone, disabled, canRemove, onKeep,
       const copy = <><strong>{title}</strong><small>{rangeLabel(interval.start, interval.end, zone)}{ownsMeeting(event, event.account_email ?? "") ? " · Yours" : ""}</small></>;
       return <li key={occurrenceKey(event)}>
         {onOpen ? <button type="button" className={styles.copy} aria-haspopup="dialog" aria-label={`Open ${title}, ${rangeLabel(interval.start, interval.end, zone)}`} onClick={click => onOpen(event, click.currentTarget)}>{copy}</button> : <span className={styles.copy}>{copy}</span>}
-        {!canRemove || events.every(other => other === event || canRemove(other)) ? <button type="button" className={styles.keep} disabled={disabled || Boolean(busy)} aria-label={`Keep ${title}`} onClick={() => void keep(event)}>
+        {!canRemove || clashingWith(event, events).every(canRemove) ? <button type="button" className={styles.keep} disabled={disabled || Boolean(busy)} aria-label={`Keep ${title}`} onClick={() => void keep(event)}>
           {busy === occurrenceKey(event) ? "Keeping…" : "Keep"}
         </button> : null}
       </li>;

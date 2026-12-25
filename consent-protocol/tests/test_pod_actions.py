@@ -2119,3 +2119,21 @@ async def test_editing_only_the_words_checks_no_times(monkeypatch):
 
     assert terms["title"] == "Planning, round two" and terms["event_id"] == "provider-event"
     assert not {"start_at", "end_at", "booking_source", "named_conflicts"} & set(terms)
+
+
+@pytest.mark.parametrize("field", ["add_attendees", "remove_attendees"])
+def test_a_guest_only_edit_is_complete_terms_on_both_doors(field):
+    from api.routes.one.calendar import CalendarProposal
+    from api.routes.one.pod_actions import CalendarCreateProposal
+
+    pod = CalendarCreateProposal(
+        action="reschedule",
+        event_ref="a" * 64,
+        event_date="2026-12-24",
+        time_zone="UTC",
+        **{field: ["guest@example.com"]},
+    )
+    # The shared door ignores unknown fields, so a field it lacks would be silently lost.
+    hub = CalendarProposal(user_id="owner", action="reschedule", **{field: ["guest@example.com"]})
+
+    assert getattr(pod, field) == getattr(hub, field) == ["guest@example.com"]

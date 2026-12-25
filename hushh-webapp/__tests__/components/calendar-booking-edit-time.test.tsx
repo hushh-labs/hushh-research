@@ -55,3 +55,15 @@ it.each([
   await waitFor(() => expect(state.confirmed).toHaveBeenCalledOnce());
   expect(state.review.mock.calls[0]![0]).toMatchObject({ keepTime: true, edits: { title: "New title" } });
 });
+
+it("sends only the guest an edit adds, never a replacement list", async () => {
+  const opening = edit("2026-11-28T12:00:00.000Z", "2026-11-28T12:30:00.000Z");
+  opening.original!.attendees = ["already@example.test"];
+  mount(opening);
+  const field = screen.getByRole("combobox", { name: /guest/i });
+  fireEvent.change(field, { target: { value: "new@example.test" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(state.review).toHaveBeenCalledOnce());
+  expect(state.review.mock.calls[0]![0].edits).toEqual({ add_attendees: ["new@example.test"] });
+});

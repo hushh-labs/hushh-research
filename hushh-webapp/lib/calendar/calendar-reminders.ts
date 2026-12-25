@@ -38,11 +38,29 @@ export function subscribeReminders(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
+/** A day read in full: a held meeting that starts inside it and is no longer listed has left the day. */
+export type WholeDay = { start: number; end: number; listed: ReadonlySet<string> };
+
 /** The meetings Calendar currently lists for a day. A later read of the same meeting replaces what was held. */
-export function rememberMeetings(userId: string, list: readonly ReminderMeeting[], gone: readonly string[] = []): void {
+export function rememberMeetings(userId: string, list: readonly ReminderMeeting[], gone: readonly string[] = [], whole?: WholeDay): void {
   own(userId);
+  if (whole) {
+    for (const [key, held] of meetings) {
+      if (held.startAt >= whole.start && held.startAt < whole.end && !whole.listed.has(key)) meetings.delete(key);
+    }
+  }
   gone.forEach(key => meetings.delete(key));
   list.forEach(meeting => meetings.set(meeting.key, meeting));
+  emit();
+}
+
+/** A confirmed move or cancellation: the old time must not ring. The next read lists the new one. */
+export function forgetMeeting(userId: string, accountId: string, eventId: string): void {
+  own(userId);
+  for (const key of meetings.keys()) {
+    const [account, , id] = key.split("\u001f");
+    if (account === accountId && id === eventId) meetings.delete(key);
+  }
   emit();
 }
 

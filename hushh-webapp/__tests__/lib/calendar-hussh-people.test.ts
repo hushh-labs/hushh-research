@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calendarEventPeople, calendarHusshPeople, calendarHusshPerson } from "@/lib/calendar/calendar-hussh-people";
+import { calendarActivityPeople, calendarEventPeople, calendarHusshPeople, calendarHusshPerson } from "@/lib/calendar/calendar-hussh-people";
 import type { AccountEmailAlias } from "@/lib/services/account-service";
 import type { ConnectionSummaryEntry } from "@/lib/services/connections-service";
 
@@ -58,6 +58,20 @@ describe("Calendar HUSSH identity resolution", () => {
       "linked@example.test": { userId: "peer", displayName: "Peer", photoUrl: googlePhoto },
     }, "owner");
     expect(calendarHusshPerson(eventPeople, "linked@example.test")).toBeNull();
+  });
+
+  it("never brings back a portrait the day's read ruled out, and still covers people it never looked up", () => {
+    const known = resolve([connection("peer", "stranger@example.test", husshPhoto)], { ownerAliases: [alias("linked@example.test")] });
+    const visible = { "linked@example.test": { userId: "other", displayName: "Other", photoUrl: googlePhoto } };
+    const matched = calendarEventPeople(known, visible, "owner");
+    // The day looked this address up and matched nobody to it.
+    const onScreen = calendarActivityPeople(known, matched, visible, ["Stranger@example.test"]);
+    expect(calendarHusshPerson(onScreen, "linked@example.test")).toBeNull();
+    expect(calendarHusshPerson(onScreen, "stranger@example.test")).toBeNull();
+    const unseen = calendarActivityPeople(known, matched, visible, []);
+    expect(calendarHusshPerson(unseen, "stranger@example.test")?.photoUrl).toBe(husshPhoto);
+    // A private agent's read matches nothing, so nothing is ruled out.
+    expect(calendarHusshPerson(calendarActivityPeople(known, known, undefined, ["stranger@example.test"]), "stranger@example.test")?.photoUrl).toBe(husshPhoto);
   });
 
   it("reflects updated and removed profile photos on the next bounded read", () => {

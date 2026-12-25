@@ -152,6 +152,8 @@ class CalendarCreateProposal(BaseModel):
     end_at: str | None = Field(default=None, min_length=20, max_length=40)
     time_zone: str = Field(min_length=1, max_length=128)
     attendees: list[str] = Field(default_factory=list, max_length=50)
+    add_attendees: list[str] | None = Field(default=None, max_length=50)
+    remove_attendees: list[str] | None = Field(default=None, max_length=50)
     description: str = Field(default="", max_length=8000)
     location: str = Field(default="", max_length=512)
     meeting_type: Literal["google_meet", "external_link", "in_person", "phone"] = "google_meet"
@@ -185,7 +187,15 @@ class CalendarCreateProposal(BaseModel):
             # A move names both times. An edit that keeps the time names neither, only what changed.
             timed = bool(self.start_at and self.end_at)
             edited = not (self.start_at or self.end_at) and bool(
-                self.model_fields_set & {"title", "description", "location", "attendees"}
+                self.model_fields_set
+                & {
+                    "title",
+                    "description",
+                    "location",
+                    "attendees",
+                    "add_attendees",
+                    "remove_attendees",
+                }
             )
             valid = bool(self.event_ref and self.event_date and (timed or edited))
         else:
@@ -232,7 +242,14 @@ async def _calendar_terms(payload: CalendarCreateProposal, calendar: Any, owner:
         # An edit changes only what the owner sent: an unnamed field stays as Calendar has it.
         edited = {
             name: getattr(payload, name)
-            for name in ("title", "description", "location", "attendees")
+            for name in (
+                "title",
+                "description",
+                "location",
+                "attendees",
+                "add_attendees",
+                "remove_attendees",
+            )
             if name in payload.model_fields_set and getattr(payload, name) is not None
         }
         terms = {

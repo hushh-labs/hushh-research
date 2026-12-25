@@ -49,6 +49,20 @@ export function calendarEventPeople(
   return people;
 }
 
+/**
+ * Insights reaches past the day on screen. An address that day's read looked up keeps its answer,
+ * "nobody" included; only one it never looked up falls back to the owner's Connections.
+ */
+export function calendarActivityPeople(
+  known: CalendarHusshPeople,
+  matched: CalendarHusshPeople,
+  visible: CalendarInvitationsResponse["people"],
+  onScreen: Iterable<string | null | undefined>,
+): CalendarHusshPeople {
+  const lookedUp = new Set(visible ? [...Object.keys(visible), ...onScreen].map(exactEmail) : []);
+  return new Map([...[...known].filter(([email]) => !lookedUp.has(email)), ...matched]);
+}
+
 export function verifiedCalendarAccountPhoto(
   account: { google_email?: string | null; google_email_verified?: boolean } | undefined,
   displayedEmail: string,

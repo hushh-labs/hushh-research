@@ -108,10 +108,10 @@ export function replyNote(answer: MeetingAnswer, title: string): { subject: stri
 export type NoteState = "sent" | "unconfirmed";
 
 /**
- * Notes this tab has sent, or could not confirm, so a reopened meeting never offers the same one again.
- * Held as one owner's hashes, never as the words, and dropped when the vault locks.
+ * Notes this tab has sent, or could not confirm, so a reopened meeting never offers one again.
+ * Held as hashes with the send's id, never as the words, and dropped when the vault locks.
  */
-const sentNotes = new Map<string, NoteState>();
+const sentNotes = new Map<string, { state: NoteState; actionId?: string }>();
 export const forgetSentNotes = () => sentNotes.clear();
 
 export class MailNotConnectedError extends Error {
@@ -130,12 +130,34 @@ async function digest(value: string): Promise<string> {
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-const noteHash = (userId: string, eventId: string, answer: MeetingAnswer, body: string) =>
-  digest(JSON.stringify([userId, eventId, answer, body]));
+type NoteAuth = () => Promise<{ firebaseIdToken: string; vaultOwnerToken: string }>;
 
-export async function noteState(userId: string, eventId: string, answer: MeetingAnswer, body: string): Promise<NoteState | null> {
-  return sentNotes.get(await noteHash(userId, eventId, answer, body)) ?? null;
+/** One entry per meeting and answer, so rewording a note never offers a second copy. */
+const noteKey = (userId: string, eventId: string, answer: MeetingAnswer) => digest(JSON.stringify([userId, eventId, answer]));
+
+/**
+ * What became of the note for this answer. An unconfirmed send is checked against its own record
+ * first: only one the server says never went out is offered again.
+ */
+export async function noteState(userId: string, eventId: string, answer: MeetingAnswer, auth?: NoteAuth): Promise<NoteState | null> {
+  const key = await noteKey(userId, eventId, answer);
+  const held = sentNotes.get(key);
+  if (!held) return null;
+  if (held.state === "sent" || !held.actionId || !auth) return held.state;
+  try {
+    const { state } = await EmailDeliveryService.sendStatus({ ...await auth(), actionId: held.actionId });
+    if (state === "sent") { sentNotes.set(key, { state: "sent" }); return "sent"; }
+    if (state === "failed" || state === "expired" || state === "cancelled") { sentNotes.delete(key); return null; }
+  } catch {
+    // Still unknown, so it stays held.
+  }
+  return "unconfirmed";
 }
+
+/** The server refused before anything left. Every other failure may have sent the mail. */
+const refused = (failure: unknown) =>
+  failure instanceof EmailDeliveryError && failure.status >= 400 && failure.status < 500
+  && failure.code !== "EMAIL_ACTION_OUTCOME_UNKNOWN" && failure.code !== "EMAIL_ACTION_ALREADY_USED";
 
 /** The owner's mailbox with the same address as the calendar that was invited, never a default one. */
 async function senderMailbox(accountEmail: string) {
@@ -157,32 +179,45 @@ export async function sendReplyNote(input: {
   userId: string; accountEmail: string; eventId: string; answer: MeetingAnswer; to: string; subject: string; body: string;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null;
 }): Promise<NoteState> {
-  const hash = await noteHash(input.userId, input.eventId, input.answer, input.body);
-  const earlier = sentNotes.get(hash);
+  const auth: NoteAuth = async () => ({ firebaseIdToken: await input.getIdToken(), vaultOwnerToken: input.getVaultOwnerToken?.() ?? "" });
+  const earlier = await noteState(input.userId, input.eventId, input.answer, auth);
   if (earlier) return earlier;
+  const key = await noteKey(input.userId, input.eventId, input.answer);
+  const hash = await digest(JSON.stringify([input.userId, input.eventId, input.answer, input.body]));
   const current = sessionGuard(input.userId);
   const privateOwner = await ownerUsesPrivateConnectorCustody(input.userId);
   const draft: EmailDraft = {
     to: input.to.trim().toLowerCase(), cc: "", bcc: "", subject: input.subject, body: input.body,
     ...(privateOwner ? { proposalId: `gmod_${hash.slice(0, 40)}`, senderMailbox: await senderMailbox(input.accountEmail) } : {}),
   };
-  const auth = { firebaseIdToken: await input.getIdToken(), vaultOwnerToken: input.getVaultOwnerToken?.() ?? "" };
-  if (!privateOwner && !auth.vaultOwnerToken) throw new Error("Unlock your vault to send this.");
+  const signed = await auth();
+  if (!privateOwner && !signed.vaultOwnerToken) throw new Error("Unlock your vault to send this.");
   if (!current()) throw new Error("Your signed-in account changed. Try again.");
   let state: NoteState;
+  // Known from the start for a private send, and from the review for a shared one.
+  let actionId = draft.proposalId;
+  let sending = false;
   try {
-    const prepared = await EmailDeliveryService.prepare({ ...auth, draft, idempotencyKey: `calendar-reply-${hash.slice(0, 48)}`, intent: "send" });
+    const prepared = await EmailDeliveryService.prepare({ ...signed, draft, idempotencyKey: `calendar-reply-${hash.slice(0, 48)}`, intent: "send" });
+    actionId = prepared.actionId;
     if (!current()) throw new Error("Your signed-in account changed. Try again.");
     // A shared send goes from whichever Gmail is connected, so it must be the address that was invited.
     const from = prepared.senderLabel?.trim().toLowerCase();
     const invited = input.accountEmail.trim().toLowerCase();
     if (!privateOwner && from && invited && from !== invited) throw new OtherMailboxError(from, invited);
-    const sent = await EmailDeliveryService.send({ ...auth, actionId: prepared.actionId, draft, senderToken: prepared.senderToken });
+    sending = true;
+    const sent = await EmailDeliveryService.send({ ...signed, actionId: prepared.actionId, draft, senderToken: prepared.senderToken });
     state = sent.outcomeUnknown ? "unconfirmed" : "sent";
   } catch (failure) {
-    if (failure instanceof EmailDeliveryError && /connect|reconnect|permission|scope|allow/i.test(failure.message)) throw new MailNotConnectedError();
-    throw failure;
+    const unknown = failure instanceof EmailDeliveryError && failure.code === "EMAIL_ACTION_OUTCOME_UNKNOWN";
+    if (!unknown && (!sending || refused(failure))) {
+      if (failure instanceof EmailDeliveryError && /connect|reconnect|permission|scope|allow/i.test(failure.message)) throw new MailNotConnectedError();
+      throw failure;
+    }
+    // The mail may be on its way: hold the send's id and ask what happened before offering another.
+    sentNotes.set(key, { state: "unconfirmed", actionId });
+    return await noteState(input.userId, input.eventId, input.answer, auth) ?? "unconfirmed";
   }
-  sentNotes.set(hash, state);
+  sentNotes.set(key, { state, actionId });
   return state;
 }

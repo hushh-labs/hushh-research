@@ -34,7 +34,7 @@ export type CalendarBoardBookingInput = {
   reviewFirst?: boolean;
   change?: { kind: "reschedule" | "cancel"; id: string; calendarId: string; date: string };
   /** The fields an edit changed besides the time. Anything left out stays as it is in Google. */
-  edits?: { title?: string; description?: string; location?: string; attendees?: string[] };
+  edits?: { title?: string; description?: string; location?: string; add_attendees?: string[]; remove_attendees?: string[] };
   /** The time is unchanged: send only the edited fields, so an existing overlap never blocks a new title. */
   keepTime?: boolean;
   cancelReason?: string;

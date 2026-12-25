@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   privateOwner: false,
   reviewRsvp: vi.fn(), confirmRsvp: vi.fn(), executeProposal: vi.fn(), reviewBoardBooking: vi.fn(),
-  prepare: vi.fn(), send: vi.fn(), podRequest: vi.fn(), mailAccounts: vi.fn(), mailbox: vi.fn(),
+  prepare: vi.fn(), send: vi.fn(), sendStatus: vi.fn(), podRequest: vi.fn(), mailAccounts: vi.fn(), mailbox: vi.fn(),
   unlocked: true,
 }));
 
@@ -17,18 +17,21 @@ vi.mock("@/lib/services/google-calendar-service", () => ({
   GoogleCalendarService: { reviewRsvp: mocks.reviewRsvp, confirmRsvp: mocks.confirmRsvp, executeProposal: mocks.executeProposal },
 }));
 vi.mock("@/lib/services/email-delivery-service", () => ({
-  EmailDeliveryError: class EmailDeliveryError extends Error {},
-  EmailDeliveryService: { prepare: mocks.prepare, send: mocks.send },
+  EmailDeliveryError: class EmailDeliveryError extends Error {
+    constructor(message: string, readonly status: number, readonly code: string | null = null) { super(message); }
+  },
+  EmailDeliveryService: { prepare: mocks.prepare, send: mocks.send, sendStatus: mocks.sendStatus },
 }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: mocks.podRequest } }));
 vi.mock("@/lib/services/private-google-connections", () => ({ privateMailAccounts: mocks.mailAccounts }));
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { account: mocks.mailbox } }));
 
+import { EmailDeliveryError } from "@/lib/services/email-delivery-service";
 import { CalendarMeetingReply } from "@/components/calendar/calendar-meeting-reply";
 import { CalendarOverlapCard, overlapClusters } from "@/components/calendar/calendar-overlap-cards";
 import { CalendarReminderHost } from "@/components/calendar/calendar-reminder-host";
 import { noteState, removeMeeting, type MeetingTarget } from "@/lib/calendar/calendar-meeting-reply";
-import { dismissReminder, dueReminder, forgetReminders, rememberMeetings, setReminderChoice } from "@/lib/calendar/calendar-reminders";
+import { dismissReminder, dueReminder, forgetMeeting, forgetReminders, rememberMeetings, setReminderChoice } from "@/lib/calendar/calendar-reminders";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
 
 const event = (id: string, title: string, start: string, end: string, over: Partial<CalendarEventSummary> = {}): CalendarEventSummary => ({
@@ -149,6 +152,39 @@ describe("Yes, No or Maybe", () => {
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   });
 
+  it.each([
+    ["an unknown outcome", () => new EmailDeliveryError("Check Sent Mail.", 502, "EMAIL_ACTION_OUTCOME_UNKNOWN")],
+    ["a dropped connection", () => new TypeError("Failed to fetch")],
+  ])("offers no second Send after %s, even when the meeting is reopened", async (_name, failure) => {
+    mocks.send.mockRejectedValue(failure());
+    mocks.sendStatus.mockResolvedValue({ actionId: "action", state: "outcome_unknown" });
+    const view = render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Not confirmed. Check Sent Mail.")).toBeInTheDocument();
+    view.unmount();
+
+    render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    expect(await screen.findByText("Not confirmed. Check Sent Mail.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(mocks.send).toHaveBeenCalledOnce();
+    expect(mocks.sendStatus).toHaveBeenLastCalledWith(expect.objectContaining({ actionId: "action" }));
+  });
+
+  it("offers Send again once the server says the mail never went out", async () => {
+    mocks.send.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    mocks.sendStatus.mockResolvedValue({ actionId: "action", state: "failed" });
+    render(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(mocks.sendStatus).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Sending…")).toBeNull());
+    await expect(noteState("owner", invite.id!, "accepted")).resolves.toBeNull();
+  });
+
   it("keeps the answer and offers to connect Gmail when there is no mailbox for that account", async () => {
     mocks.privateOwner = true;
     mocks.podRequest.mockResolvedValue({ ok: true, json: async () => ({ calendar: "accepted" }) });
@@ -183,6 +219,16 @@ describe("overlaps", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("leaves a meeting alone when it only shares the card, not the time", async () => {
+    const early = event("a", "Planning", "2026-12-28T09:00:00Z", "2026-12-28T10:00:00Z");
+    const middle = event("b", "Client call", "2026-12-28T09:45:00Z", "2026-12-28T10:15:00Z");
+    const late = event("c", "Hiring", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z");
+    const onKeep = vi.fn(async () => {});
+    render(<CalendarOverlapCard events={[early, middle, late]} zone="UTC" disabled={false} onKeep={onKeep} canRemove={item => item.id !== "c"} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Keep Planning" })); });
+    expect(onKeep).toHaveBeenCalledExactlyOnceWith(early, [middle]);
+  });
+
   it("offers Keep only when the other meeting can be removed", () => {
     render(<CalendarOverlapCard events={[first, second]} zone="UTC" disabled={false} onKeep={vi.fn()} canRemove={item => item.id === "a"} />);
     const card = screen.getByRole("heading", { name: "These overlap. Keep one." }).parentElement!;
@@ -209,8 +255,7 @@ describe("locking the vault", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByText("Sent");
-    const body = "Yes, I'll be there. See you then.";
-    await expect(noteState("owner", invite.id!, "accepted", body)).resolves.toBe("sent");
+    await expect(noteState("owner", invite.id!, "accepted")).resolves.toBe("sent");
 
     const meeting = { key: "work:a", title: "Planning", startAt: Date.now() + 5 * 60_000, joinUrl: null, accountEmail: "me@example.com" };
     rememberMeetings("owner", [meeting]);
@@ -221,7 +266,7 @@ describe("locking the vault", () => {
     host.rerender(<CalendarReminderHost />);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(dueReminder("owner", Date.now())).toBeNull();
-    await expect(noteState("owner", invite.id!, "accepted", body)).resolves.toBeNull();
+    await expect(noteState("owner", invite.id!, "accepted")).resolves.toBeNull();
   });
 });
 
@@ -229,6 +274,27 @@ describe("meeting reminders", () => {
   const start = Date.parse("2026-12-28T10:00:00Z");
   const meeting = { key: "work:a", title: "Planning", startAt: start, joinUrl: null, accountEmail: "me@example.com" };
   afterEach(() => forgetReminders());
+
+  it("stops ringing for a meeting that was cancelled or moved, and keeps it through a partial read", () => {
+    const held = { ...meeting, key: ["work", "primary", "a"].join("\u001f") };
+    const day = { start: Date.parse("2026-12-28T00:00:00Z"), end: Date.parse("2026-12-29T00:00:00Z"), listed: new Set<string>() };
+    const due = () => dueReminder("owner", start - 5 * 60_000);
+
+    rememberMeetings("owner", [held]);
+    rememberMeetings("owner", []); // A partial read lists nothing and proves nothing.
+    expect(due()).toEqual(held);
+    rememberMeetings("owner", [], [], day); // A complete day without it: cancelled elsewhere.
+    expect(due()).toBeNull();
+
+    rememberMeetings("owner", [held]);
+    forgetMeeting("owner", "work", "a"); // Cancelled or moved here.
+    expect(due()).toBeNull();
+
+    const moved = { ...held, startAt: start + 3 * 60 * 60_000 };
+    rememberMeetings("owner", [moved], [], { ...day, listed: new Set([moved.key]) });
+    expect(due()).toBeNull();
+    expect(dueReminder("owner", moved.startAt - 5 * 60_000)).toEqual(moved);
+  });
 
   it("comes due ten minutes before by default, once, and only for its owner", () => {
     rememberMeetings("owner", [meeting]);

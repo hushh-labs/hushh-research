@@ -26,12 +26,12 @@ import { isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
 import { boardOccasionKind, isCountedBoardEvent } from "@/lib/calendar/calendar-board-event";
 import type { GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import { declineLabel, declinedGuests, personName } from "@/lib/calendar/calendar-decline-label";
-import { calendarEventPeople, calendarHusshPerson, verifiedCalendarAccountPhoto, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
+import { calendarActivityPeople, calendarEventPeople, calendarHusshPerson, verifiedCalendarAccountPhoto, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import type { CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
 import { type CalendarBoardConflict, type CalendarBoardDay, type CalendarBoardRange, type CalendarEventSummary, type CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { CalendarOverlapCard, overlapClusters } from "./calendar-overlap-cards";
 import { ownsMeeting, removeMeeting } from "@/lib/calendar/calendar-meeting-reply";
-import { rememberMeetings } from "@/lib/calendar/calendar-reminders";
+import { forgetMeeting, rememberMeetings } from "@/lib/calendar/calendar-reminders";
 import { safeMeetingUrl as meetingLink } from "@/lib/calendar/calendar-url";
 import { CalendarConflictPanel } from "./calendar-conflict-panel";
 import { CalendarCompactAction } from "./calendar-compact-action";
@@ -53,7 +53,7 @@ import type { ScheduleTaskActions, ScheduleTasks } from "@/lib/calendar/use-sche
 import { prepCandidates, usePrepSourcesState } from "./use-schedule-prep";
 import { useFocusBlockState, useScheduleBrief } from "./use-schedule-brief";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
-import { eventInterval, monthGrid, occurrenceKey, shiftDate, weekStart, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
+import { dayBounds, eventInterval, monthGrid, occurrenceKey, shiftDate, weekStart, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
 import { CalendarBookingDialog, type BookingOpening } from "./calendar-booking-dialog";
 import { CalendarFollowupsService, type FollowupRequest } from "@/lib/services/calendar-followups-service";
 import { calendarJoinHref } from "./calendar-join-link";
@@ -240,8 +240,10 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const [selected, setSelected] = useState<Selection | null>(null);
   const people = useMemo(() => calendarEventPeople(calendarPeople, board?.people, userId,
     { privateAgent: privateOwner }), [calendarPeople, board?.people, userId, privateOwner]);
-  // Insights reads carry no Hushh matches: Connections stand in, with any fresher match on top.
-  const insightPeople = useMemo(() => new Map([...calendarPeople, ...people]), [calendarPeople, people]);
+  // Insights reads carry no Hushh matches: Connections stand in for people this day never looked up.
+  const insightPeople = useMemo(() => calendarActivityPeople(calendarPeople, people, board?.people,
+    (board?.accounts || []).flatMap(account => account.events.flatMap(event => [event.organizer?.email, ...(event.attendees || []).map(guest => guest.email)]))),
+  [calendarPeople, people, board]);
   const [booking, setBooking] = useState<(BookingOpening & { mailKey?: string }) | null>(null);
   const [bookedMail, setBookedMail] = useState<ReadonlySet<string>>(new Set());
   const [mailKey, setMailKey] = useState<string | null>(null);
@@ -360,14 +362,16 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
 
   useEffect(() => {
     if (!board) return;
-    const upcoming: Parameters<typeof rememberMeetings>[1][number][] = [], gone: string[] = [];
+    const upcoming: Parameters<typeof rememberMeetings>[1][number][] = [], gone: string[] = [], listed = new Set<string>();
     for (const account of board.accounts) for (const event of account.events) {
       const key = occurrenceKey(event), startAt = Date.parse(event.start?.dateTime || "");
+      listed.add(key);
       if (!Number.isFinite(startAt)) continue;
       if (event.status === "cancelled" || responseStatus(event, account.google_email) === "declined") gone.push(key);
       else if (startAt > Date.now()) upcoming.push({ key, title: event.title?.trim() || "Untitled meeting", startAt, joinUrl: meetingLink(event.conference_url), accountEmail: account.google_email });
     }
-    rememberMeetings(userId, upcoming, gone);
+    // Only a complete day proves a meeting is missing; a partial one says nothing about it.
+    rememberMeetings(userId, upcoming, gone, board.complete ? { ...dayBounds(board.date, board.time_zone), listed } : undefined);
   }, [board, userId]);
 
   const accounts = board?.accounts || [];
@@ -737,6 +741,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
           const confirmed = { action: result.action, accountId, event: created };
           setSnapshot(previous => previous.key !== key || !previous.value ? previous : { ...previous, value: applyConfirmedChange(previous.value, confirmed) });
         }
+        if (booking.change) forgetMeeting(userId, accountId, booking.change.id);
         closeBooking();
         setDate(bookingLocalFields(startAt, booking.timeZoneHint || zone).date);
         notifyCalendarChanged(userId);

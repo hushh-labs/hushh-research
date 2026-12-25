@@ -73,8 +73,12 @@ function initialDraft(opening: BookingOpening, timeZone: string): Draft {
   };
 }
 
-const sameGuests = (left: string[], right: string[]) =>
-  left.length === right.length && left.every(email => right.includes(email));
+/** Only the guests an edit adds or takes away, so one added elsewhere since is never dropped. */
+function guestChanges(before: string[], after: string[]) {
+  const had = new Set(before.map(email => email.toLowerCase())), has = new Set(after.map(email => email.toLowerCase()));
+  const added = after.filter(email => !had.has(email.toLowerCase())), removed = before.filter(email => !has.has(email.toLowerCase()));
+  return { ...(added.length ? { add_attendees: added } : {}), ...(removed.length ? { remove_attendees: removed } : {}) };
+}
 
 export function CalendarBookingDialog({ opening, accounts, people, accountPeople, userId, token, getIdToken, timeZone, alternatives, privateOwner = false, clashFor, onClose, onConfirmed, onConflict, onRequireWrite }: {
   opening: BookingOpening;
@@ -197,7 +201,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
       ...(draft.title.trim() !== original.title.trim() ? { title: draft.title.trim() } : {}),
       ...(draft.description.trim() !== original.description.trim() ? { description: draft.description.trim() } : {}),
       ...(draft.location.trim() !== original.location.trim() ? { location: draft.location.trim() } : {}),
-      ...(sameGuests(guests, original.attendees) ? {} : { attendees: guests }),
+      ...guestChanges(original.attendees, guests),
     } : undefined;
     const keepTime = Boolean(original) && Date.parse(startAt) === Date.parse(opening.start_at) && Date.parse(endAt) === Date.parse(opening.end_at);
     if (keepTime && !Object.keys(edits ?? {}).length) { setError("Nothing has changed."); return; }

@@ -51,7 +51,9 @@ export function CalendarMeetingReply({ target, organizerEmail, current, disabled
     const body = replyNote(next, title).body;
     setDraft(to ? { answer: next, body } : null);
     setSending("idle");
-    void noteState(target.userId, target.event.id ?? "", next, body).then(state => {
+    void noteState(target.userId, target.event.id ?? "", next, async () => ({
+      firebaseIdToken: await target.getIdToken(), vaultOwnerToken: target.getVaultOwnerToken?.() ?? "",
+    })).then(state => {
       if (state && mounted.current && attempt.current === mine) setSending(state);
     });
     try {
