@@ -840,7 +840,7 @@ async def _heartbeat_once(client: Any) -> bool:
     connectors = connectors_capability()
     if connectors is not None:
         body["connectors"] = connectors
-    held = False
+    authority = None
     try:
         from hushh_mcp.services.pod_consent_revocation import current_revocation_binding
         from hushh_mcp.services.pod_session_authority import active_session_authority
@@ -848,7 +848,11 @@ async def _heartbeat_once(client: Any) -> bool:
         authority = active_session_authority()
         if authority is not None:
             await authority.require_held()
-            held = True
+            receipts = await waiting_receipts()
+            # Finding them takes time. A pod replaced meanwhile says nothing about its owner.
+            await authority.require_held()
+            if receipts:
+                body["ownerReceipts"] = receipts
             body["consentIncarnation"] = current_revocation_binding().to_dict()
     except PodSessionRefused as exc:
         if exc.code == "fenced":
@@ -858,10 +862,6 @@ async def _heartbeat_once(client: Any) -> bool:
         logger.info("pod.consent_binding_unavailable reason=%s", type(exc).__name__)
     if _APPLIED_TOMBSTONES:
         body["appliedTombstones"] = list(_APPLIED_TOMBSTONES)
-    # A pod that was replaced or erased says nothing more about its owner.
-    receipts = await waiting_receipts() if held else []
-    if receipts:
-        body["ownerReceipts"] = receipts
     try:
         # The beat carries the pod's self-report of WHICH build it runs. That is the
         # one self-report the hub accepts: unlike a health claim it is checkable
@@ -919,8 +919,17 @@ async def _heartbeat_once(client: Any) -> bool:
         logger.warning("pod.tombstone_courier_failed %s", type(exc).__name__)
     except Exception as exc:  # noqa: BLE001 - the beat was recorded; courier work is best effort
         logger.warning("pod.tombstone_courier_failed %s", type(exc).__name__)
-    if receipts and isinstance(payload, dict):
-        await receipts_stored(payload.get("storedReceipts"))
+    if authority is not None and "ownerReceipts" in body and isinstance(payload, dict):
+        try:
+            # The pod may have been replaced during the request. The list is then not its own.
+            await authority.require_held()
+            await receipts_stored(payload.get("storedReceipts"))
+        except PodSessionRefused as exc:
+            if exc.code == "fenced":
+                schedule_fenced_pod_retirement("heartbeat_fenced")
+            logger.info("pod.receipts_not_settled reason=%s", type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 - offered again on the next beat
+            logger.info("pod.receipts_not_settled reason=%s", type(exc).__name__)
     return True
 
 
