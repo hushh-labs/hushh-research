@@ -293,6 +293,8 @@ def test_range_read_carries_identity_without_provider_ids_or_guest_addresses(own
     assert response.json()["through"] == through
     assert len(event["recurring_event_id"]) == 64 and event["self_response"] == "declined"
     assert event["attendee_count"] == 2
+    # The invitation can still be answered from the day.
+    assert event["can_decline"] is True
     for private in ["series-1", "occurrence-1", "private@example.com", "me@example.com"]:
         assert private not in response.text
 

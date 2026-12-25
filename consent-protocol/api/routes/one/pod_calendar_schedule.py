@@ -61,6 +61,8 @@ _EVENT_KEYS = (
     "source_time_zone",
     "event_type",
     "transparency",
+    # Whether this owner was invited and may say no. A yes or no, never a guest's address.
+    "can_decline",
 )
 
 
@@ -101,7 +103,7 @@ class FreeTime(_Window):
     account_id: str = Field(default="default", pattern=_ACCOUNT)
     start_time: Literal["00:00"] = "00:00"
     end_time: Literal["24:00"] = "24:00"
-    duration_minutes: Literal[15, 30, 60] = 30
+    duration_minutes: int = Field(default=30, ge=15, le=180)
     calendar_overrides: dict[str, StrictBool] | None = Field(default=None, max_length=100)
     # The Schedule lists every opening, not only the first three.
     all_windows: StrictBool = False
@@ -389,7 +391,9 @@ async def run_schedule_event(ref: ScheduleEvent, **door: Any) -> dict[str, Any]:
                         for person in map(_person, (item.get("attendees") or [])[:_MAX_ATTENDEES])
                         if person
                     ],
-                    "attendees_omitted": item.get("attendees_omitted") is True,
+                    # A list cut short here is as incomplete as one Google cut short.
+                    "attendees_omitted": item.get("attendees_omitted") is True
+                    or len(item.get("attendees") or []) > _MAX_ATTENDEES,
                     "html_link": _https(item.get("html_link"), hosts=("google.com",)),
                     "conference_url": _https(item.get("conference_url")),
                     "conference_name": item["conference_name"][:120]

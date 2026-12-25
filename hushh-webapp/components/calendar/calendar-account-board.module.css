@@ -131,7 +131,8 @@
 .detailPerson > span:last-child { min-width: 0; }
 .detailPerson .inlineAvatar[data-slot="avatar"] { margin: 0; }
 .join { display: inline-flex; align-items: center; justify-content: center; justify-self: end; width: fit-content; min-width: 88px; min-height: 44px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; text-decoration: none; white-space: nowrap; color: var(--app-accent); font-size: var(--profile-type-action-size, 12px); line-height: var(--profile-type-action-line, 18px); font-weight: var(--profile-type-action-weight, 550); }
-.overlapDetail { display: grid; gap: .55rem; padding: .8rem; background: var(--app-warning-surface); border: 1px solid var(--app-warning-border); border-radius: .75rem; }
+.overlapDetail { display: grid; gap: .55rem; }
+.overlapDetail > button { justify-self: start; }
 .overlapDetail h3 { --foundation-headline-size: var(--app-side-pane-row-title-size, 14px); --foundation-headline-line: var(--app-side-pane-row-title-line, 22px); --foundation-headline-weight: var(--app-side-pane-row-title-weight, 600); display: flex; align-items: center; gap: .4rem; }
 .overlapItem { padding: .45rem 0; border-top: 1px solid var(--app-warning-border); font-size: var(--app-side-pane-row-title-size, 14px); line-height: var(--app-side-pane-row-title-line, 21px); font-weight: var(--app-side-pane-row-title-weight, 550); }
 .overlapItem p { color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); font-weight: 400; overflow-wrap: anywhere; }

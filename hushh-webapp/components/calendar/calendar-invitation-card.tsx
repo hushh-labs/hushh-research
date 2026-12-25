@@ -20,7 +20,7 @@ export type InvitationCardProps = {
   status: InvitationStatus | null; check: InvitationCheck | null; checkFailed: boolean; hold: InvitationHold | null;
   /** An offer needs the hub's Mail and a private hold; a private agent has neither, so it never sees the button. */
   canOffer: boolean; busy: boolean;
-  /** The organizer's profile photo when this screen already has one; otherwise their generated cartoon shows. */
+  /** The organizer's profile photo when this screen already has one; otherwise their initials show. */
   organizerPhoto?: string | null;
   /** The colour of the account this invitation arrived on, so a merged list still says whose it is. */
   dot?: string;
