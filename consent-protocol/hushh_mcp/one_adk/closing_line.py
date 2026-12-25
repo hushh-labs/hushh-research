@@ -19,6 +19,7 @@ from google.adk.utils.content_utils import SKIP_THOUGHT_SIGNATURE_VALIDATOR
 from google.genai import types
 
 from hushh_mcp.one_adk.account_status import missing_accounts
+from hushh_mcp.one_adk.drive_offer import may_offer, show_steps_beside
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 
 _NEXT_CALL = "suggest_follow_ups"
@@ -104,15 +105,28 @@ def closing_line_after_model(callback_context: Any, llm_response: Any) -> None:
     # Only an account this turn checked and found missing. The card still needs the owner's tap.
     missing = missing_accounts(callback_context.state)
     wanted = {name.lower() for name in asked.get("connect", [])}
+    # An email read this turn settles whether its answer may bring up a Drive card.
+    offer = may_offer(callback_context) if "drive" in wanted else None
+    if offer is False:
+        wanted.discard("drive")
     if _CONNECT_CALL not in made:
         calls = [
             types.FunctionCall(name=_CONNECT_CALL, args={"provider": name})
             for name in missing
             if name in wanted
         ]
-    # A Connect card is the next step, so nothing competes with it.
-    if not calls and _CONNECT_CALL not in made and _NEXT_CALL not in made and asked.get("next"):
-        calls = [types.FunctionCall(name=_NEXT_CALL, args={"suggestions": asked["next"]})]
+    # A Connect card is the next step, so nothing competes with it. An offer to open a file an
+    # email linked to is only one of the choices: the email is answered, so its steps stay.
+    beside = offer is True and [call.args for call in calls] == [{"provider": "drive"}]
+    if (
+        (beside or not calls)
+        and _CONNECT_CALL not in made
+        and _NEXT_CALL not in made
+        and asked.get("next")
+    ):
+        if beside:
+            show_steps_beside(callback_context)
+        calls.append(types.FunctionCall(name=_NEXT_CALL, args={"suggestions": asked["next"]}))
     # The app wrote these calls, so they carry no signature of the model's. When the card cannot
     # be shown One is asked again in this turn, and that request is refused without the marker.
     content.parts.extend(

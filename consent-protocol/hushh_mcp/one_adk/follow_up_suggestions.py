@@ -378,6 +378,11 @@ async def suggest_follow_ups(
             ),
         }
     )
+    from hushh_mcp.one_adk.drive_offer import steps_go_beside
+
+    if steps_go_beside(tool_context) and ends_turn_on_connect_card(tool_context):
+        # The card decides whether the turn ends: without one, One still has to answer.
+        return shown or {"status": "ignored", "reason": "need_two_to_four_short_suggestions"}
     if not ends_turn_after_answer_and_only_call(tool_context, FOLLOW_UP_TOOL_NAME):
         return {"status": "ignored", "reason": "call_alone_after_your_answer"}
     # The answer is already written, so buttons that cannot be shown cost no second one.

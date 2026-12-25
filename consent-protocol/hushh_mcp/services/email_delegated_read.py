@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from hushh_mcp.agents.email.runtime import run_email_gene
+from hushh_mcp.services.drive_links import drive_links
 from hushh_mcp.services.email_mail_brief import (
     ANALYSIS_CATEGORIES,
     AnalysisCategory,
@@ -1749,6 +1750,7 @@ async def run_delegated_mail_read(
                 else []
             )
             found["reading_is_all"] = plan.reading_is_all
+            found["drive_links"] = drive_links(rows[n - 1] for n in cited)
             return found
     except GmailMetadataError as exc:
         return _metadata_error_result(conversation_id, exc, stage, analysis_categories)
