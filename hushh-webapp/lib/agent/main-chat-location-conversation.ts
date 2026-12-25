@@ -257,6 +257,45 @@ export function sanitizeHistoricalLocationText(text: string): string {
   return cleaned;
 }
 
+const NON_RESUMABLE_HISTORY_LOCATION_ACTIONS = new Set([
+  "stop",
+  "pause_updates",
+  "sos_stop",
+  "sos_test",
+  "emergency_share",
+  "check_in",
+  "nearby_check_in",
+  "checkout_nearby",
+  "view_self",
+  "sharing_history",
+  "forget_location_history",
+  "set_geofence",
+  "manage_geofences",
+  "block_location_peer",
+  "refer_location_share",
+  "stop_viewing",
+  "manage_links",
+  "public_links",
+  "withdraw_request",
+  "manage_settings",
+  "sms_contacts",
+  "manage_circles",
+  "invite_person",
+]);
+
+/**
+ * Whether a restored historical Location proposal may re-open as an active
+ * review card after reload. Auto-executing actions and non-resumable control
+ * or management actions must never re-run against live server state on reload.
+ */
+export function isResumableWaitingLocationProposal(
+  proposal: { action?: string; autoExecute?: boolean } | null | undefined,
+): boolean {
+  if (!proposal?.action) return false;
+  if (proposal.autoExecute === true) return false;
+  return !NON_RESUMABLE_HISTORY_LOCATION_ACTIONS.has(proposal.action);
+}
+
 export type LiveLocationMessageLike = {
   id: string;
   role?: string;

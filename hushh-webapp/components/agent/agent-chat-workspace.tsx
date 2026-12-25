@@ -4,7 +4,7 @@ import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision"
 import dynamic from "next/dynamic";
 import { chatTasksAvailable } from "@/lib/agent/chat-tasks-availability";
 import { locationReviewActionForLegacyDirective, MAIN_CHAT_LOCATION_ENABLED, parseMainLocationProposal, type MainLocationContinuation } from "@/lib/agent/main-chat-location-contract";
-import { directLocationShareTerms, dispatchLocationComposerReply, isNaturalCancelReply, ownsLocationTranscript, preserveLiveLocationMessages, sanitizeHistoricalLocationText, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
+import { directLocationShareTerms, dispatchLocationComposerReply, isNaturalCancelReply, isResumableWaitingLocationProposal, ownsLocationTranscript, preserveLiveLocationMessages, sanitizeHistoricalLocationText, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 import { buildNearbyCheckInHref } from "@/lib/one-location/check-in-navigation";
 import { warmLocationChatCache } from "@/lib/agent/location-chat-cache";
 import {
@@ -5323,9 +5323,7 @@ export function AgentChatWorkspace({
             locationQuestion: undefined,
             locationTextScope: scope,
             ...(next.locationReplyFor ||
-              (next.locationChatProposal?.action === "stop" &&
-                next.locationChatProposal?.stopAll &&
-                next.locationChatProposal?.autoExecute)
+              next.locationChatProposal?.autoExecute === true
               ? { text }
               : {}),
           };
@@ -16074,26 +16072,6 @@ export function AgentChatWorkspace({
       ? latestVisibleMessage?.id === message.id : areScheduledTasksAvailable();
   });
   const scheduleCard = actionCardOf(scheduleMessage, "schedule");
-  const isResumableWaitingLocationAction = (action: string | undefined) =>
-    Boolean(action) &&
-    ![
-      "stop",
-      "pause_updates",
-      "sos_stop",
-      "sos_test",
-      "emergency_share",
-      "check_in",
-      "nearby_check_in",
-      "checkout_nearby",
-      "view_self",
-      "sharing_history",
-      "forget_location_history",
-      "set_geofence",
-      "manage_geofences",
-      "block_location_peer",
-      "refer_location_share",
-      "stop_viewing",
-    ].includes(action!);
   const isUnsettledLatestLocationMessage = (message: AgentMessage) => {
     const prop = message.locationChatProposal;
     if (!prop || message.id !== latestLocationProposalMessageId) return false;
@@ -16105,7 +16083,7 @@ export function AgentChatWorkspace({
       return false;
     }
     if (message.receiptRedacted || prop.id === settledLocationReview) return false;
-    if (!isResumableWaitingLocationAction(prop.action)) return false;
+    if (!isResumableWaitingLocationProposal(prop)) return false;
     if (message.locationSettlement?.status) return false;
     if (isLocationProposalSettled(applicationOwnerId, prop.id)) return false;
     if (isLocationProposalDismissed(applicationOwnerId, prop.id)) return false;
@@ -20068,7 +20046,13 @@ export function AgentChatWorkspace({
                             "stop_viewing",
                             "withdraw_request",
                             "manage_circles",
+                            "manage_links",
+                            "public_links",
+                            "manage_settings",
+                            "sms_contacts",
+                            "invite_person",
                           ].includes(message.locationChatProposal.action) ||
+                          message.locationChatProposal.autoExecute === true ||
                           (message.locationChatProposal.action === "stop" && message.locationChatProposal.stopAll === true)
                         )
                       ) && !(locationConversation &&
