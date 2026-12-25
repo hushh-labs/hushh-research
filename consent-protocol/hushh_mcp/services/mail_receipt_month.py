@@ -93,7 +93,7 @@ _REFUND_MONEY = (
         r"|total\s+refund(?:ed)?)(?:&nbsp;|[\s:=-])*" + _MONEY
     ),
     re.compile(
-        _MONEY + r" (?i:(?:has been|have been|was|is being|is) refunded"
+        r"(?<![\d.,])" + _MONEY + r" (?i:(?:has been|have been|was|is being|is) refunded"
         r"|refund (?:is|was|has been) (?:complete|completed|issued|processed|sent))\b"
     ),
 )
@@ -105,7 +105,7 @@ _REFUND_DONE = re.compile(
 # The same, so plain that a word like "request" beside it does not matter.
 _MONEY_BACK = re.compile(
     r"\b(?:amount refunded|refunded on \w+|(?:was|been) refunded to"
-    r"|(?<!be )issued (?:the|a|your) (?:\S+ ){0,3}refund)\b",
+    r"|(?<!be )issued (?:the|a|your) (?:\S+ ){0,3}refund\b(?! (?:request|label)))\b",
     re.I,
 )
 # It says that no money came back. Nothing else in the email outweighs that.
@@ -113,10 +113,18 @@ _MONEY_BACK = re.compile(
 _NO_REFUND = re.compile(
     r"\b(?!\S+ be refunded)(?:not|never|cannot|unable to|\w+n['’]t)\s+(?:(?:yet|been|be|able|to|currently|actually)\s+){0,4}"
     r"(?:refund(?:ed)?\b|(?:issued?|processe?d?|approved?|made?|sen[dt]|completed?|grant(?:ed)?)\b"
-    r"[^.\n$€£₹¥]{0,40}\brefund)"
+    r"[^.\n$€£₹¥]{0,40}\brefund\b)"
     r"|\brefund\b(?:[^.\n]|\.\d){0,60}\b(?:not|never|\w+n['’]t)\s+(?:yet\s+)?(?:been\s+)?"
     r"(?:issued|processed|approved|made|sent|completed?|granted)\b"
-    r"|\bno refund\b",
+    r"|\bno refund\b(?![^.\n]{0,20} for\b)",
+    re.I,
+)
+# The money is not back yet, or may never be, whatever else the email says.
+_NOT_BACK_YET = re.compile(
+    r"\bdenied\b|\beligible\b|\bif approved\b|\bunder review\b|\bon hold\b|\bafter inspection\b"
+    r"|\b(?:once|when|after|until) we (?:receive|get|inspect)\b|\bwill (?:be |get )?refund"
+    r"|\brefund (?:\w+:? ){0,2}(?:pending|estimated|expected|failed|reversed|declined|rejected|refused|cancell?ed)\b"
+    r"|\b(?:pending|estimated|expected) refund\b|\bstore credit\b|\bstatus:?\s+(?:pending|failed|reversed|processing)\b",
     re.I,
 )
 # "If you don't see your refund in 10 days" follows a refund that was made.
@@ -134,7 +142,14 @@ _NOT_ONE_PURCHASE = re.compile(
 )
 # Somebody else paid the owner.
 _MONEY_IN = re.compile(r"\bdeposited to\b[^.]{0,20}\bbalance\b", re.I)
-_NOT_YET = re.compile(r"\b(?:we['’]ll|we will) charge\b|\bpayable (?:at|on|upon)\b", re.I)
+_NOT_YET = re.compile(
+    r"\b(?:we['’]ll|we will) charge\b|\bpayable (?:at|on|upon)\b"
+    r"|\bcharged? (?:\w+ ){0,5}(?:when|once|until) (?:\w+ ){0,3}(?:ship\w*|dispatch\w*|deliver\w*)\b"
+    r"|\bpayment (?:status:?\s+)?(?:is )?(?:pending|processing|outstanding)\b|\bpay(?:ment)? (?:in \d+ days|after|on collection)\b"
+    r"|\bto be paid (?:at|on|by|when|in)\b|\bno charge (?:has|was)\b|\bnot (?:yet )?been (?:charged|billed)\b(?! for)"
+    r"|\bcash on delivery\b|\bpayment method:? COD\b|\b(?:temporary|authori[sz]ation) hold\b",
+    re.I,
+)
 _ONE_OF_SEVERAL = re.compile(
     r"\b(?:shipment \d+ of \d+|partial shipment|partially shipped|part of your order)\b", re.I
 )
@@ -229,7 +244,7 @@ def _shop(name: str | None) -> str:
 def _refunded(evidence: dict[str, Any]) -> tuple[Decimal, str] | None:
     """The money the email says came back. A bare total may be that of the whole order."""
     text = _REFUND_HELP.sub("", f"{evidence['subject']}\n{evidence['email_body']}")
-    if _NO_REFUND.search(text):
+    if _NO_REFUND.search(text) or _NOT_BACK_YET.search(text):
         return None
     if not _MONEY_BACK.search(text) and (
         _NOT_REFUNDED.search(text) or not (_REFUNDED.search(text) or _REFUND_DONE.search(text))
@@ -297,7 +312,9 @@ def read_receipt(message: dict[str, Any]) -> Reading | None:
         )
 
     says_money = bool(_STATED_AMOUNT.search(f"{subject}\n{evidence['snippet']}\n{body}"))
-    if re.search(r"\brefund request\b", subject, re.I):
+    if re.search(r"\brefund request\b", subject, re.I) and not (
+        _MONEY_BACK.search(body) or _REFUNDED.search(body)
+    ):
         return None  # Asked for, not given.
     if re.search(r"\brefund\w*\b|^credit note\b", subject, re.I):
         if evidence["promotion"] or _ANSWER.match(subject) or not says_money:
@@ -399,9 +416,15 @@ def _same_shop(a: Reading, b: Reading) -> bool:
     one_is_service = _from_service(a) != _from_service(b)
     if not one_is_service or not short:
         return False
-    first = {re.sub(r"^the ", "", name).split()[0] for name in names}
+    # "Blue Fern Cafe" and "Blue Ocean Travel" share a first word. That is enough only in the same moment.
+    words = [re.sub(r"^the ", "", name).split()[:2] for name in names]
+    alike = words[0][:1] == words[1][:1] and (
+        words[0] == words[1]
+        or min(map(len, words)) == 1
+        or abs(a.at - b.at) <= _SAME_MOMENT_SECONDS
+    )
     told = a.by_service or b.by_service
-    return (len(short) >= 5 and long.startswith(short)) or (told and len(first) == 1)
+    return (len(short) >= 5 and long.startswith(short)) or (told and alike)
 
 
 def _same_sale(a: Reading, b: Reading) -> bool:
@@ -495,7 +518,10 @@ def _apart(a: Reading, b: Reading) -> bool:
 
 def _told_apart(a: Reading, b: Reading) -> bool:
     """Two receipts of one sender are two visits. Two senders can each tell of one payment."""
-    return _apart(a, b) or (a.document == b.document and (a.sender == b.sender or not a.shop))
+    return _apart(a, b) or (
+        a.document == b.document
+        and (a.sender == b.sender or not a.shop or abs(a.at - b.at) > _SAME_MOMENT_SECONDS)
+    )
 
 
 def _one_of_several(reading: Reading, twins: list[Reading], others: list[Reading]) -> bool:

@@ -1026,3 +1026,80 @@ def test_a_refund_policy_does_not_hide_a_refund_that_was_made(policy):
 def test_an_amount_that_is_only_a_later_charge_is_not_counted(subject, before):
     body = f"{before}Upcoming charge: $20.00 to your Visa on Feb 3."
     assert _sum(_mail(subject, "Notely", body))[0] == {}
+
+
+@pytest.mark.parametrize(
+    ("subject", "body"),
+    [
+        ("Your Notely plan", "Notely Pro\nRenewal date: Feb 3\nPayment method: Visa 1111\nPrice: $20.00"),
+        ("Your Notely plan", "On Feb 3 you'll be charged $20.00 to your Visa 1111."),
+        ("Welcome to Oak Gym", "Your card on file is Visa 1111.\nMonthly dues: $20.00"),
+        ("New lamp for you", "Buy with Visa: $20.00"),
+        ("Your statement", "Thanks, your last payment was received.\nNew balance: $20.00\nAutoPay with Visa 1111"),
+    ],
+)  # fmt: skip
+def test_a_card_beside_a_price_is_not_proof_of_payment(subject, body):
+    assert _sum(_mail(subject, "Notely", body))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Reply if you have questions\nPayment due at pickup",
+        "Let us know if you need help\nYour payment was declined",
+        "Payment status: Pending",
+        "Status\nPending",
+        "Your card was authorized for this amount.",
+        "We have authorized $20.00.",
+        "Your card hasn't yet been charged.",
+        "Your card will not be charged until we ship.",
+        "We charge your Visa 1111 when your order ships.",
+        "Payment scheduled Feb 3",
+        "Payment method: COD",
+        "Payment method: Invoice, net 30",
+        "A temporary hold of $20.00 was placed on Visa 1111",
+    ],
+)
+def test_an_order_that_is_not_paid_yet_is_not_counted(note):
+    body = f"Thank you for your order.\nOrder number: OL-88213\nTotal: $20.00\n{note}"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+
+
+def test_an_email_too_long_to_read_whole_is_not_counted_on_a_guess():
+    body = "Total $20.00\nVisa 1111 $20.00\n" + "Terms of sale apply. " * 900
+    body += "\nYour card will be charged when it ships."
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+
+
+BOUGHT_FOR_50 = ("Your receipt from Oak Lane", "Oak Lane", "Order number: OL-88213\nTotal: $50.00\nVisa 1111 $50.00")  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("net", "subject", "body"),
+    [
+        ("50.00", "About your refund", "If approved, you will be refunded on Feb 3. Refund amount: $20.00"),
+        ("50.00", "About your refund", "We issued a prepaid refund label. Refund amount: $20.00 once we receive it."),
+        ("50.00", "About your refund", "We issued your refund request number 8821. Refund amount: $20.00"),
+        ("50.00", "About your refund", "Your refund request for $20.00 was denied. Refund amount: $20.00"),
+        ("50.00", "About your refund", "Refund total: $20.00\nStatus: pending"),
+        ("30.00", "Your refund request was approved", "We have issued a refund of $20.00 to Visa 1111."),
+        ("30.00", "Your refund", "We've processed your refund of $20.00."),
+        ("30.00", "Your refund", "We have issued a refund of $20.00. We do not issue refunds for gift wrap."),
+        ("30.00", "Your refund", "We have issued a refund of $20.00. No refund is given for shipping."),
+    ],
+)  # fmt: skip
+def test_only_money_that_came_back_is_taken_off(net, subject, body):
+    assert _sum(_mail(*BOUGHT_FOR_50), _mail(subject, "Oak Lane", body, at=DAY))[0] == {"$": net}
+
+
+def test_two_senders_a_day_apart_are_two_purchases():
+    cafe = [
+        _mail("Your receipt", "Blue Fern Cafe", "Amount paid $4.50", sender=f"Blue Fern Cafe <hi@{at}>", at=n * DAY)
+        for n, at in enumerate(("bluefern.zz", "tillpost.zz"))
+    ]  # fmt: skip
+    assert _sum(*cafe)[0] == {"$": "9.00"}
+    gifts = [
+        _mail(f"Your receipt from {shop}", shop, "Total $20.00\nVisa 1111\nRecipient\nSam Lee", at=n * DAY)
+        for n, shop in enumerate(("Oak Lane", "Red Leaf"))
+    ]  # fmt: skip
+    assert _sum(*gifts)[0] == {"$": "40.00"}

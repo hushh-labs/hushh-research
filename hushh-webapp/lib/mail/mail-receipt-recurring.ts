@@ -36,16 +36,16 @@ const DAY = 86_400_000;
 /** A payment this many days late has probably been cancelled, so it is no longer listed. */
 const LATE_DAYS: Record<Cadence, number> = { weekly: 4, monthly: 15, quarterly: 30, yearly: 45 };
 
-/** "Notely, Inc." and "Notely" are one shop. So are Google Play and Google, which bill for the same plans. */
+/** "Notely, Inc." and "Notely" are one shop. */
 export const shopName = (shop: string) =>
-  shop.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\b(?:inc|llc|ltd|limited|corp|gmbh|pvt)\b/g, " ").replace(/\s+/g, " ").trim().replace(/^google play$/, "google").slice(0, 150);
+  shop.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\b(?:inc|llc|ltd|limited|corp|gmbh|pvt)\b/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
 
 const day = (row: PaidReceipt) => isoDate(new Date(row.received_at));
 const middle = (values: readonly number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
 
 /** Monthly with one receipt missing in the middle. Only for a price that never changed. */
 function missesOne(rows: readonly PaidReceipt[]): boolean {
-  if (rows.length < 3 || rows.some(({ money }) => money.minor !== rows[0]!.money.minor)) return false;
+  if (rows.length < 4 || rows.some(({ money }) => money.minor !== rows[0]!.money.minor)) return false;
   const gaps = rows.slice(1).map((row, index) => (Date.parse(row.received_at) - Date.parse(rows[index]!.received_at)) / DAY);
   const odd = gaps.filter((gap) => gap < 26 || gap > 35);
   return odd.length === 1 && odd[0]! >= 52 && odd[0]! <= 70;
@@ -86,6 +86,18 @@ function describe(rows: readonly PaidReceipt[], every: Cadence, key: string, now
 
 const urgency = ({ up, rise }: RecurringPayment) => (rise ? 2 : up ? 1 : 0);
 
+function plansOf(shop: string, paid: readonly PaidReceipt[], now: Date): RecurringPayment[] {
+  const all = [...paid].sort((a, b) => Date.parse(a.received_at) - Date.parse(b.received_at));
+  const every = rhythm(all, false);
+  if (every) return [describe(all, every, `pattern:${shop}`, now)].filter((one) => one !== null);
+  // One shop can hold several plans, or a plan beside ordinary purchases. Each plan keeps its own amount.
+  return [...new Set(all.map(({ money }) => money.minor))].flatMap((minor) => {
+    const same = all.filter((row, index) => row.money.minor === minor && all.findIndex((other) => other.money.minor === minor && day(other) === day(row)) === index);
+    const each = rhythm(same, true);
+    return (each && describe(same, each, `pattern:${shop}|${minor}`, now)) || [];
+  });
+}
+
 /** Every repeating payment in these receipts: what went up most over its usual first, then what is due soonest. */
 export function findRecurring({ rows }: Pick<ReceiptMonthTotal, "rows">, now: Date): RecurringPayment[] {
   const shops = new Map<string, PaidReceipt[]>();
@@ -95,22 +107,11 @@ export function findRecurring({ rows }: Pick<ReceiptMonthTotal, "rows">, now: Da
     const key = `${name}|${row.money.currency === "$" ? "USD" : row.money.currency}`;
     shops.set(key, [...(shops.get(key) ?? []), row as PaidReceipt]);
   }
-  const found: RecurringPayment[] = [];
+  const found = [...shops].flatMap(([shop, paid]) => plansOf(shop, paid, now));
+  // Google bills one plan as Google in one month and as Google Play in another.
   for (const [shop, paid] of shops) {
-    const all = paid.sort((a, b) => Date.parse(a.received_at) - Date.parse(b.received_at));
-    const every = rhythm(all, false);
-    if (every) {
-      const one = describe(all, every, `pattern:${shop}`, now);
-      if (one) found.push(one);
-      continue;
-    }
-    // One shop can hold several plans, or a plan beside ordinary purchases. Each plan keeps its own amount.
-    for (const minor of new Set(all.map(({ money }) => money.minor))) {
-      const same = all.filter((row, index) => row.money.minor === minor && all.findIndex((other) => other.money.minor === minor && day(other) === day(row)) === index);
-      const each = rhythm(same, true);
-      const one = each && describe(same, each, `pattern:${shop}|${minor}`, now);
-      if (one) found.push(one);
-    }
+    const play = shop.startsWith("google|") ? shops.get(shop.replace("google", "google play")) : null;
+    if (play && !found.some(({ shop: name }) => /^google( play)?$/.test(shopName(name)))) found.push(...plansOf(shop, [...paid, ...play], now));
   }
   return found.sort((a, b) => urgency(b) - urgency(a) || a.nextOn.localeCompare(b.nextOn) || a.shop.localeCompare(b.shop));
 }

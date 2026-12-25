@@ -128,9 +128,13 @@ _OWED = re.compile(
     r"\b(?:amount|balance|total|payment) due\b(?! date)(?!:? ?[$€£₹]? ?0(?:\.00)?(?![\d.,]))"
     r"|\bpay (?:on|at|when|later|by|the|in (?:store|person|cash|\d))\b|\bpay(?:able|ing)? (?:at|on|upon) \w+"
     r"|\bcash on\b|\bin cash\b|\bplease pay\b|\bunpaid\b|\bon hold\b|\bauthori[sz]ation hold\b"
-    r"|\b(?:payment|order|charge|transaction) (?:is )?pending\b|\bpending (?:payment|charge|order)\b"
+    r"|\b(?:payment|charge|transaction) (?:status:? )?(?:is )?(?:pending|processing|scheduled|outstanding)\b|\border (?:is )?pending\b|\bstatus:? pending\b|\bpending (?:payment|charge|order)\b"
     r"|\bawait\w* (?:your |for )?(?:\w+ )?(?:payment|transfer)\b|\bcomplete your (?:payment|order|purchase)\b"
-    r"|\bnot (?:yet )?(?:been )?(?:charged|paid)\b|n['’]t (?:be |been )?(?:yet )?charged\b"
+    r"|(?:\bnot|n['’]t) (?:(?:yet|be|been) ){0,2}(?:charged|billed|paid)\b|\bpre-?authori[sz]\w+"
+    r"|\b(?:was|is|been|have|we) authori[sz]ed (?:for|on|[$€£₹¥]|(?:this|the) amount)|\bcard (?:was|is|has been) authori[sz]ed\b"
+    r"|\bcharged? (?:\w+ ){0,5}(?:when|once|until) (?:\w+ ){0,3}(?:ship\w*|dispatch\w*|deliver\w*)\b"
+    r"|\bCOD\b|\bnet \d+\b|\b(?:temporary|authori[sz]ation) hold\b|\bpay(?:ment)? after\b|\bnew balance\b"
+    r"|\b(?:bank|wire) transfer\b[^!?]{0,80}\bwithin \d+\b"
     r"|\b(?:will|to) be (?:charged|debited)\b|\bestimated (?:total|amount|cost|price|fare)\b"
     r"|\binstal+ments?\b|\bscheduled (?:payment|for|on)\b|\bpayment is scheduled\b|\btrial\b|\bdeposit\b"
     r"|\byour (?:customer|buyer)\b|\b(?:sold an item|you(?:['’]ve)? sold|paid you|sent you|new order from)\b"
@@ -142,7 +146,7 @@ _OWED = re.compile(
 _NUMBERED = re.compile(
     r"\border\b[^.\d]{0,20}#[ :]?\w*\d{4,}|\border (?:(?:id|number):? ?#?\w*\d{4,}|\d{6,})", re.I
 )
-_IF = re.compile(r"\bif\b[^.]{0,200}", re.I)
+_IF = re.compile(r"\bif\b[^.\n]{0,200}", re.I)
 # The next charge of a plan says nothing about this one.
 _NEXT_CHARGE = re.compile(
     r"\b(?:recurring|subscription|renew\w*|starting)\b[^!?]{0,120}?\bwill be charged\b", re.I
@@ -256,8 +260,10 @@ def _paid_or_ordered(evidence: dict[str, Any], one: tuple[Decimal, str], flat: s
     # A card beside a later charge is how it will be paid, not that it was.
     ahead = _NEXT_CHARGE.search(flat) or _AHEAD.search(flat)
     so_far = _without_ahead(evidence["email_body"]) if ahead else flat
+    # A card beside a price may only be the card on file. Something has to say that it was paid.
     if _beside_payment(so_far, one) and (
-        not ahead
+        re.search(r"\bapproved amount\b", so_far, re.I)
+        or (not ahead and (_BOUGHT.search(subject) or _CONFIRMS.search(subject)))
         or _SETTLED.search(f"{subject} {so_far}")
         or _PAID_WORDS.search(f"{subject} {so_far}")
     ):
@@ -284,9 +290,10 @@ def stated_payment(evidence: dict[str, Any], total: dict[str, Any] | None) -> St
     """The payment an email states in one of these forms. The caller has ruled out refunds."""
     subject, body = evidence["subject"], evidence["email_body"]
     sender = evidence["from_name"] or ""
-    flat = _IF.sub("", " ".join(body.split()))
+    flat = " ".join(_IF.sub("", body).split())
     if (
         evidence["promotion"]
+        or evidence["body_truncated"]  # What was cut off may say that it is not paid yet.
         or _FORWARDED.search(subject)
         or _FORWARDED.search(body)
         or _FAILED.search(f"{subject}\n{flat}")

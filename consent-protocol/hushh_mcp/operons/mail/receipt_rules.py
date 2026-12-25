@@ -151,7 +151,7 @@ _FAILED = re.compile(
 _STILL_OWED = re.compile(r"\b(?:due|payable|balance)\b", re.I)
 _OVERDUE = re.compile(r"\b(?:overdue|past due)\b", re.I)
 _REFUNDED = re.compile(
-    r"\bwe(?:'ve|’ve| have)? (?:refunded|issued (?:you )?(?:a|your) (?:full |partial )?refund)\b"
+    r"\bwe(?:'ve|’ve| have)? (?:refunded|(?:issued|processed) (?:you )?(?:a|your) (?:full |partial )?refund)\b"
     r"|\b(?:has|have) been refunded\b"
     r"|\brefund (?:[^\n.]{0,40} )?(?:has been|was|is) (?:issued|processed|completed|complete|sent)\b",
     re.I,

@@ -62,12 +62,22 @@ describe("a payment with little to go on", () => {
   });
 });
 
+describe("Google and Google Play", () => {
+  it("are two plans, each under the name it was saved with, when each repeats by itself", () => {
+    const on = (shop: string, day: string) => ["09", "10", "11", "12"].map((month) => paid(shop, `2026-${month}-${day}`, 199));
+    expect(find(...on("Google", "05"), ...on("Google Play", "20")).map(({ key }) => key).sort())
+      .toEqual(["pattern:google play|USD", "pattern:google|USD"]);
+  });
+});
+
 describe("what is not a repeating payment", () => {
   it.each([
     ["two payments", monthly("Notely", [999, 999])],
     ["purchases on no rhythm", ["2026-09-01", "2026-09-19", "2026-11-30", "2026-12-04"].map((on) => paid("Oak Lane", on, 2500))],
     ["a weekly shop that costs something else each time", ["2026-12-01", "2026-12-08", "2026-12-15", "2026-12-22"].map((on, index) => paid("Green Basket", on, 5000 + index * 731))],
     ["amounts that have nothing in common", monthly("Oak Lane", [500, 18_900, 2400, 700])],
+    ["three visits with a longer wait", ["2026-09-20", "2026-10-20", "2026-12-20"].map((on) => paid("Oak Barber", on, 3000))],
+    ["three visits far apart", ["2026-10-01", "2026-11-25", "2026-12-22"].map((on) => paid("Red Cinema", on, 1500))],
     ["one that stopped", ["2026-06-12", "2026-07-12", "2026-08-12", "2026-09-12"].map((on) => paid("Old Gym", on, 3000))],
     ["refunds", monthly("Notely", [999, 999, 999]).map((row) => ({ ...row, refund: true, money: { currency: "USD", minor: -999 } }))],
     ["emails that do not say they were paid", monthly("Notely", [999, 999, 999]).map((row) => ({ ...row, not_counted: "amount" as const }))],
