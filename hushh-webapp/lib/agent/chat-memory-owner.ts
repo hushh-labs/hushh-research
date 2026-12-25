@@ -17,6 +17,7 @@ import {
 import { rewriteChatMemory } from "./chat-memory-rewrite";
 import { reportMemoryRemoval, startMemoryRemoval } from "./memory-removal-receipt";
 import { askToSaveMemory, showMemorySaved } from "./memory-save-receipt";
+import { createWikiProjectionQueue } from "@/lib/pkm/wiki-projection-queue";
 import { asksBeforeSavingMemory } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat, resolveMemoryFormatForSaving } from "@/lib/pkm/memory-format";
 import type { SharedFilesAccess } from "@/lib/files/shared/store";
@@ -618,6 +619,7 @@ export function ownerChatMemory(input: {
     });
   };
 
+  const projections = createWikiProjectionQueue(input.userId, getSession);
   const runtime = createChatMemoryRuntime({
     getSession,
     memoryFormat: () => resolveMemoryFormatForSaving(input.userId),
@@ -630,9 +632,11 @@ export function ownerChatMemory(input: {
     onV2Removal: (result) => reportMemoryRemoval(input.userId, result, current),
     askBeforeSaving: () => asksBeforeSavingMemory(input.userId),
     onV2Held: (change) => askToSaveMemory(change),
-    onV2Saved: async ({ previousMarkdown, markdown, changedPages, quietly }) => {
+    onV2Saved: async ({ previousMarkdown, markdown, changedPages, quietly, explicitChatSave, surface }) => {
       const session = getSession();
       if (!session) return;
+      // Forget reaches this same committed-save path. The removal callback only reports the result.
+      projections.saved({ previousMarkdown, markdown, changedPages, explicitChatSave, surface });
       const [{ syncStyleFromMemoryV2, clearCoreAgentMarkdownCache }, { clearAgentPkmContext }] = await Promise.all([
         import("@/lib/pkm/agent-core-markdown-files"),
         import("./agent-pkm-memory"),
@@ -776,6 +780,7 @@ export function ownerChatMemory(input: {
     runtime,
     readToken: input.readToken,
     dispose: () => {
+      projections.dispose();
       runtime.clear();
       entry.readToken = () => null;
       for (const cleanup of cleanups.splice(0)) cleanup();
@@ -783,6 +788,9 @@ export function ownerChatMemory(input: {
     },
   };
   active = entry;
+  void memoryFormat().then((format) => {
+    if (format === "v2" && current()) void projections.backfill();
+  });
   const invalidate = () => {
     if (!current()) entry.dispose();
   };

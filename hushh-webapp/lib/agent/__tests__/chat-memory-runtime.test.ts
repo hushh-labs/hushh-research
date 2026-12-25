@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ load: vi.fn(), replace: vi.fn(), read: vi.fn(), write: vi.fn(), version: vi.fn(), rewrite: vi.fn() }));
-vi.mock("@/lib/pkm/markdown-memory", () => ({ loadMarkdownMemory: mocks.load, replaceChatMarkdownMemory: mocks.replace }));
+vi.mock("@/lib/pkm/markdown-memory", () => ({ loadMarkdownMemory: mocks.load, replaceChatMarkdownMemory: mocks.replace,
+  subscribeMarkdownMemory: () => () => undefined, peekMarkdownMemory: () => null }));
 vi.mock("@/lib/services/secure-durable-resource-service", () => ({
   SecureDurableResourceService: { read: mocks.read, write: mocks.write, version: mocks.version },
   subscribeDurableOwnerReset: () => () => undefined,
@@ -527,8 +528,16 @@ describe("paged memory (Confidential Sandbox)", () => {
       expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({ quietly: true }));
     });
 
+    it("does not grant an implicit fact explicit projection authority on the fast path", async () => {
+      const { runtime, onV2Saved, say } = asking(adding(), false);
+      await say("a", "I prefer jasmine tea");
+      await runtime.trigger("remember");
+      await runtime.waitForCommit();
+      expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({ explicitChatSave: false }));
+    });
+
     it("keeps a pending preference out of an explicit save in the same batch", async () => {
-      const { runtime, held } = asking();
+      const { runtime, held, onV2Saved } = asking();
       await runtime.registerSnapshot({ conversationId: "chat", messages: [
         source("a", "I prefer jasmine tea"),
         source("b", "Remember that I play chess"),
@@ -537,6 +546,10 @@ describe("paged memory (Confidential Sandbox)", () => {
       expect(memory.markdown).toContain("I play chess");
       expect(memory.markdown).not.toContain("jasmine tea");
       expect(held).toHaveLength(1);
+      expect(onV2Saved).toHaveBeenCalledOnce();
+      expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({
+        explicitChatSave: true, markdown: memory.markdown,
+      }));
       expect(held[0]!.markdown).toContain("jasmine tea");
       held[0]!.answer(false);
       await runtime.waitForCommit();
@@ -557,7 +570,7 @@ describe("paged memory (Confidential Sandbox)", () => {
       await vi.waitFor(() => expect(memory.markdown).toBe(held[0]!.markdown));
       expect(memory.markdown).toContain("Owner detail a");
       expect(rewrite).toHaveBeenCalledOnce();
-      expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({ quietly: false }));
+      expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({ quietly: false, explicitChatSave: true }));
     });
 
     it("lets a declined change go for good", async () => {

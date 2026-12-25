@@ -231,6 +231,7 @@ export function createChatMemoryRuntime(deps: {
   onV2Dropped?: (reason: string) => void;
   /** After a validated v2 document is saved (style sync, cache refresh). */
   onV2Saved?: (input: { previousMarkdown: string; markdown: string; changedPages: readonly string[];
+    explicitChatSave?: boolean; surface?: "web" | "chat";
     /** Saved from chat without being asked about, and not a request to forget. */
     quietly?: boolean }) => Promise<void>;
   /** v2: the owner wants to see a change before it is saved. "Remember" and "forget" are already an answer. */
@@ -555,7 +556,7 @@ export function createChatMemoryRuntime(deps: {
       await assertCurrent();
       if (result.conflict) continue;
       if (!result.success) return { ok: false, reason: result.message ?? "save_failed" };
-      await deps.onV2Saved?.({ previousMarkdown: currentMarkdown, markdown, changedPages }).catch(() => undefined);
+      await deps.onV2Saved?.({ previousMarkdown: currentMarkdown, markdown, changedPages, surface: "web" }).catch(() => undefined);
       return { ok: true, changedPages, restoredPages };
     }
     return { ok: false, reason: "conflict" };
@@ -794,6 +795,10 @@ export function createChatMemoryRuntime(deps: {
       if (format === "v2") {
         if (markdownChanged && deps.onV2Saved) {
           await deps.onV2Saved({ previousMarkdown: currentMarkdown, markdown: nextMarkdown, changedPages,
+            surface: "chat",
+            // A fast consolidation trigger is not permission to project every fact.
+            explicitChatSave: !snapshot.messages.some(asksToForget) &&
+              (Boolean(agreed) || (snapshot.messages.length > 0 && snapshot.messages.every(asksExplicitly))),
             quietly: !agreed && !snapshot.messages.some(asksToForget) })
             .catch(() => undefined);
         }

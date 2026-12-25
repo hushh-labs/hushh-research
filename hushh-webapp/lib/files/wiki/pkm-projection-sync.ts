@@ -239,6 +239,7 @@ export async function classifyWikiClaimsForPkm(
   access: SharedFilesAccess,
   statements: readonly string[],
   signal?: AbortSignal,
+  options?: { requirePreparation: boolean },
 ): Promise<ClassifiedWikiClaimMapping[]> {
   access.check();
   const boundedStatements = statements
@@ -299,7 +300,8 @@ export async function classifyWikiClaimsForPkm(
     cards = Array.isArray(prepared.payload.preview_cards)
       ? prepared.payload.preview_cards
       : [];
-  } catch {
+  } catch (error) {
+    if (options?.requirePreparation) throw error;
     return [];
   }
 
@@ -385,6 +387,7 @@ export async function inspectPkmConflictsForProjection(
     jsonPath: string;
     statement: string;
     proposedValue?: unknown;
+    requireInspection?: boolean;
   },
 ): Promise<{
   conflict: SpecialistDisagreementMetadata | null;
@@ -400,7 +403,13 @@ export async function inspectPkmConflictsForProjection(
     domains: domainsToInspect,
     vaultKey: access.vaultKey,
     vaultOwnerToken: access.ownerToken,
-  }).catch(() => ({ snapshots: {} as Record<string, { data?: Record<string, unknown> }> }));
+  }).catch((error) => {
+    if (input.requireInspection) throw error;
+    return { snapshots: {} as Record<string, { data?: Record<string, unknown> }>, failedDomains: [] };
+  });
+  if (input.requireInspection && batch.failedDomains?.length) {
+    throw new Error("WIKI_PKM_INSPECTION_INCOMPLETE");
+  }
   const snapshots = batch.snapshots;
 
   const specialistSnapshot: Record<string, unknown> = {};
@@ -484,6 +493,7 @@ export async function materializeWikiReceiptToPkm(
     surface?: "chat" | "web";
     autoSaveEnabledAtIso?: string;
     sharingImpactOverride?: PkmMutationSharingImpact;
+    insertOnly?: boolean;
   },
 ): Promise<MaterializeProjectionOutcome> {
   access.check();
@@ -512,6 +522,7 @@ export async function materializeWikiReceiptToPkm(
       jsonPath,
       statement: item.statement,
       proposedValue: leafValue,
+      requireInspection: options.insertOnly,
     }),
     options.sharingImpactOverride
       ? Promise.resolve(options.sharingImpactOverride)
@@ -578,6 +589,7 @@ export async function materializeWikiReceiptToPkm(
       }
     },
     build: (context) => {
+      access.check();
       const nextDomainData = cloneRecord(context.currentDomainData || {});
       const existingConflict = detectExistingDomainConflict({
         claimStatement: item.statement,
@@ -613,6 +625,19 @@ export async function materializeWikiReceiptToPkm(
         };
       }
 
+      // Paged Markdown has no authority to adopt an existing value, even an
+      // identical one. Check the write-time snapshot again on every CAS retry.
+      if (options.insertOnly) {
+        let cursor: unknown = nextDomainData;
+        for (const segment of jsonPath.split(".")) {
+          if (!isPlainObject(cursor)) throw new Error("WIKI_PKM_CONFLICT:occupied_parent");
+          if (!Object.prototype.hasOwnProperty.call(cursor, segment)) break;
+          cursor = cursor[segment];
+        }
+        if (priorEntry || currentLeaf !== undefined) {
+          throw new Error("WIKI_PKM_CONFLICT:occupied_leaf");
+        }
+      }
       setValueAtJsonPath(nextDomainData, jsonPath, leafValue);
       prevLedger[jsonPath] = {
         receipt_id: item.receiptId,
@@ -637,6 +662,14 @@ export async function materializeWikiReceiptToPkm(
         previousManifest: context.currentManifest,
         wikiProjectionStates,
       });
+
+      if (options.insertOnly) {
+        // The registry creates this section private in the same transaction as
+        // the ciphertext. No public interval or follow-up switch mutation.
+        const descriptor = artifacts.manifest.paths.find((path) => path.json_path === jsonPath);
+        if (!descriptor) throw new Error("WIKI_PKM_MISSING_PROJECTION_PATH");
+        descriptor.source_agent = "one_paged_wiki";
+      }
 
       return {
         domainData: nextDomainData,
@@ -678,38 +711,46 @@ export async function materializeWikiReceiptToPkm(
 export async function retractStaleWikiProjectionsFromPkm(
   access: SharedFilesAccess,
   staledReceipts: readonly StaledWikiProjectionDescriptor[],
+  options?: { requireSharingImpact: boolean },
 ): Promise<{ allSucceeded: boolean; retractedPaths: string[] }> {
   access.check();
   if (staledReceipts.length === 0) {
     return { allSucceeded: true, retractedPaths: [] };
   }
 
-  const byDomain = new Map<string, StaledWikiProjectionDescriptor[]>();
+  const batches = new Map<string, StaledWikiProjectionDescriptor[]>();
   for (const item of staledReceipts) {
     if (!item.domain || !item.jsonPath || !item.receiptId) continue;
-    const list = byDomain.get(item.domain) ?? [];
+    const key = options?.requireSharingImpact
+      ? JSON.stringify([item.domain, item.jsonPath.split(".")[0]])
+      : item.domain;
+    const list = batches.get(key) ?? [];
     list.push(item);
-    byDomain.set(item.domain, list);
+    batches.set(key, list);
   }
 
   let allSucceeded = true;
   const retractedPaths: string[] = [];
 
-  for (const [domain, receipts] of byDomain.entries()) {
+  for (const receipts of batches.values()) {
+    const domain = receipts[0]!.domain;
     try {
       const firstTopScope = receipts[0]!.jsonPath.split(".")[0]!;
       const sharingImpact = await fetchProjectionSharingImpact(
         access,
         domain,
         firstTopScope,
-      ).catch(() => ({
-        activeRecipientCount: 0,
-        recipientLabels: [],
-        entersNextExportRevision: false,
-        summary: "",
-        affectedGrantIds: [],
-        affectedExportIds: [],
-      }));
+      ).catch((error) => {
+        if (options?.requireSharingImpact) throw error;
+        return {
+          activeRecipientCount: 0,
+          recipientLabels: [],
+          entersNextExportRevision: false,
+          summary: "",
+          affectedGrantIds: [],
+          affectedExportIds: [],
+        };
+      });
 
       const domainRetracted: string[] = [];
       const receiptSig = receipts
@@ -729,7 +770,7 @@ export async function retractStaleWikiProjectionsFromPkm(
           sharingImpactAcknowledged: true,
           sharingImpact,
         },
-        idempotencyScope: `wiki_forget:${domain}:${receiptSig}`.slice(0, 120),
+        idempotencyScope: `wiki_forget:${await sha256Hex(`${domain}:${receiptSig}`)}`,
         beforeEffect: async () => access.check(),
         mayPublish: () => {
           try {
@@ -780,10 +821,9 @@ export async function retractStaleWikiProjectionsFromPkm(
               }
             }
             delete ledger[rec.jsonPath];
-            staleStates[rec.jsonPath] = {
-              state: "stale",
-              receipt_id: rec.receiptId,
-            };
+            if (getValueAtJsonPath(nextDomainData, rec.jsonPath) === undefined) {
+              staleStates[rec.jsonPath] = { state: "stale", receipt_id: rec.receiptId };
+            }
             mutated = true;
           }
 

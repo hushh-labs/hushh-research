@@ -1374,6 +1374,9 @@ class PersonalKnowledgeModelService:
             )
             if materialized_leaf_count is None:
                 materialized_leaf_count = 0
+            # A new paged Wiki scope is discoverable to its owner only. Persisted
+            # owner choices are restored by _preserve_scope_registry_posture.
+            paged_wiki = any(path.source_agent == "one_paged_wiki" for path in matching)
             for descriptor in matching:
                 descriptor.scope_handle = handle
             entries.append(
@@ -1386,8 +1389,10 @@ class PersonalKnowledgeModelService:
                     scope_origin="dynamic",
                     scope_origin_code="d",
                     source_kind="manifest_branch",
-                    exposure_enabled=materialization_state not in non_requestable_states,
-                    visibility_posture="consent_required",
+                    exposure_enabled=(
+                        not paged_wiki and materialization_state not in non_requestable_states
+                    ),
+                    visibility_posture="private" if paged_wiki else "consent_required",
                     default_projection_ready=False,
                     summary_projection={
                         **self._scope_visibility_projection(normalized_path),

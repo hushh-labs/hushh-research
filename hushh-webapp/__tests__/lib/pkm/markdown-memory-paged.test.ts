@@ -31,6 +31,7 @@ import {
   asksBeforeSavingMemory, loadOlderNotesSource, peekMarkdownMemory, peekMemoryProvenance, replaceMarkdownMemoryDocument, setAskBeforeSavingMemory, stageMarkdownMemoryFacts,
 } from "@/lib/pkm/markdown-memory";
 import { emptyMemoryV2, parseMemoryV2, readMemoryV2Page, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
+import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { memoryClaimId, readMemoryV3 } from "@/lib/pkm/memory-v3";
 import { loadAgentPkmContext } from "@/lib/agent/agent-pkm-memory";
 import { saveMemoryPage } from "@/lib/pkm/agent-core-markdown-files";
@@ -53,6 +54,22 @@ describe("the index and settings beside the pages", () => {
   const index = () => readMemoryV3(store.data?._memory_v3)!;
   const save = async (markdown: string, revisionReason?: "undo" | "older_notes") => replaceMarkdownMemoryDocument({ ...session, markdown,
     expectedMarkdown: (await reload()).markdown, expectedPersisted: true, beforeEffect: async () => undefined, revisionReason });
+
+  it("refreshes after a concurrent cold load and coalesces forced readers", async () => {
+    const read = vi.mocked(PkmDomainResourceService.getStaleFirst);
+    store.data = paged(spliceMemoryV2Page(emptyMemoryV2(), "memory", "- Current"));
+    const cold = loadMarkdownMemory(session);
+    const refresh = () => loadMarkdownMemory({ ...session, forceRefresh: true });
+    const first = refresh();
+    const second = refresh();
+    expect(read).toHaveBeenCalledTimes(1);
+    await cold;
+    const [a, b] = await Promise.all([first, second]);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls[1]?.[0].forceRefresh).toBe(true);
+    expect(a?.markdown).toContain("- Current");
+    expect(b).toBe(a);
+  });
 
   it("follows every save without touching any older copy", async () => {
     const classic = { markdown: "# memory.md\n\n- Classic fact\n", identity_markdown: "- Name: Asha" };

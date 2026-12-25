@@ -123,7 +123,7 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       const vault = page.getByRole("tab", { name: "Vault & Secrets" });
       await expect(files).toHaveAttribute("aria-selected", "true");
       // The canonical 36px segmented strip, the same as every other tab strip.
-      const strip = page.getByRole("tablist", { name: "Memory sections" });
+      const strip = page.getByTestId("top-bar-route-extension").getByRole("tablist", { name: "Memory sections" });
       expect((await strip.boundingBox())!.height).toBeGreaterThanOrEqual(35.5);
       for (const tab of [files, vault]) await expectInsideViewport(page, tab);
       // The first screen is the owner's real memory: core files, then only the
@@ -192,17 +192,14 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
         node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight + 1)).toBe(true);
       await page.screenshot({ path: testInfo.outputPath(`3-saved-${device}-${theme}.png`) });
 
-      // Memory sharing is a named action in the top bar, never a menu with one item.
-      await expect(page.getByRole("button", { name: "Memory options" })).toHaveCount(0);
-      const sharing = page.getByTestId("fixture-top-bar").getByRole("button", { name: "Memory sharing" });
-      // Same 36px size as every other top-bar control, on one line.
-      expect((await sharing.boundingBox())!.height).toBeCloseTo(36, 0);
+      const sharing = strip.getByRole("tab", { name: "Sharing" });
       await expectInsideViewport(page, sharing);
       await sharing.click();
-      await expect(page.getByTestId("synthetic-more")).toBeVisible();
-      await expect(files).toHaveCount(0);
+      await expect(page.getByTestId("synthetic-sharing")).toBeVisible();
+      await expect(files).toHaveAttribute("aria-selected", "false");
+      await expect(page.getByTestId("memory-files-tab")).toHaveCount(0);
       await expectNoSidewaysScroll(page);
-      await page.screenshot({ path: testInfo.outputPath(`4-more-${device}-${theme}.png`), fullPage: true });
+      await page.screenshot({ path: testInfo.outputPath(`4-sharing-${device}-${theme}.png`), fullPage: true });
 
       // Vault & Secrets hosts the real Vault list under this one tab strip.
       await page.goto("http://localhost/one/pkm");
@@ -214,7 +211,7 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       }
       await expect(page.getByTestId("memory-files-tab")).toHaveCount(0);
       await expect(page.locator('[role="tablist"], [role="radiogroup"]')).toHaveCount(1);
-      await expect(page.getByRole("tab")).toHaveCount(2);
+      await expect(page.getByRole("tab")).toHaveCount(3);
       const search = page.getByTestId("vault-search-input");
       const [stripBox, searchBox, addBox] = await Promise.all([
         strip.boundingBox(), search.boundingBox(), page.getByTestId("vault-add-secret-button").boundingBox(),

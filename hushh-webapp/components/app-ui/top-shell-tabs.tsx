@@ -120,6 +120,7 @@ function TopShellTabsBody({
     tabSet.id === "public" ||
     tabSet.id === "wallet" ||
     tabSet.id === "vault" ||
+    tabSet.id === "memory" ||
     tabSet.id === "calendar" ||
     tabSet.id === "location" ||
     tabSet.id === "connect" ||
@@ -129,6 +130,7 @@ function TopShellTabsBody({
     tabSet.id === "ria" ||
     tabSet.id === "files" ||
     tabSet.id === "gmail-workspace";
+  const usesNarrowSpacing = tabSet.id === "connect-views" || tabSet.id === "memory";
   const usesCompactLabels = usesModuleSegmentedTabs && tabSet.tabs.length > 3 && tabSet.id !== "consent";
   const shouldResetScrollOnSelection = tabSet.id === "finance";
 
@@ -287,7 +289,7 @@ function TopShellTabsBody({
               //
               // Wallet joined 2026-12 and no longer has a wider rail of its own:
               // its shell, its top bar and this strip are all the agent column.
-              "min-h-11 h-auto w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+              "min-h-11 h-auto w-full max-w-[var(--app-workspace-content-width,calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard)))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
             : "h-full w-full",
         )}
         role="tablist"
@@ -319,7 +321,7 @@ function TopShellTabsBody({
                 usesModuleSegmentedTabs ? "min-h-11 h-auto self-center" : "h-full",
                 usesCompactLabels && "px-0.5 sm:px-3",
                 tabSet.id === "consent" && "px-0.5 sm:px-3",
-                tabSet.id === "connect-views" &&
+                usesNarrowSpacing &&
                   "px-1 tracking-[-0.01em] [--type-agent-tab-label-size:0.75rem] sm:px-3 sm:tracking-normal sm:[--type-agent-tab-label-size:0.875rem]",
                 (tabSet.id === "calendar" || tabSet.id === "gmail-workspace") && "px-1 sm:px-3",
               )}
@@ -366,10 +368,10 @@ function TopShellTabsBody({
                 data-ui-role="agent-tab-label"
                 className={cn(
                   "ui-text-agent-tab-label relative transition-colors duration-150",
-                  tabSet.id === "consent" ? "whitespace-normal overflow-visible text-center" : "truncate",
+                  (tabSet.id === "consent" || tabSet.id === "memory") ? "whitespace-normal overflow-visible text-center" : "truncate",
                   usesCompactLabels
                     ? "[--type-agent-tab-label-size:0.6875rem] min-[360px]:[--type-agent-tab-label-size:0.75rem] min-[400px]:[--type-agent-tab-label-size:0.875rem] sm:[--type-agent-tab-label-size:0.875rem]"
-                    : usesModuleSegmentedTabs && tabSet.id !== "connect-views"
+                    : usesModuleSegmentedTabs && !usesNarrowSpacing
                       ? "[--type-agent-tab-label-size:0.875rem]"
                       : undefined,
                   usesModuleSegmentedTabs
