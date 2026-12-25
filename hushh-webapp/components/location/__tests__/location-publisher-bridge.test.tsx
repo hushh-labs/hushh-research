@@ -413,6 +413,28 @@ describe("LocationPublisherBridge", () => {
     }
   });
 
+  it.each([
+    ["saves this device's answer for the owner", undefined, 1],
+    ["saves nothing during a read-only review", "read_only", 0],
+  ] as const)("permission sync %s", async (_name, reviewerMutationPolicy, saves) => {
+    const holder = mocks.settings as { settings: unknown };
+    const saved = holder.settings;
+    holder.settings = { sharing_consent_accepted_at: "2026-12-01T00:00:00Z", os_permission_reported: "granted" };
+    if (reviewerMutationPolicy) {
+      window.__HUSHH_NATIVE_TEST__ = { enabled: true, autoReviewerLogin: true, reviewerMutationPolicy };
+    }
+    try {
+      setSharing({ os: "denied", osPermission: "denied", effective: "blocked_by_os" } as never);
+      render(<LocationPublisherBridge />);
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      expect(mocks.settings.update).toHaveBeenCalledTimes(saves);
+      if (saves) expect(mocks.settings.update).toHaveBeenCalledWith({ osPermissionReported: "denied" });
+    } finally {
+      holder.settings = saved;
+      delete window.__HUSHH_NATIVE_TEST__;
+    }
+  });
+
   it("refuses request_os_permission without server-side consent and never prompts", async () => {
     mocks.getSetupProgress.mockResolvedValue({
       step: "intro",

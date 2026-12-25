@@ -55,6 +55,7 @@ import {
   useLocationSharingState,
   useOneLocationStateSnapshot,
 } from "@/lib/location/sharing-state";
+import { shouldSkipReviewerBackgroundWritesForAutomation } from "@/lib/testing/native-test";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { buildBackgroundShareSession } from "@/lib/one-location/background-share";
 import { syncBackgroundShare } from "@/lib/one-location/background-share-runtime";
@@ -322,7 +323,8 @@ export function LocationPublisherBridge({ pathname }: { pathname?: string | null
       !uid ||
       !vaultOwnerToken ||
       !serverConsentAcceptedAt ||
-      !serverOsPermission
+      !serverOsPermission ||
+      shouldSkipReviewerBackgroundWritesForAutomation()
     ) {
       return;
     }
