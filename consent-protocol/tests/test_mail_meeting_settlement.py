@@ -7,7 +7,9 @@ from types import SimpleNamespace
 import pytest
 
 from hushh_mcp.services import mail_meeting_settlement as settlement
+from hushh_mcp.services import pod_google_connections
 from hushh_mcp.services.calendar_read_runtime import invalidate_calendar_reads
+from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 from hushh_mcp.services.pod_custody_port import clear_pod_log_key_cache
 
 NOW = datetime(2026, 12, 24, 12, tzinfo=timezone.utc).timestamp()
@@ -239,11 +241,15 @@ def remembered(monkeypatch):
     async def grants(owner, mailbox):
         return held.grants
 
-    async def read(owner, accounts, sender, since):
+    async def read(owner, grants, sender, since):
         held.reads.append(sender)
         return [event()]
 
+    async def in_force(owner, grants):
+        return grants == held.grants
+
     monkeypatch.setattr(settlement, "_grants", grants)
+    monkeypatch.setattr(settlement, "_in_force", in_force)
     monkeypatch.setattr(settlement, "_read", read)
     settlement.forget()
     yield held
@@ -377,8 +383,6 @@ def test_every_streamed_frame_is_checked_and_the_stream_is_closed():
 
 
 def test_the_calendar_of_the_mailbox_is_read_for_that_person(monkeypatch):
-    from hushh_mcp.services import pod_google_connections
-
     reads = []
 
     class Grant:
@@ -426,3 +430,76 @@ def test_the_calendar_of_the_mailbox_is_read_for_that_person(monkeypatch):
 
     assert result["attention"] == []
     assert reads == [("work", "parth@example.com", "owner")]
+
+
+@pytest.fixture
+def reconnectable(monkeypatch):
+    """The real grant check and paged read, over a Calendar that can be reconnected."""
+    held = SimpleNamespace(grant="account-a", pages=[], during_first_page=None)
+
+    class Grant:
+        async def read_grant_binding(self, *, user_id, service):
+            return (user_id, service, held.grant)
+
+    class Connections:
+        def for_calendar_account(self, account_id):
+            return Grant()
+
+        async def calendar_accounts_status(self, *, user_id):
+            row = {"account_id": "default", "google_email": "owner@example.com", "connected": True}
+            return {"accounts": [row]}
+
+    class Calendar:
+        connections = Connections()
+
+        async def list_events(self, *, page_token=None, expected_binding=None, **_params):
+            if expected_binding not in (None, ("owner", "calendar", held.grant)):
+                raise GoogleConnectionError("Google Calendar connection changed")
+            held.pages.append((held.grant, page_token))
+            if held.during_first_page and page_token is None:
+                held.during_first_page()
+                return {"events": [], "next_page_token": "page-2"}
+            return {"events": [event()]}
+
+    monkeypatch.setattr(
+        pod_google_connections, "pod_calendar_service", lambda account_id="default": Calendar()
+    )
+    settlement.forget()
+    yield held
+    settlement.forget()
+
+
+def test_a_reconnect_between_frames_never_reuses_the_old_accounts_meetings(reconnectable):
+    async def read():
+        lookup = settlement.calendar_lookup("owner", "owner@example.com")
+
+        async def frame():
+            return (await settlement.settle(brief(request()), lookup, now=NOW))["attention"]
+
+        unchanged = [await frame(), await frame()]
+        reconnectable.grant = "account-b"
+        return unchanged, await frame(), await frame()
+
+    unchanged, changed, refreshed = asyncio.run(read())
+
+    assert unchanged == [[], []]
+    assert changed, "a meeting read before the reconnect must not close the request"
+    assert refreshed == []
+    # One read while the grant held, then one more under the new one.
+    assert reconnectable.pages == [("account-a", None), ("account-b", None)]
+
+
+def test_a_reconnect_during_a_read_keeps_the_request(reconnectable):
+    def reconnect():
+        reconnectable.grant = "account-b"
+
+    reconnectable.during_first_page = reconnect
+
+    async def read():
+        lookup = settlement.calendar_lookup("owner", "owner@example.com")
+        return await settlement.settle(brief(request()), lookup, now=NOW)
+
+    result = asyncio.run(read())
+
+    assert result["attention"], "the next page must not come from the new account"
+    assert reconnectable.pages == [("account-a", None)]

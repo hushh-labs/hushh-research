@@ -251,13 +251,28 @@ async def _grants(owner: str, mailbox: str) -> tuple[tuple[str, ...], ...]:
     return tuple(grants)
 
 
+async def _in_force(owner: str, grants: tuple[tuple[str, ...], ...]) -> bool:
+    """Whether each grant is still the one in force, so a reconnect since then shows."""
+    from hushh_mcp.services.pod_google_connections import pod_calendar_service
+
+    root = pod_calendar_service()
+    if root is None:
+        return False
+    for account_id, *binding in grants:
+        connection = root.connections.for_calendar_account(account_id)
+        held = await connection.read_grant_binding(user_id=owner, service="calendar")
+        if held != tuple(binding):
+            return False
+    return True
+
+
 async def _read(
-    owner: str, accounts: list[str], sender: str, since: datetime
+    owner: str, grants: tuple[tuple[str, ...], ...], sender: str, since: datetime
 ) -> list[dict[str, Any]]:
     from hushh_mcp.services.pod_google_connections import pod_calendar_service
 
     events: list[dict[str, Any]] = []
-    for account_id in accounts:
+    for account_id, *binding in grants:
         service = pod_calendar_service(account_id)
         cursor = None
         for _ in range(_MAX_PAGES):
@@ -268,6 +283,8 @@ async def _read(
                 max_results=250,
                 query=sender,
                 page_token=cursor,
+                # Every page from the grant this read is named by, or the read fails.
+                expected_binding=tuple(binding),
             )
             events.extend(page.get("events") or [])
             cursor = page.get("next_page_token")
@@ -277,13 +294,13 @@ async def _read(
 
 
 def calendar_lookup(owner: str, mailbox: str | None) -> Lookup:
-    """Reads for one brief, shared for a few minutes so reopening Mail asks Calendar nothing."""
+    """Reads for one brief, shared for a few minutes so reopening Mail lists no meetings again."""
     address = str(mailbox or "").strip().lower()
     asked: list[asyncio.Task] = []
 
     async def lookup(sender: str, since: datetime) -> list[dict[str, Any]]:
-        # Named by the grant in force now, so a reconnect or disconnect never reuses a read.
-        # Asked once for the whole brief: on some agents this is a call to the hub.
+        # Named by the grant asked for, so a reconnect or disconnect never reuses a read.
+        # Asked once for the whole brief, and again only after a grant has changed.
         if not asked:
             asked.append(asyncio.get_running_loop().create_task(_grants(owner, address)))
             asked[0].add_done_callback(_consume)
@@ -303,12 +320,18 @@ def calendar_lookup(owner: str, mailbox: str | None) -> Lookup:
             or kept[1].get_loop() is not loop
             or (kept[1].done() and (kept[1].cancelled() or kept[1].exception()))
         ):
-            task = loop.create_task(_read(owner, [grant[0] for grant in grants], sender, day))
+            task = loop.create_task(_read(owner, grants, sender, day))
             task.add_done_callback(_consume)
             kept = _seen[key] = (now, task)
             while len(_seen) > _CACHE_LIMIT:
                 _seen.popitem(last=False)
         # The read is not cancelled when this screen stops waiting: the next one finds it done.
-        return await asyncio.wait_for(asyncio.shield(kept[1]), WAIT_SECONDS)
+        events = await asyncio.wait_for(asyncio.shield(kept[1]), WAIT_SECONDS)
+        if await asyncio.wait_for(_in_force(owner, grants), WAIT_SECONDS):
+            return events
+        # Reconnected or disconnected since: these meetings are not this request's to close.
+        forget(owner)
+        asked.clear()
+        return []
 
     return lookup
