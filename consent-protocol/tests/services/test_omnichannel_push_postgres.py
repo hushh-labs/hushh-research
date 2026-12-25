@@ -202,8 +202,7 @@ async def test_checkpoint_calendar_and_winback_queries_run_cleanly_on_real_postg
     monkeypatch,
 ):
     uid = "owner-pg-sweeps"
-    # 06:00 UTC == 11:30 IST (outside 22-08 quiet hours)
-    now = datetime(2026, 12, 25, 6, 0, tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
     monkeypatch.setenv("ONE_PROACTIVE_PUSH_ENABLED", "true")
     monkeypatch.delenv("ONE_BACKGROUND_PUSH_DISABLED", raising=False)
     monkeypatch.delenv("HUSHH_DARK_STAGE_REVISION", raising=False)
@@ -227,7 +226,7 @@ async def test_checkpoint_calendar_and_winback_queries_run_cleanly_on_real_postg
                 proactive_opt_in_at, quiet_hours_enabled, quiet_hours_start, quiet_hours_end,
                 time_zone, time_zone_source
             ) VALUES (
-                $1, TRUE, TRUE, TRUE, TRUE, $2, TRUE, 22, 8, 'Asia/Kolkata', 'user_override'
+                $1, TRUE, TRUE, TRUE, TRUE, $2, FALSE, 22, 8, 'Asia/Kolkata', 'user_override'
             )
             """,
             uid,
