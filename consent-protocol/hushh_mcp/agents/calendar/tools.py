@@ -4181,7 +4181,9 @@ async def _blocking_events_for_openings(
                 calendar_id=cal_id,
                 **({"expected_binding": expected_binding} if expected_binding else {}),
             )
-        except Exception:  # noqa: BLE001 - best-effort conflict naming must never break slot search
+        except Exception as exc:  # noqa: BLE001 - best-effort conflict naming must never break slot search
+            if getattr(exc, "status_code", None) in {401, 429}:
+                break  # Google refused the owner, not this calendar: the rest would only add load.
             continue
         events = page.get("events") if isinstance(page, dict) else None
         if not isinstance(events, list):
