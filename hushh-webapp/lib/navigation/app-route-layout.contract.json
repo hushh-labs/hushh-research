@@ -2184,43 +2184,33 @@
   },
   {
     "route": "/one/pkm/recent",
-    "mode": "standard",
-    "inlineMeasure": "bottom-chrome",
-    "shellVerification": {
-      "file": "components/profile/pkm-settings-shell.tsx",
-      "includes": [
-        "AppPageShell",
-        "AppPageHeaderRegion",
-        "AppPageContentRegion",
-        "PageHeader",
-        "SurfaceStack"
-      ]
-    },
+    "mode": "redirect",
+    "exemptionReason": "Compatibility-only redirect to the canonical Memory workspace; no separate Recently learned screen.",
     "voicePlaybook": {
-      "playbookId": "route.one.pkm.recent",
-      "purpose": "Help the person browse the latest memories One has kept, through its generated controls.",
-      "screen": "pkm_recent",
-      "entryCue": "You can say \u201cOpen Memory\u201d to return to the Memory home from this list.",
-      "proactivity": "on_entry",
-      "primaryActionId": "route.one_pkm",
-      "happyPathActionIds": [
-        "route.one_pkm"
-      ],
+      "playbookId": "route.one.pkm.recent.compatibility",
+      "purpose": "Compatibility-only redirect to the canonical Memory workspace; no separate Recently learned screen.",
+      "screen": "pkm",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
       "requiredInputs": [],
       "recoveries": {
-        "blocked": "Explain the current guard and retain the goal.",
+        "blocked": "Explain that the legacy link is no longer an active workspace and retain the goal.",
         "cancelled": "Respect the cancellation and retain a safe next step.",
-        "failed": "Acknowledge the failure without claiming completion.",
+        "failed": "Acknowledge the redirect failure without claiming completion.",
         "timeout": "Retain the goal and offer one safe retry.",
-        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "callbackError": "Return to the verified root Chat route without claiming success.",
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
-      "completionBoundary": "Completion is shown only after the correlated browser settlement succeeds.",
-      "nextRoute": "/one/pkm/recent",
+      "completionBoundary": "The redirect completes after Memory opens.",
+      "nextRoute": "/one/pkm",
       "returnPolicy": "stay",
-      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+      "outOfScopeBehavior": "Use the canonical Memory controls."
     },
     "backVerification": {
+      "kind": "redirect",
+      "reason": "Compatibility-only redirect to the canonical Memory workspace; no separate Recently learned screen.",
       "cases": [
         {
           "href": "/one/pkm/recent",
@@ -2230,8 +2220,7 @@
             "transitionMode": "full"
           }
         }
-      ],
-      "kind": "parent"
+      ]
     }
   },
   {
