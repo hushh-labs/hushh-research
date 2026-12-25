@@ -250,7 +250,7 @@ describe("memory edits on the one paged memory.md", () => {
     await saveMemoryEdit(session, [{ kind: "remove", before: "Works at Acme" }, { kind: "remove", before: "Preferred name: Asha" }]);
     expect(body("career")).toBeNull();
     expect(body("identity")).toBe("# identity.md");
-    expect(store.markdown.match(/<!-- PAGE:/g)).toHaveLength(3);
+    expect(store.markdown.match(/<!-- PAGE:/g)).toHaveLength(4);
   });
 
   it("puts back a page the model lost without being asked", async () => {

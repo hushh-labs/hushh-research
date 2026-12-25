@@ -411,7 +411,7 @@ consumed by Feed; unrelated response fields do not create extra Feed controls.
 | Pending discovery | GET `/api/consent/center/summary?mode=consents`,F | `{user_id,actor,mode,counts:{pending,active,previous}}`; pending count enables slice/overflow. |
 | Needs you consent | GET `/api/consent/center/list?mode=consents&surface=pending&page=1&limit=20`,F | `{user_id,actor,mode,surface,query,page,limit,total,has_more,items}`→pending rows. |
 | Received documents | Same list pending default received,limit100 | Setup discovery and passive progress independent of ordinary pending count; ordinary incoming decisions are built from the limit20 consent slice. |
-| Sent documents | Same list pending,`request_view=sent`,limit100 | Payment/deadline/progress. UI route query is `requestView`, API is `request_view`. |
+| Sent | Same list pending,`request_view=sent`,limit100 | Payment/deadline/progress. UI route query is `requestView`, API is `request_view`. |
 | Active document work | Same list `surface=active`,limit100 | Active automated work, not a promise already shared. |
 | Incoming connection | GET `/api/one/connections/requests?direction=incoming`,F | `{items:[{id,requesterUserId,addresseeUserId,status,message,counterpartUserId,counterpartDisplayName,counterpartPhotoUrl,scopes}]}`→relationship row; no arrival timestamp supplied in this shape. |
 | Location/Circle/SMS | GET `/api/one/location/state`,V | `requests,circleMemberInvites,receivedGrants`→review/decision/live/ended rows. SMS consumes id,recipientUserId,ownerUserId,shareKind,status,ownerDisplayName,ownerPhotoUrl,createdAt,recipientClearedAt; server-status force-refresh every10s while live. No separate per-row fetch. |

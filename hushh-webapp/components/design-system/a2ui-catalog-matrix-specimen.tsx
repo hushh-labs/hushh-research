@@ -1108,8 +1108,10 @@ export function A2uiCatalogMatrixSpecimen({
       </div>
 
       <SegmentedTabs
+        variant="filter"
         value={activeTab}
         ariaLabel="Morphy-One A2UI catalog views"
+        className="overscroll-x-contain pb-1 [&_button]:h-11 [&_button]:min-h-11 [&_button]:shrink-0 [&_button]:whitespace-nowrap [&_button]:px-3.5 sm:[&_button]:h-9 sm:[&_button]:min-h-9 [&_button>span]:text-one-action"
         options={[
           { value: "journeys", label: "3 Golden Journeys" },
           { value: "inputs", label: "Inputs & Secrets" },
@@ -1181,7 +1183,7 @@ export function A2uiCatalogMatrixSpecimen({
       {bridgeSnapshot ? (
         <div
           data-testid="a2ui-bridge-inspector"
-          className="space-y-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] p-3 text-xs"
+          className="space-y-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] p-3 text-one-caption"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-foreground">
@@ -1198,14 +1200,24 @@ export function A2uiCatalogMatrixSpecimen({
           {bridgeResult ? (
             <div
               data-testid="a2ui-bridge-result"
-              className="rounded-lg border border-[color:var(--app-card-border-standard)] bg-background/60 px-2.5 py-2 font-mono text-[11px] text-foreground"
+              className="rounded-lg border border-[color:var(--app-card-border-standard)] bg-background/60 px-2.5 py-2 font-mono text-foreground"
+              style={{
+                fontSize: "var(--one-type-caption-size)",
+                lineHeight: "var(--one-type-caption-line)",
+              }}
             >
               {bridgeResult.results
                 .map((r) => `${r.ref} -> ${r.status}${r.reason ? ` (${r.reason})` : ""}`)
                 .join(" | ")}
             </div>
           ) : null}
-          <pre className="max-h-40 overflow-auto rounded-lg border border-[color:var(--app-card-border-standard)] bg-background/60 p-2 font-mono text-[11px] text-muted-foreground">
+          <pre
+            className="max-h-40 overflow-auto rounded-lg border border-[color:var(--app-card-border-standard)] bg-background/60 p-2 font-mono text-muted-foreground"
+            style={{
+              fontSize: "var(--one-type-caption-size)",
+              lineHeight: "var(--one-type-caption-line)",
+            }}
+          >
             {JSON.stringify(bridgeSnapshot, null, 2)}
           </pre>
         </div>

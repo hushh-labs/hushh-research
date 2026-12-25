@@ -142,6 +142,7 @@ from hushh_mcp.one_adk.agui_turn_timing import (
     timed_one_before_agent,
     timed_one_before_model,
 )
+from hushh_mcp.one_adk.card_answer import answer_waiting_card
 from hushh_mcp.one_adk.connector_continuation import record_hidden_continuation_turn
 from hushh_mcp.one_adk.consent_continuation import (
     block_tools_during_consent_answer,
@@ -175,6 +176,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
 from hushh_mcp.one_adk.feed_attention import (
     block_tools_during_feed_attention,
 )
+from hushh_mcp.one_adk.file_offer import offer_file_download
 from hushh_mcp.one_adk.finance_chat_cards import (
     STATE_PORTFOLIO_SWITCH_ENABLED as STATE_PORTFOLIO_SWITCH_ENABLED,
 )
@@ -1883,7 +1885,7 @@ async def open_gmail_email_draft(
         resolve_send_at,
     )
 
-    resolved_to = str(to or "").strip()
+    resolved_to, own_address = str(to or "").strip(), ""
     if to_self and not resolved_to:
         owner_addr = resolve_owner_gmail_address(user_id)
         if not owner_addr:
@@ -1891,7 +1893,7 @@ async def open_gmail_email_draft(
                 "status": "connect_required",
                 "message": "Connect your Gmail account before emailing yourself.",
             }
-        resolved_to = owner_addr
+        resolved_to = own_address = owner_addr
 
     action_mode = str(primary_action or "send").strip().lower()
     if action_mode not in {"send", "save_draft", "schedule"}:
@@ -1916,7 +1918,7 @@ async def open_gmail_email_draft(
     refusal = draft_field_refusal(fields, drive_file_id)
     if refusal is not None:
         return refusal
-    envelope = await resolve_draft(user_id, fields, tool_context)
+    envelope = await resolve_draft(user_id, fields, tool_context, own_address=own_address)
     if envelope.get("status") != "ok":
         # Ambiguous, unknown or address-less people, and names an older app can't
         # show, park no directive: One asks one question or looks the address up.
@@ -2683,7 +2685,7 @@ def _one_roster_tools(
     from hushh_mcp.one_adk.memory_tool_schema import memory_recall_tools
 
     if single_memory:
-        # The whole memory.md arrives with the message; there is nothing to recall.
+        # The one memory.md has its own page lookup, below.
         memory_available = False
     memory_tools = memory_recall_tools(memory_available)
 
@@ -2793,6 +2795,7 @@ def _one_roster_tools(
         get_current_time,
         get_my_location,
         suggest_follow_ups,
+        offer_file_download,
         react_to_message,
     ]
     if pod_mode():
@@ -2889,6 +2892,10 @@ def _one_roster_tools(
                 review_pod_schedule_control,
             )
         )
+    if single_memory:
+        from hushh_mcp.one_adk.memory_page_tools import memory_page_tools
+
+        tools.extend(memory_page_tools())
     if pod_mode() and os.getenv("POD_FILES_ENABLED", "").lower() in {"1", "true"}:
         from hushh_mcp.one_adk.files_agent import build_files_agent
         from hushh_mcp.one_adk.wiki_recall_tools import pod_wiki_recall_tools
@@ -3100,7 +3107,7 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
             return None
         return {"status": "blocked", "reason": "connector_read_complete"}
     follow_ups = getattr(tool, "func", None) is suggest_follow_ups
-    reaction = getattr(tool, "func", None) is react_to_message
+    reaction = getattr(tool, "func", None) in (react_to_message, offer_file_download)
     if getattr(tool_context, "invocation_id", None) in (
         tool_context.state.get(STATE_RECEIPT_PRIVATE) or []
     ):
@@ -3244,6 +3251,8 @@ def build_one_text_agent(
         # Consent is checked per turn and redacted per model call (C3).
         before_agent_callback=[
             timed_one_before_agent,
+            # The owner's own words may answer the card on screen. Returns at once with no card.
+            answer_waiting_card,
             # Before the instruction is built: the prompt and the toolsets must
             # agree on which apps are connected (workspace_toolsets.py).
             settle_pod_workspace_providers,

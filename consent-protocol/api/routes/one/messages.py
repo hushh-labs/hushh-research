@@ -28,6 +28,7 @@ from hushh_mcp.services.direct_messages_service import (
     DirectMessagesError,
     DirectMessagesService,
 )
+from hushh_mcp.services.message_safety import MessageSafetyAction, ReportDeliveryError
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +274,26 @@ async def send_direct_message(
             ),
         )
     except Exception as exc:  # noqa: BLE001
+        raise _handle(exc) from exc
+
+
+@router.post("/conversations/{conversation_id}/safety")
+@limiter.limit("10/minute")
+async def direct_message_safety(
+    request: Request,
+    response: Response,
+    conversation_id: UUID,
+    payload: MessageSafetyAction,
+    firebase_uid: str = Depends(_send_owner),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await run_in_threadpool(
+            _service().message_safety, firebase_uid, str(conversation_id), payload
+        )
+    except ReportDeliveryError as exc:
+        raise HTTPException(504 if exc.uncertain else 503, detail=str(exc)) from None
+    except Exception as exc:
         raise _handle(exc) from exc
 
 

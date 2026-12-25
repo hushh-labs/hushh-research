@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MessageSafetyService } from "@/lib/services/message-safety-service";
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { toast } from "sonner";
 
 import {
@@ -485,6 +486,7 @@ describe("DirectMessagesPage", () => {
     fireEvent.click(filter);
     const list = screen.getByRole("navigation", { name: "Conversation list" });
     const row = await within(list).findByRole("group", { name: "Ankit Kumar Singh chat" });
+    expect(within(row).queryByLabelText("Favorite chat")).not.toBeInTheDocument();
     fireEvent.keyDown(within(row).getByRole("button", { name: "Chat options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from favorites" }));
     expect(await within(list).findByText("No favorites yet")).toBeVisible();
@@ -505,6 +507,28 @@ describe("DirectMessagesPage", () => {
     expect(mocks.deleteConversation).not.toHaveBeenCalled();
   });
 
+  it.each(["report", "block"] as const)("submits a received DM %s for the open chat", async action => {
+    const submit = vi.spyOn(MessageSafetyService, "submit").mockResolvedValue(undefined);
+    onTestFinished(() => { submit.mockRestore(); });
+    const history = { conversation: mocks.conversation, items: [visibleMessage], canSend: true, nextBefore: null };
+    mocks.getConversationMessages.mockResolvedValue(history);
+    renderConnectionThread();
+    fireEvent.contextMenu(await screen.findByText(visibleMessage.content));
+    fireEvent.click(await screen.findByRole("menuitem", { name: action === "report" ? "Report message" : "Block user" }));
+    expect(submit).not.toHaveBeenCalled();
+    const reads = mocks.getConversationMessages.mock.calls.length;
+    if (action === "block") mocks.getConversationMessages.mockResolvedValue({ ...history, canSend: false });
+    fireEvent.click(await screen.findByRole("button", { name: action === "report" ? "Submit report" : "Block" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({
+      kind: "direct", threadId: visibleMessage.conversationId, messageId: visibleMessage.id,
+      action, token: "test-token", ...(action === "report" ? { reason: "spam" } : {}),
+    }));
+    if (action === "block") {
+      await waitFor(() => expect(mocks.getConversationMessages.mock.calls.length).toBeGreaterThan(reads));
+      expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toBeDisabled();
+    }
+  });
+
   it("keeps message info current through receipt refresh and hides it when the row is removed", async () => {
     mocks.liveMessageEvents = true;
     let stream!: ReadableStreamDefaultController<Uint8Array>;
@@ -513,6 +537,8 @@ describe("DirectMessagesPage", () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [outgoing], canSend: true, nextBefore: null });
     renderConnectionThread();
     fireEvent.contextMenu(await screen.findByText(outgoing.content));
+    expect(screen.queryByRole("menuitem", { name: "Report message" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Block user" })).toBeNull();
     fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
     const dialog = screen.getByRole("dialog", { name: "Message info" });
     expect(dialog).toHaveTextContent("Awaiting receipt");
@@ -2707,6 +2733,20 @@ describe("DirectMessagesPage", () => {
     expect(timestamp).toBeInTheDocument();
     expect(timestamp).toBeVisible();
     expect(timestamp?.parentElement?.parentElement).toContainElement(screen.getByLabelText("Sent"));
+  });
+
+  it.each(["answer-request", "info-request", "wallet-request", "location-share"])("omits Edit from %s message actions", async tag => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation,
+      items: [{ id: "read-only-card", conversationId: "conversation-1", senderIsViewer: true,
+        content: `[${tag}:11111111-2222-4333-8444-555555555555]`, createdAt: "2026-12-24T10:00:00Z", readAt: null }],
+      canSend: true, disconnectedNotice: null, nextBefore: null });
+    renderConnectionThread();
+    await screen.findByRole("article");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByRole("menuitem", { name: "Edit", exact: true })).not.toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Reply", exact: true })).toBeVisible();
+    expect(mocks.editMessage).not.toHaveBeenCalled();
   });
 
   it("keeps People message actions aligned with Circle quick and expanded reactions", async () => {

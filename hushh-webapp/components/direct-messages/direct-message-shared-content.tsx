@@ -67,6 +67,17 @@ export function directMessagePlainText(content: string): string | null {
   return content;
 }
 
+/** Structured cards and document attachments are managed by their own owner, not the message editor. */
+export function canEditDirectMessage(message: {
+  senderIsViewer: boolean;
+  content: string;
+  deletedForEveryoneAt?: string | null;
+  attachment?: { kind: string; mimeType: string } | null;
+}): boolean {
+  const document = message.attachment?.kind === "document" && !message.attachment.mimeType?.startsWith("audio/");
+  return message.senderIsViewer && !message.deletedForEveryoneAt && !document && directMessagePlainText(message.content) !== null;
+}
+
 /** React text nodes keep message content inert even when a search contains HTML or regex characters. */
 export function MessageSearchText({ text, query = "", className }: { text: string; query?: string; className?: string }) {
   const ranges = messageSearchRanges(text, query);

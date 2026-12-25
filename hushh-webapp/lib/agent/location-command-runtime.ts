@@ -384,7 +384,7 @@ export class LocationCommandRuntime {
 
   async submit(
     transcript: string,
-    requestId = crypto.randomUUID(),
+    requestId: string = crypto.randomUUID(),
     accepted?: () => void,
     typedAction?: LocationCommandPlan["steps"][number],
     chosenResourceId?: string,

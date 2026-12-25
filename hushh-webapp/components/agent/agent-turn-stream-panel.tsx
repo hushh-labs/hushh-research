@@ -229,6 +229,7 @@ const CALENDAR_TOOLS: ReadonlySet<string> = new Set([
 const HIDDEN_BADGE_TOOLS: ReadonlySet<string> = new Set([
   "adk_request_confirmation",
   "suggest_follow_ups",
+  "offer_file_download",
   "react_to_message",
   "connected_tool",
 ]);
@@ -646,17 +647,32 @@ export function AgentTurnStreamPanel({
 
   // Deduplicate live nativeSurfaces against structuredExperiences (by surfaceId and
   // by surfaceKind+provider signature) so auto-projected + explicit A2UI cards never double-mount.
+  const normalizeProvider = (raw: unknown): string => {
+    if (typeof raw !== "string") return "";
+    const trimmed = raw.trim().toLowerCase();
+    if (trimmed === "google_calendar") return "calendar";
+    if (trimmed === "google_mail") return "gmail";
+    if (trimmed === "google_drive") return "drive";
+    if (trimmed === "google_contacts") return "contacts";
+    return trimmed;
+  };
   const experienceSurfaceIds = new Set<string>();
   const experienceSurfaceSignatures = new Set<string>();
+  const seenConnectorSetupProviders = new Set<string>();
   for (const { experience } of experienceItems) {
+    if (experience.type === "one.workspace_connector_setup.v1") {
+      const prov = normalizeProvider(experience.provider);
+      if (prov) {
+        seenConnectorSetupProviders.add(prov);
+        experienceSurfaceSignatures.add(`connector_status:${prov}:::`);
+      }
+    }
     if (experience.type === "one.a2ui_surface.v1") {
       experienceSurfaceIds.add(experience.surfaceId);
       const kind = typeof experience.surface.dataModel?.surfaceKind === "string"
         ? experience.surface.dataModel.surfaceKind
         : "";
-      const prov = typeof experience.surface.dataModel?.provider === "string"
-        ? experience.surface.dataModel.provider
-        : "";
+      const prov = normalizeProvider(experience.surface.dataModel?.provider);
       const ticker = typeof experience.surface.dataModel?.ticker === "string"
         ? experience.surface.dataModel.ticker.trim().toUpperCase()
         : "";
@@ -691,9 +707,10 @@ export function AgentTurnStreamPanel({
             return false;
           }
         }
-        const prov = typeof surface.dataModel?.provider === "string"
-          ? surface.dataModel.provider
-          : "";
+        const prov = normalizeProvider(surface.dataModel?.provider);
+        if (kind === "connector_status" && prov && seenConnectorSetupProviders.has(prov)) {
+          return false;
+        }
         const ticker = typeof surface.dataModel?.ticker === "string"
           ? surface.dataModel.ticker.trim().toUpperCase()
           : "";

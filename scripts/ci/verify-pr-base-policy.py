@@ -8,6 +8,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -79,6 +81,128 @@ URGENT_UAT_HOTFIX_PREFIXES: tuple[str, ...] = (
     "uat-hotfix/",
     "fix/uat-hotfix-",
 )
+
+# Branches that claim to carry reviewed Dev work into UAT. The name alone proves
+# nothing, so their commits are checked against Dev as well.
+UAT_PROMOTION_PREFIXES: tuple[str, ...] = (
+    "train/",
+    "release/",
+    "ops/promote-dev-to-uat",
+    "promote/dev-to-uat",
+)
+RELEASE_VERSION_FILE = "config/release-version.json"
+# Written by `./bin/hushh release bump` (sync_versions in release_version_control.py).
+RELEASE_VERSION_SURFACES = frozenset({
+    "consent-protocol/pyproject.toml",
+    "consent-protocol/uv.lock",
+    "deploy/pod-release.json",
+    "hushh-webapp/android/app/build.gradle",
+    "hushh-webapp/ios/App/App.xcodeproj/project.pbxproj",
+    "hushh-webapp/package-lock.json",
+    "hushh-webapp/package.json",
+    "hushh-webapp/packages/morphy/package.json",
+})
+# Rebuilt from source on a train. Governance regenerates and compares them.
+GENERATED_CONTRACTS = frozenset({
+    "consent-protocol/contracts/kai/one-capability-graph.v1.json",
+    "contracts/architecture/runtime-topology-index.v1.json",
+    "contracts/kai/one-capability-graph.v1.json",
+    "hushh-webapp/contracts/kai/one-capability-graph.v1.json",
+    "hushh-webapp/lib/generated/one-location-workflow-card-catalog.v1.ts",
+})
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, errors="surrogateescape"
+    ).stdout
+
+
+def _blob(repo: Path, commit: str, path: str) -> str:
+    """Mode and object id of a path, or empty when the commit does not have it."""
+    return _git(repo, "ls-tree", commit, "--", f":(top,literal){path}").split("\t", 1)[0]
+
+
+def _release_values(repo: Path, commit: str) -> tuple[str, str]:
+    config = json.loads(_git(repo, "show", f"{commit}:{RELEASE_VERSION_FILE}"))
+    year, month, sequence = (int(part) for part in config["version"].split("."))
+    slot = int(config.get("android_resubmit_slot") or 0)
+    return config["version"], str(year * 10_000_000 + month * 100_000 + sequence * 10 + slot)
+
+
+def _only_version_changed(repo: Path, parent: str, commit: str, path: str) -> bool:
+    """A manifest also pins dependencies, so only the release number may move."""
+    if path == RELEASE_VERSION_FILE:
+        return True
+    if path not in RELEASE_VERSION_SURFACES or not _blob(repo, parent, path) or not _blob(repo, commit, path):
+        return False
+    old_version, old_code = _release_values(repo, parent)
+    new_version, new_code = _release_values(repo, commit)
+    before = _git(repo, "show", f"{parent}:{path}").split("\n")
+    after = _git(repo, "show", f"{commit}:{path}").split("\n")
+    return len(before) == len(after) and all(
+        old == new or old.replace(old_version, new_version).replace(old_code, new_code) == new
+        for old, new in zip(before, after)
+    )
+
+
+def promotion_violations(
+    repo: Path, *, head: str, dev: str = "origin/dev", reviewed: tuple[str, ...] = ("origin/uat", "origin/main")
+) -> list[str]:
+    """Name every change on a promotion branch that Dev, UAT and Main never carried.
+
+    A commit passes when it is reachable from one of those branches, when it is
+    a patch-identical copy of a Dev commit, or when it only moves the release
+    number or rebuilds generated contracts. A merge passes when each path it
+    resolved by hand matches one of its parents or Dev. Resolve anything else
+    on Dev first. Raises when git cannot answer, so the caller refuses.
+    """
+    known = ("--not", dev, *reviewed)
+    copies = {
+        line[2:] for line in _git(repo, "cherry", dev, head).splitlines() if line.startswith("- ")
+    }
+    violations: list[str] = []
+    for line in _git(repo, "rev-list", "--parents", head, *known).splitlines():
+        commit, *parents = line.split()
+        if commit in copies:
+            continue
+        if len(parents) == 1:
+            listed = _git(repo, "diff-tree", "--no-commit-id", "--no-renames", "--name-only", "-r", "-z", commit)
+            extra = [
+                path for path in listed.split("\0")
+                if path and path not in GENERATED_CONTRACTS and not _only_version_changed(repo, parents[0], commit, path)
+            ]
+        elif len(parents) == 2:
+            listed = _git(repo, "show", "--remerge-diff", "--no-renames", "--format=", "--name-only", "-z", commit)
+            extra = [
+                path for path in listed.split("\0")
+                if path and path not in GENERATED_CONTRACTS
+                and _blob(repo, commit, path) not in {_blob(repo, ref, path) for ref in (*parents, dev)}
+            ]
+        else:
+            extra = ["<unsupported parent count>"]
+        if extra:
+            shown = ", ".join(extra[:5]) + (f" and {len(extra) - 5} more" if len(extra) > 5 else "")
+            violations.append(f"{commit[:12]}: {shown}")
+    return violations
+
+
+def verify_promotion_source(repo: Path, *, head_ref: str, head_sha: str, intake_branch: str) -> tuple[bool, str]:
+    if not re.fullmatch(r"[0-9a-f]{40}", head_sha):
+        return False, f"UAT promotion head={head_ref} needs its exact head commit to prove it came from '{intake_branch}'."
+    try:
+        violations = promotion_violations(repo, head=head_sha, dev=f"origin/{intake_branch}")
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as error:
+        detail = (getattr(error, "stderr", "") or str(error)).strip()[:300]
+        return False, f"UAT promotion head={head_ref} could not be compared with '{intake_branch}': {detail}"
+    if violations:
+        return (
+            False,
+            f"UAT promotion head={head_ref} carries work that is not on '{intake_branch}':\n  "
+            + "\n  ".join(violations[:20])
+            + f"\nLand it on '{intake_branch}' first, then promote. An urgent UAT-only fix uses 'hotfix/uat-<slug>'.",
+        )
+    return True, f"UAT promotion source verified: every change on head={head_ref} is already on '{intake_branch}'."
 
 
 def evaluate(
@@ -202,6 +326,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Verify PR target branch policy.")
     parser.add_argument("--base-ref", default="")
     parser.add_argument("--head-ref", default="")
+    parser.add_argument("--head-sha", default="", help="Exact PR head commit; required for a UAT promotion branch")
     parser.add_argument("--actor", default="")
     parser.add_argument("--policy-file", default=str(_repo_root() / "config/ci-governance.json"))
     parser.add_argument("--self-test", action="store_true")
@@ -222,6 +347,13 @@ def main() -> int:
 
     ok, message = evaluate(policy, base_ref=base_ref, head_ref=head_ref, actor=actor)
     print(message)
+    branch_flow = policy.get("branch_flow") or {}
+    if ok and base_ref == str(branch_flow.get("uat_branch") or "uat") and head_ref.startswith(UAT_PROMOTION_PREFIXES):
+        ok, message = verify_promotion_source(
+            _repo_root(), head_ref=head_ref, head_sha=args.head_sha,
+            intake_branch=str(branch_flow.get("intake_branch") or "dev"),
+        )
+        print(message)
     return 0 if ok else 1
 
 

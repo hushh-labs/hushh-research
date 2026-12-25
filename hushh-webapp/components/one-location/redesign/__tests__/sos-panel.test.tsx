@@ -17,6 +17,18 @@ import { baseProps, recipient } from "./sos-panel-fixtures";
 import { toast } from "sonner";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 
+const nativeSections = vi.hoisted(() => vi.fn());
+vi.mock("../native-location-workspace", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../native-location-workspace")>();
+  return {
+    ...original,
+    NativeLocationLayer: (props: Parameters<typeof original.NativeLocationLayer>[0]) => {
+      nativeSections(props.sections);
+      return props.children;
+    },
+  };
+});
+
 vi.mock("sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn(), message: vi.fn() },
 }));
@@ -34,6 +46,67 @@ const getHoldButton = () =>
   screen.getByRole("button", { name: /press and hold for two seconds/i });
 
 describe("SosPanel", () => {
+  it("keeps a large Circle compact across the ready, sent and stop summaries", () => {
+    const contacts = Array.from({ length: 20 }, (_, index) => recipient({
+      userId: `contact-${index}`, displayName: `Contact ${index + 1}`,
+    }));
+    const { rerender } = render(<SosPanel {...baseProps} recipients={contacts} deviceLocationPaused />);
+    expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
+      "Contact 1, Contact 2, Contact 3, and 17 more will get a Save My Soul (SMS) alert with your message.",
+    );
+    expect(getHoldButton()).toHaveAccessibleName(/to Contact 1, Contact 2, Contact 3, and 17 more$/);
+    expect(screen.getByText(/^Alert Contact 1, Contact 2, Contact 3, and 17 more \(location updates are paused/)).toBeVisible();
+    expect(nativeSections).toHaveBeenLastCalledWith(expect.arrayContaining([
+      expect.objectContaining({ key: "contacts", rows: expect.arrayContaining([
+        expect.objectContaining({ key: "contacts", label: "Contact 1, Contact 2, Contact 3, and 17 more" }),
+      ]) }),
+    ]));
+    // The sent roster remains authoritative if the current Circle changes.
+    rerender(<SosPanel {...baseProps} active dispatchStatus="sent"
+      sentRecipientNames={contacts.map(contact => contact.displayName)} />);
+    expect(screen.getByTestId("sos-status-label")).toHaveTextContent("SMS alert sent to Contact 1, Contact 2, Contact 3, and 17 more.");
+    fireEvent.click(screen.getByRole("button", { name: "Stop SMS alert" }));
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleName(
+      "Stop SMS alert and stop sharing location with Contact 1, Contact 2, Contact 3, and 17 more?",
+    );
+    expect(baseProps.onStopSos).not.toHaveBeenCalled();
+  });
+
+  it("lists up to 3 emergency recipients verbatim without collapsing to 'and N more'", () => {
+    const threeContacts = ["Alice", "Bob", "Carol"].map((name, index) =>
+      recipient({ userId: `r-${index}`, displayName: name }),
+    );
+    render(<SosPanel {...baseProps} recipients={threeContacts} />);
+    expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
+      "Alice, Bob, and Carol will get a Save My Soul (SMS) alert with your message.",
+    );
+    expect(getHoldButton()).toHaveAccessibleName(/to Alice, Bob, and Carol$/);
+  });
+
+  it.each([
+    ["sending", "Sending alert…"],
+    ["unconfirmed", "Delivery not confirmed"],
+    ["failed", "Alert could not be sent"],
+    ["sent", "SMS alert sent to Carol."],
+    ["email-only", "Email alert sent to Carol."],
+  ] as const)("keeps a nonempty message neutral while delivery is %s on web and native", async (dispatchStatus, status) => {
+    const onTrigger = vi.fn();
+    const { rerender } = render(<SosPanel {...baseProps} onTrigger={onTrigger} />);
+    fireEvent.click(screen.getByRole("button", { name: "Come get me" }));
+    fireEvent.pointerDown(getHoldButton(), { button: 0, pointerId: 1 });
+    await act(async () => vi.advanceTimersByTimeAsync(2_000));
+    expect(onTrigger).toHaveBeenCalledExactlyOnceWith("Come get me");
+    rerender(<SosPanel {...baseProps} onTrigger={onTrigger} active dispatchStatus={dispatchStatus} />);
+    expect(screen.getByTestId("sos-status-label")).toHaveTextContent(status);
+    expect(screen.getByText('Message: “Come get me”')).toBeVisible();
+    expect(screen.queryByText(/Sent message/i)).toBeNull();
+    expect(nativeSections).toHaveBeenLastCalledWith(expect.arrayContaining([
+      expect.objectContaining({ key: "active", rows: expect.arrayContaining([
+        expect.objectContaining({ key: "sent", label: "Message", detail: "Come get me" }),
+      ]) }),
+    ]));
+  });
+
   it.each(["wall", "monotonic"] as const)(
     "rejects an overdue hold when the %s clock advances before lifecycle callbacks arrive",
     async (clock) => {
@@ -113,13 +186,22 @@ describe("SosPanel", () => {
       />,
     );
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
-      "Ankit Kumar Singh and Meena Shah will get a Save My Soul (SMS) alert with your message.",
+      "Ankit Kumar Singh, Meena Shah, and 1 more will get a Save My Soul (SMS) alert with your message.",
     );
     expect(screen.getByTestId("sos-recipient-summary").textContent).not.toMatch(
       /text message/i,
     );
     expect(
+      screen.queryByText("Send your location to emergency contacts."),
+    ).toBeNull();
+    expect(
       screen.getByText("Your live location is included."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Alert Ankit Kumar Singh, Meena Shah, and 1 more with your live location."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Edit emergency contacts" }),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(
@@ -252,23 +334,26 @@ describe("SosPanel", () => {
     expect(onTrigger).not.toHaveBeenCalled();
   });
 
-  it("renders the SMS workflow with clear subtitle, named recipient, and no emergency call control", () => {
+  it("renders the SMS workflow with minimal header, Edit action, named recipient below hold button, and no redundant lines", () => {
     render(<SosPanel {...baseProps} />);
 
     expect(
       screen.getByRole("heading", { level: 1, name: "SMS" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Send your location to emergency contacts."),
+      screen.getByRole("button", { name: "Edit emergency contacts" }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Send your location to emergency contacts."),
+    ).toBeNull();
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
       "Carol will get a Save My Soul (SMS) alert with your message.",
     );
-    expect(screen.getByTestId("sos-recipient-summary").textContent).not.toMatch(
-      /text message/i,
-    );
     expect(
       screen.getByText("Your live location is included."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Alert Carol with your live location."),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("sos-send-custom-message")).toBeNull();
     expect(screen.queryByText(/Call 112/i)).toBeNull();
@@ -536,8 +621,11 @@ describe("SosPanel", () => {
     fireEvent.pointerDown(hold, { button: 0, pointerId: 1 });
     act(() => vi.advanceTimersByTime(1_000));
     const ring = screen.getByTestId("sos-sms-progress");
-    expect(Number(ring.getAttribute("stroke-dashoffset"))).toBeGreaterThan(40);
-    expect(Number(ring.getAttribute("stroke-dashoffset"))).toBeLessThan(60);
+    const circumference = Number(ring.getAttribute("stroke-dasharray"));
+    const dashOffset = Number(ring.getAttribute("stroke-dashoffset"));
+    expect(circumference).toBeCloseTo(2 * Math.PI * 168, 1);
+    expect(dashOffset / circumference).toBeGreaterThan(0.4);
+    expect(dashOffset / circumference).toBeLessThan(0.6);
     expect(baseProps.onTrigger).not.toHaveBeenCalled();
 
     fireEvent.pointerUp(hold, { pointerId: 1 });
@@ -576,8 +664,8 @@ describe("SosPanel", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/You can stop the alert anytime with one tap once you are safe\./i),
-    ).toBeInTheDocument();
+      screen.queryByText(/You can stop the alert anytime with one tap once you are safe\./i),
+    ).toBeNull();
     expect(
       screen.getByRole("button", { name: "Add emergency contacts" }),
     ).toBeInTheDocument();
@@ -665,11 +753,32 @@ describe("SosPanel", () => {
     const dialog = screen.getByRole("alertdialog");
     expect(
       within(dialog).getByRole("heading", {
-        name: "Stop SMS alert?",
+        name: "Stop SMS alert and stop sharing location with Carol?",
       }),
     ).toBeInTheDocument();
+    expect(dialog).toHaveAccessibleDescription(
+      "Carol will stop receiving your live location.",
+    );
     fireEvent.click(within(dialog).getByRole("button", { name: "Stop alert" }));
     expect(onStopSos).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps native and web stop confirmations open while stop is pending or unresolved", async () => {
+    let settleStop!: () => void;
+    const onStopSos = vi.fn(() => new Promise<void>((resolve) => { settleStop = resolve; }));
+    const { rerender } = render(<SosPanel {...baseProps} active onStopSos={onStopSos} />);
+    fireEvent.click(screen.getByRole("button", { name: "Stop SMS alert" }));
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop alert" }));
+    expect(onStopSos).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alertdialog")).toBeVisible();
+    // Simulate stopBusy while promise is in flight: Escape / cancel cannot dismiss.
+    rerender(<SosPanel {...baseProps} active stopBusy onStopSos={onStopSos} />);
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+    expect(screen.getByRole("alertdialog")).toBeVisible();
+    await act(async () => { settleStop(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("disables 'Stop alert' and shows a spinner while stopping", () => {

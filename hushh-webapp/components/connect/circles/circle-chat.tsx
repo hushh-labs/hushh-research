@@ -787,7 +787,8 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     const next = input.files?.[0];
     if (!next) return;
     const selection = ++attachmentSelection.current;
-    if (!next.size || next.size > MAX_CHAT_IMAGE_BYTES) { setError("Choose a file up to 5 MB."); clearFileInputs(); return; }
+    if (next.size > MAX_CHAT_IMAGE_BYTES) { setError("File exceeds the 5 MB limit. Choose a smaller file."); clearFileInputs(); return; }
+    if (!next.size) { setError("This file is empty. Choose a file up to 5 MB."); clearFileInputs(); return; }
     setError(null);
     try {
       const bytes = new Uint8Array(await next.arrayBuffer());
@@ -1115,13 +1116,13 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           <button type="button" className={`${SHELL_ICON_BUTTON_CLASSNAME} ${chatLane ? `${laneStyles.attachButton} !h-11 !w-11` : "!h-11 !w-11"}`} aria-label="Attach photo, video, or document" disabled={sending || Boolean(pending)}><Plus aria-hidden="true" className="size-5" /></button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top" className="min-w-40" data-one-type-scale="16-14-12" data-messages-type-scale={chatLane || undefined}>
-          <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
+          <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" onSelect={() => fileInput.current?.click()}>
             <ImageIcon className="h-4 w-4" aria-hidden="true" /> Photo
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => videoInput.current?.click()}>
+          <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" onSelect={() => videoInput.current?.click()}>
             <Play className="h-4 w-4" aria-hidden="true" /> Video
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => documentInput.current?.click()}>
+          <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" onSelect={() => documentInput.current?.click()}>
             <FileText className="h-4 w-4" aria-hidden="true" /> Document
           </DropdownMenuItem>
           <p className="px-2 pb-0.5 pt-1 text-[12px] text-muted-foreground">Up to 5 MB</p>

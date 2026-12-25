@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { SosPanel } from "../../components/one-location/redesign/sos-panel";
 import { LocationTypographyProvider } from "../../components/one-location/redesign/location-typography";
 import type { OneLocationRecipient } from "../../lib/one-location/types";
-const recipients: OneLocationRecipient[] = Array.from({ length: 8 }, (_, i) => ({
+const recipients: OneLocationRecipient[] = Array.from({ length: Number(document.body.dataset.recipientCount ?? 8) }, (_, i) => ({
   userId: `fixture-${i}`, displayName: `Contact ${i + 1}`, phoneVerified: true,
   keyId: `key-${i}`, publicKeyJwk: { kty: "EC" }, keyAlgorithm: "ECDH-P256-AES256-GCM", canReceiveLocation: true,
 }));
@@ -20,7 +20,8 @@ function Fixture() {
   })) : recipients;
   const [active, setActive] = useState(false);
   const [busy, setBusy] = useState(false);
-  return <div data-location-type-scale="connect"><LocationTypographyProvider><SosPanel recipients={shownRecipients} contactCount={noContacts ? 0 : 8} active={active} busy={busy}
+  return <div data-location-type-scale="connect"><LocationTypographyProvider><SosPanel recipients={shownRecipients} contactCount={noContacts ? 0 : recipients.length} active={active} busy={busy}
+    dispatchStatus={active && document.body.dataset.dispatchStatus === "sent" ? "sent" : undefined}
     onTrigger={async (note) => {
       setBusy(true);
       document.body.dataset.sentCount = String(Number(document.body.dataset.sentCount ?? 0) + 1);

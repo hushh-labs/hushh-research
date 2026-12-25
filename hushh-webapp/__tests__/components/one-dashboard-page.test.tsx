@@ -5,7 +5,8 @@ vi.mock("@/components/wallet/wallet-entry-warmup", () => ({ WalletEntryWarmup: (
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { nativeLauncherAgent, useNativeLauncherPrefetch } from "@/components/dashboard/native-one-dashboard";
+import { formatLocalScheduleDateTime } from "@/lib/services/pod-scheduled-tasks";
+import { nativeLauncherAgent, nativeScheduledTaskDetail, useNativeLauncherPrefetch } from "@/components/dashboard/native-one-dashboard";
 import { validNativeWorkspace, type NativeWorkspaceProjection } from "@/lib/capacitor/native-workspace";
 import type { OneAgentMode } from "@/components/dashboard/one-agent-roster";
 import { OneDashboardPage } from "@/components/dashboard/one-dashboard-page";
@@ -47,6 +48,11 @@ vi.mock("next/link", async (importOriginal) => {
     },
   };
 });
+const mail = vi.hoisted(() => ({ session: null as unknown }));
+vi.mock("@/lib/mail/private-mail-session", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/mail/private-mail-session")>(),
+  usePrivateMailSession: () => mail.session,
+}));
 vi.mock("@/lib/navigation/back-layers", () => ({ useBackLayer: () => undefined }));
 
 describe("Scheduled tasks placement", () => {
@@ -62,6 +68,14 @@ describe("Scheduled tasks placement", () => {
     schedule.status.mockReset();
     schedule.status.mockResolvedValue({ available: true, templates: [], tasks: [] });
   });
+  it("shows the saved reminder clock on the native task row", () => {
+    const instant = Date.parse("2026-12-17T04:30:00Z") / 1000;
+    const detail = nativeScheduledTaskDetail({
+      state: "scheduled", next_run_at: instant, timezone: "Asia/Kolkata",
+    });
+    expect(detail).toBe(`Scheduled · ${formatLocalScheduleDateTime(instant, "Asia/Kolkata")}`);
+  });
+
   it("hides production Goals and scheduling without reading hosting or admitting a pod", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
     render(<OneDashboardPage userId="owner" />);
@@ -659,6 +673,21 @@ describe("OneDashboardPage", () => {
     );
     expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent("4");
     expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent("actions");
+  });
+
+  it("shows the number Mail itself shows, and names Follow-ups when only those are open", () => {
+    const box = (id: string) => ({ accountId: id, credentialId: `cred-${id}`, status: "connected", capabilities: { read: true } });
+    const followup = (n: number) => ({ id: `f${n}`, status: "pending", mailFollowup: { account: "a", connection: "cred-a" } });
+    const page = () => (
+      <OneDashboardPage userId="connected-mail-owner" capabilityStatusById={buildStatusMap({ gmail: { state: "completed" } })} />
+    );
+    mail.session = { private: true, accounts: [box("a"), box("b")], attentionCounts: { a: 3, b: 2 }, mailItems: [1, 2, 3, 4].map(followup), briefUpdating: false };
+    const { rerender } = render(page());
+    expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent(/5\s*actions/);
+    mail.session = { private: true, accounts: [box("a"), box("b")], attentionCounts: { a: 0, b: 0 }, mailItems: [followup(1)], briefUpdating: false };
+    rerender(page());
+    expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent(/1\s*follow-up(?!s)/);
+    mail.session = null;
   });
 
   it("shows action counts for Goals like other subagents instead of static Goals and tasks copy", () => {

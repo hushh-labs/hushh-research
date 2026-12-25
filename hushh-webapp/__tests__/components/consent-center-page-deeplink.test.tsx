@@ -490,6 +490,36 @@ function groupedHistoryListResponse() {
   };
 }
 
+function ownerReceiptsListResponse() {
+  const receipts = [
+    ["device_removed", "A device's access was removed", "private_agent.device"],
+    ["reply_stopped", "A reply was stopped, but a step may already have finished", "private_agent.reply"],
+    ["memory_deleted", "Memory was deleted", "private_agent.memory"],
+    ["memory_deleted", "Memory was deleted", "private_agent.memory"],
+  ].map(([status, scope_description, scope], index) => ({
+    id: `trail_${index}`,
+    status,
+    scope,
+    action: status!.toUpperCase(),
+    scope_description,
+    issued_at: `2026-06-1${8 - index}T17:30:00.000Z`,
+    events: [],
+  }));
+  return {
+    ...groupedHistoryListResponse(),
+    items: [{
+      ...receipts[0],
+      id: "identifier:receipts",
+      kind: "history",
+      counterpart_type: "developer",
+      counterpart_id: "personal_agent",
+      counterpart_label: "Agent One",
+      metadata: { audit_kind: "owner_receipt" },
+      consent_trails: receipts,
+    }],
+  };
+}
+
 describe("ConsentCenterPage requestId deep links", () => {
   it.each(["https://foreign.example/sharing", "x".repeat(129)])("ignores malformed paid agreement links and keeps consent review available (%s)", async value => {
     mocks.pathname = "/one/consent";
@@ -955,15 +985,34 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(mocks.lookupPendingRequests).not.toHaveBeenCalled();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     await waitFor(() => expect(mocks.replace).toHaveBeenCalled());
-    expect(await screen.findByRole("button", { name: "Sent documents" })).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByRole("radio", { name: "Sent" })).toBeChecked();
+    expect(screen.queryByText(/Sent documents/)).toBeNull();
     expect(screen.getByTestId("consent-request-direction")).toHaveAttribute(
       "data-request-direction",
       "sent",
     );
     expect(mocks.replace.mock.lastCall?.[0]).toContain("requestView=sent");
     expect(mocks.replace.mock.lastCall?.[0]).not.toContain("requestId=");
-    fireEvent.click(screen.getByRole("button", { name: "Received" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Received" }));
     expect(mocks.replace.mock.lastCall?.[0]).not.toContain("requestView=sent");
+  });
+
+  it("moves to Sent on the press, keeps the search and drops the page and open request", async () => {
+    mocks.search = "tab=requests&q=food&page=2&requestId=req_food";
+    mocks.listEntries.mockResolvedValue(emptyListResponse());
+    render(<ConsentCenterPage />);
+
+    const sent = await screen.findByRole("radio", { name: "Sent", hidden: true });
+    fireEvent.click(sent);
+
+    // The route is mocked and never changes here, so this is the press itself.
+    expect(sent).toBeChecked();
+    const next = new URL(String(mocks.replace.mock.lastCall?.[0]), "https://one.test");
+    expect(Object.fromEntries(next.searchParams)).toEqual({
+      tab: "requests",
+      q: "food",
+      requestView: "sent",
+    });
   });
 
   it("does not replace the route when Received is already selected", async () => {
@@ -972,8 +1021,8 @@ describe("ConsentCenterPage requestId deep links", () => {
 
     render(<ConsentCenterPage />);
 
-    const received = await screen.findByRole("button", { name: "Received" });
-    expect(received).toHaveAttribute("aria-pressed", "true");
+    const received = await screen.findByRole("radio", { name: "Received" });
+    expect(received).toBeChecked();
     fireEvent.click(received);
 
     // A same-URL replace re-renders the mounted pager and its list resource,
@@ -1425,6 +1474,32 @@ describe("ConsentCenterPage requestId deep links", () => {
     ));
   });
 
+  it("shows the owner's receipts on one History row that opens to all of them", async () => {
+    mocks.search = "tab=history&requestId=identifier:receipts";
+    mocks.listEntries.mockResolvedValue(ownerReceiptsListResponse());
+    render(<ConsentCenterPage />);
+
+    // The row: the newest receipt and how many more, and no count of events.
+    expect(await screen.findByText("A device's access was removed and 3 more")).toBeInTheDocument();
+    expect(screen.queryByText(/events across/)).toBeNull();
+    const sheet = within(await screen.findByRole("dialog"));
+    for (const text of [
+      "Agent One",
+      "What was deleted, stopped or removed",
+      "A device's access was removed",
+      "A reply was stopped, but a step may already have finished",
+      "Memory was deleted",
+      "Removed",
+      "Stopped",
+      "Deleted",
+    ]) expect((await sheet.findAllByText(text))[0]).toBeVisible();
+    // A record: nothing to answer, no routine check-in controls, nothing pops up.
+    expect(sheet.queryByText(/check-in|Access 1|Access history/)).toBeNull();
+    for (const name of ["Allow", "Decline", "Stop sharing"])
+      expect(screen.queryByRole("button", { name, hidden: true })).toBeNull();
+    expect(mocks.toastShow).not.toHaveBeenCalled();
+  });
+
   it("closing the detail panel preserves the active tab instead of reverting to pending", async () => {
     // Regression test: closeDetailPanel used to be memoized with an empty
     // dependency array, permanently capturing the setParam/searchParams
@@ -1746,33 +1821,36 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(row.className).not.toContain("border-accent-border");
   });
 
-  it("leads with who can see the information and what needs a decision", async () => {
+  it("opens on the list, with no overview card above it", async () => {
     mocks.search = "tab=requests";
     mocks.getSummary.mockResolvedValue({
       user_id: "user_123",
       actor: "investor",
-      counts: { pending: 2, active: 0, previous: 0 },
+      counts: { pending: 2, active: 1, previous: 0 },
     });
-    mocks.listEntries.mockResolvedValue({
-      user_id: "user_123",
-      actor: "investor",
-      surface: "pending",
-      query: "",
-      page: 1,
-      limit: 20,
-      total: 0,
-      has_more: false,
-      items: [],
-    });
+    mocks.listEntries.mockResolvedValue(emptyListResponse());
 
     render(<ConsentCenterPage />);
 
-    expect(await screen.findByTestId("consent-overview-active")).toHaveTextContent(
-      "No one can see your information right now.",
-    );
-    expect(screen.getByTestId("consent-overview-requests")).toHaveTextContent(
-      "2 requests need your decision.",
-    );
+    expect(await screen.findByText("No requests need your review.")).toBeInTheDocument();
+    await waitFor(() => expect(mocks.getSummary).toHaveBeenCalled());
+    await act(async () => {});
+    expect(document.querySelector('[data-testid^="consent-overview"]')).toBeNull();
+    expect(screen.queryByText("Who can see your information")).toBeNull();
+    expect(screen.queryByText("Needs your decision")).toBeNull();
+    // The one thing that lived only in that card has one quiet place.
+    expect(screen.getAllByRole("button", { name: "Memory sharing" })).toHaveLength(1);
+  });
+
+  it("never calls a list that failed to load empty", async () => {
+    mocks.search = "tab=requests";
+    mocks.getSummary.mockRejectedValue(new Error("service failure"));
+    mocks.listEntries.mockRejectedValue(new Error("service failure"));
+
+    render(<ConsentCenterPage />);
+
+    expect(await screen.findByText("Access is unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("No requests need your review.")).toBeNull();
   });
 
   // QA 18 Dec C7: Access & sharing was reachable only by link, and its Back
@@ -1784,8 +1862,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     window.history.replaceState(null, "", "/one/consent?tab=requests");
 
     render(<ConsentCenterPage />);
-    const sharingRow = await screen.findByTestId("consent-overview-sharing");
-    fireEvent.click(within(sharingRow).getByRole("button", { name: /Memory sharing/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Memory sharing" }));
 
     // The pane opens on Access & sharing over this screen; returnsToOrigin
     // makes its Back return to Consent Center instead of Memory.
@@ -1981,10 +2058,10 @@ describe("ConsentCenterPage requestId deep links", () => {
 
     render(<ConsentCenterPage />);
     const firstRow = (await screen.findByText("First requester")).closest(
-      '[data-testid="settings-row"]',
+      '[data-testid="consent-entry-row"]',
     );
     const secondRow = screen.getByText("Second requester").closest(
-      '[data-testid="settings-row"]',
+      '[data-testid="consent-entry-row"]',
     );
     expect(firstRow).not.toBeNull();
     expect(secondRow).not.toBeNull();
@@ -2015,10 +2092,10 @@ describe("ConsentCenterPage requestId deep links", () => {
     });
     expect(await screen.findByText("New requester")).toBeTruthy();
     expect(
-      screen.getByText("First requester").closest('[data-testid="settings-row"]'),
+      screen.getByText("First requester").closest('[data-testid="consent-entry-row"]'),
     ).toBe(firstRow);
     expect(
-      screen.getByText("Second requester").closest('[data-testid="settings-row"]'),
+      screen.getByText("Second requester").closest('[data-testid="consent-entry-row"]'),
     ).toBe(secondRow);
   });
 
@@ -2131,6 +2208,107 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(screen.queryByText("Access history")).toBeNull();
     expect(screen.queryByText("Access 1")).toBeNull();
     expect(screen.queryByText("Shopping profile")).toBeNull();
+  });
+
+  it("files History under Today, This week and Earlier, with a time on every row", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 24, 12) });
+    try {
+      mocks.search = "tab=history";
+      const row = (name: string, issued_at: string | null, status: string) => ({
+        id: name,
+        request_id: `req_${name}`,
+        kind: "history",
+        status,
+        action: "CONSENT_GRANTED",
+        counterpart_type: "person",
+        counterpart_id: name,
+        counterpart_label: name,
+        counterpart_email: `${name.toLowerCase()}@example.com`,
+        scope: "attr.food.preferences.*",
+        scope_description: "Food preferences",
+        issued_at,
+      });
+      mocks.listEntries.mockResolvedValue({
+        ...emptyListResponse(),
+        surface: "previous",
+        total: 4,
+        items: [
+          row("Asha", new Date(2026, 11, 24, 9).toISOString(), "approved"),
+          row("Ben", new Date(2026, 11, 21, 9).toISOString(), "denied"),
+          row("Chloe", new Date(2026, 11, 20, 9).toISOString(), "revoked"),
+          row("Dev", null, "expired"),
+        ],
+      });
+
+      render(<ConsentCenterPage />);
+
+      const today = await screen.findByTestId("consent-history-today");
+      expect(today).toHaveTextContent("Asha");
+      expect(within(today).getByTestId("consent-row-moment")).toHaveTextContent(/^Today, 9:00/);
+      expect(within(today).getByTestId("consent-status-pill")).toHaveTextContent("Allowed");
+      // The contact is the first fact in the sheet, not a second line here.
+      expect(today).not.toHaveTextContent("asha@example.com");
+      expect(screen.getByTestId("consent-history-week")).toHaveTextContent("Ben");
+      const earlier = screen.getByTestId("consent-history-earlier");
+      expect(earlier).toHaveTextContent("Chloe");
+      expect(earlier).toHaveTextContent("Dev");
+
+      fireEvent.click(within(earlier).getAllByRole("button")[0]!);
+      expect(mocks.replace.mock.lastCall?.[0]).toContain("requestId=req_Chloe");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("names what a past entry was about on its row", async () => {
+    mocks.search = "tab=history";
+    mocks.listEntries.mockResolvedValue(groupedHistoryListResponse());
+    render(<ConsentCenterPage />);
+    const row = await screen.findByTestId("consent-entry-row");
+    expect(row).toHaveTextContent(/Shopping/);
+    expect(row).not.toHaveTextContent(/events? across/);
+  });
+
+  it("shows a live grant its own steps and none from an earlier grant", async () => {
+    mocks.search = "tab=active&requestId=req_live";
+    const step = (id: string, request_id: string, action: string, status: string) => ({
+      id, request_id, action, status, issued_at: Date.now() - 60_000,
+    });
+    mocks.listEntries.mockResolvedValue({
+      ...emptyListResponse(),
+      surface: "active",
+      total: 1,
+      items: [
+        {
+          ...foodRequestEntry(),
+          id: "req_live",
+          request_id: "req_live",
+          kind: "active_grant",
+          status: "active",
+          action: "CONSENT_GRANTED",
+          expires_at: Date.now() + 86_400_000,
+          consent_chain: [
+            step("a", "req_live", "CONSENT_GRANTED", "approved"),
+            step("b", "req_live", "REQUESTED", "pending"),
+            step("c", "req_old", "CONSENT_DENIED", "denied"),
+          ],
+        },
+      ],
+    });
+    render(<ConsentCenterPage />);
+    const sheet = await screen.findByRole("dialog");
+    expect(await within(sheet).findByText("Timeline")).toBeInTheDocument();
+    expect(sheet).toHaveTextContent(/Requested/);
+    expect(sheet).not.toHaveTextContent(/Declined/);
+  });
+
+  it("shows the exact request ID in the sheet", async () => {
+    mocks.search = "tab=requests&requestId=req_food";
+    mocks.listEntries.mockResolvedValue(pendingListResponse(foodRequestEntry()));
+    render(<ConsentCenterPage />);
+    const sheet = await screen.findByRole("dialog");
+    expect(await within(sheet).findByText("Request ID")).toBeInTheDocument();
+    expect(within(sheet).getByText("req_food")).toBeInTheDocument();
   });
 
   it("shows grouped history lifecycles inside the selected detail panel", async () => {
@@ -2658,10 +2836,10 @@ describe("ConsentCenterPage requestId deep links", () => {
         expect.objectContaining({ surface: "active" }),
       ),
     );
-    // The Active pane shows the new access with its status, named the same
-    // way the request was.
+    // The Active pane shows the new access, named the same way the request
+    // was, with the action that ends it.
     const activePane = document.getElementById("top-shell-consent-panel-active")!;
-    await within(activePane).findByText("Active");
+    await within(activePane).findByTestId("consent-active-row-stop");
     expect(activePane).toHaveTextContent("Kushal Trivedi");
     expect(activePane).toHaveTextContent("Food preferences");
     expect(screen.queryByText("No one currently has active access.")).toBeNull();
@@ -2730,7 +2908,9 @@ describe("ConsentCenterPage requestId deep links", () => {
     render(<ConsentCenterPage />);
 
     expect(await screen.findByText("Access history")).toBeTruthy();
-    expect(screen.getByText("3 events across 3 requests.")).toBeTruthy();
+    // The row names the information; the sheet lists the events themselves.
+    expect(screen.getByTestId("consent-entry-row")).toHaveTextContent(/Shopping profile/);
+    expect(screen.queryByText(/events? across/)).toBeNull();
     expect(screen.getByText("Shared information")).toBeTruthy();
     expect(screen.queryByText("Consent scope")).toBeNull();
     expect(screen.queryByText(/consent events? across/)).toBeNull();
@@ -2870,7 +3050,7 @@ describe("ConsentCenterPage requestId deep links", () => {
       mocks.search = "tab=active";
       rerender(<ConsentCenterPage />);
       const activePane = document.getElementById("top-shell-consent-panel-active")!;
-      await within(activePane).findByText("Active");
+      await within(activePane).findByTestId("consent-active-row-stop");
       expect(activePane).toHaveTextContent("Kushal Trivedi");
     });
 

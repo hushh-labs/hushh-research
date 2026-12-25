@@ -366,7 +366,7 @@ export function deriveVoiceRouteScreen(
     return { screen: "pkm", subview: query.get("tab") || null };
   }
   if (normalizedPath === ROUTES.PKM_RECENT) {
-    return { screen: "pkm_recent", subview: null };
+    return { screen: "pkm", subview: null };
   }
   if (normalizedPath === ROUTES.PKM_LOGINS) {
     return { screen: "pkm", subview: null };

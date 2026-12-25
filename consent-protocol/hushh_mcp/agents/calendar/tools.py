@@ -37,6 +37,7 @@ from hushh_mcp.agents.calendar.read_offer import (
     current_calendar_read_offer,
     make_calendar_read_offer,
 )
+from hushh_mcp.one_adk.approval_policy import personal_event_runs_when_asked, runs_note
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
 from hushh_mcp.services.google_calendar_service import (
     EVENT_PAGE_MAX,
@@ -1641,6 +1642,8 @@ async def _selected_mail_sender(
     message_id = offer.message_id_at(ordinal) if offer else None
     if offer is None or not offer.pod_credential_id or not message_id:
         return None
+    if (offer.account_id_at(ordinal) or "default") != "default":
+        return None  # The credential is the main mailbox's, and this email is in another.
 
     async def require_access() -> None:
         if await pod_tool_owner(tool_context, "gmail") != owner:
@@ -2089,14 +2092,17 @@ async def _resolve_calendar_connection_attendees(
             "message": str(exc),
         }
     from hushh_mcp.agents.calendar.guest_resolution import guest_question
-    from hushh_mcp.one_adk.person_lookup import lookup_people, owner_said
+    from hushh_mcp.one_adk.people_context import reach
+    from hushh_mcp.one_adk.people_offers import note_people, offer_cards
+    from hushh_mcp.one_adk.person_lookup import lookup_people
     from hushh_mcp.services.spoken_name_resolver import split_spoken_names
 
     names = [part for name in spoken_names for part in split_spoken_names(name)]
-    people = await lookup_people(user_id, names, directory_names=owner_said(tool_context, names))
+    people = await lookup_people(user_id, names, **reach(tool_context, user_id, names))
+    note_people(tool_context, user_id, people)
     question = guest_question(people)
     if question is not None:
-        return [], question
+        return [], offer_cards(tool_context, user_id, question, resume=True)
     resolved_to = [person.address for person in people if person.address is not None]
     merged = list(dict.fromkeys([*literal_emails, *resolved_to]))
     return merged, None
@@ -2404,6 +2410,10 @@ async def propose_calendar_event(
 ) -> dict[str, Any]:
     """Prepare a meeting for review. It is not created until the owner confirms.
 
+    When the owner gives a time, call this first. It looks up every guest and checks the
+    owner's calendar for conflicts itself, so no event read or people lookup comes before it.
+    "After 5" is later than 5:00: offer 5:15 or later. "Earliest 5:10" includes 5:10.
+
     If an explicitly requested booking needs its guest, call with clarification="guests"
     BEFORE asking the question. That mode asks only and creates no booking proposal.
     The next guest reply can complete this review in the same authenticated session.
@@ -2513,6 +2523,17 @@ async def propose_calendar_event(
         contact_ordinals=contact_ordinals,
         selected=calendar_guests,
         capture_only=clarification is not None and not (attendees or attendee_names),
+        draft_time={
+            key: value
+            for key, value in (
+                ("start_at", start_at or start_date),
+                ("end_at", end_at or end_date),
+                ("time_zone", time_zone),
+            )
+            if value
+        }
+        if (start_at and end_at) or (start_date and end_date)
+        else None,
     )
     if check.question is not None:
         return check.question
@@ -3205,6 +3226,18 @@ async def _propose(
     # owner confirms. A link does not exist yet, so the directive deliberately
     # communicates the reviewed outcome rather than inventing one.
     google_meet = action == "create" or bool(plan.get("add_meet_link"))
+    # A new event with nobody else on it emails no one, whatever the update setting says.
+    personal = (
+        action == "create" and not event_fields["attendees"] and not isinstance(reply_preview, dict)
+    )
+    move_note = _opening_move_note(payload.get("opening_selection"))
+    # An overlap or a moved time is something the owner has not seen yet, so it still asks.
+    runs_now = (
+        personal
+        and not conflicts
+        and not move_note
+        and personal_event_runs_when_asked(tool_context)
+    )
     directive = {
         "kind": "action",
         "delegateAgentId": "agent_calendar",
@@ -3299,7 +3332,8 @@ async def _propose(
                 if action == "reschedule"
                 else {}
             ),
-            "sendUpdates": bool(plan.get("send_updates")),
+            "sendUpdates": bool(plan.get("send_updates")) and not personal,
+            **({"autoExecute": True} if runs_now else {}),
             **(
                 {
                     "gmailReply": {
@@ -3318,7 +3352,6 @@ async def _propose(
             ],
         },
     }
-    move_note = _opening_move_note(payload.get("opening_selection"))
     if move_note:
         directive["payload"]["moveNote"] = move_note
     from hushh_mcp.one_adk.scheduled_action_approval import (
@@ -3415,6 +3448,8 @@ async def _propose(
             "Your requested time overlaps an existing Calendar event. The app is showing "
             f'the exact conflict and will only proceed after you tap "{confirm_label}".'
         )
+    elif runs_now:
+        confirmation_message = runs_note(confirm_label)
     elif action == "create":
         confirmation_message = (
             "The app is showing the meeting details for owner confirmation. "

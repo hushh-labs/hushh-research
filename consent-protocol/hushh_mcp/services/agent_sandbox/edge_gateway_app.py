@@ -122,7 +122,7 @@ BACKGROUND_ROUTES: tuple[BackgroundRoute, ...] = (
     BackgroundRoute("GET", re.compile(r"api/one/pod/goals-plan"), BACKGROUND_READ_TIMEOUT_S),
     BackgroundRoute(
         "GET",
-        re.compile(r"api/one/pod/connectors/(?:gmail|calendar|drive|contacts)(?:/accounts)?"),
+        re.compile(r"api/one/pod/connectors/(?:gmail|drive|contacts)(?:/accounts)?"),
         BACKGROUND_READ_TIMEOUT_S,
     ),
     BackgroundRoute("POST", re.compile(r"api/one/pod/gmail/followups/brief"), None),
@@ -1525,27 +1525,34 @@ def create_sandbox_edge_gateway_app(
             include_voice_headers=False,
         )
 
+    _STATIC_CORS_ALLOW_HEADERS = (
+        "Authorization, Content-Type, Accept, Cache-Control, Pragma, Last-Event-ID, "
+        "X-Consent-Token, X-Session-Token, X-Pod-Session, X-Request-Id, X-Correlation-Id, "
+        "X-Trace-Id, X-Cloud-Trace-Context, X-Request-Timestamp-Ms, X-Idempotency-Key, "
+        "X-Hussh-Client-Version, X-Hushh-Client-Version, X-Hushh-Consent, X-Hushh-Deploy-Sha, "
+        "X-Hushh-Web-Release, X-Hushh-Auth-Refresh-Retry, X-Hussh-Chat-Key, X-Hussh-Local-Uid, "
+        "X-One-Chat-Transport, X-Browser-Pod-Incarnation, X-Browser-Task-Id, X-Browser-Pod-Id, "
+        "X-Browser-Control-Epoch, X-Browser-Sequence, X-Browser-Revision, X-Files-Library-Id, "
+        "X-Files-Mutation-Lease, X-Cipher-Mime-Type, X-Cipher-Plaintext-Bytes, X-Cipher-Sha256, "
+        "X-Cipher-Ttl-Seconds, X-PKM-Chunk-Index, X-PKM-Ingestion-Id, X-Voice-Turn-Id"
+    )
+
     def _cors_headers(request: Request) -> dict[str, str]:
         origin = str(request.headers.get("origin") or "").strip().rstrip("/")
         if not origin or origin not in manager.allowed_app_origins:
             return {}
-        req_headers = str(request.headers.get("access-control-request-headers") or "").strip()
-        allow_headers = (
-            req_headers
-            or "Authorization, Content-Type, Accept, X-Hussh-Client-Version, X-Request-Id, X-Browser-Pod-Incarnation, X-Pod-Session, X-Consent-Token"
-        )
         return {
             "Access-Control-Allow-Origin": origin,
             "Vary": "Origin",
             "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
-            "Access-Control-Allow-Headers": allow_headers,
+            "Access-Control-Allow-Headers": _STATIC_CORS_ALLOW_HEADERS,
             "Access-Control-Expose-Headers": (
                 "X-Hussh-Pod-Key-Id, X-Hussh-Pod-State, "
                 "X-Browser-Pod-Incarnation, X-Browser-Task-Id, X-Browser-Pod-Id, "
                 "X-Browser-Control-Epoch, X-Browser-Sequence, X-Browser-Next-Sequence, "
                 "X-Browser-Revision, X-Browser-Width, X-Browser-Height"
             ),
-            "Access-Control-Max-Age": "600",
+            "Access-Control-Max-Age": "86400",
         }
 
     def _waking_response(request: Request) -> JSONResponse:
@@ -2196,6 +2203,10 @@ def create_edge_gateway_from_env() -> FastAPI:
         android_connector_client_id=os.environ.get("GOOGLE_ANDROID_CONNECTOR_CLIENT_ID"),
         private_meeting_files_enabled=(
             (os.environ.get("ONE_PRIVATE_MEETING_FILES_ENABLED") or "").strip().lower() == "true"
+            or (
+                "ONE_PRIVATE_MEETING_FILES_ENABLED" not in os.environ
+                and (os.environ.get("HUSHH_DEPLOY_ENV") or "").strip().lower() == "dev"
+            )
         ),
         owner_feed_ed25519_public_keys=os.environ.get("OWNER_FEED_ED25519_PUBLIC_KEYS"),
         allowed_app_origins=(

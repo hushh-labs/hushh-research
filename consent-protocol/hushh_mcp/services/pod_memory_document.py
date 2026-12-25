@@ -32,7 +32,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from functools import cached_property, lru_cache
 from typing import Any, Final
 
@@ -45,6 +45,11 @@ MEMORY_DELETIONS_KEY: Final = "memory/owner-memory-deletions.sealed"
 MEMORY_DELETIONS_KIND: Final = "pod_memory_deletions_v1"
 #: The app's own limit for the document (``MEMORY_V2_MAX_CHARS``).
 MAX_MEMORY_DOCUMENT_CHARS: Final = 96_000
+#: Files the memory was compiled from. The app sends names, never the files.
+MAX_UPLOADS: Final = 200
+MAX_UPLOAD_NAME_CHARS: Final = 120
+MAX_UPLOAD_FACT_IDS: Final = 4_000
+MAX_FIRST_SAVED: Final = 10_000
 _CORE_MARKERS: Final = ("<!-- PAGE: memory", "<!-- PAGE: identity", "<!-- PAGE: soul")
 _WRITE_ATTEMPTS: Final = 4
 # Far above real use. A full list hides everything it would check; it never drops a deletion.
@@ -61,8 +66,18 @@ _MAX_INDIC_SUFFIX_CHARS: Final = 3
 _UNSPACED_RE: Final = re.compile(
     "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff]+"
 )
-_MARKER_LINE_RE: Final = re.compile(r"^\s*<!--\s*PAGE:.*?-->\s*$")
+_MARKER_LINE_RE: Final = re.compile(r"^\s*<!--\s*PAGE:(.*?)-->\s*$")
 _HEADING_LINE_RE: Final = re.compile(r"^\s*#{1,6}\s+")
+#: How One writes, picked from a fixed list in Settings. Choosing another value deletes no fact:
+#: "Language: English" becoming "Language: Hindi" must not hide "I speak English at work".
+_STYLE_PAGE_RE: Final = re.compile(r"^\s*<!--\s*PAGE:\s*(?:soul|style)\b")
+_STYLE_SETTING_RE: Final = re.compile(
+    r"^(?:tone: (?:direct|warm|casual|formal|executive)"
+    r"|(?:response )?length: (?:short|balanced|detailed)"
+    r"|(?:avoid|no) em dashes: (?:yes|no|true|false|on|off)"
+    r"|language: (?:automatic|english|spanish|french|german|italian|portuguese|dutch|hindi"
+    r"|chinese|japanese|korean|arabic))$"
+)
 #: Too common to identify a deleted fact, but they do say what a corrected one was about.
 _TOPIC_WORDS: Final = frozenset(
     "like likes prefer prefers preferred live lives work works favorite favourite name color "
@@ -488,6 +503,23 @@ def _extract_fence_from_record(
     return fence if fence.key_ids <= checkable else replace(fence, unreadable=True)
 
 
+def _style_settings(markdown: str | None) -> set[str]:
+    """Writing settings on the soul and style pages that no other page also states."""
+    settings: set[str] = set()
+    elsewhere: set[str] = set()
+    on_style_page = False
+    for raw in (markdown or "").splitlines():
+        if _MARKER_LINE_RE.match(raw):
+            on_style_page = _STYLE_PAGE_RE.match(raw) is not None
+            continue
+        norms = {_norm(line) for line in _content_lines(raw)}
+        if on_style_page:
+            settings |= {norm for norm in norms if _STYLE_SETTING_RE.match(norm)}
+        else:
+            elsewhere |= norms
+    return settings - elsewhere
+
+
 def _norm(line: str) -> str:
     return " ".join(line.lower().split())
 
@@ -559,6 +591,7 @@ def _compute_next_deletion_fence(
     next_lines = _content_lines(next_markdown)
     prev_norms = {_norm(line) for line in prev_lines}
     next_norms = {_norm(line) for line in next_lines}
+    unfenced = next_norms | _style_settings(prev_markdown)
     added = {at for at, line in enumerate(next_lines) if _norm(line) not in prev_norms}
     #: Which lines say each word, before and after, and the latter by fingerprint.
     said_before, said = _lines_by_word(prev_lines), _lines_by_word(next_lines)
@@ -588,7 +621,7 @@ def _compute_next_deletion_fence(
     entries = [entry for entry in prev_fence.entries if not readded(entry)]
     changed = next_markdown is None and bool(prev_markdown)
     for line in prev_lines:
-        if _norm(line) in next_norms:
+        if _norm(line) in unfenced:
             continue
         correction = _old_and_about(line, next_lines, said_before, said, added)
         if correction is not None:
@@ -648,6 +681,28 @@ def _compute_next_deletion_fence(
     )
 
 
+def _only_deletes(prev_markdown: str | None, next_markdown: str | None) -> bool:
+    """True only when this save took a line out and wrote nothing new.
+
+    Nothing was added, and a line is gone that no remaining line repeats. The cost: a
+    deletion saved together with any new or changed line leaves no receipt.
+    Words are compared, not meaning: tidying away "Enjoys tea" beside "Likes tea" counts.
+    """
+    # A cleared copy is the app replacing a page it could not send, not a deletion.
+    if next_markdown is None:
+        return False
+
+    def words(line: str) -> set[str]:
+        return {_stem(part) for word in _words(line) for part in _pairs(word)} - {"and"}
+
+    before, after = _content_lines(prev_markdown), _content_lines(next_markdown)
+    before_norms, after_norms = {_norm(line) for line in before}, {_norm(line) for line in after}
+    if after_norms - before_norms:
+        return False
+    stated = [words(line) for line in after]
+    return any(_norm(line) not in after_norms and words(line) not in stated for line in before)
+
+
 @dataclass(frozen=True)
 class MemoryDocument:
     """``markdown`` is None when the owner cleared it or policy blocks this read."""
@@ -655,6 +710,10 @@ class MemoryDocument:
     markdown: str | None = field(repr=False)
     updated_at: str
     deletion_epoch: int = 0
+    #: ``{"name", "compiled_at", "fact_ids"}`` for each uploaded file a saved fact came from.
+    uploads: tuple[dict[str, Any], ...] = field(default=(), repr=False)
+    #: The day each saved fact was first saved, by fact id. A page's own date moves with any edit.
+    first_saved: dict[str, str] = field(default_factory=dict, repr=False)
 
 
 def _parse_time(value: object) -> datetime:
@@ -684,6 +743,78 @@ def _admit_markdown(value: object) -> str:
     return "".join([*kept, value[cursor:]])
 
 
+def _provenance_for(text: str | None, given: object) -> dict[str, Any]:
+    """What is known about the facts still in ``text``. It goes with the fact it describes."""
+    given = given if isinstance(given, dict) else {}
+    uploads, first_saved = given.get("uploads"), given.get("first_saved")
+    if text is None or not (uploads or first_saved):
+        return {}
+    from hushh_mcp.one_adk.memory_page_tools import MemoryDocumentPages
+
+    saved = {c["claim_id"] for page in MemoryDocumentPages(text).pages for c in page["claims"]}
+    kept = {
+        "uploads": _uploads_for(saved, uploads),
+        "first_saved": {
+            fact_id: day
+            for fact_id, day in sorted((first_saved or {}).items())
+            if fact_id in saved and _is_day(day)
+        },
+    }
+    return {name: value for name, value in kept.items() if value}
+
+
+def _is_day(value: object) -> bool:
+    try:
+        return isinstance(value, str) and date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def _uploads_for(saved: set[str], uploads: object) -> list[dict[str, Any]]:
+    """File names for facts still saved. Once a file's last fact is gone, so is its name."""
+    if not isinstance(uploads, list) or not uploads:
+        return []
+    from hushh_mcp.consent.secret_patterns import find_secret_spans
+
+    kept = []
+    for upload in uploads[:MAX_UPLOADS]:
+        try:
+            compiled_at = _upload_time(upload["compiled_at"])
+            fact_ids = sorted(saved.intersection(upload["fact_ids"]))
+            # One plain line: a name cannot carry layout or instructions on lines of their own.
+            shown = "".join(c if c.isprintable() else " " for c in str(upload["name"]))
+        except (KeyError, TypeError, MemoryDocumentRefused):
+            continue
+        name = " ".join(shown.split())[:MAX_UPLOAD_NAME_CHARS]
+        if find_secret_spans(name):
+            name = "Uploaded file"
+        if name and fact_ids:
+            kept.append({"name": name, "compiled_at": compiled_at, "fact_ids": fact_ids})
+    return kept
+
+
+def _upload_time(value: object) -> str:
+    """UTC. Files added before times were kept have only their date."""
+    if isinstance(value, str) and _is_day(value):
+        return value
+    return _parse_time(value).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _style_page(markdown: str | None) -> str | None:
+    """None means this writer omitted style. An explicit empty page can clear it."""
+    body: list[str] | None = None
+    for line in (markdown or "").replace("\r\n", "\n").split("\n"):
+        if line.startswith("<!--") and (marker := _MARKER_LINE_RE.fullmatch(line)):
+            if body is not None:
+                break
+            slug = marker.group(1).partition("|")[0]
+            if slug.strip().lower() == "style":
+                body = []
+        elif body is not None:
+            body.append(line)
+    return None if body is None else "\n".join(body)
+
+
 def _require_identity(log: Any, hushh_id: str, owner_user_id: str) -> None:
     if log is None:
         raise MemoryDocumentRefused("MEMORY_DOCUMENT_STORE_UNAVAILABLE")
@@ -698,7 +829,7 @@ def _open(
     from hushh_mcp.services.pod_commit_log import PodLogTampered
 
     try:
-        record = log._unseal(raw)
+        record: dict[str, Any] = log._unseal(raw)
         _parse_time(record.get("updated_at"))
     except (PodLogTampered, MemoryDocumentRefused):
         record = {}
@@ -765,9 +896,14 @@ async def read_memory_document(
         config = await resolve_pod_config(log, hushh_id=hushh_id)
         if config.session_only_lockdown or not config.background_prep_enabled:
             markdown = None
+    known = _provenance_for(markdown, record.get("provenance"))
     await log.require_open(force=True)
     return MemoryDocument(
-        markdown=markdown, updated_at=record["updated_at"], deletion_epoch=fence.epoch
+        markdown=markdown,
+        updated_at=record["updated_at"],
+        deletion_epoch=fence.epoch,
+        uploads=tuple(known.get("uploads", ())),
+        first_saved=known.get("first_saved", {}),
     )
 
 
@@ -821,6 +957,10 @@ async def has_memory_document(owner_user_id: str, *, hushh_id: str = "", log: An
     return fence is not None and (fence.has_document or fence.unreadable)
 
 
+#: How a shortened copy is told from the whole document.
+EXCERPT_NOTE: Final = "(Pages not supplied in full here:"
+
+
 def memory_excerpt(markdown: str, limit: int) -> str:
     """Whole pages up to ``limit`` characters, then the start of the first that did not fit.
 
@@ -840,7 +980,10 @@ def memory_excerpt(markdown: str, limit: int) -> str:
     if missing and room > 500:
         kept.append(missing[0][:room].rstrip() + "\n")
     names = [m.group(1) for page in missing if (m := re.match(r"<!-- PAGE: ([\w-]+)", page))]
-    return "".join(kept) + f"\n(Pages not supplied in full here: {', '.join(names)})"
+    return (
+        "".join(kept) + f"\n{EXCERPT_NOTE} {', '.join(names)}. "
+        "Use search_wiki when the answer may be on one of them.)"
+    )
 
 
 async def write_memory_document(
@@ -850,9 +993,14 @@ async def write_memory_document(
     owner_user_id: str,
     markdown: object,
     updated_at: object,
+    provenance: dict[str, Any] | None = None,
 ) -> bool:
-    """Replace the copy. ``markdown=None`` clears it. False when a newer one is stored."""
+    """Replace the copy. ``markdown=None`` clears it. False when a newer one is stored.
+
+    ``provenance=None`` keeps what is stored about the facts still in the text.
+    """
     from hushh_mcp.services.pod_commit_log import PodLogConflict
+    from hushh_mcp.services.pod_owner_receipts import new_receipt, start_receipt
 
     _require_identity(log, hushh_id, owner_user_id)
     text = None if markdown is None else _admit_markdown(markdown)
@@ -865,14 +1013,29 @@ async def write_memory_document(
         fence = await _stored_fence(
             log, raw, current, hushh_id=hushh_id, owner_user_id=owner_user_id
         )
+        stored_known = (current or {}).get("provenance") or {}
+        next_known = _provenance_for(text, stored_known if provenance is None else provenance)
         if current is not None:
             stored_at = _parse_time(current["updated_at"])
-            if current["markdown"] == text and stored_at >= saved_at:
+            if current["markdown"] == text and (
+                stored_at > saved_at or (stored_at == saved_at and next_known == stored_known)
+            ):
                 _cache_deletion_fence(fence)
+                # A retry after a lost answer. One already kept or stored is not added again.
+                if kept := current.get("deletion_receipt"):
+                    start_receipt(kept)
                 return True
             if stored_at > saved_at:
                 _cache_deletion_fence(fence)
                 return False
+            # A legacy three-page replacement cannot express a style edit. Refuse
+            # before either sealed write and recheck the current copy on CAS retry.
+            if (
+                text is not None
+                and _style_page(text) is None
+                and _content_lines(_style_page(current["markdown"]))
+            ):
+                raise MemoryDocumentRefused("MEMORY_DOCUMENT_STYLE_REQUIRED")
         next_fence = await asyncio.to_thread(
             _compute_next_deletion_fence,
             hushh_id=hushh_id,
@@ -881,6 +1044,8 @@ async def write_memory_document(
             next_markdown=text,
             prev_fence=fence,
         )
+        deleted = await asyncio.to_thread(_only_deletes, (current or {}).get("markdown"), text)
+        receipt = new_receipt("memory_deleted") if deleted else None
         record = {
             "kind": MEMORY_DOCUMENT_KIND,
             "hushh_id": hushh_id,
@@ -891,7 +1056,10 @@ async def write_memory_document(
             "deletion_epoch": next_fence.epoch,
             "deletion_fence": [entry.to_record() for entry in next_fence.entries],
             "deletion_fence_unreadable": next_fence.unreadable,
+            "deletion_receipt": receipt or (current or {}).get("deletion_receipt"),
         }
+        # Added to the document alone, so the second copy never holds a file name.
+        document = {**record, "provenance": next_known} if next_known else record
         # Before the document, so a stop in between leaves this copy ahead, never behind.
         # Conditional, so a late save cannot bring it back after an erasure.
         _, copy_generation = await log.object_store.get_with_generation(MEMORY_DELETIONS_KEY)
@@ -902,19 +1070,26 @@ async def write_memory_document(
             is None
         ):
             continue
-        sealed = log._seal(record)
+        sealed = log._seal(document)
         if (
             await log.object_store.put_if_generation(MEMORY_DOCUMENT_KEY, sealed, generation)
             is not None
         ):
             _cache_deletion_fence(next_fence)
+            if receipt is not None:
+                # Not awaited: the caller still has summaries of this memory to stop.
+                start_receipt(receipt)
             return True
     raise PodLogConflict("The memory document kept changing")
 
 
 __all__ = [
     "DeletionFenceEntry",
+    "MAX_FIRST_SAVED",
     "MAX_MEMORY_DOCUMENT_CHARS",
+    "MAX_UPLOADS",
+    "MAX_UPLOAD_FACT_IDS",
+    "MAX_UPLOAD_NAME_CHARS",
     "MEMORY_DELETIONS_KEY",
     "MEMORY_DOCUMENT_KEY",
     "MemoryDeletionFence",

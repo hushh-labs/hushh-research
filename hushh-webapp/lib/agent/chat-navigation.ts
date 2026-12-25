@@ -82,12 +82,14 @@ export function runsAfterReply(
     actionId?: string | null;
     requiresConfirmation?: boolean;
     trustedActivationRequired?: boolean;
+    /** Cleared by the server and by its tier here; see directiveApproval. */
+    autoRun?: true;
     raw?: { parked?: unknown } | null;
   },
   isNavigation: boolean,
 ): boolean {
   if (event.raw?.parked !== true || event.requiresConfirmation || event.trustedActivationRequired) return false;
-  return isNavigation || OWNER_REQUESTED_CHAT_ACTIONS.has(event.actionId ?? "");
+  return isNavigation || event.autoRun === true || OWNER_REQUESTED_CHAT_ACTIONS.has(event.actionId ?? "");
 }
 
 /**

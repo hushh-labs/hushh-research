@@ -68,7 +68,6 @@ import { withUnlockedFilesConnection } from "@/lib/files/use-files-connection";
 import {
   CORE_AGENT_MARKDOWN_IDS,
   CORE_AGENT_MARKDOWN_META,
-  coreAgentMarkdownIds,
   defaultCoreAgentMarkdown,
   loadCoreAgentMarkdownFile,
   peekCoreAgentMarkdownFile,
@@ -816,7 +815,7 @@ export function AgentAttachmentLeadingControls({
         data-ui-role="grouped-card"
         className="max-h-[42dvh] divide-y divide-[color:var(--app-separator)] overflow-y-auto rounded-[16px] border border-[color:var(--app-glass-border)] bg-background/60 dark:bg-white/[0.04]"
       >
-        {coreAgentMarkdownIds(memoryFormat).map((docId) => {
+        {CORE_AGENT_MARKDOWN_IDS.map((docId) => {
           const meta = CORE_AGENT_MARKDOWN_META[docId];
           const busy = wikiAttachingId === docId;
           return (

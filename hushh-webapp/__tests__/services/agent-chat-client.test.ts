@@ -48,7 +48,11 @@ vi.mock("@/lib/services/api-service", () => ({
   },
 }));
 
-const receiptTools = vi.hoisted(() => ({ run: vi.fn() }));
+const receiptTools = vi.hoisted(() => ({ run: vi.fn(), inbox: vi.fn(), inboxOpened: vi.fn() }));
+vi.mock("@/lib/services/inbox-receipt-chat", () => ({ inboxReceiptChatRunner: (session: { isCurrent: () => boolean }) => {
+  receiptTools.inboxOpened(session);
+  return receiptTools.inbox;
+} }));
 vi.mock("@/lib/mail/receipt-store", () => ({ runReceiptFunction: receiptTools.run }));
 const accountRead = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/services/account-chat-context", async importOriginal => ({
@@ -554,8 +558,10 @@ describe("native Cloud chat", () => {
     const onNativeOutput = vi.fn();
     await streamAgentChat({ ...input, mainChat: true, message: "Help me plan the launch",
       handlers: { onGoalPlanProposal, onNativeOutput } });
-    expect(onGoalPlanProposal).toHaveBeenCalledExactlyOnceWith({ title: "Plan launch", outcome: "Agenda approved",
-      category: null, steps: ["Draft agenda"], targetDate: "2028-02-29", approaches, taskIds: [] });
+    // Each refinement reaches the owner as it settles, so a dropped stream still leaves the latest one.
+    expect(onGoalPlanProposal.mock.calls.map(([proposal]) => proposal.title)).toEqual(["Earlier draft", "Plan launch"]);
+    expect(onGoalPlanProposal).toHaveBeenLastCalledWith({ title: "Plan launch", outcome: "Agenda approved",
+      category: null, steps: ["Draft agenda"], targetDate: "2028-02-29", approaches, taskIds: [] }, undefined);
     expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain("Interview attendees");
     expect(onNativeOutput.mock.lastCall?.[0].surfaces.get("paths").components.get("comparison"))
       .toMatchObject({ component: "BarChart", unit: "minutes", bars });
@@ -579,7 +585,7 @@ describe("native Cloud chat", () => {
       handlers: { onGoalPlanProposal, onNativeOutput } });
     expect(onGoalPlanProposal).toHaveBeenCalledExactlyOnceWith({
       workspace: { target: "goal", intent: "edit", query: "Garden", updates: { targetDate: "2028-02-29" } },
-    });
+    }, undefined);
     expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain("Garden");
   });
 
@@ -601,7 +607,7 @@ describe("native Cloud chat", () => {
     expect(onPodScheduleProposal).toHaveBeenCalledExactlyOnceWith({
       title: response.title, instruction: response.instruction, runAt: Date.parse(when) / 1000,
       repeat: "once", timezone: "UTC", endsAt: null,
-    });
+    }, undefined);
     expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain(response.instruction);
   });
 
@@ -627,7 +633,7 @@ describe("native Cloud chat", () => {
       handlers: { onFileScheduleProposal, onNativeOutput } });
     expect(onFileScheduleProposal).toHaveBeenCalledExactlyOnceWith({
       runAt: Date.parse(when), repeat: "weekly",
-    });
+    }, undefined);
     expect(onNativeOutput).toHaveBeenCalled();
     for (const [output] of onNativeOutput.mock.calls) {
       expect(output).not.toHaveProperty("fileScheduleProposal");
@@ -1001,14 +1007,16 @@ describe("native Cloud chat", () => {
   });
 
   // QA 11466: private chat said it could not see bills that were saved on this device.
-  it("answers two receipt reads that arrive together, each from this device and once", async () => {
+  it.each([false, true])("answers two receipt reads that arrive together once (Inbox: %s)", async inboxReceipts => {
     const ownerPod = vi.mocked(ApiService.ownerPodRequest);
     const query = (year: number) => ({ from_date: `${year}-01-01`, to_date: `${year + 1}-01-01`, timezone: "UTC", limit: 10 });
     const reads = [["a", 2025], ["b", 2026]].map(([id, year]) => ({
-      requestId: String(id).repeat(48), tool: "list_recent_receipts", request: query(Number(year)),
+      requestId: String(id).repeat(48), tool: "list_recent_receipts", request: query(Number(year)), ...(inboxReceipts ? { inboxReceipts: true } : {}),
     }));
     const frames = reads.map(read => `event: receipt_context\ndata: ${JSON.stringify(read)}\n\n`).join("");
     receiptTools.run.mockReset().mockImplementation(async (_session, operation, request) =>
+      ({ operation, from: request.from_date, merchant: "PRIVATE_MERCHANT" }));
+    receiptTools.inbox.mockReset().mockImplementation(async (operation, request) =>
       ({ operation, from: request.from_date, merchant: "PRIVATE_MERCHANT" }));
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     const encode = (text: string) => new TextEncoder().encode(text);
@@ -1037,6 +1045,8 @@ describe("native Cloud chat", () => {
 
     const sent = JSON.parse(String(ownerPod.mock.calls.find(([route]) => route === "agent-chat")![1]?.body));
     expect(sent.receiptContext).toBe(true);
+    expect(receiptTools.inbox).toHaveBeenCalledTimes(inboxReceipts ? 2 : 0);
+    expect(receiptTools.run).toHaveBeenCalledTimes(inboxReceipts ? 0 : 2);
     expect(replies.map(({ requestId, result }) => [requestId, (result as { from: string }).from]).sort())
       .toEqual(reads.map(read => [read.requestId, read.request.from_date]));
     expect(replies.every(reply => reply.runId === sent.runId && reply.threadId === "native-thread")).toBe(true);
@@ -1044,6 +1054,36 @@ describe("native Cloud chat", () => {
     expect(onReceiptPrivate).toHaveBeenCalled();
     expect(onNativeOutput.mock.calls.every(([output]) => !("receiptContexts" in output))).toBe(true);
     expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain("PRIVATE_MERCHANT");
+  });
+
+  it.each([false, true])("finishes the answer through a silent renewal, but sends no private read begun before it (Inbox: %s)", async inboxReceipts => {
+    const read = { requestId: "a".repeat(48), tool: "list_recent_receipts",
+      request: { from_date: "2026-01-01", to_date: "2027-01-01", timezone: "UTC", limit: 10 },
+      ...(inboxReceipts ? { inboxReceipts: true } : {}) };
+    const encode = (text: string) => new TextEncoder().encode(text);
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    receiptTools.inboxOpened.mockReset();
+    (inboxReceipts ? receiptTools.inbox : receiptTools.run).mockReset().mockImplementation(async () => {
+      advanceVaultSessionEpoch({ renewal: true });
+      setTimeout(() => {
+        controller.enqueue(encode('data: {"author":"one","content":{"parts":[{"text":"Here you go."}]}}\n\nevent: done\ndata: {}\n\n'));
+        controller.close();
+      }, 20);
+      return { merchant: "PRIVATE_MERCHANT" };
+    });
+    const ownerPod = vi.mocked(ApiService.ownerPodRequest).mockReset().mockImplementation(async (route, _request, _wake, admitted) => {
+      if (route === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1, nativeReceiptReadVersion: 1 });
+      admitted?.("owner-pod");
+      return new Response(new ReadableStream<Uint8Array>({ start(value) {
+        controller = value;
+        value.enqueue(encode(`event: start\ndata: {"sessionId":"native-thread"}\n\nevent: receipt_context\ndata: ${JSON.stringify(read)}\n\n`));
+      } }), { headers: { "Content-Type": "text/event-stream" } });
+    });
+    const onNativeOutput = vi.fn();
+    await streamAgentChat({ ...input, handlers: { onReceiptPrivate: vi.fn(), onNativeOutput } });
+    expect(JSON.stringify(onNativeOutput.mock.lastCall)).toContain("Here you go.");
+    expect(ownerPod.mock.calls.map(([route]) => route)).not.toContain("agent-chat/receipt-context");
+    if (inboxReceipts) expect(receiptTools.inboxOpened.mock.calls[0]![0].isCurrent()).toBe(false);
   });
 
   it("never offers receipt reads to an agent that does not know them", async () => {
@@ -3766,12 +3806,30 @@ describe("a chat turn never waits forever", () => {
         interrupted: false,
         detached: false,
       });
-      expect(onComplete).toHaveBeenCalledTimes(1);
+      // Shown as finished, but never reported as confirmed.
+      expect(onComplete).toHaveBeenCalledExactlyOnceWith({ conversationId: "thread-settled-eof", confirmed: false });
       expect(onError).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();
     }
   });
+
+  it.each([[true, false], [false, true]])(
+    "says whether the older connection was told the turn is done (closed early: %s)", async (endsEarly, confirmed) => {
+      mockTransport.emitEvents = (subscriber) => {
+        // The body ends here, before the transport's own closing events.
+        mockTransport.aborted = endsEarly;
+        subscriber.onTextMessageStartEvent?.({ event: { messageId: "a1" } });
+        subscriber.onTextMessageContentEvent?.({ event: { messageId: "a1", delta: "Settled answer." } });
+        subscriber.onTextMessageEndEvent?.({ event: { messageId: "a1" } });
+      };
+      const onComplete = vi.fn();
+      await streamAgentChat({
+        vaultKey: TEST_VAULT_KEY, userId: "user-1", message: "Summarize my day",
+        conversationId: "thread-older", vaultOwnerToken: "owner-token", handlers: { onComplete },
+      });
+      expect(onComplete).toHaveBeenCalledExactlyOnceWith({ conversationId: "thread-older", confirmed });
+    });
 
   it("completes cleanly when AG-UI stream hits EOF after TEXT_MESSAGE_END without RUN_FINISHED", async () => {
     const onError = vi.fn();

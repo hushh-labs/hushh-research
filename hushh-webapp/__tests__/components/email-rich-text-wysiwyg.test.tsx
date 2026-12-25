@@ -78,6 +78,24 @@ describe("EmailRichTextPreview Dual-Mode Rendering", () => {
     expect(container.textContent).not.toContain('<script>');
   });
 
+  it("opens an HTML draft with only the markup an email may carry", () => {
+    render(
+      <EmailRichTextComposer
+        id="test-editor"
+        value={'<p>Hi <strong>Sam</strong></p><div>See you <a href="https://a.example/x">there</a></div><img src="x" onerror="void 0"><p onclick="void 0">Bye</p><a href="javascript:void 0">link</a>'}
+        onChange={vi.fn()}
+      />
+    );
+    const editor = screen.getByTestId("one-email-draft-message");
+    expect(editor.querySelector("img")).toBeNull();
+    const names = Array.from(editor.querySelectorAll("*")).flatMap((node) => node.getAttributeNames());
+    expect(names.filter((name) => name.startsWith("on"))).toEqual([]);
+    expect(Array.from(editor.querySelectorAll("a"), (link) => link.getAttribute("href"))).toEqual(["https://a.example/x"]);
+    expect(editor.querySelector("strong")?.textContent).toBe("Sam");
+    expect(editor.textContent).toContain("See you there");
+    expect(editor.textContent).toContain("Bye");
+  });
+
   it("renders untouched AI Markdown draft via parseBlocks without regression", () => {
     const markdownValue = "## Meeting Summary\n\n- Discussed Q3 budget\n- Approved campaign";
     render(<EmailRichTextPreview value={markdownValue} />);

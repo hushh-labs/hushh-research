@@ -276,6 +276,18 @@ export async function fetchPuppyLink(signal?: AbortSignal): Promise<PuppyLink> {
 export const PUPPY_LINK_POLL_MS = 60_000;
 const PUPPY_LINK_READ_DEADLINE_MS = 20_000;
 
+// Several retained surfaces can share a poll. Only visible setup flows need
+// to discover a newly paired Mac while the account has no trusted Mac.
+const pairingSurfaces = new Set<symbol>();
+
+export function watchPuppyPairing(): () => void {
+  const surface = Symbol();
+  pairingSurfaces.add(surface);
+  const state = getPuppyLinkSnapshot()?.state;
+  if (!state || state === "unlinked" || state === "revoked") void refreshPuppyLink();
+  return () => { pairingSurfaces.delete(surface); };
+}
+
 type LinkListener = (link: PuppyLink | null) => void;
 
 const linkStore: {
@@ -342,6 +354,8 @@ export function subscribePuppyLink(listener: LinkListener): () => void {
       id: "puppy:link",
       intervalMs: PUPPY_LINK_POLL_MS,
       run: async () => {
+        const state = getPuppyLinkSnapshot()?.state;
+        if (!pairingSurfaces.size && (state === "unlinked" || state === "revoked")) return;
         await refreshPuppyLink();
       },
     });
@@ -363,4 +377,5 @@ export function resetPuppyLinkStoreForTests(): void {
   linkStore.link = null;
   linkStore.inFlight = null;
   linkStore.listeners.clear();
+  pairingSurfaces.clear();
 }

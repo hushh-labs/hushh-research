@@ -157,6 +157,10 @@ class PuppyEnvelope:
         """Authenticate and decrypt one frame at exactly the position we expect."""
         if str(sealed.get("type") or "") != SEALED_FRAME_TYPE:
             raise PuppyEnvelopeError("not a sealed frame")
+        # Core's nested v1 profile has a different owner binding. Never ignore a
+        # second header or payload alongside a valid flat Research frame.
+        if "aad" in sealed or "ciphertext_b64" in sealed:
+            raise PuppyEnvelopeError("unexpected relay profile")
         if sealed.get("v") != ENVELOPE_VERSION:
             raise PuppyEnvelopeError("unsupported envelope version")
         if sealed.get("dir") != expected_direction:

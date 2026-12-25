@@ -387,6 +387,7 @@ POST /api/one/circles/{circle}/chat/messages/resolve
 POST /api/one/circles/{circle}/chat/messages/updates
 GET /api/one/circles/{circle}/chat/messages/{message}/image
 PUT /api/one/circles/{circle}/chat/preferences
+POST /api/one/circles/{circle}/chat/safety
 POST /api/one/circles/{circle}/chat/read
 GET /api/one/circles/{circle}/chat/wait
 PUT /api/one/circles/{circle}/photo
@@ -488,11 +489,13 @@ GET,PATCH /api/one/location/setup-progress
 GET,PUT /api/one/models/preference
 GET /api/one/runtime/providers
 GET /api/one/voice/readiness
+GET,PATCH /api/one/push-preferences
 GET /api/pkm/domain-registry
 POST /api/pkm/slice-price
 [OPS]
 POST /api/one/metrics/adoption
 POST /api/one/lifecycle-reminders/drain
+POST /api/one/presence/heartbeat
 POST /api/one/workflow-checkpoints
 POST /api/one/plg/subscriptions/pull
 POST /api/one/plg/subscriptions/ack

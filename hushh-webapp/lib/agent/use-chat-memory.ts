@@ -2,23 +2,27 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
+  asksForSomething,
+  asksToRemember,
   createChatMemoryRuntime,
   hasImmediateMemoryMutationCue,
+  ownerFacts,
+  statesLastingFact,
   type ChatMemoryMessage,
 } from "./chat-memory-runtime";
 import { ownerChatMemory } from "./chat-memory-owner";
-
-const EXPLICIT_REMEMBER_OR_SAVE_CUE_RE =
-  /\b(remember|memorize|forget|save (?:this|that|my|these|it|into|to)|add (?:this|that|these|it) to (?:my )?(?:wiki|memory|notes|profile)|(?:create|make|build|organize)(?: [\w-]+){0,4} (?:wiki|scope|scopes|memory)|in a wiki format|keep (?:this|that) in mind)\b/i;
+import {
+  memoryTreatments,
+  UNFINISHED_REQUEST_PREFIX,
+  VERIFIED_RECEIPT_PREFIX,
+  type ActionTurnMessage,
+} from "./action-lifecycle";
 
 export function hasExplicitChatMemoryCue(text: string): boolean {
-  return (
-    EXPLICIT_REMEMBER_OR_SAVE_CUE_RE.test(text) ||
-    hasImmediateMemoryMutationCue(text)
-  );
+  return /\bforget\b/i.test(text) || asksToRemember(text) || hasImmediateMemoryMutationCue(text);
 }
 
-type SourceMessage = {
+type SourceMessage = ActionTurnMessage & {
   id: string; serverMessageId?: string; role: "user" | "assistant"; text: string;
   attachments?: Array<{ text: string }>; status?: string; ephemeral?: boolean;
   restoredFromHistory?: boolean;
@@ -39,6 +43,16 @@ export function useChatMemory(input: {
   const latest = useRef(input);
   useLayoutEffect(() => { latest.current = input; }, [input]);
   const runtimeRef = useRef<ReturnType<typeof createChatMemoryRuntime> | null>(null);
+  // Owner words still waiting for One's answer. Leaving the chat before it comes keeps them.
+  const waiting = useRef<{ conversationId: string; messages: ChatMemoryMessage[] } | null>(null);
+  const mounted = useRef(true);
+  // Declared before the runtime below, so its cleanup already knows the chat is closing.
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  // A renewed token is the same owner in the same chat. The runtime reads the newest one itself.
+  const hasToken = Boolean(vaultOwnerToken);
   useEffect(() => {
     const token = latest.current.getToken();
     if (!userId || !vaultKey || !token) return;
@@ -55,8 +69,15 @@ export function useChatMemory(input: {
       // Flush any encrypted pending batch persisted before reload/restart immediately on mount.
       void instance.hydrateAndFlush?.().catch(() => undefined);
     }
-    return () => { if (runtimeRef.current === instance) runtimeRef.current = null; };
-  }, [userId, vaultKey, vaultEpoch, vaultOwnerToken]);
+    return () => {
+      if (runtimeRef.current === instance) runtimeRef.current = null;
+      // The answer is still on its way here, so the words keep waiting for it.
+      if (mounted.current && latest.current.userId === userId && latest.current.vaultKey === vaultKey) return;
+      const left = waiting.current;
+      waiting.current = null;
+      if (left) void instance.registerSnapshot(left).catch(() => undefined);
+    };
+  }, [userId, vaultKey, vaultEpoch, hasToken]);
   const runtime = useMemo(() => ({
     trigger: async (reason: Parameters<ReturnType<typeof createChatMemoryRuntime>["trigger"]>[0]) => {
       const instance = runtimeRef.current;
@@ -87,7 +108,7 @@ export function useChatMemory(input: {
       runtimeRef.current?.peekPendingMessages(excludeConversationId) ?? [],
     recordUsage: (usage: { requestId: string; inputTokens: number }) => runtimeRef.current?.recordUsage(usage) ?? Promise.resolve(),
     activity: () => runtimeRef.current?.activity(),
-    /** Edit memory box / Import .md: same v2 rewrite, safety check and encrypted save as chat. */
+    /** Edit memory box / Upload: same v2 rewrite, safety check and encrypted save as chat. */
     applyOwnerInstruction: async (instruction: { mode: "edit" | "import"; text: string; signal?: AbortSignal }) => {
       const instance = runtimeRef.current;
       if (!instance) return { ok: false as const, reason: "memory_locked" };
@@ -97,38 +118,63 @@ export function useChatMemory(input: {
   useEffect(() => {
     if (!userId || !vaultKey || !conversationId || !getToken()) return;
     const occurrences = new Map<string, number>();
-    const messages: Array<ChatMemoryMessage & { occurrence: number }> = [];
+    const messages: Array<ChatMemoryMessage & { occurrence: number; identity: string; waits: boolean }> = [];
+    const treatments = memoryTreatments(sourceMessages, { statesLastingFact, asksForSomething });
     for (const message of sourceMessages) {
       if (message.id === "agent-greeting" || message.ephemeral || message.status === "streaming" || message.status === "error") continue;
-      const content = [message.text, ...(message.attachments ?? []).map(attachment => attachment.text)].filter(Boolean).join("\n\n");
+      const attached = (message.attachments ?? []).map(attachment => attachment.text);
+      const content = [message.text, ...attached].filter(Boolean).join("\n\n");
       const baseIdentity = `${message.role}\n${content}`;
       const occurrence = (occurrences.get(baseIdentity) ?? 0) + 1;
       occurrences.set(baseIdentity, occurrence);
       // Historical transcript loads must never replay old turns or resurrect deleted facts.
       if (message.restoredFromHistory) continue;
+      const treatment = treatments.get(message.id) ?? "keep";
+      if (treatment === "drop") continue;
+      const facts = treatment === "unfinished_fact" || (treatment === "wait" && asksForSomething(message.text))
+        ? [ownerFacts(message.text), ...(asksToRemember(message.text) ? attached : [])].filter(Boolean).join("\n\n")
+        : null;
       messages.push({
         id: message.serverMessageId ?? message.id,
         conversationId,
         role: message.role,
-        content,
+        // From a request nobody finished, or left before its answer, only the owner's facts.
+        content: treatment === "receipt" ? `${VERIFIED_RECEIPT_PREFIX} ${content}`
+          : treatment === "unfinished_fact" ? `${UNFINISHED_REQUEST_PREFIX} ${facts}` : facts ?? content,
+        // The label can change as a turn settles. The same words stay the same source.
+        identity: content,
+        waits: treatment === "wait",
         occurrence,
         consentDerived: Boolean(message.consentBundleId || message.consentAccess || message.consentAccessEnded || message.receiptPrivate || message.calendarMeeting),
       });
     }
     const instance = runtimeRef.current;
-    if (!instance || !messages.length) return;
+    if (!instance) return;
+    const left = waiting.current;
+    if (left && left.conversationId !== conversationId) {
+      waiting.current = null;
+      void instance.registerSnapshot(left).catch(() => undefined);
+    }
+    if (!messages.length) {
+      if (left?.conversationId === conversationId) waiting.current = null;
+      return;
+    }
     let cancelled = false;
     // UI and restored ADK ids differ. Content + per-conversation occurrence
     // identity survives closing-snapshot id updates without collapsing repeated
     // short confirmations ("Yes", "Save it") in the same conversation.
-    const registered = Promise.all(messages.map(async ({ occurrence, ...message }) => {
+    const registered = Promise.all(messages.map(async ({ occurrence, identity, ...message }) => {
       const digest = await crypto.subtle.digest(
         "SHA-256",
-        new TextEncoder().encode(occurrence === 1 ? `${message.role}\n${message.content}` : `${message.role}\n#${occurrence}\n${message.content}`),
+        new TextEncoder().encode(occurrence === 1 ? `${message.role}\n${identity}` : `${message.role}\n#${occurrence}\n${identity}`),
       );
       return { ...message, id: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("") };
-    })).then(async stable => {
+    })).then(async identified => {
       if (cancelled) return null;
+      const held = identified.filter(message => message.waits).map(({ waits: _waits, ...message }) => message);
+      waiting.current = held.length ? { conversationId, messages: held } : null;
+      const stable = identified.filter(message => !message.waits).map(({ waits: _waits, ...message }) => message);
+      if (!stable.length) return null;
       await instance.registerSnapshot({ conversationId, messages: stable });
       return cancelled ? null : stable;
     });

@@ -11,7 +11,7 @@ after any route's authored Back case changes; do not hand-edit this file.
 ## Visual Map
 
 183 authored routes, 12 of them section/app
-roots. 19 routes additionally branch on query (an action sheet,
+roots. 18 routes additionally branch on query (an action sheet,
 a tab, a detail view) -- those sub-flows are counted on their edge label, not
 drawn individually, so the diagram reads as the hierarchy rather than every
 authored test fixture. See the JSON contract directly for the full
@@ -68,7 +68,7 @@ flowchart TD
   r_one_todos{{"/one/todos"}}
   r_pkm{{"/pkm"}}
   r_one_pkm["/one/pkm"]
-  r_one_pkm_recent["/one/pkm/recent"]
+  r_one_pkm_recent{{"/one/pkm/recent"}}
   r_one_pkm_logins{{"/one/pkm/logins"}}
   r_one_vault["/one/vault"]
   r_one_pkm_location["/one/pkm/location"]
@@ -223,7 +223,6 @@ flowchart TD
   r_one_career -->|push| r_one
   r_one_location -->|push, +65 cases| r_one
   r_one_location_map -->|push| r_one_location
-  r_one_location_check_in -->|push, +1 case| r_one_location
   r_one_gmail -->|push| r_one
   r_one_kyc -->|push| r_one
   r_one_identity_verification -->|push, +1 case| r_one

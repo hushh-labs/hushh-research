@@ -95,6 +95,7 @@ async def test_the_key_goes_first_and_every_chained_object_follows(store):
         MCP_OBJECT,
     )
     from hushh_mcp.services.pod_mail_sync_state import LEDGER_KEY as MAIL_SYNC
+    from hushh_mcp.services.pod_mail_sync_state import READINGS_KEY
     from hushh_mcp.services.pod_recovery_projection import KEY as OWNER_PROJECTION
     from hushh_mcp.services.pod_recovery_projection import LEGACY_KEY
 
@@ -121,6 +122,7 @@ async def test_the_key_goes_first_and_every_chained_object_follows(store):
     assert await store.get(LEGACY_KEY) == ERASED_PROJECTION
     # Saved Mail conversations are closed with the rest, so a late writer cannot restore them.
     assert await store.get(MAIL_SYNC) == ERASED_PROJECTION
+    assert await store.get(READINGS_KEY) == ERASED_PROJECTION
     assert OWNER_PROJECTION not in recorded.deleted
     assert await store.get(OWNER_PROJECTION) == ERASED_PROJECTION
     assert counts["deleted"] + counts["alreadyAbsent"] == len(recorded.deleted)

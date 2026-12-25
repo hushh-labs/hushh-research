@@ -2,6 +2,7 @@ import { configure } from "@testing-library/react";
 import { vi } from "vitest";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { clearAgentChatHistoryCache } from "@/lib/agent/agent-chat-history-cache";
+import { forgetChatCardLedger } from "@/lib/agent/chat-card-ledger";
 import { clearInAppChatSelection } from "@/lib/agent/in-app-chat-selection";
 import { useChatOnboardingSession } from "@/lib/agent/chat-onboarding/use-chat-onboarding";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
@@ -25,6 +26,7 @@ const fixture = vi.hoisted(() => {
     memory: { text: "", domains: [], totalAttributes: 0, updatedAt: null },
     router: { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() },
     search: new URLSearchParams(),
+    milestone: vi.fn(() => false),
     gmail: { status: null, loadingStatus: false, presentation: {} },
   };
 });
@@ -54,6 +56,7 @@ vi.mock("@/lib/agent/use-one-display-name", () => ({ useOneDisplayName: () => "O
 vi.mock("@/lib/services/model-preference-service", () => ({ ModelPreferenceService: { get: async () => ({ choices: [], effective_model: "test" }) } }));
 vi.mock("@/lib/agent/use-one-presence-moments", async importOriginal => ({
   ...await importOriginal<object>(),
+  emitOneMilestone: fixture.milestone,
   useAppOpening: () => fixture.presenceMoments.opening,
   useCompletionHold: () => fixture.presenceMoments.done,
   useMilestoneMoment: () => fixture.presenceMoments.milestone,
@@ -70,6 +73,8 @@ export { fixture };
 export function resetCalendarChatFixture() {
   configure({ asyncUtilTimeout: 5000 });
   clearAgentChatHistoryCache();
+  // A card one test answered must never decide what the next test sees.
+  forgetChatCardLedger("owner");
   clearInAppChatSelection();
   useOneConversationSession.getState().clearSession();
   Element.prototype.scrollTo = vi.fn();

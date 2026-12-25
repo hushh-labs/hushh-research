@@ -62,3 +62,19 @@ export async function deleteAgentChatMessage(
   }
   return { deleted: true };
 }
+
+const CARD_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
+
+/**
+ * Saves with the encrypted chat that the owner finished with a card, by id only. An agent
+ * that predates this refuses the route, and then this device's own record is what is left.
+ */
+export async function saveChatCardAnswered(conversationId: string, cardId: string): Promise<void> {
+  if (!CARD_ID.test(cardId)) return;
+  const path = `agent-chat/conversations/${encodeURIComponent(conversationId)}/answered-cards/${cardId}`;
+  // One more try covers a dropped connection. Saving the same card twice changes nothing.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const response = await ApiService.ownerPodRequest(path, { method: "PUT" }).catch(() => null);
+    if (response && response.status < 500) return;
+  }
+}

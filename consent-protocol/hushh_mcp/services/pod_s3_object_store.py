@@ -20,6 +20,7 @@ import re
 import threading
 import time
 import urllib.parse
+from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -55,6 +56,9 @@ _TRANSIENT_RETRY_STATUSES = frozenset({502, 503, 504})
 _TRANSIENT_RETRY_BACKOFF_SECONDS = 0.15
 _FORBIDDEN_EMULATOR_ENVS = frozenset({"production", "prod", "uat", "staging"})
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_IMMUTABLE_RECORD_BIN_RE = re.compile(r"^(?:.+/)?records/[0-9]{12}-[0-9a-f]{4,64}\.bin$")
+_IMMUTABLE_RECORD_CACHE_MAX_ENTRIES = 512
+_IMMUTABLE_RECORD_CACHE_MAX_BYTES = 16 * 1024 * 1024
 
 
 class PodMultiCloudStorageError(RuntimeError):
@@ -418,6 +422,66 @@ class PrefixTokenObjectStore:
 
             session = shared_pod_storage_transport()
         self._session = session
+        self._immutable_cache_lock = threading.Lock()
+        self._immutable_record_cache: OrderedDict[str, tuple[bytes, Optional[ObjectVersion]]] = (
+            OrderedDict()
+        )
+        self._immutable_record_cache_bytes = 0
+
+    @staticmethod
+    def _is_immutable_record_key(key: str) -> bool:
+        return bool(_IMMUTABLE_RECORD_BIN_RE.fullmatch(key))
+
+    def clear_immutable_record_cache(self) -> None:
+        with self._immutable_cache_lock:
+            self._immutable_record_cache.clear()
+            self._immutable_record_cache_bytes = 0
+
+    def _get_cached_immutable_record(
+        self, key: str
+    ) -> Optional[tuple[bytes, Optional[ObjectVersion]]]:
+        if not self._is_immutable_record_key(key):
+            return None
+        with self._immutable_cache_lock:
+            hit = self._immutable_record_cache.get(key)
+            if hit is not None:
+                self._immutable_record_cache.move_to_end(key)
+            return hit
+
+    def _put_cached_immutable_record(
+        self, key: str, data: bytes, version: Optional[ObjectVersion]
+    ) -> None:
+        if not self._is_immutable_record_key(key):
+            return
+        size = len(data)
+        if size > _IMMUTABLE_RECORD_CACHE_MAX_BYTES // 4:
+            return
+        with self._immutable_cache_lock:
+            existing = self._immutable_record_cache.pop(key, None)
+            if existing is not None:
+                self._immutable_record_cache_bytes = max(
+                    0, self._immutable_record_cache_bytes - len(existing[0])
+                )
+                if version is None and existing[1] is not None:
+                    version = existing[1]
+            while self._immutable_record_cache and (
+                len(self._immutable_record_cache) >= _IMMUTABLE_RECORD_CACHE_MAX_ENTRIES
+                or self._immutable_record_cache_bytes + size > _IMMUTABLE_RECORD_CACHE_MAX_BYTES
+            ):
+                _, evicted = self._immutable_record_cache.popitem(last=False)
+                self._immutable_record_cache_bytes = max(
+                    0, self._immutable_record_cache_bytes - len(evicted[0])
+                )
+            self._immutable_record_cache[key] = (data, version)
+            self._immutable_record_cache_bytes += size
+
+    def _evict_cached_immutable_record(self, key: str) -> None:
+        with self._immutable_cache_lock:
+            existing = self._immutable_record_cache.pop(key, None)
+            if existing is not None:
+                self._immutable_record_cache_bytes = max(
+                    0, self._immutable_record_cache_bytes - len(existing[0])
+                )
 
     def _current_token(self) -> str:
         now = time.monotonic()
@@ -528,10 +592,14 @@ class PrefixTokenObjectStore:
             response = send_once()
         if getattr(response, "status_code", 0) in {401, 403}:
             response.close()
+            self.clear_immutable_record_cache()
             raise PodMultiCloudStorageForbidden("prefix object store refused bearer token")
         return response
 
     def get_with_generation_blocking(self, key: str) -> tuple[Optional[bytes], ObjectVersion]:
+        cached = self._get_cached_immutable_record(key)
+        if cached is not None and cached[1] is not None:
+            return cached[0], cached[1]
         response = self._request("get", self._url(key), {})
         try:
             status = getattr(response, "status_code", 0)
@@ -544,7 +612,10 @@ class PrefixTokenObjectStore:
                 (v for k, v in headers.items() if isinstance(k, str) and k.lower() == "etag"),
                 None,
             )
-            return bytes(response.content), _normalize_etag(etag)
+            payload = bytes(response.content)
+            version = _normalize_etag(etag)
+            self._put_cached_immutable_record(key, payload, version)
+            return payload, version
         finally:
             response.close()
 
@@ -579,6 +650,7 @@ class PrefixTokenObjectStore:
             response.close()
 
     def delete_blocking(self, key: str) -> bool:
+        self._evict_cached_immutable_record(key)
         response = self._request("delete", self._url(key), {})
         try:
             status = getattr(response, "status_code", 0)
@@ -591,6 +663,9 @@ class PrefixTokenObjectStore:
             response.close()
 
     async def get(self, key: str) -> Optional[bytes]:
+        cached = self._get_cached_immutable_record(key)
+        if cached is not None:
+            return cached[0]
         data, _ = await self.get_with_generation(key)
         return data
 
@@ -678,6 +753,16 @@ class PrefixTokenObjectStore:
             if normalized not in seen:
                 seen.add(normalized)
                 validated.append(normalized)
+        out: dict[str, Optional[bytes]] = {}
+        to_fetch: list[str] = []
+        for normalized in validated:
+            cached = self._get_cached_immutable_record(normalized)
+            if cached is not None:
+                out[normalized] = cached[0]
+            else:
+                to_fetch.append(normalized)
+        if not to_fetch:
+            return out
         response = self._request(
             "post",
             self._url(prefix),
@@ -685,7 +770,7 @@ class PrefixTokenObjectStore:
             read_timeout=_BATCH_READ_TIMEOUT_SECONDS,
             retry_transient=True,
             params={"batch": "get"},
-            data=json.dumps({"keys": validated}).encode("utf-8"),
+            data=json.dumps({"keys": to_fetch}).encode("utf-8"),
         )
         try:
             status = getattr(response, "status_code", 0)
@@ -700,16 +785,17 @@ class PrefixTokenObjectStore:
             raw_missing = payload.get("missing") or []
             if not isinstance(raw_items, dict) or not isinstance(raw_missing, list):
                 raise PodMultiCloudStorageError("prefix object store batch read malformed")
-            out: dict[str, Optional[bytes]] = {}
             for rel, encoded in raw_items.items():
                 if not isinstance(rel, str) or rel not in seen or not isinstance(encoded, str):
                     raise PodMultiCloudStorageError("prefix batch response returned unexpected key")
                 try:
-                    out[rel] = base64.b64decode(encoded, validate=True)
+                    decoded = base64.b64decode(encoded, validate=True)
                 except Exception:  # noqa: BLE001
                     raise PodMultiCloudStorageError(
                         "prefix batch response payload invalid"
                     ) from None
+                out[rel] = decoded
+                self._put_cached_immutable_record(rel, decoded, None)
             for rel in raw_missing:
                 if not isinstance(rel, str) or rel not in seen:
                     raise PodMultiCloudStorageError("prefix batch missing list invalid")

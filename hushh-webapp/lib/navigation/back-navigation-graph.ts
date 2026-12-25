@@ -193,7 +193,7 @@ export function profileOriginCrumbLabel(backHref: string): string {
     [ROUTES.ONE_LOCATION]: "Location",
     [ROUTES.GMAIL]: "Mail",
     [ROUTES.PKM]: "Memory",
-    [ROUTES.PKM_RECENT]: "Recently learned",
+    [ROUTES.PKM_RECENT]: "Memory",
     [ROUTES.PKM_LOGINS]: "Website logins",
     [ROUTES.ONE_VAULT]: "Vault & Secrets",
     [ROUTES.PKM_LOCATION]: "Location",
@@ -820,17 +820,16 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
   },
   {
     id: "one-location-map",
-    resolve: (pathname, searchParams) => {
-      if (pathname !== ROUTES.ONE_LOCATION_MAP && pathname !== ROUTES.ONE_LOCATION_CHECK_IN) return undefined;
-      const checkIn = pathname === ROUTES.ONE_LOCATION_CHECK_IN;
+    resolve: (pathname) => {
+      if (pathname !== ROUTES.ONE_LOCATION_MAP) return undefined;
       return {
-        backHref: checkIn && searchParams?.get("from") === "map" ? ROUTES.ONE_LOCATION_MAP : ROUTES.ONE_LOCATION,
+        backHref: ROUTES.ONE_LOCATION,
         width: "agent",
         align: "center",
         items: [
           { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Location", href: ROUTES.ONE_LOCATION },
-          { label: checkIn ? "Check in" : "Your Map" },
+          { label: "Your Map" },
         ],
       };
     },
@@ -1082,8 +1081,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         align: "center",
         items: [
           { label: "Dashboard", href: ROUTES.ONE_HOME },
-          { label: "Memory", href: ROUTES.PKM },
-          { label: "Recently learned" },
+          { label: "Memory" },
         ],
       };
     },

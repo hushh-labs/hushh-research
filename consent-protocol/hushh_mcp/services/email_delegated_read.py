@@ -159,6 +159,8 @@ class MailReadPlan(BaseModel):
     # last shown list. An absent anchor never silently becomes the newest mail.
     target_origin: Literal["newest", "offered"] | None = None
     ordinal: int | None = Field(default=None, ge=1, le=50)
+    # The one mailbox the person named, copied from the mailboxes they have.
+    account: str = Field(default="", max_length=320)
 
 
 class MailReadOffer(BaseModel):
@@ -387,6 +389,68 @@ def _epoch_date_terms(query: str, zone: ZoneInfo) -> str:
         return f"{_DATE_OPERATOR[operator.lower()]}:{int(midnight.timestamp())}"
 
     return _DATE_TERM.sub(convert, query)
+
+
+_BRACKETS = re.compile(r"[(){}]")
+_EXCLUDED_GROUP = re.compile(r"(?<!\S)-(?:[A-Za-z_]+:)?[({][^(){}]*[)}]")
+_QUERY_TERM = re.compile(r"(-?)(?:([A-Za-z_]+):)?(\"[^\"]*\"|\S+)")
+_DATE_OPERATORS = frozenset({"after", "before", "newer", "older", "newer_than", "older_than"})
+#: Operators whose value is a word the email itself holds.
+_WORD_OPERATORS = frozenset({"", "from", "to", "cc", "subject", "filename", "list"})
+
+
+def _broader_query(query: str) -> str:
+    """One wider search after nothing matched: any of the words then, or all of it at any time.
+
+    It works on the shape of the query alone, never on what the words are.
+    """
+    words: list[str] = []
+    dates: list[str] = []
+    wanted = _BRACKETS.sub(" ", _EXCLUDED_GROUP.sub(" ", query))
+    for minus, operator, value in _QUERY_TERM.findall(re.sub(r":\s+", ":", wanted)):
+        if operator.lower() in _DATE_OPERATORS:
+            dates.append(f"{minus}{operator}:{value}")
+        elif not minus and operator.lower() in _WORD_OPERATORS and value not in {"OR", "AND"}:
+            # A phrase becomes its words, all of them, in any order.
+            word = f"({value[1:-1]})" if " " in value else value.strip('"')
+            words += [word] if word not in words else []
+    if not words:
+        return ""  # "Anything yesterday?" has no wider form that is still the same question.
+    any_of = "{" + " ".join(words) + "}" if len(words) > 1 else words[0]
+    any_word = " ".join([any_of, *dates])
+    if not dates:
+        return any_word
+    undated = query
+    for term in dates:
+        undated = undated.replace(term, " ")
+    wider = f"({any_word}) OR ({' '.join(undated.split())})"
+    return wider if len(wider.encode()) <= 512 else any_word
+
+
+def _ordinal_accounts(reader: Any) -> tuple[str, ...]:
+    """The mailbox of each offered row, so "the second one" is opened where it is."""
+    named = getattr(reader, "ordinal_accounts", None)
+    return named() if callable(named) else ()
+
+
+def _mailbox_note(coverage: dict[str, Any] | None) -> str:
+    """Which mailboxes an answer covers, said by code. Nothing when the owner has only one."""
+    boxes = (coverage or {}).get("mailboxes") or []
+    read = [box["mailbox"] for box in boxes if not box["unread_reason"]]
+    unread = [box for box in boxes if box["unread_reason"]]
+    if not read:
+        return ""
+    names = " and ".join(filter(None, [", ".join(read[:-1]), read[-1]]))
+    if len(boxes) == 1:
+        return f"\n\nI only checked {names}."
+    note = "both mailboxes" if len(read) == 2 else f"all {len(read)} mailboxes"
+    if not unread:
+        return f"\n\nI checked {note}: {names}."
+    lost = " and ".join(box["mailbox"] or "another mailbox" for box in unread)
+    note = f"\n\nI checked {names}. I couldn't read {lost}, so mail there is not included."
+    if any(box["unread_reason"] == "reconnect_required" for box in unread):
+        note += " Reconnect it in Connections to include it."
+    return note
 
 
 async def _assess_personal_row(row: dict[str, Any]) -> SensitiveRequestAssessment:
@@ -904,6 +968,10 @@ async def run_delegated_mail_read(
             read_mailbox = offer_mailbox
             read_account = expect_account
             selected_ordinal: int | None = None
+            # Only a port that reads several mailboxes can name them.
+            list_mailboxes = getattr(gmail, "mailboxes", None)
+            addresses: list[str] = []
+            only_mailbox: dict[str, str] = {}
             if message_ids:
                 # The person named a position in a list this server minted, so
                 # there is nothing to plan: the operation and its target are both
@@ -915,6 +983,8 @@ async def run_delegated_mail_read(
                 )
                 logger.info("one_voice.mail.latency stage=%s ms=%d status=%s", "plan", 0, "skipped")
             else:
+                if callable(list_mailboxes):
+                    addresses = [box.email for box in await list_mailboxes() if box.email]
                 with mail_latency("plan"):
                     plan = MailReadPlan.model_validate(
                         await gene_runner(
@@ -925,6 +995,7 @@ async def run_delegated_mail_read(
                                     "offered_message_count": (
                                         len(current_offer.message_ids) if current_offer else 0
                                     ),
+                                    **({"mailboxes": addresses} if len(addresses) > 1 else {}),
                                     **time_context,
                                 },
                                 ensure_ascii=False,
@@ -946,6 +1017,8 @@ async def run_delegated_mail_read(
                 # There is deliberately no branch from here to the reader.
                 return _receipt_functions_result(conversation_id, plan, receipt_reads)
             operation: str = plan.operation
+            if len(addresses) > 1 and plan.account.casefold() in map(str.casefold, addresses):
+                only_mailbox = {"mailbox": plan.account}
             if operation == "read_offered":
                 if plan.ordinal is None and current_offer is not None:
                     # "Open it" with no number means the one email just found or opened.
@@ -968,6 +1041,16 @@ async def run_delegated_mail_read(
                 read_ids = (offered_id,)
                 read_mailbox = current_offer.mailbox
                 read_account = current_offer.account
+                held_in = current_offer.account_id_at(plan.ordinal) or "default"
+                only_mailbox = {}
+                if held_in != "default":
+                    if not callable(list_mailboxes):
+                        return _result(
+                            conversation_id,
+                            "Please show me the mail list again, then tell me which message to read.",
+                            "input_required",
+                        )
+                    read_account, only_mailbox = "", {"mailbox": held_in}
                 selected_ordinal = plan.ordinal
                 operation = "read_message_by_id"
             elif plan.ordinal is not None or plan.target_origin == "offered":
@@ -1028,12 +1111,15 @@ async def run_delegated_mail_read(
                 # reconnect to a different Google account refuses the read
                 # rather than reading whatever now holds that position.
                 expect_account=read_account,
+                **only_mailbox,
             )
             stage = "retrieval"
             window = _READ_DEADLINE_SECONDS - _ANSWER_RESERVE_SECONDS
             window -= time.monotonic() - started
             reading = asyncio.timeout(max(window, 0.0))
             used_needs_reply_fallback = False
+            broadened = False
+            metadata: dict[str, Any] | None = None
             try:
                 async with reading:
                     with mail_latency("fetch"):
@@ -1056,6 +1142,7 @@ async def run_delegated_mail_read(
                                 user_id=user_id,
                                 require_access=require_access,
                                 expect_account=read_account,
+                                **only_mailbox,
                             )
                             metadata = await fallback_reader.read(
                                 "list_recent",
@@ -1075,6 +1162,7 @@ async def run_delegated_mail_read(
                                 user_id=user_id,
                                 require_access=require_access,
                                 expect_account=read_account,
+                                **only_mailbox,
                             )
                             metadata = await fallback_reader.read(
                                 "list_recent",
@@ -1082,12 +1170,43 @@ async def run_delegated_mail_read(
                             )
                             reader = fallback_reader
                             used_needs_reply_fallback = True
+                    if (
+                        not metadata["untrusted_external_content"]
+                        and operation in {"search_inbox", "read_message", "read_thread"}
+                        and (wider := _broader_query(str(arguments.get("query") or "")))
+                        and (wider, "anywhere") != (arguments["query"], arguments["mailbox"])
+                    ):
+                        # Asked once, by code, before the person hears "nothing".
+                        with mail_latency("broaden"):
+                            wider_reader = reader_factory(
+                                gmail=gmail,
+                                user_id=user_id,
+                                require_access=require_access,
+                                expect_account=read_account,
+                                **only_mailbox,
+                            )
+                            wider_arguments = {
+                                **arguments,
+                                "query": wider,
+                                "mailbox": "anywhere",
+                            }
+                            try:
+                                near = await wider_reader.read(operation, wider_arguments)
+                            except (GmailMetadataError, TimeoutError):
+                                near = None  # The first search still stands on its own.
+                        if near is not None:
+                            broadened = True
+                            if near["untrusted_external_content"]:
+                                metadata, reader = near, wider_reader
+                                arguments = wider_arguments
             except TimeoutError:
                 if not reading.expired():
                     raise
-                return _result(
-                    conversation_id, _DEADLINE_NOTHING_READ, "unavailable", failure_stage=stage
-                )
+                if metadata is None:
+                    return _result(
+                        conversation_id, _DEADLINE_NOTHING_READ, "unavailable", failure_stage=stage
+                    )
+                # Only the wider search ran out of time. The first one still stands.
             await reader.require_current()
             if metadata.get("untrusted_external_content"):
                 read = (reader, metadata["untrusted_external_content"], metadata.get("coverage"))
@@ -1160,7 +1279,7 @@ async def run_delegated_mail_read(
                     offered_ids = ()
                 analysis = _result(
                     conversation_id,
-                    outcome.text,
+                    outcome.text + _mailbox_note(metadata.get("coverage")),
                     "ok",
                     sources=[
                         {"source_ref": ref, "label": "Mail", "kind": "message"}
@@ -1174,6 +1293,11 @@ async def run_delegated_mail_read(
                     offer=(
                         {
                             "message_ids": [offered_ids[index] for index in outcome.order],
+                            **(
+                                {"ordinal_accounts": [held_by[index] for index in outcome.order]}
+                                if (held_by := _ordinal_accounts(reader))
+                                else {}
+                            ),
                             "account": reader.account,
                             "mailbox": arguments["mailbox"],
                             **owner_source,
@@ -1205,8 +1329,11 @@ async def run_delegated_mail_read(
                     cited=0, summarized=0, plan_source="offer" if read_ids else "planner"
                 )
                 text = "I did not find any matching mail in the messages checked."
+                if broadened:
+                    text += " I also tried a broader search."
                 if coverage.get("matches_beyond_page") or coverage.get("items_omitted"):
                     text += " More mail may be outside this page."
+                text += _mailbox_note(coverage)
                 logger.info(
                     "one_voice.mail.latency stage=%s ms=%d status=%s", "interpret", 0, "skipped"
                 )
@@ -1281,6 +1408,7 @@ async def run_delegated_mail_read(
                             {
                                 "user_request": message,
                                 "retrieved_metadata": evidence,
+                                **({"broader_search": True} if broadened else {}),
                                 **time_context,
                             },
                             ensure_ascii=False,
@@ -1296,6 +1424,19 @@ async def run_delegated_mail_read(
             await reader.require_current()
             rows = metadata["untrusted_external_content"]
             known_refs = {item["source_ref"] for item in rows}
+            if broadened and not answer.source_refs:
+                # None of the near matches is what they asked for, so nothing was found.
+                coverage.update(
+                    cited=0, summarized=0, plan_source="offer" if read_ids else "planner"
+                )
+                return _result(
+                    conversation_id,
+                    "I did not find any matching mail. I also tried a broader search."
+                    + _mailbox_note(coverage),
+                    "ok",
+                    metadata_only=metadata["metadata_only"],
+                    coverage={**coverage, "returned": 0},
+                )
             if set(answer.source_refs) - known_refs or (known_refs and not answer.source_refs):
                 raise ValueError("invalid_mail_sources")
             # A gist is a claim about what a message says, so it may exist only
@@ -1332,6 +1473,8 @@ async def run_delegated_mail_read(
                 for row in rows
             ]
             text = answer_text(answer.answer)
+            if broadened:
+                text = f"Nothing matched exactly, so I searched more broadly.\n\n{text}"
             if used_needs_reply_fallback:
                 text += (
                     "\n\nI checked your recent inbox messages for emails that may still "
@@ -1364,10 +1507,20 @@ async def run_delegated_mail_read(
                     "\n\nSome text was shortened to fit; open the email in Gmail for the "
                     "full version."
                 )
+            text += _mailbox_note(coverage)
             # Opening one email keeps the list it came from, so the other numbers
             # on screen still open the emails they name.
             kept = current_offer if selected_ordinal else None
             selected = selected_ordinal or (cited[0] if links_added and len(cited) == 1 else None)
+            if kept and only_mailbox:
+                # The list stays bound to the main mailbox, whichever one this email was in.
+                offer_account = kept.account
+                owner_source = (
+                    {"pod_credential_id": kept.pod_credential_id} if kept.pod_credential_id else {}
+                )
+            else:
+                offer_account = reader.account
+            held_by = tuple(kept.ordinal_accounts) if kept else _ordinal_accounts(reader)
             found = _result(
                 conversation_id,
                 text,
@@ -1380,17 +1533,11 @@ async def run_delegated_mail_read(
                 offer=(
                     {
                         "message_ids": list(kept.message_ids if kept else offered_ids),
-                        "account": reader.account,
+                        **({"ordinal_accounts": list(held_by)} if held_by else {}),
+                        "account": offer_account,
                         "mailbox": arguments["mailbox"],
                         **owner_source,
-                        **(
-                            {
-                                "thread_ids": kept.thread_ids,
-                                "ordinal_accounts": kept.ordinal_accounts,
-                            }
-                            if kept
-                            else {}
-                        ),
+                        **({"thread_ids": kept.thread_ids} if kept else {}),
                         **({"selected_ordinal": selected} if selected else {}),
                     }
                     if offered_ids
