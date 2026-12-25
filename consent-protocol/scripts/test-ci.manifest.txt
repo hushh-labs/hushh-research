@@ -226,6 +226,8 @@ tests/services/test_connector_feature_admission.py
 tests/test_external_connector_oauth_routes.py
 tests/services/test_gmail_metadata_reader.py
 tests/services/test_mail_found_answer.py
+tests/services/test_mail_hard_intelligence.py
+tests/services/test_mail_saved_brief.py
 tests/services/test_gmail_chat_tools.py
 tests/test_gmail_skill_follow_up.py
 tests/services/test_email_delegated_read.py

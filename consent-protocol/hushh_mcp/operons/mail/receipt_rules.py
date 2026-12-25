@@ -26,7 +26,7 @@ _CONFIRMS = re.compile(
     re.I,
 )
 _OTHER_SUBJECT = re.compile(
-    r"\b(?:refund\w*|return\w*|cancel\w*|ship(?:ped|ping|ment)?|dispatched|deliver\w*|delay\w*"
+    r"(?<!['’])\b(?:refund\w*|return\w*|cancel\w*|ship(?:ped|ping|ment)?|dispatched|deliver\w*|delay\w*"
     r"|update[ds]?|chang\w*|problem|issue|action|reminder|review|re|fwd?)\b",
     re.I,
 )
@@ -57,7 +57,7 @@ _NOT_SURE = re.compile(
 )
 # "Alex paid with Visa": somebody is named, and it is not the owner.
 _SOMEBODY_PAID = re.compile(
-    r"\b(?!(?:You|Total|Amount|Payment|Already|Order|Date|Method|Status|Fully)\b)[A-Z][a-z]+ paid\b"
+    r"\b(?!(?:You|Total|Amount|Payment|Already|Order|Date|Method|Status|Fully|Items|Refund)\b)[A-Z][a-z]+ paid\b"
 )
 # The words a total may be called by. "Total tax" and "Total -$5" are other things.
 _TOTAL_WORDS = frozenset(
@@ -151,7 +151,7 @@ _FAILED = re.compile(
 _STILL_OWED = re.compile(r"\b(?:due|payable|balance)\b", re.I)
 _OVERDUE = re.compile(r"\b(?:overdue|past due)\b", re.I)
 _REFUNDED = re.compile(
-    r"\bwe(?:'ve|’ve| have)? (?:refunded|issued (?:you )?(?:a|your) (?:full |partial )?refund)\b"
+    r"\bwe(?:'ve|’ve| have)? (?:refunded|(?:issued|processed) (?:you )?(?:a|your) (?:full |partial )?refund)\b"
     r"|\b(?:has|have) been refunded\b"
     r"|\brefund (?:[^\n.]{0,40} )?(?:has been|was|is) (?:issued|processed|completed|complete|sent)\b",
     re.I,
@@ -293,12 +293,17 @@ def settle_order(
     }
 
 
+# A quote with a link in it is refused as proof.
+_LINK = re.compile(r"\S*(?:https?://|www\.|mailto:)", re.I)
+
+
 def _passage(text: str, match: re.Match[str]) -> str:
-    """The matched words and what follows them, cut at a word, exactly as the email has them."""
+    """The matched words and what follows them, cut at a word or a link, exactly as the email has them."""
     end = match.start() + 100
-    return (
+    words = (
         text[match.start() :] if end >= len(text) else text[match.start() : end].rsplit(" ", 1)[0]
     )
+    return _LINK.split(words, maxsplit=1)[0].rstrip()
 
 
 def _sent_for_shop(evidence: dict[str, Any]) -> bool:
@@ -513,6 +518,24 @@ def settle_text(
     return model
 
 
+def failed_payment(text: str) -> re.Match[str] | None:
+    """The words that say a payment failed. "If your payment is unsuccessful" is not one that did, but
+    in "If you want to keep it, update your card: your payment was declined" the "if" ends first. It
+    runs on through "if, for any reason," and ", or"."""
+    return next(
+        (
+            match
+            for match in _FAILED.finditer(text)
+            if not re.search(
+                r"\bif\b(?:,[^.,:;\n]*,)?(?:[^.,:;\n]|, ?(?=or\b))*$",
+                text[max(0, match.start() - 200) : match.start()],
+                re.I,
+            )
+        ),
+        None,
+    )
+
+
 def read_rest(evidence: dict[str, Any], total_candidate: dict[str, Any] | None) -> dict[str, Any]:
     """Say what an email the strict rules left open is about. No purchase read here is ever counted."""
     subject, seen = evidence["subject"], normalize_clean_text(evidence["email_body"])
@@ -570,7 +593,7 @@ def read_rest(evidence: dict[str, Any], total_candidate: dict[str, Any] | None) 
             "attention_evidence": words,
         }
 
-    if failed := _FAILED.search(both):
+    if failed := failed_payment(both):
         return told("purchase", "invoice", **alert("payment_failed", failed))
     if overdue := _OVERDUE.search(both):
         return told("purchase", "invoice", **alert("overdue", overdue))

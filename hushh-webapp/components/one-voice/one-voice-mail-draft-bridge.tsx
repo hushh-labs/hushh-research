@@ -728,7 +728,7 @@ export function OneVoiceMailDraftBridge() {
               if (!prepared.actionId) {
                 throw new EmailDeliveryError("The reply could not be prepared for sending.", 500);
               }
-              onPrepared?.(prepared.actionId);
+              await onPrepared?.(prepared.actionId);
               onSendRequestStarted?.();
               const sent = await EmailDeliveryService.send({ ...auth, actionId: prepared.actionId, draft: bound, senderToken: prepared.senderToken });
               return { outcomeUnknown: sent.outcomeUnknown };
