@@ -1029,9 +1029,45 @@ def test_an_order_does_not_prove_a_charge_that_comes_later(subject, later):
 @pytest.mark.parametrize(
     "note",
     [
+        "Payment will be taken in two weeks.",
+        "$20.00 will be deducted on Feb 3.",
+        "The amount will be collected next month.",
+        "We'll take payment when it ships.",
+        "Your bill is due in two weeks.",
+        "You will be invoiced in two weeks.",
+        "Billing starts in two weeks.",
+    ],
+)
+def test_a_payment_still_to_come_is_not_spent(note):
+    body = f"Order number: OL-88213\nTotal: $20.00\n{note}"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+    paid = f"{body}\nPaid with Visa 1111 $20.00"
+    assert _sum(_mail("Order confirmed", "Oak Lane", paid))[0] == {"$": "20.00"}
+
+
+@pytest.mark.parametrize("how", ["", " in USD", " in USD,", " as OAKLANE", " $20.00", " monthly"])
+@pytest.mark.parametrize(
+    "when",
+    [
+        "in two weeks", "in 2 weeks", "in 24 hours", "in 48 hours", "in one month", "in a month",
+        "in two days", "in 30 days", "in about three weeks", "in the next 24 hours", "within 7 days",
+        "tomorrow", "tonight", "next week", "this Friday", "by Monday", "at the end of the month",
+        "on Feb 3", "on 2/3", "at delivery",
+    ],
+)  # fmt: skip
+def test_a_bill_for_a_later_time_is_not_spent(how, when):
+    body = f"Order number: OL-88213\nTotal: $20.00\nYou will be billed{how} {when}."
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
         "Your card will be billed as OAKLANE.",
         "Your card will be billed as OAKLANE on your statement.",
         "Your card will be billed as OAKLANE on your next statement.",
+        "Paid with Visa 1111. It will be billed as OAKLANE in USD on your card statement.",
+        "Your card will be billed in USD on your statement.",
         "You will be billed in USD, and your bank may add a fee when converting.",
         "This purchase will be billed as OAKLANE from our store.",
         "You will be billed again next month.",

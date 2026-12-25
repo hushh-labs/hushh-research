@@ -156,16 +156,31 @@ _CHARGED_LATER = (
     r"(?:charged?|bill(?:ed)?|debit(?:ed)?)\b"
 )
 # Small print on how a charge looks or repeats, which says nothing about this one. A later day does.
+# The same without the word charged or billed.
+_PAYS_LATER = re.compile(
+    r"\b(?:payment|amount|balance|bill|invoice) (?:will be (?:taken|collected|processed|deducted|withdrawn|due)|is due (?:in|on|by))\b"
+    r"|[$€£]\s?\d[\d.,]* will be (?:taken|collected|deducted|withdrawn|due)\b"
+    r"|\bwe(?:['’]ll| will) (?:take|collect|process) (?:your |the )?payment\b|\bwill be invoiced\b"
+    r"|\bbilling (?:starts|begins)\b"
+    r"|\b(?:first|next) (?:payment|charge|bill) (?:is|will)\b",
+    re.I,
+)
 _MONTH_DAY = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d"
 _LATER_DAY = (
-    r"\b(?:start\w*|begin\w*|first|after|once|soon|later|tomorrow|upon|ships?|dispatch\w*|we send"
-    r"|next (?:week|month|year)|on your next (?!statement\b)|on (?!your\b|the\b(?! \d))"
-    r"|from (?:\d|your next\b)|when (?:it|we|the|your (?:order|items?|trial))\b"
-    rf"|in \w+ days?\b|{_MONTH_DAY})"
+    r"\b(?:start\w*|begin\w*|first|after|once|soon|shortly|later|tonight|tomorrow|upon|ships?"
+    r"|dispatch\w*|deliver\w*|we send|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d+[/-]\d"
+    r"|(?:in|within) (?:\S+ ){1,4}?(?:minute|hour|day|week|fortnight|month|year)s?\b"
+    r"|(?:next|this|end of the) (?:week|month|year)|on your next (?!statement\b)"
+    r"|on (?!your\b|the\b(?! \d))|from (?:\d|your next\b)"
+    rf"|when (?:it|we|the|your (?:order|items?|trial))\b|{_MONTH_DAY})"
+)
+# After the currency, only a new clause or the statement. Anything else may say when.
+_IN_CURRENCY = (
+    r" in (?:usd|eur|gbp|cad|aud|us dollars)(?:\s*$|\s*[,;(]| on your (?:\w+ ){0,2}statement\b)"
 )
 _SMALL_PRINT = re.compile(
     rf" again\b|(?!.*{_LATER_DAY})"
-    r"(?: as | in (?:usd|eur|gbp|cad|aud|us dollars)\b|.*\b(?:monthly|yearly|annually|each|every)\b)",
+    rf"(?: as |{_IN_CURRENCY}|.*\b(?:monthly|yearly|annually|each|every)\b)",
     re.I,
 )
 _AHEAD = re.compile(
@@ -258,7 +273,7 @@ def is_charged_later(evidence: dict[str, Any]) -> bool:
     later = re.finditer(
         _CHARGED_LATER + r"((?:[^.!?\n]|[.!?](?=\S)){0,120})", _IF.sub("", body), re.I
     )
-    if all(_SMALL_PRINT.match(match[1]) for match in later):
+    if all(_SMALL_PRINT.match(match[1]) for match in later) and not _PAYS_LATER.search(body):
         return False
     so_far = f"{subject} {_without_ahead(body)}"
     return not (_SETTLED.search(so_far) or _PAID_WORDS.search(so_far))
