@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from collections.abc import Mapping
 from importlib.util import module_from_spec, spec_from_file_location
 from typing import Any
 
@@ -35,9 +36,36 @@ RIA_STAGE1_SMOKE_QUERY = "JOSEPH KIRKLAND"
 RIA_STAGE1_SMOKE_CRD = "5838118"
 
 
-def _http_probe(url: str) -> dict[str, Any]:
+def _cloudflare_access_headers(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    source = os.environ if env is None else env
+    client_id = str(source.get("CF_ACCESS_CLIENT_ID") or "").strip()
+    client_secret = str(source.get("CF_ACCESS_CLIENT_SECRET") or "").strip()
+    if not client_id and not client_secret:
+        return {}
+    if not client_id or not client_secret:
+        raise ValueError(
+            "Cloudflare Access service-token configuration requires both "
+            "CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET."
+        )
+    return {
+        "CF-Access-Client-Id": client_id,
+        "CF-Access-Client-Secret": client_secret,
+    }
+
+
+def _http_probe(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     try:
-        response = requests.get(url, timeout=30)
+        if headers:
+            # A followed redirect would carry the Access token to another site.
+            response = requests.get(
+                url, headers=headers, timeout=30, allow_redirects=False
+            )
+        else:
+            response = requests.get(url, timeout=30)
     except requests.RequestException as exc:
         return {
             "url": url,
@@ -48,7 +76,8 @@ def _http_probe(url: str) -> dict[str, Any]:
     return {
         "url": url,
         "status_code": response.status_code,
-        "ok": 200 <= response.status_code < 500,
+        # Behind Access, a redirect or 403 means that the token was refused.
+        "ok": 200 <= response.status_code < (300 if headers else 500),
     }
 
 
@@ -172,7 +201,13 @@ def main() -> int:
     if not backend_probe["ok"]:
         failures.append("backend_health")
 
-    frontend_probe = _http_probe(f"{args.frontend_url.rstrip('/')}/login")
+    cf_access_headers = _cloudflare_access_headers()
+    frontend_login_url = f"{args.frontend_url.rstrip('/')}/login"
+    frontend_probe = (
+        _http_probe(frontend_login_url, headers=cf_access_headers)
+        if cf_access_headers
+        else _http_probe(frontend_login_url)
+    )
     report["checks"].append({"name": "frontend_login", **frontend_probe})
     if not frontend_probe["ok"]:
         failures.append("frontend_login")

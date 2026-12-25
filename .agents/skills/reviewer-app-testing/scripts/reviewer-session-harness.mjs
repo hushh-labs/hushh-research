@@ -4,6 +4,7 @@ export { installReviewerBridge } from "./reviewer-session-bootstrap.mjs";
 import { createReviewerArrival } from "./reviewer-session-arrival.mjs";
 import { createExistingReviewerAttachment } from "./reviewer-session-attachment.mjs";
 import { admitPrivateReviewerRequest, requireBoundedConnectorAdmission } from "./reviewer-private-request-admission.mjs";
+import { installCloudflareAccessHeaders, resolveCloudflareAccessHeaders } from "./cloudflare-access-headers.mjs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -494,6 +495,7 @@ export async function createReviewerSessionHarness({
       page.setDefaultNavigationTimeout(attemptTimeoutMs);
       try {
         const readOnlyGuard = await installReadOnlyMutationGuard(context, { appOrigin: normalizedOrigin, allowMemoryPreparation, admitOwnerPodMemoryPreparation, admitOwnerPodConnectorOperation, admitMutation, admitProviderOAuth, reviewerAuthMode });
+        await installCloudflareAccessHeaders(context, normalizedOrigin);
         const capture = attachMemoryOnlyCapture(page);
         await installBridge(page, { includePassphrase: requireVaultUnlocked });
         await configurePage?.(page);
@@ -532,6 +534,7 @@ export async function createReviewerSessionHarness({
     page.setDefaultTimeout(challengeTimeoutMs);
     page.setDefaultNavigationTimeout(challengeTimeoutMs);
     const readOnlyGuard = await installReadOnlyMutationGuard(context, { appOrigin: normalizedOrigin, allowMemoryPreparation, admitOwnerPodMemoryPreparation, admitOwnerPodConnectorOperation, admitMutation, admitProviderOAuth, reviewerAuthMode });
+    await installCloudflareAccessHeaders(context, normalizedOrigin);
     const capture = attachMemoryOnlyCapture(page);
     try {
       // Authenticate the canonical reviewer through the test bridge, but do
@@ -591,7 +594,9 @@ export async function createReviewerSessionHarness({
         Authorization: `Bearer ${ownerToken}`,
         Accept: "application/json",
         "Cache-Control": "no-cache",
+        ...resolveCloudflareAccessHeaders(),
       },
+      redirect: "manual", // A followed redirect would carry the Access token to another site.
     });
     const raw = await response.text();
     let payload = null;

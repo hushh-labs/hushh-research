@@ -399,3 +399,155 @@ def test_candidate_invalid_readiness_is_refused_without_retry(monkeypatch, respo
     with pytest.raises(module.ReleaseError, match=f"^{stage}$"):
         module.verify_candidate("https://candidate---consent-protocol-example-uc.a.run.app")
     assert len(calls) == 1
+
+
+def test_cloudflare_access_headers_resolve_and_fail_closed_on_partial_config() -> None:
+    verifier = _load_verifier()
+
+    assert verifier._cloudflare_access_headers({}) == {}
+    assert verifier._cloudflare_access_headers(
+        {"CF_ACCESS_CLIENT_ID": "  cid-1.access ", "CF_ACCESS_CLIENT_SECRET": " csec-2 "}
+    ) == {
+        "CF-Access-Client-Id": "cid-1.access",
+        "CF-Access-Client-Secret": "csec-2",
+    }
+
+    with pytest.raises(ValueError, match="CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET"):
+        verifier._cloudflare_access_headers({"CF_ACCESS_CLIENT_ID": "only-id"})
+    with pytest.raises(ValueError, match="CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET"):
+        verifier._cloudflare_access_headers({"CF_ACCESS_CLIENT_SECRET": "only-secret"})
+
+
+def test_semantic_verifier_attaches_cloudflare_headers_only_to_frontend_probe(
+    monkeypatch, tmp_path
+) -> None:
+    verifier = _load_verifier()
+    get_calls: list[tuple[str, dict[str, object]]] = []
+
+    class _OkHttpResponse:
+        status_code = 200
+
+    class _SmokeResponse:
+        def __init__(self, payload: dict[str, object]) -> None:
+            self._payload = payload
+            self.status_code = 200
+
+        def json(self) -> dict[str, object]:
+            return self._payload
+
+    class _Smoke:
+        user_id = "uat-user"
+
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        def authenticate(self) -> None:
+            pass
+
+        def _firebase_auth_headers(self) -> dict[str, str]:
+            return {"Authorization": "Bearer test-token"}
+
+        def _vault_headers(self) -> dict[str, str]:
+            return {"Authorization": "Bearer vault-owner-token"}
+
+        def _request(self, _method: str, path: str, **_kwargs) -> _SmokeResponse:
+            if path == "/api/kai/gmail/status/uat-user":
+                return _SmokeResponse({"configured": True, "connected": False})
+            if path == "/api/one/action-proposals":
+                return _SmokeResponse({"commands": []})
+            raise AssertionError(f"Unexpected request: {path}")
+
+    def fake_get(url: str, **kwargs):
+        get_calls.append((url, kwargs))
+        return _OkHttpResponse()
+
+    monkeypatch.setenv("CF_ACCESS_CLIENT_ID", "cid-uat.access")
+    monkeypatch.setenv("CF_ACCESS_CLIENT_SECRET", "csec-uat-secret")
+    monkeypatch.setattr(verifier, "UatKaiSmoke", _Smoke)
+    monkeypatch.setattr(verifier.requests, "get", fake_get)
+
+    report_path = tmp_path / "uat-cf-access.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "verify_uat_release.py",
+            "--backend-url",
+            "https://api.uat.hushh.ai",
+            "--frontend-url",
+            "https://uat.one.hussh.ai",
+            "--report-path",
+            str(report_path),
+        ],
+    )
+
+    assert verifier.main() == 0
+    assert get_calls == [
+        ("https://api.uat.hushh.ai/health", {"timeout": 30}),
+        (
+            "https://uat.one.hussh.ai/login",
+            {
+                "headers": {
+                    "CF-Access-Client-Id": "cid-uat.access",
+                    "CF-Access-Client-Secret": "csec-uat-secret",
+                },
+                "timeout": 30,
+                "allow_redirects": False,
+            },
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("status_code", "with_headers", "expected_ok"),
+    [
+        (200, True, True),
+        (302, True, False),
+        (403, True, False),
+        (403, False, True),
+    ],
+)
+def test_http_probe_rejects_redirect_and_forbidden_when_access_headers_present(
+    monkeypatch,
+    status_code: int,
+    with_headers: bool,
+    expected_ok: bool,
+) -> None:
+    verifier = _load_verifier()
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    class _Response:
+        def __init__(self, code: int) -> None:
+            self.status_code = code
+
+    def fake_get(url: str, **kwargs):
+        calls.append((url, kwargs))
+        return _Response(status_code)
+
+    monkeypatch.setattr(verifier.requests, "get", fake_get)
+    headers = (
+        {
+            "CF-Access-Client-Id": "cid-uat.access",
+            "CF-Access-Client-Secret": "csec-uat-secret",
+        }
+        if with_headers
+        else None
+    )
+
+    result = verifier._http_probe("https://uat.one.hussh.ai/login", headers=headers)
+
+    assert result == {
+        "url": "https://uat.one.hussh.ai/login",
+        "status_code": status_code,
+        "ok": expected_ok,
+    }
+    if with_headers:
+        assert calls == [
+            (
+                "https://uat.one.hussh.ai/login",
+                {"headers": headers, "timeout": 30, "allow_redirects": False},
+            )
+        ]
+    else:
+        assert calls == [("https://uat.one.hussh.ai/login", {"timeout": 30})]
+

@@ -1,4 +1,5 @@
 import { resolveReviewerAuthMode } from "../../../../hushh-webapp/lib/testing/reviewer-authentication-policy.mjs";
+import { resolveCloudflareAccessHeaders } from "./cloudflare-access-headers.mjs";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -121,7 +122,12 @@ export async function prepareReviewerRehearsal({
   }
 
   const response = await fetch(`${appOrigin}/api/app-config/review-mode`, {
-    headers: { Accept: "application/json", "Cache-Control": "no-store" },
+    headers: {
+      Accept: "application/json",
+      "Cache-Control": "no-store",
+      ...resolveCloudflareAccessHeaders(),
+    },
+    redirect: "manual", // A followed redirect would carry the Access token to another site.
   });
   if (!response.ok) {
     throw new Error(`Reviewer review-mode preflight returned HTTP ${response.status}.`);
