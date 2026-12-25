@@ -2233,10 +2233,12 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         isPublish(intent.action) && previewAddress
           ? ` Current pin: ${previewAddress}.`
           : "";
-      const nextStepNote =
-        remainingCompanionsAfterAsk.length > 0 && remainingCompanionsAfterAsk[0]?.action === "check_in"
-          ? ` Next up: your check-in${remainingCompanionsAfterAsk[0]?.checkInPlace ? ` at ${remainingCompanionsAfterAsk[0].checkInPlace}` : ""}.`
-          : "";
+      const nextCompanion = remainingCompanionsAfterAsk[0];
+      const nextStepNote = nextCompanion
+        ? ["check_in", "nearby_check_in"].includes(nextCompanion.action)
+          ? ` Next up: your nearby check-in${nextCompanion.checkInPlace ? ` at ${nextCompanion.checkInPlace}` : ""}.`
+          : ` Next up: ${titles[nextCompanion.action] ?? "your next Location action"}.`
+        : "";
       if (failedLabels.length) {
         question = `I couldn’t prepare ${failedLabels.join(", ")}. Please send the intended audience again.`;
       } else if (staleReview) {
