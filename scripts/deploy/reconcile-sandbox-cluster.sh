@@ -990,6 +990,8 @@ fi
 if [[ "${DEPLOY_ENV}" == "production" ]]; then
   EDGE_CPU="2"
   EDGE_MEMORY="2Gi"
+  # A Puppy relay socket is one request. Let it outlive the 600s idle lease.
+  EDGE_TIMEOUT=1000
 fi
 
 echo "Reconciling Cloud Run ${EDGE_SERVICE} in ${PROJECT_ID} (${REGION}) with image ${EDGE_IMAGE_REF}..."
