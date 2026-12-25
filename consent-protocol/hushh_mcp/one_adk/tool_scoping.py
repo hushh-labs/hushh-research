@@ -68,6 +68,7 @@ CORE_TOOLS: frozenset[str] = frozenset(
         "google_search",
         "send_a2ui_json_to_client",
         "suggest_follow_ups",
+        "offer_file_download",
         "react_to_message",
         # The person's own memory and account: read and remember.
         "read_my_pkm_domain_summary",

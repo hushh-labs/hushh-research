@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal
 
 from ag_ui.core import RunAgentInput
@@ -979,13 +980,12 @@ async def history(
             _safe_agent_history_metadata(event, submitted, providers),
         ),
     )
-    from hushh_mcp.services.pod_chat_message_delete import (
-        deleted_message_ids_for_conversation,
-    )
+    from hushh_mcp.services.pod_chat_message_delete import chat_marks_for_conversation
 
-    deleted_ids = await deleted_message_ids_for_conversation(
+    deleted_ids, answered_cards = await chat_marks_for_conversation(
         getattr(owner, "log", None), owner_id=owner.owner, conversation_id=conversation_id
     )
+    result["answeredCards"] = sorted(answered_cards)
     if deleted_ids and isinstance(result.get("messages"), list):
         result["messages"] = [
             item
@@ -1161,6 +1161,55 @@ async def delete_message(
 ):
     """Record an encrypted per-message tombstone for one owner conversation."""
     from hushh_mcp.services.pod_chat_message_delete import tombstone_chat_message
+
+    receipt = await _seal_chat_mark(
+        owner,
+        conversation_id,
+        lambda: tombstone_chat_message(
+            owner.log,
+            owner_id=owner.owner,
+            conversation_id=conversation_id,
+            message_id=message_id,
+        ),
+        invalid_code="POD_CHAT_MESSAGE_ID_INVALID",
+    )
+    return {
+        "conversation_id": receipt["conversation_id"],
+        "message_id": receipt["message_id"],
+        "deleted": True,
+    }
+
+
+@router.put("/conversations/{conversation_id}/answered-cards/{card_id}")
+async def answer_card(
+    conversation_id: str,
+    card_id: str,
+    owner: PodChatContext = Depends(owner_context),
+):
+    """Remember that the owner finished with one card, so a reload never offers it again."""
+    from hushh_mcp.services.pod_chat_message_delete import record_answered_card
+
+    return await _seal_chat_mark(
+        owner,
+        conversation_id,
+        lambda: record_answered_card(
+            owner.log,
+            owner_id=owner.owner,
+            conversation_id=conversation_id,
+            card_id=card_id,
+        ),
+        invalid_code="POD_CHAT_CARD_ID_INVALID",
+    )
+
+
+async def _seal_chat_mark(
+    owner: PodChatContext,
+    conversation_id: str,
+    seal: Callable[[], Awaitable[dict[str, Any]]],
+    *,
+    invalid_code: str,
+) -> dict[str, Any]:
+    """Seal one mark on a conversation this owner has, under a live turn permit."""
     from hushh_mcp.services.pod_upgrade_admission import ADMISSION, pod_incarnation
 
     exists = False
@@ -1181,23 +1230,11 @@ async def delete_message(
     try:
         await owner.require_access()
         try:
-            receipt = await tombstone_chat_message(
-                owner.log,
-                owner_id=owner.owner,
-                conversation_id=conversation_id,
-                message_id=message_id,
-            )
+            return await seal()
         except ValueError as exc:
-            raise HTTPException(
-                400, detail={"code": "POD_CHAT_MESSAGE_ID_INVALID", "message": str(exc)}
-            ) from None
+            raise HTTPException(400, detail={"code": invalid_code, "message": str(exc)}) from None
     finally:
         await permit.release()
-    return {
-        "conversation_id": receipt["conversation_id"],
-        "message_id": receipt["message_id"],
-        "deleted": True,
-    }
 
 
 def _turn_running(owner: PodChatContext, conversation_id: str) -> bool:

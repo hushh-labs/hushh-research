@@ -33,6 +33,7 @@ from hushh_mcp.one_adk.native_chat_output import (
     A2UI_TOOL_NAME,
     _browser_task_receipt,
     project_durable_post_tool_a2ui_surfaces,
+    with_connector_card_id,
 )
 from hushh_mcp.one_adk.plaid_connector_tools import (
     PLAID_RESULT_STATUSES,
@@ -267,6 +268,15 @@ def _browser_creation_metadata(event, response, *, owner_id: str, calls: set[tup
     return {"status": "accepted", "binding": metadata}
 
 
+def _connector_card(surface: Any) -> str | None:
+    """The provider a saved connector card is about, or None for any other surface."""
+    create = surface.get("createSurface") if isinstance(surface, dict) else None
+    data = create.get("dataModel") if isinstance(create, dict) else None
+    if not isinstance(data, dict) or data.get("surfaceKind") != "connector_status":
+        return None
+    return str(data.get("provider") or "")
+
+
 def durable_external_read_projection(session: Session) -> Session:
     browser_calls = {
         (event.invocation_id, part.function_call.id)
@@ -433,8 +443,12 @@ def durable_external_read_projection(session: Session) -> Session:
                     and part.function_response.name
                     and part.function_response.name != A2UI_TOOL_NAME
                 ):
-                    projected_surfaces = project_durable_post_tool_a2ui_surfaces(
-                        part.function_response.name, part.function_response.response
+                    projected_surfaces = with_connector_card_id(
+                        project_durable_post_tool_a2ui_surfaces(
+                            part.function_response.name, part.function_response.response
+                        ),
+                        part.function_response,
+                        event.id,
                     )
                     if projected_surfaces:
                         scrubbed = sanitize_a2ui_surfaces_for_history(
@@ -448,6 +462,9 @@ def durable_external_read_projection(session: Session) -> Session:
             )
             existing_surfaces = existing_meta.get("a2uiHistorySurfaces")
             merged = list(existing_surfaces) if isinstance(existing_surfaces, list) else []
+            # A chat saved before connector cards had a stable id holds a copy of this one.
+            cards = {card for item in post_tool_surfaces if (card := _connector_card(item))}
+            merged = [item for item in merged if _connector_card(item) not in cards]
             existing_ids = {
                 (item.get("createSurface") or {}).get("surfaceId")
                 for item in merged

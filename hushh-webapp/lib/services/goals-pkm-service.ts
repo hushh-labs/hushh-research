@@ -6,6 +6,7 @@ import {
   goalStepTitles,
   isGoalRecord,
   readGoals,
+  sameGoalTitle,
   validateGoalCheckin,
   validateGoalEntryKind,
   type Goal,
@@ -195,6 +196,14 @@ export const GoalsPkmService = {
       userId, vaultKey, vaultOwnerToken, domain: TODO_LIST_PKM_DOMAIN, force: true,
     });
     return readGoals(data).find(goal => goal.id === goalId) ?? null;
+  },
+
+  /** The goal this chat draft became, on this device or another, or one saved by typing under the same name. */
+  async findSavedDraft(params: TodoWriteParams & { draftId: string; title: string }): Promise<Goal | null> {
+    const goalId = goalIdForDraft(params.draftId);
+    const goals = readGoals(await loadDomain(params));
+    return goals.find(goal => goal.id === goalId) ??
+      goals.find(goal => goal.status === "active" && sameGoalTitle(goal.title, params.title)) ?? null;
   },
 
   async create(input: GoalInput & { taskIds?: string[]; steps?: string[] }, params: GoalWriteParams & { draftId?: string }) {

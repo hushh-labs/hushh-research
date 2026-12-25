@@ -454,6 +454,7 @@ def extract_safe_adk_trace(tool_name: str | None, raw_result: object) -> dict[st
         in {
             "adk_request_confirmation",
             "suggest_follow_ups",
+            "offer_file_download",
             "react_to_message",
             "send_a2ui_json_to_client",
         }

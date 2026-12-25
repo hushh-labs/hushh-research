@@ -45,7 +45,7 @@ MAX_OPTIONS = 10
 _MAX_MESSAGE_CHARS = 2_000
 _MAX_REPLY_CHARS = 600
 # Results a reply can carry and still be only One's own words.
-_OWN_WORDS_TOOLS = frozenset({"react_to_message", "suggest_follow_ups"})
+_OWN_WORDS_TOOLS = frozenset({"offer_file_download", "react_to_message", "suggest_follow_ups"})
 
 # What each card does, and what One says once it is approved. Every smart-approval action has
 # one, and an action without one cannot be answered in words.
