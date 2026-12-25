@@ -209,21 +209,38 @@ def test_production_tripwire_matches_committed_policy() -> None:
     root = Path(__file__).resolve().parents[2]
     policy = json.loads((root / "config/ci-governance.json").read_text())
     assert policy["authorization"]["native_teams"] is True
+    assert policy["authorization"]["owner_ring_ceiling_users"] == [
+        "ankitkumarsingh1702",
+        "kushaltrivedi5",
+        "msainani",
+    ]
+    assert policy["authorization"]["owner_ring_teams"] == [
+        "pipeline-editors",
+        "deploy-production",
+    ]
     assert not policy["production"]["manual_dispatch_users"]
     assert all(policy[surface]["deployment_branches"] == ["main"] for surface in ("dev", "uat", "production"))
 
 
 def test_production_dispatch_accepts_only_the_approved_operators() -> None:
+    from github_security_authority import Refused
     from github_team_authority import project_policy, TEAM_IDS
     root = Path(__file__).resolve().parents[2]
     saved = json.loads((root / "config/ci-governance.json").read_text())
-    members = {slug: ["synthetic-editor"] for slug in TEAM_IDS}
-    for operator in ("synthetic-deployer", "replacement-deployer"):
+    members = {slug: ["ankitkumarsingh1702", "kushaltrivedi5", "msainani"] for slug in TEAM_IDS}
+    for operator in ("kushaltrivedi5", "msainani"):
         members["deploy-production"] = [operator]
         current = project_policy(saved, members)
         assert current["main"]["merge_users"] == [operator]
         assert current["production"]["manual_dispatch_users"] == [operator]
         assert saved["production"]["manual_dispatch_users"] == []
+    members["deploy-production"] = ["unapproved-deployer"]
+    try:
+        project_policy(saved, members)
+    except Refused as exc:
+        assert "Owner/production team authority exceeds committed ceiling" in str(exc)
+    else:
+        raise AssertionError("unapproved production deployer bypassed committed ceiling")
 
 
 def _validate_capacity_trigger(event_name: str, event: dict, *, actor: str = "kushaltrivedi5", ref: str = "main", action: str = "",

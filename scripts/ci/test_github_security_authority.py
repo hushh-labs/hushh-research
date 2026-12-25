@@ -415,21 +415,23 @@ class ExplicitOperationTeamTest(unittest.TestCase):
         with patch.object(deployment_security, "verify_run", return_value=producer), \
              patch.object(team, "team_reader", return_value=object()), \
              patch.object(team, "read_teams", return_value=teams):
-            result = team.produce_operation_request({}, read, request)
+            with self.assertRaisesRegex(team.Refused, "Owner/production team authority exceeds committed ceiling"):
+                team.produce_operation_request({}, read, request)
+            result = team.produce_operation_request({}, read, request, policy={})
             self.assertEqual(result["request"], request)
             self.assertNotIn("teams", result)
             protected = {**request, "protected": True}
-            self.assertEqual(team.produce_operation_request({}, read, protected)["request"], protected)
+            self.assertEqual(team.produce_operation_request({}, read, protected, policy={})["request"], protected)
             teams["pipeline-editors"] = []
-            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, protected)
+            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, protected, policy={})
             teams["pipeline-editors"] = ["synthetic-operator"]
             teams["deploy-production"] = ["replacement-operator"]
-            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, request)
+            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, request, policy={})
             teams["deploy-production"] = ["synthetic-operator"]
             run["triggering_actor"] = {"login": "outsider", "type": "User", "id": 101}
-            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, request)
+            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, request, policy={})
             run["head_branch"] = "dev"
-            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, request)
+            with self.assertRaises(team.Refused): team.produce_operation_request({}, read, request, policy={})
 
 
     def test_explicit_broker_binds_attempt_and_never_replays_uncertain_dispatch(self):
@@ -861,6 +863,127 @@ class LiveTeamPolicyTest(unittest.TestCase):
             with self.assertRaisesRegex(self.team.Refused, 'Main-owned'):
                 self.team.local_policy({}, actor='principal', read=self.read)
 
+    def test_committed_policy_enforces_exact_dual_key_owner_ring_ceiling(self):
+        committed = json.loads(
+            (Path(__file__).resolve().parents[2] / 'config/ci-governance.json').read_text(encoding='utf-8')
+        )
+        expected_ceiling = {'ankitkumarsingh1702', 'kushaltrivedi5', 'msainani'}
+        auth = committed.get('authorization', {})
+        self.assertTrue(auth.get('native_teams'))
+        self.assertEqual(set(auth.get('owner_ring_ceiling_users', [])), expected_ceiling)
+        self.assertEqual(len(auth.get('owner_ring_ceiling_users', [])), 3)
+        self.assertEqual(auth.get('owner_ring_teams'), ['pipeline-editors', 'deploy-production'])
+
+        maintainers = sorted([*expected_ceiling, 'RGlodAkshat', 'imsharukhan', 'DamriaNeelesh'])
+        owner_ring = sorted(expected_ceiling)
+        teams = {
+            'allowed-maintainers-to-approve': maintainers,
+            'deploy-dev': maintainers,
+            'deploy-uat': maintainers,
+            'pipeline-editors': owner_ring,
+            'deploy-production': owner_ring,
+        }
+        self.team.require_team_invariants(teams, policy=committed)
+        projected = self.team.project_policy(committed, teams)
+        self.assertEqual(set(projected['main']['protected_pipeline_edit_users']), expected_ceiling)
+        self.assertEqual(set(projected['main']['merge_users']), expected_ceiling)
+        self.assertEqual(projected['pr_train']['review_bypass_users'], maintainers)
+
+    def test_fourth_user_in_owner_or_production_ring_fails_closed_immediately(self):
+        committed = json.loads(
+            (Path(__file__).resolve().parents[2] / 'config/ci-governance.json').read_text(encoding='utf-8')
+        )
+        expected_ceiling = ['ankitkumarsingh1702', 'kushaltrivedi5', 'msainani']
+        maintainers = sorted([*expected_ceiling, 'RGlodAkshat', 'fourth-engineer'])
+        for protected_slug in ('pipeline-editors', 'deploy-production'):
+            for fourth in ('RGlodAkshat', 'fourth-engineer'):
+                with self.subTest(team=protected_slug, fourth=fourth):
+                    teams = {
+                        'allowed-maintainers-to-approve': maintainers,
+                        'deploy-dev': maintainers,
+                        'deploy-uat': maintainers,
+                        'pipeline-editors': list(expected_ceiling),
+                        'deploy-production': list(expected_ceiling),
+                    }
+                    teams[protected_slug] = sorted([*expected_ceiling, fourth])
+                    with self.assertRaisesRegex(
+                        self.team.Refused, 'Owner/production team authority exceeds committed ceiling'
+                    ):
+                        self.team.require_team_invariants(teams, policy=committed)
+                    with self.assertRaisesRegex(
+                        self.team.Refused, 'Owner/production team authority exceeds committed ceiling'
+                    ):
+                        self.team.project_policy(committed, teams)
+
+                    def read_drifted(path, roster=teams):
+                        if path == 'user':
+                            return {'type': 'User', 'login': 'kushaltrivedi5'}
+                        slug = path.split('/')[3]
+                        if '/members?' not in path:
+                            return {'slug': slug, 'id': self.team.TEAM_IDS[slug], 'parent': None}
+                        return [
+                            {'type': 'User', 'login': login, 'id': idx + 1}
+                            for idx, login in enumerate(roster[slug])
+                        ]
+
+                    with self.assertRaisesRegex(
+                        self.team.Refused, 'Owner/production team authority exceeds committed ceiling'
+                    ):
+                        self.team.read_teams(read_drifted, policy=committed)
+                    with patch.dict('os.environ', {'GITHUB_ACTIONS': 'false'}), self.assertRaisesRegex(
+                        self.team.Refused, 'Owner/production team authority exceeds committed ceiling'
+                    ):
+                        self.team.local_policy(committed, actor='kushaltrivedi5', read=read_drifted)
+
+        valid_teams = {
+            'allowed-maintainers-to-approve': maintainers,
+            'deploy-dev': maintainers,
+            'deploy-uat': maintainers,
+            'pipeline-editors': list(expected_ceiling),
+            'deploy-production': list(expected_ceiling),
+        }
+        for bad_auth in (
+            {'native_teams': True, 'owner_ring_ceiling_users': []},
+            {'native_teams': True, 'owner_ring_ceiling_users': ['kushaltrivedi5', 'KUSHALTRIVEDI5']},
+            {'native_teams': True, 'owner_ring_ceiling_users': ['bad login!']},
+            {
+                'native_teams': True,
+                'owner_ring_ceiling_users': expected_ceiling,
+                'owner_ring_teams': ['pipeline-editors'],
+            },
+            {
+                'native_teams': True,
+                'owner_ring_ceiling_users': expected_ceiling,
+                'owner_ring_teams': ['pipeline-editors', 'deploy-production', 'unknown-team'],
+            },
+        ):
+            with self.subTest(bad_auth=bad_auth), self.assertRaises(self.team.Refused):
+                self.team.project_policy({**committed, 'authorization': bad_auth}, valid_teams)
+
+    def test_committed_policy_local_policy_passes_against_live_github(self):
+        import os
+        import shutil
+        import subprocess
+
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            self.skipTest('Hosted GITHUB_ACTIONS runs enforce Main broker authority rather than human CLI local_policy')
+        if not shutil.which('gh'):
+            self.skipTest('gh CLI unavailable in offline environment')
+        auth_check = subprocess.run(['gh', 'auth', 'status'], capture_output=True, text=True, timeout=15)
+        if auth_check.returncode != 0:
+            self.skipTest('gh CLI is not authenticated for live GitHub verification')
+
+        committed = json.loads(
+            (Path(__file__).resolve().parents[2] / 'config/ci-governance.json').read_text(encoding='utf-8')
+        )
+        expected_ceiling = {'ankitkumarsingh1702', 'kushaltrivedi5', 'msainani'}
+        projected = self.team.local_policy(committed)
+        self.assertTrue(projected['main']['protected_pipeline_edit_users'])
+        self.assertTrue(projected['main']['merge_users'])
+        self.assertTrue(set(projected['main']['protected_pipeline_edit_users']) <= expected_ceiling)
+        self.assertTrue(set(projected['main']['merge_users']) <= expected_ceiling)
+        self.assertTrue(set(projected['production']['manual_dispatch_users']) <= expected_ceiling)
+
 class MainTeamPublisherTest(unittest.TestCase):
 
     def fixture(self):
@@ -914,17 +1037,28 @@ class MainTeamPublisherTest(unittest.TestCase):
         team, run, env, read = self.fixture()
         fixture = LiveTeamPolicyTest()
         fixture.setUp()
+        synthetic_policy = {
+            'authorization': {'native_teams': True},
+            **{name: {} for name in ('main', 'pr_train', 'uat_merge', 'dev', 'uat', 'production')},
+        }
         with tempfile.TemporaryDirectory() as folder:
             event = Path(folder, 'event.json')
             env.update(GITHUB_EVENT_PATH=str(event), RUNNER_TEMP=folder)
             event.write_text(json.dumps({'action': 'completed', 'workflow_run': run}))
             with patch.object(team, 'authorize_pr', return_value={'number': 1}) as authorize:
-                result = team.publish_main(env, read=read, memberships=fixture.read, publish=lambda p: 1)
+                unapproved = team.publish_main(env, read=read, memberships=fixture.read, publish=lambda p: 1)
+                self.assertEqual(unapproved['state'], 'failure')
+                self.assertIn('Owner/production team authority exceeds committed ceiling', unapproved['reason'])
+                authorize.assert_not_called()
+
+                result = team.publish_main(
+                    env, read=read, memberships=fixture.read, publish=lambda p: 1, policy=synthetic_policy
+                )
                 self.assertEqual(result['state'], 'success')
                 self.assertEqual(authorize.call_args.args[2]['main']['protected_pipeline_edit_users'], ['principal'])
             env['GITHUB_REF'] = 'refs/heads/dev'
             with self.assertRaisesRegex(team.Refused, 'Main-owned'):
-                team.publish_main(env, read=read, memberships=fixture.read)
+                team.publish_main(env, read=read, memberships=fixture.read, policy=synthetic_policy)
 
 
     def test_run_pr_association_cannot_be_replaced_by_another_pr_sharing_its_sha(self):
