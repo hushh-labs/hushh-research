@@ -145,13 +145,13 @@ async def test_a_named_mailbox_is_read_alone_when_another_has_no_address_yet(ope
     assert {box for box, _, _ in port.log} == {HOME}
 
 
-def _listed():
+def _listed(ids=("w8", "h6"), held=("default", HOME)):
     return make_mail_read_offer(
         {
-            "message_ids": ["w8", "h6"],
+            "message_ids": list(ids),
             "account": "sub-default",
             "mailbox": "inbox",
-            "ordinal_accounts": ["default", HOME],
+            "ordinal_accounts": list(held),
             "pod_credential_id": "main-credential",
         },
         owner_id="eval-owner",
@@ -159,7 +159,7 @@ def _listed():
     )
 
 
-async def _open_from_list(port, gene):
+async def _open_from_list(port, gene, **listed):
     from hushh_mcp.services.email_delegated_read import run_delegated_mail_read
 
     return await run_delegated_mail_read(
@@ -170,7 +170,7 @@ async def _open_from_list(port, gene):
         message="read the second one",
         require_access=AsyncMock(),
         receipt_reads=True,
-        read_offer=_listed(),
+        read_offer=_listed(**listed),
         gene_runner=gene,
         reader_factory=port.reader,
     )
@@ -202,6 +202,30 @@ async def test_a_listed_email_is_opened_only_in_the_mailbox_that_was_named(named
     if not opened:
         assert result["structured"]["status"] == "input_required"
         assert f"not {named}. Should I open it?" in result["response"]
+
+
+@pytest.mark.parametrize("main_key", ["default", HOME])
+@pytest.mark.parametrize("ordinal", [1, 2])
+@pytest.mark.parametrize("named", ["sam.home@example.test", "sam.school@example.test"])
+async def test_the_named_mailbox_is_known_by_its_own_key(named, ordinal, main_key):
+    """The first mailbox may have a key of its own, when the main one is not connected."""
+    port = _port()
+    port._addresses = {main_key: "sam.home@example.test", SCHOOL: "sam.school@example.test"}
+    for row in port.mail:
+        row["box"] = main_key if row["box"] == HOME else row["box"]
+    gene, _ = _gene(
+        {
+            "operation": "read_offered",
+            "ordinal": ordinal,
+            "target_origin": "offered",
+            "account": named,
+        },
+        {"answer": "Tickets.", "source_refs": ["mail:1"]},
+    )
+    result = await _open_from_list(port, gene, ids=("h6", "s4"), held=(main_key, SCHOOL))
+    right = ("home" in named) is (ordinal == 1)
+    assert [box for box, _, _ in port.log] == ([(main_key, SCHOOL)[ordinal - 1]] if right else [])
+    assert result["structured"]["status"] == ("ok" if right else "input_required")
 
 
 async def test_the_second_one_is_opened_in_the_mailbox_it_is_in():

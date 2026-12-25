@@ -1204,10 +1204,11 @@ async def run_delegated_mail_read(
                 read_account = current_offer.account
                 held_in = current_offer.account_id_at(plan.ordinal) or "default"
                 if named and len(boxes) > 1:
-                    keys = ["default", *(box.key for box in boxes[1:])]
-                    held_by = dict(zip(keys, (box.email for box in boxes), strict=True)).get(
-                        held_in
-                    )
+                    # The first is the main one, which a list may also call "default".
+                    held_by = {
+                        "default": boxes[0].email,
+                        **{box.key: box.email for box in boxes},
+                    }.get(held_in)
                     if (held_by or "").casefold() != named.casefold():
                         return _result(
                             conversation_id,
