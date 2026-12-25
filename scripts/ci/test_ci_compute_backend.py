@@ -433,17 +433,26 @@ class BackendDecision(unittest.TestCase):
             (cb.QueueStats(1, seconds), "cloudbuild"),
             (cb.QueueStats(1, seconds + 1), "cloudbuild"),
             (cb.QueueStats(0, 0, 6), "github"),
-            (cb.QueueStats(1, 0, 6), "cloudbuild"),
-            (cb.QueueStats(0, 0, 7), "cloudbuild"),
+            (cb.QueueStats(1, 0, 6), "github"),
+            (cb.QueueStats(0, 0, 7), "github"),
             (cb.QueueStats(0, 0), "github"),
             (None, "github"),
         ]
         for queue, expected in table:
             self.assertEqual(self.decide("auto", queue=queue), expected, queue)
 
-    def test_auto_leaves_github_slots_for_ios_and_deploys(self):
-        # GitHub runs 20 jobs at once for the whole organization.
-        self.assertGreaterEqual(20 - POLICY.running_plus_planned_threshold, 8)
+    def test_auto_requires_real_ubuntu_pressure_with_separate_xcode_thresholds(self):
+        for ios, jobs, age in [(False, 6, 90), (True, 24, 720)]:
+            for n, seconds, expected in [
+                (jobs - 1, age - 1, "github"),
+                (jobs, 0, "cloudbuild"),
+                (1, age, "cloudbuild"),
+            ]:
+                with self.subTest(ios=ios, jobs=n, seconds=seconds):
+                    self.assertEqual(
+                        self.decide("auto", xcode_active=ios, queue=cb.QueueStats(n, seconds, 100)),
+                        expected,
+                    )
 
     def test_several_full_runs_fit_on_cloud_build_together(self):
         # 24 December 2026: 21 ongoing builds sent this 14 lane run back to a full GitHub queue.
@@ -496,9 +505,11 @@ class BackendDecision(unittest.TestCase):
         self.assertEqual(api.call_count, 4)
         self.assertEqual(stats, cb.QueueStats(0, 0, 3))
 
-    def plan(self, get, *, inventory=None, **overrides):
+    def plan(self, get, *, inventory=None, cost=0, ios="false", **overrides):
         # Select real frontend, backend (without DB) and Android lanes including the matrix.
-        outputs = preflight(frontend="true", backend="true", database="false", android="true")
+        outputs = preflight(
+            frontend="true", backend="true", database="false", android="true", ios=ios
+        )
         with tempfile.TemporaryDirectory() as tmp:
             event = Path(tmp) / "event"
             event.write_text("{}")
@@ -520,6 +531,7 @@ class BackendDecision(unittest.TestCase):
                 patch.dict(os.environ, env, clear=True),
                 patch.object(cb, "gcloud_token", return_value=""),
                 patch.object(cb.CloudBuildApi, "_call", return_value=inventory or {}) as cloud,
+                patch.object(cb.cloudbuild_spend, "snapshot", return_value={"estimated_usd": cost}),
                 patch.object(cb, "github_get", side_effect=get),
                 redirect_stdout(io.StringIO()) as log,
             ):
@@ -556,15 +568,40 @@ class BackendDecision(unittest.TestCase):
                 self.assertEqual(output, "compute=github")
                 self.assertIn("inventory unavailable", log)
 
-    def test_auto_predicts_saturation_before_any_job_queues(self):
+    def test_auto_keeps_github_until_jobs_actually_queue(self):
         def get(path, token):
             if "status=" in path:
                 return {"workflow_runs": [] if "status=queued" in path else [{"id": 1}]}
             return {"jobs": [{"status": "in_progress", "labels": ["ubuntu-24.04"]}] * 14}
 
         output, log = self.plan(get)
-        self.assertEqual(output, "compute=cloudbuild")
-        self.assertEqual(log, "in_progress=14 queued=0 planned=11 oldest=0s -> compute=cloudbuild")
+        self.assertEqual(output, "compute=github")
+        self.assertEqual(log, "in_progress=14 queued=0 planned=11 oldest=0s -> compute=github")
+
+    def test_preflight_xcode_and_cost_controls(self):
+        with patch.object(cb, "read_queue", return_value=cb.QueueStats(6, 91)):
+            self.assertEqual(self.plan(None, ios="true")[0], "compute=github")
+            self.assertEqual(self.plan(None, ios="false", cost=749.99)[0], "compute=cloudbuild")
+            for mode in ("cloudbuild", "shadow", "auto"):
+                for cost, reason in [
+                    (750.0, "daily_spend_cap_exceeded"),
+                    (751, "daily_spend_cap_exceeded"),
+                    (None, "daily_spend_unavailable"),
+                ]:
+                    with self.subTest(mode=mode, cost=cost), tempfile.TemporaryDirectory() as tmp:
+                        path = Path(tmp) / "cloudbuild-telemetry.json"
+                        summary = Path(tmp) / "summary"
+                        output, _ = self.plan(
+                            None,
+                            cost=cost,
+                            CI_COMPUTE_BACKEND=mode,
+                            CI_COMPUTE_TELEMETRY_FILE=str(path),
+                            GITHUB_STEP_SUMMARY=str(summary),
+                        )
+                        self.assertIn("compute=github", output.splitlines())
+                        self.assertIn("admission_report=true", output.splitlines())
+                        self.assertEqual(json.loads(path.read_text())["fallback_reason"], reason)
+                        self.assertIn("fallback_reason: " + reason, summary.read_text())
 
     def test_auto_does_not_probe_queue_when_offload_is_forbidden(self):
         for override in (

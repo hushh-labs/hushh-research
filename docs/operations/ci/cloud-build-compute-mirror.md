@@ -57,19 +57,20 @@ read Cloud Build inventory or if ongoing builds plus selected lanes exceed 96.
 
 ### How auto chooses a backend
 
-Use the policy from the trusted base commit. Once that base includes
-[PR #11837](https://github.com/hushh-labs/hushh-research/pull/11837), any one
-of these conditions sends eligible Linux lanes to Cloud Build.
+Use the trusted base policy. With iOS Native selected, auto requires at
+least 24 queued Ubuntu jobs or an oldest wait of 720 seconds. Otherwise
+six queued Ubuntu jobs or a 90-second wait qualifies. Running and projected
+jobs alone cannot trigger a burst. Explicit shadow and cloudbuild modes
+retain their queue overrides.
 
-- `queued >= 6` Ubuntu jobs.
-- `oldest >= 120s` for a queued Ubuntu job.
-- `in_progress + queued + planned_lanes > 12`. Each selected Linux shard counts
-  as one lane. Exactly 12 stays on GitHub unless another condition fires. GitHub
-  runs 20 jobs at once for the organization, so this leaves 8 for iOS and deploys.
-
-With 14 Ubuntu jobs running and none queued, 11 incoming lanes bring the
-projected load to 25. Preflight Gate logs the three counts, the oldest wait
-and `compute=cloudbuild` for this example.
+Before paid admission, all three modes check rolling regional execution
+over the preceding 24 hours. At or above the configured USD 750 estimate,
+GitHub retains the lanes. Incomplete inventory also keeps the lanes on
+GitHub. The step summary and admission artifact explain spend fallbacks.
+A manual developer submission refuses further work in either case.
+Untagged history on the configured pool uses the highest supported rate.
+This check cannot reserve budget across concurrent preflights or stop
+already admitted work. The estimate excludes disk and network costs.
 
 The planner samples this repository only, with up to four concurrent requests,
 30 distinct active runs and 100 latest jobs per run. A failed read discards the
@@ -109,7 +110,8 @@ running twice and keep stale work from wasting quota.
 - **Pull request results never satisfy the merge queue.** The event is part of
   the key and is checked again before reuse.
 - **Cancellation parity.** A cancelled GitHub run cancels the builds it started.
-  A new head on a pull request cancels that pull request's older builds.
+  A new PR head attempts to cancel verified older GitHub builds for that PR.
+  Only queued or working builds with earlier run IDs and different head and merge SHAs qualify.
 - **Trusted tooling.** The coordinator, the policy, the build config and the lane
   runner come from the base commit. Only the job definition (`ci.yml`) and the
   code under test come from the tested commit, exactly as on GitHub.
