@@ -69,10 +69,10 @@ _ORDER = re.compile(
 _ORDERED = re.compile(r"^ordered\b", re.I)
 _ORDER_FOOTER = re.compile(r"\binvoice\b|\bsold by\b|\bestimated (?=grand total\b)", re.I)
 _THANKS = re.compile(r"\bthank(?:s| you) for your order\b", re.I)
-# What was bought, the tax, and then the card it was taken from with the sum of both.
+# What was bought, any tax, and then the card it was taken from with the sum of both.
 _TAKEN_FROM = re.compile(
-    r"\bSubtotal\s*:?\s*" + money("_a") + r"\s+(?:Tax|VAT|GST)\s*:?\s*" + money("_b")
-    + r"\s+[^\n]{0,24}\b(?:Card|Visa|Mastercard|Amex|PayPal|Pay)\b[^\n$€£₹¥]{0,24}\s+" + money("_c")
+    r"\bSubtotal\s*:?\s*" + money("_a") + r"(?:\s+(?:Tax|VAT|GST)\s*:?\s*" + money("_b")
+    + r")?\s+[^\n]{0,24}\b(?:Card|Visa|Mastercard|Amex|PayPal|Pay)\b[^\n$€£₹¥]{0,24}\s+" + money("_c")
 )  # fmt: skip
 # A total in a table: its name and its amount are two cells.
 _TABLE_TOTAL = re.compile(r"(?:^|\n)Total\s*:?[ |]*" + money() + r"[ |]*(?:\n|$)")
@@ -188,7 +188,7 @@ def stated_payment(evidence: dict[str, Any], total: dict[str, Any] | None) -> St
             return Stated(*one, sender, "receipt")
         if (match := _TAKEN_FROM.search(body)) and not _CAME_BACK.search(body):
             goods, paid = read_money(match, "_a"), read_money(match, "_c")
-            tax = parse_locale_decimal(match["number_b"], currency=paid[1]) if paid else None
+            tax = parse_locale_decimal(match["number_b"] or "0", currency=paid[1]) if paid else None
             if goods and paid and tax is not None and goods[0] + tax == paid[0]:
                 return Stated(*paid, sender, "receipt")
     card = _RELOADED.search(body)

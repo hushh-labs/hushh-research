@@ -400,6 +400,10 @@ MONTHS |= {
     "goods and tax make the charge": ("25.80", 1, 0, [CARE]),
     "goods and tax do not make the charge": (None, 0, None, [
         (CARE[0], CARE[1], CARE[2].replace("$25.80", "$35.80"), 0)]),
+    "a charge without a tax line": ("24.00", 1, 0, [
+        (CARE[0], CARE[1], CARE[2].replace("Tax\n$1.80\n", "").replace("$25.80", "$24.00"), 0)]),
+    "goods without a tax line do not make the charge": (None, 0, None, [
+        (CARE[0], CARE[1], CARE[2].replace("Tax\n$1.80\n", ""), 0)]),
     "two payments of one price on one day": ("20.00", 2, 0, [_cloud("AAA111"), _cloud("BBB222")]),
     "one payment told twice": ("10.00", 1, 0, [_cloud("AAA111"), _cloud("AAA111")]),
     "several orders in one email": ("109.60", 1, 0, [_ordered(
