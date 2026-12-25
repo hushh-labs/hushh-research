@@ -141,7 +141,7 @@ _OWED = re.compile(
     r"|\binstal+ments?\b|\bscheduled (?:payment|for|on)\b|\bpayment is scheduled\b|\btrial\b|\bdeposit\b"
     r"|\byour (?:customer|buyer)\b|\b(?:sold an item|you(?:['’]ve)? sold|paid you|sent you|new order from)\b"
     r"|\bon behalf\b|\bfor you\. total\b|\bgift card:? ?-|\bmoney back\b|\brefund(?:ed|s)?(?: amount| total)?[\s:=-]{0,4}[$€£₹¥]"
-    r"|\bcredits? applied\b"
+    r"|\bcredits? applied\b|\b(?:order|balance|total|amount|rest|remainder) will be (?:\w+ )?paid\b"
     r"|\bpaid with credits?\b(?! card)|\bdonation (?!0(?:\.00)?\b)",
     re.I,
 )
@@ -175,7 +175,10 @@ _LATER_DAY = (
 )
 # The same without the word charged or billed.
 # "Charged once, not twice" is not a time. "Once it ships" is.
-_JUST_ONCE = r"once(?=[ \t\r]*(?:[^\w\s]|\n|$)| (?:not|only|per|for|an?|each|every|and|in|on|at)\b)"
+_JUST_ONCE = (
+    r"once(?=[ \t\r]*(?:[^\w\s]|\n|$)| (?:not|only|per|for|and|on your|in (?:full|total|usd|eur|gbp|cad|aud))\b"
+    r"| (?:an?|each|every) (?:(?:billing|calendar) )?(?:day|week|fortnight|month|quarter|year|cycle|period)\b(?! (?:ha[sd]|is|passes|goes|later|after|before|from)\b))"
+)
 _SAYS_WHEN = rf"(?=[^.!?\n]{{0,60}}?(?!{_JUST_ONCE}){_LATER_DAY}| (?:if|unless|pending|provided|subject to)\b)"
 _PAYS_LATER = re.compile(
     r"\b(?:payment|amount|balance|bill|invoice) will be (?:taken|collected|deducted|withdrawn|due)\b"
@@ -300,12 +303,19 @@ def _orders(body: str) -> tuple[Decimal, str, frozenset[tuple[str, str]]] | None
     )
 
 
+# A line that starts with paid is a sentence of its own, unless the one above runs into it ("will be").
+_SENTENCE_END = re.compile(
+    r"(?<=[.!?])\s+|(?<!\s)(?<!\bbe)(?<!\bis)(?<!\bare)(?<!\bnot)(?<!\bget)(?<!\bgets)(?<!\band)(?<!\bor)(?<!ly)"
+    r"[ \t\r]*\n\s*(?=(?:(?:you|amount|total) )?paid\b)",
+    re.I,
+)
+
+
 def _without_ahead(body: str) -> str:
     """The email without what it says about a later charge. That runs to the end of the line which
-    names the later amount, or of the sentence when that line names none. A line that starts with
-    Paid is a sentence of its own."""
+    names the later amount, or of the sentence when that line names none."""
     kept = []
-    for sentence in re.split(r"(?<=[.!?])\s+|\n\s*(?=P(?:aid|AID)\b)", _IF.sub("", body)):
+    for sentence in _SENTENCE_END.split(_IF.sub("", body)):
         rest = sentence
         while starts := [m.start() for p in (_NEXT_CHARGE, _AHEAD) if (m := p.search(rest))]:
             begin = rest.rfind("\n", 0, min(starts)) + 1

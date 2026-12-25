@@ -1113,7 +1113,8 @@ def test_a_later_payment_needs_no_period_to_be_seen(form, when, gap, end):
 @pytest.mark.parametrize(
     "event",
     ["stock arrives", "goods are ready", "inventory becomes available", "booking is confirmed",
-     "the booking is confirmed", "ready"],
+     "the booking is confirmed", "ready", "a room is assigned", "an appointment is confirmed",
+     "a week has passed", "every guest confirms", "in stock"],
 )  # fmt: skip
 @pytest.mark.parametrize(
     "form",
@@ -1126,8 +1127,15 @@ def test_a_payment_that_waits_for_anything_is_later(form, event, word, gap):
         assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0, text
         # "Payment after" is always read as owed.
         if (form, word) != ("We will take payment", "after"):
-            paid = f"{body}\nPaid with Visa 1111 $20.00"
-            assert _sum(_mail("Order confirmed", "Oak Lane", paid))[1]["counted"] == 1, text
+            for line in ("Paid with Visa 1111 $20.00", "paid with Visa 1111 $20.00"):
+                paid = _sum(_mail("Order confirmed", "Oak Lane", f"{body}\n{line}"))
+                assert paid[1]["counted"] == 1, (text, line)
+
+
+@pytest.mark.parametrize("words", ["be", "be fully", "not be"])
+def test_a_wrapped_will_be_paid_is_not_paid(words):
+    body = f"Order number: OL-88213\nTotal: $20.00\nYour order will {words}\npaid with Visa 1111 $20.00 when it ships"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
 
 
 @pytest.mark.parametrize("next_line", ["When will it arrive?", "After-sales support: visit our site", "Order placed on Feb 3", "Delivery: Feb 5", "First item: Mug", "Shipping to Pune", "Oak Lane, 3 Main St", "Tomorrow we will email tracking.", "24/7 support", "12 Market Street", "5 Marlowe Road"])  # fmt: skip
@@ -1281,6 +1289,8 @@ def test_a_bill_for_a_later_time_is_not_spent(how, when):
         "Your statement will show the charge as OAKLANE.",
         "Your payment will be processed securely.",
         "Your card gets charged once\nThank you!",
+        "Your card gets charged once a month",
+        "Your card gets charged once every billing cycle.",
         "Your payment will be processed by our bank",
         "Paid with Visa 1111 $20.00\nYour payment will be processed tomorrow",
         "Paid with Visa 1111. It will be billed as OAKLANE in USD on your card statement.",
