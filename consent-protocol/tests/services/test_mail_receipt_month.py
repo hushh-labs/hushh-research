@@ -961,6 +961,8 @@ def test_two_shops_at_one_price_in_one_hour_are_two_purchases():
     _, both = _sum(oak, _by_paypal("Red Leaf", "RL-55190"))
     assert both["counted"] == 2 and both["not_counted"] == 0
     assert sum(Decimal(row["amount"]) for row in both["net"]) == 40
+    _, near = _sum(oak, _by_paypal("Oak Market", "OM-55190"))
+    assert near["counted"] == 2 and sum(Decimal(row["amount"]) for row in near["net"]) == 40
     # The same sale, told by the shop and by the service.
     assert _sum(oak, _by_paypal("Oak Lane", "OL-88213"))[1]["counted"] == 1
     assert _sum(oak, _by_paypal("Oak Lane", "PP-70001"))[1]["counted"] == 1
@@ -985,6 +987,11 @@ def test_refunds_of_two_shops_are_not_one_refund():
 )
 def test_a_card_named_for_a_later_charge_is_not_a_payment(subject, body):
     assert _sum(_mail(subject, "Oak Lane", body))[1]["counted"] == 0
+
+
+def test_only_the_paid_amount_counts_beside_a_later_charge():
+    body = "Amount paid $15.00\nVisa 1111 $15.00\nYou'll be charged $20.00 to your Visa on Feb 3."
+    assert _sum(_mail("Your receipt", "Oak Lane", body))[0] == {"$": "15.00"}
 
 
 def test_a_paid_receipt_may_also_name_the_next_charge():
@@ -1033,6 +1040,7 @@ def test_an_amount_that_is_only_a_later_charge_is_not_counted(subject, before):
     [
         ("Your Notely plan", "Notely Pro\nRenewal date: Feb 3\nPayment method: Visa 1111\nPrice: $20.00"),
         ("Your Notely plan", "On Feb 3 you'll be charged $20.00 to your Visa 1111."),
+        ("Your subscription", "You'll be charged $20.00 to your Visa on Feb 3."),
         ("Welcome to Oak Gym", "Your card on file is Visa 1111.\nMonthly dues: $20.00"),
         ("New lamp for you", "Buy with Visa: $20.00"),
         ("Your statement", "Thanks, your last payment was received.\nNew balance: $20.00\nAutoPay with Visa 1111"),
@@ -1082,6 +1090,9 @@ BOUGHT_FOR_50 = ("Your receipt from Oak Lane", "Oak Lane", "Order number: OL-882
         ("50.00", "About your refund", "We issued your refund request number 8821. Refund amount: $20.00"),
         ("50.00", "About your refund", "Your refund request for $20.00 was denied. Refund amount: $20.00"),
         ("50.00", "About your refund", "Refund total: $20.00\nStatus: pending"),
+        ("50.00", "About your refund", "Your refund of $20.00 was denied. Amount refunded: $0.00"),
+        ("50.00", "About your refund", "You asked for a refund of $20.00. Amount refunded: $0.00"),
+        ("30.00", "About your refund", "Refund of $20.00 issued. Amount refunded: $20.00"),
         ("30.00", "Your refund request was approved", "We have issued a refund of $20.00 to Visa 1111."),
         ("30.00", "Your refund", "We've processed your refund of $20.00."),
         ("30.00", "Your refund", "We have issued a refund of $20.00. We do not issue refunds for gift wrap."),

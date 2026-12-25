@@ -252,6 +252,8 @@ def _refunded(evidence: dict[str, Any]) -> tuple[Decimal, str] | None:
         return None
     found = set()
     for match in (match for pattern in _REFUND_MONEY for match in pattern.finditer(text)):
+        if not re.search(r"[1-9]", match["number"]):
+            return None  # "Amount refunded: $0.00" says that nothing came back.
         if amount := read_money(match):
             found.add(amount)
     return found.pop() if len(found) == 1 else None
@@ -407,6 +409,11 @@ def _from_service(reading: Reading) -> bool:
     return reading.document == "payment_confirmation" and not reading.sender
 
 
+_NOT_A_NAME = re.compile(
+    r"^the |(?<=\w) (?:technologies|receipts?|orders?|support|team|online|payments?|billing)\b"
+)
+
+
 def _same_shop(a: Reading, b: Reading) -> bool:
     if (a.sender and a.sender == b.sender) or (a.shop and a.shop == b.shop):
         return True
@@ -416,13 +423,9 @@ def _same_shop(a: Reading, b: Reading) -> bool:
     one_is_service = _from_service(a) != _from_service(b)
     if not one_is_service or not short:
         return False
-    # "Blue Fern Cafe" and "Blue Ocean Travel" share a first word. That is enough only in the same moment.
-    words = [re.sub(r"^the ", "", name).split()[:2] for name in names]
-    alike = words[0][:1] == words[1][:1] and (
-        words[0] == words[1]
-        or min(map(len, words)) == 1
-        or abs(a.at - b.at) <= _SAME_MOMENT_SECONDS
-    )
+    # "Oak Lane" and "Oak Market" share a first word and are two shops. "Uber Receipts" is Uber.
+    words = [_NOT_A_NAME.sub("", name).split()[:2] for name in names]
+    alike = words[0][:1] == words[1][:1] and (words[0] == words[1] or min(map(len, words)) == 1)
     told = a.by_service or b.by_service
     return (len(short) >= 5 and long.startswith(short)) or (told and alike)
 

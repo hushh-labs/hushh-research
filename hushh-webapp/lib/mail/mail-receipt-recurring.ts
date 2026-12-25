@@ -108,10 +108,14 @@ export function findRecurring({ rows }: Pick<ReceiptMonthTotal, "rows">, now: Da
     shops.set(key, [...(shops.get(key) ?? []), row as PaidReceipt]);
   }
   const found = [...shops].flatMap(([shop, paid]) => plansOf(shop, paid, now));
-  // Google bills one plan as Google in one month and as Google Play in another.
+  // Google bills one plan as Google in one month and as Google Play in another. The plan keeps the name it
+  // started with, so what the owner saved about it, like taking it off the list, still finds it.
   for (const [shop, paid] of shops) {
     const play = shop.startsWith("google|") ? shops.get(shop.replace("google", "google play")) : null;
-    if (play && !found.some(({ shop: name }) => /^google( play)?$/.test(shopName(name)))) found.push(...plansOf(shop, [...paid, ...play], now));
+    if (play && !found.some(({ shop: name }) => /^google( play)?$/.test(shopName(name)))) {
+      const both = [...paid, ...play].sort((a, b) => Date.parse(a.received_at) - Date.parse(b.received_at));
+      found.push(...plansOf(play.includes(both[0]!) ? shop.replace("google", "google play") : shop, both, now));
+    }
   }
   return found.sort((a, b) => urgency(b) - urgency(a) || a.nextOn.localeCompare(b.nextOn) || a.shop.localeCompare(b.shop));
 }

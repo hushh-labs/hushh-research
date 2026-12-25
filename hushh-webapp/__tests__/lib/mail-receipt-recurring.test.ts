@@ -63,6 +63,13 @@ describe("a payment with little to go on", () => {
 });
 
 describe("Google and Google Play", () => {
+  it("keep the key a plan was saved with, alone or when Google bills it later", () => {
+    const play = ["2026-08-12", "2026-09-12", "2026-10-12"].map((on) => paid("Google Play", on, 199));
+    const later = ["2026-11-12", "2026-12-12"].map((on) => paid("Google", on, 199));
+    expect(find(...play, ...later).map(({ key }) => key)).toEqual(["pattern:google play|USD"]);
+    expect(find(...monthly("Google Play", [199, 199, 199])).map(({ key }) => key)).toEqual(["pattern:google play|USD"]);
+  });
+
   it("are two plans, each under the name it was saved with, when each repeats by itself", () => {
     const on = (shop: string, day: string) => ["09", "10", "11", "12"].map((month) => paid(shop, `2026-${month}-${day}`, 199));
     expect(find(...on("Google", "05"), ...on("Google Play", "20")).map(({ key }) => key).sort())
