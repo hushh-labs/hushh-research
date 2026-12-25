@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.agents.calendar.read_projection import turn_instant
+from hushh_mcp.one_adk.approval_policy import runs_when_asked
 from hushh_mcp.one_adk.external_read_boundary import (
     STATE_EXECUTION_SURFACE,
     STATE_RECEIPT_HANDBACK,
@@ -609,7 +610,8 @@ def review_saved_goal_workspace(
     Use intent="view" to find or list saved items and open the interactive review
     card in Chat. Pass the owner's title or short phrase as query, or leave it
     empty for the collection. The app loads the live records for the owner to
-    view or select. This tool returns ONLY a client review request
+    view or select. To complete a task, pass its full saved title when you know
+    it. This tool returns ONLY a client review request
     (status="workspace_requested") and never returns saved goal fields or target
     dates to the model. Never interpret workspace_requested or a missing date in
     memory.md as "no target date saved": if saved goal metadata is not in
@@ -624,9 +626,30 @@ def review_saved_goal_workspace(
     """
     if tool_context is None or tool_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return {"status": "invalid_proposal"}
-    return _build_saved_workspace(
-        {"target": target, "intent": intent, "query": query, "updates": updates}
+    runs_now = (
+        target == "task"
+        and intent == "complete"
+        and bool(query.strip())
+        and runs_when_asked(tool_context, "tasks.complete")
     )
+    offer = _build_saved_workspace(
+        {
+            "target": target,
+            "intent": intent,
+            "query": query,
+            "updates": updates,
+            "runs_now": runs_now,
+        }
+    )
+    if runs_now and offer["status"] == "workspace_requested":
+        # Only the app can read the saved tasks, so it alone knows whether one matches.
+        offer["message"] = (
+            "The app marks the task complete when your reply finishes only if exactly one saved "
+            "task has this title. Otherwise it shows what is close, for the owner to tap. Say in a "
+            "few words that you are finding it to mark it complete. Do not say it is done and do "
+            "not ask."
+        )
+    return offer
 
 
 def _build_saved_workspace(value: object) -> dict:
@@ -653,6 +676,11 @@ def _build_saved_workspace(value: object) -> dict:
             "intent": intent,
             "query": query.strip(),
             **({"updates": dict(updates)} if updates else {}),
+            **(
+                {"runs_now": True}
+                if value.get("runs_now") is True and (target, intent) == ("task", "complete")
+                else {}
+            ),
         },
     }
 

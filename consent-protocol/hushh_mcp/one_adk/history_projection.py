@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from hushh_mcp.one_adk.action_card_history import turn_action_cards
 from hushh_mcp.one_adk.browser_activity_history import restored_browser_activity
 from hushh_mcp.one_adk.connector_continuation import hidden_continuation_invocations
 from hushh_mcp.one_adk.consent_continuation import CONSENT_OUTCOME_LABELS, continued_outcomes
@@ -15,6 +16,7 @@ from hushh_mcp.one_adk.drive_result_privacy import _safe_result as safe_connecto
 from hushh_mcp.one_adk.external_read_boundary import READ_TOOLS
 from hushh_mcp.one_adk.external_read_projection import redacted_read_receipt
 from hushh_mcp.one_adk.feed_attention import FEED_ATTENTION_LABEL, opened_feed_items
+from hushh_mcp.one_adk.file_offer import offers_file
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME as LOCATION_CHAT_TOOL_NAME
 from hushh_mcp.one_adk.location_chat_proposal import location_chat_proposal_from_result
 from hushh_mcp.one_adk.text_attachments import history_text_attachments
@@ -519,7 +521,16 @@ def _is_model_text_event(event: Any) -> bool:
     return getattr(content, "role", None) == "model"
 
 
+# Marks a stored event that only offered a card. It never leaves this module.
+_HOLDS_ACTION_CARD = "holdsActionCard"
+
+
+def _newest_turn(events: list[Any]) -> str | None:
+    return next((event.invocation_id for event in reversed(events) if event.invocation_id), None)
+
+
 def _index_turns(events: list[Any], project_event: Callable) -> tuple:
+    newest_turn = _newest_turn(events)
     receipts: dict[str, dict[str, Any]] = {}
     last_answer: dict[str, int] = {}
     last_card: dict[str, int] = {}
@@ -547,6 +558,13 @@ def _index_turns(events: list[Any], project_event: Callable) -> tuple:
                 receipt = redacted_read_receipt(response.response)
                 if isinstance(receipt.get("structured"), dict):
                     receipts[event.invocation_id] = receipt["structured"]
+        if (
+            not text
+            and not metadata
+            and event.author != "user"
+            and turn_action_cards([event], latest=event.invocation_id == newest_turn)
+        ):
+            metadata = {_HOLDS_ACTION_CARD: True}
         projected.append((text, metadata))
         if event.invocation_id:
             turn_events.setdefault(event.invocation_id, []).append(event)
@@ -583,7 +601,7 @@ def _index_turns(events: list[Any], project_event: Callable) -> tuple:
                     for existing in bucket
                 ):
                     bucket.append(prop)
-        if cards or proposals_in_meta:
+        if cards or proposals_in_meta or metadata.get(_HOLDS_ACTION_CARD):
             folded_indices.add(index)
     return (
         projected,
@@ -631,6 +649,7 @@ def project_conversation_history(
     browser_receipts, browser_anchors = restored_browser_activity(
         events, browser_activity_snapshots
     )
+    newest_turn = _newest_turn(events)
     # A turn's cards and Activity belong with its answer, as they were shown
     # live. Card-only tool events fold into the answer (whether before or after
     # it); a turn without an answer keeps its last card message as the anchor.
@@ -639,6 +658,14 @@ def project_conversation_history(
             continue
         text, metadata = projected[index]
         turn = event.invocation_id
+        if metadata and _HOLDS_ACTION_CARD in metadata:
+            # Only the turn's anchor carries the card; other card events stay hidden.
+            # So does a card the turn settled itself, unless the row still marks shared access.
+            keeps_row = index == last_card.get(turn) and (
+                turn in by_invocation
+                or turn_action_cards(turn_events.get(turn, []), latest=turn == newest_turn)
+            )
+            metadata = {"kind": "action_card"} if keeps_row else None
         browser_anchor = last_answer.get(turn, last_card.get(turn, browser_anchors.get(turn)))
         if turn in browser_receipts and index == browser_anchor:
             metadata = {**(metadata or {}), "compactActivityReceipts": browser_receipts[turn]}
@@ -699,6 +726,20 @@ def project_conversation_history(
                         "locationChatProposal": combined_props[0],
                         "locationChatProposals": combined_props,
                     }
+            action_cards = turn_action_cards(turn_events.get(turn, []), latest=turn == newest_turn)
+            if action_cards:
+                metadata = {**(metadata or {}), "actionCards": action_cards}
+            if (
+                is_model_text
+                and answer_index == index
+                and any(
+                    offers_file(part.function_response)
+                    for turn_event in turn_events.get(turn, [])
+                    for part in getattr(turn_event.content, "parts", None) or []
+                    if part.function_response
+                )
+            ):
+                metadata = {**(metadata or {}), "fileOffered": True}
             if is_model_text and turn in receipts and answer_index == index:
                 metadata = {**(metadata or {}), "specialist_read": receipts[turn]}
         if event.author == "user" and text in outcome_labels:
