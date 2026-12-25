@@ -162,6 +162,13 @@ describe("OneLocationOnboardingFlow introduction", () => {
       expect(await screen.findByTestId("location-permission-recovery")).toBeInTheDocument();
       // Onboarding already provides the primary Retry location capture button, so no duplicate Check again CTA.
       expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+
+      // Tapping Retry location capture again while still blocked surfaces explicit inline feedback.
+      fireEvent.click(screen.getByRole("button", { name: "Retry location capture" }));
+      await waitFor(() => expect(onPrepareLocation).toHaveBeenNthCalledWith(3, "retry"));
+      expect(await screen.findByTestId("location-permission-recovery-status")).toHaveTextContent(
+        /still blocked/i,
+      );
     });
 
     it("recaptures with an existing point and saves a manually entered address when the map is offline", async () => {

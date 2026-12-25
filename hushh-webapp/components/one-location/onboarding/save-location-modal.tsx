@@ -402,6 +402,7 @@ export type SaveLocationModalProps = {
   onRequestLocation?: () => void;
   captureRevision?: number;
   locationAccessBlocked?: boolean;
+  lastLocationCheckedMessage?: string | null;
   onOpenLocationSettings?: () => void;
   requestingLocation?: boolean;
   locationError?: string | null;
@@ -572,6 +573,7 @@ export function SaveLocationModal({
   onRequestLocation,
   captureRevision = 0,
   locationAccessBlocked = false,
+  lastLocationCheckedMessage = null,
   onOpenLocationSettings,
   requestingLocation = false,
   locationError = null,
@@ -1330,6 +1332,7 @@ export function SaveLocationModal({
             saveFailed={Boolean(saveError || unifiedSaveError)}
             saveBlockedReason={saveBlockedReason}
             locationAccessBlocked={Boolean(locationAccessBlocked && (!canPickOnMap || locationError))}
+            lastLocationCheckedMessage={lastLocationCheckedMessage}
             onOpenLocationSettings={onOpenLocationSettings}
             onBack={onBack ?? handleSkip}
             onRequestLocation={onRequestLocation}
