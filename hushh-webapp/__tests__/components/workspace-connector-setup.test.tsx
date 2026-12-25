@@ -200,9 +200,9 @@ describe("Workspace connector setup card", () => {
       const card = screen.getByTestId("workspace-connector-setup");
       const mark = card.querySelector(`img[data-connector-brand="${brand}"]`);
       expect(mark).toHaveAttribute("src", `/icons/connectors/${brand}.svg`);
-      // Same inset tone and radius as the Activity section, full message width.
-      expect(card).toHaveClass("w-full", "rounded-[16px]");
-      expect(card.className).not.toMatch(/max-w-|border-border/);
+      // Muse reply bubble geometry and inset tone without an outer border.
+      expect(card).toHaveClass("w-full", "rounded-[6px_18px_18px_18px]");
+      expect(card.className).not.toMatch(/border-border/);
     },
   );
 

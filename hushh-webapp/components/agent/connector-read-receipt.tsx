@@ -308,11 +308,11 @@ function ConnectorCardShell({
   return (
     <section
       aria-label={ariaLabel}
-      className="w-full min-w-0 rounded-[16px] bg-foreground/[0.035] p-3 text-sm dark:bg-white/[0.045]"
+      className="w-full min-w-0 max-w-[32rem] overflow-hidden rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] p-4 text-sm"
       data-testid={testId}
     >
-      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex min-w-0 items-start gap-3">
           {brand ? (
             <ConnectorBrandMark brand={brand} />
           ) : (
@@ -320,12 +320,12 @@ function ConnectorCardShell({
               {leadingIcon ?? <ConnectedSystemsAgentIcon className="size-5" />}
             </span>
           )}
-          <div className="min-w-0 flex-1">
-            <p role="status" className="flex min-h-8 items-center font-medium text-foreground">{title}</p>
-            {detail ? <p className="text-muted-foreground">{detail}</p> : null}
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p role="status" className="flex min-h-8 items-center font-semibold leading-snug text-foreground">{title}</p>
+            {detail ? <p className="leading-relaxed text-muted-foreground">{detail}</p> : null}
           </div>
         </div>
-        {action ? <div className="flex shrink-0 sm:justify-end">{action}</div> : null}
+        {action ? <div className="flex flex-wrap items-center justify-end gap-2">{action}</div> : null}
       </div>
       {children}
     </section>
@@ -650,9 +650,18 @@ function GoogleConnectorSetupCard({
       title={title}
       detail={detail}
       action={onOpenConnections ? (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {connected ? (
             <>
+              <Button
+                type="button"
+                variant="muted"
+                size="compact"
+                data-connector-action="manage"
+                onClick={(event) => onOpenConnections(experience.provider, event.currentTarget)}
+              >
+                Manage
+              </Button>
               <Button
                 type="button"
                 size="compact"
@@ -670,27 +679,9 @@ function GoogleConnectorSetupCard({
               >
                 {connectedActionLabel}
               </Button>
-              <Button
-                type="button"
-                variant="muted"
-                size="compact"
-                data-connector-action="manage"
-                onClick={(event) => onOpenConnections(experience.provider, event.currentTarget)}
-              >
-                Manage
-              </Button>
             </>
           ) : (
             <>
-              <Button
-                type="button"
-                size="compact"
-                data-connector-action="connect"
-                disabled={live === "checking"}
-                onClick={(event) => onOpenConnections(experience.provider, event.currentTarget)}
-              >
-                {reconnect ? `Reconnect ${label}` : `Connect ${label}`}
-              </Button>
               <Button
                 type="button"
                 variant="muted"
@@ -702,6 +693,15 @@ function GoogleConnectorSetupCard({
                 }}
               >
                 Not now
+              </Button>
+              <Button
+                type="button"
+                size="compact"
+                data-connector-action="connect"
+                disabled={live === "checking"}
+                onClick={(event) => onOpenConnections(experience.provider, event.currentTarget)}
+              >
+                {reconnect ? `Reconnect ${label}` : `Connect ${label}`}
               </Button>
             </>
           )}
