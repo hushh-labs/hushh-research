@@ -725,13 +725,14 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
           <SurfaceCard className="overflow-hidden p-0">
             <div className="space-y-4 p-5 sm:p-6">
               <div className="flex items-start justify-between gap-3">
-                <h2 className="min-w-0 break-words text-[22px] font-semibold leading-7 tracking-[-0.02em] text-foreground">
+                <h2 data-one-type-role="title" className="min-w-0 break-words text-one-title font-semibold tracking-[-0.02em] text-foreground">
                   {selected.title}
                 </h2>
                 <span
                   data-goal-status-pill={selected.status}
+                  data-one-type-role="caption"
                   className={cn(
-                    "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-semibold",
+                    "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-one-caption font-semibold",
                     selected.status === "completed"
                       ? "bg-[color:var(--app-success-tint)] text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]"
                       : selected.status === "active"
@@ -770,7 +771,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                 </div>
               ) : null}
               <div className="space-y-2 pt-0.5">
-                <div className="flex items-center justify-between gap-2 text-[13px]">
+                <div data-one-type-role="caption" className="flex items-center justify-between gap-2 text-one-caption">
                   <p role="status" className="font-medium text-[color:var(--app-secondary-label)]">
                     {goalProgress(selected, tasksById)}
                   </p>
@@ -796,10 +797,10 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             </div>
             {selectedNextStep ? (
               <div className="border-t border-border/70 bg-[color:var(--app-accent-tint)]/45 px-5 py-3 sm:px-6">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]">
+                <p data-one-type-role="caption" className="text-one-caption font-semibold uppercase tracking-[0.04em] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]">
                   Next step
                 </p>
-                <p className="mt-0.5 break-words text-sm font-medium text-foreground">
+                <p data-one-type-role="body" className="mt-0.5 break-words text-one-body font-medium text-foreground">
                   {selectedNextStep.title}
                 </p>
               </div>
@@ -830,10 +831,10 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                 <ClipboardList className="size-5" aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[15px] font-semibold leading-5 text-foreground">
+                <span data-one-type-role="label" className="block text-one-label font-semibold leading-5 text-foreground">
                   Open Tasks
                 </span>
-                <span className="mt-0.5 block text-[13px] leading-4 text-[color:var(--app-secondary-label)]">
+                <span data-one-type-role="caption" className="mt-0.5 block text-one-caption leading-4 text-[color:var(--app-secondary-label)]">
                   {selectedRemainingCount === 0
                     ? "Manage this goal’s steps in Tasks"
                     : selectedRemainingCount === 1

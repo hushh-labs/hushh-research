@@ -253,6 +253,7 @@ export function GoalsIntakeSheet({
     <Dialog open={open} onOpenChange={(next) => { if (!next) handleClose(); }}>
       <TaskDialogContent
         size="form"
+        data-one-type-scale="16-14-12"
         overlayClassName="backdrop-blur-xl bg-background/70 dark:bg-black/75"
         srDescription="Guided conversational goal planner across 10 life zones."
         showCloseButton={!saving}
@@ -331,7 +332,7 @@ export function GoalsIntakeSheet({
                         )}
                       >
                         <ZoneIcon className="size-4 shrink-0 text-muted-foreground" weight="regular" />
-                        <span className="truncate text-[13px] font-medium">{zone.label}</span>
+                        <span data-one-type-role="label" className="truncate text-one-label font-medium">{zone.label}</span>
                       </button>
                     );
                   })}
@@ -503,7 +504,7 @@ export function GoalsIntakeSheet({
                         {stage.steps.map((step) => (
                           <li key={step.title} className="flex items-start justify-between gap-2">
                             <span>{step.title}</span>
-                            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                            <span data-one-type-role="caption" className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-one-caption font-medium text-foreground">
                               {step.owner === "one" ? "One" : "You"}
                             </span>
                           </li>

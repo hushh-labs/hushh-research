@@ -104,8 +104,9 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
                       ) : (
                         <button
                           type="button"
+                          data-one-type-role="label"
                           className={cn(
-                            "min-h-11 min-w-0 flex-1 whitespace-normal break-words py-2 text-left text-[15px] font-medium leading-5 transition-colors hover:text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-60",
+                            "min-h-11 min-w-0 flex-1 whitespace-normal break-words py-2 text-left text-one-label font-medium leading-5 transition-colors hover:text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-60",
                             done ? "text-muted-foreground line-through" : "text-foreground",
                           )}
                           disabled={saving || goal.status !== "active"}
@@ -135,7 +136,7 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
               <ClipboardCheck className="size-5" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <p className="text-[15px] font-semibold leading-5 text-foreground">Add your first step</p>
+              <p data-one-type-role="label" className="text-one-label font-semibold leading-5 text-foreground">Add your first step</p>
               <HelperText as="p" className="mt-0.5">Break this goal into small steps you can check off.</HelperText>
             </div>
           </div>
@@ -168,7 +169,7 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
                 type="button"
                 disabled={saving}
                 onClick={() => { setEditing("new"); setName(""); }}
-                className="inline-flex min-h-10 w-full items-center gap-2 text-left text-[14px] font-semibold text-[color:var(--app-accent-deep)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-50 dark:text-[color:var(--app-accent)]"
+                className="inline-flex min-h-10 w-full items-center gap-2 text-left text-one-label font-semibold text-[color:var(--app-accent-deep)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none disabled:opacity-50 dark:text-[color:var(--app-accent)]"
               >
                 <Plus className="size-4 shrink-0" aria-hidden="true" />
                 Add step
