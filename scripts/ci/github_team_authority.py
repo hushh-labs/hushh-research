@@ -35,6 +35,7 @@ LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 AUTHORITY_WAIT_SECONDS = 420
 AUTHORITY_QUEUE_WAIT_SECONDS = 1800
 _QUEUED_RUN_STATUSES = frozenset({"queued", "pending", "waiting", "requested"})
+_ACTIVE_QUEUE_RUN_STATUSES = _QUEUED_RUN_STATUSES | frozenset({"in_progress"})
 _STRUCTURED_REFUSAL_NAMES = frozenset({
     "QueueEntryRejected",
     "PolicyError",
@@ -773,6 +774,22 @@ def produce_operation_request(env, read, request):
             "recorded_at": datetime.now(timezone.utc).isoformat()}
 
 
+def _is_active_queue_source(source):
+    return (
+        source.get("event") == "merge_group"
+        and source.get("status") in _ACTIVE_QUEUE_RUN_STATUSES
+        and source.get("conclusion") is None
+    )
+
+
+def _queue_source_fingerprint(source):
+    # A live merge_group run can transition between queued/waiting and
+    # in_progress (bumping updated_at) across job-runner handoffs while
+    # authorization runs. Keep every other field immutable and still require
+    # the run to remain active and non-terminal.
+    return {k: v for k, v in source.items() if k not in {"status", "updated_at"}}
+
+
 def produce_queue_request(env, read, request):
     """Current queue permission, executed only by the explicit trusted Main broker."""
     from deployment_security import verify_run
@@ -782,14 +799,20 @@ def produce_queue_request(env, read, request):
             and request["phase"] in {"admission", "finish"}, "Malformed merge authorization request")
     producer = verify_run(read, env, broker=True)
     source = source_identity(read, request)
-    require(source.get("event") == "merge_group" and source.get("status") == "in_progress",
+    require(_is_active_queue_source(source),
             "Merge authorization needs the current running queue attempt")
     teams_read = team_reader(env.get("CI_TEAM_MEMBERS_TOKEN", ""))
     teams = read_teams(teams_read)
     policy = json.loads((Path(__file__).resolve().parents[2] / "config/ci-governance.json").read_text())
     decision = authorize_queue(read, source, project_policy(policy, teams))
-    require(read_teams(teams_read) == teams and source_identity(read, request) == source,
-            "Queue or membership changed during authorization")
+    refreshed_source = source_identity(read, request)
+    require(
+        read_teams(teams_read) == teams
+        and _is_active_queue_source(refreshed_source)
+        and _queue_source_fingerprint(refreshed_source)
+        == _queue_source_fingerprint(source),
+        "Queue or membership changed during authorization",
+    )
     return {"schema_version": 1, "request": request, "producer": producer,
             "decision": decision, "recorded_at": datetime.now(timezone.utc).isoformat()}
 
