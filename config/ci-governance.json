@@ -311,12 +311,12 @@
     "auto": {
       "queued_jobs_threshold": 6,
       "oldest_queued_seconds_threshold": 120,
-      "running_plus_planned_threshold": 16,
+      "running_plus_planned_threshold": 12,
       "runner_label_prefix": "ubuntu",
       "max_runs_inspected": 30
     },
     "quota": {
-      "max_ongoing_builds": 24
+      "max_ongoing_builds": 96
     },
     "retry": {
       "max_infra_retries": 1
