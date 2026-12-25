@@ -206,3 +206,11 @@
 @media (prefers-reduced-motion: reduce) {
   .tile, .week, .card, .search input { transition: none; }
 }
+
+/* The banner's task count opens the list behind it. It keeps the summary's own type. */
+.bannerTasks {
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px; min-height: 32px; padding: 0; border: 0; border-radius: 8px;
+  background: none; color: inherit; font: inherit; text-align: start; cursor: pointer;
+}
+.bannerTasks:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.bannerTasks svg { flex: none; opacity: .7; }

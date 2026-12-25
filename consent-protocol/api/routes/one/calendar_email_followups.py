@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.middleware import verify_user_id_match
+from api.middlewares.rate_limit import RateLimits, person_read_budget
 from api.routes.one.calendar import CalendarProposal
 from hushh_mcp.services.calendar_account_board_service import account_schedule
 from hushh_mcp.services.calendar_email_followup_account import (
@@ -188,7 +189,16 @@ async def _require_current(store, monitor, grant) -> None:
     await store.require_monitor_current(monitor)
 
 
-@router.post("/status")
+@router.post(
+    "/status",
+    dependencies=[
+        Depends(
+            person_read_budget(
+                "calendar-followups-status", RateLimits.CALENDAR_READ, hub_content_firebase
+            )
+        )
+    ],
+)
 async def status(payload: _Selection, firebase_uid: str = Depends(hub_content_firebase)):
     _available()
     _owner(payload.user_id, firebase_uid)
@@ -269,7 +279,16 @@ async def preferences(
         raise _http(exc) from None
 
 
-@router.post("/list")
+@router.post(
+    "/list",
+    dependencies=[
+        Depends(
+            person_read_budget(
+                "calendar-followups-list", RateLimits.CALENDAR_READ, hub_content_firebase
+            )
+        )
+    ],
+)
 async def list_followups(
     payload: ListSelection,
     response: Response,
@@ -293,7 +312,16 @@ async def list_followups(
         raise _http(exc) from None
 
 
-@router.post("/detail")
+@router.post(
+    "/detail",
+    dependencies=[
+        Depends(
+            person_read_budget(
+                "calendar-followups-detail", RateLimits.CALENDAR_DETAIL_READ, hub_content_firebase
+            )
+        )
+    ],
+)
 async def detail_followup(
     payload: ConversationSelection,
     response: Response,
