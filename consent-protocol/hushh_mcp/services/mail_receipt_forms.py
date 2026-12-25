@@ -303,9 +303,11 @@ def _orders(body: str) -> tuple[Decimal, str, frozenset[tuple[str, str]]] | None
     )
 
 
-# A line that starts with paid is a sentence of its own, unless the one above runs into it ("will be").
+# A line that starts with paid is a sentence of its own, unless the one above runs into it
+# ("will be fully").
 _SENTENCE_END = re.compile(
-    r"(?<=[.!?])\s+|(?<!\s)(?<!\bbe)(?<!\bis)(?<!\bare)(?<!\bnot)(?<!\bget)(?<!\bgets)(?<!\band)(?<!\bor)(?<!ly)"
+    r"(?<=[.!?])\s+|(?<!\s)(?<!\bbe)(?<!\bis)(?<!\bare)(?<!\bnot)(?<!\bget)(?<!\bgets)(?<!\band)(?<!\bor)"
+    r"(?<!\bbe fully)(?<!\bbe partly)(?<!\bbe partially)(?<!\bbe automatically)(?<!\bbe securely)"
     r"[ \t\r]*\n\s*(?=(?:(?:you|amount|total) )?paid\b)",
     re.I,
 )
@@ -339,11 +341,17 @@ def _is_small_print(match: re.Match[str]) -> bool:
     )
 
 
+# When the next payment is due says nothing about this one, if the line after it says that it was paid.
+_NEXT_DUE = re.compile(
+    r"\bnext payment (?:is )?due\b(?=[^\n]*\n\s*(?:(?:you|amount|total) )?paid\b)", re.I
+)
+
+
 def _owed_terms(body: str) -> str:
     """The email without the small print on charges that says nothing about this one."""
     text = _LATER_CLAUSE.sub(
         lambda match: match[1] if _is_small_print(match) else match[0],
-        _IF.sub("", unwrapped(body)),
+        _IF.sub("", unwrapped(_NEXT_DUE.sub("", body))),
     )
     return " ".join(_NOT_AGAIN.sub("", text).split())
 

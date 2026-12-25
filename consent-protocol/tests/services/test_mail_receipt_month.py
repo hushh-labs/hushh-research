@@ -1133,7 +1133,28 @@ def test_a_payment_that_waits_for_anything_is_later(form, event, word, gap):
                 assert paid[1]["counted"] == 1, (text, line)
 
 
-@pytest.mark.parametrize("words", ["be", "be fully", "not be"])
+@pytest.mark.parametrize("end", ["", "."])
+@pytest.mark.parametrize("paid", ["Paid", "paid", "PAID"])
+@pytest.mark.parametrize(
+    "above",
+    [f"Next payment due {month}" for month in ("May", "June", "July", "JULY", "August")]
+    + [
+        "Your card will be billed shortly",
+        "Your plan renews monthly",
+        "Your card will be billed automatically",
+    ],
+)
+def test_a_paid_line_is_not_part_of_the_line_above(above, paid, end):
+    body = f"Order number: OL-88213\nTotal: $20.00\n{above}{end}\n{paid} with Visa 1111 $20.00"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[0] == {"$": "20.00"}
+
+
+def test_a_next_payment_without_a_paid_line_is_still_owed():
+    body = "Order number: OL-88213\nTotal: $20.00\nNext payment due July\nThank you!"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize("words", ["be", "be fully", "be automatically", "not be"])
 def test_a_wrapped_will_be_paid_is_not_paid(words):
     body = f"Order number: OL-88213\nTotal: $20.00\nYour order will {words}\npaid with Visa 1111 $20.00 when it ships"
     assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
