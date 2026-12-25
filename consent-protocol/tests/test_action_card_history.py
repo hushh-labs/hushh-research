@@ -68,6 +68,28 @@ def _tool(turn: str, name: str, response: dict, call_id: str | None = None, **st
     )
 
 
+def test_only_the_newest_answer_brings_its_next_steps_back():
+    def shown(turn: str) -> Event:
+        steps = [
+            {"label": f"{turn} 4 PM", "prompt": f"Book {turn} 4 PM", "kind": "time"},
+            {"label": f"{turn} 5 PM", "prompt": f"Book {turn} 5 PM", "kind": "time"},
+        ]
+        return _tool(turn, "suggest_follow_ups", {"status": "shown", "nextActions": steps})
+
+    events = []
+    for turn in ("one", "two"):
+        events += [_user(turn, "find a time"), _answer(turn, f"Times for {turn}."), shown(turn)]
+    rows = _project(events)
+    offered = {
+        row["content"]: [
+            step["prompt"] for step in (row.get("metadata") or {}).get("nextActions", [])
+        ]
+        for row in rows
+        if row["role"] == "assistant"
+    }
+    assert offered == {"Times for one.": [], "Times for two.": ["Book two 4 PM", "Book two 5 PM"]}
+
+
 def _goal(title: str) -> dict:
     proposal = propose_goal_plan(title, f"Finish {title}", ["Start", "Finish"])
     assert proposal["status"] == "proposal_ready"

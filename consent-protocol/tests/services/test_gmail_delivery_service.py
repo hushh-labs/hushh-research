@@ -987,8 +987,8 @@ async def test_owner_send_action_is_read_only_through_its_owner(monkeypatch):
 
     query, args = conn.calls[0]
     assert "WHERE action_id = $1 AND user_id = $2" in " ".join(query.split())
-    assert args == ("action", "owner")
-    assert conn.calls[1][1] == ("unknown", "owner")
+    assert args == ("action", "owner", "same_schedule:")
+    assert conn.calls[1][1] == ("unknown", "owner", "same_schedule:")
     # What the relay's outcome is decided from: action identity, state,
     # timestamps/provider identity, thread, and failure code.
     selected = set(re.findall(r"\w+", query.split("FROM")[0]))

@@ -576,6 +576,10 @@ export class EmailDeliveryService {
         const task = await privateScheduledSend(privateScheduler(), input.actionId);
         return { actionId: input.actionId, state: scheduledSendState(task) };
       }
+      if (/^[0-9a-f-]{36}$/.test(input.actionId)) {
+        // An ID this app made for a schedule. The private agent never learned it, so it cannot say no.
+        throw new EmailDeliveryError("We could not confirm that this email was scheduled.", 502, "EMAIL_ACTION_OUTCOME_UNKNOWN");
+      }
       if (!/^gmod_[A-Za-z0-9_-]{16,64}$/.test(input.actionId)) {
         throw new EmailDeliveryError("That mail review is unavailable.", 404, "ACTION_NOT_FOUND");
       }
@@ -600,7 +604,7 @@ export class EmailDeliveryService {
     const record = asRecord(await response.json().catch(() => null));
     const state = stringValue(record, "state");
     if (stringValue(record, "action_id") !== input.actionId || ![
-      "prepared", "sending", "sent", "failed", "outcome_unknown", "expired", "cancelled",
+      "prepared", "sending", "sent", "failed", "outcome_unknown", "expired", "cancelled", "scheduled",
     ].includes(state)) {
       throw new EmailDeliveryError(
         "We could not confirm delivery. Check Sent Mail before trying again.",
@@ -608,7 +612,7 @@ export class EmailDeliveryService {
         "EMAIL_ACTION_OUTCOME_UNKNOWN",
       );
     }
-    return { actionId: input.actionId, state: state as EmailSendStatus["state"] };
+    return { actionId: stringValue(record, "stored_action_id") || input.actionId, state: state as EmailSendStatus["state"] };
   }
 
   static async saveGmailDraft(input: EmailDeliveryAuth & {
@@ -701,6 +705,8 @@ export class EmailDeliveryService {
 
   static async scheduleSend(
     input: EmailDeliveryAuth & {
+      /** Made by the caller, so a lost answer can be looked up and one attempt is stored once. */
+      actionId?: string;
       draft: EmailDraft;
       sendAt: string;
       timezone?: string;
@@ -720,6 +726,7 @@ export class EmailDeliveryService {
       body: input.draft.body,
       html_body: input.draft.htmlBody,
       send_at: input.sendAt,
+      ...(input.actionId ? { action_id: input.actionId } : {}),
       ...(input.timezone ? { timezone: input.timezone } : {}),
       ...(input.recipientDisplay ? { recipient_display: input.recipientDisplay } : {}),
       ...sourceBinding(input.draft),

@@ -318,6 +318,7 @@ def _trace_status(tool_name: str, result: dict[str, Any]) -> str:
         "unsupported",
         "source_changed",
         "calendar_request_read_only",
+        "calendar_review_beside_read",
     }:
         return "blocked"
     if raw in {

@@ -1,4 +1,5 @@
 /** Retiring a receipt turn's private answer from the chat. */
+import type { NextAction } from "./follow-up-suggestions";
 import { RECEIPT_SETUP_EXPERIENCE_TYPE } from "./mail-chat-experiences";
 
 export const RECEIPT_ANSWER_REDACTED_TEXT = "Receipt analysis was shown for that turn. Ask again for a fresh analysis.";
@@ -68,7 +69,7 @@ type ReceiptTurnMessage = {
   structuredExperiences?: Entry[];
   streamEvents?: unknown[];
   sources?: unknown[];
-  followUps?: string[];
+  followUps?: NextAction[];
   receiptPrivate?: { ownerId?: string; kind?: "portfolio" | "account" };
 };
 

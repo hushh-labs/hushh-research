@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LocationChatActionModel } from "@/components/agent/location-chat-action/location-chat-action-card";
 import { LocationChatE2eActions } from "@/components/agent/location-chat-action/location-chat-e2e-actions";
-import { markLocationProposalSettled } from "@/lib/agent/location-chat-cache-store";
+import {
+  discardLocationChatDirectory,
+  markLocationProposalSettled,
+  readLocationProposalSettlement,
+} from "@/lib/agent/location-chat-cache-store";
 import { OneLocationService } from "@/lib/one-location/service";
 import type { OneLocationCircleSummary, OneLocationRecipient } from "@/lib/one-location/types";
 
@@ -279,5 +283,98 @@ describe("Wave 11.2 UAT P1 regression fixes (Rows 63 & 72)", () => {
     expect(screen.queryByText(/Proposed in an earlier turn/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /Create Circle/i })).toBeNull();
     expect(await screen.findByText(/Created UAT Survival QA Circle/i)).toBeTruthy();
+  });
+
+  it("manage_links auto-revoke persists settlement synchronously before onConversationText and never mutates on reload", async () => {
+    discardLocationChatDirectory("owner-1");
+    const getStateSpy = vi.spyOn(OneLocationService, "getState").mockResolvedValue({
+      ownerGrants: [],
+      incomingGrants: [],
+      requests: [],
+      recipients: [],
+      circles: [],
+      publicInvites: [
+        {
+          id: "inv-live-1",
+          ownerUserId: "owner-1",
+          status: "active",
+          durationHours: 0.25,
+          expiresAt: "2099-01-01T00:00:00Z",
+          publicUrl: "/one/location/view/neelesh.secret",
+        },
+      ],
+    } as never);
+    const revokeSpy = vi
+      .spyOn(OneLocationService, "revokePublicInvite")
+      .mockResolvedValue({ id: "inv-live-1", status: "revoked" } as never);
+
+    let settlementSeenInsideCallback: ReturnType<typeof readLocationProposalSettlement> = null;
+    const onConversationText = vi.fn((msg: string) => {
+      if (msg.includes("Revoked 1 public location link")) {
+        settlementSeenInsideCallback = readLocationProposalSettlement("owner-1", "manage-links-reload-1");
+      }
+    });
+
+    const { unmount } = render(
+      <LocationChatE2eActions
+        proposal={{
+          id: "manage-links-reload-1",
+          action: "manage_links",
+          autoExecute: true,
+          stopAll: true,
+        }}
+        ownerId="owner-1"
+        token="tok-1"
+        allowReview={true}
+        onConversationText={onConversationText}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(revokeSpy).toHaveBeenCalledWith({
+        vaultOwnerToken: "tok-1",
+        inviteId: "inv-live-1",
+      });
+    });
+    expect(onConversationText).toHaveBeenCalledWith(
+      "Revoked 1 public location link. Your private shares remain active.",
+    );
+    expect(settlementSeenInsideCallback?.status).toBe(
+      "Revoked 1 public location link. Your private shares remain active.",
+    );
+    unmount();
+
+    // Simulate reload when backend now returns 0 active links: must NOT emit "You have no active public location links right now."
+    getStateSpy.mockClear();
+    getStateSpy.mockResolvedValue({
+      ownerGrants: [],
+      incomingGrants: [],
+      requests: [],
+      recipients: [],
+      circles: [],
+      publicInvites: [],
+    } as never);
+    const reloadConversationText = vi.fn();
+    render(
+      <LocationChatE2eActions
+        proposal={{
+          id: "manage-links-reload-1",
+          action: "manage_links",
+          autoExecute: true,
+          stopAll: true,
+        }}
+        ownerId="owner-1"
+        token="tok-1"
+        allowReview={true}
+        onConversationText={reloadConversationText}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(getStateSpy).not.toHaveBeenCalled();
+    });
+    expect(reloadConversationText).not.toHaveBeenCalledWith(
+      "You have no active public location links right now.",
+    );
   });
 });

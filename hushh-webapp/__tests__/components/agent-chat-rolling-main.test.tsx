@@ -1,15 +1,20 @@
-import { resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
+import { fixture, resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
+import { clearActiveAgentTurnSession } from "@/lib/agent/active-agent-turn-session";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { ApiService } from "@/lib/services/api-service";
 import * as history from "@/lib/agent/agent-chat-history-cache";
 import * as drive from "@/lib/agent/drive-oauth-chat-recovery";
 import { rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
 import { hasRetainedNewChat, useOneConversationSession } from "@/lib/agent/one-conversation-session";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
+import * as keptDraft from "@/lib/chat/kept-email-draft";
+import { EmailDeliveryError, EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import * as navigation from "next/navigation";
 
 const main = { id: "main", is_main_chat: true, title: "One", status: "active", message_count: 1 };
@@ -35,6 +40,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  keptDraft.dropKeptEmailDraft("owner", "main");
+  window.sessionStorage.clear();
   vi.restoreAllMocks();
   publishValidatedAuthSessionPrincipal(null);
 });
@@ -151,4 +158,313 @@ it("returns to Main after leaving a manually selected secondary thread", async (
   render(workspace());
   expect(screen.getByText("Saved answer from main")).toBeVisible();
   expect(screen.queryByText("Saved answer from side")).toBeNull();
+});
+
+it("brings an unsent email back when the page loads, for the open chat only", async () => {
+  const draft = { to: "maya@example.test", cc: "", bcc: "", subject: "Lunch", body: "Kept words" };
+  vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(async ({ conversationId }) =>
+    conversationId === "main" ? { draft, instruction: "Ask Maya", options: {} } : null);
+  const view = render(workspace());
+  expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+  view.unmount();
+  rememberInAppChat("owner", "side");
+  render(workspace());
+  await screen.findByText("Saved answer from side");
+  expect(screen.queryByTestId("one-email-draft-message")).toBeNull();
+});
+
+const unsent = { to: "maya@example.test", cc: "", bcc: "", subject: "Lunch", body: "Kept words" };
+const keepUnsent = (extra = {}) => keptDraft.keepEmailDraft(
+  { ownerId: "owner", vaultKey: fixture.vault.vaultKey, conversationId: "main" },
+  { draft: unsent, instruction: "Ask Maya", options: {}, ...extra }, { now: true });
+const card = () => screen.queryByTestId("one-email-draft-message");
+const readUnsent = () => keptDraft.readKeptEmailDraft(
+  { ownerId: "owner", vaultKey: "12".repeat(32), conversationId: "main" });
+
+function setLocked(locked: boolean) {
+  fixture.vault.isVaultUnlocked = !locked;
+  fixture.vault.vaultKey = locked ? null as never : "12".repeat(32);
+  fixture.tokenAccess.available = !locked;
+  if (locked) keptDraft.lockKeptEmailDrafts();
+  advanceVaultSessionEpoch();
+}
+
+it.each(["lock", "lock and unlock at once"])("never shows a draft whose read ends after a %s", async (change) => {
+  const finish: ((kept: keptDraft.KeptEmailDraft | null) => void)[] = [];
+  vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(() => new Promise((resolve) => { finish.push(resolve); }));
+  const view = render(workspace());
+  await screen.findByText("Saved answer from main");
+  await waitFor(() => expect(finish.length).toBeGreaterThan(0));
+  const old = finish.splice(0);
+  act(() => setLocked(true));
+  view.rerender(workspace());
+  if (change !== "lock") {
+    act(() => setLocked(false));
+    view.rerender(workspace());
+  }
+  await act(async () => old.forEach((resolve) => resolve({ draft: { ...unsent, body: "Old read" }, instruction: "", options: {} })));
+  expect(card()).toBeNull();
+  if (change === "lock") return;
+  // The new unlock reads again, so the words are not lost.
+  await waitFor(() => expect(finish.length).toBeGreaterThan(0));
+  await act(async () => finish.forEach((resolve) => resolve({ draft: unsent, instruction: "", options: {} })));
+  expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+});
+
+it("reads a kept draft again when a token renewal cut the first read off", async () => {
+  const finish: ((kept: keptDraft.KeptEmailDraft | null) => void)[] = [];
+  vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(() => new Promise((resolve) => { finish.push(resolve); }));
+  render(workspace());
+  await screen.findByText("Saved answer from main");
+  await waitFor(() => expect(finish.length).toBeGreaterThan(0));
+  const reads = finish.length;
+  act(() => advanceVaultSessionEpoch());
+  await waitFor(() => expect(finish.length).toBeGreaterThan(reads));
+  await act(async () => finish.forEach((resolve) => resolve({ draft: unsent, instruction: "", options: {} })));
+  expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+});
+
+async function openAndSend() {
+  keepUnsent();
+  const view = render(workspace());
+  await screen.findByTestId("one-email-draft-message");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Send/ })); });
+  await waitFor(() => expect(card()).toBeNull());
+  return view;
+}
+
+it("keeps an unsent email through a failed sign-in and a reload", async () => {
+  const signIn = vi.spyOn(fixture.auth.user, "getIdToken").mockRejectedValue(new Error("signed out"));
+  const prepare = vi.spyOn(EmailDeliveryService, "prepare");
+  const view = await openAndSend();
+  await waitFor(() => expect(signIn).toHaveBeenCalled());
+  expect(prepare).not.toHaveBeenCalled();
+  signIn.mockRestore();
+  view.unmount();
+  render(workspace());
+  expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+});
+
+it("forgets an email once it is sent", async () => {
+  vi.spyOn(EmailDeliveryService, "prepare").mockResolvedValue({ actionId: "action-1", expiresAt: null });
+  vi.spyOn(EmailDeliveryService, "send").mockResolvedValue(
+    { actionId: "action-1", messageId: "m", threadId: "t", outcomeUnknown: false });
+  await openAndSend();
+  await waitFor(async () => expect(await readUnsent()).toBeNull());
+});
+
+it("leaves newer words alone when an earlier email is sent", async () => {
+  let sent!: () => void;
+  vi.spyOn(EmailDeliveryService, "prepare").mockResolvedValue({ actionId: "action-2", expiresAt: null });
+  const send = vi.spyOn(EmailDeliveryService, "send").mockImplementation(() => new Promise((resolve) => {
+    sent = () => resolve({ actionId: "action-2", messageId: "m", threadId: "t", outcomeUnknown: false });
+  }));
+  await openAndSend();
+  await waitFor(() => expect(send).toHaveBeenCalled());
+  keepUnsent({ draft: { ...unsent, body: "Another email" } });
+  await act(async () => sent());
+  await waitFor(async () => expect((await readUnsent())?.draft.body).toBe("Another email"));
+});
+
+it.each([
+  ["outcome_unknown", false], ["sending", false], ["sent", false], ["failed", true], ["expired", true],
+] as const)("after a reload, an email whose send is %s comes back: %s", async (state, back) => {
+  const status = vi.spyOn(EmailDeliveryService, "sendStatus").mockResolvedValue({ actionId: "action-3", state });
+  keepUnsent({ actionId: "action-3" });
+  render(workspace());
+  await screen.findByText("Saved answer from main");
+  await waitFor(() => expect(status).toHaveBeenCalled());
+  if (back) expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+  else expect(card()).toBeNull();
+  await waitFor(async () => expect((await readUnsent()) === null).toBe(state === "sent"));
+});
+
+it.each([
+  ["scheduled", false], ["missing", true], ["still arriving", false], ["unreachable", false],
+] as const)("after a reload, an email whose schedule is %s comes back: %s", async (found, back) => {
+  const status = vi.spyOn(EmailDeliveryService, "sendStatus");
+  if (found === "scheduled") status.mockResolvedValue({ actionId: "plan-1", state: "scheduled" });
+  else status.mockRejectedValue(new EmailDeliveryError("no", found === "unreachable" ? 503 : 404, found === "unreachable" ? undefined : "ACTION_NOT_FOUND"));
+  keepUnsent({ actionId: "plan-1", scheduling: Date.now() - (found === "missing" ? 180_000 : 0) });
+  render(workspace());
+  await screen.findByText("Saved answer from main");
+  await waitFor(() => expect(status).toHaveBeenCalled());
+  if (back) expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+  else expect(card()).toBeNull();
+  await waitFor(async () => expect((await readUnsent()) === null).toBe(found === "scheduled"));
+});
+
+it("does not send an email whose send this device could not save", async () => {
+  vi.spyOn(EmailDeliveryService, "prepare").mockResolvedValue({ actionId: "action-8", expiresAt: null });
+  vi.spyOn(keptDraft, "markKeptEmailPrepared").mockResolvedValue(false);
+  const send = vi.spyOn(EmailDeliveryService, "send");
+  await openAndSend();
+  await screen.findByText(/Nothing was sent/);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("does not offer an email again when nobody knows if it went out", async () => {
+  vi.spyOn(EmailDeliveryService, "prepare").mockResolvedValue({ actionId: "action-4", expiresAt: null });
+  vi.spyOn(EmailDeliveryService, "send").mockRejectedValue(
+    new EmailDeliveryError("lost", 502, "EMAIL_ACTION_OUTCOME_UNKNOWN"));
+  const status = vi.spyOn(EmailDeliveryService, "sendStatus").mockResolvedValue({ actionId: "action-4", state: "outcome_unknown" });
+  const view = await openAndSend();
+  await waitFor(() => expect(status).toHaveBeenCalled());
+  await waitFor(async () => expect((await readUnsent())?.actionId).toBe("action-4"));
+  view.unmount();
+  status.mockClear();
+  render(workspace());
+  await waitFor(() => expect(status).toHaveBeenCalled());
+  expect(card()).toBeNull();
+});
+
+const sentResult = (actionId: string) => ({ actionId, messageId: "m", threadId: "t", outcomeUnknown: false });
+type Prepared = Awaited<ReturnType<typeof EmailDeliveryService.prepare>>;
+function slowPrepare(actionId: string) {
+  let finish!: () => void;
+  const prepare = vi.spyOn(EmailDeliveryService, "prepare").mockImplementation(() => new Promise<Prepared>((resolve) => {
+    finish = () => resolve({ actionId, expiresAt: null });
+  }));
+  return { prepare, finish: () => finish() };
+}
+
+it("still knows which send took the words when the token renews while it is prepared", async () => {
+  const { prepare, finish } = slowPrepare("action-5");
+  vi.spyOn(EmailDeliveryService, "send").mockRejectedValue(new EmailDeliveryError("lost", 502, "EMAIL_ACTION_OUTCOME_UNKNOWN"));
+  vi.spyOn(EmailDeliveryService, "sendStatus").mockResolvedValue({ actionId: "action-5", state: "outcome_unknown" });
+  await openAndSend();
+  await waitFor(() => expect(prepare).toHaveBeenCalled());
+  act(() => advanceVaultSessionEpoch());
+  await act(async () => finish());
+  await waitFor(async () => expect((await readUnsent())?.actionId).toBe("action-5"));
+  expect(card()).toBeNull();
+});
+
+it("does not send once the vault locks, and gives the words back after unlock", async () => {
+  const { prepare, finish } = slowPrepare("action-6");
+  const send = vi.spyOn(EmailDeliveryService, "send");
+  const view = await openAndSend();
+  await waitFor(() => expect(prepare).toHaveBeenCalled());
+  act(() => setLocked(true));
+  view.rerender(workspace());
+  await act(async () => finish());
+  expect(send).not.toHaveBeenCalled();
+  expect(card()).toBeNull();
+  act(() => setLocked(false));
+  view.rerender(workspace());
+  expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+});
+
+it.each([["sent", false], ["failed", true]] as const)(
+  "does not offer an email again while a page that closed is still sending it: %s", async (outcome, back) => {
+    const { prepare, finish } = slowPrepare("action-7");
+    const send = vi.spyOn(EmailDeliveryService, "send").mockResolvedValue(sentResult("action-7"));
+    if (outcome === "failed") {
+      send.mockRejectedValue(new EmailDeliveryError("no", 502, "EMAIL_ACTION_OUTCOME_UNKNOWN"));
+      vi.spyOn(EmailDeliveryService, "sendStatus").mockResolvedValue({ actionId: "action-7", state: "failed" });
+    }
+    const view = await openAndSend();
+    await waitFor(() => expect(prepare).toHaveBeenCalled());
+    view.unmount();
+    const reads = vi.spyOn(keptDraft, "readKeptEmailDraft");
+    render(workspace());
+    await waitFor(() => expect(reads).toHaveBeenCalled());
+    await act(async () => { await Promise.all(reads.mock.results.map(({ value }) => value)); });
+    expect(card()).toBeNull();
+    await act(async () => finish());
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    if (back) expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+    else {
+      await waitFor(async () => expect(await readUnsent()).toBeNull());
+      expect(card()).toBeNull();
+    }
+  });
+
+it("forgets an email once it is scheduled, and keeps it again when the schedule is cancelled", async () => {
+  vi.spyOn(EmailDeliveryService, "scheduleSend").mockResolvedValue({ actionId: "action-8", sendAt: "2027-01-02T09:00:00Z" } as never);
+  vi.spyOn(EmailDeliveryService, "cancelScheduledSend").mockResolvedValue({ cancelled: true, state: "cancelled" } as never);
+  keepUnsent({ options: { primaryAction: "schedule", scheduledSendAt: "2027-01-02T09:00:00Z" } });
+  render(workspace());
+  fireEvent.click(await screen.findByTestId("one-email-draft-schedule-confirm"));
+  await waitFor(async () => expect(await readUnsent()).toBeNull());
+  fireEvent.click(await screen.findByRole("button", { name: /^Cancel/ }));
+  await waitFor(async () => expect((await readUnsent())?.draft.body).toBe("Kept words"));
+});
+
+it.each(["sent", "draft_saved", "outcome_unknown"])("an email %s by typing does not come back unsent", async (status) => {
+  const proposalId = "gmod_" + "d".repeat(32);
+  const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const result = (name: string, response: unknown) => `data: ${JSON.stringify({ id: "evt-" + name, author: "one",
+    partial: false, content: { parts: [{ functionResponse: { id: "call-" + name, name, response } }] } })}\n\n`;
+  vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+  const answers = [
+    result("open_gmail_email_draft", { status: "draft_opened", envelope: { to: "maya@example.test", cc: "", bcc: "" },
+      draft: { ...unsent, instruction: "Email Maya", proposalId }, gmail_send: "ready" }),
+    result("gmail_manage_drafts", { status, proposal_id: proposalId }),
+  ];
+  vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+    if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+    if (path !== "agent-chat") return Response.json({});
+    const { threadId } = JSON.parse(String(init?.body));
+    return new Response(frame("start", { sessionId: threadId }) + answers.shift() + frame("done", {}),
+      { headers: { "Content-Type": "text/event-stream" } });
+  });
+  const kept = vi.spyOn(keptDraft, "keepEmailDraft");
+  const dropped = vi.spyOn(keptDraft, "dropKeptEmailDraft");
+  try {
+    render(workspace());
+    await screen.findByText("Saved answer from main");
+    const say = async (text: string) => {
+      fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    };
+    await say("Email Maya about lunch");
+    await screen.findByTestId("one-email-draft-send");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop One" })).toBeNull());
+    await waitFor(async () => expect(await readUnsent()).not.toBeNull());
+    await say("Confirm and send");
+    await waitFor(() => expect(screen.queryByTestId("one-email-draft-send")).toBeNull());
+    if (status === "outcome_unknown") {
+      await waitFor(async () => expect((await readUnsent())?.actionId).toBe(proposalId));
+      expect(kept.mock.lastCall?.[1].actionId).toBe(proposalId);
+    } else {
+      expect(dropped).toHaveBeenCalled();
+      await waitFor(async () => expect(await readUnsent()).toBeNull());
+    }
+    expect(keptDraft.isKeptEmailSending("owner", "main")).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+    clearActiveAgentTurnSession("owner");
+  }
+});
+
+it("keeps a schedule nobody could confirm on the card when a chat turn rewrites the draft", async () => {
+  vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+  const opened = JSON.stringify({ id: "evt-1", author: "one", partial: false, content: { parts: [{ functionResponse: {
+    id: "call-1", name: "open_gmail_email_draft", response: { status: "draft_opened", gmail_send: "ready",
+      envelope: { to: "maya@example.test", cc: "", bcc: "" }, draft: { ...unsent, body: "Rewritten", instruction: "Shorter" } } } }] } });
+  vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+    if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+    if (path !== "agent-chat") return Response.json({});
+    const { threadId } = JSON.parse(String(init?.body));
+    return new Response(`event: start\ndata: ${JSON.stringify({ sessionId: threadId })}\n\ndata: ${opened}\n\nevent: done\ndata: {}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } });
+  });
+  const told = vi.spyOn(toast, "info");
+  vi.spyOn(EmailDeliveryService, "scheduleSend").mockRejectedValue(new TypeError("network"));
+  vi.spyOn(EmailDeliveryService, "sendStatus").mockRejectedValue(new TypeError("network"));
+  try {
+    keepUnsent({ options: { primaryAction: "schedule", scheduledSendAt: "2099-12-05T03:30:00Z" } });
+    render(workspace());
+    fireEvent.click(await screen.findByTestId("one-email-draft-schedule-confirm"));
+    await screen.findByRole("button", { name: "Check again" });
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Make it shorter" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(told).toHaveBeenCalledWith(expect.stringContaining("Check whether your last email was scheduled")));
+    expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
+    expect((await readUnsent())?.scheduling).toBeGreaterThan(0);
+  } finally {
+    vi.unstubAllEnvs();
+    clearActiveAgentTurnSession("owner");
+  }
 });

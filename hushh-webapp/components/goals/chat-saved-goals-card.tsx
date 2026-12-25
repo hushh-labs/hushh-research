@@ -68,7 +68,7 @@ function GoalProgress({
     }
   }
   return (
-    <div className="space-y-1.5 text-sm">
+    <div className="space-y-1.5 text-one-body">
       <p>{!complete ? "Some linked tasks are unavailable. Progress is unconfirmed." :
         linked.length ? `${done} of ${linked.length} steps complete` : "No steps yet"}
         {days !== null && Number.isFinite(days) && (
@@ -77,13 +77,13 @@ function GoalProgress({
         )}
       </p>
       {overdueTasks.length > 0 ? (
-        <p role="note" className="text-xs font-medium text-amber-600 dark:text-amber-400">
+        <p role="note" data-one-type-role="caption" className="text-one-caption font-medium text-amber-600 dark:text-amber-400">
           {overdueTasks.length === 1 ? "1 step is overdue." : `${overdueTasks.length} steps are overdue.`} Mark it done or update the goal date.
         </p>
       ) : null}
-      {next && <p className="text-muted-foreground">Tap Done on a step, or tell me in chat. I keep the count.</p>}
+      {next && <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">Tap Done on a step, or tell me in chat. I keep the count.</p>}
       {linked.length > 0 && (
-        <ol aria-label="Linked tasks" className="list-decimal space-y-1.5 pl-5">
+        <ol aria-label="Linked tasks" className="list-decimal space-y-1.5 pl-5 text-one-body">
           {linked.map(task => (
             <li key={task.id} className="leading-snug">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -324,12 +324,12 @@ export function ChatSavedGoalsCard({
   if (!active) return null;
 
   return (
-    <section aria-label={heading} className="my-3 max-w-xl space-y-3">
-      <h3 className="break-words text-base font-semibold">
+    <section aria-label={heading} data-one-type-scale="16-14-12" className="my-3 max-w-xl space-y-3">
+      <h3 data-one-type-role="title" className="break-words text-one-title font-semibold">
         {editor ? editor.goal.title : selected && status === "ready" ? selected.title : heading}
       </h3>
-      {message && <p role="status" className="text-sm">{message}</p>}
-      {status === "loading" && <p role="status" className="text-sm text-muted-foreground">Loading saved items…</p>}
+      {message && <p role="status" className="text-one-body">{message}</p>}
+      {status === "loading" && <p role="status" data-one-type-role="caption" className="text-one-caption text-muted-foreground">Loading saved items…</p>}
       {status === "reload" && (
         <Button className="min-h-11" type="button" variant="plain" onClick={() => {
           setMessage("");
@@ -355,13 +355,13 @@ export function ChatSavedGoalsCard({
               setSelectedId("");
               setMessage("");
             }}
-            className="min-h-11 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />}
+            className="min-h-11 w-full rounded-lg border border-border bg-background px-3 py-2 text-one-body" />}
           {selected ? (
             <div className="space-y-2 break-words">
-              {itemDetail(selected) && <p className="text-sm text-muted-foreground">{itemDetail(selected)}</p>}
+              {itemDetail(selected) && <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">{itemDetail(selected)}</p>}
               {isGoal(selected) && (
                 <>
-                  <p className="text-sm">{selected.outcome}</p>
+                  <p className="text-one-body">{selected.outcome}</p>
                   <GoalProgress
                     goal={selected}
                     tasks={workspace?.tasks ?? []}
@@ -372,7 +372,7 @@ export function ChatSavedGoalsCard({
               )}
               {linkedGoal && (
                 <>
-                  <p className="font-medium">{linkedGoal.title}</p>
+                  <p data-one-type-role="label" className="text-one-label font-medium">{linkedGoal.title}</p>
                   <GoalProgress goal={linkedGoal} tasks={workspace?.tasks ?? []} />
                 </>
               )}
@@ -411,7 +411,7 @@ export function ChatSavedGoalsCard({
               ))}
             </div>
           ) : (
-            <p className="text-sm text-muted-foreground">
+            <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">
               {receiptGoalId ? "This goal is no longer available." : query.trim() ? "No saved items match that search." : `No saved ${offer.target === "goal" ? "goals" : "tasks"} yet.`}
             </p>
           )}

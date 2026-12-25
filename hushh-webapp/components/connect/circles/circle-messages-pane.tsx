@@ -12,7 +12,7 @@ import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-locat
 import { CIRCLE_CHAT_CHANGED } from "@/lib/circle-chat/events";
 import type { OneLocationCircleSummary } from "@/lib/one-location/types";
 import { ROUTES } from "@/lib/navigation/routes";
-import { CONNECT_CIRCLES_LIST_HREF, CONNECT_CIRCLE_ACTION_PARAM, CONNECT_CIRCLE_ID_PARAM } from "@/lib/navigation/connect-routes";
+import { CONNECT_CIRCLES_LIST_HREF, CONNECT_CIRCLE_ACTION_PARAM } from "@/lib/navigation/connect-routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { writeLastMessagesSelection } from "@/lib/direct-messages/last-selection";
@@ -35,21 +35,23 @@ import peopleStyles from "@/components/direct-messages/direct-messages-page.modu
 import quietStyles from "@/components/direct-messages/messages-quiet-action.module.css";
 
 type CirclePreview = { text: string; createdAt: string; unreadCount: number };
-type CircleRowPrefs = { pinnedIds: string[]; archivedIds: string[] };
+type CircleRowPrefs = { pinnedIds: string[]; archivedIds: string[]; favoriteIds: string[] };
+type CircleInboxFilter = "all" | "unread" | "favorites";
 const CIRCLE_ROW_PREFS_PREFIX = "one.messages.circle-row-prefs.v1:";
 
 function readCircleRowPrefs(ownerId: string | null | undefined): CircleRowPrefs {
-  if (!ownerId || typeof window === "undefined") return { pinnedIds: [], archivedIds: [] };
+  if (!ownerId || typeof window === "undefined") return { pinnedIds: [], archivedIds: [], favoriteIds: [] };
   try {
     const raw = window.localStorage.getItem(`${CIRCLE_ROW_PREFS_PREFIX}${encodeURIComponent(ownerId)}`);
-    if (!raw) return { pinnedIds: [], archivedIds: [] };
+    if (!raw) return { pinnedIds: [], archivedIds: [], favoriteIds: [] };
     const parsed = JSON.parse(raw) as Partial<CircleRowPrefs>;
     return {
       pinnedIds: Array.isArray(parsed.pinnedIds) ? parsed.pinnedIds.filter((id): id is string => typeof id === "string") : [],
       archivedIds: Array.isArray(parsed.archivedIds) ? parsed.archivedIds.filter((id): id is string => typeof id === "string") : [],
+      favoriteIds: Array.isArray(parsed.favoriteIds) ? parsed.favoriteIds.filter((id): id is string => typeof id === "string") : [],
     };
   } catch {
-    return { pinnedIds: [], archivedIds: [] };
+    return { pinnedIds: [], archivedIds: [], favoriteIds: [] };
   }
 }
 
@@ -66,9 +68,11 @@ const CircleInboxRow = memo(function CircleInboxRow({
   selected,
   pinned,
   archived,
+  favorited,
   disabled,
   onSelect,
   onTogglePin,
+  onToggleFavorite,
   onToggleArchive,
   onRequestRetire,
 }: {
@@ -77,9 +81,11 @@ const CircleInboxRow = memo(function CircleInboxRow({
   selected: boolean;
   pinned: boolean;
   archived: boolean;
+  favorited: boolean;
   disabled: boolean;
   onSelect: () => void;
   onTogglePin: () => void;
+  onToggleFavorite: () => void;
   onToggleArchive: () => void;
   onRequestRetire: () => void;
 }) {
@@ -151,6 +157,11 @@ const CircleInboxRow = memo(function CircleInboxRow({
             {pinned ? "Unpin circle" : "Pin circle"}
           </DropdownMenuItem>
         ) : null}
+        {!archived ? (
+          <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={disabled} onSelect={onToggleFavorite}>
+            {favorited ? "Remove from favorites" : "Add to favorites"}
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={disabled} onSelect={onToggleArchive}>
           {archived ? <ArchiveRestore className="size-4" aria-hidden="true" /> : <Archive className="size-4" aria-hidden="true" />}
           {archived ? "Unarchive circle" : "Archive circle"}
@@ -187,13 +198,19 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
   const ownerId = userId;
   const vaultKey = vault?.vaultKey ?? null;
   const directoryScope = useMemo(() => ({ ownerId, token, vaultKey }), [ownerId, token, vaultKey]);
-  const [loaded, setLoaded] = useState<{ scope: typeof directoryScope; circles: OneLocationCircleSummary[]; previews?: Record<string, CirclePreview> } | null>(null);
+  const [loaded, setLoaded] = useState<{ scope: typeof directoryScope; circles: OneLocationCircleSummary[]; previews?: Record<string, CirclePreview>; previewsAvailable: boolean } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(initialCircleId);
   const [loadingScope, setLoadingScope] = useState<typeof directoryScope | null>(null);
   const [errorScope, setErrorScope] = useState<typeof directoryScope | null>(null);
   const loading = loadingScope === directoryScope;
   const error = errorScope === directoryScope;
   const [search, setSearch] = useState("");
+  const [circleFilterState, setCircleFilterState] = useState<{ ownerId: string | null; value: CircleInboxFilter }>(() => ({
+    ownerId: ownerId ?? null,
+    value: "all",
+  }));
+  const circleFilter = circleFilterState.ownerId === (ownerId ?? null) ? circleFilterState.value : "all";
+  const setCircleFilter = (value: CircleInboxFilter) => setCircleFilterState({ ownerId: ownerId ?? null, value });
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [showArchivedCircles, setShowArchivedCircles] = useState(false);
   const [rowPrefsState, setRowPrefsState] = useState<{ ownerId: string | null; prefs: CircleRowPrefs }>(() => ({
@@ -227,8 +244,6 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
   };
 
   const joinCircleHref = `${CONNECT_CIRCLES_LIST_HREF}&${CONNECT_CIRCLE_ACTION_PARAM}=join-circle`;
-  const circleDetailHref = (circleId: string) =>
-    `${CONNECT_CIRCLES_LIST_HREF}&${CONNECT_CIRCLE_ACTION_PARAM}=circle-detail&${CONNECT_CIRCLE_ID_PARAM}=${encodeURIComponent(circleId)}`;
 
   const closeThread = () => {
     setSelectedId(null);
@@ -242,7 +257,11 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
   useEffect(() => {
     if (!active) setManagement(null);
   }, [active]);
-  useEffect(() => subscribeAuthSessionGeneration(() => { setSelectedId(null); setManagement(null); }), []);
+  useEffect(() => subscribeAuthSessionGeneration(() => {
+    setSelectedId(null);
+    setManagement(null);
+    setCircleFilterState({ ownerId: null, value: "all" });
+  }), []);
 
   useBackLayer(ROUTES.ONE_MESSAGES, active && selectedId ? 1 : 0, () => {
     closeThread();
@@ -267,6 +286,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
         );
         if (!active || version !== requestVersion || !isCurrent()) return null;
         let previews: Record<string, CirclePreview> = previewCache.current?.scope === directoryScope ? previewCache.current.previews : {};
+        let previewsAvailable = true;
         try {
           const ids = circles.map(circle => circle.id).sort();
           const key = JSON.stringify(ids);
@@ -287,10 +307,14 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
             } catch { /* Keep metadata readable when this device cannot open old keys. */ }
             previews[item.circleId] = { text: Array.from(text).slice(0, 160).join(""), createdAt: item.latest.createdAt, unreadCount: item.unreadCount };
           }));
-        } catch { /* Directory remains usable if its independent chat projection is unavailable. */ }
+        } catch {
+          previewsAvailable = false;
+        }
         if (!active || version !== requestVersion || !isCurrent()) return null;
-        previewCache.current = { scope: directoryScope, previews };
-        setLoaded({ scope: directoryScope, circles, previews });
+        if (previewsAvailable) {
+          previewCache.current = { scope: directoryScope, previews };
+        }
+        setLoaded({ scope: directoryScope, circles, previews, previewsAvailable });
         setErrorScope(null);
         return circles;
       } catch {
@@ -323,18 +347,34 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
 
   const directoryReady = loaded?.scope === directoryScope;
   const circles = useMemo(() => loaded?.scope === directoryScope ? loaded.circles : [], [loaded, directoryScope]);
+  const previews = useMemo(() => loaded?.scope === directoryScope ? loaded.previews : undefined, [loaded, directoryScope]);
+  const inboxProjectionError = directoryReady && loaded.previewsAvailable === false;
   useEffect(() => { onCircleCountChange?.(directoryReady ? circles.length : null); }, [directoryReady, circles.length, onCircleCountChange]);
   const normalizedSearch = search.trim().toLocaleLowerCase();
   const pinnedSet = useMemo(() => new Set(rowPrefs.pinnedIds), [rowPrefs.pinnedIds]);
   const archivedSet = useMemo(() => new Set(rowPrefs.archivedIds), [rowPrefs.archivedIds]);
+  const favoriteSet = useMemo(() => new Set(rowPrefs.favoriteIds), [rowPrefs.favoriteIds]);
   const archivedCircleCount = useMemo(
     () => circles.filter((circle) => archivedSet.has(circle.id)).length,
     [circles, archivedSet],
   );
   const visibleCircles = useMemo(() => {
     const filtered = circles.filter((circle) => {
+      if (circleFilter === "unread") {
+        if (inboxProjectionError || archivedSet.has(circle.id) || (previews?.[circle.id]?.unreadCount ?? 0) <= 0) {
+          return false;
+        }
+      }
+      if (circleFilter === "favorites") {
+        if (archivedSet.has(circle.id) || !favoriteSet.has(circle.id)) {
+          return false;
+        }
+      }
       if (normalizedSearch) {
         return circle.name.toLocaleLowerCase().includes(normalizedSearch);
+      }
+      if (circleFilter !== "all") {
+        return true;
       }
       return showArchivedCircles ? archivedSet.has(circle.id) : !archivedSet.has(circle.id);
     });
@@ -343,7 +383,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
       const rightPinned = !archivedSet.has(right.id) && pinnedSet.has(right.id) ? 1 : 0;
       return rightPinned - leftPinned;
     });
-  }, [circles, normalizedSearch, showArchivedCircles, archivedSet, pinnedSet]);
+  }, [circles, previews, circleFilter, inboxProjectionError, normalizedSearch, showArchivedCircles, archivedSet, favoriteSet, pinnedSet]);
   const togglePinCircle = (circleId: string) => {
     updateRowPrefs((current) => {
       const nextPinned = current.pinnedIds.includes(circleId)
@@ -352,9 +392,18 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
       return { ...current, pinnedIds: nextPinned };
     });
   };
+  const toggleFavoriteCircle = (circleId: string) => {
+    updateRowPrefs((current) => {
+      const nextFavorites = current.favoriteIds.includes(circleId)
+        ? current.favoriteIds.filter((id) => id !== circleId)
+        : [circleId, ...current.favoriteIds];
+      return { ...current, favoriteIds: nextFavorites };
+    });
+  };
   const toggleArchiveCircle = (circleId: string) => {
     const willArchive = !archivedSet.has(circleId);
     updateRowPrefs((current) => ({
+      ...current,
       pinnedIds: willArchive ? current.pinnedIds.filter((id) => id !== circleId) : current.pinnedIds,
       archivedIds: willArchive
         ? [circleId, ...current.archivedIds.filter((id) => id !== circleId)]
@@ -378,6 +427,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
       updateRowPrefs((current) => ({
         pinnedIds: current.pinnedIds.filter((id) => id !== target.id),
         archivedIds: current.archivedIds.filter((id) => id !== target.id),
+        favoriteIds: current.favoriteIds.filter((id) => id !== target.id),
       }));
       if (selectedId === target.id) {
         closeThread();
@@ -490,8 +540,21 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
         </label>
       </div>
       {laneSwitcher}
+      <div role="group" aria-label="Filter Circles chats" className="flex flex-wrap items-center justify-center gap-1 px-3">
+        {(["all", "unread", "favorites"] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={circleFilter === value}
+            className={`min-h-11 min-w-11 rounded-full px-3.5 text-xs active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2 ${circleFilter === value ? "bg-muted font-medium text-foreground" : "text-muted-foreground"}`}
+            onClick={() => setCircleFilter(value)}
+          >
+            {value === "all" ? "All" : value === "unread" ? "Unread" : "Favorites"}
+          </button>
+        ))}
+      </div>
       <div className={styles.rows}>
-      {!normalizedSearch && (archivedCircleCount > 0 || showArchivedCircles) ? (
+      {!normalizedSearch && circleFilter === "all" && (archivedCircleCount > 0 || showArchivedCircles) ? (
         <div className="px-3 pb-1.5 pt-1">
           <button
             type="button"
@@ -532,14 +595,44 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
           </div>}
         />
       ) : null}
-      {normalizedSearch && circles.length > 0 && visibleCircles.length === 0 ? (
+      {circleFilter === "unread" && inboxProjectionError && !error && !loading ? (
+        <div role="alert" className={styles.empty}>
+          <p>Unread circles are unavailable.</p>
+          <div className={styles.emptyActions}>
+            <button type="button" className={quietStyles.action} disabled={loading || !token || !ownerId}
+              onClick={() => setRefreshRevision(current => current + 1)}>Try again</button>
+            <button type="button" className={quietStyles.action} onClick={() => setCircleFilter("all")}>Show all circles</button>
+          </div>
+        </div>
+      ) : null}
+      {!normalizedSearch && circleFilter === "unread" && !inboxProjectionError && directoryReady && !loading && !error && circles.length > 0 && visibleCircles.length === 0 ? (
+        <EmptyState
+          className={styles.listEmptyCard}
+          title="No unread circles"
+          description="You're all caught up."
+          action={<button type="button" className={quietStyles.action} onClick={() => setCircleFilter("all")}>Show all circles</button>}
+        />
+      ) : null}
+      {!normalizedSearch && circleFilter === "favorites" && directoryReady && !loading && !error && circles.length > 0 && visibleCircles.length === 0 ? (
+        <EmptyState
+          className={styles.listEmptyCard}
+          title="No favorite circles"
+          description="Add a circle to favorites from its menu."
+          action={<button type="button" className={quietStyles.action} onClick={() => setCircleFilter("all")}>Show all circles</button>}
+        />
+      ) : null}
+      {normalizedSearch && !(circleFilter === "unread" && inboxProjectionError) && circles.length > 0 && visibleCircles.length === 0 ? (
         <EmptyState
           className={styles.listEmptyCard}
           title="No matching circles"
-          description="Try another name."
+          description={circleFilter === "unread" ? "No unread circles match that name." : circleFilter === "favorites" ? "No favorite circles match that name." : "Try another name."}
           action={<div className={styles.emptyActions}>
             <button type="button" className={quietStyles.action} onClick={() => setSearch("")}>Clear search</button>
-            <Button variant="ghost" size="action" onClick={() => openManagement()}>Create a circle</Button>
+            {circleFilter !== "all" ? (
+              <button type="button" className={quietStyles.action} onClick={() => setCircleFilter("all")}>Show all circles</button>
+            ) : (
+              <Button variant="ghost" size="action" onClick={() => openManagement()}>Create a circle</Button>
+            )}
           </div>}
         />
       ) : null}
@@ -551,12 +644,14 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
           selected={selectedId === circle.id}
           pinned={pinnedSet.has(circle.id)}
           archived={archivedSet.has(circle.id)}
+          favorited={favoriteSet.has(circle.id)}
           disabled={retiringCircle}
           onSelect={() => {
             setSelectedId(circle.id);
             writeLastMessagesSelection(ownerId, { lane: "circles", circleId: circle.id });
           }}
           onTogglePin={() => togglePinCircle(circle.id)}
+          onToggleFavorite={() => toggleFavoriteCircle(circle.id)}
           onToggleArchive={() => toggleArchiveCircle(circle.id)}
           onRequestRetire={() => setRetireRequest(circle)}
         />
@@ -574,9 +669,6 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
           </button>
           <div className={peopleStyles.threadHeaderActions}>
             <div ref={setChatHeaderActionsHost} className="flex items-center" data-circle-messages-alerts-host />
-            <button type="button" onClick={() => openManagement(selected.id)} className={peopleStyles.headerAction} aria-label="Circle details" title="Circle members">
-              <UsersRound aria-hidden="true" className="size-5" />
-            </button>
             {profileAction ? <span className={peopleStyles.threadProfileAction}>{profileAction}</span> : null}
           </div>
           </div>
@@ -596,8 +688,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
           className={visible ? "min-h-0 flex-1" : "hidden"}>
           <CircleChat session={session} circleName={circle.name} initialOpen active={visible}
             headerActionsHost={chatHeaderActionsHost}
-            circleDetailsHref={circleDetailHref(circle.id)} onBackToCircles={closeThread}
-            onOpenCircleDetails={() => openManagement(circle.id)}
+            onBackToCircles={closeThread}
             onAccessLost={() => {
               if (scope.retired.has(session)) return;
               scope.retired.add(session);

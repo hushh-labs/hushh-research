@@ -26,7 +26,7 @@ import { isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
 import { boardOccasionKind, isCountedBoardEvent } from "@/lib/calendar/calendar-board-event";
 import type { GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import { declineLabel, declinedGuests, personName } from "@/lib/calendar/calendar-decline-label";
-import { calendarActivityPeople, calendarEventPeople, calendarHusshPerson, verifiedCalendarAccountPhoto, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
+import { calendarEventPeople, calendarHusshPerson, verifiedCalendarAccountPhoto, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import type { CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
 import { type CalendarBoardConflict, type CalendarBoardDay, type CalendarBoardRange, type CalendarEventSummary, type CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { CalendarOverlapCard, overlapClusters } from "./calendar-overlap-cards";
@@ -240,10 +240,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const [selected, setSelected] = useState<Selection | null>(null);
   const people = useMemo(() => calendarEventPeople(calendarPeople, board?.people, userId,
     { privateAgent: privateOwner }), [calendarPeople, board?.people, userId, privateOwner]);
-  // Insights reads carry no Hushh matches: Connections stand in for people this day never looked up.
-  const insightPeople = useMemo(() => calendarActivityPeople(calendarPeople, people, board?.people,
-    (board?.accounts || []).flatMap(account => account.events.flatMap(event => [event.organizer?.email, ...(event.attendees || []).map(guest => guest.email)]))),
-  [calendarPeople, people, board]);
   const [booking, setBooking] = useState<(BookingOpening & { mailKey?: string }) | null>(null);
   const [bookedMail, setBookedMail] = useState<ReadonlySet<string>>(new Set());
   const [mailKey, setMailKey] = useState<string | null>(null);
@@ -691,7 +687,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         ) : null}</>
         <>{visitedTabs.has("insights") ? (
           <section className={styles.secondary} aria-label="Calendar insights">
-            <CalendarInsightsActivity key={`${userId}:${scope}:${zone}`} userId={userId} people={insightPeople} accounts={status.accounts || []}
+            <CalendarInsightsActivity key={`${userId}:${scope}:${zone}`} userId={userId} accounts={status.accounts || []}
               scope={scope} today={today} zone={zone} now={now} revision={insightsRefreshRevision + (connectionRevision || 0)}
               active={tab === "insights"}
               coverageLimited={Boolean(status.over_limit || unsupportedAccountCount)}

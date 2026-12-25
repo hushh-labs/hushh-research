@@ -12,6 +12,7 @@ import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Literal, cast
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -155,6 +156,8 @@ class EmailRevealEphemeralRequest(BaseModel):
 class EmailScheduleRequest(EmailEnvelope):
     model_config = ConfigDict(extra="forbid")
 
+    # Made by the app, so it can look up a request whose answer was lost.
+    action_id: UUID | None = None
     send_at: str = Field(min_length=8, max_length=64)
     timezone: str | None = Field(default=None, max_length=64)
     recipient_display: str | None = Field(default=None, max_length=200)
@@ -548,6 +551,7 @@ async def gmail_schedule_email(
             },
             send_at=send_at_utc,
             recipient_display=recipient_display,
+            action_id=str(payload.action_id) if payload.action_id else None,
         )
         send_at_val = scheduled.get("send_at")
         send_at_iso = (
@@ -736,14 +740,18 @@ def _send_action_status_payload(
         "outcome_unknown",
         "expired",
         "cancelled",
+        "scheduled",
     }:
         raise HTTPException(status_code=503, detail={"code": "GMAIL_DELIVERY_UNAVAILABLE"})
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Pragma"] = "no-cache"
+    stored_id = str(row.get("action_id") or action_id)
     return {
         "action_id": action_id,
         "state": state,
         "outcome_unknown": state == "outcome_unknown",
+        # Another device had already scheduled the same email.
+        **({"stored_action_id": stored_id} if stored_id != action_id else {}),
     }
 
 

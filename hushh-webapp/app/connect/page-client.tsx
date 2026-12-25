@@ -3609,7 +3609,10 @@ export default function ConnectPageClient() {
                           value={connectionsQuery}
                           maxLength={CONNECT_SEARCH_MAX_LENGTH}
                           onChange={event => setConnectionsQuery(event.target.value.slice(0, CONNECT_SEARCH_MAX_LENGTH))}
-                          className="h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:text-[14px]"
+                          className={cn(
+                            CONNECT_SEARCH_INPUT_CLASSNAME,
+                            CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
+                          )}
                         />
                         {connectionsQuery.length >= CONNECT_SEARCH_MAX_LENGTH ? (
                           <p role="status" className="mt-1 px-3 text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">

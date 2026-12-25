@@ -1,5 +1,5 @@
 import type { MailLane } from "@/lib/mail/private-mail-session";
-import { mailboxTasks } from "@/lib/mail/mail-followup-model";
+import { mailboxTasks, type FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { visibleAttention } from "@/lib/mail/mail-reminder-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
@@ -12,6 +12,16 @@ export type MailRequest = {
   meeting: boolean;
   documents: boolean;
   mailbox: string;
+  /** The mailbox and email this came from, so it can be opened and answered without leaving Calendar. */
+  box: FollowupMailbox;
+  source: string | null;
+  /** The words in the email that asked, exactly as Mail kept them. */
+  quote: string;
+  /** The day that email arrived (YYYY-MM-DD). Empty when Mail did not say. */
+  askedOn: string;
+  kind: "reply" | "follow_up";
+  /** Set once Mail already keeps this as a follow-up. */
+  task?: TodoItem;
 };
 
 type Account = Pick<GoogleCalendarAccount, "account_id" | "google_email" | "connected">;
@@ -37,11 +47,12 @@ export function calendarMailRequests(accounts: readonly Account[], lanes: readon
       && task.mailFollowup.connection === box.connection);
     const pending = mailboxTasks(tracked, [box]).filter(row => row.task.status === "pending");
     const shown = new Set<string>();
-    const add = (key: string, title: string, person: string, detail: string, due: string | null, waiting: boolean, meeting: boolean, documents: boolean, day: string) => {
+    const add = (key: string, title: string, person: string, detail: string, due: string | null, waiting: boolean, meeting: boolean, documents: boolean, day: string,
+      from: Pick<MailRequest, "source" | "quote" | "kind" | "task">) => {
       const id = JSON.stringify([account.account_id, box.account, box.connection, key]);
       requests.push({ action: { id, title, due, meetingDate: day, series: id, done: false, completedAt: null,
         occurrenceRef: "", mail: { accountId: account.account_id, requestId: key, waiting } },
-        person, detail, meeting, documents, mailbox: box.account });
+        person, detail, meeting, documents, mailbox: box.account, box, askedOn: day, ...from });
     };
     if (brief?.account === box.account) {
       for (const card of visibleAttention(brief.attention, tasks, box, new Date(now))) {
@@ -59,7 +70,8 @@ export function calendarMailRequests(accounts: readonly Account[], lanes: readon
           const documents = ask.requestType === "document_or_information";
           if (!meeting && !documents && !task) continue;
           add(ask.id, ask.title, card.person, ask.summary || ask.reason, ask.due?.date ?? null,
-            waiting, meeting, documents, source.on);
+            waiting, meeting, documents, source.on,
+            { source: source.sourceId, quote: source.quote, kind: ask.kind === "follow_up" ? "follow_up" : "reply", task });
         }
       }
     }
@@ -67,7 +79,9 @@ export function calendarMailRequests(accounts: readonly Account[], lanes: readon
       if (shown.has(task.id) || item.automatic && !item.next && !item.arrived) continue;
       add(task.id, item.title, item.participant, item.reason || item.fulfilment,
         item.next ? item.next.due_date ?? null : item.due_date ?? null, column === "In Progress",
-        false, Boolean(item.document || item.arrived), task.date || "");
+        false, Boolean(item.document || item.arrived), task.date || "",
+        { source: item.next?.source ?? item.source ?? null, quote: item.next?.quote ?? item.quote ?? "",
+          kind: column === "In Progress" ? "follow_up" : "reply", task });
     }
   }
   return { requests, checking, incomplete, missing };

@@ -972,22 +972,24 @@ Recordings, This week, Follow-ups and Meeting detail), `calendar-insights-illust
 
 ### Sheets
 
-Below 768 pixels each is a bottom sheet with a grabber. From 768 pixels each is a
-centered dialog, 480 pixels wide with a 26 pixel radius.
+Each is a centered dialog, on a phone as well as a wide screen: 460 pixels wide,
+or 720 for Notes and Recordings.
 
 | Sheet | Contract |
 | --- | --- |
-| Notes and Recordings | Search, **Choose date**, sort (**Newest first** or **Oldest first**). Groups: **Pinned series** (meetings that share a recurring event), **Outside organisations** (meetings with guests from another email domain, named by the organisation) and **Other meetings**. Notes shows "N actions open" in amber on a series; Recordings shows play circles and durations where known. |
+| Notes and Recordings | Search, date chip and sort. One row per meeting with its date, time and people. A file Google attached to the event opens in a new tab, with Download where Google allows it. An account without Drive offers **Connect Google Drive**. |
 | This week | "N missed, N waiting closed, time saved", the calendars and week range with the zone, "N confirmed, N unknown. Recovery never removes a miss.", the scheduling time rows, and **Attendance** and **Daily sync** toggles that switch the rows below. |
-| Follow-ups | Open follow-ups with the meeting each came from, **Mark done** on each. A "Follow-ups from email" row appears only when Mail is already connected. |
-| Meeting detail | Colored dot, title, date and time with the zone, guests (expandable), calendar, search, date chip and sort, then per date: **Decision**, **Next step** cards with the owner and due date, **Draft mail**, **Create task** and **Mark done**, **Add outcome**, a **Summary** card, then the recording and notes files. |
+| Follow-ups | **All**, **You** and **Waiting**. Each row has **View request** or **Draft mail**, **Mark done** and a link to where it came from. A request from email opens its own dialog with the email, a reply to the chosen message, and **Start** and **End** when it asks for a meeting. |
+| Meeting detail | Title, date, time and zone, the guests with their reply, then the notes and recording. With neither file: **Connect Drive**, **Ask organiser** (**Ask by email** when Calendar names no organiser) or one plain sentence. No outcome, transcript, shared-file or pin controls. |
+| Send from | Asked when Mail is not connected for the meeting's own account. No other address is picked for the owner. |
 
 ### Data and permissions
 
 - No new Google scope and no permission prompt come from Insights. Calendar reads reuse the existing grants. `onAllowMeetingFiles` is not passed in, so Insights has no way to start OAuth.
 - Notes and Recordings counts come from the meeting library of accounts that already allowed files, read as a 14 day index. An account that has not allowed files is skipped and Insights shows its meetings without file links, with no error card.
 - A private pod account has no Drive read here, so its meetings show Calendar facts and the owner's saved outcomes only.
-- **Draft mail** hands off to One chat when Mail is already connected and otherwise opens the device mail composer. Follow-up writes go to the owner's own encrypted To-do list through the existing task actions.
+- On a private agent **Draft mail** opens the mail window here, naming the address it sends from; otherwise One drafts it in chat. Nothing is sent until the owner sends it. Follow-up writes go to the owner's own encrypted To-do list through the existing task actions.
+- Guest names and photos come from Hussh, matched to the address each person signs in with today; anyone else shows an initial. A shared agent sends one meeting's account, calendar and event ids to `/api/one/calendar/people/lookup`; the server reads that meeting with the owner's own Calendar access and answers only for its guests. A private agent sends no calendar address: the browser matches the owner's own connections from `/api/one/calendar/people/connections`.
 - Meetings are read per account for the current week and for history, each with its own failure banner and **Retry**, so one account failing never blanks the page.
 - The old Protect focus, Shorten, Add agenda, recent changes and Undo controls are gone from Insights.
 

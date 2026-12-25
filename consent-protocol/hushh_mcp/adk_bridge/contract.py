@@ -153,6 +153,8 @@ class A2ATask:
     # Server-authored, owner/conversation-bound Mail selection. It is never a
     # model argument or a tool response; the Email bridge validates it again.
     mail_read_offer: dict | None = field(default=None, repr=False)
+    # What the owner put away or tracks in Mail, from their device for this turn.
+    mail_choices: str = field(default="", repr=False)
     # Trusted, request-only device projection. Never a model delegation argument.
     memory_markdown: str = field(default="", repr=False)
     pending_email_draft: str = field(default="", repr=False)

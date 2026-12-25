@@ -54,7 +54,6 @@ const SHEET_CONSUMERS = [
   "components/agent/puppy-resource-monitor.tsx",
   "components/app-ui/action-menu.tsx",
   "components/app-ui/settings-ui.tsx",
-  "components/calendar/calendar-insights-sheets.tsx",
   "components/calendar/calendar-invitation-detail-dialog.tsx",
   "components/calendar/calendar-offer-time-dialogs.tsx",
   "components/computer-use/computer-use-task-card.tsx",

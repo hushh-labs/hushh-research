@@ -542,6 +542,43 @@ class PodLocalEmailReadPort(PodEmailReadPort):
         except Exception:  # noqa: BLE001 - storage failure never leaks store details
             return "unavailable"
 
+    async def saved_mailboxes(
+        self,
+        *,
+        user_id: str,
+        consent_token: str,
+        require_access: Any,
+        address: str = "",
+        since: float | None = None,
+    ) -> tuple[list[Any], bytes] | None:
+        """What the Mail page found in every mailbox, and the key that opens its links."""
+        from api.routes.one.pod_todo_sources import private_workspace_model
+        from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
+        from hushh_mcp.services.pod_mail_saved_findings import saved_mailboxes
+
+        async def check() -> None:
+            self.require_owner_session()
+            await require_access()
+
+        await check()
+        if user_id != self._owner:
+            raise PermissionError("Email owner mismatch")
+        await store.ensure_loaded()
+        brokered = await store.read_login(_brokered_gmail_accounts)
+        logins = await store.read_login(store.mail_account_credentials)
+        local = {held.account_id or "default" for held in logins}
+        if any((account.get("account_id") or "default") not in local for account in brokered):
+            return None  # This agent holds no saved findings for those mailboxes.
+        boxes = await saved_mailboxes(
+            self._owner,
+            check=check,
+            consent_token=consent_token,
+            model_factory=private_workspace_model,
+            address=address,
+            since=since,
+        )
+        return (boxes, await asyncio.to_thread(resolve_pod_log_key)) if boxes else None
+
     def metadata_reader(
         self, *, gmail: Any, user_id: str, require_access: Any, expect_account: str = ""
     ) -> GmailMetadataReader:

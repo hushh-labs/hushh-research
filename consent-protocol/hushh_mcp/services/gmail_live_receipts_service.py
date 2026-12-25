@@ -142,7 +142,8 @@ _RECEIPT_BODY = re.compile(
 )
 _ORDER_ID = re.compile(
     r"\b(?:order|invoice|receipt|transaction)"
-    r"(?:\s*(?:id|no|number)\b\s*[:#-]?\s*|\s*[#:.-]\s*)"
+    # A table puts the name and its number in two cells: "Order ID | 7712088".
+    r"(?:\s*(?:id|no|number)\b\s*(?::?\s*\|\s*#?(?=[^\s|]*\d)|[:#-]?\s*)|\s*[#:.-]\s*)"
     r"((?!(?:order|invoice|receipt|transaction|confirmation|confirmed)\b)"
     r"[A-Z0-9][A-Z0-9._/-]{3,79})\b",
     re.I,
