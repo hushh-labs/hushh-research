@@ -82,8 +82,6 @@ GOAL_FOLLOW_UP_TOOL_NAMES = frozenset(
     {
         "propose_goal_plan",
         "review_saved_goal_workspace",
-        "start_app_goal",
-        "continue_app_goal",
     }
 )
 
@@ -744,11 +742,6 @@ def synthesize_goals_follow_ups(
         candidates = [
             "Add a step to this goal",
             "Show my active goals",
-        ]
-    elif tool_set & {"start_app_goal", "continue_app_goal"}:
-        candidates = [
-            "Show my active goals",
-            "Adjust the timeline",
         ]
     else:
         candidates = [

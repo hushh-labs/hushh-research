@@ -221,6 +221,7 @@ async def native_chat_frames(
         unfinished_work = False
         started = False
         saw_follow_ups = False
+        saw_explicit_follow_up_call = False
         saw_location_proposal = False
         saw_non_location_domain_tool = False
         finance_tool_calls: list[tuple[str, dict[str, Any]]] = []
@@ -280,6 +281,7 @@ async def native_chat_frames(
                 if event.author == "one" and responses:
                     for resp in responses:
                         if resp.name == FOLLOW_UP_TOOL_NAME:
+                            saw_explicit_follow_up_call = True
                             raw_follow = resp.response if isinstance(resp.response, dict) else {}
                             if raw_follow.get("status") == "shown":
                                 saw_follow_ups = True
@@ -321,15 +323,16 @@ async def native_chat_frames(
                                     )
                                 )
                         elif resp.name in GOAL_FOLLOW_UP_TOOL_NAMES:
+                            saw_non_location_domain_tool = True
                             raw_payload = resp.response if isinstance(resp.response, dict) else {}
                             raw_status = str(raw_payload.get("status") or "").strip().lower()
-                            if raw_status not in {
-                                "blocked",
-                                "unavailable",
-                                "error",
-                                "invalid_proposal",
-                                "invalid_request",
-                            }:
+                            if (
+                                resp.name == "propose_goal_plan"
+                                and raw_status in {"proposal_ready", "save_requested"}
+                            ) or (
+                                resp.name == "review_saved_goal_workspace"
+                                and raw_status == "workspace_requested"
+                            ):
                                 goal_tool_calls.append(resp.name)
                         elif resp.name == "propose_location_action":
                             saw_location_proposal = True
@@ -401,7 +404,13 @@ async def native_chat_frames(
             # reported as an empty answer that is safe to send again.
             yield _failed(UNFINISHED_WORK_CODE if unfinished_work else EMPTY_RESPONSE_CODE)
             return
-        if not awaiting_review and visible and not unfinished_work and not saw_follow_ups:
+        if (
+            not awaiting_review
+            and visible
+            and not unfinished_work
+            and not saw_follow_ups
+            and not saw_explicit_follow_up_call
+        ):
             fallback_chips: list[str] = []
             if finance_tool_calls:
                 fallback_chips = synthesize_finance_follow_ups(
