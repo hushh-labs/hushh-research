@@ -5461,4 +5461,59 @@ describe("LocationImmersiveMap reported map defects", () => {
       animate: true,
     });
   });
+
+  it("opens consented Your Map centered on cached device position without snapping back to world view while GPS refreshes", async () => {
+    experienceHarness.demoMode = false;
+    platformHarness.native = false;
+    seedConsentedRenderer();
+    writeLocationWorkspaceMemory("test-user", {
+      myLocationPoint: {
+        latitude: 25.1833,
+        longitude: 75.8728,
+        accuracyM: 18,
+        capturedAt: "2026-12-25T12:00:00.000Z",
+        sourcePlatform: "web",
+      },
+      decryptedPoints: {},
+    });
+    // Fresh GPS is still slow/pending when the user enters Your Map.
+    serviceHarness.captureCurrentPosition.mockImplementationOnce(
+      () => new Promise(() => undefined),
+    );
+    serviceHarness.getMapState.mockResolvedValue({
+      markers: [],
+      preferences: { presenceMode: "ghost", rendererConsentVersion: "google-maps-renderer-v1" },
+    });
+
+    render(<LocationImmersiveMap />);
+    await waitFor(() => {
+      expect(screen.getByTestId("one-location-map")).toHaveAttribute(
+        "data-map-ready",
+        "true",
+      );
+    });
+
+    // Once server consent confirms, the cached device point centers the map
+    // immediately without waiting on a slow fresh GPS fix.
+    await waitFor(() => {
+      expect(mapHarness.map.setCamera).toHaveBeenCalledWith(
+        expect.objectContaining({
+          coordinate: { lat: 25.1833, lng: 75.8728 },
+        }),
+      );
+    });
+    // Resize while GPS is still pending must NOT snap the map back to neutral world view.
+    mapHarness.map.setCamera.mockClear();
+    fireEvent(window, new Event("resize"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    const neutralWorld = neutralWorldCamera({ width: 1440, height: 900 });
+    expect(mapHarness.map.setCamera).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        coordinate: neutralWorld.center,
+        zoom: neutralWorld.zoom,
+      }),
+    );
+  });
 });

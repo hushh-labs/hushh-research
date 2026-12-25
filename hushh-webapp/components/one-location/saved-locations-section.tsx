@@ -1258,6 +1258,7 @@ export function SavedLocationsSection({
                             current === location.id ? null : location.id,
                           )
                         }
+                        aria-label={address ? `${name}, ${address}` : name}
                         aria-expanded={expanded}
                         className="press-scale flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left"
                       >

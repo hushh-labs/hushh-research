@@ -2685,7 +2685,7 @@ export function NearbyCheckInSheet({
               "--check-in-rail-width": `${CHECK_IN_PANEL_DESKTOP_WIDTH_REM}rem`,
             } as CSSProperties
           }
-          className={cn(sheetStyles.rail, "max-h-[calc(100dvh-env(safe-area-inset-top)-8.5rem-var(--kb-height,0px))] md:inset-y-0 md:left-auto md:right-0 md:h-full md:max-h-none md:w-[var(--check-in-rail-width)] md:border-l md:border-t-0 md:data-[state=closed]:slide-out-to-right md:data-[state=open]:slide-in-from-right", portalContainer && cn(sheetStyles.framedRail, "absolute max-h-[calc(100%-8.5rem-var(--kb-height,0px))] md:max-h-none"))}
+          className={cn(sheetStyles.rail, "max-h-[calc(100dvh-env(safe-area-inset-top)-9.25rem-var(--kb-height,0px))] md:inset-y-0 md:left-auto md:right-0 md:h-full md:max-h-none md:w-[var(--check-in-rail-width)] md:border-l md:border-t-0 md:data-[state=closed]:slide-out-to-right md:data-[state=open]:slide-in-from-right", portalContainer && cn(sheetStyles.framedRail, "absolute max-h-[calc(100%-9.25rem-var(--kb-height,0px))] md:max-h-none"))}
           data-testid="one-location-nearby-check-in-sheet"
           data-one-location-nearby-check-in-sheet=""
           aria-describedby={undefined}

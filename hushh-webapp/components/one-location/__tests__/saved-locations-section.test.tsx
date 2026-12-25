@@ -876,4 +876,12 @@ describe("SavedLocationsSection", () => {
       busSpy.mockRestore();
     }
   });
+
+  it("sets a descriptive aria-label containing the place name and address on saved place row buttons", async () => {
+    render(<SavedLocationsSection />);
+    await screen.findByText("Kasturba Road, Bengaluru");
+    const rowButton = screen.getByRole("button", { name: "Home, Kasturba Road, Bengaluru" });
+    expect(rowButton).toHaveAttribute("aria-label", "Home, Kasturba Road, Bengaluru");
+    expect(rowButton).toHaveAttribute("aria-expanded", "false");
+  });
 });

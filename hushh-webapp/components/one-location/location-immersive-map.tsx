@@ -1859,7 +1859,9 @@ export function LocationImmersiveMap({
         };
       }
       mapMinimumZoomRef.current = worldView.zoom;
-      placeholderCameraRetiredRef.current = false;
+      placeholderCameraRetiredRef.current = Boolean(
+        cachedPoint || initialDemoModeRef.current,
+      );
       if (!isNative()) {
         try {
           const overlay = await createWebSelfAvatarOverlay(
@@ -2175,6 +2177,7 @@ export function LocationImmersiveMap({
     };
 
     void (async () => {
+      let settledFromCache = false;
       if (cachedPoint) {
         if (!deferEntryCamera) {
           framedInitialMarkersRef.current = true;
@@ -2185,6 +2188,10 @@ export function LocationImmersiveMap({
           select: false,
           moveCamera: !deferEntryCamera && shouldMoveCameraToDevice(),
         });
+        if (!cancelled) {
+          settledFromCache = true;
+          setEntryLocationSettled(true);
+        }
       }
       try {
         if (cancelled || readOneLocationControlState(userId).paused) return;
@@ -2206,7 +2213,7 @@ export function LocationImmersiveMap({
         // Entry focus is best-effort. The explicit Locate control remains
         // available for denied permissions, disabled services, or timeouts.
       } finally {
-        if (!cancelled) setEntryLocationSettled(true);
+        if (!cancelled && !settledFromCache) setEntryLocationSettled(true);
       }
     })();
 
@@ -4332,9 +4339,9 @@ export function LocationImmersiveMap({
       {rendererReady &&
       (activeCheckInLabel || (nearbyCheckInOpen && (nearbySearchPoint || displayedPlaceFocus))) ? (
         <div
-          className="pointer-events-none absolute left-4 right-4 z-20 flex max-w-[18rem] flex-col gap-1.5 rounded-2xl border border-[var(--app-accent-border)] bg-background/90 px-3 py-2 text-xs font-semibold shadow-lg backdrop-blur-md md:right-auto"
+          className="pointer-events-none absolute left-4 right-4 z-20 flex max-w-[18rem] flex-col gap-1 rounded-2xl border border-[var(--app-accent-border)] bg-background/90 px-3 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md md:right-auto md:gap-1.5 md:py-2"
           style={{
-            top: "calc(max(1rem, env(safe-area-inset-top)) + 4.5rem)",
+            top: "calc(max(1rem, env(safe-area-inset-top)) + 3.5rem)",
           }}
           data-testid="one-location-nearby-search-area-legend"
         >

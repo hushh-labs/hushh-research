@@ -141,6 +141,8 @@ export function LiveMap({
   const lastViewportResetKeyRef = useRef(viewportResetKey);
   const userPannedRef = useRef(false);
   const [userPanned, setUserPanned] = useState(false);
+  const [mapInitError, setMapInitError] = useState(false);
+  const [tilesReady, setTilesReady] = useState(false);
   useEffect(() => {
     resetPointRef.current = point;
   }, [point]);
@@ -173,22 +175,39 @@ export function LiveMap({
   // fresh node; position is restored from the current target).
   useEffect(() => {
     if (status !== "ready" || !containerRef.current || mapRef.current) return;
-    const map = new google.maps.Map(containerRef.current, {
-      center: target,
-      zoom: DEFAULT_PREVIEW_ZOOM,
-      disableDefaultUI: true,
-      keyboardShortcuts: false,
-      // Google Maps attribution, map-data credits, and Terms are provider-owned
-      // legal UI. They must remain visible and must never be hidden or cropped.
-      clickableIcons: false,
-      colorScheme,
-    });
+    if (
+      typeof google === "undefined" ||
+      typeof google?.maps?.Map !== "function" ||
+      typeof google?.maps?.Marker !== "function"
+    ) {
+      setMapInitError(true);
+      return;
+    }
+    setMapInitError(false);
+    let map: google.maps.Map;
+    let marker: google.maps.Marker;
+    try {
+      map = new google.maps.Map(containerRef.current, {
+        center: target,
+        zoom: DEFAULT_PREVIEW_ZOOM,
+        disableDefaultUI: true,
+        keyboardShortcuts: false,
+        // Google Maps attribution, map-data credits, and Terms are provider-owned
+        // legal UI. They must remain visible and must never be hidden or cropped.
+        clickableIcons: false,
+        colorScheme,
+      });
+      marker = new google.maps.Marker({
+        map,
+        position: target,
+        icon: buildAvatarFallbackIcon(displayName),
+      });
+    } catch {
+      setMapInitError(true);
+      return;
+    }
     mapRef.current = map;
-    markerRef.current = new google.maps.Marker({
-      map,
-      position: target,
-      icon: buildAvatarFallbackIcon(displayName),
-    });
+    markerRef.current = marker;
     userPannedRef.current = false;
     setUserPanned(false);
     // Respect manual pan/drag gestures: stop 5s auto-panning so the user can
@@ -200,6 +219,30 @@ export function LiveMap({
             setUserPanned(true);
           })
         : null;
+    // Keep a calm tinted loading pill over the viewport until the first map tiles
+    // or idle paint lands so the card never flashes a blank white rectangle.
+    let tilesFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const markTilesReady = () => {
+      if (tilesFallbackTimer !== null) {
+        clearTimeout(tilesFallbackTimer);
+        tilesFallbackTimer = null;
+      }
+      setTilesReady(true);
+    };
+    const tilesListener =
+      typeof map.addListener === "function"
+        ? map.addListener("tilesloaded", markTilesReady)
+        : null;
+    const idleListener =
+      typeof map.addListener === "function"
+        ? map.addListener("idle", markTilesReady)
+        : null;
+    if (typeof map.addListener === "function") {
+      setTilesReady(false);
+      tilesFallbackTimer = setTimeout(markTilesReady, 3_500);
+    } else {
+      setTilesReady(true);
+    }
     // Captured while the API is known to be present. Cleanup runs during
     // unmount, and reaching for the global there would make teardown depend on
     // a script that may already be gone — a throw in a cleanup function aborts
@@ -208,6 +251,12 @@ export function LiveMap({
     // Created once per scheme; movement handled by the glide effect below.
     return () => {
       dragListener?.remove?.();
+      tilesListener?.remove?.();
+      idleListener?.remove?.();
+      if (tilesFallbackTimer !== null) {
+        clearTimeout(tilesFallbackTimer);
+        tilesFallbackTimer = null;
+      }
       if (frameRef.current !== null) {
         cancelAnimationFrame(frameRef.current);
         frameRef.current = null;
@@ -227,6 +276,7 @@ export function LiveMap({
       mapsEvent?.clearInstanceListeners(map);
       mapRef.current = null;
       markerRef.current = null;
+      setTilesReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, colorScheme]);
@@ -405,9 +455,13 @@ export function LiveMap({
     );
   }
 
-  if (status === "error") {
+  if (status === "error" || mapInitError) {
     const coordLabel = locationCoordinateQuery(iframePoint);
     const externalUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(coordLabel)}`;
+    const handleRetry = () => {
+      setMapInitError(false);
+      retry?.();
+    };
     return (
       <div
         key={`fallback-${viewportResetKey}`}
@@ -436,7 +490,7 @@ export function LiveMap({
             type="button"
             variant="outline"
             size="sm"
-            onClick={retry}
+            onClick={handleRetry}
             className="h-9 rounded-full px-3 text-xs"
           >
             <RefreshCw className="mr-1.5 size-3.5" aria-hidden="true" />
@@ -459,12 +513,25 @@ export function LiveMap({
   }
 
   return (
-    <div className={cn("relative h-full w-full", className)}>
+    <div className={cn("relative h-full w-full bg-muted/35 dark:bg-muted/25", className)}>
       <div
         key={colorScheme}
         ref={containerRef}
         className={cn("h-full w-full", styles.viewport)}
       />
+      {!tilesReady ? (
+        <div
+          role="status"
+          aria-label="Loading map preview"
+          data-testid="live-map-tiles-loading"
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-muted/40 text-xs text-muted-foreground"
+        >
+          <div className="flex items-center gap-2 rounded-full border border-border/60 bg-background/85 px-3 py-1.5 shadow-xs">
+            <MapPin className="size-3.5 text-[color:var(--app-accent)]" aria-hidden="true" />
+            <span>Loading map...</span>
+          </div>
+        </div>
+      ) : null}
       {userPanned && !hideRecenterControl ? (
         <Button
           type="button"
