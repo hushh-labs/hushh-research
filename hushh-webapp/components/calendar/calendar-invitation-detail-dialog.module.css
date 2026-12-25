@@ -189,3 +189,14 @@
   background: rgb(239 68 68 / 0.14);
   color: #fca5a5;
 }
+.reply { display: grid; gap: 8px; min-width: 0; }
+.replyRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; font-size: 14px; font-weight: 600; }
+.replyRow > span { white-space: nowrap; }
+.segments { display: flex; gap: 4px; padding: 3px; border-radius: 999px; background: var(--md-soft, #eef2f6); }
+.segments button { min-height: 44px; min-width: 62px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.segments button[aria-checked="true"] { background: var(--app-accent, #1e5fd8); color: var(--app-accent-fg, #fff); }
+.meetRow { display: grid; grid-template-columns: 24px minmax(0, 1fr) 44px; column-gap: 12px; align-items: start; }
+.meetRow > :first-child { margin-top: 12px; }
+.meetRow p { overflow-wrap: anywhere; }
+.copyBtn { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 10px; background: transparent; color: var(--md-ink); }
+.copyBtn:hover { background: var(--md-soft); }

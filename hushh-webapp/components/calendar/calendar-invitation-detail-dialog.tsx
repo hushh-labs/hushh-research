@@ -1,11 +1,10 @@
 "use client";
 
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { ChevronDown, ChevronUp, Copy, ExternalLink, MapPin, MoreVertical, Pencil, Users, X } from "@/components/icons";
+import { Copy, ExternalLink, MapPin, MoreVertical, Pencil, Users, X } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup,
-  DropdownMenuRadioItem, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
@@ -17,14 +16,12 @@ import {
   type InvitationClash, type InvitationOpening,
 } from "@/lib/calendar/calendar-invitation-model";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
-import { REMINDER_CHOICES, reminderChoice, setReminderChoice } from "@/lib/calendar/calendar-reminders";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { MeetingHeaderIllustration } from "./calendar-meeting-inspector";
-import { MeetingBellIcon, MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon, MeetingVideoIcon } from "./calendar-meeting-icons";
+import { MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon, MeetingVideoIcon } from "./calendar-meeting-icons";
 import presentationStyles from "./calendar-presentation.module.css";
 import meeting from "./calendar-meeting-dialog.module.css";
-import reply from "./calendar-meeting-reply.module.css";
 import styles from "./calendar-invitation-detail-dialog.module.css";
 
 const QUICK_REASONS = ["Another commitment", "Travelling"] as const;
@@ -99,7 +96,6 @@ function ModalShell({
  * check clashes, draft the email and hold an offered time.
  */
 export function InvitationDetailDialog({
-  userId,
   event,
   zone,
   accountEmail,
@@ -113,7 +109,6 @@ export function InvitationDetailDialog({
   onOfferTime,
   onClose,
 }: {
-  userId: string;
   event: CalendarInvitation;
   zone: string;
   accountEmail?: string | null;
@@ -128,17 +123,13 @@ export function InvitationDetailDialog({
   onOfferTime?: () => void;
   onClose: () => void;
 }) {
-  const key = `invitation:${event.calendar_id}:${event.id}`;
-  const [reminder, setReminder] = useState<string>(() => reminderChoice(key));
   const [briefOpen, setBriefOpen] = useState(false);
-  const [guestsOpen, setGuestsOpen] = useState(false);
   const span = intervalOf(event.start, event.end);
   const title = event.title?.trim() || "Untitled invitation";
   const when = span ? fullDateTimeLine(span.start, span.end, zone) : "All day";
   const orgName = organizerName(event.organizer);
   const conferenceUrl = event.conference_url || null;
   const htmlLink = safeMeetingUrl(event.html_link);
-  const reminderLabel = REMINDER_CHOICES.find(option => option.value === reminder)?.label ?? REMINDER_CHOICES[0].label;
 
   const guests = useMemo(() => {
     const list: { key: string; name: string; email?: string; isOrganizer: boolean }[] = [];
@@ -173,10 +164,6 @@ export function InvitationDetailDialog({
     ? upperMeridiem(compactRange({ start: Date.parse(suggestedOpening.start_at), end: Date.parse(suggestedOpening.end_at) }, zone))
     : "";
 
-  const chooseReminder = (value: string) => {
-    setReminder(value);
-    if (span) setReminderChoice(userId, { key, title, startAt: span.start, joinUrl: conferenceUrl, accountEmail: accountEmail || "" }, value);
-  };
   const copy = async (text: string, done: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -241,7 +228,7 @@ export function InvitationDetailDialog({
 
           <div className={meeting.body}>
             <div className={meeting.row}>
-              <span className={`${meeting.rowIcon} ${meeting.titleIcon}`} aria-hidden="true"><MeetingCalendarIcon size={20} /></span>
+              <span className={meeting.rowIcon} aria-hidden="true"><span className={meeting.colorSquare} /></span>
               <div className={meeting.titleBlock}>
                 <DialogTitle className={meeting.title}>{title}</DialogTitle>
                 <p className={meeting.subtitle}>{when}</p>
@@ -249,10 +236,10 @@ export function InvitationDetailDialog({
             </div>
 
             {event.can_respond ? (
-              <section className={reply.reply} aria-label="Your reply">
-                <div className={reply.row}>
+              <section className={styles.reply} aria-label="Your reply">
+                <div className={styles.replyRow}>
                   <span>Going?</span>
-                  <div className={reply.segments} role="radiogroup" aria-label="Going?">
+                  <div className={styles.segments} role="radiogroup" aria-label="Going?">
                     {ANSWERS.map(option => (
                       <button key={option.value} type="button" role="radio" aria-checked={event.response_status === option.value}
                         disabled={busy || (option.value === "tentative" && !onMaybe)} onClick={() => answer(option.value)}>
@@ -271,7 +258,7 @@ export function InvitationDetailDialog({
             ) : null}
 
             {conferenceUrl ? (
-              <div className={meeting.meetRow}>
+              <div className={styles.meetRow}>
                 <span className={`${meeting.rowIcon} ${meeting.meetIcon}`} aria-hidden="true"><MeetingVideoIcon /></span>
                 <div className={meeting.meetBlock}>
                   <CalendarJoinLink url={conferenceUrl} accountEmail={accountEmail} label="Join with Google Meet" className={meeting.joinBtn}>
@@ -279,7 +266,7 @@ export function InvitationDetailDialog({
                   </CalendarJoinLink>
                   <p className={meeting.muted}>{conferenceUrl.replace(/^https:\/\//, "")}</p>
                 </div>
-                <button type="button" className={meeting.copyBtn} aria-label="Copy meeting link" onClick={() => void copy(conferenceUrl, "Link copied.")}>
+                <button type="button" className={styles.copyBtn} aria-label="Copy meeting link" onClick={() => void copy(conferenceUrl, "Link copied.")}>
                   <MeetingCopyIcon />
                 </button>
               </div>
@@ -296,47 +283,18 @@ export function InvitationDetailDialog({
               <div className={meeting.row}>
                 <span className={meeting.rowIcon} aria-hidden="true"><Users size={17} strokeWidth={1.75} /></span>
                 <div>
-                  <button type="button" className={meeting.guestsToggle} aria-expanded={guestsOpen} onClick={() => setGuestsOpen(open => !open)}>
-                    <span>{guests.length} {guests.length === 1 ? "guest" : "guests"}</span>
-                    {guestsOpen ? <ChevronUp aria-hidden size={16} /> : <ChevronDown aria-hidden size={16} />}
-                  </button>
-                  {guestsOpen ? (
-                    <ul className={meeting.guestList}>
-                      {guests.map(guest => (
-                        <li key={guest.key} className={meeting.guestRow}>
-                          <PersonAvatar fallback="initials" className={meeting.guestAvatar} name={guest.name} email={guest.email} photoUrl={guest.email && photoFor ? photoFor(guest.email) : null} />
-                          <span className={meeting.guestCopy}>
-                            <span className={meeting.guestName}>{guest.name}</span>
-                            {guest.isOrganizer ? <span className={meeting.guestRole}>Organizer</span> : null}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-
-            {span ? (
-              <div className={meeting.row}>
-                <span className={meeting.rowIcon} aria-hidden="true"><MeetingBellIcon /></span>
-                <div className={meeting.reminderRow}>
-                  <span className={meeting.rowLabel}>Reminder</span>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button type="button" className={meeting.reminderTrigger} aria-label={`Reminder: ${reminderLabel}`}>
-                        <span>{reminderLabel}</span>
-                        <ChevronDown aria-hidden size={14} strokeWidth={2} />
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" data-one-type-scale="16-14-12">
-                      <DropdownMenuRadioGroup value={reminder} onValueChange={chooseReminder}>
-                        {REMINDER_CHOICES.map(option => (
-                          <DropdownMenuRadioItem key={option.value} value={option.value}>{option.label}</DropdownMenuRadioItem>
-                        ))}
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  <p className={meeting.guestsHeader}>{guests.length} {guests.length === 1 ? "guest" : "guests"}</p>
+                  <ul className={meeting.guestList}>
+                    {guests.map(guest => (
+                      <li key={guest.key} className={meeting.guestRow}>
+                        <PersonAvatar fallback="initials" className={meeting.guestAvatar} name={guest.name} email={guest.email} photoUrl={guest.email && photoFor ? photoFor(guest.email) : null} />
+                        <span className={meeting.guestCopy}>
+                          <span className={meeting.guestName}>{guest.name}</span>
+                          {guest.isOrganizer ? <span className={meeting.guestRole}>Organizer</span> : null}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               </div>
             ) : null}

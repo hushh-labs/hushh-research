@@ -256,7 +256,8 @@ describe("Invitations for a private agent's own login", () => {
     expect(within(detail).getByRole("radio", { name: "Yes" })).toBeInTheDocument();
     expect(within(detail).getByRole("radio", { name: "No" })).toBeInTheDocument();
     expect(within(detail).getByRole("radio", { name: "Maybe" })).toBeInTheDocument();
-    expect(within(detail).getByRole("button", { name: /^Reminder:/ })).toBeInTheDocument();
+    expect(within(detail).getByText("1 guest")).toBeInTheDocument();
+    expect(within(detail).getByText("Organizer")).toBeInTheDocument();
     expect(within(detail).queryByText(/agenda on the invite|Leave by/)).not.toBeInTheDocument();
     fireEvent.click(within(detail).getByRole("radio", { name: "No" }));
     const declineDialog = await screen.findByRole("dialog");

@@ -13,7 +13,8 @@ export {
   type VerifiedAddressPerson as CalendarHusshPerson,
 } from "@/lib/profile/verified-address-people";
 
-type Guest = { email?: string | null; displayName?: string | null } | null | undefined;
+/** A guest as Calendar names them: an organizer from Google says `displayName`, every other guest `display_name`. */
+type Guest = { email?: string | null; displayName?: string | null; display_name?: string | null } | null | undefined;
 
 /**
  * Keep owner-proven addresses and use fresh server matches for invitation peers.
@@ -56,7 +57,7 @@ export function invitationGuestAddress(event: object, label: string): string | n
   const { organizer, attendees } = event as { organizer?: Guest; attendees?: Guest[] };
   const matches = new Set([organizer, ...(attendees ?? [])].flatMap(guest => {
     const address = exactEmail(guest?.email);
-    return address && guest?.displayName?.trim() === label.trim() ? [address] : [];
+    return address && (guest?.displayName ?? guest?.display_name)?.trim() === label.trim() ? [address] : [];
   }));
   return matches.size === 1 ? [...matches][0]! : null;
 }

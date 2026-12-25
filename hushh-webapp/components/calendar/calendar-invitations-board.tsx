@@ -463,7 +463,6 @@ export function CalendarInvitationsBoard(props: Props) {
           : event.conflicts.map(clash => ({ title: clash.title, start: clash.start, end: clash.end }));
         const suggestedOpening = active?.check?.openings?.[0];
         return <InvitationDetailDialog
-          userId={userId}
           photoFor={photoOf}
           event={event}
           zone={zone}
