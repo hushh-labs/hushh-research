@@ -1333,6 +1333,8 @@ const CHAT_RENAME_NOTICE = [
 ].join(" ");
 
 const HEADER_COMPACTION_TRAVEL_PX = 96;
+// The full-size portrait clears the first message only this close to the top.
+const HEADER_FULL_SIZE_PX = 24;
 const HEADER_SCROLLED_TOP_PX = 6;
 const HEADER_SCROLL_JITTER_PX = 0.2;
 const HEADER_SETTLE_IDLE_MS = 140;
@@ -1351,6 +1353,13 @@ function clampHeaderCompaction(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
   if (value >= 1) return 1;
   return value;
+}
+
+/** How small the header has to be here so the portrait never covers the conversation. */
+function headerCompactionFloor(scrollTop: number): number {
+  return clampHeaderCompaction(
+    (scrollTop - HEADER_FULL_SIZE_PX) / (HEADER_COMPACTION_TRAVEL_PX - HEADER_FULL_SIZE_PX),
+  );
 }
 
 export function isPersonalCalendarBlockProposal(
@@ -1449,8 +1458,10 @@ export function syncHeaderScrollCompaction(
         }
         state.directionalDistance += Math.abs(delta);
         state.lastScrollTop = scrollTop;
-        state.progress = clampHeaderCompaction(
-          state.progress + delta / HEADER_COMPACTION_TRAVEL_PX,
+        // Mid-thread, an upward scroll or a reply that got shorter keeps the small pill.
+        state.progress = Math.max(
+          headerCompactionFloor(scrollTop),
+          clampHeaderCompaction(state.progress + delta / HEADER_COMPACTION_TRAVEL_PX),
         );
       }
     }
@@ -1499,8 +1510,9 @@ export function syncHeaderScrollCompaction(
           if (isBottomChromeTouchActive()) return;
           const cur = activeState.progress;
           if (cur <= 0.02 || cur >= 0.98) return;
-          activeState.progress =
-            activeState.direction > 0 ? (cur >= 0.25 ? 1 : 0) : (cur <= 0.75 ? 0 : 1);
+          const settlesSmall = headerCompactionFloor(activeState.lastScrollTop) > 0 ||
+            (activeState.direction > 0 ? cur >= 0.25 : cur > 0.75);
+          activeState.progress = settlesSmall ? 1 : 0;
           flush(true);
         }, Math.max(HEADER_SETTLE_IDLE_MS, 220));
       }
@@ -12724,7 +12736,9 @@ export function AgentChatWorkspace({
               : { id: admittedGoalCardId, kind: "goal", proposal });
           },
           onCardUnreadable: (group) => {
-            if (!mayReceiveCard() || (group === "goal" ? admittedGoal : hasPodScheduleReview)) return;
+            const held = { goal: admittedGoal, schedule: hasPodScheduleReview, app: nativeReviews.length,
+              mail: emailDraftCardValueRef.current }[group];
+            if (!mayReceiveCard() || held) return;
             receiveCard({ id: `${assistantMessageId}:${group}`, kind: "unavailable", of: group });
           },
           onLocationProposal: (proposal) => {
@@ -18717,6 +18731,7 @@ export function AgentChatWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mayRestoreAppCard, restoredAppCard?.id, restoredAppMessageId, conversationId]);
 
+  const [cardAsk, setCardAsk] = useState<{ thread: string; prompt: string } | null>(null);
   /** Put a card back: from this chat's own record first, then by asking One. */
   const showCardAgain = async (message: AgentMessage, card: ChatActionCard) => {
     const token = getVaultOwnerToken();
@@ -18735,9 +18750,16 @@ export function AgentChatWorkspace({
     const at = visibleMessages.findIndex(row => row.id === message.id);
     const asked = message.id === latestVisibleMessage?.id ? undefined
       : visibleMessages.slice(0, at).findLast(row => row.role === "user")?.text.trim().slice(0, 240);
-    submitSuggestedPromptRef.current(asked
-      ? `Show me the card again for this request: ${asked}` : "Show me that card again.");
+    setCardAsk({ thread, prompt: asked
+      ? `Show me the card again for this request: ${asked}` : "Show me that card again." });
   };
+  // Reading the chat again can give the reply a new id, and a prompt belongs to the reply on
+  // screen. So it is sent once that reply has rendered, or the first tap would do nothing.
+  useEffect(() => {
+    if (!cardAsk) return;
+    setCardAsk(null);
+    if (conversationIdRef.current === cardAsk.thread) submitSuggestedPromptRef.current(cardAsk.prompt);
+  }, [cardAsk]);
 
   /** One pointed at a card that is not on screen. Every other reason for that is already visible. */
   const missingCard = (message: AgentMessage) => {

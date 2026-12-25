@@ -1,5 +1,5 @@
 /**
- * Next steps: two or three choices One wrote in the same model response as its
+ * Next steps: two to four choices One wrote in the same model response as its
  * answer, carried by the `suggest_follow_ups` tool result.
  *
  * The server validates them and ends the turn; this parser only admits what the
@@ -20,7 +20,7 @@ export type NextAction = {
 };
 
 const MIN_ACTIONS = 2;
-const MAX_ACTIONS = 3;
+const MAX_ACTIONS = 4;
 const MAX_LABEL_CHARS = 80;
 const MAX_PROMPT_CHARS = 240;
 const KINDS: readonly string[] = ["reply", "time", "ask", "connect"] satisfies NextActionKind[];
@@ -44,8 +44,12 @@ const line = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.trim() === value && value.length > 0 &&
   value.length <= max && !CONTROL.test(value);
 
-/** The buttons to show, or null when the list does not hold 2 or 3 valid ones. */
-export function readNextActions(raw: unknown): NextAction[] | null {
+/**
+ * The buttons to show, or null when the list does not hold 2 to 4 valid ones. A fourth button
+ * arrives apart from the first three, because older apps show nothing for a longer list.
+ */
+export function readNextActions(listed: unknown, more?: unknown): NextAction[] | null {
+  const raw: unknown = Array.isArray(listed) && Array.isArray(more) ? [...listed, ...more] : listed;
   if (!Array.isArray(raw) || raw.length < MIN_ACTIONS || raw.length > MAX_ACTIONS) return null;
   const actions: NextAction[] = [];
   for (const item of raw) {
@@ -64,5 +68,5 @@ export function readNextActions(raw: unknown): NextAction[] | null {
 export function parseFollowUpSuggestions(content: unknown): NextAction[] | null {
   const result = parseRecord(content);
   if (result?.status !== "shown") return null;
-  return readNextActions(result.nextActions ?? result.suggestions);
+  return readNextActions(result.nextActions ?? result.suggestions, result.moreActions);
 }

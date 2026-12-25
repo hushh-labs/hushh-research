@@ -341,6 +341,15 @@ describe("a card One mentions but cannot show", { timeout: 20000 }, () => {
     await waitFor(() => expect(asked).toHaveLength(2));
   });
 
+  it.each(["app_action", "mail_draft"])("offers it again at once when the Pod could not make the %s card", async (tool) => {
+    const missing = { id: "missing-1", tool, payload: null };
+    const asked = pod([{ say: "She is on Hussh, but her card isn't open.", card: missing, frames: [toolFrame(missing)] }]);
+    render(ui());
+    await ask("connect with Menasri", /her card isn't open/);
+    fireEvent.click(await screen.findByRole("button", { name: "Show it again" }));
+    await waitFor(() => expect(asked).toHaveLength(2));
+  });
+
   it("stays out of the way when nothing was offered", async () => {
     pod([{ say: "Paris is the capital of France." }]);
     render(ui());

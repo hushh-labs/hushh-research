@@ -13165,6 +13165,37 @@ html.native-android [data-agent-settled-row="true"] {
         var(--one-header-pill-height, 0px) * var(--one-header-pill-compact-scale, 1)
     )
   );
+  /* The pill floats over the reading column, so a line passing behind it would show on
+   * both sides with its middle covered. The canvas holds to the pill's bottom, then
+   * dissolves over a shorter feather. The neutral dim is the shared one. */
+  --top-veil-feather: 44px;
+  background:
+    linear-gradient(
+      to bottom,
+      var(--top-veil-matte-color) 0%,
+      color-mix(in srgb, var(--top-veil-matte-color) 98%, transparent)
+        calc(var(--top-veil-chrome-bottom) * 0.7),
+      color-mix(in srgb, var(--top-veil-matte-color) 92%, transparent) var(--top-veil-chrome-bottom),
+      color-mix(in srgb, var(--top-veil-matte-color) 72%, transparent)
+        calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.2),
+      color-mix(in srgb, var(--top-veil-matte-color) 44%, transparent)
+        calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.42),
+      color-mix(in srgb, var(--top-veil-matte-color) 18%, transparent)
+        calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.66),
+      color-mix(in srgb, var(--top-veil-matte-color) 5%, transparent)
+        calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.86),
+      transparent 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgb(0 0 0 / var(--top-chrome-dim)) 0%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.77)) 14%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.5)) 28%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.27)) 44%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.11)) 60%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.03)) 76%,
+      rgb(0 0 0 / 0) 100%
+    );
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="puppy"] > .agent-chat-header::before {

@@ -126,7 +126,7 @@ describe("Wave 1A chat composer clickability & header scroll-up expansion", () =
     expect(document.activeElement).toBe(textarea);
   });
 
-  it("expands One's header character smoothly from 1 -> 0 when scrolling up 96px mid-thread (1200 -> 1104)", () => {
+  it("keeps the small header pill mid-thread and grows it back only near the top", () => {
     const syncHeaderScrollCompaction = (
       AgentChatWorkspaceModule as Record<string, unknown>
     ).syncHeaderScrollCompaction as
@@ -150,22 +150,21 @@ describe("Wave 1A chat composer clickability & header scroll-up expansion", () =
     expect(section.style.getPropertyValue("--one-header-compact")).toBe("1.0000");
     expect(section.getAttribute("data-one-scrolled")).toBe("true");
 
-    // Scroll up 48px mid-thread (1200 -> 1152): character is half-expanded (0.5000).
-    scroller.scrollTop = 1152;
-    syncHeaderScrollCompaction!(scroller);
-    expect(section.style.getPropertyValue("--one-header-compact")).toBe("0.5000");
+    const compactAt = (scrollTop: number) => {
+      scroller.scrollTop = scrollTop;
+      syncHeaderScrollCompaction!(scroller);
+      return section.style.getPropertyValue("--one-header-compact");
+    };
+    // Reading back up, or a reply that got shorter, never puts the portrait over the text.
+    expect(compactAt(1104)).toBe("1.0000");
+    expect(compactAt(400)).toBe("1.0000");
     expect(section.getAttribute("data-one-scrolled")).toBe("true");
-
-    // Scroll up another 48px (1152 -> 1104): character is fully expanded (0.0000) while top mask stays active.
-    scroller.scrollTop = 1104;
-    syncHeaderScrollCompaction!(scroller);
-    expect(section.style.getPropertyValue("--one-header-compact")).toBe("0.0000");
-    expect(section.getAttribute("data-one-scrolled")).toBe("true");
-
-    // Scroll back down 96px (1104 -> 1200): character compacts smoothly back to 1.0000.
-    scroller.scrollTop = 1200;
-    syncHeaderScrollCompaction!(scroller);
-    expect(section.style.getPropertyValue("--one-header-compact")).toBe("1.0000");
+    // Close to the top it follows the thumb, and it is full size again at the start.
+    const nearTop = Number(compactAt(60));
+    expect(nearTop).toBeGreaterThanOrEqual(0.5);
+    expect(nearTop).toBeLessThan(1);
+    expect(compactAt(0)).toBe("0.0000");
+    expect(compactAt(400)).toBe("1.0000");
   });
 
   it("retires Cloud's pending header snap when Puppy opens and restores the active scroll position", () => {

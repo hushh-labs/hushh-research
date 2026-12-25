@@ -206,6 +206,7 @@ const DRIVE_TOOLS: ReadonlySet<string> = new Set([
   "comment_on_drive_file",
 ]);
 const CALENDAR_TOOLS: ReadonlySet<string> = new Set([
+  "read_my_day",
   "calendar_invitations",
   "open_calendar_invitation",
   "calendar_summary",
