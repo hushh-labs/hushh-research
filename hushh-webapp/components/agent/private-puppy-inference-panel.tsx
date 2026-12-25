@@ -331,6 +331,7 @@ export function PrivatePuppyInferencePanel({
               <div className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-8 text-center">
                 <Laptop className="size-8 text-[color:var(--app-accent)]" aria-hidden />
                 <PuppyPairingCard
+                  active={active}
                   mode={pairingMode}
                   checking={connection.checking}
                   checkNote={connection.note}
@@ -360,6 +361,7 @@ export function PrivatePuppyInferencePanel({
           {turns.length > 0 && pairingMode ? (
             <div className="mt-4 flex justify-center rounded-2xl border border-border/60 bg-foreground/[0.02] px-4 py-5 text-center">
               <PuppyPairingCard
+                active={active}
                 mode={pairingMode}
                 checking={connection.checking}
                 checkNote={connection.note}

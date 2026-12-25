@@ -1,6 +1,6 @@
 "use client";
 
-import { puppyCatalogMessage } from "@/lib/agent/puppy-turn-copy";
+import { PUPPY_MODEL_COMMAND, puppyCatalogMessage } from "@/lib/agent/puppy-turn-copy";
 import { puppyConnectCommand } from "@/lib/services/puppy-one-service";
 import { deadlineSignal, whileNotAborted } from "@/lib/agent/puppy-abort";
 import { isPuppyLiveOnBuild, supportsPuppyRelay } from "@/lib/one/owner-cloud";
@@ -31,7 +31,11 @@ export interface TrustedDevice extends DeviceSyncFields {
 const UNLINK_WARNING = "Stops new account access. Pod access and device sealing still need confirmation. Reconnecting requires approving this device again.";
 export { UNLINK_WARNING };
 let nextReadScope = 0;
-export const PUPPY_SETUP = `On your Mac, run ${puppyConnectCommand()} in Hermes. Approve this account and start the local Puppy relay. Refresh devices, then enable Puppy to send model requests to your Mac.`;
+export const PUPPY_SETUP = [
+  `1. Install Puppy One on your Mac. Start your local model server and run ${PUPPY_MODEL_COMMAND} to choose a model.`,
+  `2. In Hermes, run ${puppyConnectCommand()}. Approve the link in your browser and keep the Puppy relay running on your Mac.`,
+  "3. Refresh devices. Turn on Enable Puppy for your Mac, then tap Test model. Linking alone does not give One access to your model.",
+].join("\n");
 
 function createReadScope(ownerId: string | null, epoch: number, enabled: boolean, authGeneration: number | undefined,
   ..._credentials: unknown[]) {

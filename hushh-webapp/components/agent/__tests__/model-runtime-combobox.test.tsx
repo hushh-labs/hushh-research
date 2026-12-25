@@ -9,6 +9,11 @@ import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox"
 import { createPuppyModelMenu, type PuppyModelOffer } from "@/lib/agent/puppy-model-menu";
 import type { ModelPreference } from "@/lib/services/model-preference-service";
 
+const pairing = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }));
+vi.mock("@/lib/services/puppy-link-store", () => ({
+  watchPuppyPairing: () => { pairing.start(); return pairing.stop; },
+}));
+
 const preference: ModelPreference = {
   user_id: "owner",
   source: "owner_pod",
@@ -24,6 +29,7 @@ const preference: ModelPreference = {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.clearAllMocks();
 });
 
 async function openPicker(overrides: Partial<ComponentProps<typeof ModelRuntimeCombobox>> = {}) {
@@ -113,6 +119,7 @@ it("blocks another preference write while saving", async () => {
 
 it("labels Puppy when unavailable on this build and dismisses on Escape without a selection", async () => {
   const { trigger, menu, onSurfaceChange, onModelChange } = await openPicker({ puppyLive: false });
+  expect(pairing.start).not.toHaveBeenCalled();
   expect(menu.getByRole("option", { name: /Puppy One/ })).toHaveTextContent("Coming soon");
   fireEvent.keyDown(document, { key: "Escape" });
   await waitFor(() => expect(trigger).toHaveAttribute("aria-expanded", "false"));
@@ -226,6 +233,18 @@ it("keeps the running local model without a pick, and fixes it while an answer r
   act(() => puppyModels.offer({}, { ...puppyModels.get().offer!, locked: false, note: "" }));
   fireEvent.click(menu.getByRole("option", { name: "local/a" }));
   expect(puppyModels.get().picked).toBeNull();
+});
+
+it.each(["unlinked", "revoked", null] as const)("refreshes the %s link only while the picker is open", async puppyState => {
+  const { menu } = await openPicker({ puppyState });
+  expect(pairing.start).toHaveBeenCalledOnce();
+  fireEvent.click(menu.getByRole("option", { name: /Gemini Helium/ }));
+  expect(pairing.stop).toHaveBeenCalledOnce();
+});
+
+it.each(["live", "quiet", "unavailable"] as const)("leaves %s reads to the normal heartbeat", async puppyState => {
+  await openPicker({ puppyState });
+  expect(pairing.start).not.toHaveBeenCalled();
 });
 
 it("never lists models from a computer that is no longer paired", async () => {
