@@ -13,7 +13,7 @@ from api.middleware import (
     verify_user_id_match,
 )
 from api.middlewares.observability import get_request_id
-from api.middlewares.rate_limit import RateLimits, limiter, person_read_budget
+from api.middlewares.rate_limit import RateLimits, limiter, person_budget
 from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.calendar import _http
 from api.routes.one.calendar_booking_links import router as booking_router
@@ -81,6 +81,29 @@ router = APIRouter(
 )
 router.include_router(booking_router)
 
+# Every signed-in route below spends from the owner's own per-minute budget, after sign-in is
+# verified. Booking links and the public guest page keep their own limits.
+_CHECK_SIGNED_IN_READ = [
+    Depends(
+        person_budget("calendar:check", RateLimits.CALENDAR_CHECK, hub_content_firebase_read_only)
+    )
+]
+_READ_OWNER = [Depends(person_budget("calendar:read", RateLimits.CALENDAR_READ, hub_content_owner))]
+_READ_SIGNED_IN = [
+    Depends(person_budget("calendar:read", RateLimits.CALENDAR_READ, hub_content_firebase))
+]
+_READ_SIGNED_IN_READ = [
+    Depends(
+        person_budget("calendar:read", RateLimits.CALENDAR_READ, hub_content_firebase_read_only)
+    )
+]
+_WRITE_OWNER = [
+    Depends(person_budget("calendar:write", RateLimits.CALENDAR_WRITE, hub_content_owner))
+]
+_WRITE_SIGNED_IN = [
+    Depends(person_budget("calendar:write", RateLimits.CALENDAR_WRITE, hub_content_firebase))
+]
+
 
 # Schedule reads require Firebase identity and the owner's Google Calendar grant.
 # Calendar mutations below have separate, explicit Firebase + Google grant
@@ -101,10 +124,10 @@ def _selected_schedule(account_id: str):
 
 def _spends(scope: str, limit: str, identify=hub_content_firebase_read_only) -> list:
     """The same per-person ceiling a private agent puts on its twin of this route."""
-    return [Depends(person_read_budget(scope, limit, identify))]
+    return [Depends(person_budget(scope, limit, identify))]
 
 
-@router.post("/board/day")
+@router.post("/board/day", dependencies=_READ_SIGNED_IN_READ)
 async def calendar_board_day(
     payload: CalendarBoardDay,
     response: Response,
@@ -119,7 +142,7 @@ async def calendar_board_day(
         raise _http(exc) from exc
 
 
-@router.post("/board/range")
+@router.post("/board/range", dependencies=_READ_SIGNED_IN_READ)
 async def calendar_board_range(
     payload: CalendarBoardRange,
     response: Response,
@@ -136,7 +159,7 @@ async def calendar_board_range(
         raise _http(exc) from exc
 
 
-@router.post("/conflicts/review")
+@router.post("/conflicts/review", dependencies=_WRITE_OWNER)
 async def calendar_conflict_review(
     payload: CalendarConflictReviewRequest,
     token: dict = Depends(hub_content_owner),
@@ -161,7 +184,7 @@ async def calendar_conflict_review(
         raise _http(exc) from exc
 
 
-@router.post("/conflicts/confirm")
+@router.post("/conflicts/confirm", dependencies=_WRITE_OWNER)
 async def calendar_conflict_confirm(
     payload: CalendarConflictConfirmRequest,
     token: dict = Depends(hub_content_owner),
@@ -178,7 +201,7 @@ async def calendar_conflict_confirm(
         raise _http(exc) from exc
 
 
-@router.post("/conflicts/workspace/review")
+@router.post("/conflicts/workspace/review", dependencies=_WRITE_SIGNED_IN)
 async def calendar_workspace_conflict_review(
     payload: CalendarWorkspaceConflictReview,
     response: Response,
@@ -202,7 +225,7 @@ async def calendar_workspace_conflict_review(
         raise _http(exc) from exc
 
 
-@router.post("/conflicts/workspace/confirm")
+@router.post("/conflicts/workspace/confirm", dependencies=_WRITE_SIGNED_IN)
 async def calendar_workspace_conflict_confirm(
     payload: CalendarWorkspaceConflictConfirm,
     response: Response,
@@ -217,7 +240,7 @@ async def calendar_workspace_conflict_confirm(
         raise _http(exc) from exc
 
 
-@router.post("/schedule/today")
+@router.post("/schedule/today", dependencies=_READ_SIGNED_IN_READ)
 async def schedule_today(
     payload: CalendarDay,
     response: Response,
@@ -234,7 +257,7 @@ async def schedule_today(
         raise _http(exc) from exc
 
 
-@router.post("/schedule/availability")
+@router.post("/schedule/availability", dependencies=_READ_SIGNED_IN_READ)
 async def schedule_availability(
     payload: CalendarAvailabilityWindow,
     response: Response,
@@ -265,7 +288,7 @@ async def schedule_availability(
         raise error from exc
 
 
-@router.post("/invitations")
+@router.post("/invitations", dependencies=_READ_SIGNED_IN_READ)
 async def invitations(
     payload: CalendarInvitationsWindow,
     response: Response,
@@ -323,7 +346,7 @@ async def calendar_people_connections(
     return {"people": await calendar_connection_portraits(firebase_uid)}
 
 
-@router.post("/invitations/decision")
+@router.post("/invitations/decision", dependencies=_CHECK_SIGNED_IN_READ)
 async def invitation_decision(
     payload: CalendarInvitationDecision,
     response: Response,
@@ -343,7 +366,7 @@ async def invitation_decision(
         raise _http(exc) from exc
 
 
-@router.post("/invitations/day-view")
+@router.post("/invitations/day-view", dependencies=_CHECK_SIGNED_IN_READ)
 async def invitation_day_view(
     payload: CalendarInvitationDayView,
     response: Response,
@@ -364,7 +387,7 @@ async def invitation_day_view(
         raise _http(exc) from exc
 
 
-@router.post("/attendance/review")
+@router.post("/attendance/review", dependencies=_WRITE_OWNER)
 async def attendance_review(
     payload: CalendarAttendanceReview,
     token: dict = Depends(hub_content_owner),
@@ -387,10 +410,8 @@ async def attendance_review(
         raise _http(exc) from exc
 
 
-@router.post("/attendance/rsvp/review")
-@limiter.limit("30/minute")
+@router.post("/attendance/rsvp/review", dependencies=_WRITE_SIGNED_IN)
 async def attendance_rsvp_review(
-    request: Request,
     payload: CalendarRsvpReview,
     response: Response,
     firebase_uid: str = Depends(hub_content_firebase),
@@ -412,7 +433,7 @@ async def attendance_rsvp_review(
         raise _http(exc) from exc
 
 
-@router.post("/attendance/confirm")
+@router.post("/attendance/confirm", dependencies=_WRITE_OWNER)
 async def attendance_confirm(
     payload: CalendarAttendanceConfirm,
     token: dict = Depends(hub_content_owner),
@@ -427,10 +448,8 @@ async def attendance_confirm(
         raise _http(exc) from exc
 
 
-@router.post("/attendance/rsvp/confirm")
-@limiter.limit("30/minute")
+@router.post("/attendance/rsvp/confirm", dependencies=_WRITE_SIGNED_IN)
 async def attendance_rsvp_confirm(
-    request: Request,
     payload: CalendarRsvpConfirm,
     response: Response,
     firebase_uid: str = Depends(hub_content_firebase),
@@ -446,7 +465,7 @@ async def attendance_rsvp_confirm(
         raise _http(exc) from exc
 
 
-@router.post("/attendance/workspace/review")
+@router.post("/attendance/workspace/review", dependencies=_WRITE_SIGNED_IN)
 async def attendance_workspace_review(
     payload: CalendarWorkspaceAttendanceReview,
     response: Response,
@@ -472,7 +491,7 @@ async def attendance_workspace_review(
         raise _http(exc) from exc
 
 
-@router.post("/attendance/workspace/confirm")
+@router.post("/attendance/workspace/confirm", dependencies=_WRITE_SIGNED_IN)
 async def attendance_workspace_confirm(
     payload: CalendarWorkspaceAttendanceConfirm,
     response: Response,
@@ -541,7 +560,7 @@ async def insights(
     "/meetings",
     dependencies=[
         Depends(
-            person_read_budget(
+            person_budget(
                 "calendar-meetings", RateLimits.CALENDAR_READ, hub_content_firebase_read_only
             )
         )
@@ -653,7 +672,7 @@ async def _meeting_library(payload: CalendarMeetingPage, firebase_uid: str):
         raise _http(exc) from exc
 
 
-@router.post("/meetings/outcome")
+@router.post("/meetings/outcome", dependencies=_WRITE_OWNER)
 async def meeting_outcome(
     payload: CalendarMeetingOutcome,
     response: Response,
@@ -682,7 +701,7 @@ async def meeting_outcome(
     "/meetings/detail",
     dependencies=[
         Depends(
-            person_read_budget(
+            person_budget(
                 "calendar-meeting-detail",
                 RateLimits.CALENDAR_DETAIL_READ,
                 hub_content_firebase_read_only,
@@ -798,7 +817,7 @@ async def schedule_brief(
         raise _http(exc) from exc
 
 
-@router.post("/meetings/requests", status_code=202)
+@router.post("/meetings/requests", status_code=202, dependencies=_WRITE_OWNER)
 async def request_meeting_files(
     payload: CalendarMeetingFileRequest,
     response: Response,
@@ -811,7 +830,7 @@ async def request_meeting_files(
     return await create_request(payload, response, token, http_error=_http)
 
 
-@router.post("/meetings/request-readiness")
+@router.post("/meetings/request-readiness", dependencies=_READ_OWNER)
 async def meeting_request_readiness(
     payload: CalendarMeetingRequiredSelection,
     response: Response,
@@ -824,7 +843,7 @@ async def meeting_request_readiness(
     return await request_readiness(payload, response, token, http_error=_http)
 
 
-@router.post("/meetings/request-statuses")
+@router.post("/meetings/request-statuses", dependencies=_READ_OWNER)
 async def meeting_request_statuses(
     payload: CalendarMeetingStatusBatch,
     response: Response,
@@ -980,7 +999,7 @@ async def _meeting_file_action(payload, response, firebase_uid, *, download):
     return result
 
 
-@router.post("/meetings/context")
+@router.post("/meetings/context", dependencies=_READ_OWNER)
 async def meeting_context(
     payload: CalendarMeetingSelection,
     response: Response,
@@ -1008,7 +1027,7 @@ def _holds(account_id: str):
     return schedule.calendar, CalendarHoldService(calendar=schedule.calendar, db=schedule.db)
 
 
-@router.post("/holds")
+@router.post("/holds", dependencies=_READ_SIGNED_IN)
 async def calendar_holds(
     payload: CalendarHolds,
     response: Response,
@@ -1033,7 +1052,7 @@ async def calendar_holds(
         raise _http(exc) from exc
 
 
-@router.post("/holds/release")
+@router.post("/holds/release", dependencies=_WRITE_SIGNED_IN)
 async def calendar_hold_release(
     payload: CalendarHoldRelease,
     response: Response,
@@ -1058,7 +1077,7 @@ async def calendar_hold_release(
         raise _http(exc) from exc
 
 
-@router.post("/sync")
+@router.post("/sync", dependencies=_READ_SIGNED_IN)
 async def calendar_sync(
     payload: CalendarSync,
     response: Response,

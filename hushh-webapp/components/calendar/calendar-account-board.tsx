@@ -36,7 +36,7 @@ import { safeMeetingUrl as meetingLink } from "@/lib/calendar/calendar-url";
 import { CalendarConflictPanel } from "./calendar-conflict-panel";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { CalendarInvitationsBoard, type InvitationSummary } from "./calendar-invitations-board";
-import { CalendarBannerFigure, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
+import { CalendarBannerCount, CalendarBannerFigure, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import { CalendarDateField } from "./calendar-date-dialog";
 import { CalendarInsights } from "./calendar-insights";
@@ -88,6 +88,8 @@ type Props = {
   getIdToken: () => Promise<string>;
   getVaultOwnerToken?: () => string | null; recoverVaultOwnerToken?: () => Promise<string | null>;
   onAddAccount: () => void;
+  /** The signed-in owner's profile name, which signs the emails drafted for them. */
+  ownerName?: string | null;
   onReconnectAccount: (accountId: string) => void;
   onAllowMeetingFiles?: (accountId: string, context: CalendarMeetingReturnContext) => void;
   onDisconnectAccount: (accountId: string) => void;
@@ -139,18 +141,19 @@ export function invitationsEmpty(accounts: GoogleCalendarAccount[], date: string
   return entries.every(entry => Boolean(entry) && entry!.date === date && entry!.ready && !entry!.failed && entry!.total === 0);
 }
 
-function InvitationsSummary({ accounts, date, today, summaries }: { today: string; accounts: GoogleCalendarAccount[]; date: string; summaries: Record<string, InvitationSummary> }) {
+function InvitationsSummary({ accounts, date, today, summaries, onShow }: { today: string; accounts: GoogleCalendarAccount[]; date: string; summaries: Record<string, InvitationSummary>; onShow: () => void }) {
   const entries = accounts.map(account => summaries[account.account_id]).filter((entry): entry is InvitationSummary => Boolean(entry) && entry!.date === date);
   const ready = accounts.length === 0 || (entries.length === accounts.length && entries.every(entry => entry.ready));
   const needs = ready ? entries.reduce((total, entry) => total + entry.needs, 0) : null;
   const overlaps = ready ? entries.reduce((total, entry) => total + entry.overlaps, 0) : null;
   const day = date === today ? null : new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(date));
   return <CalendarBannerSummary busy={!ready}
-    headline={<><CalendarBannerFigure value={needs} /> {needs === 1 ? "invitation" : "invitations"}</>}
+    headline={needs ? <CalendarBannerCount onClick={onShow}>{needs} {needs === 1 ? "invitation" : "invitations"}</CalendarBannerCount>
+      : <><CalendarBannerFigure value={needs} /> invitations</>}
     detail={entries.some(entry => entry.failed) ? "Some invitations unavailable" : overlaps ? (day ? day + " · " : "") + overlaps + (overlaps === 1 ? " overlap" : " overlaps") : day} />;
 }
 
-export function CalendarAccountBoard({ userId, status, calendarPeople, busy, connectionRevision, connectionNotice, scheduleTasks = NO_TASKS, taskActions = null, token, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, onAddAccount, onReconnectAccount, onDisconnectAccount, onAllowMeetingFiles, onConnect, onMailConnect, onFollowupMailConnect, onChat }: Props) {
+export function CalendarAccountBoard({ userId, status, calendarPeople, busy, connectionRevision, connectionNotice, scheduleTasks = NO_TASKS, taskActions = null, token, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, onAddAccount, ownerName, onReconnectAccount, onDisconnectAccount, onAllowMeetingFiles, onConnect, onMailConnect, onFollowupMailConnect, onChat }: Props) {
   const nativeFrame = useNativeCalendarFrame();
   const nativeEnabled = useNativeCalendarEnabled();
   const [nativeSharedPage, setNativeSharedPage] = useState({ key: "", page: 0 });
@@ -178,6 +181,21 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const [scope, setScope] = useState(restored?.accountId || "all");
   // What each account's board says about the invitations on screen, for the Invitations hero.
   const [invitationSummaries, setInvitationSummaries] = useState<Record<string, InvitationSummary>>({});
+  const invitationList = useRef<HTMLElement>(null);
+  const pointedInvitation = useRef(0);
+  /** Each tap on the banner's count brings the next invitation that needs a reply into view and lights it. */
+  const showInvitations = () => {
+    const cards = Array.from(invitationList.current?.querySelectorAll<HTMLElement>("[data-needs-reply]") ?? []);
+    if (!cards.length) return;
+    const card = cards[pointedInvitation.current % cards.length]!;
+    pointedInvitation.current += 1;
+    const calm = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    card.scrollIntoView?.({ block: "center", behavior: calm ? "auto" : "smooth" });
+    card.querySelector<HTMLElement>("h3 button")?.focus({ preventScroll: true });
+    cards.forEach(node => node.removeAttribute("data-flash"));
+    void card.offsetWidth;
+    card.setAttribute("data-flash", "true");
+  };
   const reportInvitations = useCallback((summary: InvitationSummary) => setInvitationSummaries(previous => {
     const old = previous[summary.accountId];
     return old && old.date === summary.date && old.needs === summary.needs && old.overlaps === summary.overlaps && old.ready === summary.ready && old.total === summary.total && old.failed === summary.failed ? previous : { ...previous, [summary.accountId]: summary };
@@ -665,9 +683,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         disabled={busy || actionBusy} viewportMinHeight="fill" heightMode="active">
         <>{visitedTabs.has("board") ? scheduleView : null}</>
         <>{visitedTabs.has("invitations") ? (
-          <section className={styles.secondary} aria-label="Invitations">
+          <section ref={invitationList} className={styles.secondary} aria-label="Invitations">
             <CalendarHeroBanner kind="invitations" trailing={<BookingWorkspace key={userId + String(connectionRevision)} variant="banner" getIdToken={getIdToken} status={status} preferredAccountId={invitationAccount} />}>
-              <InvitationsSummary today={today} accounts={visibleAccounts.filter(account => account.connected)} date={invitationDate} summaries={invitationSummaries} />
+              <InvitationsSummary today={today} accounts={visibleAccounts.filter(account => account.connected)} date={invitationDate} summaries={invitationSummaries} onShow={showInvitations} />
             </CalendarHeroBanner>
 
             {/* One date for every account on screen. `18 December 2026` opens the same Choose date dialog as the Schedule's month. */}
@@ -678,8 +696,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
               accountId={account.account_id} accountEmail={account.google_email} zone={zone} now={now} getIdToken={getIdToken}
               accountDot={ACCOUNT_DOTS[accountSlot((status.accounts || []).map(item => item.account_id), account.account_id)]} hideNeedsTitle onSummary={reportInvitations}
               sharedDate={invitationDate}
-              ownerEvents={board?.accounts.flatMap(item => item.events)}
-              busy={busy} connectionRevision={connectionRevision}
+              busy={busy} connectionRevision={connectionRevision} onAddAccount={onAddAccount} ownerName={ownerName}
               onReconnectAccount={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)}
               onConnect={account.account_id === "default" ? onConnect : () => onReconnectAccount(account.account_id)}
               onSchedule={value => { setDate(value); setTab("board"); }} onReviewFollowupMeeting={followupBooking.get(account.account_id)} /> : unavailableAccount(account))}
@@ -775,7 +792,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
           </> : null}
         </DialogContent>
       </Dialog>
-      {/* One centred dialog on phones and wider screens alike. */}
+      {/* Meeting details are a centred dialog at every width. */}
       <Dialog modal open={Boolean(inspectorNode)} onOpenChange={isOpen => { if (!isOpen) close(); }}>
         <DialogContent showCloseButton={false} className={`${styles.detail} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} onEscapeKeyDown={event => { if (actionBusy) event.preventDefault(); }} onInteractOutside={event => { if (actionBusy) event.preventDefault(); }}>
           <DialogDescription className="sr-only">Meeting details</DialogDescription>

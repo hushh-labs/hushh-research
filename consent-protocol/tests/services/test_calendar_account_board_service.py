@@ -514,6 +514,15 @@ async def test_shared_openings_fit_the_full_meeting_on_every_account(monkeypatch
     assert [(o["start_at"], o["end_at"]) for o in openings] == [
         ("2030-10-14T15:00:00Z", "2030-10-14T16:00:00Z")
     ]
+
+    # Someone else invited is busy then too, so the time offered is the next one free for them all.
+    async def others(start, end):
+        return [(_utc(15), _utc(16))]
+
+    group = await CalendarAccountBoardService(_Connections(2)).shared_openings(
+        user_id="owner", focus=focus, time_zone="UTC", limit=1, people_busy=others
+    )
+    assert [o["start_at"] for o in group] == ["2030-10-14T16:00:00Z"]
     # An unreadable or disconnected account means no opening is claimed.
     schedules["second"].fail = True
     assert (

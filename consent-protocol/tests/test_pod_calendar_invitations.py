@@ -249,6 +249,15 @@ def test_every_door_needs_the_owners_own_session(served):
         (DECISION, {**WINDOW, "id": _digest()}),
         (DAY_VIEW, {**WINDOW, "id": _digest(), "date": DAY}),
         (REPLY, {**WINDOW, "id": _digest(), "response_status": "declined"}),
+        (
+            "/api/one/pod/actions/calendar/meeting-response",
+            {
+                "time_zone": "UTC",
+                "event_ref": _meeting_ref(),
+                "date": DAY,
+                "response_status": "accepted",
+            },
+        ),
     ):
         assert served.client.post(path, json=body).status_code in {401, 403}
     assert served.schedule.reads == [] and served.schedule.replies == []

@@ -13,6 +13,9 @@ export {
   type VerifiedAddressPerson as CalendarHusshPerson,
 } from "@/lib/profile/verified-address-people";
 
+/** A guest as Calendar names them: an organizer from Google says `displayName`, every other guest `display_name`. */
+type Guest = { email?: string | null; displayName?: string | null; display_name?: string | null } | null | undefined;
+
 /**
  * Keep owner-proven addresses and use fresh server matches for invitation peers.
  * A match carries the name and photo Connect shows; either may be missing.
@@ -47,6 +50,20 @@ export function calendarEventPeople(
     });
   }
   return people;
+}
+
+/**
+ * The address behind a name the day view shows. Only the invitation's own guest list is
+ * trusted: a name two guests share, or one it does not carry, matches nobody.
+ */
+export function invitationGuestAddress(event: object, label: string): string | null {
+  if (label.includes("@")) return exactEmail(label);
+  const { organizer, attendees } = event as { organizer?: Guest; attendees?: Guest[] };
+  const matches = new Set([organizer, ...(attendees ?? [])].flatMap(guest => {
+    const address = exactEmail(guest?.email);
+    return address && (guest?.displayName ?? guest?.display_name)?.trim() === label.trim() ? [address] : [];
+  }));
+  return matches.size === 1 ? [...matches][0]! : null;
 }
 
 export function verifiedCalendarAccountPhoto(

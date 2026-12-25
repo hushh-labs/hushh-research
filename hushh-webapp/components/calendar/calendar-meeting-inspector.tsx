@@ -20,7 +20,7 @@ import { upperMeridiem, zoneAbbreviation } from "@/lib/calendar/calendar-insight
 import { friendlyName } from "@/lib/calendar/calendar-invitation-model";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
-import { CalendarPersonAvatar } from "./calendar-person-avatar";
+import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import {
   eventInterval, isBusyMeeting, isCivilDate, occurrenceKey, rangeLabel, seriesKey, shiftDate, sortByStart, type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
@@ -52,7 +52,7 @@ export function canChangeMeeting(event: CalendarEventSummary, now: number, zone:
 }
 
 /** Office things on a sage desk: notebook, pencil, pages, watch, pass and clipboard. */
-function MeetingHeaderIllustration() {
+export function MeetingHeaderIllustration() {
   return (
     <svg className={styles.headerArt} viewBox="0 0 1000 312" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">
       <rect width="1000" height="312" fill="var(--md-banner-bg)" />
@@ -536,7 +536,7 @@ export function CalendarMeetingInspector({
                     const photo = guest.email && people ? calendarHusshPerson(people, guest.email)?.photoUrl ?? null : null;
                     return (
                       <li key={guest.key} className={styles.guestRow}>
-                        <CalendarPersonAvatar className={styles.guestAvatar} size="md" source="hussh" name={guest.name} photoUrl={photo} />
+                        <PersonAvatar fallback="initials" className={styles.guestAvatar} name={guest.name} email={guest.email} photoUrl={photo} />
                         <span className={styles.guestCopy}>
                           <span className={styles.guestName}>{guest.name}</span>
                           {guest.isOrganizer ? <span className={styles.guestRole}>Organizer</span> : null}

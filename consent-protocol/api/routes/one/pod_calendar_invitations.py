@@ -68,6 +68,7 @@ router = APIRouter(
 _MAX_BODY = 4096
 # A person answering meetings, not a loop: enough for a full day of replies.
 _ACTION_LIMIT = "30/minute"
+_READ_LIMIT = "120/minute"
 _MAX_WINDOW = timedelta(days=93)
 _DEFAULT_WINDOW = timedelta(days=60)
 _MAX_CONFLICTS = 20
@@ -915,7 +916,7 @@ def _read_route(path: str, model: type[BaseModel], run: Any) -> None:
         return JSONResponse(await run(body, **door), headers=_HEADERS)
 
     handler.__name__ = "pod_" + path.strip("/").replace("/", "_").replace("-", "_")
-    router.post(path)(handler)
+    router.post(path)(limiter.limit(_READ_LIMIT)(handler))
 
 
 def _act_route(path: str, model: type[BaseModel], run: Any) -> None:
