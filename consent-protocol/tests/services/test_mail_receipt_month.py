@@ -1090,7 +1090,25 @@ def test_a_later_day_on_the_next_line_is_part_of_the_bill(how, when, end):
     assert _sum(_mail("Order confirmed", "Oak Lane", paid))[0] == {"$": "20.00"}
 
 
-@pytest.mark.parametrize("next_line", ["Order placed on Feb 3", "Delivery: Feb 5", "First item: Mug", "Shipping to Pune", "Oak Lane, 3 Main St", "February 3, 2027", "02/03/2027", "Tomorrow we will email tracking.", "24/7 support", "12 Market Street", "5 Marlowe Road"])  # fmt: skip
+@pytest.mark.parametrize("end", ["", ".", "!", "\nOrder placed on Feb 3"])
+@pytest.mark.parametrize("gap", [" ", "\n"])
+@pytest.mark.parametrize(
+    "when",
+    ["tomorrow", "tonight", "next week", "next Friday", "in two weeks", "within 7 days",
+     "on February 3", "on 02/03/2027", "soon", "when it ships"],
+)  # fmt: skip
+@pytest.mark.parametrize(
+    "form",
+    ["Your payment will be processed", "We will take payment", "You will be billed in USD",
+     "You will be billed as OAKLANE", "Your card gets charged", "Your bill is due"],
+)  # fmt: skip
+def test_a_later_payment_needs_no_period_to_be_seen(form, when, gap, end):
+    for text in (f"{when}{end}", f"{when.upper()}{end}", f"{when[0].upper()}{when[1:]}{end}"):
+        body = f"Order number: OL-88213\nTotal: $20.00\n{form}{gap}{text}"
+        assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0, text
+
+
+@pytest.mark.parametrize("next_line", ["Order placed on Feb 3", "Delivery: Feb 5", "First item: Mug", "Shipping to Pune", "Oak Lane, 3 Main St", "Tomorrow we will email tracking.", "24/7 support", "12 Market Street", "5 Marlowe Road"])  # fmt: skip
 @pytest.mark.parametrize("how", ["in USD", "as OAKLANE"])
 def test_the_next_line_of_an_order_is_not_part_of_the_bill(how, next_line):
     body = f"Order number: OL-88213\nTotal: $20.00\nYou will be billed {how}\n{next_line}"
@@ -1155,6 +1173,7 @@ def test_a_charge_that_waits_for_something_is_not_spent(note):
         "You will be billed monthly and can cancel before we renew.",
         "Your card gets charged once, not once per item.",
         "Your card gets charged in USD.",
+        "Your card gets charged for shipping.",
         "Your subscription billing date: Feb 3",
         "Your following billing date: Feb 3",
         "Your new billing date is Feb 3",
@@ -1239,6 +1258,8 @@ def test_a_bill_for_a_later_time_is_not_spent(how, when):
         "You will be billed in USD as OAKLANE.",
         "Your statement will show the charge as OAKLANE.",
         "Your payment will be processed securely.",
+        "Your payment will be processed by our bank",
+        "Paid with Visa 1111 $20.00\nYour payment will be processed tomorrow",
         "Paid with Visa 1111. It will be billed as OAKLANE in USD on your card statement.",
         "Your card will be billed in USD on your statement.",
         "You will be billed in USD, and your bank may add a fee when converting.",

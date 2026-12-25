@@ -158,30 +158,35 @@ _CHARGED_LATER = (
     r"(?:charged?|bill(?:ed)?|debit(?:ed)?)\b"
 )
 # Small print on how a charge looks or repeats, which says nothing about this one. A later day does.
-# The same without the word charged or billed.
-_PAYS_LATER = re.compile(
-    r"\b(?:payment|amount|balance|bill|invoice) (?:will be (?:taken|collected|processed (?:in|on|when|after|within)|deducted|withdrawn|due)|is due (?:in|on|by))\b"
-    r"|[$€£]\s?\d[\d.,]* will be (?:taken|collected|deducted|withdrawn|due)\b"
-    r"|\bwe(?:['’]ll| will)? (?:take|collect|process) (?:your |the )?payment (?:at|in|on|when|once|after)\b|\bwill be invoiced\b"
-    r"|\bbilling (?:starts|begins)\b"
-    r"|\bfirst (?:payment|charge|bill) (?:is (?!free\b)|will\b)|\bgets? (?:charged|billed|debited) (?:in(?! (?:usd|eur|gbp|cad|aud|us)\b)|on(?! your\b)|when|after|once (?:it|your|the|we))\b"
-    r"|\bwe (?:charge|bill|debit) (?:your|the) (?:\w+ ){1,3}(?:at|on|when|once|after)\b",
-    re.I,
-)
 _MONTH = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
     r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])"
 )
 _MONTH_DAY = rf"{_MONTH}\.? \d|\d{{1,2}}(?:st|nd|rd|th)? (?:of )?{_MONTH}(?!\w)"
 _LATER_DAY = (
-    r"\b(?:start\w*|begin\w*|first|after|once|soon|shortly|later|tonight|tomorrow|upon|ships?"
+    r"\b(?:start\w*|begin\w*|first|after|once|soon|shortly|later|tonight|tomorrow|upon|ships?\b|at shipping"
     r"|dispatch\w*|deliver\w*|we send|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d+[/-]\d"
     r"|(?:in|within) (?:\S+ ){1,4}?(?:minute|hour|day|week|fortnight|month|year)s?\b"
     r"|at (?:the )?(?:time of )?(?:pick-?up|collection|check-?(?:in|out)|arrival)"
-    r"|(?:next|this|end of(?: the)?) (?:week|month|year)|(?<!monthly )(?<!yearly )(?<!annually )at renewal|following|before (?:it|we|ship\w*|deliver\w*)\b|closer to\b|on your next (?!statement\b)"
+    r"|(?:next|this|end of(?: the)?) (?:week|month|year|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|(?<!monthly )(?<!yearly )(?<!annually )at renewal|following|before (?:it|we|ship\w*|deliver\w*)\b|closer to\b|on your next (?!statement\b)"
     r"|on (?:your|the) (?:\w+ ){0,3}(?:date|day)\b|at (?:our|the (?!(?:current|daily|exchange|prevailing)\b))"
     rf"|on (?!your\b|the\b(?! \d))|from (?:\d|your next\b|{_MONTH}\b)|in {_MONTH}\b"
     rf"|when (?:it|we|you|the|your (?:order|items?|trial))\b|{_MONTH_DAY})"
+)
+# The same without the word charged or billed.
+# "Charged once, not twice" is not a time. "Once it ships" is.
+_SAYS_WHEN = rf"(?! once\b(?! (?:it|your|the|we)\b))(?=[^.!?\n]{{0,60}}{_LATER_DAY})"
+_PAYS_LATER = re.compile(
+    r"\b(?:payment|amount|balance|bill|invoice) will be (?:taken|collected|deducted|withdrawn|due)\b"
+    rf"|\b(?:payment|amount|balance|bill|invoice) (?:will be processed|is due){_SAYS_WHEN}"
+    r"|\b(?:payment|amount|balance|bill|invoice) is due by\b"
+    r"|[$€£]\s?\d[\d.,]* will be (?:taken|collected|deducted|withdrawn|due)\b"
+    rf"|\bwe(?:['’]ll| will)? (?:take|collect|process) (?:your |the )?payment{_SAYS_WHEN}"
+    rf"|\bgets? (?:charged|billed|debited){_SAYS_WHEN}"
+    rf"|\bwe (?:charge|bill|debit) (?:your|the) \w+{_SAYS_WHEN}"
+    r"|\bwill be invoiced\b|\bbilling (?:starts|begins)\b"
+    r"|\bfirst (?:payment|charge|bill) (?:is (?!free\b)|will\b)",
+    re.I,
 )
 # A line that ends inside a sentence: the next one starts small or only says when, or this one ends on a
 # small word.
@@ -189,7 +194,7 @@ _WRAPPED = re.compile(
     r"[ \t\r]*\n\s*(?=[a-z])"
     r"|(?<=[ \n])((?i:in|on|at|by|from|within|after|until|next|this|the|your|every|each|about|you|will|be"
     rf"|{_MONTH})\.?)[ \t\r]*\n\s*"
-    rf"|[ \t\r]*\n[ \t]*(?=(?i:(?!first|ship|deliver|dispatch){_LATER_DAY}[^.\n]{{0,20}}\.|(?:hour|day|week|month)s?\b"
+    rf"|[ \t\r]*\n[ \t]*(?=(?i:(?!first|ship|deliver|dispatch|start|begin|24/7){_LATER_DAY}(?!['’])[^.\n]{{0,20}}(?:\.|[ \t\r]*(?:\n|$))|(?:hour|day|week|month)s?\b"
     r"|(?:will|be|billed|charged|taken|until|monthly)\b))",
 )
 # After the currency, only a new clause or the statement. Anything else may say when.
