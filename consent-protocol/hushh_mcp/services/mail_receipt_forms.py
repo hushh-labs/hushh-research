@@ -147,6 +147,14 @@ _IF = re.compile(r"\bif\b[^.]{0,200}", re.I)
 _NEXT_CHARGE = re.compile(
     r"\b(?:recurring|subscription|renew\w*|starting)\b[^!?]{0,120}?\bwill be charged\b", re.I
 )
+_AHEAD = re.compile(
+    r"\bwill (?:be|renew|auto\S*)\b|\bupcoming\b|\brenews\b"
+    r"|\bnext (?:charge|payment|billing|bill|renewal)\b",
+    re.I,
+)
+_SETTLED = re.compile(
+    r"\b(?:receipt|(?<!be )paid|(?<!be )charged|thank(?:s| you) for your purchase)\b", re.I
+)
 _RELOADED = re.compile(r"\bthank you for reloading your ([\w&' -]{2,40}?) card\b", re.I)
 
 # Paying a card or a loan is not a purchase. What the card bought has its own receipts.
@@ -208,6 +216,21 @@ def _orders(body: str) -> tuple[Decimal, str, frozenset[tuple[str, str]]] | None
     )
 
 
+def _without_ahead(body: str) -> str:
+    """The email without what it says about a later charge. That runs to the end of the line which
+    names the later amount, or of the sentence when that line names none."""
+    kept = []
+    for sentence in re.split(r"(?<=[.!?])\s+", _IF.sub("", body)):
+        rest = sentence
+        while starts := [m.start() for p in (_NEXT_CHARGE, _AHEAD) if (m := p.search(rest))]:
+            begin = rest.rfind("\n", 0, min(starts)) + 1
+            line, _, after = rest[begin:].partition("\n")
+            kept.append(rest[: min(starts)] if begin == 0 else rest[:begin])
+            rest = after if _ANY_MONEY.search(line) else ""
+        kept.append(rest)
+    return " ".join(" ".join(kept).split())
+
+
 def _beside_payment(flat: str, one: tuple[Decimal, str]) -> bool:
     """The email's one total stands beside the card that paid it, or the word paid."""
     for match in _ANY_MONEY.finditer(flat):
@@ -230,7 +253,14 @@ def _paid_or_ordered(evidence: dict[str, Any], one: tuple[Decimal, str], flat: s
         or _OWED.search(_NEXT_CHARGE.sub("", flat))
     ):
         return None
-    if _beside_payment(flat, one):
+    # A card beside a later charge is how it will be paid, not that it was.
+    ahead = _NEXT_CHARGE.search(flat) or _AHEAD.search(flat)
+    so_far = _without_ahead(evidence["email_body"]) if ahead else flat
+    if _beside_payment(so_far, one) and (
+        not ahead
+        or _SETTLED.search(f"{subject} {so_far}")
+        or _PAID_WORDS.search(f"{subject} {so_far}")
+    ):
         return "receipt"
     if _NEXT_CHARGE.search(flat):
         return None  # Only the next charge is certain.

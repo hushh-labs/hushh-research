@@ -949,3 +949,73 @@ def test_a_refund_that_was_made_is_not_a_refund_asked_for():
 def test_money_the_owner_was_sent_is_not_listed():
     got = _mail("Payment received", "", "Sam\n+$5.00\nPayment received\nDeposited to\nCash balance", sender="Cash App <cash@square.com>")  # fmt: skip
     assert _sum(got)[1] == {"net": [], "counted": 0, "not_counted": 0}
+
+
+def _by_paypal(shop, number, *, at=600):
+    return _mail(f"Receipt from {shop}", "", f"You paid $20.00 USD to {shop}\nOrder number: {number}", sender=PAYPAL, at=at)  # fmt: skip
+
+
+def test_two_shops_at_one_price_in_one_hour_are_two_purchases():
+    oak = _mail("Your receipt from Oak Lane", "Oak Lane", "Order number: OL-88213\nTotal: $20.00\nPaid via PayPal")  # fmt: skip
+    assert _sum(oak)[0] == {"$": "20.00"}
+    _, both = _sum(oak, _by_paypal("Red Leaf", "RL-55190"))
+    assert both["counted"] == 2 and both["not_counted"] == 0
+    assert sum(Decimal(row["amount"]) for row in both["net"]) == 40
+    # The same sale, told by the shop and by the service.
+    assert _sum(oak, _by_paypal("Oak Lane", "OL-88213"))[1]["counted"] == 1
+    assert _sum(oak, _by_paypal("Oak Lane", "PP-70001"))[1]["counted"] == 1
+
+
+def test_refunds_of_two_shops_are_not_one_refund():
+    oak = _mail("Your refund from Oak Lane", "Oak Lane", "Order number: OL-88213\nWe have issued a refund of $20.00.\nPaid via PayPal")  # fmt: skip
+    red = _mail("Your refund from Red Leaf", "Red Leaf", "Order number: RL-55190\nWe have issued a refund of $20.00.\nPaid via PayPal", at=600)  # fmt: skip
+    assert _sum(oak)[0] == {"$": "-20.00"}
+    assert _sum(oak, red)[1]["counted"] == 2
+    assert _sum(oak, {**oak, "id": "again"})[1]["counted"] == 1
+
+
+@pytest.mark.parametrize("subject", ["Your subscription", "Thank you for your purchase"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Your subscription will be charged $20.00 to your Visa on Feb 3.",
+        "Your subscription will be charged\n$20.00 to your Visa on Feb 3.",
+        "Total: $20.00\nYour plan will renew on Feb 3.\nUpcoming charge\nVisa 1111 $20.00",
+    ],
+)
+def test_a_card_named_for_a_later_charge_is_not_a_payment(subject, body):
+    assert _sum(_mail(subject, "Oak Lane", body))[1]["counted"] == 0
+
+
+def test_a_paid_receipt_may_also_name_the_next_charge():
+    for ahead in (
+        "Your subscription will be charged $20.00 to your Visa on Feb 3.",
+        "Your next payment of $20.00 to your Visa is on Feb 3.",
+    ):
+        for body in (f"Amount paid $20.00\nVisa 1111 $20.00\n{ahead}", f"{ahead}\nAmount paid $20.00"):  # fmt: skip
+            assert _sum(_mail("Your receipt", "Oak Lane", body))[0] == {"$": "20.00"}, body
+
+
+@pytest.mark.parametrize(
+    "denied",
+    [
+        "We have not issued a refund of $20.00.",
+        "We haven't issued a refund of $20.00.",
+        "Your refund of $20.00 has not been issued.",
+        "We were unable to process your refund of $20.00.",
+    ],
+)
+def test_a_refund_that_was_denied_changes_nothing(denied):
+    bought = _mail("Your receipt from Oak Lane", "Oak Lane", "Order number: OL-88213\nTotal: $50.00\nVisa 1111 $50.00")  # fmt: skip
+    about = _mail("About your refund", "Oak Lane", denied, at=DAY)
+    made = _mail("Your refund from Oak Lane", "Oak Lane", "We have issued a refund of $20.00.", at=2 * DAY)  # fmt: skip
+    assert _sum(bought, about)[0] == {"$": "50.00"}
+    assert _sum(bought, about, made)[0] == {"$": "30.00"}
+
+
+@pytest.mark.parametrize(
+    "policy", ["cannot be refunded", "can't be refunded", "will not be refunded"]
+)
+def test_a_refund_policy_does_not_hide_a_refund_that_was_made(policy):
+    made = _mail("Your refund from Oak Lane", "Oak Lane", f"We've issued a refund of $20.00. Shipping {policy}.")  # fmt: skip
+    assert _sum(made)[0] == {"$": "-20.00"}

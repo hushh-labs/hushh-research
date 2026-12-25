@@ -108,6 +108,17 @@ _MONEY_BACK = re.compile(
     r"|(?<!be )issued (?:the|a|your) (?:\S+ ){0,3}refund)\b",
     re.I,
 )
+# It says that no money came back. Nothing else in the email outweighs that.
+# What "cannot be refunded", like shipping, is the shop's policy and not about this refund.
+_NO_REFUND = re.compile(
+    r"\b(?!\S+ be refunded)(?:not|never|cannot|unable to|\w+n['’]t)\s+(?:(?:yet|been|be|able|to|currently|actually)\s+){0,4}"
+    r"(?:refund(?:ed)?\b|(?:issued?|processe?d?|approved?|made?|sen[dt]|completed?|grant(?:ed)?)\b"
+    r"[^.\n$€£₹¥]{0,40}\brefund)"
+    r"|\brefund\b(?:[^.\n]|\.\d){0,60}\b(?:not|never|\w+n['’]t)\s+(?:yet\s+)?(?:been\s+)?"
+    r"(?:issued|processed|approved|made|sent|completed?|granted)\b"
+    r"|\bno refund\b",
+    re.I,
+)
 # "If you don't see your refund in 10 days" follows a refund that was made.
 _REFUND_HELP = re.compile(r"\bif you (?:do not|don['’]t|have not|haven['’]t)\b[^\n.]*", re.I)
 # Money that comes back without a purchase of the owner's: from a tax office, or paid to a buyer.
@@ -218,6 +229,8 @@ def _shop(name: str | None) -> str:
 def _refunded(evidence: dict[str, Any]) -> tuple[Decimal, str] | None:
     """The money the email says came back. A bare total may be that of the whole order."""
     text = _REFUND_HELP.sub("", f"{evidence['subject']}\n{evidence['email_body']}")
+    if _NO_REFUND.search(text):
+        return None
     if not _MONEY_BACK.search(text) and (
         _NOT_REFUNDED.search(text) or not (_REFUNDED.search(text) or _REFUND_DONE.search(text))
     ):
@@ -392,11 +405,13 @@ def _same_shop(a: Reading, b: Reading) -> bool:
 
 
 def _same_sale(a: Reading, b: Reading) -> bool:
-    """The shop says which service took the money, and the service tells of the same sum then."""
+    """The shop says a service took the money, and the service tells of the same sum then. Without
+    the shop's name that is a likeness, not a proof."""
     return (
         bool(a.sender) != bool(b.sender)
         and (a.by_service or b.by_service)
         and _near(a, b, _SAME_MOMENT_SECONDS)
+        and not _apart(a, b)
     )
 
 
@@ -433,6 +448,8 @@ def _may_repeat(a: Reading, b: Reading) -> bool:
     if _from_service(a) == _from_service(b):
         return False
     shop = b if _from_service(a) else a
+    if _same_sale(a, b):
+        return True
     return _same_shop(a, b) and _near(a, b) and not shop.by_card
 
 
@@ -447,7 +464,10 @@ def _tells_again(unclear: Reading, known: Reading) -> bool:
     same = replace(unclear, amount=unclear.likely[0], currency=unclear.likely[1])
     # In the same moment, the same sum is the same sale, whatever name the service gives the shop.
     if _same_sale(same, known) or (
-        _from_service(known) and same.sender and _near(same, known, _SAME_MOMENT_SECONDS / 12)
+        _from_service(known)
+        and same.sender
+        and _near(same, known, _SAME_MOMENT_SECONDS / 12)
+        and not _apart(same, known)
     ):
         return True
     again = _from_service(known) or known.kind == "refund"
@@ -465,8 +485,10 @@ def _near(a: Reading, b: Reading, seconds: float = _SAME_PURCHASE_SECONDS) -> bo
 
 def _apart(a: Reading, b: Reading) -> bool:
     """Each names its own order, invoice, receipt or transaction, so they are two."""
-    if (_from_service(a) and b.by_service) or (_from_service(b) and a.by_service):
-        return False
+    # A shop and a payment service number the same sale differently.
+    if (not a.sender and b.by_service) or (not b.sender and a.by_service):
+        if _same_shop(a, b):
+            return False
     theirs = dict(b.numbers)
     return any(theirs.get(kind, value) != value for kind, value in a.numbers)
 
@@ -513,10 +535,7 @@ def _group_payments(readings: list[Reading]) -> tuple[list[list[Reading]], list[
         near = [
             told
             for told in groups
-            if any(
-                _same_sale(reading, other) or (_near(reading, other) and _same_shop(reading, other))
-                for other in told
-            )
+            if any(_near(reading, other) and _same_shop(reading, other) for other in told)
             and not any(_told_apart(reading, o) for o in told)
         ]
         if linked or near:
@@ -540,7 +559,15 @@ def _group_refunds(readings: list[Reading]) -> tuple[list[list[Reading]], list[R
         )
         if again is not None and reading.at - again[-1].at <= _SAME_PURCHASE_SECONDS:
             again.append(reading)
-        elif sale := next((g for g in groups if any(_same_sale(reading, o) for o in g)), None):
+        elif sale := next(
+            (
+                g
+                for g in groups
+                if any(_same_sale(reading, o) and _same_shop(reading, o) for o in g)
+                and not any(_told_apart(reading, o) for o in g)
+            ),
+            None,
+        ):
             sale.append(reading)
         elif again is not None:
             unclear.append(reading)  # Told again much later, or a second refund like the first.
