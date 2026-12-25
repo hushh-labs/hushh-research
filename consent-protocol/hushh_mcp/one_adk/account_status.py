@@ -31,9 +31,7 @@ _WHEN_MISSING = (
     "[[connect: gmail | calendar]]"
 )
 # Load presentation guidance only on demand. A named area needs no day-wide read.
-_GUIDE_WITH_A_DAY = (
-    "\n\nAsked how to help: load skill 'how-to-help'. For a day brief only, use read_my_day."
-)
+_GUIDE_WITH_A_DAY = "\n\nAsked how to help: load skill 'how-to-help'; day brief: read_my_day."
 # With neither calendar nor mail there is nothing to read, so a tool would only add a wait to
 # what is often a new owner's first question.
 _GUIDE_WITHOUT_A_DAY = (

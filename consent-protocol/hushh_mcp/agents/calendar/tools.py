@@ -2662,7 +2662,7 @@ async def propose_calendar_event(
     repeat_until (inclusive date, max 52); ask for missing bounds. reminder_minutes:
     up to five popups, 0-40320 minutes before.
 
-    Pass every requested name verbatim in attendee_names together, even before timing.
+    Pass requested names verbatim in attendee_names (checks connections, even before timing).
     Never ask for email first, guess or drop guests. Keep them across time changes.
     attendees: owner-confirmed Name <address>. removed_guests only on explicit removal;
     new_meeting=true only for a separate meeting. Personal blocks need no guest.
