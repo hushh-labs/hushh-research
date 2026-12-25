@@ -166,7 +166,7 @@ class TestLoadServiceAccountJson:
             }
         )
         result = _load_service_account_json(raw)
-        assert result["token_uri"] == "https://oauth2.googleapis.com/token"  # noqa: S105
+        assert result["token_uri"] == "https://oauth2.googleapis.com/token"
 
     def test_escaped_newlines_in_private_key_resolved(self):
         raw = json.dumps(

@@ -17,7 +17,7 @@ from tests.test_byoc_setup_job_azure_admission_postgres import (
     SUB,
     TENANT,
     psycopg2,
-)  # noqa: F401 - shared temporary PostgreSQL fixture and availability marker
+)  # shared temporary PostgreSQL fixture and availability marker
 from tests.test_byoc_setup_job_azure_admission_postgres import pg as pg
 from tests.test_byoc_setup_job_azure_admission_postgres import pytestmark as pg_availability
 

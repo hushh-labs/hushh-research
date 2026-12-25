@@ -195,7 +195,7 @@ printf 'OWNER_FEED_ED25519_PRIVATE_KEY=%s\\n' "${{dev_owner_feed_private_secret}
 printf 'OWNER_FEED_ED25519_PUBLIC_KEYS=%s\\n' "${{dev_owner_feed_public_keys_secret}}"
 """
     proc = subprocess.run(  # noqa: S603 - repository-owned bash guard verification
-        ["bash", "-c", harness],  # noqa: S607
+        ["bash", "-c", harness],
         text=True,
         capture_output=True,
         check=check,

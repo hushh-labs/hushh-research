@@ -17,7 +17,7 @@ from hushh_mcp.services.location_command_continuation import (
     pause_remaining_command,
     renew_remaining_command,
 )
-from tests.services.test_location_command_postgres import (  # noqa: F401 — shared isolated schema fixture
+from tests.services.test_location_command_postgres import (  # shared isolated schema fixture
     db as db,
 )
 from tests.services.test_location_command_postgres import (

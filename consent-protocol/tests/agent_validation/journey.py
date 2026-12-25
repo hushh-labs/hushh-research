@@ -160,7 +160,7 @@ def generate(
     real agent at runtime. Every tool present gets exercised before any tool is
     repeated, so coverage is a property of the generator rather than a hope.
     """
-    # noqa S311: this picks test data, not key material. A seeded generator is a
+
     # REQUIREMENT here -- a failing run has to be reproducible from its seed
     # alone, and `secrets` is unseedable by design, so the "secure" alternative
     # would make every generative failure impossible to reproduce.

@@ -1,7 +1,5 @@
 """Synthetic HTTP only: no Google account, grant, credential or real Drive file is used."""
 
-# ruff: noqa: S106
-
 import json
 
 import httpx

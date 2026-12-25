@@ -223,7 +223,7 @@ def _run_personal_agent_block(deploy_env: str) -> list[str]:
         "}\n"
     )
     result = subprocess.run(  # noqa: S603 - fixed argv, no shell=True, test-local input
-        [_find_bash(), "-c", preamble + slice_ + '\nprintf "%s\\n" "${env_vars[@]}"'],  # noqa: S607
+        [_find_bash(), "-c", preamble + slice_ + '\nprintf "%s\\n" "${env_vars[@]}"'],
         text=True,
         capture_output=True,
         check=True,
@@ -335,7 +335,7 @@ def _resolve_runtime_environment(deploy_env: str, runtime_env: str = "uat") -> s
         "${_DEPLOY_ENV}", deploy_env
     )
     return subprocess.run(  # noqa: S603
-        [_find_bash(), "-c", slice_ + '\nprintf "%s" "${runtime_environment}"'],  # noqa: S607
+        [_find_bash(), "-c", slice_ + '\nprintf "%s" "${runtime_environment}"'],
         text=True,
         capture_output=True,
         check=True,

@@ -306,7 +306,7 @@ def _run_personal_agent_block(deploy_env: str) -> dict[str, str]:
         "append_optional_secret() { :; }\n"
     )
     result = subprocess.run(  # noqa: S603 - fixed argv, no shell=True, test-local input
-        ["bash", "-c", preamble + slice_ + '\nprintf "%s\\n" "${env_vars[@]}"'],  # noqa: S607
+        ["bash", "-c", preamble + slice_ + '\nprintf "%s\\n" "${env_vars[@]}"'],
         text=True,
         capture_output=True,
         check=True,

@@ -166,7 +166,6 @@ def test_the_key_is_mirrored_from_the_project_that_owns_it(monkeypatch):
         target_project="hushh-pda-uat",
         target_secret="NWS_NEARBY_API_KEY",  # noqa: S106
         source_project="hushh-tech-prod",
-        # noqa comment: this is a secret *name*, not a credential value.
         source_secret="nws-nearby-api-key",  # noqa: S106
     )
 

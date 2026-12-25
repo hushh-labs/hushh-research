@@ -1460,7 +1460,7 @@ class ExistingPodFleet:
         before = str((await self.info(pod_url)).get("revision") or "")
         epoch = str(int(time.time()))
         await asyncio.to_thread(
-            subprocess.run,  # noqa: S603 - fixed argv, operator-supplied identifiers only
+            subprocess.run,  # fixed argv, operator-supplied identifiers only
             [
                 "gcloud",
                 "run",
@@ -2231,7 +2231,7 @@ def write_receipt(
 ) -> dict[str, Any]:
     """The revision-bound evidence record. Counts, hashes and words; never content."""
     repo_root = Path(repo_root)
-    revision = subprocess.run(  # noqa: S603 - fixed argv
+    revision = subprocess.run(  # fixed argv
         ["git", "rev-parse", "HEAD"], cwd=repo_root, capture_output=True, text=True, check=True
     ).stdout.strip()
     hashes = {

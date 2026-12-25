@@ -116,7 +116,7 @@ async def claim_verified_phone(
     # Phone-verify seam: provisioning and the resume run in the background, never in the claim.
     try:
         self.schedule_provision_personal_agent(normalized_user_id, normalized_phone_number)
-    except Exception:  # noqa: S110 -- provisioning kickoff must never break phone verify
+    except Exception:  # provisioning kickoff must never break phone verify
         pass
     self._schedule_phone_resume(normalized_user_id, normalized_phone_number)
     await self._sync_referral_qualification_best_effort(normalized_user_id)

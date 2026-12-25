@@ -28,17 +28,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.adk_bridge.contract import (  # noqa: E402
+from hushh_mcp.adk_bridge.contract import (
     A2AAuthorityContext,
     supplies_exact_authority,
 )
-from hushh_mcp.one_adk.specialist_availability import (  # noqa: E402
+from hushh_mcp.one_adk.specialist_availability import (
     _AUTHORITY_INGRESS_ONLY,
     resolve_specialist_availability,
 )
 
 USER = "HA1AVAIL0000001"
-TOKEN = "consent-token-stub"  # noqa: S105 - a placeholder, never validated here
+TOKEN = "consent-token-stub"  # a placeholder, never validated here
 
 
 def _availability(agent_id: str, **kw):

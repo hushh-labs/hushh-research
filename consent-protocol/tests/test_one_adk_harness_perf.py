@@ -1611,7 +1611,7 @@ async def test_pod_chat_context_and_app_handle_fenced_pod_session_refused(monkey
 
     # Import pod_server in an isolated interpreter so its module-level
     # HUSSH_POD_MODE=1 default never leaks into hub tests in this worker.
-    probe = subprocess.run(  # noqa: S603
+    probe = subprocess.run(
         [
             sys.executable,
             "-c",

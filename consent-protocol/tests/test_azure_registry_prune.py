@@ -40,7 +40,7 @@ _APP_ID = (
 )
 _OCI = "application/vnd.oci.image.manifest.v1+json"
 _INDEX = "application/vnd.oci.image.index.v1+json"
-_TOKEN = "person-arm-token-for-tests"  # noqa: S105 - no service exists to authenticate to
+_TOKEN = "person-arm-token-for-tests"  # no service exists to authenticate to
 _TENANT = "11111111-1111-1111-1111-111111111111"
 
 

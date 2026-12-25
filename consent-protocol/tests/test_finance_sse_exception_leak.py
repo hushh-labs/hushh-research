@@ -83,7 +83,7 @@ def test_optimize_stream_failed_frame_has_opaque_message():
     """The OPTIMIZE_STREAM_FAILED frame built by CanonicalSSEStream must not
     carry exception text -- verifies the fixed payload at runtime."""
     stream = CanonicalSSEStream("portfolio_optimize")
-    leaked_text = "db password: hunter2"  # noqa: S105
+    leaked_text = "db password: hunter2"
 
     # Simulate what the fixed exception handler does: use a static message.
     frame = stream.event(
@@ -104,7 +104,7 @@ def test_optimize_stream_failed_frame_has_opaque_message():
 def test_analyze_stream_failed_frame_has_opaque_message():
     """The ANALYZE_STREAM_FAILED frame must not carry exception text."""
     stream = CanonicalSSEStream("stock_analyze")
-    leaked_text = "internal db error: connection reset by peer"  # noqa: S105
+    leaked_text = "internal db error: connection reset by peer"
 
     frame = stream.event(
         "error",

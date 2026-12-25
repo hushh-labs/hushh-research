@@ -288,7 +288,7 @@ async def test_a_slow_google_is_not_reported_as_a_missing_permission(
             await call
         assert caught.value.code == (expected or permission_code)
         assert caught.value.status_code == status
-        if token_code == "NEEDS_REAUTH":  # noqa: S105 - a status code, not a credential
+        if token_code == "NEEDS_REAUTH":
             assert "Reconnect Gmail" in caught.value.message
         else:
             assert "Nothing was changed" in caught.value.message

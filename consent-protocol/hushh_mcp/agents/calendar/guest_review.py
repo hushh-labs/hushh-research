@@ -1097,7 +1097,7 @@ class Review(NamedTuple):
     separate: tuple[str, ...] = ()
 
 
-async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision, kept together
+async def review_guests(  # noqa: C901 - one ordered decision, kept together
     context: Any,
     *,
     user_id: str,

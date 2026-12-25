@@ -107,7 +107,7 @@ class _Handoff:
 
 @pytest.fixture
 def repair(azure_arm):  # noqa: F811 -- canonical fixture
-    arm = azure_arm  # noqa: F811 -- canonical fixture
+    arm = azure_arm  # canonical fixture
     backend = _backend(arm)
     app = arm.resources[backend.app_id]
     metadata = backend.verified_handle(_HUSHH_ID, backend.observe_sync()).backend_metadata

@@ -443,7 +443,7 @@ async def run_dry_run(tmp_root: Path) -> dict[str, Any]:
 
 def _source_commit() -> str:
     try:
-        out = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        out = subprocess.run(  # fixed argv, no shell
             ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, timeout=10
         )
         return out.stdout.strip() if out.returncode == 0 else "unknown"

@@ -56,7 +56,7 @@ def test_files_queue_is_scoped_and_does_not_replace_runtime_identity(monkeypatch
     plan = backend.render_bootstrap_plan(spec)
     calls = UserGcpBootstrap(
         project="owner-project", region="us-central1", token="test"
-    ).plan_calls(plan)  # noqa: S106 - inert fake credential
+    ).plan_calls(plan)  # inert fake credential
     steps = {call["step"]: call for call in calls}
     runtime = next(item for item in plan["resources"] if item["type"] == "cloud_run_service")[
         "service_account"

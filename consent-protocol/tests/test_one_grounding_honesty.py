@@ -20,7 +20,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.one_adk.agent_tree import (  # noqa: E402
+from hushh_mcp.one_adk.agent_tree import (
     STATE_GROUNDING_REASON,
     STATE_PKM_CONTEXT,
     _finance_runtime_instruction,

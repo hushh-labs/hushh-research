@@ -25,7 +25,7 @@ from fastapi.testclient import TestClient
 # Minimal app fixture that mounts only the routes under test.
 # Avoid importing the full app so the test stays hermetic.
 
-_POISON_SECRET = "postgresql://admin:hunter2@db.internal:5432/hushh"  # noqa: S105
+_POISON_SECRET = "postgresql://admin:hunter2@db.internal:5432/hushh"
 """A fake internal connection string that must never appear in HTTP responses."""
 
 _SQL_POISON = 'ERROR:  relation "users" does not exist'

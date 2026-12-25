@@ -37,15 +37,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 pytest.importorskip("google.adk.memory.base_memory_service")
 
-from hushh_mcp.one_adk import memory_review as review_mod  # noqa: E402
-from hushh_mcp.one_adk.memory_review import MemoryReviewPolicy, run_memory_review  # noqa: E402
-from hushh_mcp.one_adk.memory_review_tools import (  # noqa: E402
+from hushh_mcp.one_adk import memory_review as review_mod
+from hushh_mcp.one_adk.memory_review import MemoryReviewPolicy, run_memory_review
+from hushh_mcp.one_adk.memory_review_tools import (
     NOTHING_TO_SAVE,
     MemoryReviewSink,
     build_review_tools,
 )
-from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog  # noqa: E402
-from hushh_mcp.services.pod_memory_service import build_pod_memory_service  # noqa: E402
+from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+from hushh_mcp.services.pod_memory_service import build_pod_memory_service
 
 OWNER = "HA1REVIEW0000001"
 KEY = b"\x31" * 32
