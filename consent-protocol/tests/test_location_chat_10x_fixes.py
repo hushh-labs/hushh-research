@@ -540,7 +540,7 @@ def test_private_check_in_terms_and_sibling_static_pin_split_block_nearby_check_
     assert location_chat_proposal.location_chat_proposal_from_result(split_blocked) is None
     assert any(
         "location_chat.private_checkin_rejected" in rec.message
-        and "reason=sibling_private_static_pin" in rec.message
+        and "reason=sibling_private_share" in rec.message
         for rec in caplog.records
     )
     # Sibling share_live still succeeds and keeps skip_summarization=False even if complete_turn=True.
