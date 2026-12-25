@@ -508,6 +508,49 @@ def test_dark_stage_503_requires_exact_raw_delta_and_reviewed_pin(
     assert not eligible(
         [*v201, {"metadata": {"labels": {"account-deletion-contract": "v200"}}}], base, target
     )
+    empty_boundary_keys = (
+        "restoration_validation_run",
+        "restoration_activation_run_id",
+        "restoration_activation_attempt",
+        "emergency_source_ref",
+    )
+    omitted_empty_inputs = {
+        key: value for key, value in inputs.items() if key not in empty_boundary_keys
+    }
+    github_actions_serialized_inputs = {
+        **omitted_empty_inputs,
+        "frontend_auth_domain_refresh": False,
+        "main_approval_sha": "3" * 40,
+        "run_predeploy_backup_job": "false",
+        "enable_one_email_kyc": "false",
+        "backend_image_source": "build-from-source",
+        "phone_rollback_sha": "1" * 40,
+        "phone_rollback_qualification": "main",
+        "nearby_check_in_cohort": "all",
+    }
+    for omitted_payload in (omitted_empty_inputs, github_actions_serialized_inputs):
+        monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps(omitted_payload))
+        assert eligible(v201, base, target)
+    monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps(github_actions_serialized_inputs))
+    monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-503"])
+    decision.main()
+    assert capsys.readouterr().out.splitlines() == ["unfenced_candidate"]
+    for key in omitted_empty_inputs:
+        monkeypatch.setenv(
+            "DARK_DISPATCH_INPUTS",
+            json.dumps({k: v for k, v in omitted_empty_inputs.items() if k != key}),
+        )
+        assert not eligible(v201, base, target)
+    for key in empty_boundary_keys:
+        for invalid_value in ("changed", None):
+            monkeypatch.setenv(
+                "DARK_DISPATCH_INPUTS",
+                json.dumps({**github_actions_serialized_inputs, key: invalid_value}),
+            )
+            assert not eligible(v201, base, target)
+            monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-503"])
+            decision.main()
+            assert capsys.readouterr().out.splitlines() == ["fence_required"]
     for key in inputs:
         monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps({**inputs, key: "changed"}))
         assert not eligible(v201, base, target)
