@@ -392,10 +392,13 @@ describe("Files settings and local navigation", () => {
     render(<FilesWorkspace initialFolder="personal-wiki" />);
     await screen.findByTestId("files-personal-wiki-view");
     expect(unwindBackLayer("/one/files")).toBe(false);
-    // Opened by hand from Files, Back returns there.
-    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
-    await waitFor(() => expect(screen.queryByTestId("files-personal-wiki-view")).toBeNull());
-    fireEvent.click(screen.getByRole("tab", { name: "Personal wiki" }));
+    // Opened as the wiki, there is no Files / Personal wiki switch to step through.
+    expect(screen.queryByTestId("files-section-switcher")).toBeNull();
+  });
+
+  it("returns to the Files list when Back leaves a wiki opened by hand", async () => {
+    render(<FilesWorkspace />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Personal wiki" }));
     await screen.findByTestId("files-personal-wiki-view");
     act(() => expect(unwindBackLayer("/one/files")).toBe(true));
     await waitFor(() => expect(screen.queryByTestId("files-personal-wiki-view")).toBeNull());
