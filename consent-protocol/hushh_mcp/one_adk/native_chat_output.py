@@ -1627,9 +1627,62 @@ _DURABLE_HISTORY_POST_TOOLS = frozenset(
         "read_portfolio_context",
         "read_portfolio_snapshot",
         "run_portfolio_optimizer",
+        "get_cached_stock_verdict",
+        "get_stock_verdict",
+        "run_stock_debate",
+        "get_market_quotes",
+        "get_market_movers",
+        "search_verified_advisors",
+        "list_verified_advisors",
         "record_compact_activity_receipt",
     }
 )
+
+
+def _public_quote_row_for_history(row: Any) -> dict[str, Any] | None:
+    if not isinstance(row, dict):
+        return None
+    ticker = str(row.get("ticker") or "").strip().upper()[:16]
+    if not ticker:
+        return None
+    return {
+        "ticker": ticker,
+        "name": row.get("name"),
+        "price": row.get("price"),
+        "change_percent_today": row.get("change_percent_today"),
+        "as_of": row.get("as_of"),
+        "currency": row.get("currency"),
+        "source": row.get("source"),
+        "is_stale": bool(row.get("is_stale")),
+    }
+
+
+def _public_advisor_row_for_history(adv: Any) -> dict[str, Any] | None:
+    if not isinstance(adv, dict):
+        return None
+    name = str(adv.get("name") or adv.get("displayName") or "").strip()
+    if not name:
+        return None
+    raw_specs = adv.get("specialties") or adv.get("services_offered")
+    specs = (
+        [str(s).strip()[:48] for s in raw_specs if str(s or "").strip()][:4]
+        if isinstance(raw_specs, list)
+        else []
+    )
+    raw_fee = adv.get("fee_structure") or adv.get("feeStructure")
+    if isinstance(raw_fee, list):
+        fee_val: Any = [str(x).strip()[:48] for x in raw_fee if str(x or "").strip()][:4]
+    else:
+        fee_val = str(raw_fee or "").strip()[:80]
+    return {
+        "name": name[:80],
+        "firm": str(adv.get("firm") or "").strip()[:80],
+        "specialties": specs,
+        "crd": str(adv.get("crd") or adv.get("crdNumber") or adv.get("crd_number") or "").strip()[
+            :24
+        ],
+        "fee_structure": fee_val,
+    }
 
 
 def _mail_surfaces(result: Any) -> list[dict[str, Any]]:
@@ -1680,6 +1733,8 @@ def project_durable_post_tool_a2ui_surfaces(
 
     Never retains email subjects, calendar titles, browser URLs, account emails, or draft bodies;
     those travel over the live encrypted SSE turn and hydrate from the client's unlocked vault.
+    Public market quotes, public stock research previews (with vault holding stripped for local
+    hydration), and public SEC/FINRA advisor directory rows are preserved so reload matches live UI.
     """
     if tool_name not in _DURABLE_HISTORY_POST_TOOLS:
         return []
@@ -1749,6 +1804,119 @@ def project_durable_post_tool_a2ui_surfaces(
                 "observation_date": str(raw_opt_meta.get("observation_date") or "") or None,
             }
         return _enriched_tool_a2ui_surfaces(tool_name, redacted_portfolio)
+    if tool_name == "get_market_quotes":
+        if payload.get("content_redacted") is True:
+            return []
+        raw_quotes = payload.get("quotes")
+        public_quotes = (
+            [
+                row
+                for item in raw_quotes[:10]
+                if (row := _public_quote_row_for_history(item)) is not None
+            ]
+            if isinstance(raw_quotes, list)
+            else []
+        )
+        raw_unavail = payload.get("unavailable")
+        public_unavail = (
+            [str(sym).strip().upper()[:16] for sym in raw_unavail[:6] if str(sym or "").strip()]
+            if isinstance(raw_unavail, list)
+            else None
+        )
+        return _enriched_tool_a2ui_surfaces(
+            tool_name,
+            {
+                "status": payload.get("status"),
+                "quotes": public_quotes,
+                **({"unavailable": public_unavail} if public_unavail else {}),
+            },
+        )
+    if tool_name == "get_market_movers":
+        if payload.get("content_redacted") is True:
+            return []
+        public_movers: dict[str, Any] = {
+            "status": payload.get("status"),
+            "view": payload.get("view"),
+            "session_label": payload.get("session_label"),
+        }
+        for bucket in ("gainers", "losers", "active"):
+            raw_bucket = payload.get(bucket)
+            if isinstance(raw_bucket, list):
+                public_movers[bucket] = [
+                    row
+                    for item in raw_bucket[:10]
+                    if (row := _public_quote_row_for_history(item)) is not None
+                ]
+        return _enriched_tool_a2ui_surfaces(tool_name, public_movers)
+    if tool_name in {"get_cached_stock_verdict", "get_stock_verdict", "run_stock_debate"}:
+        if payload.get("content_redacted") is True:
+            return []
+        raw_quote = payload.get("quote")
+        raw_screening = payload.get("screening")
+        raw_prelim = payload.get("preliminary_decision")
+        public_verdict: dict[str, Any] = {
+            "status": payload.get("status"),
+            "ticker": payload.get("ticker"),
+            "company_name": payload.get("company_name"),
+            "decision": payload.get("decision"),
+            "verdict": payload.get("verdict"),
+            "conviction": payload.get("conviction"),
+            "price": payload.get("price"),
+            "change_percent_today": payload.get("change_percent_today"),
+            "as_of": payload.get("as_of"),
+            "currency": payload.get("currency"),
+            "artifact_version": payload.get("artifact_version"),
+            "artifact_id": payload.get("artifact_id"),
+            "summary": payload.get("summary"),
+            "pillars": payload.get("pillars"),
+        }
+        if isinstance(raw_quote, dict):
+            public_verdict["quote"] = {
+                "name": raw_quote.get("name"),
+                "price": raw_quote.get("price"),
+                "change_percent_today": raw_quote.get("change_percent_today"),
+                "as_of": raw_quote.get("as_of"),
+                "currency": raw_quote.get("currency"),
+                "is_stale": bool(raw_quote.get("is_stale")),
+            }
+        if isinstance(raw_screening, dict):
+            public_verdict["screening"] = {
+                "tier": raw_screening.get("tier"),
+                "recommendation_bias": raw_screening.get("recommendation_bias"),
+                "quality_verdict": raw_screening.get("quality_verdict"),
+                "company_name": raw_screening.get("company_name"),
+                "is_investable": bool(raw_screening.get("is_investable")),
+                "is_avoid": bool(raw_screening.get("is_avoid")),
+            }
+        if isinstance(raw_prelim, dict):
+            public_verdict["preliminary_decision"] = {
+                "stance": raw_prelim.get("stance"),
+                "pullback_entry_price": raw_prelim.get("pullback_entry_price"),
+            }
+        return _enriched_tool_a2ui_surfaces(tool_name, public_verdict)
+    if tool_name in {"search_verified_advisors", "list_verified_advisors"}:
+        if payload.get("content_redacted") is True:
+            return []
+        raw_advisors = payload.get("advisors")
+        public_advisors = (
+            [
+                row
+                for item in raw_advisors[:12]
+                if (row := _public_advisor_row_for_history(item)) is not None
+            ]
+            if isinstance(raw_advisors, list)
+            else []
+        )
+        return _enriched_tool_a2ui_surfaces(
+            tool_name,
+            {
+                "status": payload.get("status"),
+                "count": int(payload.get("count") or len(public_advisors)),
+                "share_ready": bool(payload.get("share_ready")),
+                "query": "",
+                "advisors": public_advisors,
+            },
+        )
     if tool_name == "get_my_location":
         return _enriched_tool_a2ui_surfaces(tool_name, {"status": payload.get("status")})
     if tool_name == "record_compact_activity_receipt":

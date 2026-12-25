@@ -1,27 +1,26 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Calendar, ChevronDown, ChevronRight, CameraIcon, FileText, Mail, Search, Users, X } from "@/components/icons";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
+import { useMemo, useState, type ReactNode } from "react";
+import { Calendar, ChevronRight, CameraIcon, Download, ExternalLink, FileText, Search, X } from "@/components/icons";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
-import { insightAttendees, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
+import { calendarHusshPerson } from "@/lib/calendar/calendar-hussh-people";
+import { insightAttendees, organiserAddress, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import {
-  firstName, noun, savedLabel, seriesCadence, upperMeridiem, zoneAbbreviation, type MeetingAction, type PastRow, type WeekSummary,
+  firstName, noun, savedLabel, upperMeridiem, zoneAbbreviation, type PastRow, type WeekSummary,
 } from "@/lib/calendar/calendar-insights-library-model";
 import { compactRange } from "@/lib/calendar/calendar-invitation-model";
-import type { WorkspaceFollowup } from "@/lib/calendar/calendar-schedule-reads";
-import type { ScheduleTaskActions } from "@/lib/calendar/use-schedule-tasks";
+import { meetingLinks, type MeetingLink } from "@/lib/calendar/calendar-meeting-links";
 import { eventInterval, weekDays } from "@/lib/calendar/calendar-schedule-model";
+import { useGuestPeople } from "@/lib/calendar/use-guest-people";
+import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
 import { CalendarDateDialog } from "./calendar-date-dialog";
 import { CalendarMeetingFiles } from "./calendar-meeting-files";
-import { followupEvidence, followupTaskId } from "./calendar-meeting-notes";
-import { useMeetingNotes } from "./use-meeting-notes";
-import type { CalendarRequiredConnector } from "./calendar-connector-required-dialog";
+import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import palette from "./calendar-insights-palette.module.css";
 import styles from "./calendar-insights-sheets.module.css";
 
@@ -72,8 +71,8 @@ function PastMeetingDeskIllustration() {
 }
 
 /**
- * One frame for every Insights detail: a centred dialog on every screen size. It closes the same way
- * everywhere and keeps focus inside until closed.
+ * One frame for every Insights detail: a centred dialog on every screen size, phones included.
+ * Its height stops short of the notch and the home bar.
  */
 export function InsightsFrame({ title, onClose, plain, library, illustratedHeader = false, canvas = "canvas", children }: {
   title: string; onClose: () => void;
@@ -97,8 +96,23 @@ export function InsightsFrame({ title, onClose, plain, library, illustratedHeade
     <div className={styles.body}>{children}</div>
   </div>;
   return <Dialog modal open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent showCloseButton={false} srDescription={title} className={library ? "sm:max-w-[720px] max-h-[92dvh] gap-0 overflow-hidden rounded-[18px] p-0" : "sm:max-w-[460px] max-h-[min(86dvh,760px)] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl"}>{body}</DialogContent>
+    <DialogContent showCloseButton={false} srDescription={title} className={library
+      ? "max-h-[min(92dvh,calc(100dvh-2rem-var(--app-safe-area-top-effective,0px)-env(safe-area-inset-bottom,0px)))] gap-0 overflow-hidden rounded-[18px] p-0 sm:max-w-[720px]"
+      : "max-h-[min(86dvh,760px,calc(100dvh-2rem-var(--app-safe-area-top-effective,0px)-env(safe-area-inset-bottom,0px)))] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl sm:max-w-[460px]"}>{body}</DialogContent>
   </Dialog>;
+}
+
+/** Which address a new email goes from, when Mail is not connected for the meeting's own account. */
+export function SenderSheet({ own, boxes, onPick, onConnect, onClose }: {
+  own: string; boxes: readonly FollowupMailbox[];
+  onPick: (box: FollowupMailbox) => void; onConnect: () => void; onClose: () => void;
+}) {
+  return <InsightsFrame title="Send from" onClose={onClose}>
+    <p className={styles.rowMeta}>{own ? `Mail isn’t connected for ${own}, this meeting’s account.` : "Choose the address to send from."}</p>
+    <div className={styles.senders}>{boxes.map(box => <MorphyButton key={box.connection} type="button" variant="none" effect="fade" size="compact"
+      className={`${styles.pill} ${styles.soft}`} onClick={() => onPick(box)}>{box.address}</MorphyButton>)}</div>
+    <button type="button" className={styles.emailRow} onClick={onConnect}>Connect another account</button>
+  </InsightsFrame>;
 }
 
 /** A search field in the sheet's own look: a soft fill that turns white and rings blue on focus. */
@@ -129,7 +143,7 @@ export function LibrarySheet({ kind, rows, checking, today, zone, missingDrive, 
   const week = weekDays(today);
   const period = rows.length && rows.every(row => week.includes(row.day)) ? "This week" : "All dates";
   const shown = rows.filter(({ event, day: date }) => (!day || date === day) && (!text ||
-    [event.title, event.outcome, event.calendar_name, dateText(date), ...insightAttendees(event).map(person => person.label)]
+    [event.title, event.calendar_name, dateText(date), ...insightAttendees(event).map(person => person.label)]
       .join(" ").toLocaleLowerCase().includes(text)));
   if (sort === "oldest") shown.reverse();
   return <InsightsFrame library title={kind === "notes" ? "Notes" : "Recordings"} onClose={onClose}>
@@ -148,23 +162,28 @@ export function LibrarySheet({ kind, rows, checking, today, zone, missingDrive, 
         const interval = eventInterval(row.event);
         const guests = insightAttendees(row.event);
         const names = guests.slice(0, 2).map(person => firstName(person.label)).join(", ") + (guests.length > 2 ? ` +${guests.length - 2}` : "");
-        return <li key={row.key}>
-          <button type="button" className={styles.libraryRow} onClick={() => onOpen(row, kind)}>
-            <span className={styles.rowCopy}>
-              <span className={styles.rowTitle}>{[row.event.title, dateText(row.day), row.event.outcome?.split(/[.:\n]/)[0]?.slice(0, 48)].filter(Boolean).join(" · ")}</span>
-              <span className={styles.rowMeta}>{[interval ? upperMeridiem(compactRange(interval, zone)) : "All day", names, row.event.calendar_name || row.event.account_email].filter(Boolean).join(" · ")}</span>
-              <span className={styles.libraryFiles}>
-                {row.files.includes("recording") ? <><CameraIcon size={14} aria-hidden />Recording</> : null}
-                {row.files.includes("notes") || row.event.outcome ? <><FileText size={14} aria-hidden />Notes</> : null}
-              </span>
+        // A file Google attached to the meeting opens straight away in a new tab.
+        const link = meetingLinks(row.event, row.event.account_email).find(item => item.kind === (kind === "notes" ? "notes" : "recording"));
+        const copy = <>
+          <span className={styles.rowCopy}>
+            <span className={styles.rowTitle}>{row.event.title}</span>
+            <span className={styles.rowMeta}>{[dateText(row.day), interval ? upperMeridiem(compactRange(interval, zone)) : "All day", names].filter(Boolean).join(" · ")}</span>
+            <span className={styles.libraryFiles}>
+              {row.files.includes("recording") ? <><CameraIcon size={14} aria-hidden />Recording</> : null}
+              {row.files.includes("notes") ? <><FileText size={14} aria-hidden />Notes</> : null}
             </span>
-            <ChevronRight size={18} aria-hidden />
-          </button>
+          </span>
+          {link ? <ExternalLink size={18} aria-hidden /> : <ChevronRight size={18} aria-hidden />}
+        </>;
+        return <li key={row.key} className={styles.libraryItem}>
+          {link ? <a className={styles.libraryRow} href={link.open} target="_blank" rel="noopener noreferrer">{copy}</a>
+            : <button type="button" className={styles.libraryRow} onClick={() => onOpen(row, kind)}>{copy}</button>}
+          {link?.download ? <a className={styles.libraryDownload} href={link.download} target="_blank" rel="noopener noreferrer" aria-label={`Download ${link.title} from ${row.event.title}`}><Download size={18} aria-hidden /></a> : null}
         </li>;
       })}
     </ul> : <p className={styles.empty} role="status">
-      {checking ? "Checking your meetings…" : rows.length ? "Nothing matches that search."
-        : kind === "notes" ? "Notes from your meetings, and the outcomes you save, appear here." : "Recordings shared with the selected account appear here."}
+      {checking ? "Checking your meetings… A large calendar can take a moment." : rows.length ? "Nothing matches that search."
+        : kind === "notes" ? "Notes from your meetings appear here." : "Recordings from your meetings appear here."}
     </p>}
   </InsightsFrame>;
 }
@@ -204,152 +223,74 @@ export function WeekSheet({ week, days, scope, zone, now, onClose }: {
   </InsightsFrame>;
 }
 
-/** Follow-ups: the steps your meetings left, with the Mail follow-ups view one step away when Mail is already connected. */
-export function FollowupsSheet({ waiting, onViewRequest, actions, titles, checking, emailAvailable, busy, onMarkDone, onOpenEmail, onClose }: {
-  waiting: boolean; onViewRequest: (id: string) => void;
-  actions: MeetingAction[]; titles: ReadonlyMap<string, string>; checking: boolean; emailAvailable: boolean; busy: string | null;
-  onMarkDone: (id: string) => void; onOpenEmail: () => void; onClose: () => void;
-}) {
-  return <InsightsFrame title={waiting ? "Waiting on others" : "Follow-ups"} onClose={onClose}>
-    {actions.length ? <ul className={styles.followups}>{actions.map(action => <li key={action.id}>
-      <span className={styles.rowCopy}>
-        <span className={styles.rowTitle}>{action.title}</span>
-        <span className={styles.rowMeta}>{titles.get(action.id) ?? "Meeting"}{action.due ? ` · Due ${dateText(action.due)}` : ""}</span>
-      </span>
-      <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.soft}`} disabled={busy === action.id} onClick={() => action.mail ? onViewRequest(action.id) : onMarkDone(action.id)}>{action.mail ? "View request" : "Mark done"}</MorphyButton>
-    </li>)}</ul> : <p className={styles.empty} role="status">{checking ? "Checking your follow-ups…" : "Nothing open. When a meeting leaves you a next step, it shows here."}</p>}
-    {emailAvailable ? <button type="button" className={styles.emailRow} onClick={onOpenEmail}><Mail aria-hidden size={18} strokeWidth={1.75} />Follow-ups from email</button> : null}
-  </InsightsFrame>;
+const REPLY: Record<string, string> = { accepted: "Accepted", declined: "Declined", tentative: "Maybe" };
+
+/** The other people invited, with what each answered. Rooms and the owner are not guests. */
+function meetingGuests(event: InsightEvent) {
+  const organizer = event.organizer?.email?.trim().toLowerCase();
+  return insightAttendees(event).map(guest => {
+    const answer = event.attendees?.find(person => person.email?.trim().toLowerCase() === guest.key)?.response_status;
+    return { ...guest, reply: REPLY[answer ?? ""] ?? "No reply", organizer: guest.key === organizer };
+  });
 }
 
-type Entry = { row: PastRow; steps: MeetingAction[] };
+/** One file Google attached to the meeting: opens in a new tab, and downloads where Google allows it. */
+function MeetingFileCard({ link }: { link: MeetingLink }) {
+  return <li className={styles.fileCard}>
+    <span className={styles.fileIcon} data-kind={link.kind} aria-hidden="true">
+      {link.kind === "recording" ? <CameraIcon size={18} strokeWidth={1.75} /> : <FileText size={18} strokeWidth={1.75} />}
+    </span>
+    <span className={styles.rowCopy}>
+      <span className={styles.rowTitle}>{link.title}</span>
+      <span className={styles.rowMeta}>{link.kind === "recording" ? "Recording" : "Notes"}</span>
+    </span>
+    <span className={styles.fileActions}>
+      <a className={styles.fileLink} href={link.open} target="_blank" rel="noopener noreferrer" aria-label={`Open ${link.title}`}><ExternalLink aria-hidden size={16} strokeWidth={2} />Open</a>
+      {link.download ? <a className={styles.fileLink} href={link.download} target="_blank" rel="noopener noreferrer" aria-label={`Download ${link.title}`}><Download aria-hidden size={16} strokeWidth={2} />Download</a> : null}
+    </span>
+  </li>;
+}
 
 /**
- * One meeting, and the other times its series met. Decisions and next steps appear only where the
- * owner's notes or saved outcomes say them; with Calendar alone the sheet still shows the meeting,
- * its guests, any outcome saved here and any step kept from it.
+ * One past meeting: when it was, who was invited, and its notes and recording when there are any.
+ * Nothing here is edited or guessed. When files are missing it says so once and offers the one step
+ * that can get them: connecting Drive for the owner's own meeting, or asking the organiser.
  */
 export function MeetingSheet({
-  row, series, zone, today, userId, account, accountDot, calendarLabel, actions, taskActions, filesFor, focus, busy,
-  driveMissing = false, pinned = false, onTogglePin, onMove, onConnectorRequired,
-  onSaveOutcome, onMarkDone, onDraftMail, getIdToken, getVaultOwnerToken, onClose,
+  row, zone, userId, account, accountDot, driveMissing = false, privateOwner = false, onConnectDrive, onAskOrganizer, getIdToken, getVaultOwnerToken, onClose,
 }: {
-  row: PastRow; series: PastRow[]; zone: string; today: string; userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email"> | undefined;
-  accountDot: string; calendarLabel: string; actions: MeetingAction[]; taskActions: ScheduleTaskActions | null;
-  filesFor: (row: PastRow) => ("notes" | "recording")[]; focus: "notes" | "recording" | null; busy: string | null;
-  driveMissing?: boolean; pinned?: boolean;
-  onTogglePin?: () => void; onMove?: (row: PastRow) => void;
-  onConnectorRequired?: (connector: CalendarRequiredConnector) => void;
-  onSaveOutcome: (event: InsightEvent, text: string) => Promise<boolean>;
-  onMarkDone: (id: string) => void; onDraftMail: (subject: string, body: string, to: string[]) => void;
+  row: PastRow; zone: string; userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email"> | undefined;
+  accountDot: string; driveMissing?: boolean; privateOwner?: boolean;
+  onConnectDrive: () => void;
+  /** Writes to the organiser, for when the in-app request is not available. */
+  onAskOrganizer: () => void;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null;
   onClose: () => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [day, setDay] = useState(row.day);
-  const [picking, setPicking] = useState(false);
-  const [sort, setSort] = useState<"newest" | "oldest">("oldest");
-  const [guestsOpen, setGuestsOpen] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [taskBusy, setTaskBusy] = useState<string | null>(null);
-  const [failed, setFailed] = useState("");
-  const [created, setCreated] = useState<ReadonlySet<string>>(new Set());
-  const [completedLocal, setCompletedLocal] = useState<ReadonlySet<string>>(new Set());
-  const [openFileSection, setOpenFileSection] = useState<"transcript" | "notes" | "shared" | null>(null);
-  const guests = insightAttendees(row.event);
-  const family = useMemo(() => series.length ? series : [row], [series, row]);
-  const cadence = useMemo(() => row.series ? seriesCadence(family.map(item => item.day)) : null, [row.series, family]);
+  const guests = useMemo(() => meetingGuests(row.event), [row.event]);
+  // Each guest as Hussh knows them: their own name and photo, else the calendar's name and an initial.
+  const people = useGuestPeople({ userId, meeting: { accountId: row.event.account_id, calendarId: row.event.calendar_id, eventId: row.event.id },
+    guests: guests.map(guest => guest.key), privateOwner, getIdToken });
+  const shown = guests.map(guest => {
+    const person = calendarHusshPerson(people, guest.key);
+    return { ...guest, name: person?.displayName || guest.label, photoUrl: person?.photoUrl ?? null };
+  });
   const interval = eventInterval(row.event);
   const when = `${longDay(row.day)}${interval ? ` · ${upperMeridiem(compactRange(interval, zone))} ${zoneAbbreviation(zone, interval.start)}` : ""}`;
-  const entries = useMemo<Entry[]>(() => {
-    const text = query.trim().toLocaleLowerCase();
-    return family.filter(item => (!day || item.day === day)
-      && (!text || `${item.event.title} ${item.event.outcome ?? ""} ${item.event.cancel_reason ?? ""} ${item.actions.map(action => action.title).join(" ")}`.toLocaleLowerCase().includes(text)))
-      .sort((a, b) => sort === "newest" ? b.day.localeCompare(a.day) : a.day.localeCompare(b.day))
-      .map(item => ({ row: item, steps: item.actions.filter(action => !action.done) }));
-  }, [family, query, day, sort]);
-
-  const rowFiles = filesFor(row);
-  const attachments = useMemo(() => row.event.attachments ?? [], [row.event.attachments]);
-  const hasNotesFile = rowFiles.includes("notes") || attachments.some(a => a.kind === "notes" || a.kind === "transcript");
-  const notes = useMeetingNotes({
-    enabled: !driveMissing && hasNotesFile, userId, accountId: row.event.account_id,
-    current: { event: row.event, date: row.day, timeZone: zone }, earlier: [],
-    known: actions.map(action => ({ ref: action.id, text: action.title })), getIdToken,
-  });
-  const findings = notes.workspace?.developments ?? null;
-  const seriesId = row.series ?? [row.event.account_id || "default", row.event.calendar_id || "primary", row.event.id].join("\u001f");
-  const untracked = (findings?.followups ?? []).filter(item => !actions.some(action => action.id === followupTaskId(item)));
-  const tracked = (findings?.followups ?? []).filter(item => actions.some(action => action.id === followupTaskId(item) && !action.done));
-  const summary = notes.workspace?.original?.text?.trim().slice(0, 420) || row.event.description?.trim().slice(0, 420) || "";
-  const keyPoints = useMemo(() => {
-    const raw = (notes.workspace?.original?.text || row.event.description || "").trim();
-    if (!raw) return [];
-    const lines = raw
-      .split(/\n+/)
-      .map(line => line.replace(/^[-*•\d.)\s]+/, "").trim())
-      .filter(line => line.length >= 8 && line.length <= 180);
-    if (lines.length >= 2) return lines.slice(0, 4);
-    const sentences = raw.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s.length >= 10);
-    return sentences.length >= 2 ? sentences.slice(0, 3) : [];
-  }, [notes.workspace?.original?.text, row.event.description]);
-  const topicTitle = useMemo(() => {
-    const lead = findings?.lead?.text?.trim() || row.event.outcome?.trim();
-    if (lead) return lead.split(/[.:\n]/)[0]!.slice(0, 48);
-    return row.event.title.split(/[—–-]/).pop()?.trim() || row.event.title;
-  }, [findings?.lead?.text, row.event.outcome, row.event.title]);
-  const otherDates = useMemo(() => family.filter(item => item.key !== row.key).slice(0, 4), [family, row.key]);
-  const cleanAccountLabel = useMemo(() => {
-    const email = account?.google_email || row.event.account_email || calendarLabel;
-    if (!email) return "Calendar";
-    const domain = email.split("@")[1]?.toLowerCase() ?? "";
-    if (domain === "gmail.com" || domain === "googlemail.com") return "Gmail";
-    if (domain) return "Work";
-    return calendarLabel;
-  }, [account?.google_email, row.event.account_email, calendarLabel]);
-
-  useEffect(() => { setDay(row.day); }, [row.day]);
-  const mail = (title: string) => onDraftMail(`Follow-up: ${row.event.title}`, title, guests.map(person => person.key));
-  const create = async (item: WorkspaceFollowup) => {
-    if (!taskActions) { setFailed("Unlock your vault to save this task."); return; }
-    setTaskBusy(item.ref); setFailed("");
-    try { await taskActions.trackFollowup({ id: followupTaskId(item), title: item.text, followup: followupEvidence(item, seriesId) }); setCreated(previous => new Set(previous).add(item.ref)); }
-    catch { setFailed("This could not be saved. Try again."); }
-    finally { setTaskBusy(null); }
-  };
-  const finish = async (item: WorkspaceFollowup) => {
-    if (!taskActions) { setFailed("Unlock your vault to save this."); return; }
-    setTaskBusy(item.ref); setFailed("");
-    try {
-      await taskActions.completeFollowup({ id: followupTaskId(item), title: item.text, followup: followupEvidence(item, seriesId) });
-      setCompletedLocal(prev => new Set(prev).add(item.ref));
-    }
-    catch { setFailed("This could not be saved. Try again."); }
-    finally { setTaskBusy(null); }
-  };
-  const save = async (event: InsightEvent) => {
-    if (!draft.trim()) return;
-    setSaving(true);
-    const saved = await onSaveOutcome(event, draft.trim());
-    setSaving(false);
-    if (saved) { setEditing(null); setDraft(""); }
-  };
-
-  const handleLinkedFile = (kind: "transcript" | "notes" | "shared") => {
-    if (driveMissing) { onConnectorRequired?.("drive"); return; }
-    const direct = attachments.find(item =>
-      kind === "transcript" ? item.kind === "transcript"
-        : kind === "notes" ? item.kind === "notes"
-          : item.kind === "shared" || Boolean(item.file_url),
-    );
-    if (direct?.file_url) {
-      window.open(direct.file_url, "_blank", "noopener,noreferrer");
-      return;
-    }
-    setOpenFileSection(current => (current === kind ? null : kind));
-  };
+  const links = useMemo(() => meetingLinks(row.event, account?.google_email ?? row.event.account_email), [row.event, account?.google_email]);
+  // Files the meeting library found that the calendar event does not carry itself.
+  const library = (["recording", "notes"] as const).filter(kind => row.files.includes(kind) && !links.some(link => link.kind === kind));
+  const ownMeeting = row.event.organizer?.self === true;
+  const organiser = organiserAddress(row.event);
+  const nothing = !links.length && !library.length && !row.cancelled;
+  // The shared agent's own request card asks a connected organiser from inside the app.
+  const requestHere = nothing && !privateOwner && !ownMeeting && !driveMissing && account;
+  // With no organiser to name, the owner chooses who to ask in the mail window.
+  const ask = !ownMeeting && (organiser || guests.length)
+    ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.soft}`} onClick={onAskOrganizer}>{organiser ? "Ask organiser" : "Ask by email"}</MorphyButton>
+    : null;
+  const files = (kind: "recording" | "notes") => account ? <CalendarMeetingFiles key={kind} userId={userId} account={account} event={row.event} date={row.day} zone={zone} kind={kind}
+    getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} remember /> : null;
 
   return <InsightsFrame title={row.event.title} onClose={onClose} plain illustratedHeader canvas="detail">
     <div className={styles.meetingHead}>
@@ -357,167 +298,39 @@ export function MeetingSheet({
       <div className={styles.meetingCopy}>
         <DialogTitle className={styles.meetingTitle}>{row.event.title}</DialogTitle>
         <p className={styles.weekMeta}>{when}</p>
-        {cadence ? <p className={styles.weekMeta}>{cadence}</p> : null}
         {row.cancelled ? <p className={styles.cancelNote}>Cancelled{row.event.cancel_reason ? ` · ${row.event.cancel_reason}` : ""}</p> : null}
       </div>
     </div>
 
-    <div className={styles.facts}>
-      <button type="button" className={styles.fact} aria-expanded={guestsOpen} disabled={!guests.length} onClick={() => setGuestsOpen(open => !open)}>
-        <Users aria-hidden size={20} strokeWidth={1.75} />
-        <span className={styles.rowCopy}>
-          <span className={styles.factTitle}>{guests.length ? noun(guests.length, "guest") : "No guests"}</span>
-          {guests.length ? <span className={styles.rowMeta}>{guests.slice(0, 3).map(guest => firstName(guest.label)).join(", ")}{guests.length > 3 ? ` +${guests.length - 3}` : ""}</span> : null}
-        </span>
-        {guests.length ? <ChevronDown aria-hidden size={18} strokeWidth={2} className={styles.chevron} data-open={guestsOpen || undefined} /> : null}
-      </button>
-      {guestsOpen ? <ul className={styles.guestList}>{guests.map(guest => <li key={guest.key} className={styles.guestRow}>
-        <PersonAvatar fallback="initials" className={styles.guestAvatar} name={guest.label} email={guest.key} />
-        <div>
-          <span className={styles.guestName}>{guest.label}</span>
-          {guest.label !== guest.key ? <small>{guest.key}</small> : null}
+    <section aria-label="Guests" className={styles.section}>
+      <h3 className={styles.sectionTitle}>{guests.length ? noun(guests.length, "guest") : "No other guests"}</h3>
+      {guests.length ? <ul className={styles.guestList}>{shown.map(guest => <li key={guest.key} className={styles.guestRow}>
+        <CalendarPersonAvatar size="md" name={guest.name} photoUrl={guest.photoUrl} source="hussh" />
+        <div className={styles.rowCopy}>
+          <span className={styles.guestName}>{guest.name}</span>
+          {guest.name !== guest.key ? <small>{guest.key}</small> : null}
         </div>
+        <span className={styles.guestReply}>{guest.organizer ? "Organiser" : guest.reply}</span>
       </li>)}</ul> : null}
-      <div className={styles.fact} data-static>
-        <Calendar aria-hidden size={20} strokeWidth={1.75} />
-        <span className={styles.factTitle}>{cleanAccountLabel}</span>
+    </section>
+
+    {links.length || library.length ? <section aria-label="Notes and recording" className={styles.section}>
+      <h3 className={styles.sectionTitle}>Notes and recording</h3>
+      {links.length ? <ul className={styles.fileCards}>{links.map(link => <MeetingFileCard key={link.open} link={link} />)}</ul> : null}
+      {library.length ? <div className={styles.files}>{library.map(files)}</div> : null}
+    </section> : null}
+
+    {nothing && driveMissing ? <section className={styles.section} aria-label="Google Drive">
+      <p className={styles.rowMeta}>Connect Google Drive to see this meeting’s notes and recording.</p>
+      <div className={styles.choices}>
+        <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.primary}`} onClick={onConnectDrive}>Connect Drive</MorphyButton>
+        {ask}
       </div>
-    </div>
-
-    <SheetSearch label="Search notes" value={query} onChange={setQuery} />
-    <div className={styles.toolbar}>
-      <button type="button" className={styles.dateChip} onClick={() => setPicking(true)} aria-haspopup="dialog">
-        <Calendar aria-hidden size={18} strokeWidth={1.75} />{day ? dateText(day) : "Choose date"}
-      </button>
-      {day !== "" && family.length > 1 ? <button type="button" className={styles.clear} onClick={() => setDay("")}>All dates</button> : null}
-      <Sorter value={sort} onChange={setSort} />
-    </div>
-    <CalendarDateDialog open={picking} onOpenChange={setPicking} value={day || row.day || today} today={today} onSelect={value => { setDay(value); setPicking(false); }} />
-
-    {failed ? <p className={styles.problem} role="alert">{failed}</p> : null}
-    {entries.map(({ row: item, steps }) => {
-      const current = item.key === row.key;
-      const outcome = item.event.outcome?.trim();
-      const open = editing === item.key;
-      return <section key={item.key} className={styles.note} aria-label={`${item.event.title}, ${dateText(item.day)}`}>
-        <span className={styles.dateHeading}><Calendar aria-hidden size={14} strokeWidth={2} />{dateText(item.day)}</span>
-        {current && topicTitle && topicTitle !== item.event.title && topicTitle !== outcome ? (
-          <h3 className={styles.topicHeading}>{topicTitle}</h3>
-        ) : null}
-        <div className={styles.noteCard}>
-          {current && findings?.lead ? <div className={styles.block}><span className={styles.label}>Decision</span><p className={styles.noteText}>{findings.lead.text}</p></div> : null}
-          {outcome && !open ? <div className={styles.block}><span className={styles.label}>Decision</span><p className={styles.noteText}>{outcome}</p></div> : null}
-          {current ? tracked.map(step => {
-            const isDone = completedLocal.has(step.ref);
-            return <div className={styles.block} key={step.ref}>
-              <span className={styles.label}>Next step</span>
-              <p className={styles.noteText}>{step.text}</p>
-              <p className={styles.rowMeta}>You{step.due_wording ? ` · ${step.due_wording}` : ""}</p>
-              <div className={styles.stepActions}>
-                <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.primary}`} onClick={() => mail(step.text)}>Draft mail</MorphyButton>
-                <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${isDone ? styles.donePill : styles.soft}`} disabled={taskBusy === step.ref || isDone} onClick={() => void finish(step)}>{isDone ? "Done ✓" : "Mark done"}</MorphyButton>
-              </div>
-            </div>;
-          }) : null}
-          {current ? untracked.map(step => {
-            const isDone = completedLocal.has(step.ref);
-            return <div className={styles.block} key={step.ref}>
-              <span className={styles.label}>Next step</span>
-              <p className={styles.noteText}>{step.text}</p>
-              <p className={styles.rowMeta}>You{step.due_wording ? ` · ${step.due_wording}` : ""}</p>
-              <div className={styles.stepActions}>
-                <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.primary}`} onClick={() => mail(step.text)}>Draft mail</MorphyButton>
-                <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.soft}`} disabled={taskBusy === step.ref || created.has(step.ref)} onClick={() => void create(step)}>{created.has(step.ref) ? "In tasks" : "Create task"}</MorphyButton>
-                <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${isDone ? styles.donePill : styles.soft}`} disabled={taskBusy === step.ref || isDone} onClick={() => void finish(step)}>{isDone ? "Done ✓" : "Mark done"}</MorphyButton>
-              </div>
-            </div>;
-          }) : null}
-          {steps.filter(step => !(current && (tracked.some(item => followupTaskId(item) === step.id) || untracked.some(item => followupTaskId(item) === step.id)))).map(step => <div className={styles.block} key={step.id}>
-            <span className={styles.label}>Next step</span>
-            <p className={styles.noteText}>{step.title}</p>
-            <p className={styles.rowMeta}>You{step.due ? ` · Due ${dateText(step.due)}` : ""}</p>
-            <div className={styles.stepActions}>
-              <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.primary}`} onClick={() => mail(step.title)}>Draft mail</MorphyButton>
-              <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.soft}`} disabled={busy === step.id} onClick={() => onMarkDone(step.id)}>Mark done</MorphyButton>
-            </div>
-          </div>)}
-          {!item.cancelled && item.day ? open
-            ? <form className={styles.outcomeForm} onSubmit={event => { event.preventDefault(); void save(item.event); }}>
-              <Input autoFocus aria-label="Meeting outcome" maxLength={320} value={draft} onChange={event => setDraft(event.target.value)} />
-              <MorphyButton type="submit" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.primary}`} disabled={saving || !draft.trim()}>Save outcome</MorphyButton>
-              <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.soft}`} onClick={() => setEditing(null)}>Cancel</MorphyButton>
-            </form>
-            : <button type="button" className={styles.addOutcome} onClick={() => { setEditing(item.key); setDraft(outcome ?? ""); }}>{outcome ? "Edit outcome" : "+ Add outcome"}</button> : null}
-          {item.cancelled && item.event.cancel_reason ? <div className={styles.block}><span className={styles.label}>Cancelled</span><p className={styles.noteText}>{item.event.cancel_reason}</p></div> : null}
-        </div>
-      </section>;
-    })}
-    {!entries.length ? <p className={styles.empty} role="status">{query ? "Nothing matches that search." : "No notes for this date."}</p> : null}
-
-    {summary && isShown(row, entries) ? <section className={styles.summary} aria-label="Summary">
-      <h3 className={styles.summaryTitle}>Summary</h3>
-      <p className={styles.noteText}>{summary}</p>
-      {keyPoints.length ? <>
-        <p className={styles.keyPointsTitle}>Key points</p>
-        <ul className={styles.keyPointsList}>{keyPoints.map((point, index) => <li key={index}>{point}</li>)}</ul>
-      </> : null}
     </section> : null}
-
-    <ul className={styles.linkedFilesCard} aria-label="Linked meeting files">
-      <li>
-        <button type="button" className={styles.linkedFileBtn} onClick={() => handleLinkedFile("transcript")}>
-          <span>Transcript</span><ChevronRight aria-hidden size={18} strokeWidth={2} />
-        </button>
-      </li>
-      <li>
-        <button type="button" className={styles.linkedFileBtn} onClick={() => handleLinkedFile("notes")}>
-          <span>Notes doc</span><ChevronRight aria-hidden size={18} strokeWidth={2} />
-        </button>
-      </li>
-      <li>
-        <button type="button" className={styles.linkedFileBtn} onClick={() => handleLinkedFile("shared")}>
-          <span>Shared files</span><ChevronRight aria-hidden size={18} strokeWidth={2} />
-        </button>
-      </li>
-    </ul>
-
-    {rowFiles.includes("recording") && account ? <section className={styles.files} aria-label="Recording">
-      <CalendarMeetingFiles userId={userId} account={account} event={row.event} date={row.day} zone={zone} kind="recording" getIdToken={getIdToken}
-        getVaultOwnerToken={getVaultOwnerToken} />
+    {requestHere ? <div className={styles.files}>{files("notes")}</div> : null}
+    {nothing && !driveMissing && !requestHere ? <section className={styles.section} aria-label="Notes and recording">
+      <p className={styles.empty}>{ownMeeting ? "No notes or recordings were found for this meeting." : "No notes or recordings are shared with you for this meeting."}</p>
+      {ask ? <div className={styles.choices}>{ask}</div> : null}
     </section> : null}
-    {(openFileSection !== null || (rowFiles.includes("notes") && focus !== "recording")) && account ? <section className={styles.files} aria-label="Meeting notes">
-      <CalendarMeetingFiles userId={userId} account={account} event={row.event} date={row.day} zone={zone} kind="notes" getIdToken={getIdToken}
-        getVaultOwnerToken={getVaultOwnerToken} />
-    </section> : null}
-
-    {otherDates.length ? <section className={styles.otherDatesSection} aria-label="Other dates">
-      <p className={styles.otherDatesLabel}>Other dates</p>
-      <ul className={styles.otherDatesList}>
-        {otherDates.map(other => {
-          const otherSpan = eventInterval(other.event);
-          const otherGuests = insightAttendees(other.event).slice(0, 2).map(g => firstName(g.label)).join(", ");
-          return <li key={other.key}>
-            <button type="button" className={styles.otherDateCard} onClick={() => setDay(other.day)}>
-              <span className={styles.otherDateCopy}>
-                <span className={styles.otherDateTitle}>{dateText(other.day)}{other.event.outcome ? ` · ${other.event.outcome.split(/[.:\n]/)[0]!.slice(0, 32)}` : ""}</span>
-                <span className={styles.otherDateMeta}>{otherSpan ? upperMeridiem(compactRange(otherSpan, zone)) : "All day"}{otherGuests ? ` · ${otherGuests}` : ""}</span>
-                <span className={styles.otherDateMeta}>{cleanAccountLabel}</span>
-                {other.event.outcome ? <span className={styles.otherDateOutcome}>{other.event.outcome}</span> : null}
-              </span>
-              <ChevronRight aria-hidden size={18} strokeWidth={2} />
-            </button>
-          </li>;
-        })}
-      </ul>
-    </section> : null}
-
-    <div className={styles.footerUtilityPills}>
-      {onTogglePin ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.soft}`} onClick={onTogglePin}>{pinned ? "Unpin" : "Pin"}</MorphyButton> : null}
-      {onMove ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.soft}`} onClick={() => onMove(row)}>Move</MorphyButton> : null}
-    </div>
   </InsightsFrame>;
-}
-
-function isShown(row: PastRow, entries: Entry[]) {
-  return entries.some(entry => entry.row.key === row.key);
 }

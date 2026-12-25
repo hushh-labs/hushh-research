@@ -834,7 +834,7 @@ Sources: [intake wrapper](../../components/gmail/gmail-verification-onboarding.t
 
 | Rendered state/control | Copy, read provenance and effect |
 | --- | --- |
-| Heading and description | **KYC requests**; disabled **One checks emails for KYC requests. You approve before sending.**; enabled **Review requests and approve every reply before it sends.**; badge **On**. |
+| Heading and description | **KYC requests**; disabled **One checks emails for KYC requests. You approve before sending.**; turned off for the owner after a mailbox grant reset (`needs_restart`) **We turned KYC monitoring off because we couldn’t confirm it was for this Gmail account. Start it again to keep checking.**; enabled **Review requests and approve every reply before it sends.**; badge **On**. |
 | **Start monitoring** | Opens confirmation only. Helper **Stop anytime.** Locked label **Unlock to start** invokes vault and records explicit missing-authority error without preference PATCH. |
 | Enable confirmation | **Start monitoring?** / **We’ll look through recent Gmail emails for KYC requests. Nothing is shared or sent without your approval.** |
 | **Not now** | Closes, no PATCH or scan; disabled while updating. |

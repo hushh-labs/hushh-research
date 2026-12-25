@@ -31,7 +31,7 @@ from contextvars import ContextVar
 from typing import Any, Callable, Iterator, Literal, NotRequired, Optional, TypedDict
 
 from hushh_mcp.services import pod_fold_checkpoint
-from hushh_mcp.services.pod_log_fold import fold_kinds
+from hushh_mcp.services.pod_log_fold import FoldStillRunning, fold_kinds
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +136,7 @@ def _copy_is_scheduled(
 
 DEFAULT_TTL_S = 600
 _ATTEMPTS = 3
+_RECEIPT_WAIT_SECONDS = 4.0
 _CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
 
 
@@ -283,7 +284,9 @@ class PodActionProposalStore:
         """Save the starting point, so the first Send reads only newer records."""
         await self._snapshot(self._log())
 
-    async def _snapshot(self, log: Any) -> tuple[dict[str, dict[str, Any]], int]:
+    async def _snapshot(
+        self, log: Any, *, wait_seconds: Optional[float] = None
+    ) -> tuple[dict[str, dict[str, Any]], int]:
         """(proposal id -> {payload, status}, log head seq) for this agent's owner.
 
         The value is shared with later callers until a newer record changes it:
@@ -314,6 +317,7 @@ class PodActionProposalStore:
                 decode=lambda saved, _cursor: _decode_checkpoint(saved, hushh_id),
             ),
             encode=_encode_checkpoint,
+            wait_seconds=wait_seconds,
         )
         return state, head_seq
 
@@ -744,8 +748,15 @@ class PodActionProposalStore:
     async def calendar_cancellations(
         self, *, owner_id: str, account_id: str, account_subject: str
     ) -> list[dict[str, Any]]:
-        """Read only the owner's cancellation receipts for the current Google identity."""
-        state, _ = await self._snapshot(self._log())
+        """Read only the owner's cancellation receipts for the current Google identity.
+
+        A page waits briefly for a first read; ``ProposalStoreUnavailable`` means
+        the receipts are not ready and the meetings can be shown without them.
+        """
+        try:
+            state, _ = await self._snapshot(self._log(), wait_seconds=_RECEIPT_WAIT_SECONDS)
+        except FoldStillRunning:
+            raise ProposalStoreUnavailable("cancellation receipts are still loading") from None
         receipts = {}
         for held in state.values():
             proposal = held["proposal"]

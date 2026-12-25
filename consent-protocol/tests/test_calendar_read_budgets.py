@@ -12,6 +12,7 @@ import pytest
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.testclient import TestClient
 
+from api.middleware import require_firebase_auth
 from api.middlewares.rate_limit import (
     RateLimits,
     consume_shared_rate_limit_budget,
@@ -83,6 +84,76 @@ def test_budget_is_per_person_and_answers_429_in_the_calendar_shape() -> None:
             RateLimits.CALENDAR_DETAIL_READ,
         ),
         (
+            calendar_workspace.router,
+            hub_content_firebase_read_only,
+            "/insights",
+            "calendar-insights",
+            RateLimits.CALENDAR_READ,
+        ),
+        (
+            calendar_workspace.router,
+            hub_content_firebase_read_only,
+            "/meetings/workspace",
+            "calendar-meeting-workspace",
+            RateLimits.CALENDAR_READ,
+        ),
+        (
+            calendar_workspace.router,
+            hub_content_firebase_read_only,
+            "/schedule/brief",
+            "calendar-brief",
+            RateLimits.CALENDAR_BRIEF,
+        ),
+        (
+            calendar_workspace.router,
+            require_firebase_auth,
+            "/meetings/approved-detail",
+            "calendar-approved-detail",
+            RateLimits.CALENDAR_DETAIL_READ,
+        ),
+        (
+            calendar_workspace.router,
+            hub_content_firebase_read_only,
+            "/meetings/download",
+            "calendar-meeting-download",
+            RateLimits.CALENDAR_DETAIL_READ,
+        ),
+        (
+            calendar_workspace.router,
+            hub_content_firebase_read_only,
+            "/meetings/open",
+            "calendar-meeting-open",
+            RateLimits.CALENDAR_DETAIL_READ,
+        ),
+        (
+            calendar_workspace.router,
+            require_firebase_auth,
+            "/meetings/approved-open",
+            "calendar-approved-open",
+            RateLimits.CALENDAR_DETAIL_READ,
+        ),
+        (
+            calendar_workspace.router,
+            require_firebase_auth,
+            "/meetings/approved-download",
+            "calendar-approved-download",
+            RateLimits.CALENDAR_DETAIL_READ,
+        ),
+        (
+            calendar_workspace.router,
+            hub_content_firebase_read_only,
+            "/people/lookup",
+            "calendar-people-lookup",
+            RateLimits.CALENDAR_READ,
+        ),
+        (
+            calendar_workspace.router,
+            require_firebase_auth,
+            "/people/connections",
+            "calendar-people-connections",
+            RateLimits.CALENDAR_READ,
+        ),
+        (
             calendar_email_followups.router,
             hub_content_firebase,
             "/status",
@@ -140,3 +211,38 @@ def test_private_agent_calendar_reads_are_budgeted(path: str, limit: str) -> Non
     assert refused.value.status_code == 429
     assert refused.value.detail["reason_code"] == "calendar_rate_limited"
     assert refused.value.headers["Retry-After"] == "60"
+
+
+@pytest.mark.parametrize(
+    ("path", "limit"),
+    [
+        ("/calendar/schedule/brief", RateLimits.CALENDAR_BRIEF),
+        ("/calendar/insights", RateLimits.CALENDAR_READ),
+        ("/calendar/meetings/library", RateLimits.CALENDAR_READ),
+        ("/calendar/meetings/workspace", RateLimits.CALENDAR_READ),
+        ("/calendar/meetings/files", RateLimits.CALENDAR_DETAIL_READ),
+        ("/calendar/meetings/file-link", RateLimits.CALENDAR_DETAIL_READ),
+    ],
+)
+def test_private_agent_calendar_routes_refuse_over_the_limit(
+    monkeypatch: pytest.MonkeyPatch, path: str, limit: str
+) -> None:
+    async def door(*_args: object) -> dict[str, str]:
+        return {}
+
+    async def admit(_door: object) -> str:
+        return "owner"
+
+    monkeypatch.setattr(pod_calendar_meetings, "_door", door)
+    monkeypatch.setattr(pod_calendar_meetings, "_admit", admit)
+    app = FastAPI()
+    app.include_router(pod_calendar_meetings.router)
+    for dependency in pod_calendar_meetings.router.dependencies:
+        app.dependency_overrides[dependency.dependency] = lambda: None
+    _spend_all(limit, f"pod{path}", "owner")
+
+    refused = TestClient(app).post(f"/api/one/pod{path}", json={})
+
+    assert refused.status_code == 429, refused.text
+    assert refused.json()["detail"]["code"] == "CALENDAR_RATE_LIMITED"
+    assert refused.headers["retry-after"] == "60"

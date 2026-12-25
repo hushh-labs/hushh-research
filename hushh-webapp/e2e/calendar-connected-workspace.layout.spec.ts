@@ -544,6 +544,8 @@ for (const width of [390, 768, 1280]) {
       if (mode !== "combined") return route.fallback();
       const events = account_id === "default" ? Array.from({ length: 12 }, (_, index) => ({
         id: `past-${index}`, title: `QA past meeting ${index + 1}`, account_id, calendar_id: "primary", status: "confirmed", can_edit: true, revision: "b".repeat(64),
+        // With nobody else and no link it would be time the owner blocked, which Past meetings leaves out.
+        attendees: [{ display_name: "Ari", email: "ari@example.test" }],
         start: { dateTime: `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:00:00Z` },
         end: { dateTime: `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:30:00Z` },
       })) : [];
@@ -821,12 +823,14 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
   await expect(review).toHaveAttribute("data-connect-type-scale", "page");
   await expect(review.getByRole("heading", { name: request.title })).toHaveCSS("font-weight", "600");
   await expect(review.getByText(/Reminder/)).toBeVisible();
-  const duration = review.getByRole("combobox", { name: "Duration" });
-  await expect(duration).toHaveCSS("font-size", "16px");
-  await expect(duration).toHaveCSS("line-height", "24px");
-  await expect(duration).toHaveCSS("font-weight", "400");
-  await duration.click();
-  await page.getByRole("option", { name: "60 min", exact: true }).click();
+  const timeZone = review.getByRole("combobox", { name: "Time zone" });
+  await expect(timeZone).toHaveCSS("font-size", "16px");
+  await expect(timeZone).toHaveCSS("line-height", "24px");
+  await expect(timeZone).toHaveCSS("font-weight", "400");
+  // The proposed time fills Start with a half hour End; moving End makes it an hour.
+  await expect(review.getByLabel("Start", { exact: true })).toHaveValue("09:30");
+  await expect(review.getByLabel("End", { exact: true })).toHaveValue("10:00");
+  await review.getByLabel("End", { exact: true }).fill("10:30");
   await review.getByRole("button", { name: "Schedule", exact: true }).click();
   const booking = page.getByRole("dialog", { name: "Schedule meeting", exact: true });
   await expect(booking).toHaveAttribute("data-connect-type-scale", "page");
@@ -906,9 +910,11 @@ test("Insights keeps both libraries below From One and filters notes by particip
   const dialog = page.getByRole("dialog", { name: "Notes", exact: true });
   await expect(dialog).toBeVisible();
   await expect.poll(async () => (await dialog.boundingBox())?.width).toBeCloseTo(720, 0);
-  await expect(dialog.getByText("QA review · 13 Oct 2026")).toBeVisible();
+  // One row per meeting: its title, then its date, time and people.
+  const row = dialog.getByRole("listitem").filter({ hasText: "QA review" });
+  await expect(row).toContainText("13 Oct");
   await dialog.getByRole("searchbox").fill("unmatched");
   await expect(dialog.getByText("Nothing matches that search.")).toBeVisible();
   await dialog.getByRole("searchbox").fill("Ari");
-  await expect(dialog.getByText("QA review · 13 Oct 2026")).toBeVisible();
+  await expect(row).toBeVisible();
 });

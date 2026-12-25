@@ -541,7 +541,7 @@ def synthesize_finance_follow_ups(
     peers: list[str] = []
     top_loser: str | None = None
     saw_section: str | None = None
-    watch_price: float | None = None
+    watch_price_by_ticker: dict[str, float] = {}
 
     for tool_name, meta in finance_tools:
         if not isinstance(meta, Mapping):
@@ -554,13 +554,14 @@ def synthesize_finance_follow_ups(
             tickers.append(single_ticker)
         raw_watch = meta.get("watch_price")
         if (
-            watch_price is None
+            single_ticker
+            and single_ticker not in watch_price_by_ticker
             and isinstance(raw_watch, (int, float))
             and not isinstance(raw_watch, bool)
             and raw_watch == raw_watch
             and 0 < float(raw_watch) < 1e9
         ):
-            watch_price = round(float(raw_watch), 2)
+            watch_price_by_ticker[single_ticker] = round(float(raw_watch), 2)
         raw_tickers = meta.get("tickers")
         if isinstance(raw_tickers, Sequence) and not isinstance(raw_tickers, (str, bytes)):
             for item in raw_tickers:
@@ -622,9 +623,10 @@ def synthesize_finance_follow_ups(
         elif len(non_index) == 1:
             t1 = non_index[0]
             peer = peers[0] if peers else None
+            ticker_watch = watch_price_by_ticker.get(t1)
             effective_watch = (
-                watch_price
-                if watch_price is not None
+                ticker_watch
+                if ticker_watch is not None
                 else (text_watch[1] if text_watch is not None and text_watch[0] == t1 else None)
             )
             if effective_watch is not None and any(

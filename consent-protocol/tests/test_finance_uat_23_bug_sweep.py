@@ -974,3 +974,203 @@ async def test_ankit_pr11867_non_finance_turn_emits_no_finance_alert_chips() -> 
     assert "Set a price alert" not in joined
     assert "Run a full analysis" not in joined
     assert "event: done" in joined
+
+
+def test_uat_pass_ab_fixes_reload_cards_persona_jargon_and_multi_ticker_watch_price() -> None:
+    """Verify all 4 live UAT Pass A/B findings stay fixed with zero regressions."""
+    from google.adk.events import Event
+    from google.adk.sessions import Session
+    from google.genai import types
+
+    from api.routes.finance.stream import _resolve_effective_risk_profile
+    from hushh_mcp.agents.finance.stock_committee_adk import _scrub_user_prose
+    from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+    from hushh_mcp.one_adk.history_descriptors import _safe_agent_history_metadata
+    from hushh_mcp.one_adk.morphy_a2ui_toolset import sanitize_a2ui_surfaces_for_history
+
+    # 1. BUG-13: stock preview, live market quotes, and verified advisors survive reload
+    #    PII-free and idempotently (no duplicate cards when projected across subsequent turns).
+    stock_resp = {
+        "status": "ok",
+        "ticker": "AAPL",
+        "quote": {
+            "ticker": "AAPL",
+            "name": "Apple Inc.",
+            "price": 345.19,
+            "change_percent_today": 0.81,
+            "as_of": "2026-12-24 17:51",
+            "currency": "USD",
+        },
+        "screening": {"recommendation_bias": "BUY", "is_investable": True},
+        "preliminary_decision": {"stance": "BUY", "pullback_entry_price": 331.38},
+        "private_user_note": "DO_NOT_PERSIST_SECRET_123",
+    }
+    quotes_resp = {
+        "status": "ok",
+        "quotes": [
+            {
+                "ticker": "SPY",
+                "name": "State Street SPDR S&P 500 ETF Trust",
+                "price": 739.31,
+                "change_percent_today": 0.66,
+                "as_of": "2026-12-24 17:51",
+                "currency": "USD",
+                "source": "Market Data",
+            },
+            {
+                "ticker": "QQQ",
+                "name": "Invesco QQQ Trust",
+                "price": 680.83,
+                "change_percent_today": 0.53,
+                "as_of": "2026-12-24 17:51",
+                "currency": "USD",
+                "source": "Market Data",
+            },
+        ],
+    }
+    advisors_resp = {
+        "status": "ok",
+        "count": 2,
+        "query": "private user query with email user@example.com",
+        "advisors": [
+            {
+                "name": "Elena Vance, CFA",
+                "firm": "Vance Fiduciary",
+                "crd": "847934",
+                "specialties": ["Portfolio Management"],
+                "fee_structure": "0.75%-1.00% AUM",
+                "private_contact": "secret@example.com",
+            },
+            {
+                "name": "Priya Nair, ChFC",
+                "firm": "Nair Advisory",
+                "crd": "6102945",
+                "specialties": ["Tax Planning"],
+                "fee_structure": "$2,500 flat",
+            },
+        ],
+    }
+
+    stock_surfaces = project_durable_post_tool_a2ui_surfaces("get_cached_stock_verdict", stock_resp)
+    assert len(stock_surfaces) == 1
+    assert "DO_NOT_PERSIST_SECRET_123" not in str(stock_surfaces)
+    # Inject a fake private holding value and confirm sanitizer resets holding fields while keeping public quote.
+    stock_surfaces[0]["createSurface"]["dataModel"]["stock"]["positionSummary"] = "$63,860.15"
+    stock_surfaces[0]["createSurface"]["dataModel"]["stock"]["positionDelta"] = "+$32,021.65"
+    scrubbed_stock = sanitize_a2ui_surfaces_for_history({"validated_a2ui_json": stock_surfaces})
+    assert len(scrubbed_stock) == 1
+    stock_dm = scrubbed_stock[0]["createSurface"]["dataModel"]["stock"]
+    assert stock_dm["price"] == "$345.19"
+    assert stock_dm["change"] == "+0.81%"
+    assert stock_dm["watchPrice"] == 331.38
+    assert stock_dm["positionSummary"] == "Checking vault"
+    assert stock_dm["positionDelta"] == ""
+    assert "63,860.15" not in str(scrubbed_stock)
+
+    quotes_surfaces = project_durable_post_tool_a2ui_surfaces("get_market_quotes", quotes_resp)
+    assert len(quotes_surfaces) == 1
+    assert quotes_surfaces[0]["createSurface"]["dataModel"]["surfaceKind"] == "market_quotes"
+
+    advisor_surfaces = project_durable_post_tool_a2ui_surfaces(
+        "search_verified_advisors", advisors_resp
+    )
+    assert len(advisor_surfaces) == 1
+    assert advisor_surfaces[0]["createSurface"]["dataModel"]["surfaceKind"] == "verified_advisors"
+    assert "user@example.com" not in str(advisor_surfaces)
+    assert "secret@example.com" not in str(advisor_surfaces)
+
+    # Full session projection twice must stay idempotent with zero duplicate cards on reload.
+    ev_stock = Event(
+        id="ev-stock-1",
+        invocation_id="inv-1",
+        author="one",
+        content=types.Content(
+            role="model",
+            parts=[
+                types.Part.from_function_response(
+                    name="get_cached_stock_verdict", response=stock_resp
+                ),
+                types.Part.from_function_response(name="get_market_quotes", response=quotes_resp),
+                types.Part.from_function_response(
+                    name="search_verified_advisors", response=advisors_resp
+                ),
+            ],
+        ),
+    )
+    session = Session(id="sess-reload-1", app_name="one", user_id="u1", events=[ev_stock])
+    proj1 = durable_external_read_projection(session)
+    proj2 = durable_external_read_projection(proj1)
+    meta = _safe_agent_history_metadata(proj2.events[0])
+    assert meta is not None
+    restored_kinds = [
+        item["content"]["message"]["createSurface"]["dataModel"]["surfaceKind"]
+        for item in meta["structuredExperiences"]
+    ]
+    assert restored_kinds == ["stock_preview", "market_quotes", "verified_advisors"]
+
+    # 2. BUG-01: schema-default 'balanced' without explicit persona answers never overrides Growth/Careful.
+    assert _resolve_effective_risk_profile(
+        preferences={"risk_profile": "balanced"},
+        financial_profile_summary={
+            "risk_profile": "balanced",
+            "has_drawdown_response": False,
+            "has_volatility_preference": False,
+        },
+        request_context={"investor_persona_label": "Growth-oriented"},
+        portfolio_allocation={"equities": 96.41, "cash": 3.59, "fixed_income": 0.0},
+        request_risk_profile="aggressive",
+    ) == ("aggressive", "Growth-oriented")
+    assert _resolve_effective_risk_profile(
+        preferences={"risk_profile": "balanced"},
+        financial_profile_summary={"risk_profile": "balanced"},
+        request_context={},
+        portfolio_allocation={"equities": 96.41, "cash": 3.59, "fixed_income": 0.0},
+        request_risk_profile="balanced",
+    ) == ("aggressive", "Growth-oriented")
+    assert _resolve_effective_risk_profile(
+        preferences={
+            "risk_profile": "balanced",
+            "drawdown_response": "stay",
+            "volatility_preference": "moderate",
+        },
+        financial_profile_summary={"risk_profile": "balanced"},
+        request_context={},
+        portfolio_allocation={"equities": 96.41, "cash": 3.59, "fixed_income": 0.0},
+        request_risk_profile="balanced",
+    ) == ("balanced", "Balanced")
+    assert _resolve_effective_risk_profile(
+        preferences={"risk_profile": "balanced"},
+        financial_profile_summary={},
+        request_context={},
+        portfolio_allocation={"equities": 44.2, "cash": 51.3, "fixed_income": 4.5},
+        request_risk_profile="balanced",
+    ) == ("conservative", "Careful")
+
+    # 3. BUG-08: grammatical data-gap prose & zero P/E or P/B ratio jargon in Stock Analysis.
+    scrubbed_spy = _scrub_user_prose(
+        "Revenue growth and gross margin are insufficient data; SPY trades at a P/E ratio of 22.46, "
+        "a P/B ratio of 1.72, and Forward P/E of 20.1 with look-through exposure."
+    )
+    assert "do not have enough data" in scrubbed_spy
+    assert "there is not enough data" not in scrubbed_spy
+    assert "P/E" not in scrubbed_spy
+    assert "P/B" not in scrubbed_spy
+    assert "look-through" not in scrubbed_spy
+
+    # 4. Turn 3 multi-ticker watch-price pairing: META chip must use META's $707.49, not SPY's $709.74.
+    multi_chips = synthesize_finance_follow_ups(
+        [
+            ("get_cached_stock_verdict", {"ticker": "SPY", "watch_price": 709.74}),
+            ("get_cached_stock_verdict", {"ticker": "QQQ", "watch_price": 653.60}),
+            (
+                "get_cached_stock_verdict",
+                {"ticker": "META", "watch_price": 707.49, "peers": ["AAPL"]},
+            ),
+        ],
+        answer_text=(
+            "My views right now: Hold SPY, Hold QQQ, and Buy META. "
+            "I can set a price-watch alert at $709.74 (SPY), $653.60 (QQQ), or $707.49 (META)."
+        ),
+    )
+    assert multi_chips[0] == "Set a price alert for META at $707.49"
+    assert "$709.74" not in " ".join(multi_chips)
