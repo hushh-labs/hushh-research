@@ -2009,3 +2009,21 @@ tests/services/test_omnichannel_notification_engine.py
 tests/services/test_one_inactivity_winback_service.py
 tests/services/test_omnichannel_push_e2e_local.py
 tests/services/test_omnichannel_push_postgres.py
+
+# Added or changed since the 26.12.10 cut and missing here, so CI never ran them.
+tests/agents/test_calendar_open_times.py
+tests/one_adk/test_tool_families_on_use.py
+tests/services/test_all_mail_reader.py
+tests/services/test_calendar_milestone2_regressions.py
+tests/services/test_calendar_spaced_openings.py
+tests/services/test_gmail_request_monitor_grant_postgres.py
+tests/test_calendar_people_portraits.py
+tests/test_calendar_read_budgets.py
+tests/test_first_principles_architecture_ratchets.py
+tests/test_message_save_beside_model.py
+tests/test_one_account_status.py
+tests/test_one_closing_line.py
+tests/test_one_prompt_budget.py
+tests/test_one_tool_next_steps.py
+tests/test_people_fuzzy_match_and_attendee_freebusy.py
+tests/test_wave6_nse_quotes_and_compound_location.py
