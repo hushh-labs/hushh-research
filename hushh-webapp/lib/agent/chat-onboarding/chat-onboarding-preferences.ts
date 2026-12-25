@@ -14,8 +14,9 @@ import {
   CHAT_ONBOARDING_TONE_LABEL,
   type ChatOnboardingTone,
 } from "@/lib/agent/chat-onboarding/chat-onboarding-script";
-import type { OwnerStyleSettings } from "@/lib/agent/owner-style-settings";
+import { ownerStyleFromBranch, type OwnerStyleSettings } from "@/lib/agent/owner-style-settings";
 import { clearCoreAgentMarkdownCache } from "@/lib/pkm/agent-core-markdown-files";
+import { projectStyleSettingsToFile } from "@/lib/pkm/style-file-projection";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 
 export const CHAT_ONBOARDING_PKM_DOMAIN = "identity" as const;
@@ -86,6 +87,8 @@ export async function saveChatOnboardingPreferences(params: {
 }): Promise<boolean> {
   if (params.tone && !(params.tone in CHAT_ONBOARDING_TONE_LABEL)) return false;
   const savedAt = new Date().toISOString();
+  let previous: OwnerStyleSettings = {};
+  let settings: OwnerStyleSettings = {};
   const result = await PkmWriteCoordinator.saveMergedDomain({
     userId: params.userId,
     domain: CHAT_ONBOARDING_PKM_DOMAIN,
@@ -98,18 +101,24 @@ export async function saveChatOnboardingPreferences(params: {
       surface: "chat",
       source: "one_chat_onboarding",
     },
-    build: (context) => ({
-      domainData: mergeCommunicationPreferences(
+    build: (context) => {
+      const domainData = mergeCommunicationPreferences(
         context.currentDomainData,
         { name: null, tone: params.tone },
         savedAt,
-      ),
-      summary: { communication_preferences_updated: true },
-    }),
+      );
+      previous = ownerStyleFromBranch(context.currentDomainData?.[COMMUNICATION_PREFERENCES_BRANCH]);
+      settings = ownerStyleFromBranch(domainData[COMMUNICATION_PREFERENCES_BRANCH]);
+      return { domainData, summary: { communication_preferences_updated: true } };
+    },
   });
   if (result.success) {
     clearCoreAgentMarkdownCache(params.userId);
     clearAgentPkmContext(params.userId, { preserveMarkdown: true });
+    const { userId, vaultKey, vaultOwnerToken } = params;
+    if (vaultKey && vaultOwnerToken) {
+      void projectStyleSettingsToFile({ userId, vaultKey, vaultOwnerToken, settings, previous });
+    }
   }
   return result.success;
 }

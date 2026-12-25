@@ -1,6 +1,7 @@
 import { meaningfulWords } from "@/lib/files/wiki/word-search";
 import { ROUTES } from "@/lib/navigation/routes";
 import { meaningfulTokens, parseMemoryV2 } from "@/lib/pkm/memory-v2";
+import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import type { MemoryRemovalResult } from "./chat-memory-runtime";
 
@@ -127,7 +128,7 @@ const WHY = {
 } as const;
 
 function whyNot(code: string): keyof typeof WHY {
-  if (code === "POD_DEVICE_OFFLINE" || (typeof navigator !== "undefined" && navigator.onLine === false)) return "offline";
+  if (code === "POD_DEVICE_OFFLINE" || !isNetworkOnline()) return "offline";
   if (code === "OWNER_AI_KEY_REFUSED") return "ai_key_refused";
   if (code === "OWNER_AI_QUOTA_EXCEEDED") return "ai_quota";
   if (code === "MEMORY_REWRITE_UNAVAILABLE" || /^MEMORY_REWRITE_FAILED_5/.test(code)) return "ai_no_answer";

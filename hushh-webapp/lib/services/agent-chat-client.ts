@@ -47,7 +47,12 @@ import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "@/lib/agent/follo
 const A2UI_TOOL_NAME = "send_a2ui_json_to_client" as const;
 import { snapshotAuthSessionGeneration, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
-import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import {
+  isVaultSessionEpochCurrent,
+  isVaultUnlockGenerationCurrent,
+  snapshotVaultSessionEpoch,
+  snapshotVaultUnlockGeneration,
+} from "@/lib/vault/session-epoch";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import { resolveTurnLocation } from "@/lib/agent/turn-location";
 import { parseGmailReviewDirective, type PendingEmailDraftContext } from "@/lib/chat/email-agent-contract";
@@ -111,7 +116,7 @@ import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
 import { CONSENTED_MEMORY_MAX_CHARS, LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
-import { peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
+import { peekMarkdownMemory, peekMemoryProvenance } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
 import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
@@ -141,6 +146,7 @@ import { RECEIPT_FUNCTIONS, RECEIPT_TOOL_DECLARATIONS, type ReceiptAnalysisReque
 import { receiptCallRequest, receiptCallRunner, settleReceiptCalls, type ReceiptSetupState } from "./agent-chat-receipt-calls";
 
 import { parseCardAnswer, type CardAnswer } from "@/lib/agent/waiting-card";
+import { readActionCards, type ChatActionCard } from "@/lib/agent/chat-action-cards";
 import { parseMainLocationProposal, type MainLocationContinuation, type MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 
 export type AgentChatMessage = {
@@ -158,6 +164,10 @@ export type AgentChatMessage = {
     display?: string;
     locationChatProposal?: MainLocationProposal;
     locationChatProposals?: MainLocationProposal[];
+    /** Cards this answer offered that may still wait on the owner. */
+    actionCards?: ChatActionCard[];
+    /** The person asked for a file with this answer. */
+    fileOffered?: true;
     locationReplyFor?: string;
     locationConversationText?: boolean;
     locationSettlement?: { title?: string; status: string };
@@ -318,9 +328,12 @@ export type AgentSource = {
 export type AgentChatStreamHandlers = {
   /** Complete projection of one live native turn. Keep surface payloads out of history. */
   onNativeOutput?: (output: import("@/lib/a2ui/native-adk-visual-stream").NativeAdkTurnOutput) => void;
-  onGoalPlanProposal?: (proposal: GoalChatProposal) => void;
-  onFileScheduleProposal?: (proposal: FileScheduleProposal) => void;
-  onPodScheduleProposal?: (proposal: PodScheduleReview) => void;
+  /** Called again when One refines the draft in the same turn. `cardId` is the id it is saved under. */
+  onGoalPlanProposal?: (proposal: GoalChatProposal, cardId?: string) => void;
+  onFileScheduleProposal?: (proposal: FileScheduleProposal, cardId?: string) => void;
+  onPodScheduleProposal?: (proposal: PodScheduleReview, cardId?: string) => void;
+  /** One offered a card this app could not read. */
+  onCardUnreadable?: (group: "goal" | "schedule") => void;
   /** Invocation metadata triggers owner-pod rediscovery, never private browser content. */
   onBrowserTaskCreated?: (taskId?: string) => void;
   /** Receipt detail/answer is current-turn only, excluded from replay and PKM. */
@@ -357,7 +370,12 @@ export type AgentChatStreamHandlers = {
   onThinkingSummary?: (chunk: string) => void;
   /** Alias for bounded thought summaries across AG-UI and Native ADK transports. */
   onThought?: (chunk: string) => void;
-  onComplete?: (payload: { conversationId: string; model?: string }) => void;
+  /**
+   * The answer can be shown as finished. `confirmed` is true only when the server said the turn
+   * was done. A stream that closed after its last words settles too, without it, and nothing
+   * may be written on the strength of that.
+   */
+  onComplete?: (payload: { conversationId: string; model?: string; confirmed?: boolean }) => void;
   /** Numerical full-request accounting; no prompt or memory text. */
   onContextUsage?: (usage: { modelCallId: string; inputTokens: number; tokenCountMethod: string }) => void;
   onInterrupt?: (payload: { conversationId: string }) => void;
@@ -2530,7 +2548,8 @@ function refreshSandboxMemoryCopy(userId: string): void {
   const memory = peekMarkdownMemory(userId);
   if (!memory || !isMemoryV2Markdown(memory.markdown)) return;
   void import("./pod-memory-document-sync")
-    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown: memory.markdown, updatedAt: memory.updatedAt }))
+    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown: memory.markdown, updatedAt: memory.updatedAt,
+      provenance: peekMemoryProvenance(userId) }))
     .catch(() => undefined);
 }
 
@@ -2657,7 +2676,14 @@ async function streamAgentChatAttempt(input: {
         recovered.approval.toolName !== recovered.reference.toolName ||
         !/^[A-Za-z0-9_-]{32,128}$/.test(recovered.approval.receipt)
       )))) throw new Error("The recovered connector review changed or expired.");
-  const turnSessionCurrent = mcpSessionCurrent;
+  // The answer itself belongs to the unlock, not to one token: a silent renewal halfway
+  // through must not cut it off. A lock or another owner still ends it at once, and
+  // connector approvals and private money reads stay with the exact session they began in.
+  const turnUnlock = snapshotVaultUnlockGeneration();
+  const turnSessionCurrent = () => Boolean(
+    mcpOwner && mcpOwner.userId === input.userId &&
+    isValidatedAuthSessionOwnerCurrent(mcpOwner) && isVaultUnlockGenerationCurrent(turnUnlock),
+  ) && !input.signal?.aborted;
   const assertTurnSessionCurrent = () => {
     input.signal?.throwIfAborted();
     if (!turnSessionCurrent()) throw new Error("Your vault session changed. Unlock and try again.");
@@ -2879,7 +2905,7 @@ async function streamAgentChatAttempt(input: {
         const output = await streamNativeCloudChat({
           markTiming,
           request: { method: "POST", headers, body, signal: transportAbort.signal },
-          conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid, receipts, accountRunId,
+          conversationId: threadId, ownerId: input.userId, isCurrent: current, isSessionCurrent: ownerSessionCurrent, portfolio, plaid, receipts, accountRunId,
           handlers: {
             ...handlers,
             onStart(start) {
@@ -2920,7 +2946,7 @@ async function streamAgentChatAttempt(input: {
           terminal = true;
         } else {
           activityAttempt?.settled("returned");
-          handlers.onComplete?.({ conversationId: threadId });
+          handlers.onComplete?.({ conversationId: threadId, confirmed: !output.endedEarly });
         }
         return { conversationId: threadId, model: null, text: output.settledText, interrupted, detached: false };
       } catch (error) {
@@ -3311,7 +3337,7 @@ async function streamAgentChatAttempt(input: {
     runTerminal = true;
     serverTerminal = true;
     activityAttempt?.settled("returned");
-    handlers.onComplete?.({ conversationId: threadId });
+    handlers.onComplete?.({ conversationId: threadId, confirmed: false });
     finishTerminalRun();
   };
   const loseStream = () => {
@@ -4495,7 +4521,7 @@ async function streamAgentChatAttempt(input: {
         return;
       }
       activityAttempt?.settled("returned");
-      handlers.onComplete?.({ conversationId: threadId });
+      handlers.onComplete?.({ conversationId: threadId, confirmed: true });
       finishTerminalRun();
     },
     onRunErrorEvent: ({ event }) => {
@@ -5088,6 +5114,8 @@ export type AgentChatHistoryPageMeta = {
 
 export type AgentChatHistoryList = AgentChatMessage[] & {
   _pageMeta?: AgentChatHistoryPageMeta;
+  /** Cards the owner already finished with, from the encrypted chat. */
+  _answeredCards?: string[];
 };
 
 export async function getAgentChatHistory(input: {
@@ -5111,6 +5139,8 @@ export async function getAgentChatHistory(input: {
         display?: string;
         locationChatProposal?: unknown;
         locationChatProposals?: unknown[];
+        actionCards?: unknown;
+        fileOffered?: unknown;
         locationConversationText?: boolean;
         locationReplyFor?: string;
         locationSettlement?: unknown;
@@ -5135,6 +5165,7 @@ export async function getAgentChatHistory(input: {
     oldest_cursor?: string | null;
     /** Shared requests whose access has ended: {bundle_id: "revoked" | "expired"}. */
     consentAccessEnded?: unknown;
+    answeredCards?: unknown;
   };
   // A pending turn may have no messages. Verify the envelope even then, and
   // reject a mixed page before filtering roles or caching any of its rows.
@@ -5193,6 +5224,7 @@ export async function getAgentChatHistory(input: {
       const attachments = message.role === "user"
         ? parseStoredTextAttachments(message.metadata?.attachments)
         : [];
+      const actionCards = message.role === "assistant" ? readActionCards(message.metadata?.actionCards) : [];
       const consentAccess = message.role === "assistant"
         ? parseConsentAccess(message.metadata?.consentAccess, endedByBundle)
         : undefined;
@@ -5213,6 +5245,9 @@ export async function getAgentChatHistory(input: {
               display: message.metadata.display,
               ...(locationChatProposal ? { locationChatProposal } : {}),
               ...(locationChatProposals.length > 1 ? { locationChatProposals } : {}),
+              ...(actionCards.length ? { actionCards } : {}),
+              ...(message.role === "assistant" && message.metadata.fileOffered === true
+                ? { fileOffered: true as const } : {}),
               ...(message.metadata.locationConversationText === true
                 ? { locationConversationText: true } : {}),
               ...(typeof message.metadata.locationReplyFor === "string" && message.metadata.locationReplyFor
@@ -5255,6 +5290,11 @@ export async function getAgentChatHistory(input: {
     });
   Object.defineProperty(mapped, "_pageMeta", {
     value: pageMeta,
+    enumerable: false,
+  });
+  Object.defineProperty(mapped, "_answeredCards", {
+    value: Array.isArray(payload.answeredCards)
+      ? payload.answeredCards.filter((id): id is string => typeof id === "string") : [],
     enumerable: false,
   });
   return mapped;

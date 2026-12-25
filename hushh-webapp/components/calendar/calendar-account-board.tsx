@@ -16,6 +16,7 @@ import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { useCoarseClock, usePeriodicTask } from "@/lib/perf/use-periodic-task";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { notifyCalendarChanged, calendarRefreshKey } from "@/lib/calendar/calendar-refresh";
 import { CacheService } from "@/lib/services/cache-service";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -96,6 +97,13 @@ type Props = {
   onChat: (prompt?: string, slot?: CalendarSlotHandoff) => void;
 };
 
+const BOARD_TABS = [
+  { value: "board", label: "Schedule", href: ROUTES.CALENDAR },
+  { value: "invitations", label: "Invitations", href: ROUTES.CALENDAR },
+  { value: "insights", label: "Insights", href: ROUTES.CALENDAR },
+] as const;
+type BoardTab = typeof BOARD_TABS[number]["value"];
+
 const NO_TASKS: ScheduleTasks = { tasks: [], followups: [], refresh: () => undefined };
 type Selection = { accountId: string; calendarId: string; eventId: string };
 type EventRef = { account_id: string; calendar_id: string; event_id: string };
@@ -161,8 +169,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const invitationDate = invitationDay ?? today;
   const setDate = (day: string) => pinScheduleDay(day === today ? null : day);
   const setInvitationDate = (day: string) => pinInvitationDay(day === today ? null : day);
-  const [tab, setTab] = useState<"board" | "invitations" | "insights">(restored ? "insights" : "board");
-  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<"board" | "invitations" | "insights">>(() => new Set([restored ? "insights" : "board"]));
+  const [tab, setTab] = useState<BoardTab>(restored ? "insights" : "board");
+  const selectTab = (value: string) => setTab(value as BoardTab);
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<BoardTab>>(() => new Set([restored ? "insights" : "board"]));
   useEffect(() => {
     setVisitedTabs(previous => previous.has(tab) ? previous : new Set(previous).add(tab));
   }, [tab]);
@@ -638,7 +647,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         <TopBarRouteExtension width="agent">
           <div data-top-chrome-collapse-consumer="">
             <TopShellTabs disabled={busy || actionBusy} tabSet={{ id: "calendar", label: "Calendar sections", queryParam: null, activeValue: tab,
-              tabs: [{ value: "board", label: "Schedule", href: ROUTES.CALENDAR }, { value: "invitations", label: "Invitations", href: ROUTES.CALENDAR }, { value: "insights", label: "Insights", href: ROUTES.CALENDAR }] }} onValueChange={value => setTab(value as typeof tab)} />
+              tabs: BOARD_TABS }} onValueChange={selectTab} />
           </div>
         </TopBarRouteExtension>
       </NativeCalendarReactOnly>
@@ -646,13 +655,10 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     <AppPageContentRegion>
     <div className={styles.content} data-calendar-account-board data-calendar-presentation>
       {connectionNotice}
-      {visitedTabs.has("board") ? (
-        <div role="tabpanel" id="top-shell-calendar-panel-board" aria-labelledby="top-shell-calendar-tab-board" hidden={tab !== "board"} style={tab !== "board" ? { display: "none" } : undefined}>
-          {scheduleView}
-        </div>
-      ) : null}
-      {visitedTabs.has("invitations") ? (
-        <div role="tabpanel" id="top-shell-calendar-panel-invitations" aria-labelledby="top-shell-calendar-tab-invitations" hidden={tab !== "invitations"} style={tab !== "invitations" ? { display: "none" } : undefined}>
+      <SwipeViews className="min-w-0" tabSetId="calendar" options={BOARD_TABS} activeValue={tab} onSelectionChange={selectTab}
+        disabled={busy || actionBusy} viewportMinHeight="fill" heightMode="active">
+        <>{visitedTabs.has("board") ? scheduleView : null}</>
+        <>{visitedTabs.has("invitations") ? (
           <section className={styles.secondary} aria-label="Invitations">
             <CalendarHeroBanner kind="invitations" trailing={<BookingWorkspace key={userId + String(connectionRevision)} variant="banner" getIdToken={getIdToken} status={status} preferredAccountId={invitationAccount} />}>
               <InvitationsSummary today={today} accounts={visibleAccounts.filter(account => account.connected)} date={invitationDate} summaries={invitationSummaries} />
@@ -672,10 +678,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
               onConnect={account.account_id === "default" ? onConnect : () => onReconnectAccount(account.account_id)}
               onSchedule={value => { setDate(value); setTab("board"); }} onReviewFollowupMeeting={followupBooking.get(account.account_id)} /> : unavailableAccount(account))}
           </section>
-        </div>
-      ) : null}
-      {visitedTabs.has("insights") ? (
-        <div role="tabpanel" id="top-shell-calendar-panel-insights" aria-labelledby="top-shell-calendar-tab-insights" hidden={tab !== "insights"} style={tab !== "insights" ? { display: "none" } : undefined}>
+        ) : null}</>
+        <>{visitedTabs.has("insights") ? (
           <section className={styles.secondary} aria-label="Calendar insights">
             <CalendarInsightsActivity key={`${userId}:${scope}:${zone}`} userId={userId} people={insightPeople} accounts={status.accounts || []}
               scope={scope} today={today} zone={zone} now={now} revision={insightsRefreshRevision + (connectionRevision || 0)}
@@ -704,8 +708,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
                 onFollowupIntentHandled={() => setFollowupIntent(null)}
                 onReviewFollowupMeeting={followupBooking.get(insightsAccount)} /> : undefined} />
           </section>
-        </div>
-      ) : null}
+        ) : null}</>
+      </SwipeViews>
       {opened && !booking && <CalendarMailReview key={opened.action.id} request={opened} zone={zone} busy={mailBusy}
         onClose={() => setMailKey(null)} onReview={(start, end, timeZone) => {
           if (!opened.meeting || !opened.action.mail) return;
@@ -875,7 +879,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       if (scope === "all") sections.push({ key: "shared", title: "Free across all accounts", rows: openings.length ? openings : [{ key: "no-openings", label: "No shared opening on this day." }] });
     }
   } else if (!selectedPaneConnected) sections.push({ key: "reconnect", rows: [{ key: "reconnect-description", label: `Reconnect this account to see its ${tab}.` }, { key: "reconnect-account", label: "Reconnect account", web: true, enabled: !busy, run: () => onReconnectAccount(selectedPaneAccount) }] });
-  return <NativeCalendarBoardScope tabs={{ label: "Calendar sections", options: (["board", "invitations", "insights"] as const).map(value => ({ key: value, label: value === "board" ? "Schedule" : value === "invitations" ? "Invitations" : "Insights", selected: tab === value, run: () => setTab(value) })) }} sections={base}
+  return <NativeCalendarBoardScope tabs={{ label: "Calendar sections", options: BOARD_TABS.map(({ value, label }) => ({ key: value, label, selected: tab === value, run: () => setTab(value) })) }} sections={base}
     webChild={Boolean(selected && selectedEvent || booking || occasionAccount && occasionEvents.length || actionBusy || tab === "insights" || tab === "invitations" && scope === "all" && visibleAccounts.length > 1)}>
     {content}
     <NativeCalendarLayer active={tab === "board" || !selectedPaneConnected} title="Calendar" sections={sections} calendarDate={tab === "board" ? { key: "board", label: "Calendar board date", value: date, timeZone: zone, enabled: !busy && !actionBusy, change: setDate } : undefined}

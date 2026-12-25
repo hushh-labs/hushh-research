@@ -87,7 +87,7 @@
       "components/finance/views/portfolio-overview-view.tsx": 1,
       "components/finance/views/risk-profile-view.tsx": 1,
       "components/finance/views/streaming-progress-view.tsx": 3,
-      "components/gmail/mail-brief.module.css": 3,
+      "components/gmail/mail-brief.module.css": 1,
       "components/gmail/mail-draft-attachments.module.css": 1,
       "components/gmail/mail-followup-dialog.module.css": 1,
       "components/gmail/mail-smart-replies.module.css": 1,

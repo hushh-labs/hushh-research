@@ -13,6 +13,15 @@ import {
   preserveLiveLocationMessages,
   sanitizeHistoricalLocationText,
 } from "@/lib/agent/main-chat-location-conversation";
+import {
+  discardAllLocationChatDirectories,
+  discardLocationChatDirectory,
+  markLocationProposalDismissed,
+  markLocationProposalSettled,
+  isLocationProposalDismissed,
+  readLocationProposalSettlement,
+} from "@/lib/agent/location-chat-cache-store";
+import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import type { AgentChatMessage } from "@/lib/services/agent-chat-client";
 
 const mockEncryptedStore = vi.hoisted(() => ({
@@ -433,5 +442,106 @@ describe("Location check-in reload persistence", () => {
       title: "Checked in nearby",
       status: "Checked in at Venue B for 30 minutes.",
     });
+  });
+
+  it("preserves settled/dismissed proposals across CacheSyncService location mutations and strips Tap-to-confirm CTAs", () => {
+    const owner = "owner-cache-sync-settlement";
+    const propSettled = "prop-settled-mutation-1";
+    const propDismissed = "prop-dismissed-mutation-1";
+    discardLocationChatDirectory(owner);
+
+    markLocationProposalSettled(owner, propSettled, {
+      title: "Checked in nearby",
+      status: "Checked in at Praveen Shiksha Niketan for 30 minutes.",
+    });
+    markLocationProposalDismissed(owner, propDismissed);
+
+    // Normal location and connection mutations must invalidate the directory cache
+    // without wiping active proposal settlement or dismissal receipts.
+    CacheSyncService.onOneLocationStateMutated(owner, ["workspace"]);
+    CacheSyncService.onConnectionGraphMutated(owner);
+
+    expect(readLocationProposalSettlement(owner, propSettled)).toMatchObject({
+      title: "Checked in nearby",
+      status: "Checked in at Praveen Shiksha Niketan for 30 minutes.",
+    });
+    expect(isLocationProposalDismissed(owner, propDismissed)).toBe(true);
+
+    // Security boundary (vault lock / explicit discard) still clears everything.
+    discardLocationChatDirectory(owner);
+    expect(readLocationProposalSettlement(owner, propSettled)).toBeNull();
+    expect(isLocationProposalDismissed(owner, propDismissed)).toBe(false);
+
+    // Tap-only approval tier CTAs without ", or Cancel" must strip cleanly on history restore.
+    expect(
+      sanitizeHistoricalLocationText(
+        "Selected Praveen Shiksha Niketan for 1 hour. Tap Check in here to confirm.",
+      ),
+    ).toBe("Selected Praveen Shiksha Niketan for 1 hour.");
+    expect(
+      sanitizeHistoricalLocationText(
+        "Selected 30 minutes at Praveen Shiksha Niketan. Tap Check in here to confirm.",
+      ),
+    ).toBe("Selected 30 minutes at Praveen Shiksha Niketan.");
+    expect(sanitizeHistoricalLocationText("Tap Check in here to confirm.")).toBe("");
+  });
+
+  it("strips a whole compound confirmation without clipping ordinary prose", () => {
+    expect(
+      sanitizeHistoricalLocationText(
+        "Next up: your nearby check-in. Tap Share & request to confirm both, or Cancel.",
+      ),
+    ).toBe("Next up: your nearby check-in.");
+    expect(sanitizeHistoricalLocationText("Tap Share & request to confirm both, or Cancel.")).toBe("");
+    const prose = "Tap the map to confirm your current position.";
+    expect(sanitizeHistoricalLocationText(prose)).toBe(prose);
+  });
+
+  it("keeps venue details in memory and hydrates only a completion marker", () => {
+    const owner = "settled-marker";
+    const key = `hussh:loc-settled:v1:${owner}`;
+    markLocationProposalSettled(owner, PROPOSAL_ID, {
+      title: "Fixture venue",
+      status: "Checked in for 37 minutes.",
+    });
+    const receipt = readLocationProposalSettlement(owner, PROPOSAL_ID);
+    expect(receipt?.title).toBe("Fixture venue");
+    const saved = sessionStorage.getItem(key);
+    expect(JSON.parse(saved!)).toEqual({ [PROPOSAL_ID]: { settledAt: receipt?.settledAt } });
+    discardLocationChatDirectory(owner);
+    sessionStorage.setItem(key, saved!);
+    expect(readLocationProposalSettlement(owner, PROPOSAL_ID)).toEqual({
+      status: "Location action completed.",
+      settledAt: receipt?.settledAt,
+    });
+    discardLocationChatDirectory(owner);
+  });
+
+  it("scrubs legacy detail on hydration and clears only the affected owner on lock or logout", () => {
+    const owner = "legacy-location";
+    const other = "other-location";
+    const key = `hussh:loc-settled:v1:${owner}`;
+    const otherKey = `hussh:loc-dismissed:v1:${other}`;
+    sessionStorage.setItem(key, JSON.stringify({ [PROPOSAL_ID]: { status: "Venue", settledAt: 42 } }));
+    sessionStorage.setItem(otherKey, JSON.stringify([PROPOSAL_ID]));
+    expect(readLocationProposalSettlement(owner, PROPOSAL_ID)?.status).toBe("Location action completed.");
+    expect(sessionStorage.getItem(key)).not.toContain("Venue");
+    CacheSyncService.onVaultStateChanged(owner);
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(readLocationProposalSettlement(owner, PROPOSAL_ID)).toBeNull();
+    expect(sessionStorage.getItem(otherKey)).not.toBeNull();
+    CacheSyncService.onAuthSignedOut(other);
+    expect(sessionStorage.getItem(otherKey)).toBeNull();
+    expect(isLocationProposalDismissed(other, PROPOSAL_ID)).toBe(false);
+  });
+
+  it("sweeps unhydrated receipts across owners on global discard without clearing unrelated keys", () => {
+    const keys = ["hussh:loc-settled:v1:cold-a", "hussh:loc-dismissed:v1:cold-b"];
+    for (const key of keys) sessionStorage.setItem(key, "[]");
+    sessionStorage.setItem("unrelated-location", "keep");
+    discardAllLocationChatDirectories();
+    for (const key of keys) expect(sessionStorage.getItem(key)).toBeNull();
+    expect(sessionStorage.getItem("unrelated-location")).toBe("keep");
+    sessionStorage.removeItem("unrelated-location");
   });
 });

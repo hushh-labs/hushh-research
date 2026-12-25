@@ -1247,6 +1247,8 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
     first = frames(previous)
     assert await anext(first) == b"partial"
     await first.aclose()  # The browser can detach before the Pod releases its writer.
+    receipt = AsyncMock()
+    monkeypatch.setattr(pod_agent_chat, "keep_receipt", receipt)
     stranger = await pod_agent_chat.stop_agent_turn(thread, SimpleNamespace(owner="other"))
     assert not stranger["stopped"]
     assert not cancelled.is_set()
@@ -1262,6 +1264,8 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
             clock.setattr(transport, "time", SimpleNamespace(monotonic=lambda: expired))
             repeat_res = await pod_agent_chat.stop_agent_turn(thread, owner)
             assert repeat_res["stopped"] and repeat_res["reason"] == "settling"
+            # A stranger's press and a repeat leave the owner no second receipt.
+            receipt.assert_awaited_once()
             assert await asyncio.wait_for(send(), 1) == [b"busy"]
         disconnected = asyncio.create_task(send())
         await asyncio.sleep(0)

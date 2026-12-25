@@ -101,6 +101,17 @@ describe("Goals sharing the encrypted task domain", () => {
     }
   });
 
+  it("matches a restored draft to a live goal of the same name, never to one finished long ago", async () => {
+    const read = vi.mocked(PersonalKnowledgeModelService.loadDomainData);
+    const find = (item: Goal) => {
+      read.mockResolvedValueOnce(goalDomain([item]));
+      return GoalsPkmService.findSavedDraft({ ...persistence, draftId: "0d5c2c4e-8f1b-5a57-9f0d-000000000001", title: "stay  active" });
+    };
+    await expect(find(goal)).resolves.toEqual(goal);
+    await expect(find({ ...goal, status: "completed", completedAt: goal.updatedAt })).resolves.toBeNull();
+    await expect(find({ ...goal, status: "deleted", deletedAt: goal.updatedAt })).resolves.toBeNull();
+  });
+
   it("loads private goals without interpreting a failed read as empty", async () => {
     const read = vi.mocked(PersonalKnowledgeModelService.loadDomainData);
     read.mockResolvedValueOnce(null).mockResolvedValueOnce(goalDomain());

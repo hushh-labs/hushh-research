@@ -46,7 +46,7 @@ describe("private Files schedule review in Chat", () => {
     const schedule = vi.spyOn(PodScheduledTasksClient.prototype, "scheduleOne");
     const onDismiss = vi.fn();
     const onReply = vi.fn();
-    render(<ChatAgentScheduleReview ownerId={credentials.userId} disabled={false}
+    render(<ChatAgentScheduleReview requestId="chat-card-1" ownerId={credentials.userId} disabled={false}
       proposal={terms} goalCredentials={credentials} onScheduled={vi.fn()}
       onReply={onReply} onDismiss={onDismiss} />);
     expect(screen.getByRole("button", { name: "Confirm schedule" })).toBeEnabled();
@@ -68,7 +68,7 @@ describe("private Files schedule review in Chat", () => {
         revision: 1, capability: ONE_TASK_TEMPLATE, repeat: "once", timezone: "UTC",
         next_run_at: runAt, authorization_expires_at: runAt + 1800, last_run: null });
     const onScheduled = vi.fn();
-    render(<ChatAgentScheduleReview ownerId={credentials.userId} disabled={false}
+    render(<ChatAgentScheduleReview requestId="chat-card-1" ownerId={credentials.userId} disabled={false}
       proposal={{ title: "Next meeting prep", instruction: "Prepare a private brief.",
         repeat: "once", timezone: "UTC", runAt, endsAt: null }}
       onReply={vi.fn()} onDismiss={vi.fn()} onScheduled={onScheduled} />);
@@ -80,6 +80,8 @@ describe("private Files schedule review in Chat", () => {
     expect(schedule.mock.calls[0]?.[0]).toEqual(schedule.mock.calls[1]?.[0]);
     expect(schedule.mock.calls[0]?.[0]).toMatchObject({
       title: "Next meeting prep", goal: "Prepare a private brief.", expiresAt: runAt + 1800, runAt,
+      // The card's own id, so the same card confirmed after a reload is still one run.
+      requestId: "chat-card-1",
     });
   });
 
@@ -99,7 +101,7 @@ describe("private Files schedule review in Chat", () => {
       repeat: "once", timezone: "UTC", next_run_at: runAt, authorization_expires_at: runAt + 1800,
       last_run: null,
     });
-    render(<ChatAgentScheduleReview ownerId={credentials.userId} goalCredentials={credentials} disabled={false}
+    render(<ChatAgentScheduleReview requestId="chat-card-1" ownerId={credentials.userId} goalCredentials={credentials} disabled={false}
       proposal={{ title: "Workshop prep", instruction: "Read the current workshop plan.",
         goalTitle: "Workshop", repeat: "once", timezone: "UTC", runAt, endsAt: null }}
       onReply={vi.fn()} onDismiss={vi.fn()} onScheduled={vi.fn()} />);

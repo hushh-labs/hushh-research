@@ -357,6 +357,7 @@ async def test_live_plugins_enforce_camel_taint_consent_and_zero_plaintext_telem
         ("get_cached_stock_verdict", False),
         ("get_my_location", False),
         ("load_tools", False),
+        ("offer_file_download", False),
     ],
 )
 def test_stop_doubts_only_a_step_that_can_change_something(name: str, expected: bool) -> None:

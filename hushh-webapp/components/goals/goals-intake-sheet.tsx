@@ -16,7 +16,9 @@ import {
   BUYING_QUESTIONS,
   GOAL_ZONES,
   detectDuplicateActiveGoal,
+  extractPersonalizedConstraints,
   getGoalZone,
+  personalizeGoalStages,
 } from "@/lib/goals/goal-playbooks";
 import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
 import { cn } from "@/lib/utils";
@@ -57,7 +59,9 @@ export function GoalsIntakeSheet({
   const [questionIndex, setQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [freeText, setFreeText] = useState("");
+  const [personalNotes, setPersonalNotes] = useState("");
   const [targetDate, setTargetDate] = useState("");
+  const [targetDateTouched, setTargetDateTouched] = useState(false);
 
   const activeZoneId: GoalZoneId = zoneId ?? "career";
   const activeZone = getGoalZone(activeZoneId) ?? GOAL_ZONES[0]!;
@@ -69,7 +73,17 @@ export function GoalsIntakeSheet({
   const questions = isBuying ? BUYING_QUESTIONS : activeZone.questions;
   const currentQuestion = questions[questionIndex] ?? null;
 
-  const previewStages: readonly GoalStage[] = isBuying ? BUYING_GOAL_STAGES : activeZone.stages;
+  const { suggestedTargetDate } = useMemo(
+    () => extractPersonalizedConstraints(`${goalTitle} ${personalNotes}`),
+    [goalTitle, personalNotes],
+  );
+  const effectiveTargetDate = targetDateTouched ? targetDate : targetDate || suggestedTargetDate || "";
+  const previewStages: readonly GoalStage[] = personalizeGoalStages({
+    title: goalTitle,
+    baseStages: isBuying ? BUYING_GOAL_STAGES : activeZone.stages,
+    extraNotes: personalNotes,
+    targetDate: effectiveTargetDate || null,
+  });
   const flattenedSteps = previewStages
     .flatMap((stage) => stage.steps.map((step) => step.title))
     .slice(0, 8);
@@ -136,6 +150,9 @@ export function GoalsIntakeSheet({
     const summaryBits = Object.entries(answers)
       .filter(([, val]) => val && val !== "Skip - you decide")
       .map(([slot, val]) => `${labelBySlot.get(slot) ?? "Preference"}: ${val}`);
+    if (personalNotes.trim()) {
+      summaryBits.push(`Details: ${personalNotes.trim()}`);
+    }
     const outcome = summaryBits.length
       ? `${cleanTitle} (${summaryBits.join(" · ")})`
       : cleanTitle;
@@ -144,7 +161,7 @@ export function GoalsIntakeSheet({
       title: cleanTitle,
       outcome,
       category: activeZone.label,
-      targetDate: targetDate || null,
+      targetDate: effectiveTargetDate || null,
       taskIds: [],
       steps: flattenedSteps,
       zoneId: activeZone.id,
@@ -331,18 +348,37 @@ export function GoalsIntakeSheet({
                 <p className="text-base font-semibold text-foreground">
                   {goalTitle.trim() || `${activeZone.label} goal`}
                 </p>
-                <div className="pt-2">
-                  <Label htmlFor="guided-goal-date" className="text-xs text-muted-foreground">
-                    Target date (optional)
-                  </Label>
-                  <Input
-                    id="guided-goal-date"
-                    type="date"
-                    className="mt-1 h-9 max-w-[200px]"
-                    disabled={saving || readbackPending || saveUncertain}
-                    value={targetDate}
-                    onChange={(event) => setTargetDate(event.target.value)}
-                  />
+                <div className="space-y-2 pt-2">
+                  <div>
+                    <Label htmlFor="guided-goal-notes" className="text-xs text-muted-foreground">
+                      Personalize details (optional)
+                    </Label>
+                    <Input
+                      id="guided-goal-notes"
+                      placeholder="e.g. Save 10,000 rupees for my watch for next month"
+                      className="mt-1 h-9"
+                      disabled={saving || readbackPending || saveUncertain}
+                      value={personalNotes}
+                      maxLength={240}
+                      onChange={(event) => setPersonalNotes(event.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="guided-goal-date" className="text-xs text-muted-foreground">
+                      Target date (optional)
+                    </Label>
+                    <Input
+                      id="guided-goal-date"
+                      type="date"
+                      className="mt-1 h-9 max-w-[200px]"
+                      disabled={saving || readbackPending || saveUncertain}
+                      value={effectiveTargetDate}
+                      onChange={(event) => {
+                        setTargetDateTouched(true);
+                        setTargetDate(event.target.value);
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
               <div className="space-y-2">

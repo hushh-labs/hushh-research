@@ -4,9 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const vault = vi.hoisted(() => ({
   vaultKey: "key" as string | null, vaultOwnerToken: "token" as string | null, getVaultOwnerToken: () => "token",
 }));
-const memory = vi.hoisted(() => ({ markdown: "", listeners: new Set<() => void>(), revisions: [] as unknown[] }));
+const memory = vi.hoisted(() => ({ markdown: "", listeners: new Set<() => void>(), revisions: [] as unknown[],
+  uploads: {} as Record<string, string[]> }));
 const apply = vi.hoisted(() => vi.fn());
 const replace = vi.hoisted(() => vi.fn());
+const older = vi.hoisted(() => ({ find: vi.fn(), add: vi.fn() }));
+vi.mock("@/lib/pkm/older-notes", () => ({ findOlderNotes: older.find, addOlderNotes: older.add }));
 const download = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => true));
 
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => vault }));
@@ -25,6 +28,7 @@ vi.mock("@/lib/pkm/markdown-memory", async (importOriginal) => {
       return () => memory.listeners.delete(listener);
     },
     loadMemoryV2Revisions: async () => memory.revisions,
+    loadMemoryUploads: async () => memory.uploads,
     replaceMarkdownMemoryDocument: replace,
   };
 });
@@ -40,7 +44,7 @@ const sample = () => {
   return spliceMemoryV2Page(career, "health", "# Health\n\n- Runs daily in Pune", { folder: "health", owner: false, now });
 };
 const panel = (props = {}) => render(<MemoryPagesPanel ownerId="owner" {...props} />);
-const importFile = (name: string, text: string) => fireEvent.change(screen.getByLabelText("Choose a .md file to import"), {
+const uploadFile = (name: string, text: string) => fireEvent.change(screen.getByLabelText("Choose a .md or .txt file to upload"), {
   target: { files: [Object.assign(new File([text], name), { text: async () => text })] },
 });
 
@@ -49,11 +53,40 @@ beforeEach(() => {
   Object.assign(vault, { vaultKey: "key", vaultOwnerToken: "token" });
   memory.markdown = sample();
   memory.revisions = [];
+  memory.uploads = {};
   apply.mockResolvedValue({ ok: true, changedPages: ["health"], restoredPages: [] });
   replace.mockImplementation(async ({ markdown }: { markdown: string }) => {
     memory.markdown = markdown;
     memory.listeners.forEach((listener) => listener());
     return { success: true, markdown };
+  });
+});
+
+describe("older notes", () => {
+  const look = async () => {
+    panel();
+    fireEvent.click(await screen.findByRole("button", { name: "History" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Find older notes" }));
+  };
+
+  it("shows each one and adds them only after the owner agrees", async () => {
+    const found = { added: ["Has two cats", "Speaks Hindi"], complete: true, message: "These are not in your memory today." };
+    older.find.mockResolvedValue(found);
+    older.add.mockResolvedValue({ ok: true, message: "Added 2 older notes." });
+    await look();
+    const dialog = await screen.findByRole("alertdialog", { name: "Add 2 older notes?" });
+    expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual(found.added);
+    expect(older.add).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add to memory" }));
+    await waitFor(() => expect(screen.getByTestId("memory-notice").textContent).toContain("Added 2 older notes."));
+    expect(older.add).toHaveBeenCalledWith(expect.objectContaining({ found }));
+  });
+
+  it("says so when there is nothing to add", async () => {
+    older.find.mockResolvedValue({ added: [], complete: true, message: "No older notes to add." });
+    await look();
+    await waitFor(() => expect(screen.getByTestId("memory-notice").textContent).toContain("No older notes to add."));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });
 
@@ -81,11 +114,11 @@ describe("MemoryPagesPanel", () => {
     panel();
     const table = await screen.findByLabelText("Personal wiki files");
     const names = within(table).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
-    expect(names).toEqual(["Open memory.md", "Open identity.md", "Open soul.md", "Open career-goals.md", "Open health.md"]);
+    expect(names).toEqual(["Open memory.md", "Open identity.md", "Open soul.md", "Open style.md", "Open career-goals.md", "Open health.md"]);
     expect(table).toHaveTextContent("career/Career");
     const body = readMemoryV2Page(memory.markdown, "health")!.body;
     expect(screen.getByTestId("memory-page-health")).toHaveTextContent(`${body.length} B`);
-    for (const gone of [/auto-save/i, /optimize/i, /style\.md/i, /version \d/i, /^r\d/i]) expect(screen.queryByText(gone)).toBeNull();
+    for (const gone of [/auto-save/i, /optimize/i, /version \d/i, /^r\d/i]) expect(screen.queryByText(gone)).toBeNull();
   });
 
   it("shows matching lines and opens the page at that line", async () => {
@@ -109,16 +142,46 @@ describe("MemoryPagesPanel", () => {
     expect(await screen.findByTestId("edit-memory-sheet")).toHaveTextContent("What should I change?");
   });
 
-  it("imports one .md file and refuses anything else", async () => {
+  it("uploads a .md or .txt file for One to write up and refuses anything else", async () => {
     panel();
     await screen.findByTestId("memory-page-health");
-    importFile("export.zip", "x");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Choose a single .md file.");
-    importFile("big.md", "x".repeat(150_001));
+    expect(screen.getByRole("button", { name: "Upload" })).toBeInTheDocument();
+    uploadFile("export.zip", "x");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Choose a .md or .txt file.");
+    uploadFile("renamed.txt", "PK\0\0");
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("isn't plain text"));
+    uploadFile("big.md", "x".repeat(150_001));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("The limit is 150,000 characters."));
     expect(apply).not.toHaveBeenCalled();
-    importFile("notes.md", "# Notes\n- Plays chess");
-    await waitFor(() => expect(apply).toHaveBeenCalledWith({ mode: "import", text: "# Notes\n- Plays chess", signal: expect.any(AbortSignal) }));
+    for (const name of ["notes.md", "Garden.TXT"]) {
+      uploadFile(name, "# Notes\n- Plays chess");
+      await waitFor(() => expect(apply).toHaveBeenCalledWith({ mode: "import", text: "# Notes\n- Plays chess", fileName: name,
+        signal: expect.any(AbortSignal) }));
+      await waitFor(() => expect(screen.getByTestId("memory-notice")).toHaveTextContent(`One wrote up ${name} in health.md.`));
+    }
+    // One writes the pages; the file itself is never saved from here.
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("shows a link as the page's name and opens that page", async () => {
+    memory.markdown = spliceMemoryV2Page(memory.markdown, "career-goals", "# Career & Goals\n\n- Took time off, see [[health]] and [[old-page]]",
+      { folder: "career", owner: false, now });
+    panel();
+    fireEvent.click(await screen.findByTestId("memory-page-career-goals"));
+    const sheet = await screen.findByTestId("files-markdown-document-sheet");
+    expect(sheet).toHaveTextContent("Took time off, see Health and old page");
+    fireEvent.click(within(within(sheet).getByRole("navigation", { name: "Related pages" })).getByRole("button", { name: "Health" }));
+    await waitFor(() => expect(screen.getByTestId("files-markdown-document-sheet")).toHaveTextContent("Runs daily in Pune"));
+  });
+
+  it("names the uploaded file a page came from", async () => {
+    memory.uploads = { health: ["checkup.txt"] };
+    panel();
+    const row = await screen.findByTestId("memory-page-health");
+    await waitFor(() => {
+      fireEvent.click(row);
+      expect(screen.getByTestId("files-markdown-document-sheet")).toHaveTextContent("Health · From checkup.txt");
+    });
   });
 
   it("saves a hand edit as owner-written and removes an emptied page", async () => {
@@ -143,7 +206,7 @@ describe("MemoryPagesPanel", () => {
     await screen.findByTestId("memory-page-health");
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     const history = await screen.findByRole("region", { name: "Version history" });
-    await waitFor(() => expect(history).toHaveTextContent("Before an import · 3 pages"));
+    await waitFor(() => expect(history).toHaveTextContent("Before an upload · 4 pages"));
     fireEvent.click(within(history).getByRole("button", { name: /^Restore version/ }));
     expect(replace).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
@@ -161,10 +224,10 @@ describe("MemoryPagesPanel", () => {
     expect(blob.size).toBe(new TextEncoder().encode(memory.markdown).byteLength);
   });
 
-  it("opens a linked page, sends old style.md links to soul.md, and clears on lock", async () => {
+  it("opens a linked style.md page and clears on lock", async () => {
     const consumed = vi.fn();
     const view = panel({ initialPage: "style.md", onInitialSelectionConsumed: consumed });
-    expect(await screen.findByTestId("files-markdown-document-sheet")).toHaveTextContent("soul.md");
+    expect(await screen.findByTestId("files-markdown-document-sheet")).toHaveTextContent("style.md");
     expect(consumed).toHaveBeenCalledOnce();
     Object.assign(vault, { vaultKey: null, vaultOwnerToken: null });
     view.rerender(<MemoryPagesPanel ownerId="owner" />);

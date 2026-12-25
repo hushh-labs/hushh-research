@@ -503,6 +503,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/agent-chat/information-requests/{bundle_id}/conversation",
         "/api/one/pod/agent-chat/connectors/{connector_id}/mcp/review",
         "/api/one/pod/agent-chat/conversations/{conversation_id}",
+        "/api/one/pod/agent-chat/conversations/{conversation_id}/answered-cards/{card_id}",
         "/api/one/pod/agent-chat/conversations/{conversation_id}/clear",
         "/api/one/pod/agent-chat/conversations/{conversation_id}/messages/{message_id}",
         "/api/one/pod/agent-chat/conversations/{user_id}",

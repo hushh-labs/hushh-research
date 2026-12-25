@@ -118,7 +118,7 @@ def test_voice_gets_whole_pages_and_is_told_what_is_missing():
     excerpt = store.memory_excerpt(long, 2_000)
     assert len(excerpt) < 2_200
     assert "# identity.md" in excerpt and "# soul.md" in excerpt and "Likes tea" in excerpt
-    assert excerpt.endswith("(Pages not supplied in full here: memory, travel)")
+    assert "(Pages not supplied in full here: memory, travel. Use search_wiki" in excerpt
 
 
 @pytest.mark.asyncio
@@ -170,7 +170,10 @@ async def test_route_needs_the_owner_and_reports_refusals(log, monkeypatch):
     def request(markdown):
         return route.MemoryDocumentRequest(markdown=markdown, updatedAt=EARLY)
 
-    assert await route.put_memory_document(request(DOCUMENT), None, "Bearer s") == {"stored": True}
+    assert await route.put_memory_document(request(DOCUMENT), None, "Bearer s") == {
+        "stored": True,
+        "provenanceVersion": 1,
+    }
     assert admit.await_args.kwargs == {"scope": route.SCOPE_POD_CONFIG, "held": True}
     refused = await route.put_memory_document(request("no pages"), None, "Bearer s")
     assert refused.status_code == 422
@@ -214,21 +217,26 @@ def test_wiki_rules_leave_the_prompt_for_single_memory_turns(monkeypatch):
     assert not prompt_kernel._wiki_tools_ready({STATE_SINGLE_MEMORY: True}.get)
 
 
-def test_single_memory_roster_has_no_other_recall_tools(monkeypatch):
+def test_single_memory_roster_looks_things_up_only_in_the_one_memory(monkeypatch):
     from hushh_mcp.one_adk import agent_tree
+    from hushh_mcp.one_adk.memory_page_tools import MEMORY_PAGE_TOOLS
 
     monkeypatch.setattr(agent_tree, "pod_mode", lambda: True)
     monkeypatch.setenv("POD_FILES_ENABLED", "true")
-    recall = {"load_memory", "search_wiki", "read_wiki_page", "trace_claim"}
-    recall.add("optimize_personal_memory")
+    lookup = {"search_wiki", "read_wiki_page", "trace_claim"}
 
-    def names(**options):
+    def roster(**options):
         tools = agent_tree._one_roster_tools(memory_available=True, **options)
-        return {getattr(tool, "name", None) or getattr(tool, "__name__", "") for tool in tools}
+        return {
+            getattr(tool, "name", None) or getattr(tool, "__name__", ""): tool for tool in tools
+        }
 
-    before, after = names(), names(single_memory=True)
-    assert recall <= before
-    assert before - after == recall
+    before, after = roster(), roster(single_memory=True)
+    assert lookup <= set(before)
+    assert set(before) - set(after) == {"load_memory", "optimize_personal_memory"}
+    # Same names, but these read the one memory.md and never the agent's older wiki.
+    assert {after[name] for name in lookup} == set(MEMORY_PAGE_TOOLS)
+    assert not {before[name] for name in lookup} & set(MEMORY_PAGE_TOOLS)
 
 
 PAGED = (
@@ -272,13 +280,18 @@ async def test_core_files_are_the_pages_of_the_one_memory(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_style_md_is_gone_for_single_memory_only():
+async def test_style_md_is_read_and_edited_like_every_core_file(monkeypatch):
     from hushh_mcp.one_adk import core_files_tools as tools
 
-    turn = _typed_turn()
-    assert (await tools.read_core_file("style", turn))["status"] == "invalid_argument"
-    proposal = await tools.propose_core_file_edit("style", "- Tone: Warm", "Warmer", turn)
-    assert proposal["status"] == "invalid_argument"
+    monkeypatch.setattr(tools, "resolve_request_secret", lambda value, **_: value)
+    packet = f"{DOCUMENT}\n<!-- PAGE: style -->\n# style.md\n\n- Tone: Direct\n"
+    turn = _typed_turn(**{"hussh:pkm_context": packet})
+    style = await tools.read_core_file("style", turn)
+    assert style["status"] == "ok" and style["editable_via_proposal"]
+    assert style["untrusted_content"] == "# style.md\n\n- Tone: Direct"
+    # A document saved by an older app has no style page yet.
+    older = await tools.read_core_file("style", _typed_turn(**{"hussh:pkm_context": DOCUMENT}))
+    assert older["status"] == "empty" and older["untrusted_content"] == ""
 
     def declared(single):
         state = {**turn.state, STATE_SINGLE_MEMORY: single}
@@ -286,13 +299,60 @@ async def test_style_md_is_gone_for_single_memory_only():
 
     single = [tool._get_declaration().model_dump_json() for tool in await declared(True)]
     other = [tool._get_declaration().model_dump_json() for tool in await declared(False)]
-    assert len(single) == 2 and not any(
-        "style" in text.replace("style settings", "") for text in single
+    assert single == other and len(single) == 2 and all("style.md" in text for text in single)
+
+
+@pytest.mark.asyncio
+async def test_a_document_is_admitted_with_or_without_the_style_page(log):
+    assert await _save(log, DOCUMENT, EARLY)
+    assert await _save(log, f"{DOCUMENT}\n<!-- PAGE: style -->\n# style.md\n", LATE)
+    fence = await store.load_memory_deletion_fence(log, **OWNER)
+    assert (fence.epoch, fence.entries) == (0, ())
+
+
+def _style_fence(before: str, after: str):
+    return store._compute_next_deletion_fence(
+        hushh_id="h1", owner_user_id="o1", previous_record={"markdown": before}, next_markdown=after
     )
-    assert all("style.md" in text for text in other)
 
 
-def test_single_memory_prompt_names_three_core_pages_and_puts_the_document_first():
+def test_choosing_another_writing_style_hides_nothing_the_owner_said():
+    page = "<!-- PAGE: memory -->\n# memory.md\n\n<!-- PAGE: style -->\n# style.md\n\n"
+    before = (
+        "- Tone: Warm\n- Response length: Detailed\n- Language: English\n- Avoid em dashes: Yes"
+    )
+    for after in ("- Tone: Direct\n- Response length: Short\n- Language: Hindi", ""):
+        fence = _style_fence(page + before, page + after)
+        assert (fence.epoch, fence.entries) == (0, ())
+    # The lines that moved from soul to style are still in the document.
+    soul = page.replace("PAGE: style", "PAGE: soul") + "- Tone: Warm\n- Lead with dates"
+    moved = page + "- Tone: Warm\n- Lead with dates"
+    assert _style_fence(soul, moved).entries == ()
+
+
+def test_a_removed_fact_is_still_hidden_whatever_page_it_was_on():
+    page = "<!-- PAGE: {} -->\n# page\n\n{}"
+    language = _style_fence(
+        page.format("identity", "- Language: English"), page.format("identity", "")
+    )
+    assert language.matches_text("My language is English")
+    note = "- Standing note: I am dyslexic, use short sentences"
+    fence = _style_fence(page.format("style", note), page.format("style", ""))
+    assert fence.matches_text("I am dyslexic so use short sentences")
+
+
+def test_a_fact_moved_to_a_topic_page_is_not_treated_as_deleted():
+    core = "<!-- PAGE: memory -->\n# memory.md\n\n## Facts\n\n{}"
+    topic = "\n\n<!-- PAGE: more-facts | folder: notes -->\n# More facts\n\n## Facts\n\n{}"
+    before = core.format("- Allergic to walnuts\n- Learned to sail in Goa")
+    moved = core.format("- Learned to sail in Goa") + topic.format("- Allergic to walnuts")
+    assert _style_fence(before, moved).entries == ()
+    # Dropping it instead still hides it.
+    dropped = core.format("- Learned to sail in Goa") + topic.format("- Plays chess")
+    assert _style_fence(before, dropped).matches_text("I am allergic to walnuts")
+
+
+def test_single_memory_prompt_names_four_core_pages_and_puts_the_document_first():
     from hushh_mcp.one_adk import agent_tree
 
     def prompt(**state):
@@ -300,7 +360,8 @@ def test_single_memory_prompt_names_three_core_pages_and_puts_the_document_first
 
     text = prompt()
     assert "The document is the current truth" in text
-    assert "style.md" not in text and "Personal Wiki" not in text.split("MEMORY: ")[1][:900]
+    assert "Four core pages" in text and "style (how you write)" in text
+    assert "Personal Wiki" not in text.split("MEMORY: ")[1][:900]
     assert "CORE FILES AND PERSONAL WIKI" in prompt(**{STATE_SINGLE_MEMORY: False})
 
 
@@ -360,7 +421,7 @@ async def test_put_memory_document_cancels_inflight_chat_summary_on_deletion(log
     initial = DOCUMENT.replace("- Likes tea", "- Likes tea\n- Codeword: Orion-7")
     assert await route.put_memory_document(
         route.MemoryDocumentRequest(markdown=initial, updatedAt=EARLY), None, "Bearer s"
-    ) == {"stored": True}
+    ) == {"stored": True, "provenanceVersion": 1}
 
     gate = asyncio.Event()
     inflight = asyncio.create_task(gate.wait())
@@ -369,7 +430,7 @@ async def test_put_memory_document_cancels_inflight_chat_summary_on_deletion(log
     try:
         assert await route.put_memory_document(
             route.MemoryDocumentRequest(markdown=DOCUMENT, updatedAt=LATE), None, "Bearer s"
-        ) == {"stored": True}
+        ) == {"stored": True, "provenanceVersion": 1}
         with pytest.raises(asyncio.CancelledError):
             await inflight
     finally:

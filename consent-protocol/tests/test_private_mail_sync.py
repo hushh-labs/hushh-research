@@ -1690,15 +1690,20 @@ async def test_batches_are_asked_together_up_to_the_limit(monkeypatch):
     for n in range(90):
         box.add(f"m{n:03d}", f"t{n:03d}", days=1 + n / 1000, text="Synthetic question")
     running, peak, order = 0, 0, []
+    full = asyncio.Event()
 
     async def slow(prompt, *args, **kwargs):
         nonlocal running, peak
-        running += 1
-        peak = max(peak, running)
-        await asyncio.sleep(0.02)
-        running -= 1
         payload = json.loads(prompt)
         order.append(len(payload["messages"]))
+        running += 1
+        peak = max(peak, running)
+        if running == batches.PARALLEL_BATCHES:
+            full.set()
+        # Hold every call until the limit is reached, however slow the machine is.
+        await asyncio.wait_for(full.wait(), 30)
+        await asyncio.sleep(0.02)
+        running -= 1
         return _says_nothing(payload)
 
     monkeypatch.setattr(batches.brief, "_run_gene", slow)

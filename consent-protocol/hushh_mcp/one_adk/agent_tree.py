@@ -176,6 +176,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
 from hushh_mcp.one_adk.feed_attention import (
     block_tools_during_feed_attention,
 )
+from hushh_mcp.one_adk.file_offer import offer_file_download
 from hushh_mcp.one_adk.finance_chat_cards import (
     STATE_PORTFOLIO_SWITCH_ENABLED as STATE_PORTFOLIO_SWITCH_ENABLED,
 )
@@ -2684,7 +2685,7 @@ def _one_roster_tools(
     from hushh_mcp.one_adk.memory_tool_schema import memory_recall_tools
 
     if single_memory:
-        # The whole memory.md arrives with the message; there is nothing to recall.
+        # The one memory.md has its own page lookup, below.
         memory_available = False
     memory_tools = memory_recall_tools(memory_available)
 
@@ -2794,6 +2795,7 @@ def _one_roster_tools(
         get_current_time,
         get_my_location,
         suggest_follow_ups,
+        offer_file_download,
         react_to_message,
     ]
     if pod_mode():
@@ -2890,6 +2892,10 @@ def _one_roster_tools(
                 review_pod_schedule_control,
             )
         )
+    if single_memory:
+        from hushh_mcp.one_adk.memory_page_tools import memory_page_tools
+
+        tools.extend(memory_page_tools())
     if pod_mode() and os.getenv("POD_FILES_ENABLED", "").lower() in {"1", "true"}:
         from hushh_mcp.one_adk.files_agent import build_files_agent
         from hushh_mcp.one_adk.wiki_recall_tools import pod_wiki_recall_tools
@@ -3101,7 +3107,7 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
             return None
         return {"status": "blocked", "reason": "connector_read_complete"}
     follow_ups = getattr(tool, "func", None) is suggest_follow_ups
-    reaction = getattr(tool, "func", None) is react_to_message
+    reaction = getattr(tool, "func", None) in (react_to_message, offer_file_download)
     if getattr(tool_context, "invocation_id", None) in (
         tool_context.state.get(STATE_RECEIPT_PRIVATE) or []
     ):

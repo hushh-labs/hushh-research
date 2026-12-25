@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { SHELL_PILL_TRIGGER_CLASSNAME } from "@/components/app-ui/shell-action-surface-base";
 import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
 import { Check, ChevronDown, Plus, SlidersHorizontal, Users } from "@/components/icons";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -57,22 +58,22 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
   const ids = accounts.map(account => account.account_id);
   const dotOf = (accountId: string) => ({ "--dot": ACCOUNT_DOTS[accountSlot(ids, accountId)] }) as CSSProperties;
   const accessory = (children: React.ReactNode) => <TopBarRouteAccessory>
-    <div className={`${styles.accessory} ${mailStyles.typography}`} data-testid="calendar-account-switcher" data-placement="top-bar">{children}</div>
+    <div className={`flex min-w-0 items-center ${mailStyles.typography}`} data-testid="calendar-account-switcher" data-placement="top-bar">{children}</div>
   </TopBarRouteAccessory>;
   // Nothing is connected yet: the one thing to do is offered directly, as Mail does.
-  if (!accounts.length) return canAdd ? accessory(<button type="button" className={styles.addAccount} disabled={busy} onClick={manage.onAddAccount}><Plus aria-hidden="true" className="size-4" /><span>Add account</span></button>) : null;
+  if (!accounts.length) return canAdd ? accessory(<button type="button" className={SHELL_PILL_TRIGGER_CLASSNAME} disabled={busy} onClick={manage.onAddAccount}><Plus aria-hidden="true" className="size-4" /><span>Add account</span></button>) : null;
   // One connected account has nothing to choose between: the chip opens "Your calendars" directly.
   const single = accounts.length === 1;
   return <>
-    {accessory(single ? <button type="button" className={`${styles.chip} ${own.pill}`} disabled={disabled} aria-haspopup="dialog" aria-label={`Your calendar, ${label}`} data-testid="calendar-account-chip" onClick={() => setManaging(true)}>
+    {accessory(single ? <button type="button" className={`${SHELL_PILL_TRIGGER_CLASSNAME} ${own.pill}`} disabled={disabled} aria-haspopup="dialog" aria-label={`Your calendar, ${label}`} data-testid="calendar-account-chip" onClick={() => setManaging(true)}>
       <i className={own.pillDot} style={dotOf(accounts[0]!.account_id)} aria-hidden="true" />
-      <span className={styles.chipEmail}>{label}</span>
+      <span className="truncate">{label}</span>
     </button> : <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className={`${styles.chip} ${own.pill}`} disabled={disabled} aria-label={`${includeAll ? "Show schedule for" : "Manage accounts,"} ${label}`} data-testid="calendar-account-chip">
+        <button type="button" className={`${SHELL_PILL_TRIGGER_CLASSNAME} ${own.pill}`} disabled={disabled} aria-label={`${includeAll ? "Show schedule for" : "Manage accounts,"} ${label}`} data-testid="calendar-account-chip">
           {chosen ? <i className={own.pillDot} style={dotOf(chosen.account_id)} aria-hidden="true" /> : null}
-          <span className={styles.chipEmail}>{label}</span>
-          <ChevronDown aria-hidden="true" className={`size-4 shrink-0 ${styles.chevron}`} />
+          <span className="truncate">{label}</span>
+          <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={10} collisionPadding={16} className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu} ${own.menu}`} data-one-type-scale="16-14-12">

@@ -8,9 +8,12 @@
 import {
   OWNER_STYLE_DOMAIN,
   OWNER_STYLE_SETTINGS_SOURCE,
+  OWNER_STYLE_BRANCH,
   mergeOwnerStyleSettings,
+  ownerStyleFromBranch,
   type OwnerStyleSettings,
 } from "@/lib/agent/owner-style-settings";
+import { projectStyleSettingsToFile } from "@/lib/pkm/style-file-projection";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { mergeCommunicationPreferences } from "@/lib/agent/chat-onboarding/chat-onboarding-preferences";
 import { PREFERRED_NAME_MAX, sanitizeStyleText } from "@/lib/agent/owner-style-settings";
@@ -49,8 +52,11 @@ export async function saveOwnerStyleSettings(params: {
   vaultKey: string | null;
   vaultOwnerToken: string | null;
   settings: OwnerStyleSettings;
+  /** False when the change came from style.md, which already says it. */
+  updateStyleFile?: boolean;
 }): Promise<boolean> {
   const savedAt = new Date().toISOString();
+  let previous: OwnerStyleSettings = {};
   const result = await PkmWriteCoordinator.saveMergedDomain({
     userId: params.userId,
     domain: OWNER_STYLE_DOMAIN,
@@ -61,11 +67,19 @@ export async function saveOwnerStyleSettings(params: {
       surface: "web",
       source: OWNER_STYLE_SETTINGS_SOURCE,
     },
-    build: (context) => ({
-      domainData: mergeOwnerStyleSettings(context.currentDomainData, params.settings, savedAt),
-      // Values stay out of the readable projection, as other identity writes do.
-      summary: { communication_preferences_updated: true },
-    }),
+    build: (context) => {
+      previous = ownerStyleFromBranch(context.currentDomainData?.[OWNER_STYLE_BRANCH]);
+      return {
+        domainData: mergeOwnerStyleSettings(context.currentDomainData, params.settings, savedAt),
+        // Values stay out of the readable projection, as other identity writes do.
+        summary: { communication_preferences_updated: true },
+      };
+    },
   });
+  const { userId, vaultKey, vaultOwnerToken } = params;
+  if (result.success && params.updateStyleFile !== false && vaultKey && vaultOwnerToken) {
+    // Settings answers at once; the file follows.
+    void projectStyleSettingsToFile({ userId, vaultKey, vaultOwnerToken, settings: params.settings, previous });
+  }
   return result.success;
 }

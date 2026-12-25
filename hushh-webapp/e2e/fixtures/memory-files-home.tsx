@@ -1,8 +1,15 @@
 import { createRoot } from "react-dom/client";
 import { SettingsGroup, SettingsRow } from "../../components/app-ui/settings-ui";
 import { TopBarRouteAccessoryHost } from "../../components/app-ui/top-bar-route-accessory";
+import { MemoryPagesPanel } from "../../components/files/memory-pages-panel";
 import { MemoryFilesHome } from "../../components/profile/memory-files-home";
 import { PkmSettingsShell } from "../../components/profile/pkm-settings-shell";
+import { Toaster } from "../../components/ui/sonner";
+import { askToSaveMemory, showMemorySaved } from "../../lib/agent/memory-save-receipt";
+import { emptyMemoryV2 } from "../../lib/pkm/memory-v2";
+import { PkmDomainResourceService } from "../../lib/pkm/pkm-domain-resource";
+import { FilesService } from "../../lib/files/service";
+import { storedDomain } from "./memory-files-home-ports";
 import { publishValidatedAuthSessionPrincipal } from "../../lib/auth/session-owner";
 
 publishValidatedAuthSessionPrincipal({ firebaseUid: "synthetic-owner", ownerId: "synthetic-owner", accountGeneration: 0 });
@@ -26,6 +33,19 @@ function SyntheticMore() {
   );
 }
 
+const before = emptyMemoryV2();
+const after = before.replace("## Facts", "## Facts\n\n- Likes masala chai with no sugar\n- Prefers aisle seats on long flights\n- Works best in the morning and keeps Friday afternoons free for reading");
+Object.assign(window, {
+  showSavedNote: () => showMemorySaved({ getSession: () => null, previousMarkdown: before, markdown: after }),
+  showSaveQuestion: () => askToSaveMemory({ previousMarkdown: before, markdown: after,
+    answer: (save) => { document.body.dataset.lastAnswer = String(save); } }),
+});
+
+// The real panel, older-notes search and source lookup, over synthetic stored memory.
+Object.assign(PkmDomainResourceService, { getStaleFirst: async () => ({ data: storedDomain() }) });
+Object.assign(FilesService, { wikiOverview: async () => ({ pages: [], candidateReceipts: [] }) });
+const showPages = new URLSearchParams(window.location.search).has("pages");
+
 function Fixture() {
   return (
     <div data-app-inline-measure="bottom-chrome">
@@ -36,9 +56,11 @@ function Fixture() {
       </header>
       <div data-app-scroll-root="true" style={{ position: "relative", height: "calc(100dvh - 3.5rem)", overflowY: "auto" }}>
         <PkmSettingsShell title="Memory" titleRole="agent" titleVisuallyHidden shellWidth="agent">
-          <MemoryFilesHome ownerId="synthetic-owner" more={<SyntheticMore />} />
+          {showPages ? <MemoryPagesPanel ownerId="synthetic-owner" />
+            : <MemoryFilesHome ownerId="synthetic-owner" more={<SyntheticMore />} />}
         </PkmSettingsShell>
       </div>
+      <Toaster />
     </div>
   );
 }

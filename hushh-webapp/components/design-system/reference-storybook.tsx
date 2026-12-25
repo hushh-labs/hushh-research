@@ -27,6 +27,7 @@ import {
 import { SharedWithYouCardView } from "@/components/agent/consent/shared-with-you-card-view";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { LIGHT_ACCENT_TOKENS } from "@/lib/theme/accent";
 import { cn } from "@/lib/utils";
 
 type PreviewFrameWidth = "full" | "drawer" | "mobile";
@@ -539,67 +540,10 @@ function getScopedSurfaceStyle(
   accentMode: PreviewAccentMode | null,
 ): CSSProperties | undefined {
   if (surfaceTheme === "system") return undefined;
-  const resolvedAccent = accentMode ?? "blue";
-  if (surfaceTheme === "light") {
-    const accentVars =
-      resolvedAccent === "gold"
-        ? {
-            "--app-accent": "#d4a574",
-            "--app-accent-deep": "#b8894d",
-            "--app-accent-bright": "#e6b366",
-            "--app-accent-tint": "rgba(212, 165, 116, 0.1)",
-            "--app-accent-surface": "#f7f1e8",
-            "--app-accent-surface-strong": "#efe4d2",
-            "--app-accent-border": "#e8d8bf",
-            "--app-accent-fg": "#ffffff",
-            "--app-accent-hover": "#c79a5e",
-            "--app-accent-ring": "rgba(184, 137, 77, 0.3)",
-            "--app-focus-ring": "rgba(184, 137, 77, 0.3)",
-          }
-        : {
-            "--app-accent": "#007aff",
-            "--app-accent-deep": "#0062cc",
-            "--app-accent-bright": "#4a9eff",
-            "--app-accent-tint": "rgba(0, 122, 255, 0.1)",
-            "--app-accent-surface": "#e6f0ff",
-            "--app-accent-surface-strong": "#d4e5ff",
-            "--app-accent-border": "rgba(0, 122, 255, 0.32)",
-            "--app-accent-fg": "#ffffff",
-            "--app-accent-hover": "#0070ea",
-            "--app-accent-ring": "rgba(0, 122, 255, 0.25)",
-            "--app-focus-ring": "rgba(0, 122, 255, 0.25)",
-          };
-    return { ...LIGHT_SURFACE_VARS, ...accentVars } as CSSProperties;
-  }
-  const accentVars =
-    resolvedAccent === "gold"
-      ? {
-          "--app-accent": "#d4a574",
-          "--app-accent-deep": "#e6b366",
-          "--app-accent-bright": "#f0c890",
-          "--app-accent-tint": "rgba(212, 165, 116, 0.15)",
-          "--app-accent-surface": "rgba(212, 165, 116, 0.12)",
-          "--app-accent-surface-strong": "rgba(212, 165, 116, 0.2)",
-          "--app-accent-border": "rgba(212, 165, 116, 0.28)",
-          "--app-accent-fg": "#1d1d1f",
-          "--app-accent-hover": "#e0b382",
-          "--app-accent-ring": "rgba(212, 165, 116, 0.35)",
-          "--app-focus-ring": "rgba(212, 165, 116, 0.35)",
-        }
-      : {
-          "--app-accent": "#007aff",
-          "--app-accent-deep": "#007aff",
-          "--app-accent-bright": "#007aff",
-          "--app-accent-tint": "rgba(0, 122, 255, 0.15)",
-          "--app-accent-surface": "rgba(0, 122, 255, 0.15)",
-          "--app-accent-surface-strong": "rgba(0, 122, 255, 0.24)",
-          "--app-accent-border": "rgba(0, 122, 255, 0.35)",
-          "--app-accent-fg": "#ffffff",
-          "--app-accent-hover": "#0070ea",
-          "--app-accent-ring": "rgba(0, 122, 255, 0.3)",
-          "--app-focus-ring": "rgba(10, 132, 255, 0.3)",
-        };
-  return { ...DARK_SURFACE_VARS, ...accentVars } as CSSProperties;
+  const accent = accentMode ?? "blue";
+  if (surfaceTheme === "light") return { ...LIGHT_SURFACE_VARS, ...LIGHT_ACCENT_TOKENS[accent] } as CSSProperties;
+  // The dark class on this surface already brings the dark accent.
+  return { ...DARK_SURFACE_VARS, ...(accent === "gold" && { "--app-focus-ring": "var(--app-accent-ring)" }) } as CSSProperties;
 }
 
 export function ReferenceStorybook() {
@@ -839,9 +783,9 @@ export function ReferenceStorybook() {
                       <Pencil className="size-3.5" aria-hidden="true" />
                       Edit memory
                     </Button>
-                    <Button size="compact" variant="outline" onClick={() => setLastAction("Import .md")}>
+                    <Button size="compact" variant="outline" onClick={() => setLastAction("Upload")}>
                       <Upload className="size-3.5" aria-hidden="true" />
-                      Import .md
+                      Upload
                     </Button>
                     <Button size="compact" onClick={() => setLastAction("Upload file")}>
                       <Upload className="size-3.5" aria-hidden="true" />

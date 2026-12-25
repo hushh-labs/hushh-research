@@ -1,3 +1,6 @@
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
+import { CalendarFollowupRow } from "@/components/calendar/calendar-followup-row";
+import { measureCalendarPager, swipeCalendar } from "./calendar-swipe";
 import { cloneElement, useEffect, useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -357,6 +360,59 @@ describe("three-account Calendar board", () => {
       fireEvent.click(within(dialog).getByRole("combobox", { name: "Calendar account and destination" }));
       expect((await screen.findAllByRole("option")).map(option => option.textContent)).toEqual(["default@example.com", "second@example.com", "third@example.com"]);
     });
+  });
+
+  it("swipes the Schedule body to Invitations but leaves the day strip in control", async () => {
+    measureCalendarPager();
+    const view = render(cloneElement(page(), { busy: true }));
+    swipeCalendar(await screen.findByRole("heading", { name: "Oct 2026" }));
+    expect(screen.getByRole("tab", { name: "Schedule" })).toHaveAttribute("aria-selected", "true");
+    view.rerender(page());
+    const strip = screen.getByRole("group", { name: "Choose a day" });
+    expect(strip).toHaveAttribute("data-swipe-views-horizontal-scroll");
+    swipeCalendar(within(strip).getAllByRole("button")[0]!);
+    expect(screen.getByRole("tab", { name: "Schedule" })).toHaveAttribute("aria-selected", "true");
+    swipeCalendar(screen.getByRole("heading", { name: "Oct 2026" }));
+    expect(screen.getByRole("tab", { name: "Invitations" })).toHaveAttribute("aria-selected", "true");
+    expect(strip.closest('[role="tabpanel"]')).toHaveAttribute("inert");
+  });
+
+  it("lets a follow-up row keep its item without paging back to Invitations", () => {
+    measureCalendarPager();
+    const change = vi.fn();
+    const keep = vi.fn();
+    render(
+      <SwipeViews tabSetId="calendar" activeValue="insights" onSelectionChange={change}
+        options={[{ value: "invitations", label: "Invitations" }, { value: "insights", label: "Insights" }]}>
+        <div />
+        <CalendarFollowupRow title="Brief" description="Tomorrow" busy={false}
+          onKeep={keep} onRemove={vi.fn()} onReview={vi.fn()} />
+      </SwipeViews>,
+    );
+    const row = screen.getByRole("button", { name: "Review Brief" });
+    // jsdom lacks PointerEvent. Give the row pointer coordinates alongside the pager's touch stream.
+    const pointer = (type: string, clientX: number) => fireEvent(row, new MouseEvent(type, { bubbles: true, clientX, clientY: 100 }));
+    const title = within(row).getByText("Brief");
+    // Cancelling a drag or losing capture on the row itself must never commit it.
+    for (const stop of ["pointercancel", "lostpointercapture"]) {
+      pointer("pointerdown", 60);
+      pointer("pointermove", 200);
+      pointer(stop, 200);
+      pointer("pointerup", 200);
+      expect(keep).not.toHaveBeenCalled();
+    }
+    // Touch implicitly captures the title. Transferring capture to the row
+    // bubbles lostpointercapture from that title before the drag commits.
+    fireEvent(title, new MouseEvent("pointerdown", { bubbles: true, clientX: 60, clientY: 100 }));
+    pointer("pointermove", 79);
+    fireEvent(title, new Event("lostpointercapture", { bubbles: true }));
+    swipeCalendar(row, "right");
+    pointer("pointermove", 330);
+    pointer("pointerup", 330);
+    expect(keep).toHaveBeenCalledOnce();
+    expect(change).not.toHaveBeenCalled();
+    swipeCalendar(screen.getByRole("tabpanel"), "right");
+    expect(change).toHaveBeenCalledWith("invitations");
   });
 
   it("keeps one account selection when moving across Calendar tabs", async () => {

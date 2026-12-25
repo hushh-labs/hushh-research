@@ -5,16 +5,19 @@ import { differenceInCalendarDays, parseISO } from "date-fns";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@hushh/morphy/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { approvalTier } from "@/lib/agent/approval-policy";
+import { isChatCardAnswered, markChatCardAnswered } from "@/lib/agent/chat-card-ledger";
+import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import type { Goal } from "@/lib/goals/goal-model";
-import type { GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
+import { sameGoalTitle, type Goal } from "@/lib/goals/goal-model";
+import type { SavedGoalsOffer } from "@/lib/agent/chat-action-cards";
 import { beginGoalTaskReview, type GoalTaskReview } from "@/lib/goals/goal-task-review";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { GoalsPkmService, type GoalPlanInput } from "@/lib/services/goals-pkm-service";
 import { TodoListPkmService, type TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
-import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { isVaultUnlockGenerationCurrent, snapshotVaultUnlockGeneration } from "@/lib/vault/session-epoch";
 import { GoalEditor } from "./goal-editor";
 
 type Workspace = Awaited<ReturnType<typeof GoalsPkmService.loadWorkspace>>;
@@ -110,9 +113,15 @@ function GoalProgress({
 }
 
 export function ChatSavedGoalsCard({
-  offer, credentials, active, busy, onEditorOpenChange, receiptGoalId,
+  cardId, offer, credentials, active, busy, onEditorOpenChange, receiptGoalId, finishesAlone = false, onFinishDecided,
 }: {
-  offer: GoalWorkspaceOffer["workspace"];
+  /** The server's id for this card, so what it did by itself is done once. */
+  cardId?: string;
+  offer: SavedGoalsOffer;
+  /** The reply that asked for this just finished, so one clear match needs no question. */
+  finishesAlone?: boolean;
+  /** Called once, before anything is written, so the caller can take that permission back. */
+  onFinishDecided?: () => void;
   receiptGoalId?: string;
   credentials: TodoWriteParams;
   active: boolean;
@@ -120,7 +129,7 @@ export function ChatSavedGoalsCard({
   onEditorOpenChange: (open: boolean) => void;
 }) {
   const [scope] = useState(() => ({
-    owner: snapshotValidatedAuthSessionOwner(), epoch: snapshotVaultSessionEpoch(),
+    owner: snapshotValidatedAuthSessionOwner(), unlock: snapshotVaultUnlockGeneration(),
   }));
   const activeRef = useRef(false);
   useLayoutEffect(() => {
@@ -128,7 +137,7 @@ export function ChatSavedGoalsCard({
     return () => { activeRef.current = false; };
   }, [active]);
   const isCurrent = useCallback(() => activeRef.current && scope.owner?.userId === credentials.userId &&
-    isValidatedAuthSessionOwnerCurrent(scope.owner) && isVaultSessionEpochCurrent(scope.epoch),
+    isValidatedAuthSessionOwnerCurrent(scope.owner) && isVaultUnlockGenerationCurrent(scope.unlock),
   [credentials.userId, scope]);
 
   const offerKey = `${offer.target}:${offer.intent}:${offer.query}:${receiptGoalId ?? ""}:${JSON.stringify(offer.updates ?? null)}`;
@@ -143,6 +152,7 @@ export function ChatSavedGoalsCard({
   const [saving, setSaving] = useState(false);
   const [confirmGoalId, setConfirmGoalId] = useState<string | null>(null);
   const [updatesApplied, setUpdatesApplied] = useState(false);
+  const [undoTaskId, setUndoTaskId] = useState<string | null>(null);
   const inFlight = useRef(false);
 
   // BUG-011: Reset stale selection/query/editor whenever a new goal offer arrives
@@ -238,16 +248,22 @@ export function ChatSavedGoalsCard({
     }), "Goal updated.", editor.goal.id, savedTitle);
   }
 
+  function setTaskStatus(task: TodoItem, next: "pending" | "done", ranFor?: string) {
+    void confirm(async () => {
+      const result = await TodoListPkmService.setStatus({
+        ...credentials, isCurrent, task, expectedRevision: task.revision, status: next,
+      });
+      if (result.success) markChatCardAnswered(credentials.userId, ranFor);
+      return result;
+    }, next === "done" ? "Task marked complete." : "Task reopened.", task.id);
+  }
+
   function complete(item: SavedItem) {
-    void confirm(() => isGoal(item)
-      ? GoalsPkmService.setStatus({
-          ...credentials, isCurrent, confirmedByUser: true,
-          goalId: item.id, expectedRevision: item.revision, status: "completed",
-        })
-      : TodoListPkmService.setStatus({
-          ...credentials, isCurrent, task: item, expectedRevision: item.revision, status: "done",
-        }),
-    isGoal(item) ? "Goal marked complete." : "Task marked complete.", item.id);
+    if (!isGoal(item)) return setTaskStatus(item, "done");
+    void confirm(() => GoalsPkmService.setStatus({
+      ...credentials, isCurrent, confirmedByUser: true,
+      goalId: item.id, expectedRevision: item.revision, status: "completed",
+    }), "Goal marked complete.", item.id);
   }
 
   function completeLinkedStep(goalId: string, task: TodoItem) {
@@ -280,6 +296,30 @@ export function ChatSavedGoalsCard({
   const completeLabel = selected && isGoal(selected) ? "Mark goal complete" : "Mark task complete";
   const heading = offer.target === "goal" ? "Saved goals" : "Saved tasks";
   const controlsDisabled = busy || saving || status !== "ready";
+
+  // The owner asked for this in their own words and it can be undone, so one clear match just
+  // happens. The search above is forgiving, because the owner picks from it. Finishing a task
+  // needs its own title. Only the first look at the saved tasks counts. A second match, a failed
+  // load or a later refresh leaves the card for the owner to tap.
+  const onlyMatch = query === offer.query && offer.query && offer.intent === "complete" && matches.length === 1 &&
+    selected && !isGoal(selected) && selected.status === "pending" &&
+    sameGoalTitle(selected.title, offer.query) ? selected : undefined;
+  const firstMatchId = useRef<string | null | undefined>(undefined);
+  const decided = useRef(false);
+  useEffect(() => {
+    if (!active || status === "loading") return;
+    if (firstMatchId.current === undefined) firstMatchId.current = (status === "ready" && onlyMatch?.id) || null;
+    if (!finishesAlone || decided.current || (firstMatchId.current && controlsDisabled)) return;
+    decided.current = true;
+    onFinishDecided?.();
+    if (!onlyMatch || onlyMatch.id !== firstMatchId.current || !cardId || inFlight.current || !isCurrent() ||
+      isChatCardAnswered(credentials.userId, cardId) || approvalTier("tasks.complete") !== "auto_execute" ||
+      readVoicePreferences(credentials.userId).requireTapConfirmation) return;
+    setUndoTaskId(onlyMatch.id);
+    setTaskStatus(onlyMatch, "done", cardId);
+    // It is answered once the save succeeds, which also holds after a remount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, status, controlsDisabled, finishesAlone, onlyMatch?.id]);
 
   if (!active) return null;
 
@@ -348,6 +388,10 @@ export function ChatSavedGoalsCard({
                 {(selected.status === "active" || selected.status === "pending") && (
                   <Button className="min-h-11" type="button" variant={offerSteps ? "plain" : undefined} disabled={controlsDisabled}
                     onClick={() => isGoal(selected) ? setConfirmGoalId(selected.id) : complete(selected)}>{saving ? "Saving…" : completeLabel}</Button>
+                )}
+                {!isGoal(selected) && selected.status === "done" && undoTaskId === selected.id && (
+                  <Button className="min-h-11" type="button" variant="plain" disabled={controlsDisabled}
+                    onClick={() => { setUndoTaskId(null); setTaskStatus(selected, "pending"); }}>Undo</Button>
                 )}
                 {!receiptGoalId && (matches.length > 1 || (!searching && items?.some(item => item.status !== "deleted" && item.id !== selected.id))) && (
                   <Button className="min-h-11" type="button" variant="plain" disabled={saving}
