@@ -1,9 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "firebase/auth";
 
-const { refreshShadow, writeIdentity, claimPhone, uploadAvatar, phoneTransfer, phoneTestStart } = vi.hoisted(() => ({ refreshShadow: vi.fn(), writeIdentity: vi.fn(), claimPhone: vi.fn(), uploadAvatar: vi.fn(), phoneTransfer: vi.fn(), phoneTestStart: vi.fn() }));
+const { refreshShadow, writeIdentity, claimPhone, uploadAvatar, phoneTransfer, phoneTestStart, createSession, platform } = vi.hoisted(() => ({
+  refreshShadow: vi.fn(),
+  writeIdentity: vi.fn(),
+  claimPhone: vi.fn(),
+  uploadAvatar: vi.fn(),
+  phoneTransfer: vi.fn(),
+  phoneTestStart: vi.fn(),
+  createSession: vi.fn().mockResolvedValue(undefined),
+  platform: { native: false },
+}));
+vi.mock("@capacitor/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@capacitor/core")>();
+  return {
+    ...actual,
+    Capacitor: {
+      ...actual.Capacitor,
+      isNativePlatform: () => platform.native,
+      getPlatform: () => (platform.native ? "ios" : "web"),
+    },
+  };
+});
 vi.mock("@/lib/services/api-service", () => ({
-  ApiService: { refreshAccountIdentityShadow: refreshShadow, claimAccountPhone: claimPhone, uploadAvatar, phoneTransferRequest: phoneTransfer, startUatPhoneTestVerification: phoneTestStart, createSession: vi.fn().mockResolvedValue(undefined) },
+  ApiService: { refreshAccountIdentityShadow: refreshShadow, claimAccountPhone: claimPhone, uploadAvatar, phoneTransferRequest: phoneTransfer, startUatPhoneTestVerification: phoneTestStart, createSession },
 }));
 vi.mock("@/lib/services/api-client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/services/api-client")>(),
@@ -21,15 +41,20 @@ function publishValidatedAuthSessionOwner(owner: string | null) {
 // Exercise the actual response/cache boundary used by post-Google admission.
 describe("account identity session admission", () => {
   beforeEach(() => {
+    platform.native = false;
     publishValidatedAuthSessionOwner("owner-a");
     refreshShadow.mockReset();
     writeIdentity.mockReset();
     claimPhone.mockReset(); phoneTransfer.mockReset();
     uploadAvatar.mockReset(); phoneTestStart.mockReset();
+    createSession.mockReset().mockResolvedValue(undefined);
     AccountIdentityService.invalidateCachedIdentity("owner-a");
     AccountIdentityService.invalidateCachedIdentity("owner-b");
   });
-  afterEach(() => publishValidatedAuthSessionOwner(null));
+  afterEach(() => {
+    platform.native = false;
+    publishValidatedAuthSessionOwner(null);
+  });
 
   it.each(["network", "typed"])("@feature_auth_reliability propagates test-start %s failure without permitting fallback", async kind => {
     const failure = kind === "network" ? new TypeError("offline") : new ApiError("Unavailable", 503,
@@ -174,7 +199,25 @@ describe("account identity session admission", () => {
     const user = { uid: "owner-a", getIdToken: vi.fn().mockResolvedValue("token") } as unknown as User;
     refreshShadow.mockResolvedValue(Response.json({ identity: { user_id: "owner-b", phone_verified: true, phone_number: "+12025550101" } }));
     await expect(AccountIdentityService.syncCurrentUser(user)).resolves.toBeNull();
+    expect(createSession).toHaveBeenCalledTimes(1);
     expect(AccountIdentityService.peekCachedIdentity("owner-a")).toBeNull();
+  });
+
+  it("skips web-only POST /api/auth/session cookie creation during native Capacitor profile synchronization", async () => {
+    platform.native = true;
+    const identity = { user_id: "owner-a", phone_verified: true, phone_number: "+12025550101" };
+    const user = {
+      uid: "owner-a",
+      email: "owner@hussh.si",
+      emailVerified: true,
+      getIdToken: vi.fn().mockResolvedValue("native-js-token"),
+    } as unknown as User;
+    refreshShadow.mockResolvedValue(Response.json({ identity }));
+
+    await expect(AccountIdentityService.syncCurrentUser(user)).resolves.toEqual(identity);
+    expect(createSession).not.toHaveBeenCalled();
+    expect(refreshShadow).toHaveBeenCalledWith("native-js-token");
+    expect(AccountIdentityService.peekCachedIdentity("owner-a")?.data).toEqual(identity);
   });
 
   it("resolves and caches the fresh account's explicit unverified claim", async () => {

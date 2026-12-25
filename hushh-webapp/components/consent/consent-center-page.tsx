@@ -98,6 +98,7 @@ import {
   ConsentHistoryTrails,
   formatConsentHistoryStatus,
   formatLifecycleEventLabel,
+  isOwnerReceiptEntry,
   sortedConsentTrails,
   sortedTrailEvents,
 } from "@/components/consent/consent-history-trails";
@@ -791,6 +792,13 @@ function consentRowMoment(
 
 /** What a past entry was about: "Food preferences", or "Food preferences and 2 more". */
 function historyInformationSummary(entry: ConsentCenterEntry): string | null {
+  // A receipt's words say what happened. Its scope is only an internal name.
+  if (isOwnerReceiptEntry(entry)) {
+    const more = (entry.trail_count || entry.consent_trails?.length || 1) - 1;
+    return more > 0
+      ? `${entry.scope_description} and ${more} more`
+      : entry.scope_description || null;
+  }
   const labels = [
     ...new Set(
       (entry.consent_trails || [])
@@ -1114,6 +1122,21 @@ function ConsentHistoryLifecycleDetails({
 }) {
   const trails = sortedConsentTrails(entry);
   if (trails.length === 0) return null;
+
+  if (isOwnerReceiptEntry(entry)) {
+    return (
+      <ConsentHistoryTrails
+        embedded
+        items={trails.map((trail) => ({
+          key: String(trail.id || trail.trail_key),
+          title: trail.scope_description || "",
+          meta: formatDate(trail.issued_at),
+          statusLabel: formatStatus(trail.status),
+          statusTone: trail.status,
+        }))}
+      />
+    );
+  }
 
   return (
     <ConsentHistoryTrails
@@ -4612,7 +4635,9 @@ export function ConsentCenterPage() {
                               ? scopeCommerceStatusCopy(selectedEntry.metadata?.commerce_status)
                               : "Active access"
                             : selectedEntry.kind === "history"
-                              ? selectedEntry.status === "pod_access_allowed" ||
+                              ? isOwnerReceiptEntry(selectedEntry)
+                                ? "What was deleted, stopped or removed"
+                                : selectedEntry.status === "pod_access_allowed" ||
                                   String(selectedEntry.counterpart_id || "").toLowerCase() === "personal_agent"
                                 ? "Automatic agent check-in"
                                 : formatStatus(selectedEntry.status)

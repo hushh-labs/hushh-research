@@ -48,6 +48,7 @@ describe("Files form submission", () => {
         screen.getByRole("button", { name: "New folder", exact: true }),
       ).toBeEnabled(),
     );
+    expect(screen.queryByTestId("files-recent")).toBeNull();
   });
 
   it("waits for the initial library read before enabling file actions", async () => {

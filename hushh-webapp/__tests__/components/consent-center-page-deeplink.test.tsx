@@ -490,6 +490,36 @@ function groupedHistoryListResponse() {
   };
 }
 
+function ownerReceiptsListResponse() {
+  const receipts = [
+    ["device_removed", "A device's access was removed", "private_agent.device"],
+    ["reply_stopped", "A reply was stopped, but a step may already have finished", "private_agent.reply"],
+    ["memory_deleted", "Memory was deleted", "private_agent.memory"],
+    ["memory_deleted", "Memory was deleted", "private_agent.memory"],
+  ].map(([status, scope_description, scope], index) => ({
+    id: `trail_${index}`,
+    status,
+    scope,
+    action: status!.toUpperCase(),
+    scope_description,
+    issued_at: `2026-06-1${8 - index}T17:30:00.000Z`,
+    events: [],
+  }));
+  return {
+    ...groupedHistoryListResponse(),
+    items: [{
+      ...receipts[0],
+      id: "identifier:receipts",
+      kind: "history",
+      counterpart_type: "developer",
+      counterpart_id: "personal_agent",
+      counterpart_label: "Agent One",
+      metadata: { audit_kind: "owner_receipt" },
+      consent_trails: receipts,
+    }],
+  };
+}
+
 describe("ConsentCenterPage requestId deep links", () => {
   it.each(["https://foreign.example/sharing", "x".repeat(129)])("ignores malformed paid agreement links and keeps consent review available (%s)", async value => {
     mocks.pathname = "/one/consent";
@@ -1442,6 +1472,32 @@ describe("ConsentCenterPage requestId deep links", () => {
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(
       expect.stringContaining("q=rent+receipt"), { scroll: false },
     ));
+  });
+
+  it("shows the owner's receipts on one History row that opens to all of them", async () => {
+    mocks.search = "tab=history&requestId=identifier:receipts";
+    mocks.listEntries.mockResolvedValue(ownerReceiptsListResponse());
+    render(<ConsentCenterPage />);
+
+    // The row: the newest receipt and how many more, and no count of events.
+    expect(await screen.findByText("A device's access was removed and 3 more")).toBeInTheDocument();
+    expect(screen.queryByText(/events across/)).toBeNull();
+    const sheet = within(await screen.findByRole("dialog"));
+    for (const text of [
+      "Agent One",
+      "What was deleted, stopped or removed",
+      "A device's access was removed",
+      "A reply was stopped, but a step may already have finished",
+      "Memory was deleted",
+      "Removed",
+      "Stopped",
+      "Deleted",
+    ]) expect((await sheet.findAllByText(text))[0]).toBeVisible();
+    // A record: nothing to answer, no routine check-in controls, nothing pops up.
+    expect(sheet.queryByText(/check-in|Access 1|Access history/)).toBeNull();
+    for (const name of ["Allow", "Decline", "Stop sharing"])
+      expect(screen.queryByRole("button", { name, hidden: true })).toBeNull();
+    expect(mocks.toastShow).not.toHaveBeenCalled();
   });
 
   it("closing the detail panel preserves the active tab instead of reverting to pending", async () => {
