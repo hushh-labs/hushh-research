@@ -189,6 +189,35 @@ class PodGoogleTokenSource:
     ) -> bool:
         return await _advance_or_false(self._log, credential, service, **changes)
 
+    def cached_read(self, held: store.ConnectorCredential, level: str) -> str:
+        """Use only this local grant. No broker lookup, refresh, eviction or log advance."""
+        service = held.connector_id
+        if (
+            (service, level)
+            not in {("gmail", "read"), ("calendar", "read"), ("calendar", "read_calendar_list")}
+            or store.effective_credential_status(held) != store.STATUS_CONNECTED
+            or held.client_profile == store.HUB_BRIDGED_PROFILE
+            or self._held(service, held.account_id, local_only=True) != held
+        ):
+            raise ConnectorTokenError(CREDENTIALS_UNAVAILABLE)
+        scopes = required_scopes(service, level, held.granted_scopes)
+        token = self._cached(credential_key(service, held.account_id), held, scopes, self._clock())
+        if not token:
+            raise ConnectorTokenError(CREDENTIALS_UNAVAILABLE)
+        return token
+
+    def _cached(
+        self, slot: str, credential: store.ConnectorCredential, scopes: tuple[str, ...], now: float
+    ) -> str | None:
+        cached = self._cache.get((slot, scopes))
+        if (
+            cached
+            and cached[:2] == (credential.credential_id, credential.generation)
+            and cached[3] - SKEW_S > now
+        ):
+            return cached[2]
+        return None
+
     async def access_token(
         self, service: str, level: str = "read", *, account_id: str = "", local_only: bool = False
     ) -> str:
@@ -199,14 +228,10 @@ class PodGoogleTokenSource:
                 self._held, service, account_id, local_only=local_only
             )
             scopes = required_scopes(service, level, credential.granted_scopes)
-            cached = self._cache.get((slot, scopes))
             now = self._clock()
-            if (
-                cached
-                and cached[:2] == (credential.credential_id, credential.generation)
-                and cached[3] - SKEW_S > now
-            ):
-                return cached[2]
+            cached = self._cached(slot, credential, scopes, now)
+            if cached:
+                return cached
             return await self._refresh(credential, service, scopes, now, level=level)
 
     async def validate_current(

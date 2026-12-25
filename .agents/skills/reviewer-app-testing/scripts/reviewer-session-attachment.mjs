@@ -66,7 +66,7 @@ class ExistingReviewerSession {
         }
       };
       await page.route(pattern, this.routeHandler);
-    } }, { appOrigin: ports.appOrigin, reviewerAuthMode: "human_authenticated",
+    } }, { appOrigin: ports.appOrigin, currentReviewerPage: () => this.baseline && !this.retired ? page : null, reviewerUid: ports.reviewerUid, reviewerAuthMode: "human_authenticated",
       allowMemoryPreparation: ports.allowMemoryPreparation,
       admitOwnerPodMemoryPreparation: async request => {
         if (!this.baseline || !ports.admitOwnerPodMemoryPreparation) return false;

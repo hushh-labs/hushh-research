@@ -1506,9 +1506,12 @@ async def test_account_reads_only_requested_grant_projection(monkeypatch, counts
     load = AsyncMock(return_value=ledger)
     monkeypatch.setattr(mail, "time", SimpleNamespace(time=lambda: now))
     monkeypatch.setattr(mail.credentials, "active_mail_account", lambda slot: held)
-    monkeypatch.setattr(
-        sync, "resolve_store", lambda owner, require_durable: SimpleNamespace(load=load)
-    )
+
+    def store_for_counts(owner, *, require_durable, session_only):
+        assert require_durable and not session_only
+        return SimpleNamespace(load=load)
+
+    monkeypatch.setattr(sync, "resolve_store", store_for_counts)
     profile = AsyncMock(return_value={"email_address": "maya@example.test"})
     floor = since or now - (days or 7) * 86400
     labels = AsyncMock(return_value={"inbox": 15, "drafts": 2, "inbox_after": floor})

@@ -163,6 +163,40 @@ describe("owner pod endpoint", () => {
     }
   });
 
+  it("verifies a current signed reviewer pin without admitting, rotating or renewing", async () => {
+    const transport = world.transport();
+    const read = () => ownerPod.reviewerReadConnection(USER, transport);
+    await expect(read()).rejects.toThrow("POD_REVIEWER_READ_UNAVAILABLE");
+    expect(world.calls.every(call => call.target === "hub" && call.init.method === "GET")).toBe(true);
+    const pin = await ownerPod.refreshEndpointFromHub(USER, transport);
+    const admitted = await ownerPod.currentPodConnection(USER, transport);
+    world.calls.length = 0;
+    expect((await read()).session).toEqual(admitted.session);
+    const original = world.endpoint;
+    world.endpoint = endpointBody({ endpointVersion: 2 });
+    await expect(read()).rejects.toThrow("POD_REVIEWER_READ_UNAVAILABLE");
+    world.endpoint = { ...original, url: "https://other.invalid" };
+    await expect(read()).rejects.toThrow(/SIGNATURE/);
+    world.endpoint = original;
+    world.now = admitted.session.expiresAt - 15_000;
+    await expect(read()).rejects.toThrow("POD_REVIEWER_READ_UNAVAILABLE");
+    expect(await ownerPod.loadPinnedEndpoint(USER)).toEqual(pin);
+    expect(world.calls.every(call => call.target === "hub" && call.init.method === "GET")).toBe(true);
+  });
+
+  it("shares cold admission across concurrent requests without replacing the app identity", async () => {
+    const enrollment = ownerPod.ensureAppEnrollment(USER, world.transport());
+    const connections = await Promise.all(Array.from({ length: 3 }, async () => {
+      await ownerPod.refreshEndpointFromHub(USER, world.transport());
+      return ownerPod.currentPodConnection(USER, world.transport());
+    }));
+    await enrollment;
+    expect(world.calls.filter(call => call.url === "/api/account/trusted-devices/self-enroll")).toHaveLength(1);
+    expect(world.admitted).toHaveLength(1);
+    expect(connections.every(value => value.session.session === connections[0].session.session)).toBe(true);
+    expect(connections.every(value => value.endpoint.podKeyId === "podk_1")).toBe(true);
+  });
+
   it("keeps validated admission evidence in memory and binds it to the exact session", async () => {
     await ownerPod.refreshEndpointFromHub(USER, world.transport());
     const connection = await ownerPod.currentPodConnection(USER, world.transport());

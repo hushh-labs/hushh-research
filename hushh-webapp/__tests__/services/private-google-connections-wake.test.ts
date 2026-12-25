@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: vi.fn(), apiFetch: vi.fn(), wakePod: vi.fn(async () => undefined) } }));
 
+import { ApiService } from "@/lib/services/api-service";
 import { readOwnerConnectorWithWake } from "@/lib/services/private-google-connections";
 
 const waking = () => new Response("starting", { status: 503, headers: { "x-hussh-pod-state": "waking", "content-type": "text/plain" } });
@@ -36,4 +37,22 @@ describe("reading a connector while the pod wakes", () => {
     const response = await pending;
     expect(response.status).toBe(503);
   });
+});
+
+it("surfaces sleeping reviewer reads without replaying or waking an owner Pod", async () => {
+  const previous = window.__HUSHH_NATIVE_TEST__;
+  const calls = vi.mocked(ApiService.wakePod).mock.calls.length;
+  try {
+    window.__HUSHH_NATIVE_TEST__ = {
+      enabled: true, autoReviewerLogin: true, reviewerMutationPolicy: "read_only",
+    };
+    const read = vi.fn().mockResolvedValueOnce(waking()).mockRejectedValueOnce(new Error("SANDBOX_WAKING"));
+    expect((await readOwnerConnectorWithWake(read, undefined, true)).status).toBe(503);
+    await expect(readOwnerConnectorWithWake(read)).rejects.toThrow("SANDBOX_WAKING");
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(ApiService.wakePod).toHaveBeenCalledTimes(calls);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    window.__HUSHH_NATIVE_TEST__ = previous;
+  }
 });

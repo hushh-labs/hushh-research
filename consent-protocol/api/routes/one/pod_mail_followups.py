@@ -35,7 +35,7 @@ from hushh_mcp.services.pod_mail_followups import (
     run_mail,
 )
 
-router = APIRouter(prefix="/api/one/pod/gmail/followups", route_class=PrivateNoStoreRoute)
+router = APIRouter(prefix="/api/one/pod", route_class=PrivateNoStoreRoute)
 
 
 MailOperation = Literal[
@@ -77,6 +77,8 @@ async def mail_followups(
     request: Request,
     authorization: str | None = Header(default=None),
     x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
+    *,
+    cached_only: bool = False,
 ):
     try:
         async with asyncio.timeout(45):
@@ -139,6 +141,7 @@ async def mail_followups(
                 check=check,
                 consent_token=door["consent_token"],
                 model_factory=private_workspace_model,
+                cached_only=cached_only,
                 **({"free_time": free_time} if operation == "draft" else {}),
                 **({"progressive": True} if stream else {}),
             )
@@ -283,18 +286,27 @@ async def draft_events(run):
             await asyncio.gather(task, return_exceptions=True)
 
 
-def register(operation: MailOperation) -> None:
+def register(operation: MailOperation, *, cached_only: bool = False) -> None:
     async def handle(
         request: Request,
         authorization: str | None = Header(default=None),
         x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
     ):
-        return await mail_followups(operation, request, authorization, x_consent_token)
+        return await mail_followups(
+            operation, request, authorization, x_consent_token, cached_only=cached_only
+        )
 
+    prefix = "/read-only" if cached_only else ""
     router.add_api_route(
-        "/" + operation, handle, methods=["POST"], name="mail_followup_" + operation
+        prefix + "/gmail/followups/" + operation,
+        handle,
+        methods=["POST"],
+        name=("read_only_" if cached_only else "") + "mail_followup_" + operation,
     )
 
 
 for operation in REQUEST_TYPES:
     register(operation)
+
+register("account", cached_only=True)
+register("inbox", cached_only=True)
