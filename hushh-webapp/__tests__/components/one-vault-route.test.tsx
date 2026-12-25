@@ -243,7 +243,7 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
     expect(screen.queryByTestId("vault-tab-panel-logins")).toBeNull();
   });
 
-  it("syncs ?category= URL drill-downs, returns to More, and opens the Vault & Secrets tab", async () => {
+  it("syncs ?category= URL drill-downs, returns to Sharing, and opens the Vault & Secrets tab", async () => {
     navMock.pathname = "/one/pkm";
     navMock.search = "category=financial";
     window.history.replaceState(null, "", "/one/pkm?category=financial");
@@ -284,7 +284,7 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
       },
     );
 
-    render(<PkmNaturalPanel />);
+    render(<><TopBarRouteExtensionHost /><PkmNaturalPanel /></>);
 
     // Deep-link ?category=financial opens Financial category directly
     expect(await screen.findByRole("heading", { name: "Financial" })).toBeTruthy();
@@ -295,7 +295,7 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
       navigateTopShellBack({ pathname: "/one/pkm", navigate });
     });
     expect(navigate).not.toHaveBeenCalled();
-    expect(navMock.replace).toHaveBeenLastCalledWith("/one/pkm", {
+    expect(navMock.replace).toHaveBeenLastCalledWith("/one/pkm?tab=sharing", {
       scroll: false,
     });
 
@@ -305,27 +305,23 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
       ).toBeTruthy(),
     );
 
-    // Clicking Financial category updates URL to /one/pkm?category=financial
-    window.history.replaceState(null, "", "/one/pkm");
+    // Reopening a category retains the Sharing tab.
+    window.history.replaceState(null, "", "/one/pkm?tab=sharing");
     fireEvent.click(
       screen.getByRole("button", { name: "Open category: Financial" }),
     );
     expect(navMock.replace).toHaveBeenLastCalledWith(
-      "/one/pkm?category=financial",
+      "/one/pkm?tab=sharing&category=financial",
       { scroll: false },
     );
 
-    // Back from the category returns to More, where the categories live.
+    // Back from the category returns to the same Sharing strip.
     act(() => {
       navigateTopShellBack({ pathname: "/one/pkm", navigate });
     });
-    expect(await screen.findByTestId("memory-more-view")).toBeTruthy();
-
-    // Back again leaves More for the Files home; Vault & Secrets is its second tab.
-    act(() => {
-      navigateTopShellBack({ pathname: "/one/pkm", navigate });
-    });
-    expect(await screen.findByTestId("memory-files-home")).toBeTruthy();
+    expect(await screen.findByTestId("memory-sharing-tab")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Sharing" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tablist")).toHaveLength(1);
     expect(navigate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("tab", { name: "Vault & Secrets" }));
     const vaultTab = await screen.findByTestId("memory-vault-tab");

@@ -1,14 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
-import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
-import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
-import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
+import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
+import { buildMemoryTabRoute, TOP_SHELL_TAB_REGISTRY, type MemoryTab } from "@/lib/navigation/top-shell-tabs";
 import { ArrowLeft, FolderSimpleIcon } from "@/components/icons";
 import { SecretsListGroup } from "@/components/secrets/secrets-list-group";
 import { Switch } from "@/components/ui/switch";
@@ -27,25 +27,8 @@ export type MemoryFileEntry =
   | { kind: "folder"; name: string; detail: string }
   | { kind: "file"; name: string; detail: string; doc: string };
 
-type HomeState = { tab: "files" | "vault"; view: "home" | "more"; path: readonly string[] };
-const MEMORY_TABS = [
-  { value: "files", label: "Files" },
-  { value: "vault", label: "Vault & Secrets" },
-];
-const INITIAL_STATE: HomeState = { tab: "files", view: "home", path: [] };
-
-/*
- * Where the owner was on this screen. Opening a category, the wiki or a file
- * leaves the screen; coming back should land in the same tab, folder or More.
- * Kept in memory only, per owner, and gone on reload.
- */
-const rememberedState = new Map<string, HomeState>();
-
-/** Categories and their details live under More, so Back from them returns there. */
-export function rememberMemoryMoreView(ownerId: string | null | undefined): void {
-  if (!ownerId) return;
-  rememberedState.set(ownerId, { ...(rememberedState.get(ownerId) ?? INITIAL_STATE), view: "more" });
-}
+const MEMORY_TABS = TOP_SHELL_TAB_REGISTRY.memory;
+const rememberedFolders = new Map<string, readonly string[]>();
 
 function formatUpdated(value: string | null): string | null {
   if (!value) return null;
@@ -116,16 +99,6 @@ function FileTile() {
   );
 }
 
-function MemorySharingAction({ onOpen }: { onOpen: () => void }) {
-  return (
-    <TopBarRouteAccessory>
-      <ShellActionSurface variant="pill" data-testid="memory-sharing-action" onClick={onOpen}>
-        Memory sharing
-      </ShellActionSurface>
-    </TopBarRouteAccessory>
-  );
-}
-
 /** Off by default: One saves as you talk and shows a note with Undo. */
 function AskBeforeSavingRow({ ownerId, vaultKey, vaultOwnerToken }: { ownerId: string; vaultKey: string; vaultOwnerToken: string }) {
   const saved = useSyncExternalStore(
@@ -156,14 +129,17 @@ function AskBeforeSavingRow({ ownerId, vaultKey, vaultOwnerToken }: { ownerId: s
   );
 }
 
-/**
- * Memory home: Files and Vault & Secrets, with a named Memory sharing action
- * in the top bar. `more` is the existing Memory content behind it (wiki,
- * categories, earnings, sharing), unchanged. Files open in the
- * same Personal wiki viewer as before, so reading and editing memory work as
- * they always have.
- */
-export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | undefined; more: ReactNode }) {
+type MemoryHomeProps = { ownerId: string | null | undefined; sharing: ReactNode };
+
+export function MemoryFilesHome(props: MemoryHomeProps) {
+  return (
+    <Suspense fallback={null}>
+      <MemoryTabs key={props.ownerId} {...props} />
+    </Suspense>
+  );
+}
+
+function MemoryTabs({ ownerId, sharing }: MemoryHomeProps) {
   const router = useRouter();
   const { vaultKey, vaultOwnerToken } = useVault();
   const unlocked = Boolean(ownerId && vaultKey && vaultOwnerToken);
@@ -172,24 +148,29 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
     userId: ownerId, vaultKey, vaultOwnerToken, enabled: unlocked && memoryFormat === "v2",
   });
 
-  const [state, setState] = useState<HomeState>(() => (ownerId && rememberedState.get(ownerId)) || INITIAL_STATE);
+  const [path, setPath] = useState<readonly string[]>(() => (ownerId && rememberedFolders.get(ownerId)) || []);
   useEffect(() => {
-    setState((ownerId && rememberedState.get(ownerId)) || INITIAL_STATE);
-  }, [ownerId]);
-  const update = useCallback((next: (current: HomeState) => HomeState) => {
-    setState((current) => {
-      const value = next(current);
-      if (ownerId) rememberedState.set(ownerId, value);
-      return value;
-    });
-  }, [ownerId]);
+    if (ownerId) rememberedFolders.set(ownerId, path);
+  }, [ownerId, path]);
 
-  const { tab, view, path } = state;
-  // The app's back button leaves More first, then climbs out of folders.
-  const backDepth = view === "more" ? 1 : tab === "files" ? path.length : 0;
-  useBackLayer(ROUTES.PKM, backDepth, () => {
-    if (view === "more") update((current) => ({ ...current, view: "home" }));
-    else update((current) => ({ ...current, path: current.path.slice(0, -1) }));
+  const params = useSearchParams();
+  const query = params.toString();
+  const explicit = MEMORY_TABS.tabs.find(({ value }) => value === params.get("tab"));
+  const legacySharing = params.get("detail") === "sharing";
+  const routeTab = explicit?.value ?? (legacySharing || params.has("category") ? "sharing" : MEMORY_TABS.defaultValue);
+  const [tab, setTab] = useState<MemoryTab>(routeTab);
+  const previousQuery = useRef<string | null>(null);
+  useEffect(() => {
+    if (previousQuery.current === query) return;
+    previousQuery.current = query;
+    setTab(routeTab);
+    if (legacySharing && !params.has("category")) {
+      router.replace(buildMemoryTabRoute(routeTab, params), { scroll: false });
+    }
+  }, [legacySharing, params, query, routeTab, router]);
+
+  useBackLayer(ROUTES.PKM, tab === "files" ? path.length : 0, () => {
+    setPath((current) => current.slice(0, -1));
     return true;
   });
 
@@ -197,37 +178,33 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
   const openDoc = (doc: string) =>
     router.push(`${ROUTES.ONE_FILES}?folder=personal-wiki&doc=${encodeURIComponent(doc)}`);
 
-  if (view === "more") {
-    return (
-      <div data-testid="memory-more-view">
-        {more}
-      </div>
-    );
-  }
-
   const pagesPending = memoryFormat === "v2" && loading;
   const pagesFailed = memoryFormat === "v2" && failed;
-  const selectTab = (value: string) => {
-    if (value !== "files" && value !== "vault") return;
-    update((current) => current.tab === value ? current : { ...current, tab: value });
+  const selectTab = (value: string, commit: boolean) => {
+    const selected = MEMORY_TABS.tabs.find((item) => item.value === value);
+    if (!selected) return;
+    setTab(selected.value);
+    if (commit) router.replace(buildMemoryTabRoute(selected.value, params), { scroll: false });
   };
 
   return (
     <div className="space-y-4" data-testid="memory-files-home">
-      <MemorySharingAction onOpen={() => update((current) => ({ ...current, view: "more" }))} />
-      <SegmentedTabs
-        ariaLabel="Memory sections"
-        tabSetId="memory-home"
-        value={tab}
-        onValueChange={selectTab}
-        options={MEMORY_TABS}
-      />
+      <TopBarRouteExtension width="agent">
+        <div data-top-chrome-collapse-consumer="">
+          <TopShellTabs
+            ariaLabel="Memory sections"
+            tabSet={{ ...MEMORY_TABS, activeValue: tab }}
+            onValueChange={(value) => selectTab(value, true)}
+          />
+        </div>
+      </TopBarRouteExtension>
       <SwipeViews
         className="-mx-[var(--app-bottom-shell-inline-inset)] w-auto"
-        tabSetId="memory-home"
+        tabSetId={MEMORY_TABS.id}
         activeValue={tab}
-        onSelectionChange={selectTab}
-        options={MEMORY_TABS}
+        onSelectionChange={(value) => selectTab(value, false)}
+        onSelectionCommit={(value) => selectTab(value, true)}
+        options={MEMORY_TABS.tabs}
         viewportMinHeight="fill"
         heightMode="active"
       >
@@ -238,7 +215,7 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
                 <div className="flex min-h-11 items-center gap-2 px-1">
                   <button
                     type="button"
-                    onClick={() => update((current) => ({ ...current, path: current.path.slice(0, -1) }))}
+                    onClick={() => setPath((current) => current.slice(0, -1))}
                     aria-label={`Back to ${path.length > 1 ? path[path.length - 2] : "Files"}`}
                     className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill)] text-foreground transition-opacity hover:opacity-80"
                     data-testid="memory-files-back"
@@ -257,7 +234,7 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
                             <button
                               type="button"
                               className="inline-flex min-h-11 items-center px-1 hover:text-foreground"
-                              onClick={() => update((current) => ({ ...current, path: current.path.slice(0, index) }))}
+                              onClick={() => setPath((current) => current.slice(0, index))}
                             >
                               {segment}
                             </button>
@@ -282,7 +259,7 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
                       testId={`memory-entry-${entry.kind}-${entry.name}`}
                       onClick={() =>
                         entry.kind === "folder"
-                          ? update((current) => ({ ...current, path: [...current.path, entry.name] }))
+                          ? setPath((current) => [...current, entry.name])
                           : openDoc(entry.doc)
                       }
                     />
@@ -333,6 +310,9 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
               <SecretsListGroup singleList onUnlock={() => router.push(ROUTES.PROFILE_SECURITY_VAULT)} />
             </div>
           ) : null}
+        </div>
+        <div className="px-[var(--app-bottom-shell-inline-inset)]">
+          {tab === "sharing" ? <div data-testid="memory-sharing-tab">{sharing}</div> : null}
         </div>
       </SwipeViews>
     </div>

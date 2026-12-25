@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { SettingsGroup, SettingsRow } from "../../components/app-ui/settings-ui";
-import { TopBarRouteAccessoryHost } from "../../components/app-ui/top-bar-route-accessory";
+import { TopBarRouteExtensionHost } from "../../components/app-ui/top-bar-route-extension";
 import { MemoryPagesPanel } from "../../components/files/memory-pages-panel";
 import { MemoryFilesHome } from "../../components/profile/memory-files-home";
 import { PkmSettingsShell } from "../../components/profile/pkm-settings-shell";
@@ -14,11 +14,11 @@ import { publishValidatedAuthSessionPrincipal } from "../../lib/auth/session-own
 
 publishValidatedAuthSessionPrincipal({ firebaseUid: "synthetic-owner", ownerId: "synthetic-owner", accountGeneration: 0 });
 
-// Synthetic More content: the real More is the existing Memory panel, covered
+// Synthetic Sharing content: the real panel is the existing Memory panel, covered
 // by its own suites. This keeps the same grouped-row grammar.
-function SyntheticMore() {
+function SyntheticSharing() {
   return (
-    <div className="space-y-5" data-testid="synthetic-more">
+    <div className="space-y-5" data-testid="synthetic-sharing">
       <SettingsGroup title="Wiki" separatorInset>
         <SettingsRow title="Personal wiki" description="3 pages" chevron onClick={() => {}} />
       </SettingsGroup>
@@ -48,16 +48,18 @@ const showPages = new URLSearchParams(window.location.search).has("pages");
 
 function Fixture() {
   return (
-    <div data-app-inline-measure="bottom-chrome">
+    <div data-app-inline-measure="bottom-chrome" className="flex h-dvh flex-col">
       <header data-testid="fixture-top-bar" className="mx-auto flex h-14 w-full max-w-[var(--app-shell-agent)] items-center gap-3 px-4">
         <span className="flex-1 text-lg font-semibold">Memory</span>
-        <TopBarRouteAccessoryHost />
         <span aria-hidden className="size-10 rounded-full bg-[color:var(--app-neutral-fill)]" />
       </header>
-      <div data-app-scroll-root="true" style={{ position: "relative", height: "calc(100dvh - 3.5rem)", overflowY: "auto" }}>
+      <div className="app-top-shell-frame mx-auto w-full shrink-0" style={{ maxWidth: "var(--app-workspace-frame-max-width, var(--app-shell-agent))" }}>
+        <TopBarRouteExtensionHost />
+      </div>
+      <div data-app-scroll-root="true" className="relative min-h-0 flex-1 overflow-y-auto">
         <PkmSettingsShell title="Memory" titleRole="agent" titleVisuallyHidden shellWidth="agent">
           {showPages ? <MemoryPagesPanel ownerId="synthetic-owner" />
-            : <MemoryFilesHome ownerId="synthetic-owner" more={<SyntheticMore />} />}
+            : <MemoryFilesHome ownerId="synthetic-owner" sharing={<SyntheticSharing />} />}
         </PkmSettingsShell>
       </div>
       <Toaster />
