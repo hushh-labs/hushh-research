@@ -12,7 +12,7 @@ import {
   Moon,
   PencilSimple,
   Users,
-} from "@phosphor-icons/react";
+} from "@/components/icons";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

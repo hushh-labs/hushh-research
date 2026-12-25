@@ -1,25 +1,33 @@
 "use client";
 
 import {
+  Armchair,
   ArrowLeft,
   ArrowRight,
   ArrowSquareOut,
+  BookOpen,
+  Briefcase,
   CaretDown,
   CaretLeft,
   CaretRight,
   CaretUp,
   Check,
   ChatCircleDots,
+  Compass,
   Copy,
+  CreditCard,
   DotsThree,
   EnvelopeSimple,
   GearSix,
+  Heart,
+  House,
   Info,
   Laptop,
   List,
   LockKey,
   MagnifyingGlass,
   Microphone,
+  Moon,
   PaperPlaneRight,
   PencilSimple,
   Plus,
@@ -29,6 +37,7 @@ import {
   Sliders,
   SquaresFour,
   User,
+  Users,
   WarningCircle,
   X,
   type IconProps,
@@ -589,3 +598,16 @@ export function LogOutIcon({
     />
   );
 }
+
+export {
+  Armchair,
+  BookOpen,
+  Briefcase,
+  Compass,
+  CreditCard,
+  Heart,
+  House,
+  Moon,
+  PencilSimple,
+  Users,
+};
