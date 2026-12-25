@@ -601,15 +601,17 @@ def test_before_external_read_model_does_not_short_circuit_multi_domain_turns() 
 async def test_pod_chat_memory_prepare_runs_catch_up_review_off_critical_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The review here cannot finish until prepare() has returned, so waiting for it would hang."""
+    prepared = asyncio.Event()
     started = asyncio.Event()
     finished = asyncio.Event()
 
-    async def _slow_catch_up(**_kwargs: Any) -> None:
+    async def _held_catch_up(**_kwargs: Any) -> None:
         started.set()
-        await asyncio.sleep(0.25)
+        await prepared.wait()
         finished.set()
 
-    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._catch_up_memory_review", _slow_catch_up)
+    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._catch_up_memory_review", _held_catch_up)
     monkeypatch.setattr(
         "hushh_mcp.one_adk.text_runtime._memory_digest", AsyncMock(return_value="Digest line")
     )
@@ -630,18 +632,27 @@ async def test_pod_chat_memory_prepare_runs_catch_up_review_off_critical_path(
         require_access=AsyncMock(return_value=None),
         sessions=SimpleNamespace(get_session=AsyncMock(return_value=None)),
     )
-    memory = pod_chat_memory.PodChatMemory(context, service)
+    # An hour, so even a bounded wait for the review would hang here rather than pass slowly.
+    memory = pod_chat_memory.PodChatMemory(context, service, catch_up_wait_seconds=3600)
     turn_input = SimpleNamespace(thread_id="thr-1", state={})
 
-    t0 = time.monotonic()
-    await memory.prepare(turn_input, model="m", provider="gemini", model_id="gemini-4-hydrogen")
-    elapsed = time.monotonic() - t0
-
-    assert elapsed < 0.1, f"prepare() blocked on catch-up review ({elapsed:.3f}s)"
+    # The limit only turns a hang into a failure. A slow machine never comes near it.
+    await asyncio.wait_for(
+        memory.prepare(turn_input, model="m", provider="gemini", model_id="gemini-4-hydrogen"),
+        timeout=30,
+    )
     assert not finished.is_set()
-    await asyncio.wait_for(started.wait(), timeout=0.5)
-    cancelled = await pod_chat_memory.cancel_pending_catch_up_reviews()
-    assert cancelled >= 1
+
+    # It was scheduled, not dropped, and one still running is cancelled on teardown.
+    await asyncio.wait_for(started.wait(), timeout=30)
+    assert await pod_chat_memory.cancel_pending_catch_up_reviews() == 1
+    assert not finished.is_set()
+
+    # Left alone, it finishes after the turn was prepared.
+    prepared.set()
+    await memory.prepare(turn_input, model="m", provider="gemini", model_id="gemini-4-hydrogen")
+    await asyncio.wait_for(finished.wait(), timeout=30)
+    await pod_chat_memory.cancel_pending_catch_up_reviews()
 
 
 @pytest.mark.asyncio
