@@ -19,7 +19,7 @@ straight to Redis when cross-instance precision becomes a requirement.
 
 import logging
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from functools import lru_cache
 from typing import Any
 
@@ -350,11 +350,15 @@ class RateLimits:
     PWM_WRITE = "30/minute"  # noqa: S105 - owner PUT/DELETE own PWM
     PWM_READ = "60/minute"  # noqa: S105 - owner GET own PWM
 
-    # Signed-in Calendar traffic, per owner. One screen asks several things at once,
-    # so reads and time checks are generous and cannot starve each other. Changes are
-    # tighter: each one is a person pressing a button.
+    # Calendar, per signed-in person. Display reads (pages, meeting files, follow-ups) and
+    # time checks are generous: one screen asks several things at once, and a meeting can
+    # read a dozen details, so those are widest. Changes are tighter: each is a person
+    # pressing a button. A client stuck in a loop is stopped before it spends that
+    # person's Google quota.
     CALENDAR_READ = "120/minute"  # noqa: S105
     CALENDAR_CHECK = "120/minute"  # noqa: S105
+    CALENDAR_DETAIL_READ = "240/minute"  # noqa: S105
+    CALENDAR_BRIEF = "30/minute"  # noqa: S105
     CALENDAR_WRITE = "30/minute"  # noqa: S105
 
     # Global fallback per IP
@@ -373,30 +377,34 @@ def consume_shared_rate_limit_budget(*, limit_value: str, scope: str, key: str) 
     return bool(limiter.limiter.hit(_parsed_limit(limit_value), scope, key))
 
 
-def owner_rate_limit(
-    scope: str, limit_value: str, identity: Callable[..., Any]
-) -> Callable[..., Awaitable[None]]:
-    """A per-owner budget, consumed only after ``identity`` has verified the sign-in.
+CALENDAR_RATE_LIMITED = {
+    "code": "CALENDAR_RATE_LIMITED",
+    "reason_code": "calendar_rate_limited",
+    "message": "Too many Calendar requests. Try again in a minute.",
+}
 
-    A route dependency, so the handler signature stays as it is. Depending on the route's
-    own sign-in dependency (FastAPI resolves it once per request) means a forged or
-    expired token is refused before it can spend anybody's budget.
+
+def person_budget(scope: str, limit_value: str, identify: Callable[..., Any]) -> Callable[..., Any]:
+    """A per-person ceiling on a Calendar route, as a route dependency.
+
+    ``identify`` is the route's own sign-in dependency (FastAPI resolves it once per
+    request), so the count is kept against the verified person (never an unverified
+    token or a shared proxy address), a refused sign-in spends nothing, and the
+    handler's signature stays as it is.
     """
 
-    async def consume(owner: Any = Depends(identity)) -> None:
-        user_id = owner.get("user_id") if isinstance(owner, dict) else owner
-        if consume_shared_rate_limit_budget(
+    async def spend(person: Any = Depends(identify)) -> None:
+        user_id = person.get("user_id") if isinstance(person, dict) else person
+        if not consume_shared_rate_limit_budget(
             limit_value=limit_value, scope=scope, key=f"user:{user_id}"
         ):
-            return
-        message = "Too many Calendar requests just now. Try again in a minute."
-        raise HTTPException(
-            status_code=429,
-            detail={"code": "RATE_LIMITED", "reason_code": "RATE_LIMITED", "message": message},
-            headers={"Cache-Control": "private, no-store", "Retry-After": "60"},
-        )
+            raise HTTPException(
+                status_code=429,
+                detail=dict(CALENDAR_RATE_LIMITED),
+                headers={"Retry-After": "60", "Cache-Control": "private, no-store"},
+            )
 
-    return consume
+    return spend
 
 
 def log_rate_limit_hit(request: Request, limit: str):

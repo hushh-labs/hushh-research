@@ -23,7 +23,11 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from api.middlewares.rate_limit import limiter
+from api.middlewares.rate_limit import (
+    CALENDAR_RATE_LIMITED,
+    RateLimits,
+    consume_shared_rate_limit_budget,
+)
 from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_calendar_schedule import (
     _ACCOUNT,
@@ -569,6 +573,22 @@ async def _body(request: Request, model: type[BaseModel]) -> Any:
         raise _refuse(422, "CALENDAR_WINDOW_INVALID") from None
 
 
+def _spend(path: str, owner: str) -> None:
+    """A private agent serves one person; this stops a looping client spending their Google quota."""
+    if path.endswith("/brief"):
+        limit = RateLimits.CALENDAR_BRIEF
+    elif path.endswith(("/files", "/file-link")):
+        limit = RateLimits.CALENDAR_DETAIL_READ
+    else:
+        limit = RateLimits.CALENDAR_READ
+    if not consume_shared_rate_limit_budget(limit_value=limit, scope=f"pod{path}", key=owner):
+        raise HTTPException(
+            status_code=429,
+            detail=dict(CALENDAR_RATE_LIMITED),
+            headers={**_HEADERS, "Retry-After": "60"},
+        )
+
+
 def _route(path: str, model: type[BaseModel], run: Any) -> None:
     async def handler(
         request: Request,
@@ -576,12 +596,12 @@ def _route(path: str, model: type[BaseModel], run: Any) -> None:
         authorization: str | None = Header(default=None),
     ) -> JSONResponse:
         door = await _door(x_consent_token, authorization)
-        await _admit(door)
+        _spend(path, await _admit(door))
         body = await _body(request, model)
         return JSONResponse(await run(body, **door), headers=_HEADERS)
 
     handler.__name__ = "pod_" + path.strip("/").replace("/", "_").replace("-", "_")
-    router.post(path)(limiter.limit("120/minute")(handler))
+    router.post(path)(handler)
 
 
 def _brief_model() -> type[BaseModel]:

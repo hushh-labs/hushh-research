@@ -13,7 +13,7 @@ from api.middleware import (
     verify_user_id_match,
 )
 from api.middlewares.observability import get_request_id
-from api.middlewares.rate_limit import RateLimits, limiter, owner_rate_limit
+from api.middlewares.rate_limit import RateLimits, limiter, person_budget
 from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.calendar import _http
 from api.routes.one.calendar_booking_links import router as booking_router
@@ -80,27 +80,23 @@ router.include_router(booking_router)
 # verified. Booking links and the public guest page keep their own limits.
 _CHECK_SIGNED_IN_READ = [
     Depends(
-        owner_rate_limit(
-            "calendar:check", RateLimits.CALENDAR_CHECK, hub_content_firebase_read_only
-        )
+        person_budget("calendar:check", RateLimits.CALENDAR_CHECK, hub_content_firebase_read_only)
     )
 ]
-_READ_OWNER = [
-    Depends(owner_rate_limit("calendar:read", RateLimits.CALENDAR_READ, hub_content_owner))
-]
+_READ_OWNER = [Depends(person_budget("calendar:read", RateLimits.CALENDAR_READ, hub_content_owner))]
 _READ_SIGNED_IN = [
-    Depends(owner_rate_limit("calendar:read", RateLimits.CALENDAR_READ, hub_content_firebase))
+    Depends(person_budget("calendar:read", RateLimits.CALENDAR_READ, hub_content_firebase))
 ]
 _READ_SIGNED_IN_READ = [
     Depends(
-        owner_rate_limit("calendar:read", RateLimits.CALENDAR_READ, hub_content_firebase_read_only)
+        person_budget("calendar:read", RateLimits.CALENDAR_READ, hub_content_firebase_read_only)
     )
 ]
 _WRITE_OWNER = [
-    Depends(owner_rate_limit("calendar:write", RateLimits.CALENDAR_WRITE, hub_content_owner))
+    Depends(person_budget("calendar:write", RateLimits.CALENDAR_WRITE, hub_content_owner))
 ]
 _WRITE_SIGNED_IN = [
-    Depends(owner_rate_limit("calendar:write", RateLimits.CALENDAR_WRITE, hub_content_firebase))
+    Depends(person_budget("calendar:write", RateLimits.CALENDAR_WRITE, hub_content_firebase))
 ]
 
 
@@ -362,7 +358,9 @@ async def attendance_review(
 
 
 @router.post("/attendance/rsvp/review")
+@limiter.limit("30/minute")
 async def attendance_rsvp_review(
+    request: Request,
     payload: CalendarRsvpReview,
     response: Response,
     firebase_uid: str = Depends(hub_content_firebase),
@@ -400,7 +398,9 @@ async def attendance_confirm(
 
 
 @router.post("/attendance/rsvp/confirm")
+@limiter.limit("30/minute")
 async def attendance_rsvp_confirm(
+    request: Request,
     payload: CalendarRsvpConfirm,
     response: Response,
     firebase_uid: str = Depends(hub_content_firebase),
@@ -507,7 +507,16 @@ async def insights(
         raise _http(exc) from exc
 
 
-@router.post("/meetings", dependencies=_READ_SIGNED_IN_READ)
+@router.post(
+    "/meetings",
+    dependencies=[
+        Depends(
+            person_budget(
+                "calendar-meetings", RateLimits.CALENDAR_READ, hub_content_firebase_read_only
+            )
+        )
+    ],
+)
 async def meeting_library(
     payload: CalendarMeetingPage,
     response: Response,
@@ -639,7 +648,18 @@ async def meeting_outcome(
         raise _http(exc) from exc
 
 
-@router.post("/meetings/detail", dependencies=_READ_SIGNED_IN_READ)
+@router.post(
+    "/meetings/detail",
+    dependencies=[
+        Depends(
+            person_budget(
+                "calendar-meeting-detail",
+                RateLimits.CALENDAR_DETAIL_READ,
+                hub_content_firebase_read_only,
+            )
+        )
+    ],
+)
 async def meeting_detail(
     payload: CalendarMeetingSelection,
     response: Response,
