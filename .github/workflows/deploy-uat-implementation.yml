@@ -2797,6 +2797,48 @@ jobs:
             printf '%s\n' "$smoke_passphrase"
             echo "EOF"
           } >> "$GITHUB_ENV"
+          cf_err_file="$(mktemp)"
+          trap 'rm -f "$cf_err_file"' EXIT
+          cf_access_client_id=""
+          cf_access_client_secret=""
+          cf_id_present=false
+          cf_secret_present=false
+          if cf_access_client_id="$(gcloud secrets versions access latest \
+            --secret=CF_ACCESS_CLIENT_ID \
+            --project="${{ env.GCP_PROJECT_ID }}" 2>"$cf_err_file")"; then
+            cf_id_present=true
+          elif ! grep -Eq '(^|[[:space:]])NOT_FOUND(:|[[:space:]])' "$cf_err_file"; then
+            echo "Unable to read CF_ACCESS_CLIENT_ID from Secret Manager." >&2
+            exit 1
+          fi
+          if cf_access_client_secret="$(gcloud secrets versions access latest \
+            --secret=CF_ACCESS_CLIENT_SECRET \
+            --project="${{ env.GCP_PROJECT_ID }}" 2>"$cf_err_file")"; then
+            cf_secret_present=true
+          elif ! grep -Eq '(^|[[:space:]])NOT_FOUND(:|[[:space:]])' "$cf_err_file"; then
+            echo "Unable to read CF_ACCESS_CLIENT_SECRET from Secret Manager." >&2
+            exit 1
+          fi
+          if [[ "$cf_id_present" != "$cf_secret_present" ]]; then
+            echo "Partial Cloudflare Access CI service-token configuration in Secret Manager: both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET must exist together." >&2
+            exit 1
+          fi
+          if [[ "$cf_id_present" == true ]]; then
+            if [[ -z "${cf_access_client_id//[$'\r\n ']}" || -z "${cf_access_client_secret//[$'\r\n ']}" ]]; then
+              echo "Cloudflare Access CI service-token secrets must not be empty." >&2
+              exit 1
+            fi
+            echo "::add-mask::$cf_access_client_id"
+            echo "::add-mask::$cf_access_client_secret"
+            {
+              echo "CF_ACCESS_CLIENT_ID<<EOF"
+              printf '%s\n' "$cf_access_client_id"
+              echo "EOF"
+              echo "CF_ACCESS_CLIENT_SECRET<<EOF"
+              printf '%s\n' "$cf_access_client_secret"
+              echo "EOF"
+            } >> "$GITHUB_ENV"
+          fi
 
       - name: Verify isolated UAT candidates before promotion
         id: verify-isolated-uat-candidates
@@ -2814,9 +2856,19 @@ jobs:
           [[ "$DEPLOY_FRONTEND" != true || -n "$FRONTEND_REVISION" ]]
           CANDIDATE_FRONTEND_URL="$APP_FRONTEND_ORIGIN"
           require_candidate_http() {
+            local url="$1"
             local code
-            code="$(curl -q --proto '=https' --silent --show-error --max-time 45 --output /dev/null \
-              --write-out '%{http_code}' "$1")"
+            local -a curl_args=(
+              -q --proto '=https' --silent --show-error --max-time 45 --output /dev/null
+              --write-out '%{http_code}'
+            )
+            if [[ "$url" == "${APP_FRONTEND_ORIGIN%/}/"* && -n "${CF_ACCESS_CLIENT_ID:-}" && -n "${CF_ACCESS_CLIENT_SECRET:-}" ]]; then
+              curl_args+=(
+                -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}"
+                -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}"
+              )
+            fi
+            code="$(curl "${curl_args[@]}" "$url")"
             [[ "$code" == 2[0-9][0-9] ]]
           }
           if [[ "$DEPLOY_BACKEND" == true ]]; then
