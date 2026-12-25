@@ -69,7 +69,7 @@ function App() {
     <main className="mx-auto w-full max-w-[40rem] px-4 py-6">
       <AgentMemorySaveCard
         receipt={STATES[state] ?? FULL}
-        memoryHref="/pkm/recent"
+        memoryHref="/one/pkm"
         onConfirmNeedsOwner={async () => undefined}
         onRetry={state === "coverage" ? async () => undefined : undefined}
         pendingCards={state === "unchanged" ? [] : PENDING}
