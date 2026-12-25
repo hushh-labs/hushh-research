@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
+import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import {
@@ -21,7 +21,7 @@ export type InvitationCardProps = {
   status: InvitationStatus | null; check: InvitationCheck | null; checkFailed: boolean; hold: InvitationHold | null;
   /** An offer needs the hub's Mail and a private hold; a private agent has neither, so it never sees the button. */
   canOffer: boolean; busy: boolean;
-  /** The organizer's profile photo when this screen already has one; otherwise their generated cartoon shows. */
+  /** The organizer's profile photo when this screen already has one; otherwise their initial shows. */
   organizerPhoto?: string | null;
   /** The colour of the account this invitation arrived on, so a merged list still says whose it is. */
   dot?: string;
@@ -178,7 +178,7 @@ export function InvitationCard(props: InvitationCardProps) {
         <div className={styles.rowGrid} data-dated={Boolean(tile?.shortDate)}>
           {/* Zone 1: Avatar + Title + Time & Organizer + Overlaps warning */}
           <header className={styles.zoneInfo}>
-            <PersonAvatar className={styles.avatar} name={name || event.title} email={event.organizer?.email} photoUrl={props.organizerPhoto} />
+            <CalendarPersonAvatar className={styles.avatar} size="lg" source="hussh" name={name || event.title} photoUrl={props.organizerPhoto ?? null} />
             <div className={styles.infoCopy}>
               <div className={styles.infoTitleRow}>
                 {props.onDetail ? (

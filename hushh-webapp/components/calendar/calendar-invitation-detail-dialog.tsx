@@ -5,7 +5,8 @@ import { Bell, Calendar, CameraIcon, ChevronDown, MapPin, MoreVertical, Pencil, 
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
+import { CalendarPersonAvatar } from "./calendar-person-avatar";
+import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
@@ -153,6 +154,7 @@ export function InvitationDetailDialog({
   accountEmail,
   clashes,
   suggestedOpening,
+  people,
   busy,
   onAccept,
   onDeclineNo,
@@ -165,6 +167,7 @@ export function InvitationDetailDialog({
   accountEmail?: string | null;
   clashes: InvitationClash[];
   suggestedOpening?: InvitationOpening;
+  people?: CalendarHusshPeople;
   busy: boolean;
   onAccept: () => void;
   onDeclineNo: () => void;
@@ -312,7 +315,8 @@ export function InvitationDetailDialog({
                 <ul className={styles.guestsList}>
                   {guests.map(guest => (
                     <li key={guest.key} className={styles.guestItem}>
-                      <PersonAvatar className={styles.guestAvatar} name={guest.name} email={guest.email} />
+                      <CalendarPersonAvatar className={styles.guestAvatar} size="md" source="hussh" name={guest.name}
+                        photoUrl={people && guest.email ? calendarHusshPerson(people, guest.email)?.photoUrl ?? null : null} />
                       <div>
                         <span className={styles.guestName}>{guest.name}</span>
                         {guest.isOrganizer ? <span className={styles.guestRole}>Organizer</span> : null}

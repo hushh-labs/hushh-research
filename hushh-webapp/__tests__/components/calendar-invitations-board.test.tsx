@@ -102,37 +102,24 @@ describe("Invitations for a private agent's own login", () => {
     expect(mock.readInvitationCheck.mock.calls[0]![0]).toMatchObject({ custody: "private", event: { id: "a".repeat(64) }, timeZone: "UTC" });
   });
 
-  it("draws a cartoon for each organizer, the same one on every card for the same person, with the name still beside it", async () => {
+  it("shows each organizer's initial, never a made-up face, with the name still beside it", async () => {
     load("private", [
       invite({ id: "a".repeat(64), title: "Design review" }),
-      invite({ id: "b".repeat(64), title: "Budget check-in", organizer: { email: "MAYA@example.test", displayName: "Maya D." } }),
-      invite({ id: "c".repeat(64), title: "Roadmap sync", organizer: { email: "jordan@example.test", displayName: "Jordan Lee" } }),
-      invite({ id: "d".repeat(64), title: "Hiring loop", organizer: { email: "priya@example.test", displayName: "Priya Mehta" } }),
+      invite({ id: "b".repeat(64), title: "Roadmap sync", organizer: { email: "jordan@example.test", displayName: "Jordan Lee" } }),
     ]);
     board();
     await screen.findByRole("heading", { name: "Design review" });
-    const face = (title: string) => {
-      const heading = screen.getByRole("heading", { name: title });
-      const avatar = heading.closest("header")!.querySelector('[data-slot="avatar"]')!;
-      return { avatar, art: avatar.innerHTML };
-    };
-    const [maya, mayaAgain, jordan, priya] = ["Design review", "Budget check-in", "Roadmap sync", "Hiring loop"].map(face);
-    // A cartoon, named after the person, and not the letter it used to be.
-    expect(maya!.avatar.getAttribute("role")).toBe("img");
-    expect(maya!.avatar.getAttribute("aria-label")).toBe("Maya Desai");
-    expect(maya!.avatar.querySelector("svg")).not.toBeNull();
-    expect(maya!.avatar.textContent).toBe("");
-    // The same address is the same face whatever the display name or case, and other people look different.
-    expect(mayaAgain!.art).toBe(maya!.art);
-    expect(jordan!.art).not.toBe(maya!.art);
-    expect(priya!.art).not.toBe(maya!.art);
-    expect(priya!.art).not.toBe(jordan!.art);
+    const avatarOf = (title: string) => screen.getByRole("heading", { name: title }).closest("header")!.querySelector('[data-slot="avatar"]')!;
+    expect(avatarOf("Design review").textContent).toBe("M");
+    expect(avatarOf("Roadmap sync").textContent).toBe("J");
+    expect(avatarOf("Design review").querySelector("svg")).toBeNull();
+    expect(avatarOf("Roadmap sync").querySelector("img")).toBeNull();
     // The organizer's name is still shown beside the time, exactly as before.
     expect(screen.getByRole("button", { name: "Original invitation from Maya Desai" })).toHaveTextContent("Maya Desai");
     expect(screen.getByRole("button", { name: "Original invitation from Jordan Lee" })).toHaveTextContent("Jordan Lee");
   });
 
-  it("shows an organizer's verified profile photo when the read returned one, and a cartoon for everyone else", async () => {
+  it("shows an organizer's verified profile photo when the read returned one, and an initial for everyone else", async () => {
     class LoadedImage {
       onload: (() => void) | null = null; onerror: (() => void) | null = null; referrerPolicy = "";
       private listeners: Array<() => void> = [];
@@ -159,9 +146,8 @@ describe("Invitations for a private agent's own login", () => {
     await screen.findByRole("heading", { name: "Design review" });
     const avatarOf = (title: string) => screen.getByRole("heading", { name: title }).closest("header")!.querySelector('[data-slot="avatar"]')!;
     await waitFor(() => expect(avatarOf("Design review").querySelector("img")?.getAttribute("src")).toBe(photo));
-    expect(avatarOf("Design review").querySelector("[data-person-avatar]")).toBeNull();
     expect(avatarOf("Roadmap sync").querySelector("img")).toBeNull();
-    expect(avatarOf("Roadmap sync").querySelector('[data-person-avatar="cartoon"] svg')).not.toBeNull();
+    expect(avatarOf("Roadmap sync").textContent).toBe("J");
     vi.unstubAllGlobals();
   });
 
@@ -337,7 +323,7 @@ describe("One's suggested time on a clashing invitation", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: "Offer another time" })).toBeInTheDocument();
     const list = within(dialog).getByRole("list", { name: "Participant availability" });
-    const states = Object.fromEntries(within(list).getAllByRole("listitem").map(row => [row.firstElementChild!.textContent, row.lastElementChild!.textContent]));
+    const states = Object.fromEntries(within(list).getAllByRole("listitem").map(row => [row.firstElementChild!.lastElementChild!.textContent, row.lastElementChild!.textContent]));
     expect(states).toEqual({ You: "Free", "Maya Desai": "Free", "Guest One": "Unknown" });
     expect(mock.readInvitationDayView).toHaveBeenCalledWith(expect.objectContaining({ date: "2030-10-14" }));
   });

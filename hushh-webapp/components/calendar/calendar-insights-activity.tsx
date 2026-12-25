@@ -25,6 +25,7 @@ import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-servi
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { CalendarInsightsView, PAST_PAGE, PAST_PREVIEW, type NextStep, type PastPaging } from "./calendar-insights-view";
 import { FollowupsSheet, LibrarySheet, MeetingSheet, WeekSheet } from "./calendar-insights-sheets";
+import type { CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import { CalendarConnectorRequiredDialog, type CalendarRequiredConnector } from "./calendar-connector-required-dialog";
 import { useMeetingFileIndex } from "./use-meeting-file-index";
 import palette from "./calendar-insights-palette.module.css";
@@ -71,8 +72,10 @@ export function CalendarInsightsActivity({
   privateRequests, mailChecking, mailIncomplete, onPrivateRequest,
   onReconnect, files, initialFiles = false, followupsAvailable = false, coverageLimited = false,
   followups = [], followupsSettled = true, taskActions = null, privateOwner = false, onChat, onOpenMailRequest,
-  active = true,
+  active = true, people,
 }: {
+  /** Who has a Hushh photo, by exact email. */
+  people?: CalendarHusshPeople;
   userId: string; accounts: Account[]; scope: string; today: string; zone: string; now: number; revision?: number;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null; recoverVaultOwnerToken?: () => Promise<string | null>;
   privateRequests?: MailRequest[]; onPrivateRequest?: (id: string) => void; mailChecking?: boolean; mailIncomplete?: boolean;
@@ -481,7 +484,7 @@ export function CalendarInsightsActivity({
     {sheet?.kind === "followups" || sheet?.kind === "waiting" ? <FollowupsSheet waiting={sheet.kind === "waiting"}
       onViewRequest={viewRequest} actions={sheet.kind === "waiting" ? waiting : open} titles={titles} wide={wide} checking={checking} busy={busy}
       emailAvailable={mailConnected && Boolean(files)} onMarkDone={id => void markDone(id)} onOpenEmail={() => { close(); setShowFiles("followups"); }} onClose={close} /> : null}
-    {sheet?.kind === "meeting" && meetingRow ? <MeetingSheet key={meetingRow.key} row={meetingRow}
+    {sheet?.kind === "meeting" && meetingRow ? <MeetingSheet key={meetingRow.key} row={meetingRow} people={people}
       series={meetingRow.series ? sources.filter(row => row.series === meetingRow.series) : [meetingRow]}
       zone={zone} today={today} userId={userId} account={account} accountDot={dot(meetingRow.event.account_id)}
       calendarLabel={meetingRow.event.calendar_name || meetingRow.event.account_email || label(account ?? { google_email: "" })}

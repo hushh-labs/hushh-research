@@ -19,7 +19,7 @@ import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner }
 import { CacheService } from "@/lib/services/cache-service";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarRefreshKey, notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
-import { calendarEventPeople } from "@/lib/calendar/calendar-hussh-people";
+import { calendarEventPeople, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import { INVITATION_SNAPSHOT_TTL, invitationBoardKey, invitationWindow, pendingInvitationRead, type InvitationOffers, type InvitationSnapshot, type LoadedInvitations } from "@/lib/calendar/calendar-warm-reads";
 import { bookingWindow, dismissEmailMeeting, readEmailMeetings, senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import type { FollowupRequest } from "@/lib/services/calendar-followups-service";
@@ -51,6 +51,8 @@ type Props = {
   ownerEvents?: readonly CalendarEventSummary[];
   /** The colour this account carries across Calendar (its dot in the switcher and on the timeline). */
   accountDot?: string;
+  /** The owner and their Connections, for photos where the read brings no Hushh matches. */
+  knownPeople?: CalendarHusshPeople;
   /** The page already shows "Needs your reply" with its Booking control, so the first list is not titled again. */
   hideNeedsTitle?: boolean;
   /** Reports how many invitations need a reply on the day on screen, and how many of those overlap the owner's calendars. */
@@ -186,8 +188,9 @@ export function CalendarInvitationsBoard(props: Props) {
   }, [resourceKey, data, offers, checks, email, dayViews, window_.startAt, window_.endAt]);
 
   const emailOf = data?.account_email || accountEmail;
-  // Only verified profile photos the read already returned; anyone without one gets their generated cartoon.
-  const people = useMemo(() => calendarEventPeople(new Map(), data?.people, userId), [data?.people, userId]);
+  // Only verified Hushh photos; anyone without one shows their initial.
+  const people = useMemo(() => calendarEventPeople(props.knownPeople ?? new Map(), data?.people, userId,
+    { privateAgent: data?.custody === "private" }), [props.knownPeople, data?.people, data?.custody, userId]);
   // Check visible invitations that still need a reply, a few at a time, against every connected calendar.
   // Deduplicates concurrent decision checks per invitation+window and aborts cleanly on unmount/window change.
   useEffect(() => {
@@ -465,6 +468,7 @@ export function CalendarInvitationsBoard(props: Props) {
           accountEmail={emailOf}
           clashes={clashes}
           suggestedOpening={suggestedOpening}
+          people={people}
           busy={working}
           onAccept={() => void accept(event)}
           onDeclineNo={() => setSheet({ kind: "decline", event, reason: "" })}
@@ -492,6 +496,8 @@ export function CalendarInvitationsBoard(props: Props) {
           initialMode={sheet.initialMode ?? "offer"}
           initialDayView={cachedView && cachedView !== "failed" ? cachedView : null}
           ownerEvents={props.ownerEvents}
+          people={people}
+          userId={userId}
           zone={zone}
           now={now}
           busy={working}

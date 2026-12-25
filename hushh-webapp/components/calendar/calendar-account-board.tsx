@@ -229,7 +229,10 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   // Schedule has something to show: read Invitations and Insights quietly now, so switching to either is instant.
   useCalendarWarmup({ enabled: Boolean(board) && !loading, userId, accounts: status.accounts || [], scope, zone, today, connectionRevision, getIdToken });
   const [selected, setSelected] = useState<Selection | null>(null);
-  const people = useMemo(() => calendarEventPeople(calendarPeople, board?.people, userId), [calendarPeople, board?.people, userId]);
+  const people = useMemo(() => calendarEventPeople(calendarPeople, board?.people, userId,
+    { privateAgent: privateOwner }), [calendarPeople, board?.people, userId, privateOwner]);
+  // Insights reads carry no Hushh matches: Connections stand in, with any fresher match on top.
+  const insightPeople = useMemo(() => new Map([...calendarPeople, ...people]), [calendarPeople, people]);
   const [booking, setBooking] = useState<(BookingOpening & { mailKey?: string }) | null>(null);
   const [bookedMail, setBookedMail] = useState<ReadonlySet<string>>(new Set());
   const [mailKey, setMailKey] = useState<string | null>(null);
@@ -659,7 +662,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
             <div className={styles.invitationDate}><CalendarDateField date={invitationDate} today={today} onChange={setInvitationDate} /></div>
             {invitationsEmpty(visibleAccounts.filter(account => account.connected), invitationDate, invitationSummaries)
               ? <p className={styles.empty}>No invitations {invitationDate === today ? "today" : "on this day"}.</p> : null}
-            {visibleAccounts.map(account => account.connected ? <CalendarInvitationsBoard key={account.account_id} userId={userId}
+            {visibleAccounts.map(account => account.connected ? <CalendarInvitationsBoard key={account.account_id} userId={userId} knownPeople={calendarPeople}
               accountId={account.account_id} accountEmail={account.google_email} zone={zone} now={now} getIdToken={getIdToken}
               accountDot={ACCOUNT_DOTS[accountSlot((status.accounts || []).map(item => item.account_id), account.account_id)]} hideNeedsTitle onSummary={reportInvitations}
               sharedDate={invitationDate}
@@ -674,7 +677,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       {visitedTabs.has("insights") ? (
         <div role="tabpanel" id="top-shell-calendar-panel-insights" aria-labelledby="top-shell-calendar-tab-insights" hidden={tab !== "insights"} style={tab !== "insights" ? { display: "none" } : undefined}>
           <section className={styles.secondary} aria-label="Calendar insights">
-            <CalendarInsightsActivity key={`${userId}:${scope}:${zone}`} userId={userId} accounts={status.accounts || []}
+            <CalendarInsightsActivity key={`${userId}:${scope}:${zone}`} userId={userId} people={insightPeople} accounts={status.accounts || []}
               scope={scope} today={today} zone={zone} now={now} revision={insightsRefreshRevision + (connectionRevision || 0)}
               active={tab === "insights"}
               coverageLimited={Boolean(status.over_limit || unsupportedAccountCount)}

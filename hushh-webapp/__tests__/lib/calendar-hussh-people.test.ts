@@ -101,4 +101,12 @@ describe("Calendar HUSSH identity resolution", () => {
     expect(calendarHusshPerson(calendarEventPeople(known, {}, "owner"), "owner@example.test")?.photoUrl).toBe(husshPhoto);
   });
 
+  it("uses verified Connections for a private agent, whose reads carry no matches", () => {
+    const known = resolve([connection("peer", "peer@example.test", husshPhoto)]);
+    const people = calendarEventPeople(known, undefined, "owner", { privateAgent: true });
+    expect(calendarHusshPerson(people, "peer@example.test")?.photoUrl).toBe(husshPhoto);
+    // A read that does bring matches stays the authority, private or not.
+    expect(calendarHusshPerson(calendarEventPeople(known, {}, "owner", { privateAgent: true }), "peer@example.test")).toBeNull();
+  });
+
 });

@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
+import { CalendarPersonAvatar } from "./calendar-person-avatar";
+import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { useCalendarSplit } from "@/lib/calendar/use-calendar-split";
 import { availabilityFor } from "@/lib/calendar/calendar-invitation-availability";
@@ -126,6 +127,8 @@ export function CalendarOfferTimeFlow({
   loadDayView,
   onReviewDraft,
   onClose,
+  people,
+  userId,
 }: {
   event: CalendarInvitation;
   initialOpening: InvitationOpening;
@@ -139,6 +142,8 @@ export function CalendarOfferTimeFlow({
   loadDayView: (date: string) => Promise<InvitationDayView>;
   onReviewDraft: (opening: InvitationOpening) => void;
   onClose: () => void;
+  people?: CalendarHusshPeople;
+  userId?: string;
 }) {
   const original = useMemo(() => intervalOf(event.start, event.end), [event.start, event.end]);
   const durationMinutes = useMemo(() => {
@@ -179,6 +184,20 @@ export function CalendarOfferTimeFlow({
   const dayView = dayViewState.date === activeDate ? dayViewState.value : null;
 
   // Build participant rows directly from real dayView (or fallback from invite attendees with Unknown status — never Free!).
+  // The day read names each person by the invitation's own label, so a photo is shown
+  // only when that label (or key) belongs to exactly one address.
+  const photoFor = (key: string, name: string): string | null => {
+    if (!people) return null;
+    if (key === "you") return [...people.values()].find(person => person.userId === userId)?.photoUrl ?? null;
+    if (key.includes("@")) return calendarHusshPerson(people, key)?.photoUrl ?? null;
+    const invited = [
+      { email: event.organizer?.email, label: event.organizer?.displayName },
+      ...(event.attendees ?? []).map(person => ({ email: person.email, label: person.display_name })),
+    ];
+    const emails = new Set(invited.flatMap(({ email, label }) =>
+      email && (label?.trim() || email).toLowerCase() === name.toLowerCase() ? [email.toLowerCase()] : []));
+    return emails.size === 1 ? calendarHusshPerson(people, [...emails][0])?.photoUrl ?? null : null;
+  };
   const participants = useMemo(() => {
     if (dayView) {
       return availabilityFor(dayView, selectedSlot).rows.map(row => ({
@@ -316,7 +335,7 @@ export function CalendarOfferTimeFlow({
           {participants.map(person => (
             <li key={person.key} className={styles.personRow}>
               <span className={styles.personLeft}>
-                <PersonAvatar className={styles.personAvatar} name={person.name} />
+                <CalendarPersonAvatar className={styles.personAvatar} size="md" source="hussh" name={person.name} photoUrl={photoFor(person.key, person.name)} />
                 <span className={styles.personName}>{person.name}</span>
               </span>
               <span className={styles.statusBadge} data-state={person.state}>
@@ -367,7 +386,7 @@ export function CalendarOfferTimeFlow({
             const state = participants.find(person => person.key === col.key)?.state ?? "unknown";
             return (
               <div key={col.key} className={styles.colHead}>
-                <PersonAvatar className={styles.colAvatar} name={col.name} />
+                <CalendarPersonAvatar className={styles.colAvatar} size="sm" source="hussh" name={col.name} photoUrl={photoFor(col.key, col.name)} />
                 <span className={styles.colName}>{col.name}</span>
                 <span className={styles.colStatus} data-state={state}>
                   {state === "free" ? "Free" : state === "busy" ? "Busy" : "Unknown"}

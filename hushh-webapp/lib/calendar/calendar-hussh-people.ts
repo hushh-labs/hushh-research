@@ -16,12 +16,16 @@ export {
 /**
  * Keep owner-proven addresses and use fresh server matches for invitation peers.
  * A match carries the name and photo Connect shows; either may be missing.
+ * A private agent's reads carry no matches at all, so there the owner's verified
+ * Connections stand in, as they already do in the guest list.
  */
 export function calendarEventPeople(
   known: CalendarHusshPeople,
   visible: CalendarInvitationsResponse["people"],
   ownerId: string,
+  { privateAgent = false }: { privateAgent?: boolean } = {},
 ): CalendarHusshPeople {
+  if (privateAgent && !visible) return known;
   // Connections may retain an old email after its Firebase identity changes.
   // Invitation peers must therefore come only from the current verified lookup.
   const people = new Map([...known].filter(([, person]) => person.userId === ownerId));

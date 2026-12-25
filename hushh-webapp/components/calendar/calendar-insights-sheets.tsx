@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Calendar, ChevronDown, ChevronRight, CameraIcon, FileText, Mail, Search, Users, X } from "@/components/icons";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
+import { CalendarPersonAvatar } from "./calendar-person-avatar";
+import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -241,8 +242,9 @@ type Entry = { row: PastRow; steps: MeetingAction[] };
 export function MeetingSheet({
   row, series, zone, today, userId, account, accountDot, calendarLabel, actions, taskActions, filesFor, focus, busy,
   wide, driveMissing = false, pinned = false, onTogglePin, onMove, onConnectorRequired,
-  onSaveOutcome, onMarkDone, onDraftMail, getIdToken, getVaultOwnerToken, onClose,
+  onSaveOutcome, onMarkDone, onDraftMail, getIdToken, getVaultOwnerToken, onClose, people,
 }: {
+  people?: CalendarHusshPeople;
   row: PastRow; series: PastRow[]; zone: string; today: string; userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email"> | undefined;
   accountDot: string; calendarLabel: string; actions: MeetingAction[]; taskActions: ScheduleTaskActions | null;
   filesFor: (row: PastRow) => ("notes" | "recording")[]; focus: "notes" | "recording" | null; busy: string | null; wide: boolean;
@@ -381,7 +383,8 @@ export function MeetingSheet({
         {guests.length ? <ChevronDown aria-hidden size={18} strokeWidth={2} className={styles.chevron} data-open={guestsOpen || undefined} /> : null}
       </button>
       {guestsOpen ? <ul className={styles.guestList}>{guests.map(guest => <li key={guest.key} className={styles.guestRow}>
-        <PersonAvatar className={styles.guestAvatar} name={guest.label} email={guest.key} />
+        <CalendarPersonAvatar className={styles.guestAvatar} size="md" source="hussh" name={guest.label}
+          photoUrl={people ? calendarHusshPerson(people, guest.key)?.photoUrl ?? null : null} />
         <div>
           <span className={styles.guestName}>{guest.label}</span>
           {guest.label !== guest.key ? <small>{guest.key}</small> : null}
