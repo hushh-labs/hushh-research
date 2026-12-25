@@ -36,9 +36,9 @@ os.environ.setdefault("ADK_DISABLE_GEMINI_MODEL_ID_CHECK", "1")
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
-from tests.agent_validation import harness  # noqa: E402
+from tests.agent_validation import harness
 from tests.agent_validation import journey as journey_mod
-from tests.agent_validation.scripted_llm import ScriptedLlm  # noqa: E402
+from tests.agent_validation.scripted_llm import ScriptedLlm
 
 
 def _build_agent(*, model):

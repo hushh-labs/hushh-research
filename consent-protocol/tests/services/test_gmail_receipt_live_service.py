@@ -17,7 +17,7 @@ from hushh_mcp.services.gmail_live_receipts_service import GmailLiveReceiptsServ
 from hushh_mcp.services.gmail_receipt_cutover import receipt_storage_writes_enabled
 from hushh_mcp.services.gmail_receipts_service import GmailApiError, GmailReceiptsService
 
-TEST_CONSENT_TOKEN = "synthetic-vault-owner-token"  # noqa: S105 -- inert test authority
+TEST_CONSENT_TOKEN = "synthetic-vault-owner-token"  # inert test authority
 
 
 @pytest.fixture(autouse=True)

@@ -123,7 +123,7 @@ class TestHushhAgentFromManifestCallProof:
     def test_manifest_loader_raises_on_missing_file(self):
         """ManifestLoader.load must raise FileNotFoundError for missing paths."""
         with pytest.raises(FileNotFoundError):
-            ManifestLoader.load("/nonexistent/path/manifest_abc123.yaml")  # noqa: S108
+            ManifestLoader.load("/nonexistent/path/manifest_abc123.yaml")
 
     def test_manifest_loader_raises_on_malformed_yaml(self):
         """ManifestLoader.load must raise ValueError for YAML that is not a mapping."""
@@ -158,7 +158,7 @@ class TestHushhAgentFromManifestCallProof:
     def test_from_manifest_raises_file_not_found_for_missing_path(self):
         """from_manifest must propagate FileNotFoundError for a nonexistent manifest."""
         with pytest.raises(FileNotFoundError):
-            HushhAgent.from_manifest("/nonexistent/path/does_not_exist_abc123.yaml")  # noqa: S108
+            HushhAgent.from_manifest("/nonexistent/path/does_not_exist_abc123.yaml")
 
     # ------------------------------------------------------------------
     # 5. Shipped kai agent.yaml is readable and schema-valid

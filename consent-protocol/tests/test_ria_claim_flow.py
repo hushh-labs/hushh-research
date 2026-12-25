@@ -12,10 +12,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 # Use the real rate-limit contract; disable enforcement only inside each test.
-import hushh_mcp.services.ria_claim_service as claim_module  # noqa: E402
-from api.middleware import require_firebase_auth  # noqa: E402
-from api.routes import ria as ria_module  # noqa: E402
-from hushh_mcp.services.ria_claim_service import (  # noqa: E402
+import hushh_mcp.services.ria_claim_service as claim_module
+from api.middleware import require_firebase_auth
+from api.routes import ria as ria_module
+from hushh_mcp.services.ria_claim_service import (
     RIAClaimService,
     claim_test_enabled,
     create_test_verification_id,
@@ -26,17 +26,17 @@ from hushh_mcp.services.ria_claim_service import (  # noqa: E402
     validate_claim_ticket,
     verify_test_possession,
 )
-from hushh_mcp.services.ria_iam_service import (  # noqa: E402
+from hushh_mcp.services.ria_iam_service import (
     RIAIAMPolicyError,
     resolve_claim_profile_status,
 )
-from hushh_mcp.services.ria_identity_client import (  # noqa: E402
+from hushh_mcp.services.ria_identity_client import (
     RIAIdentityClient,
     RIAIdentityNotConfiguredError,
     RIAIdentityRequestError,
     RIAIdentityUnavailableError,
 )
-from hushh_mcp.services.ria_verification import (  # noqa: E402
+from hushh_mcp.services.ria_verification import (
     validate_regulated_runtime_configuration,
 )
 

@@ -1,7 +1,5 @@
 """Synthetic HTTP only: no Google account, grant or credential is used."""
 
-# ruff: noqa: S106
-
 import asyncio
 import json
 from unittest.mock import AsyncMock

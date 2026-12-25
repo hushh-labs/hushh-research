@@ -202,7 +202,7 @@ def _backend(run: FakeRun, *, image: str = SOURCE_NEW) -> UserGcpBackend:
         hushh_invoker_sa=INVOKER,
         live=True,
     )
-    backend._client = lambda: run  # noqa: E731 - instance attribute shadows the method
+    backend._client = lambda: run  # instance attribute shadows the method
     return backend
 
 

@@ -137,7 +137,7 @@ def _resolve_base_commit(base_ref: str) -> str | None:
                 "--quiet",
                 "--end-of-options",
                 f"{base_ref}^{{commit}}",
-            ],  # noqa: S607
+            ],
             cwd=REPO_ROOT,
             check=False,
             capture_output=True,
@@ -146,7 +146,7 @@ def _resolve_base_commit(base_ref: str) -> str | None:
         if resolved.returncode != 0 or not resolved.stdout.strip():
             return None
         merge_base = subprocess.run(  # noqa: S603 - fixed git executable/arguments
-            ["git", "merge-base", "HEAD", resolved.stdout.strip()],  # noqa: S607
+            ["git", "merge-base", "HEAD", resolved.stdout.strip()],
             cwd=REPO_ROOT,
             check=False,
             capture_output=True,
@@ -165,7 +165,7 @@ def _read_committed_graph(revision: str) -> dict[str, Any] | None:
     relative = OUTPUTS[0].relative_to(REPO_ROOT).as_posix()
     try:
         completed = subprocess.run(  # noqa: S603 - fixed git executable/arguments
-            ["git", "show", f"{revision}:{relative}"],  # noqa: S607
+            ["git", "show", f"{revision}:{relative}"],
             cwd=REPO_ROOT,
             check=False,
             capture_output=True,
@@ -944,7 +944,7 @@ def _uat_pr_payload(
     if parent is None:
         return None
     ancestry = subprocess.run(  # noqa: S603 - fixed git executable and validated commits
-        ["git", "merge-base", "--is-ancestor", base_ref, parent],  # noqa: S607
+        ["git", "merge-base", "--is-ancestor", base_ref, parent],
         cwd=REPO_ROOT,
         check=False,
     )

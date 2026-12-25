@@ -137,7 +137,6 @@ def test_the_directory_key_is_mirrored_from_its_home_project(monkeypatch):
         target_project="hushh-pda-uat",
         target_secret="INSURANCE_AGENTS_API_KEY",  # noqa: S106
         source_project="hushh-tech-prod",
-        # noqa comment: this is a secret *name*, not a credential value.
         source_secret="insurance-agents-api-key",  # noqa: S106
     )
 
@@ -163,7 +162,6 @@ def test_a_lane_without_access_to_the_source_is_left_inert(monkeypatch):
             target_project="hushh-pda-uat",
             target_secret="INSURANCE_AGENTS_API_KEY",  # noqa: S106
             source_project="hushh-tech-prod",
-            # noqa comment: this is a secret *name*, not a credential value.
             source_secret="insurance-agents-api-key",  # noqa: S106
         )
         is None

@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from db.db_client import get_db  # noqa: E402
+from db.db_client import get_db
 
 BATCH_SQL = """
 WITH candidates AS MATERIALIZED (

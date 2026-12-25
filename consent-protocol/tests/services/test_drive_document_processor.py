@@ -458,7 +458,7 @@ print('isolated')
             code,
             str(fixture),
             str(Path(__file__).resolve().parents[2] / "hushh_mcp/services"),
-        ],  # noqa: S603 - authored probe and synthetic dotenv only
+        ],  # authored probe and synthetic dotenv only
         capture_output=True,
         text=True,
         timeout=20,

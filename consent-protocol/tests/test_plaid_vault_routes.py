@@ -23,8 +23,8 @@ from hushh_mcp.integrations.plaid import PlaidApiError, PlaidRuntimeConfig
 from hushh_mcp.services import owner_placement_guard
 
 _BASE = "/api/kai/plaid/vault"
-_ACCESS_TOKEN = "access-sandbox-11111111-2222-3333-4444-555555555555"  # noqa: S105
-_PUBLIC_TOKEN = "public-sandbox-66666666-7777-8888-9999-000000000000"  # noqa: S105
+_ACCESS_TOKEN = "access-sandbox-11111111-2222-3333-4444-555555555555"
+_PUBLIC_TOKEN = "public-sandbox-66666666-7777-8888-9999-000000000000"
 _REDIRECT_URI = "https://one.hushh.ai/one/kai/plaid/oauth/return"
 
 

@@ -29,7 +29,7 @@ OPS = Path(__file__).resolve().parents[3] / "scripts/ops"
 sys.path.insert(0, str(OPS))
 from reconcile_uat_shared_files import (  # noqa: E402
     PROTOCOL,
-    Provider,  # noqa: E402
+    Provider,
     RecoveryRefused,
     absence_receipt,
     inventory_digest,

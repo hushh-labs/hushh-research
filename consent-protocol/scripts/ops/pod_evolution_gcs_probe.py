@@ -30,8 +30,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from hushh_mcp.services.pod_commit_log import GcsObjectStore, PodCommitLog  # noqa: E402
-from hushh_mcp.services.pod_memory_service import build_pod_memory_service  # noqa: E402
+from hushh_mcp.services.pod_commit_log import GcsObjectStore, PodCommitLog
+from hushh_mcp.services.pod_memory_service import build_pod_memory_service
 
 OWNER = "HA1EVOLVEGCS01"
 KEY = b"\x51" * 32
@@ -117,7 +117,7 @@ class _SaSession:
 
 
 def _access_token() -> str:
-    return subprocess.run(  # noqa: S603
+    return subprocess.run(
         ["gcloud", "auth", "print-access-token"],
         check=True,
         capture_output=True,

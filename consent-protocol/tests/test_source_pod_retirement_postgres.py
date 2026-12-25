@@ -27,7 +27,7 @@ from hushh_mcp.services.source_pod_retirement import (
     confirm_owner_source_pod_retirement,
 )
 from tests.test_data_model_audit_postgres import (
-    isolated_postgres as isolated_postgres,  # noqa: F401
+    isolated_postgres as isolated_postgres,
 )
 
 

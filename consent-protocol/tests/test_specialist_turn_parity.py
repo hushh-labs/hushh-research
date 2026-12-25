@@ -76,7 +76,7 @@ UPDATE_ENV = "PARITY_UPDATE_GOLDEN"
 
 OWNER_ID = "user_parity"
 CONVERSATION_ID = "thread_parity"
-TOKEN_MARKER = "<consent_token>"  # noqa: S105 -- placeholder, not a credential
+TOKEN_MARKER = "<consent_token>"  # placeholder, not a credential
 
 # Free text inside a directive payload. Pruned before the structural compare so
 # a copy edit never reads as a contract break.
@@ -725,7 +725,7 @@ async def test_specialist_turn_envelope_for_location_prompt(
 
     forwarded = mock_dispatch.await_args.args[1]
     assert forwarded.user_id == OWNER_ID
-    assert forwarded.consent_token == "tok"  # noqa: S105 -- inert test value
+    assert forwarded.consent_token == "tok"  # inert test value
 
     assert set(envelope) == {
         "status",

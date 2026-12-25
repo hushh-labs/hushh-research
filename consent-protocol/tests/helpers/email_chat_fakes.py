@@ -8,7 +8,7 @@ from google.genai import types
 
 from hushh_mcp.services.email_chat_service import EmailChatService
 
-_TOKEN = "tok"  # noqa: S105 (test consent-token stub, not a real secret)
+_TOKEN = "tok"
 
 
 class _Turn:

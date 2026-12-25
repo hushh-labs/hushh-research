@@ -1,6 +1,6 @@
 """Multi-mailbox HTTP regression using the existing admitted pod harness."""
 
-# ruff: noqa: S106 -- synthetic credentials only.
+# synthetic credentials only.
 import uuid
 
 from hushh_mcp.services import pod_connector_credentials

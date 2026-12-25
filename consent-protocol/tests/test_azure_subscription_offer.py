@@ -38,7 +38,7 @@ from tests.test_byoc_azure_routes import (  # noqa: F401 - fixture
 )
 
 _SUBSCRIPTION = "8edb2a2a-84bd-421c-b321-6c0a934d863d"
-_TOKEN = "person-delegated-token-for-tests"  # noqa: S105 - no service exists to authenticate to
+_TOKEN = "person-delegated-token-for-tests"  # no service exists to authenticate to
 
 #: The measured ARM body, trimmed to what the read uses.
 _TRIAL_BODY = {

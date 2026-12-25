@@ -195,5 +195,5 @@ async def selected_mail_epoch_digest(*, user_id: str, account_id: str) -> str | 
         provider_subject=subject,
         calendar_binding=calendar_binding,
         mail_binding=mail_binding,
-        token="",  # noqa: S106 - no credential is opened here
+        token="",  # no credential is opened here
     ).epoch_digest
