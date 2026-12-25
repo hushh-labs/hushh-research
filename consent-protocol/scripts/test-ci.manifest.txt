@@ -721,6 +721,7 @@ tests/test_pod_text_model.py
 tests/test_chat_memory_manager.py
 tests/test_pod_memory_document.py
 tests/test_pod_memory_document_languages.py
+tests/test_superintelligence_memory_core_compatibility.py
 tests/test_conversation_titles.py
 tests/scripts/test_eval_one_first_tool.py
 tests/scripts/test_eval_one_first_tool_context.py
