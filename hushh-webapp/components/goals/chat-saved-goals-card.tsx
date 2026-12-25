@@ -67,45 +67,100 @@ function GoalProgress({
       pace = "On track";
     }
   }
+  const progressPct = linked.length > 0 ? Math.round((done / linked.length) * 100) : 0;
   return (
-    <div className="space-y-1.5 text-sm">
-      <p>{!complete ? "Some linked tasks are unavailable. Progress is unconfirmed." :
-        linked.length ? `${done} of ${linked.length} steps complete` : "No steps yet"}
-        {days !== null && Number.isFinite(days) && (
-          <span> · {pace && `${pace} · `}{days === 0 ? "Due today" :
-            `${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"} ${days > 0 ? "left" : "overdue"}`}</span>
-        )}
-      </p>
+    <div className="space-y-3 text-sm">
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <p className="font-medium text-foreground/85">
+            {!complete ? "Some linked tasks are unavailable. Progress is unconfirmed." :
+              linked.length ? `${done} of ${linked.length} steps complete` : "No steps yet"}
+            {days !== null && Number.isFinite(days) && (
+              <span className="font-normal text-muted-foreground"> · {pace && `${pace} · `}{days === 0 ? "Due today" :
+                `${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"} ${days > 0 ? "left" : "overdue"}`}</span>
+            )}
+          </p>
+          {complete && linked.length > 0 ? (
+            <span className="shrink-0 tabular-nums text-[11px] font-semibold text-muted-foreground">
+              {progressPct}%
+            </span>
+          ) : null}
+        </div>
+        {complete && linked.length > 0 ? (
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.08]">
+            <div
+              className="h-full rounded-full bg-[color:var(--app-accent)] transition-[width] duration-300 ease-out"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        ) : null}
+      </div>
       {overdueTasks.length > 0 ? (
-        <p role="note" className="text-xs font-medium text-amber-600 dark:text-amber-400">
+        <p role="note" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700 dark:text-amber-300">
           {overdueTasks.length === 1 ? "1 step is overdue." : `${overdueTasks.length} steps are overdue.`} Mark it done or update the goal date.
         </p>
       ) : null}
-      {next && <p className="text-muted-foreground">Tap Done on a step, or tell me in chat. I keep the count.</p>}
       {linked.length > 0 && (
-        <ol aria-label="Linked tasks" className="list-decimal space-y-1.5 pl-5">
-          {linked.map(task => (
-            <li key={task.id} className="leading-snug">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  {task === next && <strong>Next · </strong>}
-                  {task.title}{task.status === "done" ? " · Done" : ""}
-                </span>
-                {task.status === "pending" && goal.status === "active" && onCompleteStep ? (
-                  <Button
-                    type="button"
-                    size="compact"
-                    variant="plain"
-                    disabled={busy}
-                    aria-label={`Done: ${task.title}`}
-                    onClick={() => onCompleteStep(task)}
-                  >
-                    Done
-                  </Button>
-                ) : null}
-              </div>
-            </li>
-          ))}
+        <ol aria-label="Linked tasks" className="space-y-2">
+          {linked.map((task, index) => {
+            const isNext = task === next;
+            const isDone = task.status === "done";
+            return (
+              <li
+                key={task.id}
+                className={
+                  isNext
+                    ? "rounded-[14px] border border-[color:var(--app-accent)]/35 bg-[color:var(--app-accent-tint)]/35 px-3 py-2.5"
+                    : "rounded-[14px] border border-border/65 bg-background/70 px-3 py-2.5"
+                }
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <span
+                      aria-hidden="true"
+                      className={
+                        isDone
+                          ? "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                          : isNext
+                            ? "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent)] text-[11px] font-semibold text-white"
+                            : "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-[11px] font-semibold text-muted-foreground"
+                      }
+                    >
+                      {isDone ? "✓" : index + 1}
+                    </span>
+                    <div className="min-w-0 flex-1 leading-snug break-words">
+                      {isNext ? (
+                        <span className="mr-1.5 inline-flex items-center rounded-full bg-[color:var(--app-accent-tint)] px-2 py-0.5 align-middle text-[11px] font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]">
+                          Next
+                        </span>
+                      ) : null}
+                      <span className={isDone ? "text-muted-foreground line-through" : "text-foreground"}>
+                        {task.title}
+                      </span>
+                      {isDone ? (
+                        <span className="ml-1.5 inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 align-middle text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                          Done
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                  {task.status === "pending" && goal.status === "active" && onCompleteStep ? (
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant="plain"
+                      disabled={busy}
+                      aria-label={`Done: ${task.title}`}
+                      className="h-8 min-h-8 shrink-0 rounded-full border border-border/80 bg-background px-3 text-xs font-medium text-foreground shadow-xs hover:bg-muted"
+                      onClick={() => onCompleteStep(task)}
+                    >
+                      Done
+                    </Button>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
         </ol>
       )}
     </div>
@@ -324,14 +379,28 @@ export function ChatSavedGoalsCard({
   if (!active) return null;
 
   return (
-    <section aria-label={heading} className="my-3 max-w-xl space-y-3">
-      <h3 className="break-words text-base font-semibold">
-        {editor ? editor.goal.title : selected && status === "ready" ? selected.title : heading}
-      </h3>
-      {message && <p role="status" className="text-sm">{message}</p>}
+    <section
+      aria-label={heading}
+      className="my-3 max-w-xl space-y-3 rounded-[20px] border border-border/75 bg-card/95 p-4 shadow-sm"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <h3 className="min-w-0 flex-1 break-words text-base font-semibold tracking-tight text-foreground">
+          {editor ? editor.goal.title : selected && status === "ready" ? selected.title : heading}
+        </h3>
+        {!editor && selected && status === "ready" && itemDetail(selected) ? (
+          <span className="shrink-0 rounded-full border border-border/70 bg-foreground/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+            {itemDetail(selected)}
+          </span>
+        ) : null}
+      </div>
+      {message && (
+        <p role="status" className="rounded-xl bg-foreground/[0.04] px-3 py-2 text-sm text-foreground/90">
+          {message}
+        </p>
+      )}
       {status === "loading" && <p role="status" className="text-sm text-muted-foreground">Loading saved items…</p>}
       {status === "reload" && (
-        <Button className="min-h-11" type="button" variant="plain" onClick={() => {
+        <Button className="min-h-11 rounded-full border border-border/80 bg-background px-4 hover:bg-muted" type="button" variant="plain" onClick={() => {
           setMessage("");
           void reload();
         }}>Refresh saved items</Button>
@@ -355,13 +424,14 @@ export function ChatSavedGoalsCard({
               setSelectedId("");
               setMessage("");
             }}
-            className="min-h-11 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />}
+            className="min-h-11 w-full rounded-[14px] border border-border bg-background px-3.5 py-2 text-sm" />}
           {selected ? (
-            <div className="space-y-2 break-words">
-              {itemDetail(selected) && <p className="text-sm text-muted-foreground">{itemDetail(selected)}</p>}
+            <div className="space-y-3 break-words">
               {isGoal(selected) && (
                 <>
-                  <p className="text-sm">{selected.outcome}</p>
+                  {selected.outcome ? (
+                    <p className="text-sm leading-relaxed text-muted-foreground">{selected.outcome}</p>
+                  ) : null}
                   <GoalProgress
                     goal={selected}
                     tasks={workspace?.tasks ?? []}
@@ -371,42 +441,78 @@ export function ChatSavedGoalsCard({
                 </>
               )}
               {linkedGoal && (
-                <>
-                  <p className="font-medium">{linkedGoal.title}</p>
+                <div className="space-y-2 rounded-[14px] border border-border/65 bg-background/60 p-3">
+                  <p className="text-sm font-medium text-foreground">{linkedGoal.title}</p>
                   <GoalProgress goal={linkedGoal} tasks={workspace?.tasks ?? []} />
-                </>
+                </div>
               )}
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
                 {isGoal(selected) && offer.intent !== "complete" && (
-                  <Button className="min-h-11" type="button" variant={offerSteps ? undefined : "plain"} disabled={controlsDisabled}
+                  <Button
+                    className={
+                      offerSteps
+                        ? "min-h-10 rounded-full px-4"
+                        : "min-h-10 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
+                    }
+                    type="button"
+                    variant={offerSteps ? undefined : "plain"}
+                    disabled={controlsDisabled}
                     onClick={() => {
                       if (isCurrent()) {
                         setEditor({ goal: selected, matchReview: beginGoalTaskReview(credentials.userId) });
                       }
-                    }}>{offerSteps ? "Add steps" : "Edit goal"}</Button>
+                    }}
+                  >
+                    {offerSteps ? "Add steps" : "Edit goal"}
+                  </Button>
                 )}
                 {(selected.status === "active" || selected.status === "pending") && (
-                  <Button className="min-h-11" type="button" variant={offerSteps ? "plain" : undefined} disabled={controlsDisabled}
-                    onClick={() => isGoal(selected) ? setConfirmGoalId(selected.id) : complete(selected)}>{saving ? "Saving…" : completeLabel}</Button>
+                  <Button
+                    className={
+                      offerSteps
+                        ? "min-h-10 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
+                        : "min-h-10 rounded-full px-4"
+                    }
+                    type="button"
+                    variant={offerSteps ? "plain" : undefined}
+                    disabled={controlsDisabled}
+                    onClick={() => isGoal(selected) ? setConfirmGoalId(selected.id) : complete(selected)}
+                  >
+                    {saving ? "Saving…" : completeLabel}
+                  </Button>
                 )}
                 {!isGoal(selected) && selected.status === "done" && undoTaskId === selected.id && (
-                  <Button className="min-h-11" type="button" variant="plain" disabled={controlsDisabled}
-                    onClick={() => { setUndoTaskId(null); setTaskStatus(selected, "pending"); }}>Undo</Button>
+                  <Button
+                    className="min-h-10 rounded-full border border-border/80 bg-background px-4 hover:bg-muted"
+                    type="button"
+                    variant="plain"
+                    disabled={controlsDisabled}
+                    onClick={() => { setUndoTaskId(null); setTaskStatus(selected, "pending"); }}
+                  >
+                    Undo
+                  </Button>
                 )}
                 {!receiptGoalId && (matches.length > 1 || (!searching && items?.some(item => item.status !== "deleted" && item.id !== selected.id))) && (
-                  <Button className="min-h-11" type="button" variant="plain" disabled={saving}
-                    onClick={() => { setSelectedId(""); setQuery(""); setSearching(true); }}>Choose another item</Button>
+                  <Button
+                    className="min-h-10 rounded-full border border-border/80 bg-background px-4 hover:bg-muted"
+                    type="button"
+                    variant="plain"
+                    disabled={saving}
+                    onClick={() => { setSelectedId(""); setQuery(""); setSearching(true); }}
+                  >
+                    Choose another item
+                  </Button>
                 )}
               </div>
             </div>
           ) : matches.length > 0 ? (
-            <div role="group" aria-label="Matching items" className="max-h-64 space-y-1 overflow-auto">
+            <div role="group" aria-label="Matching items" className="max-h-64 space-y-1.5 overflow-auto">
               {matches.map(item => (
                 <Button key={item.id} type="button" variant={offerSteps ? undefined : "plain"} disabled={controlsDisabled}
-                  className="h-auto min-h-11 w-full justify-start whitespace-normal break-words text-left"
+                  className="h-auto min-h-11 w-full justify-between gap-2 rounded-[14px] border border-border/65 bg-background/70 px-3.5 py-2.5 whitespace-normal break-words text-left hover:bg-muted/60"
                   onClick={() => { setSelectedId(item.id); setSearching(false); }}>
-                  <span>{item.title}</span>
-                  {itemDetail(item) && <span className="text-muted-foreground">{itemDetail(item)}</span>}
+                  <span className="font-medium text-foreground">{item.title}</span>
+                  {itemDetail(item) && <span className="shrink-0 text-xs text-muted-foreground">{itemDetail(item)}</span>}
                 </Button>
               ))}
             </div>

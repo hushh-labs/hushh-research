@@ -42,16 +42,21 @@ export function ChatGoalDraft({ plan, controls }: {
   const hasStages = Boolean(stages?.length);
   const isBuying = goalKind === "buying";
   return (
-    <section aria-label={controls ? "Draft goal" : "Earlier goal draft"} className="my-3 max-w-xl space-y-3">
-      <div className="min-w-0 space-y-1 break-words">
-        <p className="text-xs font-medium text-muted-foreground">
-          {controls ? "Review goal before saving" : "Earlier draft"}
-        </p>
-        <h3 className="text-base font-semibold">{plan.title}</h3>
-        <p className="whitespace-pre-wrap text-sm">{plan.outcome}</p>
-        {plan.targetDate && (
-          <p className="text-sm text-muted-foreground">Target <time dateTime={plan.targetDate}>{plan.targetDate}</time></p>
-        )}
+    <section
+      aria-label={controls ? "Draft goal" : "Earlier goal draft"}
+      className="my-3 max-w-xl space-y-3 rounded-[20px] border border-border/75 bg-card/95 p-4 shadow-sm"
+    >
+      <div className="min-w-0 space-y-1.5 break-words">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="inline-flex items-center rounded-full border border-border/70 bg-foreground/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+            {controls ? "Review goal before saving" : "Earlier draft"}
+          </p>
+          {plan.targetDate && (
+            <p className="text-xs font-medium text-muted-foreground">Target <time dateTime={plan.targetDate}>{plan.targetDate}</time></p>
+          )}
+        </div>
+        <h3 className="text-base font-semibold tracking-tight text-foreground">{plan.title}</h3>
+        <p className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">{plan.outcome}</p>
       </div>
       {approaches && (
         <div role="group" aria-label="Goal approaches" className="grid min-w-0 grid-cols-1 gap-2">
@@ -123,33 +128,33 @@ export function ChatGoalDraft({ plan, controls }: {
       )}
       {controls?.error && <p role="alert" className="text-sm text-muted-foreground">{controls.error}</p>}
       {controls?.recovery ?? (showActions && (
-        <div className="space-y-2">
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={disabled} onClick={controls?.save}>Save goal</Button>
+        <div className="space-y-2 border-t border-border/60 pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" className="min-h-10 rounded-full px-4" disabled={disabled} onClick={controls?.save}>Save goal</Button>
             {isBuying && onAnswer ? (
-              <Button type="button" variant="plain" disabled={disabled}
+              <Button type="button" variant="plain" className="min-h-10 rounded-full border border-border/80 bg-background px-3.5 hover:bg-muted" disabled={disabled}
                 onClick={() => onAnswer(`Compare current prices now for ${plan.title}.`)}>
                 Compare prices now
               </Button>
             ) : plan.targetDate && onAnswer ? (
               <>
-                <Button type="button" variant="plain" disabled={disabled}
+                <Button type="button" variant="plain" className="min-h-10 rounded-full border border-border/80 bg-background px-3.5 hover:bg-muted" disabled={disabled}
                   onClick={() => onAnswer(`Change the target date for ${plan.title}.`)}>
                   Change time
                 </Button>
-                <Button type="button" variant="plain" disabled={disabled}
+                <Button type="button" variant="plain" className="min-h-10 rounded-full border border-border/80 bg-background px-3.5 hover:bg-muted" disabled={disabled}
                   onClick={() => onAnswer(`Add a reminder for ${plan.title}.`)}>
                   Add reminder
                 </Button>
               </>
             ) : null}
             {onAnswer ? (
-              <Button type="button" variant="plain" disabled={disabled}
+              <Button type="button" variant="plain" className="min-h-10 rounded-full border border-border/80 bg-background px-3.5 hover:bg-muted" disabled={disabled}
                 onClick={() => setShowQuickEdit((value) => !value)}>
                 Edit
               </Button>
             ) : null}
-            <Button type="button" variant="none" disabled={disabled} onClick={controls?.edit}>Edit details</Button>
+            <Button type="button" variant="none" className="min-h-10 rounded-full px-3 text-muted-foreground hover:text-foreground" disabled={disabled} onClick={controls?.edit}>Edit details</Button>
           </div>
           {showQuickEdit && onAnswer ? (
             <div role="group" aria-label="Quick edit options" className="flex flex-wrap gap-1.5 pt-1">
