@@ -420,7 +420,6 @@
     "487_stripe_identity_profile_verification.sql",
     "488_one_product_activity_surface.sql",
     "489_one_location_circle_trip_duration_720h.sql",
-    "490_information_subscriptions.sql",
     "492_calendar_booking_links.sql",
     "494_direct_message_conversation_preferences.sql",
     "495_gmail_mailbox_portrait.sql",
@@ -431,7 +430,8 @@
     "501_one_signup_campaign_attributions_erasure_safe.sql",
     "502_consent_history_cleared_at.sql",
     "503_gmail_request_monitor_expand.sql",
-    "504_omnichannel_push_preferences_and_telemetry.sql"
+    "504_omnichannel_push_preferences_and_telemetry.sql",
+    "505_information_subscriptions.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -656,7 +656,7 @@
       "476_open_ended_answer_revocation_and_disposal.sql",
       "477_unified_shared_ciphertext_envelopes.sql",
       "478_live_file_grants.sql",
-      "490_information_subscriptions.sql"
+      "505_information_subscriptions.sql"
     ],
     "developer": [
       "070_developer_registry.sql",
@@ -920,7 +920,6 @@
     "487_stripe_identity_profile_verification.sql": "rollback/487_stripe_identity_profile_verification.rollback.sql",
     "488_one_product_activity_surface.sql": "rollback/488_one_product_activity_surface.rollback.sql",
     "489_one_location_circle_trip_duration_720h.sql": "rollback/489_one_location_circle_trip_duration_720h.rollback.sql",
-    "490_information_subscriptions.sql": "rollback/490_information_subscriptions.rollback.sql",
     "491_feed_attention.sql": "rollback/491_feed_attention.rollback.sql",
     "492_calendar_booking_links.sql": "rollback/492_calendar_booking_links.rollback.sql",
     "494_direct_message_conversation_preferences.sql": "rollback/494_direct_message_conversation_preferences.rollback.sql",
@@ -933,6 +932,7 @@
     "501_one_signup_campaign_attributions_erasure_safe.sql": "rollback/501_one_signup_campaign_attributions_erasure_safe.rollback.sql",
     "502_consent_history_cleared_at.sql": "rollback/502_consent_history_cleared_at.rollback.sql",
     "503_gmail_request_monitor_expand.sql": "rollback/503_gmail_request_monitor_expand.rollback.sql",
-    "504_omnichannel_push_preferences_and_telemetry.sql": "rollback/504_omnichannel_push_preferences_and_telemetry.rollback.sql"
+    "504_omnichannel_push_preferences_and_telemetry.sql": "rollback/504_omnichannel_push_preferences_and_telemetry.rollback.sql",
+    "505_information_subscriptions.sql": "rollback/505_information_subscriptions.rollback.sql"
   }
 }

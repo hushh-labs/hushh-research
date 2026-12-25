@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""Contract for the Information Subscription object (migration 490).
+"""Contract for the Information Subscription object (migration 505).
 
 The service runs against an in-memory store whose transactions commit or
 discard as a unit, and against the real consent token primitive, so token
@@ -39,8 +39,8 @@ from hushh_mcp.services.information_subscription_service import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-MIGRATION = ROOT / "db" / "migrations" / "490_information_subscriptions.sql"
-ROLLBACK = ROOT / "db" / "migrations" / "rollback" / "490_information_subscriptions.rollback.sql"
+MIGRATION = ROOT / "db" / "migrations" / "505_information_subscriptions.sql"
+ROLLBACK = ROOT / "db" / "migrations" / "rollback" / "505_information_subscriptions.rollback.sql"
 MANIFEST = ROOT / "db" / "release_migration_manifest.json"
 
 OWNER = "owner_alice"
@@ -83,7 +83,7 @@ class FakeStore:
         self.ledger.extend(tx.events)
 
     async def insert(self, conn: _Tx, subscription: InformationSubscription) -> None:
-        # Mirrors UNIQUE (consent_token) in migration 490.
+        # Mirrors UNIQUE (consent_token) in migration 505.
         if any(row.consent_token == subscription.consent_token for row in conn.rows.values()):
             raise SubscriptionError("SUBSCRIPTION_CONFLICT", "duplicate token", status_code=409)
         conn.rows[subscription.subscription_id] = subscription

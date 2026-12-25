@@ -26,7 +26,7 @@ from typing import Any
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
 
 # The most one grant can be priced at: 1,000,000.00 in its currency. The
-# database enforces the same ceiling (migration 490).
+# database enforces the same ceiling (migration 505).
 MAX_PRICE_AMOUNT_CENTS = 100_000_000
 
 
