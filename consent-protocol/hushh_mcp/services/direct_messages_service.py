@@ -2415,8 +2415,8 @@ class DirectMessagesService:
               conversation.participant_b_user_id
             )
               AND latest.id IS NOT NULL
-              AND (:inbox_filter <> 'unread' OR COALESCE(unread.unread_count, 0) > 0)
-              AND (:inbox_filter <> 'favorites' OR COALESCE(preferences.favorite, FALSE))
+              AND (:inbox_filter <> 'unread' OR (COALESCE(unread.unread_count, 0) > 0 AND preferences.archived_at IS NULL))
+              AND (:inbox_filter <> 'favorites' OR (COALESCE(preferences.favorite, FALSE) AND preferences.archived_at IS NULL))
               AND (:inbox_filter <> 'archived' OR preferences.archived_at IS NOT NULL)
               AND (
                 CAST(:cursor_time AS TIMESTAMPTZ) IS NULL
@@ -2580,9 +2580,6 @@ class DirectMessagesService:
               message.deleted_for_everyone_at
             FROM messages message
             JOIN conversations conversation ON conversation.id = message.conversation_id
-            LEFT JOIN direct_message_conversation_preferences preferences
-              ON preferences.conversation_id = conversation.id
-             AND preferences.user_id = :viewer_user_id
             WHERE :viewer_user_id IN (
               conversation.participant_a_user_id,
               conversation.participant_b_user_id
@@ -2591,10 +2588,6 @@ class DirectMessagesService:
               AND (
                 (message.sender_user_id = :viewer_user_id AND message.deleted_for_sender_at IS NULL)
                 OR (message.sender_user_id <> :viewer_user_id AND message.deleted_for_recipient_at IS NULL)
-              )
-              AND (
-                preferences.cleared_before_at IS NULL
-                OR message.created_at > preferences.cleared_before_at
               )
             ORDER BY message.created_at DESC, message.id DESC
             LIMIT 2500
@@ -2609,7 +2602,10 @@ class DirectMessagesService:
             if not conv_id or conv_id in seen:
                 continue
             projected = self._message_projection(row, viewer)
-            content = str(projected.get("content") or "").strip()
+            raw_content = str(projected.get("content") or "")
+            if raw_content.startswith("hushh-forwarded:v1\n"):
+                raw_content = raw_content[len("hushh-forwarded:v1\n") :]
+            content = raw_content.strip()
             if not content:
                 continue
             lowered = content.lower()
