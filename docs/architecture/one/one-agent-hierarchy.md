@@ -465,6 +465,30 @@ email address is dropped.
 | Validator rules | Single-line labels of at most 80 characters, distinct, first four kept; fewer than two valid is `ignored`. Nothing is rewritten. |
 | Live eval before promotion | How often and how well One suggests on `gemini-3.6-flash` is model behaviour; it needs a live sample before it is described as tuned. The one-call contract is proven offline in `consent-protocol/tests/test_one_follow_up_suggestions.py` and `consent-protocol/tests/test_one_closing_line.py`. |
 
+### A Drive file linked in an email
+
+An email One read may link to a Google file while Drive is not connected. The Email agent
+returns the links of the emails its answer cites, and `drive_links.py` keeps a link only when
+it has the exact address of one Google Doc, Sheet, Slides or Drive file. One then sees
+`drive_links_detected` and `drive_connected`, and may end its answer with one short offer and
+the ordinary Connect card. The next steps stay beside the card, because the email is already
+answered. `drive_offer.py` decides whether the card may appear:
+
+- When the owner asked only about mail, an email with no such link cannot bring the card up.
+- Once a chat has shown a Drive card, no later email brings up another. A request for Drive
+  still opens one.
+- After the owner connects from that card, the same chat reads the offered file, once.
+
+`read_google_drive` allows 20 reads a minute in one chat and 60 for one person, waits at most
+8 seconds, runs three at a time and returns at most 80,000 characters. A read that fails says
+that the file was not read. Email addresses in file details are hidden, and in the text of a
+file that an email linked to. Only file ids are kept, in the chat's private state.
+
+This runs in typed chat on a Private Pod. Folders, forms, redirect links and links that need
+a resource key are not offered. Proof: `consent-protocol/tests/services/test_drive_links.py`,
+`consent-protocol/tests/test_one_drive_offer.py` and
+`consent-protocol/tests/test_one_drive_read_limits.py`.
+
 ### One look at the day
 
 "How can you help me today?" is answered by `read_my_day`

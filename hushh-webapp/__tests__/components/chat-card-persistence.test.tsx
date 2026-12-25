@@ -24,7 +24,10 @@ import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-const google = vi.hoisted(() => ({ accounts: vi.fn() }));
+const google = vi.hoisted(() => ({ accounts: vi.fn(), connect: vi.fn() }));
+vi.mock("@/lib/one/google-native-connect", async original => ({
+  ...await original<object>(), connectGoogleConnector: google.connect,
+}));
 vi.mock("@/lib/services/private-google-connections", async original => ({
   ...await original<object>(), privateGoogleAccounts: google.accounts,
 }));
@@ -194,6 +197,7 @@ beforeEach(() => {
   answered = [];
   podKeepsAnswers = true;
   google.accounts.mockReset().mockResolvedValue([]);
+  google.connect.mockReset();
   fixture.milestone.mockClear();
   resetCalendarChatFixture();
   ownerToken = "test-owner-token";
@@ -578,6 +582,59 @@ describe("a Gmail card built by the server", { timeout: 20000 }, () => {
     const kept = Object.entries({ ...window.localStorage }).filter(([key]) => key.includes("chat-cards-answered"));
     expect(JSON.stringify(kept)).not.toMatch(/gmail|calendar|example\.test/i);
     expect(JSON.stringify(kept)).not.toContain(answered[0]);
+  });
+});
+
+describe("a Drive offer under an email answer", { timeout: 20000 }, () => {
+  // The server's own card for a missing account, for Drive instead of Gmail.
+  const forDrive = <T,>(value: T): T => JSON.parse(JSON.stringify(value)
+    .replaceAll("Connect Gmail", "Connect Google Drive").replaceAll("gmail", "drive"));
+  const steps = ["Reply to Neelam", "Show my other mail"].map(label => ({ label, prompt: label, kind: "reply" }));
+  const offer: Turn = { say: "Connect Drive and I'll summarize it here.", steps,
+    frames: [forDrive(`event: message\n${connectorCard.live}`)], metadata: forDrive(connectorCard.messages[0]!.metadata) };
+  const linked = { accountId: "first", email: "first@example.test", displayName: null, isDefault: true, status: "connected",
+    grantedScopes: [], capabilities: { read: true, manage: true }, updatedAt: null };
+
+  it("keeps the steps beside the card, then reads on in the same chat once connected", async () => {
+    google.connect.mockImplementation(async () => {
+      google.accounts.mockResolvedValue([linked]);
+      notifyPrivateGoogleConnectorChanged("drive", "changed");
+      return { ok: true };
+    });
+    const asked = pod([offer, { say: "The launch moves to 27 December." }]);
+    const view = render(ui());
+    await ask("what does neelam's email say", offer.say);
+    const connect = await screen.findByRole("button", { name: "Connect Google Drive" });
+    for (const { label } of steps) expect(screen.getByRole("button", { name: label })).toBeTruthy();
+    expect(asked).toHaveLength(1);
+
+    fireEvent.click(connect);
+    await screen.findByText("The launch moves to 27 December.");
+    await quiet();
+    const [first, second] = asked.map(body => JSON.parse(body));
+    expect(asked).toHaveLength(2);
+    expect(second.threadId).toBe(first.threadId);
+    expect(second.forwardedProps.connectorContinuation).toMatchObject({ provider: "drive", hidden: true });
+    // The app's own message to One is not something the person said.
+    expect(screen.queryByText(/access is now updated/i)).toBeNull();
+    await screen.findByText("Connected");
+
+    await reload(view);
+    await screen.findByText("Connected");
+    expect(screen.queryByRole("button", { name: "Connect Google Drive" })).toBeNull();
+    expect(asked).toHaveLength(2);
+  });
+
+  it("sends nothing when the person closes Google's window", async () => {
+    google.connect.mockResolvedValue({ ok: false, code: "SIGN_IN_CANCELLED" });
+    const asked = pod([offer]);
+    render(ui());
+    await ask("what does neelam's email say", offer.say);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google Drive" }));
+    await waitFor(() => expect(google.connect).toHaveBeenCalledTimes(1));
+    await quiet();
+    expect(asked).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Connect Google Drive" })).toBeTruthy();
   });
 });
 
