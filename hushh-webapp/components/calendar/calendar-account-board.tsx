@@ -297,6 +297,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     return () => { window.removeEventListener("focus", syncZone); document.removeEventListener("visibilitychange", onVisibility); };
   }, [zone]);
 
+  // The day on screen reads first. The week around it only marks booked days, so it waits for that
+  // answer and opening Calendar does not fill the owner's request slots at once.
+  const dayRead = useRef<Promise<void>>(Promise.resolve());
   const lastDayRevision = useRef(revision);
   useEffect(() => {
     const forced = revision !== lastDayRevision.current;
@@ -305,6 +308,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       const fresh = scheduleDayFreshSnapshot(key);
       if (fresh) {
         setSnapshot({ key, value: fresh, error: null });
+        dayRead.current = Promise.resolve();
         return;
       }
     }
@@ -312,7 +316,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     const number = ++request.current;
     const requestOwner = snapshotValidatedAuthSessionOwner();
     const isCurrent = () => !controller.signal.aborted && currentKey.current === requestKey && number === request.current && (!requestOwner || isValidatedAuthSessionOwnerCurrent(requestOwner));
-    void (async () => {
+    dayRead.current = (async () => {
       try {
         const firebaseIdToken = await tokenGetter.current();
         if (!isCurrent()) return;
@@ -348,6 +352,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     const isCurrent = () => !controller.signal.aborted && rangeCurrent.current === rangeKey && (!requestOwner || isValidatedAuthSessionOwnerCurrent(requestOwner));
     void (async () => {
       try {
+        await dayRead.current;
+        if (!isCurrent()) return;
         const firebaseIdToken = await tokenGetter.current();
         if (!isCurrent()) return;
         const value = await readScheduleRange({ firebaseIdToken, startDate: rangeFrom, endDate: rangeTo, timeZone: zone, accounts: readAccounts.current, unsupportedAccountCount, signal: controller.signal, isEffectCurrent: isCurrent });
@@ -444,7 +450,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const briefOn = tab === "board" && period === "day" && date >= today && Boolean(board);
   // Load 14-day prep history only when opening a meeting rather than on every Schedule render.
   const prep = usePrepSourcesState({ enabled: Boolean(selected) && briefOn && !board?.accounts.some(account => account.status !== "complete"), date, zone, candidates: useMemo(() => selected && briefOn ? prepCandidates(scheduleEvents, now) : [], [selected, briefOn, scheduleEvents, now]), getIdToken });
-  const focus = useFocusBlockState({ enabled: tab === "board", tasks: scheduleTasks.tasks, today, zone, getIdToken, revision, existingRange: range });
+  const focus = useFocusBlockState({ enabled: tab === "board", tasks: scheduleTasks.tasks, today, zone, getIdToken, revision, existingRange: range,
+    rangePending: !range && rangeSnapshot.key !== rangeKey });
   const brief = useScheduleBrief({
     // The refresh counter is not part of the key: a refresh re-reads data, and One is asked again only when the facts differ.
     enabled: briefOn, userId, scopeKey: `${date}:${scope}:${zone}:${ownerKey}:${accountGeneration}`, tasksKey: scheduleTasks.tasks.map(task => `${task.id}:${task.focusBlock?.eventRef ?? ""}`).join("|"), getIdToken,
