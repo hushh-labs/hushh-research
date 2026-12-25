@@ -6048,7 +6048,7 @@ class OneLocationAgentService:
             agent_id=AgentID(f"device:{recipient_user_id}"),
             scope=ConsentScope.CAP_LOCATION_LIVE_VIEW,
             expires_in_ms=expires_in_ms,
-            **({"expires_at_ms": int(expires_at.timestamp() * 1000)} if expires_at else {}),
+            expires_at_ms=int(expires_at.timestamp() * 1000) if expires_at else None,
         )
         return {"token": token.token, "token_id": token.token}
 
