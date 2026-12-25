@@ -508,10 +508,10 @@ export function A2uiConnectorSurfaceCard({
           <div className="flex min-w-0 items-center gap-3">
             <ConnectorBrandTile provider={provider} hintText={brandHint} />
             <div className="min-w-0 space-y-0.5">
-              <SurfaceCardTitle className="text-[15.5px] font-semibold leading-[1.25] tracking-[-0.018em] text-foreground">
+              <SurfaceCardTitle className="text-one-title font-semibold text-foreground">
                 {displayTitle}
               </SurfaceCardTitle>
-              <SurfaceCardDescription className="text-[12.5px] leading-[1.38] text-muted-foreground">
+              <SurfaceCardDescription className="text-one-caption text-muted-foreground">
                 {effectiveStatus === "unavailable" ? "One could not check your accounts. Try again."
                   : effectiveStatus === "read_only" ? "To schedule events, review Calendar access and allow changes."
                   : hostedAccount && effectiveStatus === "needs_reauth" ? "Review access to check which account needs attention."
@@ -528,7 +528,7 @@ export function A2uiConnectorSurfaceCard({
             data-slot="a2ui-status-badge"
             variant="outline"
             className={cn(
-              "mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums",
+              "mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-one-action font-medium tabular-nums",
               statusBadgeConfig.role.tile,
               statusBadgeConfig.role.border,
               statusBadgeConfig.role.glyph,
@@ -566,17 +566,17 @@ export function A2uiConnectorSurfaceCard({
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span
                       aria-hidden="true"
-                      className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-[11.5px] font-semibold text-foreground/85 dark:bg-white/[0.08]"
+                      className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-one-caption font-semibold text-foreground/85 dark:bg-white/[0.08]"
                     >
                       {initial}
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-[13.5px] font-medium leading-[1.3] text-foreground">
+                      <p className="truncate text-one-label font-medium text-foreground">
                         {acct.identifier}
                       </p>
                       <p
                         className={cn(
-                          "text-[11.5px] leading-[1.3]",
+                          "text-one-caption",
                           rowNeedsReauth
                             ? "font-medium text-amber-600 dark:text-amber-400"
                             : "text-muted-foreground",
@@ -604,13 +604,13 @@ export function A2uiConnectorSurfaceCard({
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
           {isSigningIn ? (
-            <p className="text-[11.5px] leading-[1.35] text-muted-foreground/85">
+            <p className="text-one-caption text-muted-foreground/85">
               Finish approving sign-in in the browser window.
             </p>
           ) : null}
 
           {result?.checkedAt && !isSigningIn && !firstConnect ? (
-            <time className="text-xs text-muted-foreground" dateTime={result.checkedAt.toISOString()}>
+            <time className="text-one-caption text-muted-foreground" dateTime={result.checkedAt.toISOString()}>
               Accounts checked {result.checkedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
             </time>
           ) : null}

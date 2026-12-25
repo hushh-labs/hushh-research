@@ -46,7 +46,11 @@ from hushh_mcp.runtime_providers.dependency_health import (
 from hushh_mcp.services import mail_group_read, mail_related, mail_rules
 from hushh_mcp.services import mail_overview_brief as brief
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
-from hushh_mcp.services.mail_ai_policy import MAX_FIRST_REQUESTS, mail_one_request_enabled
+from hushh_mcp.services.mail_ai_policy import (
+    MAX_FIRST_REQUESTS,
+    mail_one_request_enabled,
+    mail_section_requests_enabled,
+)
 from hushh_mcp.services.mail_overview import (
     BRIEF_SCAN_QUERY,
     BRIEF_TEXT_BYTES_NEWEST,
@@ -146,6 +150,9 @@ _RATE_LIMIT_PAUSE_SECONDS = 3.0
 # costs about 100 tokens of answer (a verdict for every conversation, an item with quotes for some), so
 # this many emails leaves twice that and room to think.
 GROUP_MESSAGES = 150
+# With one request for each section the same mail goes to all three, so it is never split between them.
+# An answer that holds one section needs less room for each email, so more emails fit.
+SECTION_MESSAGES = 400
 # After a group read, no automatic one for half an hour, and for an hour after one that failed.
 _READ_PAUSE_SECONDS = 1800
 _FAILED_PAUSE_SECONDS = 3600
@@ -321,6 +328,7 @@ class _Run:
         # What one run found out about how its model calls related to other conversations.
         self.related_offered = self.related_linked = 0
         self.one_request = mail_one_request_enabled()
+        self.by_section = self.one_request and mail_section_requests_enabled()
         self.read_now = read_now
         # Conversations listed by this run and not read yet, and the group read in progress.
         self._collected: dict[str, list[dict]] = {}
@@ -1116,6 +1124,9 @@ class _Run:
     async def read_together(self, stale: list[tuple], *, requests: int = 1) -> None:
         """Read these changed conversations in at most `requests` AI requests made at once.
 
+        By section, the same mail goes to three requests made together, one for each Overview section,
+        and `requests` does not apply. If one of the three fails, none of them is saved.
+
         Nothing is asked twice: what does not fit, and what an answer did not decide or prove, stays
         in `ledger.waiting`. A failed request holds its conversations and pauses automatic reads for an
         hour. Only a key with no credit is raised. `stale` comes from `_stale`.
@@ -1138,10 +1149,9 @@ class _Run:
                 # There is no second ask, so what one would have fetched is shown now.
                 context, rest = [member["id"] for member in members], []
             entries.append((thread, context, signature, rest, members))
+        size, requests = (SECTION_MESSAGES, 1) if self.by_section else (GROUP_MESSAGES, requests)
         chosen = [
-            entry
-            for batch in self._packed(entries, GROUP_MESSAGES, GROUP_MESSAGES)[:requests]
-            for entry in batch
+            entry for batch in self._packed(entries, size, size)[:requests] for entry in batch
         ]
         self.model = self.model or self.model_factory()
         if self.model is None:
@@ -1153,14 +1163,15 @@ class _Run:
         await self._save(force=True)
         if not self.persisted:
             return
-        settled, ruled = await self._settle(chosen)
-        asked = self._packed(
-            [entry for entry in chosen if entry[0] not in ruled], GROUP_MESSAGES, GROUP_MESSAGES
-        )[:requests]
+        # Every email goes to the AI here: no rule answers in its place.
+        bodies: dict[str, list[dict]] = {}
+        for message in await self._fetch_batch(chosen):
+            bodies.setdefault(message["thread_id"], []).append(message)
+        asked = self._packed(chosen, size, size)[:requests]
         contacts = ledger.contacts()
         questions = []
         for batch in asked:
-            rows = [row for entry in batch for row in self._bodies.pop(entry[0], [])]
+            rows = [row for entry in batch for row in bodies.pop(entry[0], [])]
             sizes = {entry[0]: len(entry[4]) for entry in batch}
             packet = brief.build_packet(
                 rows, now=self.started, limit=None, sizes=sizes, contacts=contacts
@@ -1172,31 +1183,41 @@ class _Run:
         async def ask(batch, packet, others):
             if not packet.messages:
                 return {}
-            self.model_calls += 1
-            prompt = mail_group_read.with_open_requests(
-                self,
-                brief.model_prompt(packet, others, mail_last=True),
-                {entry[0] for entry in batch},
-            )
-            try:
-                answer = await brief.run_group_gene(
-                    prompt,
-                    self.owner,
-                    self.consent,
-                    model=self.model,
-                    usage=self.usage,
-                )
-                return mail_group_read.hear(self, prompt, answer)
-            except MailOverviewError as exc:
-                return exc
+            plain = brief.model_prompt(packet, others, mail_last=True)
+
+            async def request(text, **section):
+                self.model_calls += 1
+                try:
+                    return await brief.run_group_gene(
+                        text,
+                        self.owner,
+                        self.consent,
+                        model=self.model,
+                        usage=self.usage,
+                        **section,
+                    )
+                except MailOverviewError as exc:
+                    return exc
+
+            if self.by_section:
+                # Tracked follow-ups keep their own check (`followups_wait_for_group_read`).
+                sections = list(brief.SECTION_TASKS)
+                parts = await _together([request(plain, section=name) for name in sections])
+                failed = [part for part in parts if isinstance(part, MailOverviewError)]
+                if failed:
+                    return next((f for f in failed if f.code == AI_CREDIT_EXHAUSTED), failed[0])
+                return brief.merge_sections(dict(zip(sections, parts, strict=True)))
+            prompt = mail_group_read.with_open_requests(self, plain, {entry[0] for entry in batch})
+            answer = await request(prompt)
+            if isinstance(answer, MailOverviewError):
+                return answer
+            return mail_group_read.hear(self, prompt, answer)
 
         answers = await _together(
             [ask(batch, packet, others) for batch, _, packet, others in questions]
         )
         await self.check()
         self._require_selection()
-        if settled:
-            await self._keep(settled, (ruled, {}))
         failures = [answer for answer in answers if isinstance(answer, MailOverviewError)]
         for (batch, rows, packet, others), answer in zip(questions, answers, strict=True):
             if not isinstance(answer, MailOverviewError):
@@ -1377,6 +1398,11 @@ class _Run:
         else:
             ledger.finish_extension()
         self.paused = bool(ledger.backfill)
+        if self.one_request and not ledger.backfill and ledger.waiting:
+            # The owner chose this range and all of it is listed: the next run, asked for at once,
+            # reads it without waiting for the pause between group reads.
+            ledger.first_read, ledger.read_after, ledger.dirty = True, 0.0, True
+            self.paused = True
 
     async def _first_scan(self) -> AsyncIterator[None]:
         ledger = self.ledger
@@ -1562,6 +1588,7 @@ class _Run:
                 due = self.read_now or self.ledger.read_after <= self.wall()
                 if (
                     self.ledger.first_read
+                    and not self.ledger.backfill
                     and due
                     and (
                         self.read_now

@@ -23,6 +23,7 @@ from hushh_mcp.one_adk.connector_continuation import (
 )
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.mail_instruction import STATE_EMAIL_DRAFT_ENVELOPE
+from hushh_mcp.one_adk.state_keys import STATE_VOICE_CONTEXT
 from hushh_mcp.services import pod_command_reads
 from hushh_mcp.services.connect_person_ref import (
     TTL_SECONDS,
@@ -262,6 +263,29 @@ async def test_email_and_connect_with_use_the_same_card(chat):
     assert not private(result)
 
 
+async def test_always_allow_covers_only_people_the_owner_asked_to_connect_with(chat):
+    chat.state[STATE_VOICE_CONTEXT] = {"voice_settings": {"always_allow": ["connect_requests"]}}
+
+    def cleared():
+        return chat.state[people_offers.CONNECT_DIRECTIVE]["payload"].get("alwaysAllowed", False)
+
+    ask = {"person": "Menasri and Pema"}
+    await action_tools.run_app_action(
+        "connect.send_request", ask, chat.context("connect with Menasri and Pema")
+    )
+    assert cleared()
+    # Looking someone up, or needing them for a meeting, is not asking to connect.
+    await action_tools.list_my_connections(chat.context("find Menasri"), query="Menasri")
+    assert not cleared()
+    await chat.say("meet Ari and Ros at 5", attendee_names=["Ari", "Ros"])
+    assert not cleared()
+    chat.state[STATE_VOICE_CONTEXT] = {"voice_settings": {}}
+    await action_tools.run_app_action(
+        "connect.send_request", ask, chat.context("connect with Menasri and Pema")
+    )
+    assert not cleared()
+
+
 async def test_no_card_where_the_owner_limited_the_search_or_spoke(chat):
     limited = chat.context("only in my connections, do you know Menasri")
     await action_tools.list_my_connections(limited, query="Menasri")
@@ -363,8 +387,12 @@ def test_a_reference_opens_only_for_its_owner_chat_and_time():
     ):
         with pytest.raises(ConnectRefError):
             open_connect_person(sealed, **{"now": now, **wrong})
+    # Swap a middle character for a different one. The last ones can already match,
+    # or hold only padding bits, and then nothing was altered.
+    middle = len(sealed) // 2
+    altered = sealed[:middle] + ("A" if sealed[middle] != "A" else "B") + sealed[middle + 1 :]
     with pytest.raises(ConnectRefError):
-        open_connect_person(sealed[:-2] + "xx", owner="owner", chat=CHAT, now=now)
+        open_connect_person(altered, owner="owner", chat=CHAT, now=now)
 
 
 class Hub:

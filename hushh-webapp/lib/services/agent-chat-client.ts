@@ -39,6 +39,7 @@ import { Capacitor } from "@capacitor/core";
 import { applyPatch, type Operation } from "fast-json-patch";
 import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary";
+import { alwaysAllowCategory, approvalTier } from "@/lib/agent/approval-policy";
 import { parseMcpCallReview, type McpCallApproval, type McpCallReviewReference } from "@/lib/agent/mcp-call-review";
 import { REACTION_TOOL_NAME, parseMessageReaction, type MessageReactionResult } from "@/lib/agent/agent-message-reaction";
 import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "@/lib/agent/follow-up-suggestions";
@@ -110,7 +111,7 @@ import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
 import { CONSENTED_MEMORY_MAX_CHARS, LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
-import { peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
+import { peekMarkdownMemory, peekMemoryProvenance } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
 import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
@@ -139,6 +140,7 @@ import type { ReceiptCanonicalIndex } from "@/lib/profile/gmail-receipt-memory-i
 import { RECEIPT_FUNCTIONS, RECEIPT_TOOL_DECLARATIONS, type ReceiptAnalysisRequest, type ReceiptFunction } from "@/lib/mail/receipt-analysis";
 import { receiptCallRequest, receiptCallRunner, settleReceiptCalls, type ReceiptSetupState } from "./agent-chat-receipt-calls";
 
+import { parseCardAnswer, type CardAnswer } from "@/lib/agent/waiting-card";
 import { parseMainLocationProposal, type MainLocationContinuation, type MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 
 export type AgentChatMessage = {
@@ -158,6 +160,7 @@ export type AgentChatMessage = {
     locationChatProposals?: MainLocationProposal[];
     locationReplyFor?: string;
     locationConversationText?: boolean;
+    locationSettlement?: { title?: string; status: string };
     structuredExperience?: {
       activityType?: string;
       content?: unknown;
@@ -289,6 +292,10 @@ export type AgentChatToolEvent = {
   /** Sanitized wire operational receipt (tool, provider, status, count, window). */
   adkTrace?: AdkToolTrace;
   requiresConfirmation: boolean;
+  /** The owner asked for it and it is in the automatic tier: run it after the reply. */
+  autoRun?: true;
+  /** The server found "Always allow" for this kind. The app checks its own copy too. */
+  alwaysAllowed?: true;
   trustedActivationRequired: boolean;
   raw: Record<string, unknown>;
 };
@@ -337,6 +344,8 @@ export type AgentChatStreamHandlers = {
   onStart?: (payload: { conversationId: string; model?: string }) => void;
   onToolStart?: (payload: AgentChatToolEvent) => void;
   onToolWaiting?: (payload: AgentChatToolEvent) => void;
+  /** One read the owner's message as an answer to the card that was waiting. */
+  onCardAnswer?: (answer: CardAnswer) => void;
   onToolResult?: (payload: AgentChatToolEvent) => void;
   onLocationProposal?: (proposal: MainLocationProposal) => void;
   /** Request ids a server tool reported as waiting on the owner; the workspace renders each as a pending-consent card. */
@@ -513,6 +522,9 @@ type ParkedAppActionDirective = {
   actionId: string;
   slots: Record<string, unknown>;
   needsConfirmation: boolean;
+  /** The server cleared this as the owner's own request. */
+  cleared?: true;
+  alwaysAllowed?: true;
   trustedActivationRequired: boolean;
   message: string;
 };
@@ -589,6 +601,21 @@ function localClientActionNeedsCard(actionId: string, payload: Record<string, un
   return OWNER_REQUESTED_CHAT_ACTIONS.has(actionId) && payload?.needsConfirmation !== false;
 }
 
+/**
+ * How much of the card this directive still needs. The card goes away only when the server
+ * says the owner asked in their own words AND the action is in the automatic tier here too.
+ * Either side alone keeps it.
+ */
+function directiveApproval(actionId: string, payload: Record<string, unknown> | null, slots: Record<string, unknown>, needsCard: boolean) {
+  const autoRun = needsCard && payload?.needsConfirmation === false && payload.trustedActivationRequired !== true &&
+    approvalTier(actionId, slots) === "auto_execute";
+  return {
+    requiresConfirmation: needsCard && !autoRun,
+    ...(autoRun ? { autoRun: true as const } : {}),
+    ...(payload?.alwaysAllowed === true && alwaysAllowCategory(actionId) ? { alwaysAllowed: true as const } : {}),
+  };
+}
+
 export function parseNativeClientDirectiveToToolEvent(
   directive: { id: string; kind: "action" | "confirm_action" | "navigate"; payload: Record<string, unknown> },
   threadId: string,
@@ -611,12 +638,13 @@ export function parseNativeClientDirectiveToToolEvent(
         ? slots.confirmLabel.trim()
         : null;
   const label = explicitConfirmLabel ?? action?.label ?? localActionLabel ?? "Run action";
-  const needsConfirmation =
-    directive.kind === "confirm_action" ||
-    directive.kind === "navigate" ||
+  const explicitCard = directive.kind === "confirm_action" || directive.kind === "navigate";
+  const approval = directiveApproval(actionId, explicitCard ? null : payload, slots,
+    explicitCard ||
     payload.needsConfirmation === true ||
     localClientActionNeedsCard(actionId, payload) ||
-    action?.execution_policy === "confirm_required";
+    action?.execution_policy === "confirm_required");
+  const needsConfirmation = approval.requiresConfirmation;
   const trustedActivationRequired =
     payload.trustedActivationRequired === true ||
     action?.activation_policy === "trusted_activation_required";
@@ -635,7 +663,7 @@ export function parseNativeClientDirectiveToToolEvent(
     message: describeDirectiveForOwner(actionId, label, slots, {
       requiresConfirmation: needsConfirmation || trustedActivationRequired,
     }),
-    requiresConfirmation: needsConfirmation,
+    ...approval,
     trustedActivationRequired,
     raw: {
       protocol: "native-adk-v1",
@@ -678,10 +706,11 @@ export function parseStateActionDirective(
         : null;
   const label = explicitConfirmLabel ?? action?.label ?? localActionLabel ?? "Run action";
 
-  const needsConfirmation =
+  const approval = directiveApproval(actionId, payload, slots,
     payload?.needsConfirmation === true ||
     localClientActionNeedsCard(actionId, payload) ||
-    action?.execution_policy === "confirm_required";
+    action?.execution_policy === "confirm_required");
+  const needsConfirmation = approval.requiresConfirmation;
   const trustedActivationRequired =
     payload?.trustedActivationRequired === true ||
     action?.activation_policy === "trusted_activation_required";
@@ -700,7 +729,7 @@ export function parseStateActionDirective(
     message: describeDirectiveForOwner(actionId, label, slots, {
       requiresConfirmation: needsConfirmation || trustedActivationRequired,
     }),
-    requiresConfirmation: needsConfirmation,
+    ...approval,
     trustedActivationRequired,
     raw: {
       protocol: "ag-ui",
@@ -740,6 +769,8 @@ export function parseParkedAppActionDirective(content: unknown): ParkedAppAction
     slots,
     needsConfirmation:
       needsConfirmation || status === "confirm_pending",
+    ...(directive?.needsConfirmation === false && !needsConfirmation && status === "ready_to_run" ? { cleared: true as const } : {}),
+    ...(directive?.alwaysAllowed === true ? { alwaysAllowed: true as const } : {}),
     trustedActivationRequired:
       directive?.trustedActivationRequired === true ||
       directive?.trusted_activation_required === true,
@@ -2499,7 +2530,8 @@ function refreshSandboxMemoryCopy(userId: string): void {
   const memory = peekMarkdownMemory(userId);
   if (!memory || !isMemoryV2Markdown(memory.markdown)) return;
   void import("./pod-memory-document-sync")
-    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown: memory.markdown, updatedAt: memory.updatedAt }))
+    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown: memory.markdown, updatedAt: memory.updatedAt,
+      provenance: peekMemoryProvenance(userId) }))
     .catch(() => undefined);
 }
 
@@ -4199,8 +4231,12 @@ async function streamAgentChatAttempt(input: {
           emittedParkedDirectiveKeys.add(dedupeKey);
           const action = getKaiActionById(parked.actionId);
           const parkedLabel = action?.label || parked.actionId;
-          const parkedRequiresConfirmation =
-            parked.needsConfirmation || action?.execution_policy === "confirm_required";
+          const approval = directiveApproval(parked.actionId, {
+            ...(parked.cleared ? { needsConfirmation: false } : {}),
+            trustedActivationRequired: parked.trustedActivationRequired,
+            alwaysAllowed: parked.alwaysAllowed,
+          }, parked.slots, parked.needsConfirmation || action?.execution_policy === "confirm_required");
+          const parkedRequiresConfirmation = approval.requiresConfirmation;
           const parkedTrustedActivationRequired =
             parked.trustedActivationRequired ||
             action?.activation_policy === "trusted_activation_required";
@@ -4222,7 +4258,7 @@ async function streamAgentChatAttempt(input: {
                     parkedRequiresConfirmation || parkedTrustedActivationRequired,
                 })
               : parked.message || "One is ready to continue.",
-            requiresConfirmation: parkedRequiresConfirmation,
+            ...approval,
             trustedActivationRequired: parkedTrustedActivationRequired,
             raw: {
               protocol: "ag-ui",
@@ -4312,6 +4348,11 @@ async function streamAgentChatAttempt(input: {
           op.path.startsWith("/hussh:pending_directive:")
         ) {
           const val = op.value as Record<string, unknown> | null;
+          const cardAnswer = parseCardAnswer(val?.payload);
+          if (cardAnswer) {
+            handlers.onCardAnswer?.(cardAnswer);
+            continue;
+          }
           if (
             val &&
             typeof val === "object" &&
@@ -5073,6 +5114,7 @@ export async function getAgentChatHistory(input: {
         locationChatProposals?: unknown[];
         locationConversationText?: boolean;
         locationReplyFor?: string;
+        locationSettlement?: unknown;
         queuedInput?: "joined";
         hiddenContinuation?: boolean;
         compactActivityReceipts?: unknown;
@@ -5176,6 +5218,20 @@ export async function getAgentChatHistory(input: {
                 ? { locationConversationText: true } : {}),
               ...(typeof message.metadata.locationReplyFor === "string" && message.metadata.locationReplyFor
                 ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
+              ...(message.metadata.locationSettlement &&
+              typeof message.metadata.locationSettlement === "object" &&
+              typeof (message.metadata.locationSettlement as { status?: unknown }).status === "string" &&
+              (message.metadata.locationSettlement as { status: string }).status.trim()
+                ? {
+                    locationSettlement: {
+                      ...(typeof (message.metadata.locationSettlement as { title?: unknown }).title === "string" &&
+                      (message.metadata.locationSettlement as { title: string }).title.trim()
+                        ? { title: (message.metadata.locationSettlement as { title: string }).title.trim() }
+                        : {}),
+                      status: (message.metadata.locationSettlement as { status: string }).status.trim(),
+                    },
+                  }
+                : {}),
               ...(message.metadata.queuedInput === "joined"
                 ? { queuedInput: "joined" as const } : {}),
               ...(message.metadata.hiddenContinuation === true

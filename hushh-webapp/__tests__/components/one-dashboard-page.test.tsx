@@ -48,6 +48,11 @@ vi.mock("next/link", async (importOriginal) => {
     },
   };
 });
+const mail = vi.hoisted(() => ({ session: null as unknown }));
+vi.mock("@/lib/mail/private-mail-session", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/mail/private-mail-session")>(),
+  usePrivateMailSession: () => mail.session,
+}));
 vi.mock("@/lib/navigation/back-layers", () => ({ useBackLayer: () => undefined }));
 
 describe("Scheduled tasks placement", () => {
@@ -668,6 +673,21 @@ describe("OneDashboardPage", () => {
     );
     expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent("4");
     expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent("actions");
+  });
+
+  it("shows the number Mail itself shows, and names Follow-ups when only those are open", () => {
+    const box = (id: string) => ({ accountId: id, credentialId: `cred-${id}`, status: "connected", capabilities: { read: true } });
+    const followup = (n: number) => ({ id: `f${n}`, status: "pending", mailFollowup: { account: "a", connection: "cred-a" } });
+    const page = () => (
+      <OneDashboardPage userId="connected-mail-owner" capabilityStatusById={buildStatusMap({ gmail: { state: "completed" } })} />
+    );
+    mail.session = { private: true, accounts: [box("a"), box("b")], attentionCounts: { a: 3, b: 2 }, mailItems: [1, 2, 3, 4].map(followup), briefUpdating: false };
+    const { rerender } = render(page());
+    expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent(/5\s*actions/);
+    mail.session = { private: true, accounts: [box("a"), box("b")], attentionCounts: { a: 0, b: 0 }, mailItems: [followup(1)], briefUpdating: false };
+    rerender(page());
+    expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent(/1\s*follow-up(?!s)/);
+    mail.session = null;
   });
 
   it("shows action counts for Goals like other subagents instead of static Goals and tasks copy", () => {

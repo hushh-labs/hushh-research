@@ -24,7 +24,8 @@ import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-l
 import type { OneLocationCircleSummary, OneLocationRecipient } from "@/lib/one-location/types";
 import { LocationChatActionCard } from "./location-chat-action-card";
 import { captureChatLocation, chatLocationPermissionIssue, detectBlockedChatLocationPermission, enableChatDeviceLocation, formatChatLocationPermissionBlock, LocationChatPermissionRecovery, useAutoResumeOnLocationPermissionGrant, type ChatLocationPermissionIssue } from "./location-chat-permission";
-import { locationReviewDecision, locationTextPage, nextLocationTextPage } from "@/lib/agent/main-chat-location-conversation";
+import { locationReviewDecision, locationTextPage, nextLocationTextPage, type LocationConversationReply, type LocationWaitingReview } from "@/lib/agent/main-chat-location-conversation";
+import { locationYesNeedsTap } from "@/lib/agent/typed-confirmation";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
 
 function personName(person: OneLocationRecipient) {
@@ -92,7 +93,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   const [checkingEmail, setCheckingEmail] = useState(false);
   const [error, setError] = useState<string>();
   const [status, setStatus] = useState<string>();
-  const [contactEdit, setContactEdit] = useState<{ id: string; name: string; remove: boolean; members?: string[] }>();
+  const [contactEdit, setContactEdit] = useState<{ id: string; name: string; remove: boolean; members?: string[]; names?: string[] }>();
   const [contactPrompt, setContactPrompt] = useState<string>();
   const [rosterPage, setRosterPage] = useState<number | null>(null);
   const [alertNote, setAlertNote] = useState(() => initialNote?.trim() ?? "");
@@ -368,11 +369,18 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   const contactText = !directory || !review ? "Checking your emergency contacts…" : contactEdit
     ? `${contactEdit.remove ? "Remove" : "Add"} ${contactEdit.name} ${contactEdit.remove ? "from" : "to"} your emergency contacts? Tap ${contactEditLabel} to confirm, or Cancel.`
     : contactPrompt || `${rosterSummary} Reply “add” or “remove” followed by a name.`;
-  function reviewContactReply(reply: string): boolean {
-    if (!directory || !review) return false;
-    const decision = locationReviewDecision(reply);
+  /** Adding a contact can be answered in the owner's own words, which One reads. */
+  const contactWaiting: LocationWaitingReview | null = contactEdit && !contactEdit.remove && !busyKey &&
+    !locationYesNeedsTap(ownerId, { action: "sms_contacts", smsContactOp: "add" })
+    ? { actionId: "location.add_emergency_contact", names: contactEdit.names ?? [contactEdit.name] } : null;
+  function reviewContactReply(reply: string, read?: "confirm" | "cancel"): ReturnType<LocationConversationReply> {
+    if (!directory || !review || (read && !contactWaiting)) return false;
+    const decision = read ?? (contactWaiting ? null : locationReviewDecision(reply));
     if (decision === "cancel") { setClosed(true); return true; }
     if (contactEdit && decision === "confirm") {
+      if (locationYesNeedsTap(ownerId, { action: "sms_contacts", smsContactOp: contactEdit.remove ? "remove" : "add" })) {
+        return { tap: contactEditLabel };
+      }
       const edit = contactEdit;
       setContactEdit(undefined);
       if (edit.members) void addCircleMembers(edit.id, edit.members, true);
@@ -381,7 +389,6 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     }
     const match = /^(add|remove)\s+(.+?)(?:\s+(?:to|from) my emergency contacts)?[.!]?$/i.exec(reply.trim());
     if (!match) return false;
-    setContactEdit(undefined);
     const normalize = (value: string) => value.normalize("NFKC").trim().toLowerCase();
     const name = normalize(match[2]!);
     const remove = normalize(match[1]!) === "remove";
@@ -389,6 +396,9 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       .some(label => normalize(label) === name));
     const circles = remove ? [] : directory.circles.filter(circle => circle.systemKind !== "trusted" &&
       [circle.name, `${circle.name} circle`].some(label => normalize(label) === name));
+    // "add him" about the contact on the card is an answer to it, so One reads it.
+    if (contactWaiting && (people.length + circles.length === 0 || (!remove && (people[0]?.userId ?? circles[0]?.id) === contactEdit?.id))) return false;
+    setContactEdit(undefined);
     if (people.length + circles.length !== 1) {
       const labels = people.map(person => [personName(person), person.maskedPhone].filter(Boolean).join(" "));
       setContactPrompt(labels.length > 1 ? `Which contact? Reply with add or remove and the full label: ${labels.join(", ")}.`
@@ -409,7 +419,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
         if (!isCurrent()) return;
         const members = selection.ready.map(row => row.recipient).filter(member => !review.contactUserIds.includes(member.userId));
         if (!members.length) { setContactPrompt("This Circle has no eligible new emergency contacts."); return; }
-        setContactEdit({ id: circle.id, name: members.map(personName).join(", "), remove: false, members: members.map(member => member.userId) });
+        setContactEdit({ id: circle.id, name: members.map(personName).join(", "), remove: false, members: members.map(member => member.userId), names: members.map(personName) });
       });
     }
     return true;
@@ -503,8 +513,9 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
                 : `Send a Save My Soul (SMS) alert and share your live location with ${recipients}?${previewLocationLabel ? ` Current pin: ${previewLocationLabel}.` : ""}${skipped ? ` ${skipped} emergency contact(s) can’t receive this alert.` : ""}${alertNote ? ` Your note is “${alertNote}”.` : ""} Tap Send Save My Soul alert to confirm, or Cancel.`);
   const showRoster = visibleRoster.length > 5 && !status && !error && !closed && !busyKey && !delivery && !contactEdit && (action === "sms_contacts" || (action === "sos_review" && !active && !paused));
   const displayedText = showRoster ? `${text}\n${rosterPage === null ? "Type “names” to see the contacts." : rosterDetails.text}` : text;
-  useLocationConversationTurn({ onConversationReply, onConversationText }, allowReview ? displayedText : null, (reply) => {
+  useLocationConversationTurn({ onConversationReply, onConversationText }, allowReview ? displayedText : null, (reply, _question, read) => {
     if (!isCurrent() || !review || busy.current || closed || status || delivery) return false;
+    if (read && action !== "sms_contacts") return false;
     if (showRoster) {
       if (reply.trim().toLowerCase() === "names") { setRosterPage(0); return true; }
       const next = rosterPage === null ? null : nextLocationTextPage(reply, rosterDetails);
@@ -512,7 +523,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     }
     if (action === "sms_contacts") {
       if (error) setError(undefined);
-      return reviewContactReply(reply);
+      return reviewContactReply(reply, read);
     }
     if (action === "sos_stop" ? !active : active || !ready.length) return false;
     const decision = locationReviewDecision(reply);
@@ -535,20 +546,11 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       if (alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH) return false;
     }
     if (decision !== "confirm") return false;
-    setError(undefined);
-    if (action === "sos_stop") void stop();
-    else if (paused) {
-      void run("device", async () => {
-        await enableChatDeviceLocation(isCurrent);
-        if (!isCurrent()) return;
-        updateOneLocationControlState(ownerId, (control) => ({ ...control, paused: false }));
-        setDeviceReady(true);
-      });
-    } else {
-      void send(alertNote || null, true);
-    }
-    return true;
-  });
+    // Sending, stopping and resuming all need a tap: a typed yes never touches an alert.
+    if (action === "sos_review" && paused) return { tap: "Resume updates" };
+    if (error) return { tap: "Try again" };
+    return { tap: action === "sos_stop" ? "Stop Save My Soul alert" : "Send Save My Soul alert" };
+  }, action === "sms_contacts" && !closed && !status && !delivery ? contactWaiting : null);
   if (onConversationText) return <>
     <LocationChatPermissionRecovery issue={permissionIssue} />
     {!hidden && allowReview && action === "sos_review" && review && !editing && !closed && !active && paused && ready.length > 0 &&

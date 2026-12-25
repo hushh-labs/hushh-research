@@ -34,14 +34,19 @@ export function ChatGoalDraft({ plan, controls }: {
   };
 }) {
   const approachPickerId = useId();
-  const { approaches, clarification } = plan;
+  const [showQuickEdit, setShowQuickEdit] = useState(false);
+  const { approaches, clarification, stages, goalKind } = plan;
   const disabled = !controls || controls.disabled;
   const onAnswer = controls?.onAnswer;
   const showActions = !clarification && (!approaches || Boolean(controls?.selection));
+  const hasStages = Boolean(stages?.length);
+  const isBuying = goalKind === "buying";
   return (
     <section aria-label={controls ? "Draft goal" : "Earlier goal draft"} className="my-3 max-w-xl space-y-3">
       <div className="min-w-0 space-y-1 break-words">
-        <p className="text-xs font-medium text-muted-foreground">{controls ? "Draft goal" : "Earlier draft"}</p>
+        <p className="text-xs font-medium text-muted-foreground">
+          {controls ? "Review goal before saving" : "Earlier draft"}
+        </p>
         <h3 className="text-base font-semibold">{plan.title}</h3>
         <p className="whitespace-pre-wrap text-sm">{plan.outcome}</p>
         {plan.targetDate && (
@@ -65,11 +70,39 @@ export function ChatGoalDraft({ plan, controls }: {
           ))}
         </div>
       )}
-      {(!approaches || controls?.selection) && Boolean(plan.steps?.length) && (
-        <ul aria-label="Proposed tasks" className="list-disc space-y-1 break-words pl-5 text-sm">
-          {plan.steps?.map(step => <li key={step}>{step}</li>)}
-        </ul>
-      )}
+      {(!approaches || controls?.selection) && hasStages && stages ? (
+        <div aria-label="Goal stages" className="space-y-2.5">
+          {stages.map((stage, stageIndex) => (
+            <div key={`${stage.name}-${stageIndex}`} className="rounded-xl border border-border/70 bg-foreground/[0.02] px-3 py-2.5">
+              <p className="text-xs font-semibold text-foreground/90">
+                {`Stage ${stageIndex + 1} - ${stage.name}${stage.timing ? ` (${stage.timing})` : ""}`}
+              </p>
+              <ul className="mt-1.5 space-y-1 text-sm">
+                {stage.steps.map((step, stepIndex) => (
+                  <li key={`${step.title}-${stepIndex}`} className="flex items-start justify-between gap-2 break-words">
+                    <span>{step.title}</span>
+                    <span className="shrink-0 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      {step.owner === "one" ? "One" : "You"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          <p className="text-xs text-muted-foreground">
+            Tap Done on a step, or tell me in chat. I keep the count.
+          </p>
+        </div>
+      ) : (!approaches || controls?.selection) && Boolean(plan.steps?.length) ? (
+        <div className="space-y-1.5">
+          <ul aria-label="Proposed tasks" className="list-disc space-y-1 break-words pl-5 text-sm">
+            {plan.steps?.map(step => <li key={step}>{step}</li>)}
+          </ul>
+          <p className="text-xs text-muted-foreground">
+            Tap Done on a step, or tell me in chat. I keep the count.
+          </p>
+        </div>
+      ) : null}
       {clarification && (
         <div className="space-y-2">
           <p className="break-words text-sm font-medium">{clarification.question}</p>
@@ -90,9 +123,53 @@ export function ChatGoalDraft({ plan, controls }: {
       )}
       {controls?.error && <p role="alert" className="text-sm text-muted-foreground">{controls.error}</p>}
       {controls?.recovery ?? (showActions && (
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={disabled} onClick={controls?.save}>Save goal</Button>
-          <Button type="button" variant="none" disabled={disabled} onClick={controls?.edit}>Edit details</Button>
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={disabled} onClick={controls?.save}>Save goal</Button>
+            {isBuying && onAnswer ? (
+              <Button type="button" variant="plain" disabled={disabled}
+                onClick={() => onAnswer(`Compare current prices now for ${plan.title}.`)}>
+                Compare prices now
+              </Button>
+            ) : plan.targetDate && onAnswer ? (
+              <>
+                <Button type="button" variant="plain" disabled={disabled}
+                  onClick={() => onAnswer(`Change the target date for ${plan.title}.`)}>
+                  Change time
+                </Button>
+                <Button type="button" variant="plain" disabled={disabled}
+                  onClick={() => onAnswer(`Add a reminder for ${plan.title}.`)}>
+                  Add reminder
+                </Button>
+              </>
+            ) : null}
+            {onAnswer ? (
+              <Button type="button" variant="plain" disabled={disabled}
+                onClick={() => setShowQuickEdit((value) => !value)}>
+                Edit
+              </Button>
+            ) : null}
+            <Button type="button" variant="none" disabled={disabled} onClick={controls?.edit}>Edit details</Button>
+          </div>
+          {showQuickEdit && onAnswer ? (
+            <div role="group" aria-label="Quick edit options" className="flex flex-wrap gap-1.5 pt-1">
+              {(["Date", "Budget", "Steps", "Name"] as const).map((field) => (
+                <Button
+                  key={field}
+                  type="button"
+                  size="compact"
+                  variant="plain"
+                  disabled={disabled}
+                  onClick={() => {
+                    setShowQuickEdit(false);
+                    onAnswer(`Edit the ${field.toLowerCase()} for ${plan.title}.`);
+                  }}
+                >
+                  {field}
+                </Button>
+              ))}
+            </div>
+          ) : null}
         </div>
       ))}
     </section>
@@ -101,7 +178,7 @@ export function ChatGoalDraft({ plan, controls }: {
 
 export function ChatGoalPlanCard({
   proposal, credentials, onSettled, onEditorOpenChange, hidden, conversational = false,
-  actionsDisabled = false, onAnswer, earlierTurn = false,
+  actionsDisabled = false, onAnswer, earlierTurn = false, initialDraftId,
 }: {
   proposal: GoalPlanProposal;
   credentials: TodoWriteParams;
@@ -112,6 +189,7 @@ export function ChatGoalPlanCard({
   conversational?: boolean;
   actionsDisabled?: boolean;
   onAnswer?: (answer: string) => void;
+  initialDraftId?: string;
 }) {
   const { approaches, clarification, ...basePlan } = proposal;
   const [open, setOpen] = useState(false);
@@ -134,7 +212,7 @@ export function ChatGoalPlanCard({
   const [checking, setChecking] = useState(false);
   const [canRetry, setCanRetry] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [draftId] = useState(() => crypto.randomUUID());
+  const [draftId] = useState(() => initialDraftId || crypto.randomUUID());
   const [admission] = useState(() => ({
     owner: snapshotValidatedAuthSessionOwner(),
     epoch: snapshotVaultSessionEpoch(),

@@ -33,12 +33,36 @@ _REFUSAL_STATUS = {
 }
 
 
+class MemoryUpload(BaseModel):
+    """An uploaded file some facts were compiled from. Its name only, never its text."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    name: str = Field(min_length=1, max_length=store.MAX_UPLOAD_NAME_CHARS, repr=False)
+    compiled_at: str = Field(alias="compiledAt", min_length=1, max_length=64)
+    fact_ids: list[str] = Field(alias="factIds", max_length=store.MAX_UPLOAD_FACT_IDS)
+
+
+class MemoryProvenance(BaseModel):
+    """What the app knows about each fact that the text cannot say. Fact ids, never the facts."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    uploads: list[MemoryUpload] = Field(max_length=store.MAX_UPLOADS, repr=False)
+    #: The day each fact was first saved, by fact id.
+    first_saved: dict[str, str] = Field(
+        alias="firstSaved", max_length=store.MAX_FIRST_SAVED, repr=False
+    )
+
+
 class MemoryDocumentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     #: None clears the copy.
     markdown: Optional[str] = Field(max_length=store.MAX_MEMORY_DOCUMENT_CHARS, repr=False)
     updated_at: str = Field(alias="updatedAt", min_length=1, max_length=64)
+    #: Left out by apps that do not send it: what is stored then stays.
+    provenance: Optional[MemoryProvenance] = Field(default=None, repr=False)
 
 
 @router.put("/memory/document")
@@ -59,6 +83,7 @@ async def put_memory_document(
                 owner_user_id=owner,
                 markdown=payload.markdown,
                 updated_at=payload.updated_at,
+                provenance=None if payload.provenance is None else payload.provenance.model_dump(),
             )
     except store.MemoryDocumentRefused as exc:
         return JSONResponse(
@@ -72,4 +97,5 @@ async def put_memory_document(
             from hushh_mcp.one_adk.chat_memory import cancel_pending_summaries_for_owner
 
             cancel_pending_summaries_for_owner(owner)
-    return {"stored": stored}
+    # Agents from before `provenance` refuse the field, so the app sends it only after reading this.
+    return {"stored": stored, "provenanceVersion": 1}

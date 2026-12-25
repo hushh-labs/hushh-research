@@ -831,3 +831,118 @@ it("reveals an unmatched local request via Show more even when 50 server cards a
   expect(screen.queryByTestId("feed-attention-show-more")).not.toBeInTheDocument();
   view.unmount();
 });
+
+it("keeps Following visible when a For you dismiss settles or errors after switching tabs", async () => {
+  let resolveDismiss!: () => void;
+  mocks.attentionFeedback.mockClear().mockImplementationOnce(
+    () => new Promise<void>(resolve => { resolveDismiss = resolve; }),
+  );
+  const forYouCard = {
+    id: "9".repeat(64), material_version: "a".repeat(64), intent: "reminder",
+    agent: "reminders", state: "pending", why: "Pending reminder in For you", child_count: 1,
+    needs_you: true, at: "2026-12-24T09:00:00Z", children: [],
+  };
+  const followingCard = {
+    id: "8".repeat(64), material_version: "b".repeat(64), intent: "connect",
+    agent: "connections", state: "accepted", why: "Quiet update in Following", child_count: 1,
+    needs_you: false, at: "2026-12-24T09:02:00Z", children: [],
+  };
+  mocks.attentionPage.mockImplementation(async (_scope: unknown, requestedView: string) => {
+    if (requestedView === "following") {
+      return {
+        items: [followingCard], live: [], next_cursor: null, remaining_count: 0,
+        covered_operation_keys: [], view: "following", config: { snooze_days: 30, act_today_cap: 5 },
+      };
+    }
+    return {
+      items: [forYouCard], live: [], next_cursor: null, remaining_count: 0,
+      covered_operation_keys: [], view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+    };
+  });
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+  expect(await screen.findByText("Pending reminder in For you")).toBeInTheDocument();
+
+  fireEvent.keyDown(screen.getByRole("button", { name: "Feed options" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Dismiss" }));
+  await waitFor(() => expect(mocks.attentionFeedback).toHaveBeenCalledTimes(1));
+
+  fireEvent.click(screen.getByRole("button", { name: "Following" }));
+  expect(await screen.findByText("Quiet update in Following")).toBeInTheDocument();
+  const callsBeforeSettle = mocks.attentionPage.mock.calls.length;
+
+  await act(async () => {
+    resolveDismiss();
+  });
+  expect(mocks.attentionPage).toHaveBeenCalledTimes(callsBeforeSettle);
+  expect(screen.getByText("Quiet update in Following")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Following" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByText("Feed could not refresh")).not.toBeInTheDocument();
+  view.unmount();
+});
+
+it("preserves expanded server cards past 50 across 15s polling while capping each request at 50", async () => {
+  vi.useFakeTimers();
+  try {
+    const cards = Array.from({ length: 51 }, (_, i) => ({
+      id: String(i + 1).padStart(64, "0"),
+      material_version: "a".repeat(64),
+      intent: "reminder",
+      agent: "reminders",
+      state: "pending",
+      why: `Server card ${i + 1}`,
+      child_count: 1,
+      needs_you: false,
+      at: "2026-12-24T09:00:00Z",
+      children: [],
+    }));
+    const requestedLimits: Array<number | undefined> = [];
+    mocks.attentionPage.mockImplementation(
+      async (_scope: unknown, _view: string, cursor?: string | null, limit?: number) => {
+        requestedLimits.push(limit);
+        if (cursor === "cursor-50") {
+          return {
+            items: [cards[50]!], live: [], next_cursor: null, remaining_count: 0,
+            covered_operation_keys: [], view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+          };
+        }
+        return {
+          items: cards.slice(0, 50), live: [], next_cursor: "cursor-50", remaining_count: 1,
+          covered_operation_keys: [], view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+        };
+      },
+    );
+
+    const view = render(
+      <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+        isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText("Server card 50")).toBeInTheDocument();
+    expect(screen.queryByText("Server card 51")).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("feed-attention-show-more"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText("Server card 51")).toBeInTheDocument();
+
+    requestedLimits.length = 0;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000);
+    });
+    expect(screen.getByText("Server card 51")).toBeInTheDocument();
+    expect(requestedLimits).toEqual([50, 1]);
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+

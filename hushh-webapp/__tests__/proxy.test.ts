@@ -52,6 +52,7 @@ describe("Next proxy root-entry contract", () => {
     ["/profile/receipts", "/one/gmail", null],
     ["/one/profile/pkm", "/one/pkm", null],
     ["/one/profile/referrals", "/one/referrals", null],
+    ["/one/pkm/recent", "/one/pkm", null],
     ["/one/pkm/logins", "/one/vault", "logins"],
   ])("redirects retired destination %s directly to %s without collapsing into profile_pane", (source, expectedPath, expectedTab) => {
     const response = proxy(request(source));

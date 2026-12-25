@@ -1,7 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 503,
-  "expected_schema_head": 503,
+  "expected_migration_version": 504,
+  "expected_schema_head": 504,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -3825,6 +3825,30 @@
       "updated_at",
       "user_id"
     ],
+    "one_proactive_push_outbox": [
+      "body_safe",
+      "claim_id",
+      "claimed_at",
+      "clicked_at",
+      "created_at",
+      "daypart_slot",
+      "dedup_key",
+      "deep_link",
+      "due_at",
+      "expires_at",
+      "notification_tag",
+      "outbox_id",
+      "priority",
+      "sent_at",
+      "state",
+      "subagent_key",
+      "suppress_reason",
+      "tier",
+      "title_safe",
+      "trigger_key",
+      "updated_at",
+      "user_id"
+    ],
     "one_product_activity_epochs": [
       "user_id",
       "generation",
@@ -3961,6 +3985,38 @@
       "source_id",
       "source_url"
     ],
+    "one_push_engagement_ledger": [
+      "clicked_at",
+      "daypart_slot",
+      "dedup_key",
+      "delivery_id",
+      "dispatched_at",
+      "notification_type",
+      "outbox_id",
+      "platform",
+      "returned_within_24h",
+      "subagent_key",
+      "tier",
+      "user_id"
+    ],
+    "one_push_notification_preferences": [
+      "agent_activity_enabled",
+      "created_at",
+      "daily_brief_enabled",
+      "generation",
+      "messages_and_requests_enabled",
+      "muted_subagents",
+      "nudges_and_unfinished_work_enabled",
+      "proactive_opt_in_at",
+      "quiet_hours_enabled",
+      "quiet_hours_end",
+      "quiet_hours_start",
+      "revision",
+      "time_zone",
+      "time_zone_source",
+      "updated_at",
+      "user_id"
+    ],
     "one_referral_activity_days": [
       "activity_date",
       "dashboard_visited_at",
@@ -4078,6 +4134,24 @@
       "utm_medium",
       "utm_source",
       "utm_term"
+    ],
+    "one_user_engagement_state": [
+      "created_at",
+      "current_streak_days",
+      "daily_pitched_subagents",
+      "daily_slots_sent_count",
+      "first_seen_at",
+      "last_active_at",
+      "last_active_local_hour",
+      "last_daypart_slot_date",
+      "last_daypart_slot_index",
+      "last_pitched_subagent",
+      "last_proactive_push_at",
+      "last_winback_sent_at",
+      "touched_subagents",
+      "updated_at",
+      "user_id",
+      "winback_stage"
     ],
     "one_voice_conversations": [
       "audio_in_seconds",
@@ -5376,6 +5450,7 @@
       "preview_key_id",
       "preview_public_key",
       "sms_alarm_version",
+      "time_zone",
       "token",
       "updated_at",
       "user_id"

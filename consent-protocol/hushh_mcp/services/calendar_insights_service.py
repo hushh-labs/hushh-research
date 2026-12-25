@@ -241,7 +241,7 @@ class CalendarInsightsService:
             "time_zone": time_zone,
         }
 
-    async def library(self, *, user_id, date, time_zone, cursor=None, query="", kind="all"):
+    async def library(self, *, user_id, date, time_zone, cursor=None, query="", kind="all", days=1):
         from hushh_mcp.services.calendar_meeting_library import meeting_library
 
         return await meeting_library(
@@ -252,6 +252,7 @@ class CalendarInsightsService:
             cursor=cursor,
             query=query,
             kind=kind,
+            days=days,
         )
 
     async def raw_event(

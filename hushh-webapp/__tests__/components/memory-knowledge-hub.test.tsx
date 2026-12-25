@@ -164,14 +164,14 @@ describe("MemoryKnowledgeHub", () => {
     );
   });
 
-  it("counts the pages of the one memory.md for Hussh Shared and has no style.md", async () => {
+  it("counts the pages of the one memory.md for Hussh Shared and lists style.md", async () => {
     hosting.format = "v2";
     const markdown = spliceMemoryV2Page(emptyMemoryV2(), "career", "# Career\n\n- Builds AI tools");
     const load = vi.spyOn(markdownMemory, "loadMarkdownMemory")
       .mockResolvedValue({ markdown } as Awaited<ReturnType<typeof markdownMemory.loadMarkdownMemory>>);
     render(<MemoryKnowledgeHub onNavigate={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("memory-open-personal-wiki")).toHaveTextContent("4 pages"));
-    expect(screen.queryByTestId("memory-open-core-style")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("memory-open-personal-wiki")).toHaveTextContent("5 pages"));
+    expect(screen.getByTestId("memory-open-core-style")).toBeInTheDocument();
     expect(wikiOverviewMock).not.toHaveBeenCalled();
     load.mockRestore();
   });

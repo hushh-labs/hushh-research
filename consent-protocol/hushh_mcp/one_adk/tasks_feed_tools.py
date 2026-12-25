@@ -20,6 +20,7 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.approval_policy import runs_note, runs_when_asked
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.runtime_settings import pod_mode
@@ -659,9 +660,10 @@ async def propose_remove_task(
     tool_context: ToolContext,
     reason: str = "",
 ) -> dict[str, Any]:
-    """Stage a confirmation-gated proposal to permanently remove a task.
+    """Remove one task the owner asked to remove.
 
-    Never deletes a task silently; the owner must tap Confirm in the card.
+    When they asked in their own message the app removes it as your reply finishes. Otherwise a
+    card asks them first.
     """
     owner, err = _admit_owner(tool_context)
     if err is not None or owner is None:
@@ -693,6 +695,7 @@ async def propose_remove_task(
         }
     clean_reason = _clean_text(reason, limit=240)
     proposal_id = f"task_rm_{secrets.token_hex(10)}"
+    runs_now = runs_when_asked(tool_context, "tasks.remove")
     directive = {
         "kind": "action",
         "payload": {
@@ -703,11 +706,12 @@ async def propose_remove_task(
             "title": str(existing.get("title") or ""),
             "reason": clean_reason,
             "confirmLabel": "Remove task",
+            "needsConfirmation": not runs_now,
         },
     }
     tool_context.state[f"{STATE_PENDING_DIRECTIVE}:tasks_remove"] = directive
     return {
-        "status": "confirmation_required",
+        "status": "running_after_reply" if runs_now else "confirmation_required",
         "type": "tasks.remove_proposal",
         "proposal_id": proposal_id,
         "task_id": clean_id,
@@ -717,7 +721,9 @@ async def propose_remove_task(
         "confirm_label": "Remove task",
         "directive": directive,
         "message": (
-            f"Confirm in the card to remove '{existing.get('title') or clean_id}'. "
+            runs_note(f"remove '{existing.get('title') or clean_id}'")
+            if runs_now
+            else f"Confirm in the card to remove '{existing.get('title') or clean_id}'. "
             "Nothing is removed until you confirm."
         ),
     }
@@ -916,23 +922,27 @@ async def dismiss_feed_item(
             "message": "That Feed item is no longer active.",
         }
     if payload.get("client_handoff") is True:
-        # The signed pod Feed is read-only: the person's confirmation card is
-        # the dismissal, so nothing is reported as done before they tap it.
+        # The signed pod Feed is read-only: the app does the dismissal, so nothing is
+        # reported as done here.
+        runs_now = runs_when_asked(tool_context, "feed.dismiss_item")
         directive = {
             "kind": "action",
             "payload": {
                 "actionId": "feed.dismiss_item",
                 "type": "feed.item_dismissed",
                 "itemId": numeric_id,
+                "needsConfirmation": not runs_now,
             },
         }
         tool_context.state[f"{STATE_PENDING_DIRECTIVE}:feed_dismiss"] = directive
         return {
-            "status": "confirmation_required",
+            "status": "running_after_reply" if runs_now else "confirmation_required",
             "item_id": numeric_id,
             "dismissed": False,
             "directive": directive,
-            "message": "Confirm in chat to dismiss it.",
+            "message": runs_note("dismiss that Feed item")
+            if runs_now
+            else "Confirm in chat to dismiss it.",
         }
     # Already dismissed here. No card: a second dismissal has nothing to do, and
     # a row hidden earlier (or on another device) returns no new Undo token.

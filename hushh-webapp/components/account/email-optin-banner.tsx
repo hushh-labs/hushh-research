@@ -164,7 +164,7 @@ export function EmailOptInBanner() {
               Optional email backup
             </h2>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Push notifications handle alerts by default. Turn on any email updates you want below.
+              Push notifications deliver real-time alerts and daily briefs when enabled. Add optional email backup below.
             </p>
           </div>
         </div>

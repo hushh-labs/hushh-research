@@ -219,10 +219,10 @@ function StreamStepRow({
 }) {
   const status = item.status ?? "running";
   return (
-    <li className="flex items-baseline justify-between gap-3 py-[3px] text-[12px] leading-[1.5]">
+    <li className="flex items-baseline justify-between gap-3 py-[3px] text-one-caption">
       <div className="flex min-w-0 flex-1 items-baseline gap-2" data-status={status}>
         {item.badge ? (
-          <span className="shrink-0 rounded-full bg-foreground/[0.06] px-1.5 py-px text-[11px] font-medium text-muted-foreground dark:bg-white/[0.08]">
+          <span className="shrink-0 rounded-full bg-foreground/[0.06] px-1.5 py-px text-one-action font-medium text-muted-foreground dark:bg-white/[0.08]">
             {item.badge}
           </span>
         ) : (
@@ -239,7 +239,7 @@ function StreamStepRow({
           ) : null}
           <span>{item.message}</span>
           {item.tag ? (
-            <span className="ml-1.5 inline-flex items-center gap-1 text-[10.5px] font-medium text-muted-foreground/70">
+            <span className="ml-1.5 inline-flex items-center gap-1 text-one-caption font-medium text-muted-foreground/70">
               <span aria-hidden="true">·</span>
               <span>{item.tag}</span>
             </span>
@@ -247,7 +247,7 @@ function StreamStepRow({
           {item.toolBadge ? (
             <span
               data-adk-tool-badge={item.toolBadge}
-              className="ml-1.5 text-[11px] font-normal text-muted-foreground/55"
+              className="ml-1.5 text-one-caption font-normal text-muted-foreground/55"
             >
               {humanizeToolBadge(item.toolBadge)}
             </span>
@@ -256,7 +256,7 @@ function StreamStepRow({
       </div>
       {typeof item.durationMs === "number" && Number.isFinite(item.durationMs) && status !== "running" ? (
         <span
-          className="shrink-0 font-mono text-[10.5px] font-normal tabular-nums text-muted-foreground/45"
+          className="shrink-0 font-mono text-one-caption font-normal tabular-nums text-muted-foreground/45"
           data-operation-timing={status}
         >
           {(Math.max(0, item.durationMs) / 1000).toFixed(1)}s
@@ -298,7 +298,7 @@ function StreamPhaseGroupItem({ group }: { group: StreamPhaseGroup }) {
           }
           setOpen((current) => !current);
         }}
-        className="group/phase flex w-full items-center justify-between gap-2 rounded-[8px] py-0.5 text-left text-[12.5px] font-medium text-foreground/90 transition-colors duration-[120ms] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+        className="group/phase flex w-full items-center justify-between gap-2 rounded-[8px] py-0.5 text-left text-one-caption font-medium text-foreground/90 transition-colors duration-[120ms] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
       >
         <span className="inline-flex min-w-0 items-center gap-1.5">
           <span className="shrink-0" aria-hidden="true">
@@ -308,13 +308,13 @@ function StreamPhaseGroupItem({ group }: { group: StreamPhaseGroup }) {
             <span className="inline-flex shrink-0" aria-hidden="true">{group.mark}</span>
           ) : null}
           <span className="truncate">{group.label}</span>
-          <span className="shrink-0 text-[11.5px] font-normal tabular-nums text-muted-foreground/75">
+          <span className="shrink-0 text-one-caption font-normal tabular-nums text-muted-foreground/75">
             · {group.items.length} steps
           </span>
         </span>
         <span className="inline-flex shrink-0 items-center gap-1.5">
           {group.totalDurationMs > 0 && group.status !== "running" ? (
-            <span className="font-mono text-[11px] font-normal tabular-nums text-muted-foreground/60">
+            <span className="font-mono text-one-caption font-normal tabular-nums text-muted-foreground/60">
               {(group.totalDurationMs / 1000).toFixed(1)}s
             </span>
           ) : null}
@@ -340,7 +340,7 @@ function StreamPhaseGroupItem({ group }: { group: StreamPhaseGroup }) {
               <button
                 type="button"
                 onClick={() => setShowAllSubsteps(true)}
-                className="py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                className="py-0.5 text-one-action font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
                 Show {hiddenCount} more {hiddenCount === 1 ? "step" : "steps"}
               </button>
@@ -449,7 +449,7 @@ export function AppStreamSection({
       <button
         type="button"
         className={cn(
-          "group relative inline-flex max-w-full cursor-pointer items-center gap-1.5 overflow-hidden text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
+          "group relative inline-flex max-w-full cursor-pointer items-center gap-1.5 overflow-hidden text-left text-one-caption font-medium text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
           isPlain
             ? "min-h-7 rounded-[8px] bg-transparent px-2.5 py-1 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05]"
             : "w-full justify-between rounded-[12px] px-3 py-2",
@@ -485,7 +485,7 @@ export function AppStreamSection({
         </span>
         <span className="inline-flex shrink-0 items-center gap-1.5">
           {typeof count === "number" && !summaryTitle ? (
-            <span className="text-[11px] font-normal tabular-nums text-muted-foreground/55">
+            <span className="text-one-caption font-normal tabular-nums text-muted-foreground/55">
               {count}
             </span>
           ) : null}
@@ -741,7 +741,7 @@ export function AppStreamPanel({
                       <p
                         key={item.id}
                         role="status"
-                        className="text-xs text-muted-foreground"
+                        className="text-one-caption text-muted-foreground"
                       >
                         {item.message || item.label}
                       </p>
@@ -790,7 +790,7 @@ export function AppStreamPanel({
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center gap-2 py-0.5 text-sm leading-6 text-muted-foreground"
+            className="flex items-center gap-2 py-0.5 text-one-body text-muted-foreground"
           >
             <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-strong motion-reduce:animate-none" aria-hidden="true" />
             <span>{responsePendingLabel}</span>
@@ -803,7 +803,7 @@ export function AppStreamPanel({
           <div
             data-slot="stream-response"
             className={cn(
-              "text-sm leading-6",
+              "text-one-body",
               isError && "text-destructive"
             )}
             aria-live={isStreaming ? "polite" : undefined}
@@ -825,7 +825,7 @@ export function AppStreamPanel({
         ) : null}
 
         {statusMessage ? (
-          <HelperText className="text-[11.5px] leading-4 tabular-nums">{statusMessage}</HelperText>
+          <HelperText className="text-one-caption tabular-nums">{statusMessage}</HelperText>
         ) : null}
 
         {structuredContent && structuredContentPlacement === "after" ? <div>{structuredContent}</div> : null}
@@ -834,7 +834,7 @@ export function AppStreamPanel({
           <p
             role="note"
             data-testid="agui-google-clearance-note"
-            className="px-1 text-xs leading-5 text-muted-foreground"
+            className="px-1 text-one-caption text-muted-foreground"
           >
             {footerNote}
           </p>

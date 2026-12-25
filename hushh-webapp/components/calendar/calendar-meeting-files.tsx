@@ -29,14 +29,14 @@ export function meetingFor(library: MeetingLibrary | null, event: CalendarEventS
     meeting.sources.some(source => source.calendar_id === event.calendar_id && source.event_id === event.id)) ?? null;
 }
 
-/** One account's meeting library for a civil day, shared with Insights through the same cache. */
-export function readLibrary(userId: string, accountId: string, date: string, zone: string, getIdToken: () => Promise<string>, signal: AbortSignal): Promise<MeetingLibrary> {
-  const key = insightsResourceKey(userId, ["schedule-library", accountId, date, zone]);
+/** One account's meeting library for a civil day or bounded multi-day summary, shared through the same cache. */
+export function readLibrary(userId: string, accountId: string, date: string, zone: string, getIdToken: () => Promise<string>, signal: AbortSignal, days = 1): Promise<MeetingLibrary> {
+  const key = insightsResourceKey(userId, ["schedule-library", accountId, date, zone, days]);
   return coalescedInsightsRead(key, signal, async inner => {
     const token = await getIdToken();
     const page = async (cursor: string | null) => {
       const result = await CalendarInsightsService.read<MeetingLibrary>("meetings",
-        { account_id: accountId, date, time_zone: zone, cursor, query: "", kind: "all" }, token, inner);
+        { account_id: accountId, date, time_zone: zone, cursor, query: "", kind: "all", ...(days > 1 ? { days } : {}) }, token, inner);
       if (result.account_id !== accountId || result.date !== date || result.time_zone !== zone) {
         throw new Error("The calendar selection changed. Refresh and try again.");
       }

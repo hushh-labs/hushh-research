@@ -55,6 +55,7 @@ from hushh_mcp.one_adk.agui_factory import (
 )
 from hushh_mcp.one_adk.agui_factory import _DurableSessionManager as _DurableSessionManager
 from hushh_mcp.one_adk.agui_turn_timing import HEAD_INTRO, TimedADKAgent
+from hushh_mcp.one_adk.card_answer import STATE_WAITING_CARD, admit_waiting_card
 from hushh_mcp.one_adk.chat_memory import SHARED_CHAT_KEY
 from hushh_mcp.one_adk.connector_continuation import (
     STATE_CONNECTOR_CONTINUATION,
@@ -464,6 +465,7 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
         or (not token and forwarded.get("pkmContext"))
     ):
         raise HTTPException(status_code=400, detail="Private context requires the private agent")
+    waiting_card = admit_waiting_card(forwarded)
     screen_payload = forwarded.get("screenContext")
     screen_context = sanitize_agent_context(
         screen_payload if isinstance(screen_payload, dict) else {}
@@ -760,6 +762,7 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
         **consent_continuation,
         **feed_attention,
         STATE_PENDING_EMAIL_DRAFT: pending_email_draft,
+        STATE_WAITING_CARD: waiting_card if token and user_id else None,
         STATE_RECEIPT_MEMORY: "",
         STATE_RECEIPT_RESULT: receipt_result,
         STATE_WIKI_HOT_DIGEST: wiki_hot_digest,

@@ -14,6 +14,15 @@ import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy"
 import { nativeWorkspacePresentationActive, nativeShellFeedbackAvailable, subscribeNativeWorkspacePresentation } from "@/lib/capacitor/native-workspace-presence"
 
+// Sonner writes its own offset variables after style. Use the placement API
+// so desktop and mobile consume the same live shell measurements.
+const offsets = {
+  top: "calc(var(--notice-top, var(--top-inset, 0px)) + 12px)",
+  bottom: "calc(var(--app-bottom-shell-height, var(--app-bottom-inset, 0px)) + 12px)",
+  left: "var(--app-bottom-shell-inline-inset, 1rem)",
+  right: "var(--app-bottom-shell-inline-inset, 1rem)",
+}
+
 const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
   useInterfaceRevision();
   const { theme = "system" } = useTheme()
@@ -26,6 +35,8 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
       position="top-center"
+      offset={offsets}
+      mobileOffset={offsets}
       duration={3600}
       expand={false}
       visibleToasts={1}
@@ -40,7 +51,7 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast:
-            "w-full rounded-[20px] border border-border/70 text-left shadow-lg shadow-black/5 sm:max-w-[22rem]",
+            "w-full text-left sm:max-w-[22rem]",
           // Clamped, and this is the only place a toast's height is
           // actually bounded. `toast.error("...")` sets the TITLE, which is
           // nearly every toast in this app, and the title used to have no
@@ -58,8 +69,6 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
           description:
             "line-clamp-1 text-[12px] leading-5 text-muted-foreground text-left",
           content: "min-w-0 flex-1 gap-1 text-left",
-          closeButton:
-            "text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         },
       }}
       style={
@@ -67,11 +76,6 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
           "--normal-bg": "var(--popover)",
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",
-          "--border-radius": "var(--radius)",
-          "--offset": "1rem",
-          "--mobile-offset-left": "1rem",
-          "--mobile-offset-right": "1rem",
-          "--mobile-offset-top": "calc(var(--top-inset, 0px) + 12px)",
           "--width": "22rem",
           ...suppliedStyle,
           ...(holdWebNotices ? { visibility: "hidden" } : {}),

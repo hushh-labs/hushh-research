@@ -300,3 +300,164 @@ def test_nearby_check_in_accepts_place_and_duration_without_private_check_in_pro
         "Use check_in for privately sharing"
         not in location_chat_proposal.LOCATION_CHAT_TYPED_INSTRUCTION
     )
+    assert "private check-in" in location_chat_proposal.LOCATION_CHAT_TYPED_INSTRUCTION.lower()
+
+
+@pytest.mark.parametrize(
+    "action,audience_kwargs",
+    [
+        ("check_in", {"people": ["Ankit"]}),
+        ("check_in", {"circles": ["Family"]}),
+        ("check_in", {"intended_audience": "Family"}),
+        ("nearby_check_in", {"people": ["Ankit"]}),
+        ("nearby_check_in", {"circles": ["Trusted"]}),
+        ("nearby_check_in", {"intended_audience": "Ankit"}),
+    ],
+)
+def test_targeted_checkin_rejects_latches_same_turn_retry_and_preserves_share_live_prose(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    action: str,
+    audience_kwargs: dict,
+) -> None:
+    """Structured people/circles check-in rejects, traces, blocks same-turn retry, and keeps share_live prose."""
+    monkeypatch.setattr(search_answer, "_sole_search", lambda _inv, _name: True)
+    state: dict = {location_chat_proposal.STATE_LOCATION_CHAT_CONVERSATION: True}
+    ctx = SimpleNamespace(
+        invocation_id="inv-targeted-1",
+        state=state,
+        actions=SimpleNamespace(skip_summarization=False),
+        _invocation_context=SimpleNamespace(invocation_id="inv-targeted-1"),
+    )
+
+    with caplog.at_level("WARNING", logger=location_chat_proposal.__name__):
+        blocked = location_chat_proposal.propose_location_action(
+            action=action,  # type: ignore[arg-type]
+            check_in_place="Office",
+            tool_context=ctx,
+            **audience_kwargs,
+        )
+    assert blocked["status"] == "invalid_proposal"
+    assert "Private check-in is not available" in str(blocked.get("message", ""))
+    assert "share_live" in str(blocked.get("message", ""))
+    assert location_chat_proposal.location_chat_proposal_from_result(blocked) is None
+    assert (
+        state[location_chat_proposal.STATE_PRIVATE_CHECKIN_REJECTED_INVOCATION] == "inv-targeted-1"
+    )
+    assert any(
+        "location_chat.private_checkin_rejected" in rec.message
+        and "reason=targeted_audience" in rec.message
+        for rec in caplog.records
+    )
+
+    caplog.clear()
+    with caplog.at_level("WARNING", logger=location_chat_proposal.__name__):
+        retry = location_chat_proposal.propose_location_action(
+            action="nearby_check_in",
+            check_in_place="Office",
+            tool_context=ctx,
+        )
+    assert retry["status"] == "invalid_proposal"
+    assert location_chat_proposal.location_chat_proposal_from_result(retry) is None
+    assert any(
+        "location_chat.private_checkin_rejected" in rec.message
+        and "reason=same_turn_retry" in rec.message
+        for rec in caplog.records
+    )
+
+    # Following the structured rejection with share_live (complete_turn=False) keeps
+    # skip_summarization=False so the assistant explains that private check-in is unavailable.
+    fallback = location_chat_proposal.propose_location_action(
+        action="share_live",
+        share_mode="static_pin",
+        people=["Ankit"],
+        check_in_message="At Office",
+        terms_check="as_requested",
+        complete_turn=False,
+        tool_context=ctx,
+    )
+    assert fallback["status"] == location_chat_proposal.PROPOSAL_READY
+    assert fallback["action"] == "share_live"
+    assert ctx.actions.skip_summarization is False
+
+
+def test_direct_static_pin_private_checkin_fallback_keeps_prose_when_complete_turn_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When the model obeys the instruction directly with complete_turn=False, prose is preserved."""
+    monkeypatch.setattr(search_answer, "_sole_search", lambda _inv, _name: True)
+    ctx_explain = SimpleNamespace(
+        invocation_id="inv-direct-fallback",
+        state={location_chat_proposal.STATE_LOCATION_CHAT_CONVERSATION: True},
+        actions=SimpleNamespace(skip_summarization=False),
+        _invocation_context=SimpleNamespace(invocation_id="inv-direct-fallback"),
+    )
+    out = location_chat_proposal.propose_location_action(
+        action="share_live",
+        share_mode="static_pin",
+        people=["Ankit"],
+        check_in_message="At Office",
+        terms_check="as_requested",
+        complete_turn=False,
+        tool_context=ctx_explain,
+    )
+    assert out["status"] == location_chat_proposal.PROPOSAL_READY
+    assert ctx_explain.actions.skip_summarization is False
+
+    # Explicit complete_turn=True (e.g. "Inform my Family circle that I reached Office") still skips.
+    ctx_fast = SimpleNamespace(
+        invocation_id="inv-inform-fast",
+        state={location_chat_proposal.STATE_LOCATION_CHAT_CONVERSATION: True},
+        actions=SimpleNamespace(skip_summarization=False),
+        _invocation_context=SimpleNamespace(invocation_id="inv-inform-fast"),
+    )
+    fast = location_chat_proposal.propose_location_action(
+        action="share_live",
+        share_mode="static_pin",
+        circles=["Family"],
+        check_in_message="Reached Office",
+        terms_check="as_requested",
+        complete_turn=True,
+        tool_context=ctx_fast,
+    )
+    assert fast["status"] == location_chat_proposal.PROPOSAL_READY
+    assert ctx_fast.actions.skip_summarization is True
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Check me in",
+        "Check me in nearby",
+        "Check me in at Taj Hotel for 90 minutes",
+        "Check me in at Office for 1 hour",
+        "Check me in with my real location",
+        "Check me in at Office with a quick note",
+        "Check me in with exact GPS",
+        "Check me in with live GPS",
+        "Check me in with my phone",
+        "Check me in at Cafe with wifi",
+        "Not a private check-in, check me in at Office",
+        "Share my location with Ankit and also check me in nearby",
+        "Share my location with Neelesh for 30 minutes, ask Neelesh for his location for 30 minutes, and check me in nearby",
+    ],
+)
+def test_genuine_nearby_and_compound_checkin_prompts_still_allow_nearby_check_in(
+    prompt: str,
+) -> None:
+    """Everyday nearby check-in and explicit compound prompts must return proposal_ready."""
+    user_content = SimpleNamespace(role="user", parts=[SimpleNamespace(text=prompt)])
+    ctx = SimpleNamespace(
+        invocation_id="inv-allowed-1",
+        user_content=user_content,
+        state={location_chat_proposal.STATE_LOCATION_CHAT_CONVERSATION: True},
+        _invocation_context=SimpleNamespace(
+            invocation_id="inv-allowed-1", user_content=user_content
+        ),
+    )
+    ok = location_chat_proposal.propose_location_action(
+        action="nearby_check_in",
+        tool_context=ctx,
+    )
+    assert ok["status"] == location_chat_proposal.PROPOSAL_READY
+    assert ok["action"] == "nearby_check_in"

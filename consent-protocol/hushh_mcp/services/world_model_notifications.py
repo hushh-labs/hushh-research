@@ -217,6 +217,21 @@ class WorldModelNotificationWorker:
                     state,
                     timeout=5,
                 )
+            if state == "accepted":
+                try:
+                    from hushh_mcp.services.push_notifications import send_world_model_ready_push
+
+                    await run_in_threadpool(
+                        send_world_model_ready_push,
+                        str(event["user_id"]),
+                        draft_id=str(event["draft_id"]),
+                        outcome=str(event.get("outcome") or "ready"),
+                    )
+                except Exception as push_exc:  # noqa: BLE001
+                    logger.debug(
+                        "pwm.world_model_push_skipped error_type=%s",
+                        type(push_exc).__name__,
+                    )
         except SupportEmailDeliveryUncertainError:
             state = "uncertain"
         except SupportEmailNotConfiguredError:

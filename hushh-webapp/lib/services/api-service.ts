@@ -2553,7 +2553,9 @@ export class ApiService {
   }
 
   /**
-   * Create/update session
+   * Create/update session (web-only Next.js httpOnly cookie route).
+   * Native static builds authenticate directly against `consent-protocol`,
+   * where `/api/auth/session` is intentionally not a backend route.
    */
   static async createSession(data: {
     userId: string;
@@ -2564,6 +2566,9 @@ export class ApiService {
     emailVerified?: boolean;
     phoneNumber?: string;
   }): Promise<Response> {
+    if (Capacitor.isNativePlatform()) {
+      return new Response(null, { status: 204 });
+    }
     return apiFetch("/api/auth/session", {
       method: "POST",
       body: JSON.stringify(data),
@@ -3468,6 +3473,8 @@ export class ApiService {
     try { device = await prepareNotificationDevice(userId); }
     catch { device = { deviceId: await notificationDeviceId() }; }
     if (isCurrent && !isCurrent() || device.keyId && activeNotificationKeyId() !== device.keyId) throw new Error("Notification session changed");
+    const { detectLocalIanaTimeZone } = await import("@/lib/services/lifecycle-email-preference-service");
+    const detectedTimeZone = detectLocalIanaTimeZone() ?? undefined;
     if (Capacitor.isNativePlatform()) {
       try {
         const backendUrl = this.getDirectBackendUrl();
@@ -3480,6 +3487,7 @@ export class ApiService {
           deviceId: device.deviceId,
           previewKeyId: device.keyId,
           previewPublicKey: device.publicKey,
+          ...(detectedTimeZone ? { timeZone: detectedTimeZone } : {}),
         });
         return new Response(JSON.stringify({ ...result, chatReady: Boolean(device.keyId && device.publicKey) }), {
           status: result.success ? 200 : 500,
@@ -3505,6 +3513,7 @@ export class ApiService {
         device_id: device.deviceId,
         preview_key_id: device.keyId,
         preview_public_key: device.publicKey,
+        ...(detectedTimeZone ? { time_zone: detectedTimeZone } : {}),
       }),
     });
   }
@@ -3847,16 +3856,18 @@ export class ApiService {
   private static async getFirebaseToken(): Promise<string | undefined> {
     if (Capacitor.isNativePlatform()) {
       try {
-        const { idToken } = await HushhAuth.getIdToken();
-        return idToken || undefined;
+        const result = await HushhAuth.getIdToken();
+        const nativeToken = typeof result?.idToken === "string" ? result.idToken.trim() : "";
+        if (nativeToken) {
+          return nativeToken;
+        }
       } catch (e) {
         console.warn("[ApiService] Failed to get native ID token:", e);
       }
-    } else {
-      const token = await AuthService.getIdToken().catch(() => null);
-      return token || undefined;
     }
-    return undefined;
+    const token = await AuthService.getIdToken().catch(() => null);
+    const normalized = typeof token === "string" ? token.trim() : "";
+    return normalized || undefined;
   }
 
   // ==================== Kai Agent Methods ====================

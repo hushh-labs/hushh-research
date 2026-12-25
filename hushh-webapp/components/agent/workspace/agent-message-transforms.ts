@@ -1,5 +1,6 @@
 import { compactActivityReceipts, type CompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
 import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
+import type { AlwaysAllowCategory } from "@/lib/agent/approval-policy";
 import type { ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
@@ -84,7 +85,10 @@ export type AgentMessage = {
   locationChatProposal?: MainLocationProposal;
   locationChatProposals?: MainLocationProposal[];
   locationChatText?: string;
+  /** What the Location card is still asking, when this message says something else about it. */
+  locationQuestion?: string;
   locationTextScope?: LocationConversationScope;
+  locationSettlement?: { title?: string; status: string };
   locationReplyFor?: string;
   locationComposerProposal?: boolean;
   id: string;
@@ -137,6 +141,8 @@ export type AgentMessage = {
   actionReceipt?: "completed";
   /** What kind of action it was; see `lib/agent/action-lifecycle.ts`. */
   actionArea?: string;
+  /** Sent without asking because of this "Always allow" choice. Shown with a way to turn it off. */
+  autoAllowed?: AlwaysAllowCategory;
   streamEvents?: AgentVisibleStreamEvent[];
   sources?: AgentSource[];
   structuredExperience?: AgentStructuredExperience | null;
@@ -459,6 +465,11 @@ export type AgentWalletWidget =
 export type AgentTurnSource = "typed";
 export type AgentRunTurnOptions = {
   source: AgentTurnSource;
+  /**
+   * When the owner sent this. Only set for text from the message box, so a suggestion, a
+   * quoted message or a turn the app started can never answer a card.
+   */
+  typedAtMs?: number;
   directLocationComposer?: boolean;
   locationShareSubmission?: symbol;
   calendarMeeting?: MeetingSelection;
@@ -1743,6 +1754,9 @@ export function storedMessageToAgentMessage(
       : {}),
     ...(message.metadata?.locationReplyFor ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
     ...(message.metadata?.locationConversationText ? { locationChatText: displayText } : {}),
+    ...(message.metadata?.locationSettlement?.status
+      ? { locationSettlement: message.metadata.locationSettlement }
+      : {}),
     ...(restoredThinkingSummary ? { thinkingSummary: restoredThinkingSummary } : {}),
     ...(attachments.length ? { attachments } : {}),
     structuredExperience: connectorRead,
@@ -1958,7 +1972,7 @@ export function agentMessagesToStoredMessages(
       receipts.length > 0 ||
       storedExperiences.length > 0 ||
       Boolean(message.locationChatProposal) ||
-      Boolean(message.locationChatText || message.locationReplyFor) ||
+      Boolean(message.locationChatText || message.locationReplyFor || message.locationSettlement) ||
       Boolean(message.attachments?.length) ||
       message.kind === "selection" ||
       Boolean(message.consentBundleId) ||
@@ -1985,6 +1999,7 @@ export function agentMessagesToStoredMessages(
             : {}),
           ...(message.locationChatText ? { locationConversationText: true } : {}),
           ...(message.locationReplyFor ? { locationReplyFor: message.locationReplyFor } : {}),
+          ...(message.locationSettlement?.status ? { locationSettlement: message.locationSettlement } : {}),
           ...(message.kind === "selection" ? { kind: "selection", display: message.text } : {}),
           ...(message.attachments?.length ? { attachments: message.attachments } : {}),
           ...(message.consentBundleId ? { consentBundleId: message.consentBundleId } : {}),

@@ -1,7 +1,11 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useSyncExternalStore, type ReactNode } from "react";
+
+import { X } from "@/components/icons";
 import styles from "./mail-hero.module.css";
 
-type Variant = "overview" | "followups" | "receipts";
+type Variant = "overview" | "inbox" | "followups" | "receipts";
 
 function Illustration({ variant }: { variant: Variant }) {
   return (
@@ -27,32 +31,23 @@ function Illustration({ variant }: { variant: Variant }) {
           <path d="M36 35l-7-6m5 10h-9" stroke="#4579c5" strokeWidth="2.5" strokeLinecap="round" />
         </g>
       )}
+      {variant === "inbox" && (
+        <g transform="rotate(-4 88 60)">
+          <path d="M50 24q1-6 7-6h62q6 0 7 6l14 38H36Z" fill="#2956aa" />
+          <rect x="52" y="27" width="72" height="44" rx="5" fill="white" />
+          <path d="m53 30 35 23 35-23" stroke="#639ce6" strokeWidth="3" strokeLinejoin="round" />
+          <path d="M36 60h30q3 0 4 4 3 8 18 8t18-8q1-4 4-4h30v24q0 8-8 8H44q-8 0-8-8Z" fill="#376fca" stroke="#c4dcff" strokeWidth="1.5" />
+          <circle cx="126" cy="27" r="9.5" fill="#f7b84e" stroke="#f3f8ff" strokeWidth="3" />
+        </g>
+      )}
       {variant === "followups" && (
-        <>
-          <path
-            d="M41 31h56q10 0 10 10v22q0 9-10 9H58L44 83V72q-11 0-11-9V41q0-10 8-10"
-            transform="rotate(-6 70 53)"
-            fill="#205eb6"
-          />
-          <circle cx="47" cy="47" r="7" fill="#ffce73" />
-          <path d="m61 44 29-3m-28 10 18-2" stroke="white" strokeWidth="3.5" strokeLinecap="round" />
-          <path d="M60 54h54v28H79L67 92V82H60q-4 0-4-4V58q0-4 4-4" fill="white" />
-          <path d="m64 68 12-9v5q12-1 16 13-7-8-16-6v5Z" fill="#427fc8" />
-          <circle cx="119" cy="67" r="25" fill="#fffaf4" stroke="#173e71" strokeWidth="5" />
-          <path
-            d="M119 54v13l11 5M119 46v3m0 36v3M98 67h3m36 0h3"
-            stroke="#254876"
-            strokeWidth="2.8"
-            strokeLinecap="round"
-          />
-          <path
-            d="M136 34q6 2 10 9m-8-16q10 3 15 13"
-            stroke="#f09e32"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-          <circle cx="119" cy="67" r="3" fill="#f09e32" />
-        </>
+        <g transform="rotate(-6 85 60)">
+          <rect x="38" y="30" width="82" height="56" rx="8" fill="#376fca" />
+          <path d="m42 36 37 27 37-27" stroke="#c4dcff" strokeWidth="3" strokeLinejoin="round" />
+          <circle cx="118" cy="74" r="19" fill="white" stroke="#639ce6" strokeWidth="3" />
+          <path d="M118 63v12l8 5" stroke="#2956aa" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="122" cy="32" r="9.5" fill="#f7b84e" stroke="#f3f8ff" strokeWidth="3" />
+        </g>
       )}
       {variant === "receipts" && (
         <>
@@ -87,11 +82,50 @@ function Illustration({ variant }: { variant: Variant }) {
   );
 }
 
-export function MailHero({ variant, children }: { variant: Variant; children: ReactNode }) {
+const KEY = "hushh:mail-banner";
+const listeners = new Set<() => void>();
+let chosen: boolean | null = null;
+const shown = () => {
+  if (chosen === null) try { chosen = window.localStorage.getItem(KEY) !== "hidden"; } catch { chosen = true; }
+  return chosen;
+};
+const showBanner = (on: boolean) => {
+  chosen = on;
+  try { window.localStorage.setItem(KEY, on ? "shown" : "hidden"); } catch { /* The choice still holds until the page closes. */ }
+  listeners.forEach((listener) => listener());
+};
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+
+/** Whether Mail shows its banners, one choice for every tab, remembered on this device. */
+export function useMailBanner(): [boolean, (on: boolean) => void] {
+  return [useSyncExternalStore(subscribe, shown, () => true), showBanner];
+}
+
+/** The banner under the Mail tabs: its title (an h2), one action and an optional chip. Every tab gets the same size.
+ *  Once dismissed, the title is only read aloud, and `keep` leaves the action and the chip on one plain line. */
+export function MailHero({ variant, children, action, chip, keep = false }: {
+  variant: Variant;
+  children: ReactNode;
+  action?: ReactNode;
+  chip?: ReactNode;
+  keep?: boolean;
+}) {
+  const [on, show] = useMailBanner();
+  if (!on) return (
+    <div className={keep ? styles.plain : "sr-only"} data-mail-hero-plain={variant}>
+      <div className="sr-only">{children}</div>
+      {keep ? <>{action}<div className={styles.chip}>{chip}</div></> : null}
+    </div>
+  );
   return (
     <div className={styles.hero} data-mail-hero={variant}>
       <Illustration variant={variant} />
-      <div className={styles.content}>{children}</div>
+      <div className={styles.content}>
+        {children}
+        {action}
+        {chip ? <div className={styles.chip}>{chip}</div> : null}
+      </div>
+      <button type="button" className={styles.close} aria-label="Hide banner" title="Hide banner" onClick={() => show(false)}><X aria-hidden="true" /></button>
     </div>
   );
 }

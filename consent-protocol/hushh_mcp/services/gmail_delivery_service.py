@@ -25,9 +25,10 @@ import os
 import re
 import secrets
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from email.headerregistry import Address
 from email.message import EmailMessage
 from email.policy import SMTP
 from email.utils import getaddresses
@@ -213,7 +214,9 @@ def _normalize_recipients(value: Any, *, field_name: str) -> tuple[str, ...]:
     return tuple(normalized)
 
 
-def normalize_draft(payload: dict[str, Any]) -> NormalizedEmailDraft:
+def normalize_draft(
+    payload: dict[str, Any], *, needs_recipient: bool = True
+) -> NormalizedEmailDraft:
     """Validate the exact envelope which the owner reviews and confirms."""
 
     to = _normalize_recipients(payload.get("to"), field_name="To")
@@ -222,7 +225,7 @@ def normalize_draft(payload: dict[str, Any]) -> NormalizedEmailDraft:
     # Preserve recipient role precedence and prevent accidental duplicate sends.
     cc = tuple(address for address in cc if address not in to)
     bcc = tuple(address for address in bcc if address not in to and address not in cc)
-    if not (to or cc or bcc):
+    if needs_recipient and not (to or cc or bcc):
         raise GmailDeliveryError("MISSING_RECIPIENT", "Add at least one recipient before review.")
     if len(to) + len(cc) + len(bcc) > _MAX_RECIPIENTS:
         raise GmailDeliveryError("TOO_MANY_RECIPIENTS", "An email can have at most 50 recipients.")
@@ -267,21 +270,37 @@ def paragraphs_as_html(body: str) -> str | None:
     return "<div>\n" + "\n".join(paragraphs) + "\n</div>"
 
 
+def _people(addresses: Sequence[str], names: Mapping[str, str]) -> str:
+    """Addresses for a header, each with the name the draft already had for it."""
+
+    def person(address: str) -> str:
+        name = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", names.get(address, "")).split())
+        try:
+            return str(Address(name, addr_spec=address)) if name else address
+        except (ValueError, IndexError):
+            return address  # The name is an extra. The address is what was reviewed.
+
+    return ", ".join(map(person, addresses))
+
+
 def _message_for(
     draft: NormalizedEmailDraft,
     *,
+    names: Mapping[str, str] | None = None,
     reply_context: GmailReplyContext | None = None,
     attachment: tuple[DriveBlobDescriptor, bytes] | None = None,
     files: Sequence[tuple[str, str, bytes]] = (),
 ) -> EmailMessage:
     message = EmailMessage(policy=SMTP)
     # Deliberately omit From: Gmail assigns the connected user's `me` sender.
-    message["To"] = ", ".join(draft.to)
+    names = names or {}
+    if draft.to:
+        message["To"] = _people(draft.to, names)
     if draft.cc:
-        message["Cc"] = ", ".join(draft.cc)
+        message["Cc"] = _people(draft.cc, names)
     if draft.bcc:
         # Gmail consumes Bcc from the RFC message and strips it before delivery.
-        message["Bcc"] = ", ".join(draft.bcc)
+        message["Bcc"] = _people(draft.bcc, names)
     message["Subject"] = draft.subject
     if reply_context and reply_context.in_reply_to:
         message["In-Reply-To"] = reply_context.in_reply_to

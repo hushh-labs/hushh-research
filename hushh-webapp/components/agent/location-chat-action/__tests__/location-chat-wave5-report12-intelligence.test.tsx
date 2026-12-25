@@ -271,16 +271,17 @@ describe("Wave 5 Report 12 + GPS-grounded Check-In intelligence", () => {
       expect(latestReplyHandler!("Third Wave Baner")).toEqual({
         handled: true,
         immediateReplyText:
-          'Selected Third Wave Baner for 1 hour. Reply "yes" or tap Check in here to confirm.',
+          'Selected Third Wave Baner for 1 hour. Tap Check in here to confirm.',
       });
     });
     expect(checkInNearbyMock).not.toHaveBeenCalled();
 
-    // Explicit "yes" checks in at the selected venue cleanly.
-    await act(async () => {
-      expect(latestReplyHandler!("yes")).toBe(true);
-    });
+    // "yes" sends nothing. The tap checks in at the selected venue.
+    expect(latestReplyHandler!("yes")).toEqual({ tap: "Check in here" });
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Check in here" }));
     await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Checked in nearby")).toBeTruthy();
     expect(checkInNearbyMock).toHaveBeenCalledWith(
       expect.objectContaining({
         placeId: "place-baner-cafe",
@@ -337,15 +338,16 @@ describe("Wave 5 Report 12 + GPS-grounded Check-In intelligence", () => {
       expect(latestReplyHandler!("2")).toEqual({
         handled: true,
         immediateReplyText:
-          'Selected City Central Library for 1 hour. Reply "yes" or tap Check in here to confirm.',
+          'Selected City Central Library for 1 hour. Tap Check in here to confirm.',
       });
     });
     expect(checkInNearbyMock).not.toHaveBeenCalled();
 
-    await act(async () => {
-      expect(latestReplyHandler!("yes")).toBe(true);
-    });
+    expect(latestReplyHandler!("yes")).toEqual({ tap: "Check in here" });
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Check in here" }));
     await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Checked in nearby")).toBeTruthy();
     expect(checkInNearbyMock).toHaveBeenCalledWith(
       expect.objectContaining({
         placeId: "place-second",

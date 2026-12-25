@@ -13,7 +13,7 @@ function fixture(markdown = "A plain private note."): NativeMemorySavedModel {
       current: { document: { markdown, persisted: true }, draft: markdown }, beginEdit: vi.fn(), retryLoad: vi.fn(), retrySync: vi.fn() },
     homeSearchQuery: "", setHomeSearchQuery: vi.fn(), bootstrapLoading: false, bootstrapError: null,
     metadata: {}, memoryCardsLoading: false, memoryCardsLoadError: null, memoryCards: [], trimmedQuery: "", searchResults: [],
-    matchedCategories: [], recentMemories: [], categories: [], setWorkspaceTab: vi.fn(), openMemory: vi.fn(),
+    matchedCategories: [], categories: [], setWorkspaceTab: vi.fn(), openMemory: vi.fn(),
     setSelectedDomainKey: vi.fn(), navigate: vi.fn(), setRefreshNonce: vi.fn(), setMemoryCardsNonce: vi.fn(),
     visibleMetadataDomains: [], sharingManifests: {}, sharingManifestsLoading: false, exportBusy: false,
     exportStatus: null, exportError: null, isVaultUnlocked: true, handleExportMemory: vi.fn(),
