@@ -81,11 +81,16 @@ _TERMINAL_HEALTH_STATUSES = frozenset(
 # Per-owner bulkhead (#9744 decision record, rule 1). The edge is one Cloud Run instance with
 # 80 request slots. On 2026-12-16 one owner's hung requests filled all 80 and every other
 # owner got 429s. No owner may hold more than this many proxied HTTP requests at once; the
-# next one is refused immediately with a retryable "waking" answer the app already handles.
+# next one waits briefly, then is refused with a retryable "waking" answer the app already handles.
 OWNER_INFLIGHT_LIMIT = 8
 # Slots only person-driven requests (chat, wake, actions) may use, so background reads can
 # never take an owner's last slots away from a chat turn.
 OWNER_RESERVED_INTERACTIVE_SLOTS = 2
+# Opening One or Calendar sends a short burst of reads, and most slots free within a second.
+# A request that finds the owner full waits this long for one before the "busy" answer. Only a
+# few may wait, so one owner can still never hold more than a small share of the instance.
+OWNER_SLOT_WAIT_S = 1.0
+OWNER_SLOT_WAITERS_LIMIT = 4
 # Background reads answer in milliseconds from a running agent. A stuck agent must not hold
 # a slot for the 240 s chat stream deadline.
 BACKGROUND_READ_TIMEOUT_S = 20.0
@@ -399,6 +404,7 @@ class SandboxEdgeGatewayManager:
         self._retiring: dict[str, _Retirement] = {}
         self._owner_locks: dict[str, asyncio.Lock] = {}
         self._owner_inflight: dict[str, int] = {}
+        self._owner_slot_waiters: dict[str, list[tuple[bool, asyncio.Future[OwnerSlot]]]] = {}
         self._hub_http_client: httpx.AsyncClient | None = None
         self._hub_http_loop: asyncio.AbstractEventLoop | None = None
         self._proxy_http_client: httpx.AsyncClient | None = None
@@ -484,12 +490,48 @@ class SandboxEdgeGatewayManager:
         self._owner_inflight[hushh_id] = used + 1
         return OwnerSlot(self, hushh_id)
 
+    async def acquire_owner_slot(self, hushh_id: str, *, background: bool) -> OwnerSlot | None:
+        """Admit one request, waiting briefly for a slot when the owner is full.
+
+        ``None`` means no slot freed in ``OWNER_SLOT_WAIT_S``, or enough requests already wait.
+        """
+        slot = self.try_acquire_owner_slot(hushh_id, background=background)
+        if slot is not None:
+            return slot
+        waiters = self._owner_slot_waiters.setdefault(hushh_id, [])
+        if len(waiters) >= OWNER_SLOT_WAITERS_LIMIT:
+            return None
+        waiter = (background, asyncio.get_running_loop().create_future())
+        waiters.append(waiter)
+        try:
+            await asyncio.wait({waiter[1]}, timeout=OWNER_SLOT_WAIT_S)
+        except asyncio.CancelledError:
+            # A slot may have been handed over just before the person left. Give it back.
+            if waiter[1].done():
+                waiter[1].result().release()
+            raise
+        finally:
+            if waiter in waiters:
+                waiters.remove(waiter)
+            if not waiters and self._owner_slot_waiters.get(hushh_id) is waiters:
+                del self._owner_slot_waiters[hushh_id]
+        return waiter[1].result() if waiter[1].done() else None
+
     def _release_owner_slot(self, hushh_id: str) -> None:
         remaining = self._owner_inflight.get(hushh_id, 0) - 1
         if remaining > 0:
             self._owner_inflight[hushh_id] = remaining
         else:
             self._owner_inflight.pop(hushh_id, None)
+        # Hand the slot to who waits: the person's own requests first, then the oldest. The
+        # reserve still applies, so a background read may have to keep waiting.
+        waiters = self._owner_slot_waiters.get(hushh_id, [])
+        for waiter in sorted(waiters, key=lambda item: item[0]):
+            slot = self.try_acquire_owner_slot(hushh_id, background=waiter[0])
+            if slot is None:
+                return
+            waiters.remove(waiter)
+            waiter[1].set_result(slot)
 
     def running_lease(self, hushh_id: str) -> ActiveOwnerLease | None:
         """The owner's lease if its agent is running now. Never claims, never renews."""
@@ -1930,7 +1972,7 @@ def create_sandbox_edge_gateway_app(
         if refused is not None:
             return refused
         background = background_route(request.method, clean_sub)
-        slot = manager.try_acquire_owner_slot(owner, background=background is not None)
+        slot = await manager.acquire_owner_slot(owner, background=background is not None)
         if slot is None:
             return _owner_busy_response(request)
         handed_over = False
