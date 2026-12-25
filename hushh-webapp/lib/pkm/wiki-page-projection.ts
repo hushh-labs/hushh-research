@@ -4,7 +4,8 @@ import { AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT, loadAgentPkmAutoSavePolicy } fr
 import type { SharedFilesAccess } from "@/lib/files/shared/store";
 import { sha256Hex, validateProjectionDomain, validateProjectionJsonPath } from "@/lib/files/wiki/contracts";
 import {
-  classifyWikiClaimsForPkm, materializeWikiReceiptToPkm, retractStaleWikiProjectionsFromPkm,
+  WIKI_CLAIMS_PER_PREPARATION, materializeWikiReceiptToPkm, prepareWikiClaimsForPkm,
+  retractStaleWikiProjectionsFromPkm,
   type StaledWikiProjectionDescriptor, type WikiPkmProjectionProvenance,
 } from "@/lib/files/wiki/pkm-projection-sync";
 import { WIKI_PROJECTIONS_BRANCH } from "@/lib/personal-knowledge-model/manifest";
@@ -12,6 +13,7 @@ import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge
 import { MEMORY_V2_MAX_CHARS, MEMORY_V2_MAX_PAGES, parseMemoryV2 } from "./memory-v2";
 import { memoryClaimId, pageStatements } from "./memory-v3";
 import { PkmDomainResourceService } from "./pkm-domain-resource";
+import { loadUnplacedWikiClaims } from "./wiki-unplaced-claims";
 import { findSecretSpans } from "./secret-patterns";
 import { splitSecretPlaceholders } from "./secret-span-guard";
 
@@ -122,30 +124,44 @@ export async function syncWikiPageProjections(session: SharedFilesAccess, input:
     if (!retraction.allSucceeded) throw new Error("WIKI_PKM_RETRACTION_INCOMPLETE");
     result.retractedCount = retraction.retractedPaths.length;
   }
-  const projected = new Set(owned.map(({ claimId }) => claimId));
-  const additions = pending.filter(({ claimId }) => !projected.has(claimId));
-  if (!additions.length) return result;
   // Never apply a single chat approval to an entire cold or recovered document.
   // A disabled policy must still allow the provenance-backed withdrawal above.
   const explicitChatSave = !backfill && input.explicitChatSave === true;
+  const projected = new Set(owned.map(({ claimId }) => claimId));
+  const unplaced = await loadUnplacedWikiClaims(access, current);
+  access.check();
+  const additions = pending.filter(({ claimId }) =>
+    !projected.has(claimId) && (explicitChatSave || !unplaced.has(claimId)));
+  if (!additions.length) return result;
   const policy = explicitChatSave ? null : await loadAgentPkmAutoSavePolicy({
     userId: access.owner, vaultKey: access.vaultKey, vaultOwnerToken: access.ownerToken,
   });
   access.check();
   if (policy && !policy.enabled) return result;
-  // Preparation accepts at most 24 claims per batch. Preserve each original
-  // statement and never substitute a model-authored paraphrase for provenance.
-  for (let start = 0; start < additions.length; start += 24) {
+  // Preserve each original statement and never substitute a model-authored
+  // paraphrase for provenance. A larger batch would silently lose its tail.
+  const batches: Claim[][] = [];
+  const enqueue = (items: Claim[], size: number) => {
+    for (let start = 0; start < items.length; start += size) batches.push(items.slice(start, start + size));
+  };
+  enqueue(additions, WIKI_CLAIMS_PER_PREPARATION);
+  for (let batch = batches.shift(); batch; batch = batches.shift()) {
     access.check();
-    const batch = additions.slice(start, start + 24);
-    const mappings = await classifyWikiClaimsForPkm(
+    const { mappings, complete, split, unplaced: silent } = await prepareWikiClaimsForPkm(
       access, batch.map(({ statement }) => statement), input.signal, { requirePreparation: true },
     );
     access.check();
+    const declined = batch.filter(({ statement }) => silent.includes(statement));
+    if (complete && split && batch.length > 1) {
+      // Not a decision: these claims did not fit in the answer.
+      enqueue(declined.splice(0), Math.ceil(batch.length / 2));
+    }
     for (const item of batch) {
       const mapping = mappings.find((candidate) => candidate.statement === item.statement);
       if (!mapping) continue;
       if (mapping.requiresConfirmation || mapping.sharingImpact?.activeRecipientCount) {
+        // A recipient can leave, so only the service's own refusal is remembered.
+        if (!mapping.sharingImpact?.activeRecipientCount) declined.push(item);
         result.candidateCount++;
         continue;
       }
@@ -161,6 +177,9 @@ export async function syncWikiPageProjections(session: SharedFilesAccess, input:
       else if (outcome.outcome === "conflicted") result.conflictedCount++;
       else result.candidateCount++;
     }
+    // An outage or a partial answer is retried at the next unlock.
+    access.check();
+    if (complete) await unplaced.remember(declined.map(({ claimId }) => claimId));
   }
   access.check();
   return result;

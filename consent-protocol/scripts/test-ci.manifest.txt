@@ -2038,3 +2038,6 @@ tests/test_wave6_nse_quotes_and_compound_location.py
 
 # One skill budgets and the distinction between reminders and scheduled runs.
 tests/test_memory_ryow_and_tasks_reminders.py
+
+# How many facts one Memory preparation answers for, and how it says some were left out.
+tests/services/test_pkm_preparation_batch_contract.py
