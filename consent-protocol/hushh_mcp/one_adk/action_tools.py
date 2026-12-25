@@ -2991,9 +2991,9 @@ async def list_my_connections(
             if any(person.get("status") != "matched_unique" for person in result["people"]):
                 result["next_step"] = PLAIN_REPLY
             if any(
-                match.get("number")
+                len(matches) > 1 and matches[0].get("number")
                 for person in result["people"]
-                for match in person.get("directory_matches") or ()
+                if (matches := person.get("directory_matches"))
             ):
                 result["next_step"] = (
                     "Show the numbered people and ask which one. When the owner answers, call "

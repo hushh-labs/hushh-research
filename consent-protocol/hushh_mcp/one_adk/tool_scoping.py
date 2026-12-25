@@ -160,6 +160,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
             }
         ),
     ),
+    "my_day": ("calendar, mail and tasks in one look", frozenset({"read_my_day"})),
     "calendar_insights": (
         "changes, patterns, meeting notes, shared free time, evidence",
         frozenset(
@@ -722,8 +723,12 @@ CONNECTOR_FRONT_DOORS: dict[str, tuple[str, ...]] = {
 
 
 # A tool from outside the connector that answers its most common dead end: when someone's
-# calendar is private, the next step is to ask them for their free times.
-CONNECTOR_COMPANIONS: dict[str, tuple[str, ...]] = {"calendar": ("propose_information_request",)}
+# calendar is private, the next step is to ask them for their free times. The day brief
+# reads both, so either one brings it.
+CONNECTOR_COMPANIONS: dict[str, tuple[str, ...]] = {
+    "calendar": ("propose_information_request", "read_my_day"),
+    "gmail": ("read_my_day",),
+}
 
 
 def connected_connector_families(declarations: Iterable[Any]) -> dict[str, tuple[str, ...]]:

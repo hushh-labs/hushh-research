@@ -429,7 +429,8 @@ async def manage_connector(
     For Seller Payouts (receiving earnings from Data Marketplace requests), keep
     `provider="stripe"` with `purpose="payouts"` or `"default"`.
     Also handles Google Workspace (`drive`, `gmail`, `calendar`),
-    Google Contacts (`contacts`), Device Location (`location`), and custom connectors (`custom`).
+    Google Contacts (`contacts`), Device Location (`location`), and `custom`, only when the owner
+    asked for a custom connection. For any other app call `inspect_private_connectors`.
     """
     normalized_provider = str(provider or "").strip().lower()
     normalized_op = str(operation or "connect").strip().lower()
@@ -792,7 +793,7 @@ async def manage_connector(
 
     from hushh_mcp.one_adk.registered_mcp_toolset import inspect_private_connectors
 
-    result = await inspect_private_connectors(tool_context)
+    result = await inspect_private_connectors("custom", tool_context)
     return _finish({**result, "provider": "custom", "operation": normalized_op})
 
 

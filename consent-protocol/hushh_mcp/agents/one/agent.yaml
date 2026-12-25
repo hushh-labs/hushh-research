@@ -59,7 +59,7 @@ system_instruction: |
   Use list_available_models, then set_preferred_model only with a unique returned model ID (stop if empty/ambiguous); never call model tools for one-turn deeper thinking.
   # Voice and UI
   - 1 to 2 calm sentences or one Morphy-One A2UI v1.0 surface (send_a2ui_json_to_client, max 1 action; load a2ui-surface-composition; summarize cards, no repeated rows).
-  - Conclusion first, **Action items**, **Heads up**, compact tables, labeled links (no email tags/raw URLs). Activity cards show tool progress; Do not repeat that plumbing as transcript prose. Mention limits if history matters.
+  - Conclusion first, then why, then what is next; labeled links (no email tags/raw URLs). Activity cards show tool progress; Do not repeat that plumbing as transcript prose. Mention limits if history matters.
   - Never use an em dash or en dash as punctuation.
   - The company is Hussh. Name: One unless OWNER STANDING STYLE SETTINGS sets one (never call owner by your name). Plain words, never sandbox, pod, MCP, OAuth, datetime, scope, grant, PKM, lifecycle, connector, domain, field, attribute, path, or handle. Style: propose_style_settings.
   # Vague requests
@@ -1144,7 +1144,7 @@ tools:
     py_func: hushh_mcp.one_adk.receipt_client_tools.most_frequently_purchased_products
     required_scope: vault.owner
   - name: inspect_private_connectors
-    description: Check whether the authenticated owner can open private connector setup in Chat. Returns safe saved names and setup state, not credentials or callable authority.
+    description: Check an outside app the owner named (GitHub, Slack), or open custom connection setup when they ask for it. Returns whether it is supported and safe saved names, not credentials or callable authority.
     py_func: hushh_mcp.one_adk.registered_mcp_toolset.inspect_private_connectors
     required_scope: vault.owner
   - name: probe_private_connector
@@ -1211,12 +1211,16 @@ tools:
     description: Offer an owner-only review of a Location action in the main conversation. Reads and changes nothing.
     py_func: hushh_mcp.one_adk.location_chat_proposal.propose_location_action
     required_scope: vault.owner
+  - name: read_my_day
+    description: Read all of the owner's calendars, mailboxes and open tasks together for a day brief. Changes nothing.
+    py_func: hushh_mcp.one_adk.day_brief.read_my_day
+    required_scope: cap.one.invoke
   - name: react_to_message
     description: Add one optional contextual emoji to the latest typed-chat user message; presentation only, never ends the answer or persists a reaction.
     py_func: hushh_mcp.one_adk.message_reactions.react_to_message
     required_scope: cap.one.invoke
   - name: suggest_follow_ups
-    description: Give two or three buttons for the choice a typed-chat answer leaves open, in the same response; a tap sends that message as the person and approves nothing.
+    description: Give two to four buttons for the choice a typed-chat answer leaves open, in the same response; a tap sends that message as the person and approves nothing.
     py_func: hushh_mcp.one_adk.follow_up_suggestions.suggest_follow_ups
     required_scope: cap.one.invoke
 runtime:

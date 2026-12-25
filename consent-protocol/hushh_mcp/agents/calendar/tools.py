@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import time
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from email.utils import getaddresses
 from typing import Any, Awaitable, Callable, Literal, NamedTuple
@@ -32,7 +33,13 @@ from hushh_mcp.agents.calendar.offered_times import (
 )
 from hushh_mcp.agents.calendar.open_times import (
     BUTTONS_NEXT,
+    RECOMMEND_NEXT,
     SearchPeople,
+    away_facts,
+    away_for_days,
+    events_around,
+    guest_busy,
+    guest_replies,
     is_typed_chat,
     kept_free,
     next_steps,
@@ -82,6 +89,8 @@ _CALENDAR_UNREADABLE_MESSAGE = (
 )
 # How far "the earliest available" time looks ahead when no window is given.
 _EARLIEST_SEARCH_DAYS = 7
+# How far ahead the owner's own meetings help explain why a time is good.
+_SOON = timedelta(hours=36)
 _TRANSIENT_CALENDAR_REASONS = frozenset(
     {"calendar_unavailable", "calendar_timeout", "calendar_rate_limited"}
 )
@@ -1088,6 +1097,17 @@ def _unread_accounts_note(unread: list[tuple[str, str | None]]) -> str:
     return " ".join([*parts, "Say so, and never call the whole schedule free or empty."])
 
 
+_LISTED_FIELDS = ("title", "start", "end", "status")
+# Also what decides whether the owner is expected there, and who answered the invitation.
+_DAY_FIELDS = (
+    *_LISTED_FIELDS,
+    "transparency",
+    "event_type",
+    "self_response_status",
+    "attendees",
+)
+
+
 async def _events_across_accounts(
     tool_context: ToolContext,
     user_id: str,
@@ -1097,6 +1117,7 @@ async def _events_across_accounts(
     end_at: str,
     query: str | None,
     limit: int,
+    fields: tuple[str, ...] = _LISTED_FIELDS,
 ) -> dict[str, Any]:
     accounts = await _read_accounts(service, user_id)
 
@@ -1150,7 +1171,11 @@ async def _events_across_accounts(
             "account_id": account_id,
             "status": "partial" if page.get("truncated") else "checked",
             "events": [
-                {field: event.get(field) for field in ("title", "start", "end", "status")}
+                {
+                    **{field: event.get(field) for field in fields},
+                    # Who accepted or declined, which the event's own page is not needed for.
+                    **({"guest_replies": replies} if (replies := guest_replies(event)) else {}),
+                }
                 for event in page.get("events", [])
             ],
         }
@@ -1230,6 +1255,30 @@ async def _events_across_accounts(
         **({"coverage_note": _unread_accounts_note(unread)} if unread else {}),
         "note": "To change a meeting, list its account or select it in Schedule.",
     }
+
+
+async def day_events(tool_context: ToolContext, start_at: str, end_at: str) -> dict[str, Any]:
+    """Every connected calendar's events for a day brief, under the admission of any read."""
+    from hushh_mcp.one_adk.pod_connector_tools import calendar_reads_via_door
+
+    if calendar_reads_via_door():
+        return await calendar_events(tool_context, start_at, end_at)
+
+    async def read_all(user_id: str, service: Any, _account: str) -> dict[str, Any]:
+        return await _events_across_accounts(
+            tool_context,
+            user_id,
+            service,
+            start_at=start_at,
+            end_at=end_at,
+            query=None,
+            limit=100,
+            fields=_DAY_FIELDS,
+        )
+
+    return await _run_calendar_read(
+        tool_context, read_all, owner_local_only=True, account_id="default"
+    )
 
 
 async def calendar_events(
@@ -1863,6 +1912,30 @@ def _opening_window(
     return start, end
 
 
+async def _events_soon(
+    service: Any, user_id: str, start: str, end: str, binding: tuple[str, ...] | None
+) -> list[dict[str, Any]]:
+    """What is on in the first day and a half, or nothing: a time is still worth offering."""
+    from hushh_mcp.services.calendar_opening_selection import next_minute
+
+    begin = max(instant(start), next_minute())
+    until = min(instant(end), begin + _SOON)
+    if until <= begin:
+        return []
+    try:
+        page = await service.list_events(
+            user_id=user_id,
+            start_at=begin.isoformat(),
+            end_at=until.isoformat(),
+            max_results=25,
+            **({"expected_binding": binding} if binding else {}),
+        )
+        return [event for event in page.get("events") or () if isinstance(event, dict)]
+    except Exception as exc:  # noqa: BLE001 - a reason beside the times never costs the times
+        logger.info("calendar_free_slots.events_soon unavailable error=%s", type(exc).__name__)
+        return []
+
+
 async def calendar_free_slots(
     tool_context: ToolContext,
     start_at: str = "",
@@ -1929,10 +2002,13 @@ async def calendar_free_slots(
         """The same people, held times and buttons, wherever the calendar was read."""
         shown: list[dict[str, Any]] = []
         if entries:
+            away = away_for_days(entries)
             shown, facts = shown_attendees(
                 _project_attendee_availability_local(entries, zone), people
             )
             response.update(facts)
+            if away:
+                response["away_for_days"] = away_facts(away, people, zone)
         openings = response.get("openings") or []
         if their_time_zone and openings:
             theirs = ZoneInfo(normalize_time_zone(their_time_zone))
@@ -1946,11 +2022,12 @@ async def calendar_free_slots(
             response["kept_free"] = kept_free(held, zone)
         if people.question is not None:
             response.update(people.question)
+        guide = [response.get("next_step"), RECOMMEND_NEXT if openings else None]
         if is_typed_chat(tool_context) and (steps := next_steps(openings, people, shown, zone)):
             response["next_steps"] = steps
-            response["next_step"] = " ".join(
-                part for part in (response.get("next_step"), BUTTONS_NEXT) if part
-            )
+            guide.append(BUTTONS_NEXT)
+        if any(guide):
+            response["next_step"] = " ".join(part for part in guide if part)
         return response
 
     async def _call(user_id: str, service: Any, account_id: str) -> dict[str, Any]:
@@ -1960,6 +2037,12 @@ async def calendar_free_slots(
         before, people = await asyncio.gather(_read_binding(service, user_id), _people())
         effective_tz = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
         start, end = _opening_window(start_at, end_at, tool_context, time_zone)
+        # Read beside the search, so it adds no wait. Without a guest it would explain nothing.
+        soon = (
+            asyncio.create_task(_events_soon(service, user_id, start, end, before))
+            if attendee_names or attendee_emails
+            else None
+        )
         held, spread = _search(people, start, end, effective_tz)
         include_calendars = not owner_cloud_agent() or await service.connections.has_service_scope(
             user_id=user_id, service="calendar", scope=CALENDAR_LIST_READ_SCOPE
@@ -1970,7 +2053,7 @@ async def calendar_free_slots(
         if people.emails:
             from hushh_mcp.services.pod_data_door import read_attendee_freebusy
 
-            attendee_entries, attendee_busy = await read_attendee_freebusy(
+            attendee_entries, _ = await read_attendee_freebusy(
                 service,
                 user_id=user_id,
                 start_at=start,
@@ -1978,7 +2061,7 @@ async def calendar_free_slots(
                 emails=people.emails,
                 expected_binding=before,
             )
-            extra_busy = [*extra_busy, *attendee_busy]
+            extra_busy = [*extra_busy, *guest_busy(attendee_entries)]
         result = await service.find_openings(
             user_id=user_id,
             start_at=start,
@@ -2070,6 +2153,11 @@ async def calendar_free_slots(
             response["blocking_events"] = blocking_events
             if conflicts_summary:
                 response["conflicts_summary"] = conflicts_summary
+        if soon and (around := events_around(await soon, people, effective_tz)):
+            from hushh_mcp.one_adk.contacts_tool import mailbox_hint
+            from hushh_mcp.one_adk.person_history import without_raw_addresses
+
+            response["owner_events_soon"] = without_raw_addresses(around, instead=mailbox_hint)
         if not include_calendars:
             response["calendar_list_note"] = (
                 "Checked your primary calendar because secondary calendar list access is not "
@@ -2142,13 +2230,11 @@ def _openings_from_busy(
     if not 5 <= duration_minutes <= 720 or not 1 <= limit <= 20:
         raise GoogleConnectionError("Choose a valid length and number of times", status_code=422)
     start, end = instant(window[0]), instant(window[1])
-    blocks = [
-        *busy,
-        *(block for one in attendees for block in one.get("busy") or ()),
-    ]
+    own = [(instant(block["start"]), instant(block["end"])) for block in busy]
     taken = GoogleCalendarService.merge_busy_intervals(
         [
-            *((instant(block["start"]), instant(block["end"])) for block in blocks),
+            *own,
+            *guest_busy(attendees),
             *(one for other in held if other.chosen for one in other.times),
         ],
         range_start=start,
@@ -2161,7 +2247,7 @@ def _openings_from_busy(
             limit,
             window_start=start,
             window_end=end,
-            spread=spread,
+            spread=replace(spread, own_busy=tuple(own)),
         )
     }
     options.pop("requested_start_free", None)

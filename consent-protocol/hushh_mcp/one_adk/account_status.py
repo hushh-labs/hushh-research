@@ -30,14 +30,12 @@ _WHEN_MISSING = (
     "line out and shows its Connect button, and only their tap connects it:\n"
     "[[connect: gmail | calendar]]"
 )
-# The guide itself is a skill, so every other message goes out without it. Named beside
-# the calendar read, both arrive in one step.
-_GUIDE_WITH_CALENDAR = (
-    "\n\nAsked how to help, any area: load skill 'how-to-help' + calendar_events."
-)
-# With no calendar there is nothing to read, so opening the skill would only add a wait to
+# One look reads every calendar, every mailbox and the tasks, and says how to answer from
+# them, so the guide itself is needed only for named areas or the full list.
+_GUIDE_WITH_A_DAY = "\n\nAsked how to help: read_my_day. An area or all: load skill 'how-to-help'."
+# With neither calendar nor mail there is nothing to read, so a tool would only add a wait to
 # what is often a new owner's first question.
-_GUIDE_WITHOUT_CALENDAR = (
+_GUIDE_WITHOUT_A_DAY = (
     "\n\nAsked how to help: never list features. If they name areas, answer only those, one plain "
     "sentence each, in words like 'let someone you choose see where you are for an hour', never "
     "pins or Circles, and end with the connect line for the missing accounts, no next steps line. "
@@ -60,10 +58,9 @@ def missing_accounts(state: Any) -> list[str]:
 
 
 def where_to_start(state: Any) -> str:
-    """How One answers "How can you help me?", by whether it has a calendar to read."""
-    return (
-        _GUIDE_WITHOUT_CALENDAR if "calendar" in missing_accounts(state) else _GUIDE_WITH_CALENDAR
-    )
+    """How One answers "How can you help me?", by whether it has a day to read."""
+    nothing_to_read = {"calendar", "gmail"} <= set(missing_accounts(state))
+    return _GUIDE_WITHOUT_A_DAY if nothing_to_read else _GUIDE_WITH_A_DAY
 
 
 def account_status_instruction(state: Any) -> str:

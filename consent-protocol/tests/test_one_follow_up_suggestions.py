@@ -274,6 +274,11 @@ def test_a_step_can_say_more_than_its_button_and_never_carries_an_address():
         "suggestions": ["Thu 4:00 PM", "Show later times"],
         "nextActions": steps,
     }
+    # A fourth step travels apart: an older app shows no buttons for a longer list.
+    four = [_step(f"Reply to person {n}") for n in range(1, 6)]
+    shown = shown_next_steps({"status": "shown", "nextActions": four})
+    assert (shown["nextActions"], shown["moreActions"]) == (four[:3], four[3:4])
+    assert shown_next_steps(shown) == shown and len(shown["suggestions"]) == 3
     # One step alone, or a result the tool refused, shows nothing.
     assert shown_next_steps({"status": "shown", "nextActions": steps[:1]}) is None
     assert shown_next_steps({"status": "ignored", "nextActions": steps}) is None
