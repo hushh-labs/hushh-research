@@ -1,3 +1,4 @@
+import { readOnlyReviewerBridge } from "@/lib/testing/native-test";
 import { Capacitor } from "@capacitor/core";
 import { resolveAppEnvironment, resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { isPrivateHostingMode } from "@/lib/one/owner-cloud";
@@ -244,7 +245,11 @@ const OWNER_POD_AGENT_ROUTES = new Set([
   "agent-chat/proposals/typed",
 ]);
 
-/** The only pod routes this app reaches directly. */
+/** Rewrite only validated operations. The prefixed routes are never caller-selectable. */
+const REVIEWER_GOOGLE_READS = new Set([
+  "calendar/events", "calendar/schedule/today", "calendar/schedule/availability",
+  "gmail/followups/account", "gmail/followups/inbox",
+]);
 const FIRST_TOOL_REPLAY = "first-tool-replay";
 
 export function isOwnerPodRoute(route: string): boolean {
@@ -307,6 +312,18 @@ export async function ownerPodRequest(
   const uid = admittedOwner.ownerId;
   if (expectedUserId && expectedUserId !== uid)
     throw new Error("POD_OWNER_CHANGED");
+  const bridge = readOnlyReviewerBridge();
+  if (bridge && REVIEWER_GOOGLE_READS.has(route)) {
+    if (path !== route || init.method !== "POST" || bridge.expectedUserId !== admittedOwner.firebaseUid ||
+        typeof init.body !== "string") throw new Error("POD_APP_ROUTE_REFUSED");
+    const { sendReviewerGoogleRead } = await import("./pod-reviewer-google-read");
+    return sendReviewerGoogleRead(admittedOwner, bridge, route, init.body, init.signal, ports, expectedHushhId, () => {
+      refuseCancelled();
+      refuseRetiredOwner(ports.isCurrent);
+      if (!podOwnerIsCurrent(admittedOwner) || !isVaultSessionEpochCurrent(vaultEpoch))
+        throw new Error("POD_OWNER_CHANGED");
+    });
+  }
   const ownerPod = await import("./owner-pod-endpoint");
   const transport = await ports.transport();
   const chatTurn =

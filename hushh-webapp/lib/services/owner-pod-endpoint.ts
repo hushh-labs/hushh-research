@@ -243,8 +243,7 @@ async function ensureAppEnrollmentUnlocked(
  * Read the hub's signed endpoint record. A new endpoint is committed only after
  * the pod accepts this app's owner-bound session on that exact address.
  */
-async function refreshEndpointFromHubUnlocked(
-  userId: string,
+async function signedHubEndpoint(
   transport: OwnerPodTransport,
 ): Promise<PinnedEndpoint> {
   const response = await transport.hub("/api/one/personal-agent/endpoint", {
@@ -293,6 +292,34 @@ async function refreshEndpointFromHubUnlocked(
   ) {
     throw new OwnerPodError("ENDPOINT_MALFORMED");
   }
+  return candidate;
+}
+
+// Rehearsal reads must never call admission, renewal or pin replacement. Verify
+// the current owner Hub record, then compare it to the already admitted pair.
+export async function reviewerReadConnection(
+  userId: string,
+  transport: OwnerPodTransport,
+): Promise<OwnerPodConnection> {
+  const current = await signedHubEndpoint(transport);
+  const { endpoint, session } = await readPin(userId);
+  const now = (transport.now ?? Date.now)();
+  if (!endpoint || endpoint.url !== current.url || endpoint.hushhId !== current.hushhId ||
+      endpoint.environment !== current.environment || endpoint.podKeyId !== current.podKeyId ||
+      endpoint.endpointVersion !== current.endpointVersion || new URL(current.url).port ||
+      !session?.session?.startsWith(POD_SESSION_PREFIX) || session.role !== "app" ||
+      !Array.isArray(session.scopes) || !session.scopes.includes("pkm.read") ||
+      !Number.isSafeInteger(session.expiresAt) || !session.grantExpiresAt ||
+      session.expiresAt > session.grantExpiresAt || session.expiresAt - now <= SESSION_USABLE_MARGIN_MS)
+    throw new OwnerPodError("POD_REVIEWER_READ_UNAVAILABLE");
+  return { endpoint, session };
+}
+
+async function refreshEndpointFromHubUnlocked(
+  userId: string,
+  transport: OwnerPodTransport,
+): Promise<PinnedEndpoint> {
+  const candidate = await signedHubEndpoint(transport);
   const pin = await readPin(userId);
   const current = pin.endpoint;
   if (current) {

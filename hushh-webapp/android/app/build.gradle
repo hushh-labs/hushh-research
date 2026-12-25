@@ -28,8 +28,8 @@ android {
         applicationId "com.hussh.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 261200100
-        versionName "26.12.10"
+        versionCode 261200110
+        versionName "26.12.11"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // Instrumentation runs against debug unless a lane asks otherwise:
         // the render-performance truth lane passes -PhushhTestBuildType=perf.

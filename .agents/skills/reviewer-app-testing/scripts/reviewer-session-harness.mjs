@@ -3,7 +3,7 @@ import { createReviewerBootstrap } from "./reviewer-session-bootstrap.mjs";
 export { installReviewerBridge } from "./reviewer-session-bootstrap.mjs";
 import { createReviewerArrival } from "./reviewer-session-arrival.mjs";
 import { createExistingReviewerAttachment } from "./reviewer-session-attachment.mjs";
-import { admitPrivateReviewerRequest, requireBoundedConnectorAdmission } from "./reviewer-private-request-admission.mjs";
+import { admitPrivateReviewerRequest, describeBlockedRequest, requireBoundedConnectorAdmission } from "./reviewer-private-request-admission.mjs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -78,7 +78,7 @@ function requestPathname(request) {
 }
 
 export async function installReadOnlyMutationGuard(context, {
-  appOrigin,
+  appOrigin, currentReviewerPage = null, reviewerUid = null,
   allowMemoryPreparation = false,
   admitOwnerPodMemoryPreparation = null,
   admitOwnerPodConnectorOperation = null,
@@ -163,7 +163,7 @@ export async function installReadOnlyMutationGuard(context, {
       PREPARATION_SAFE_BOOTSTRAP_POST_PATHS.has(pathname) &&
       new URL(request.url()).origin === appOrigin;
     // The exact private paths remain behind signed-endpoint and owner admission.
-    if (await admitPrivateReviewerRequest(request, { appOrigin, allowMemoryPreparation,
+    if (await admitPrivateReviewerRequest(request, { appOrigin, currentReviewerPage, reviewerUid, allowMemoryPreparation,
       admitOwnerPodMemoryPreparation, admitOwnerPodConnectorOperation })) {
       await route.continue();
       return;
@@ -215,7 +215,7 @@ export async function installReadOnlyMutationGuard(context, {
       } catch { /* Provider admission fails closed without request diagnostics. */ }
     }
 
-    blockedMutations.push(`${method} ${pathname || "(unknown path)"}`);
+    blockedMutations.push(describeBlockedRequest(method, pathname));
     await route.fulfill({
       status: 409,
       contentType: "application/json",
@@ -493,7 +493,7 @@ export async function createReviewerSessionHarness({
       page.setDefaultTimeout(attemptTimeoutMs);
       page.setDefaultNavigationTimeout(attemptTimeoutMs);
       try {
-        const readOnlyGuard = await installReadOnlyMutationGuard(context, { appOrigin: normalizedOrigin, allowMemoryPreparation, admitOwnerPodMemoryPreparation, admitOwnerPodConnectorOperation, admitMutation, admitProviderOAuth, reviewerAuthMode });
+        const readOnlyGuard = await installReadOnlyMutationGuard(context, { appOrigin: normalizedOrigin, currentReviewerPage: () => page, reviewerUid, allowMemoryPreparation, admitOwnerPodMemoryPreparation, admitOwnerPodConnectorOperation, admitMutation, admitProviderOAuth, reviewerAuthMode });
         const capture = attachMemoryOnlyCapture(page);
         await installBridge(page, { includePassphrase: requireVaultUnlocked });
         await configurePage?.(page);
@@ -531,7 +531,7 @@ export async function createReviewerSessionHarness({
     const challengeTimeoutMs = Math.min(timeoutMs, operatorIssued ? 180_000 : 60_000);
     page.setDefaultTimeout(challengeTimeoutMs);
     page.setDefaultNavigationTimeout(challengeTimeoutMs);
-    const readOnlyGuard = await installReadOnlyMutationGuard(context, { appOrigin: normalizedOrigin, allowMemoryPreparation, admitOwnerPodMemoryPreparation, admitOwnerPodConnectorOperation, admitMutation, admitProviderOAuth, reviewerAuthMode });
+    const readOnlyGuard = await installReadOnlyMutationGuard(context, { appOrigin: normalizedOrigin, currentReviewerPage: () => page, reviewerUid, allowMemoryPreparation, admitOwnerPodMemoryPreparation, admitOwnerPodConnectorOperation, admitMutation, admitProviderOAuth, reviewerAuthMode });
     const capture = attachMemoryOnlyCapture(page);
     try {
       // Authenticate the canonical reviewer through the test bridge, but do

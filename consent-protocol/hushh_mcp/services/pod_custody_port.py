@@ -780,6 +780,21 @@ def cacheable_custody_identity(port: KeyCustodyPort) -> Optional[str]:
     return digest.hexdigest()
 
 
+def existing_log_key() -> bytes:
+    """Read a local key without unwrapping or provisioning remote custody."""
+    port = resolve_key_custody_port()
+    if isinstance(port, EnvLogKeyCustodyAdapter):
+        return port.resolve_log_key()
+    identity = cacheable_custody_identity(port)
+    with _log_key_guard:
+        cached = _log_key_cache.get(identity) if identity is not None else None
+    if cached is None:
+        from hushh_mcp.services.byoc_key_custody import ByocKeyCustodyError
+
+        raise ByocKeyCustodyError("Pod log key is not loaded")
+    return cached
+
+
 def resolve_cached_log_key(port: KeyCustodyPort) -> bytes:
     """``port.resolve_log_key()``, unwrapped at most once per custody identity."""
     identity = cacheable_custody_identity(port)

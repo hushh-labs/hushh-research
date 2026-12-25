@@ -235,18 +235,48 @@ function extractLeafFromCandidateCard(
   }
 }
 
+/** The preparation service returns at most this many cards per request, however
+ * many claims it receives (`_MAX_PREVIEW_CARDS` in `pkm_agent_lab_service.py`). */
+export const WIKI_CLAIMS_PER_PREPARATION = 8;
+
+export type PreparedWikiClaims = {
+  mappings: ClassifiedWikiClaimMapping[];
+  /** Claims no usable card speaks for. A decision only when `complete` and not `split`. */
+  unplaced: string[];
+  /** False when any stage failed, so silence about a claim means nothing. */
+  complete: boolean;
+  /** The service saw more candidates than it returned. Ask again with fewer claims. */
+  split: boolean;
+};
+
 export async function classifyWikiClaimsForPkm(
   access: SharedFilesAccess,
   statements: readonly string[],
   signal?: AbortSignal,
   options?: { requirePreparation: boolean },
 ): Promise<ClassifiedWikiClaimMapping[]> {
+  const mappings: ClassifiedWikiClaimMapping[] = [];
+  const bounded = statements.map((s) => s.trim()).filter(Boolean).slice(0, 24);
+  for (let start = 0; start < bounded.length; start += WIKI_CLAIMS_PER_PREPARATION) {
+    const batch = bounded.slice(start, start + WIKI_CLAIMS_PER_PREPARATION);
+    mappings.push(...(await prepareWikiClaimsForPkm(access, batch, signal, options)).mappings);
+  }
+  return mappings;
+}
+
+export async function prepareWikiClaimsForPkm(
+  access: SharedFilesAccess,
+  statements: readonly string[],
+  signal?: AbortSignal,
+  options?: { requirePreparation: boolean },
+): Promise<PreparedWikiClaims> {
   access.check();
   const boundedStatements = statements
     .map((s) => s.trim())
     .filter((s) => s.length > 0)
-    .slice(0, 24);
-  if (boundedStatements.length === 0) return [];
+    .slice(0, WIKI_CLAIMS_PER_PREPARATION);
+  const nothing: PreparedWikiClaims = { mappings: [], unplaced: [], complete: false, split: false };
+  if (boundedStatements.length === 0) return nothing;
 
   let currentDomains: string[] = [];
   const currentManifests: unknown[] = [];
@@ -278,6 +308,8 @@ export async function classifyWikiClaimsForPkm(
 
   access.check();
   let cards: AgentPkmPreviewCard[] = [];
+  let complete = false;
+  let split = false;
   try {
     const prepared = await requestPkmMemoryPreparation({
       userId: access.owner,
@@ -300,10 +332,27 @@ export async function classifyWikiClaimsForPkm(
     cards = Array.isArray(prepared.payload.preview_cards)
       ? prepared.payload.preview_cards
       : [];
+    const { preview_cards, used_fallback, error, validation_hints: hints = [] } = prepared.payload;
+    complete = Array.isArray(preview_cards) && !used_fallback && !error && !cards.some(isDegradedPreviewCard) &&
+      !hints.includes("preview_generation_failed") && !hints.includes("segment_quote_unmatched");
+    split = hints.includes("split_recommended");
   } catch (error) {
     if (options?.requirePreparation) throw error;
-    return [];
+    return nothing;
   }
+
+  const normalizeMatchText = (raw: string): string =>
+    raw
+      .trim()
+      .replace(/^[-*•]\s+/, "")
+      .replace(/[.!?]+$/, "")
+      .toLowerCase();
+  const speaksFor = (card: AgentPkmPreviewCard, statement: string): boolean => {
+    const quote = normalizeMatchText(String(card.source_quote || card.source_text || ""));
+    const lower = normalizeMatchText(statement);
+    return Boolean(quote) && (lower.includes(quote) || quote.includes(lower));
+  };
+  const usable: AgentPkmPreviewCard[] = [];
 
   const out: ClassifiedWikiClaimMapping[] = [];
   for (const card of cards) {
@@ -321,21 +370,8 @@ export async function classifyWikiClaimsForPkm(
       continue;
     }
 
-    const normalizeMatchText = (raw: string): string =>
-      raw
-        .trim()
-        .replace(/^[-*•]\s+/, "")
-        .replace(/[.!?]+$/, "")
-        .toLowerCase();
-
     const matchedStatement =
-      boundedStatements.find((stmt) => {
-        const quote = normalizeMatchText(
-          String(card.source_quote || card.source_text || ""),
-        );
-        const lower = normalizeMatchText(stmt);
-        return Boolean(quote) && (lower.includes(quote) || quote.includes(lower));
-      }) ??
+      boundedStatements.find((stmt) => speaksFor(card, stmt)) ??
       String(card.source_text || "").trim();
     if (!matchedStatement) continue;
 
@@ -366,6 +402,7 @@ export async function classifyWikiClaimsForPkm(
         }
       : undefined;
 
+    usable.push(card);
     out.push({
       statement: matchedStatement,
       fingerprint: fp,
@@ -377,7 +414,10 @@ export async function classifyWikiClaimsForPkm(
       sharingImpact,
     });
   }
-  return out;
+  return {
+    mappings: out, complete, split,
+    unplaced: boundedStatements.filter((stmt) => !usable.some((card) => speaksFor(card, stmt))),
+  };
 }
 
 export async function inspectPkmConflictsForProjection(

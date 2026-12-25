@@ -123,6 +123,7 @@ class BackgroundRoute:
 #                   asks POST /api/one/pod/wake, the explicit door, before reading again
 #   followups/brief lib/services/mail-followups-service.ts, same explicit-wake reader; it
 #                   streams without a heartbeat, so it keeps the stream deadline
+#   read-only       Google queries use cached credentials on an already-running pod
 BACKGROUND_ROUTES: tuple[BackgroundRoute, ...] = (
     BackgroundRoute("GET", re.compile(r"api/one/pod/live/readiness"), BACKGROUND_READ_TIMEOUT_S),
     BackgroundRoute("GET", re.compile(r"api/one/pod/goals-plan"), BACKGROUND_READ_TIMEOUT_S),
@@ -132,6 +133,16 @@ BACKGROUND_ROUTES: tuple[BackgroundRoute, ...] = (
         BACKGROUND_READ_TIMEOUT_S,
     ),
     BackgroundRoute("POST", re.compile(r"api/one/pod/gmail/followups/brief"), None),
+    BackgroundRoute(
+        "POST",
+        re.compile(r"api/one/pod/read-only/calendar/(?:events|schedule/(?:today|availability))"),
+        BACKGROUND_READ_TIMEOUT_S,
+    ),
+    BackgroundRoute(
+        "POST",
+        re.compile(r"api/one/pod/read-only/gmail/followups/(?:account|inbox)"),
+        BACKGROUND_READ_TIMEOUT_S,
+    ),
 )
 
 

@@ -577,3 +577,41 @@ def test_calendar_rejects_owner_selection_and_unbounded_or_naive_windows(owner_a
     response = request(owner_app, CALENDAR, json=window)
     assert response.status_code == 422
     assert owner_app.google.requests == []
+
+
+def test_read_only_events_require_owner_and_warm_local_grant(owner_app, monkeypatch):
+    from hushh_mcp.services import pod_connector_credentials as store
+    from hushh_mcp.services import pod_connector_tokens as tokens
+
+    path = "/api/one/pod/read-only/calendar/events"
+    headers = {"Authorization": "Bearer owner-fixture"}
+    source = tokens.PodGoogleTokenSource(clock=lambda: 100)
+    refresh = AsyncMock(side_effect=AssertionError("must not renew"))
+    monkeypatch.setattr(source, "_refresh", refresh)
+    monkeypatch.setattr(tokens, "_SOURCE", source)
+    broker = Mock(side_effect=AssertionError("must not broker"))
+    monkeypatch.setattr(store, "_hub_bridged_credential", broker)
+    assert owner_app.client.post(path, json=WINDOW).status_code in {401, 403}
+    assert owner_app.client.post(path, headers=headers, json=WINDOW).status_code == 503
+    assert owner_app.google.requests == []
+    held = store.active_connector_account("calendar", "")
+    scopes = tokens.required_scopes("calendar", "read", held.granted_scopes)
+    source._cache["calendar", scopes] = (held.credential_id, held.generation, "warm", 500)
+    owner_app.google.on(
+        "GET", f"{h.CALENDAR}/calendars/primary/events", {"items": [calendar_event()]}
+    )
+    response = owner_app.client.post(path, headers=headers, json=WINDOW)
+    assert response.status_code == 200, response.text
+    assert len(response.json()["events"]) == 1
+    events_url = f"{h.CALENDAR}/calendars/primary/events"
+    owner_app.google.on("GET", events_url, {"error": {}}, status=401)
+    assert owner_app.client.post(path, headers=headers, json=WINDOW).status_code == 409
+    assert source.cached_read(held, "read") == "warm"
+    assert store.active_connector_account("calendar", "") == held
+    owner_app.state["owner"] = "different"
+    assert owner_app.client.post(path, headers=headers, json=WINDOW).status_code == 403
+    owner_app.state["owner"] = h.OWNER_UID
+    store.set_active_connector_credentials({})
+    assert owner_app.client.post(path, headers=headers, json=WINDOW).status_code == 409
+    broker.assert_not_called()
+    refresh.assert_not_called()

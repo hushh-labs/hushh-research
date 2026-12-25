@@ -1205,10 +1205,14 @@ async def ensure_window(
     return saved
 
 
-def resolve_store(owner: str, *, require_durable: bool = False) -> VolatileStore | SealedStore:
+def resolve_store(
+    owner: str, *, require_durable: bool = False, session_only: bool = False
+) -> VolatileStore | SealedStore:
     """The owner's durable store when this pod has a log, else this runtime's memory."""
     hushh_id = (os.environ.get("HUSSH_ID") or "").strip()
     if not hushh_id:
+        if session_only:
+            raise RuntimeError("MAIL_SYNC_STORE_UNAVAILABLE")
         return _volatile
     try:
         from hushh_mcp.services.pod_memory_service import _resolve_log
@@ -1216,13 +1220,13 @@ def resolve_store(owner: str, *, require_durable: bool = False) -> VolatileStore
 
         authority = active_session_authority()
         log = getattr(getattr(authority, "_store", None), "_log", None)
-        if log is None or getattr(log, "_owner_id", None) != hushh_id:
+        if not session_only and (log is None or getattr(log, "_owner_id", None) != hushh_id):
             log = _resolve_log()
         if log is not None and getattr(log, "_owner_id", None) == hushh_id:
             return SealedStore(log, owner=owner, hushh_id=hushh_id)
     except Exception:
         _logger.warning("pod.mail_sync_store_unavailable")
-    if require_durable:
+    if require_durable or session_only:
         raise RuntimeError("MAIL_SYNC_STORE_UNAVAILABLE")
     return _volatile
 

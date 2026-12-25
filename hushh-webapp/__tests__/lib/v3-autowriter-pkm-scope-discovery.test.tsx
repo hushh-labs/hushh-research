@@ -156,7 +156,8 @@ describe("paged Wiki scope projection", () => {
       previousMarkdown: documentWith("- Old fact"),
       markdown: documentWith(`- Old fact\n${extra}\n- ${statement}`), changedPages: ["memory"],
     });
-    expect(ApiService.apiFetch).toHaveBeenCalledTimes(2);
+    // 25 new facts, 8 per request: the service answers for no more than that.
+    expect(ApiService.apiFetch).toHaveBeenCalledTimes(4);
     expect(data.preferences.seat).toBe("Window");
   });
 });
