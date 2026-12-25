@@ -4785,7 +4785,7 @@ export class ApiService {
       if (!isCurrentOwner()) return { enabled, revocationPending: true };
       try {
         // Admit the app before withdrawing from a new browser.
-        if (!await ownerPod.loadPinnedEndpoint(uid)) await ownerPod.refreshEndpointFromHub(uid, transport);
+        if (!await ownerPod.loadPinnedEndpoint(uid)) await ownerPod.refreshEndpointFromHub(uid, transport, "if-missing");
         if (!isCurrentOwner()) return { enabled, revocationPending: true };
         const connection = await ownerPod.currentPodConnection(uid, transport);
         if (!isCurrentOwner() || connection.endpoint.hushhId !== status.hushhId) {
@@ -5009,7 +5009,7 @@ export class ApiService {
     current();
     let connection: Awaited<ReturnType<typeof ownerPod.currentPodConnection>>;
     if (!pin) {
-      await ownerPod.refreshEndpointFromHub(uid, transport);
+      await ownerPod.refreshEndpointFromHub(uid, transport, "if-missing");
       current();
       connection = await ownerPod.currentPodConnection(uid, transport);
     } else {
@@ -5177,7 +5177,7 @@ export class ApiService {
       if (hosting.hushhId !== hushhId) throw new Error("POD_DIRECT_UNAVAILABLE:OWNER_MISMATCH");
       const transport = await ApiService.ownerPodTransport();
       try {
-        pin = await ownerPod.refreshEndpointFromHub(uid, transport);
+        pin = await ownerPod.refreshEndpointFromHub(uid, transport, "if-missing");
       } catch (error) {
         const unavailable = error instanceof ownerPod.OwnerPodError &&
           ["ENDPOINT_UNAVAILABLE:404", "ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY"].includes(error.code);
