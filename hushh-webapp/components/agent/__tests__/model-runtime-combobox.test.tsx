@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Hussh
 
 import type { ComponentProps } from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
+import { createPuppyModelMenu, type PuppyModelOffer } from "@/lib/agent/puppy-model-menu";
 import type { ModelPreference } from "@/lib/services/model-preference-service";
 
 const preference: ModelPreference = {
@@ -73,8 +74,8 @@ it("opens pairing from the mobile sheet without changing the cloud model", async
   }));
   const { menu, list, onSurfaceChange, onModelChange } = await openPicker();
   expect(list.closest('[data-slot="sheet-content"]')).toBeInTheDocument();
-  const puppy = menu.getByRole("option", { name: /Puppy One/ });
-  expect(puppy).toHaveTextContent("Pair device");
+  const puppy = menu.getByRole("option", { name: /Connect your Puppy/ });
+  expect(puppy).toHaveTextContent("Not paired");
   fireEvent.click(puppy);
   expect(onSurfaceChange).toHaveBeenCalledExactlyOnceWith("puppy");
   expect(onModelChange).not.toHaveBeenCalled();
@@ -127,7 +128,119 @@ it("moves focus through options without committing until activation", async () =
   fireEvent.keyDown(helium, { key: "ArrowDown" });
   expect(hydrogen).toHaveFocus();
   fireEvent.keyDown(hydrogen, { key: "End" });
-  expect(menu.getByRole("option", { name: /Puppy One/ })).toHaveFocus();
+  expect(menu.getByRole("option", { name: /Connect your Puppy/ })).toHaveFocus();
   expect(onSurfaceChange).not.toHaveBeenCalled();
   expect(onModelChange).not.toHaveBeenCalled();
+});
+
+const cloud = (count: number): ModelPreference => ({
+  ...preference,
+  choices: Array.from({ length: count }, (_, index) => ({
+    model_id: index ? `cloud-${index}` : "gemini-helium", label: index ? `Cloud model ${index}` : "Gemini Helium",
+    is_default: !index, is_active: !index,
+  })),
+});
+
+it("keeps a short list without a search below five options", async () => {
+  await openPicker({ preference: cloud(3) });
+  expect(screen.getAllByRole("option")).toHaveLength(4);
+  expect(screen.queryByRole("searchbox")).toBeNull();
+});
+
+it("searches from five options, counting Puppy One, and starts in the search with a mouse", async () => {
+  const { menu, onModelChange } = await openPicker({ preference: cloud(4) });
+  const search = screen.getByRole("searchbox", { name: "Search models" });
+  await waitFor(() => expect(search).toHaveFocus());
+  fireEvent.change(search, { target: { value: "MODEL 2" } });
+  expect(menu.getAllByRole("option")).toHaveLength(1);
+  expect(screen.queryByRole("group", { name: "On-device" })).toBeNull();
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  expect(menu.getByRole("option", { name: /Cloud model 2/ })).toHaveFocus();
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(onModelChange).toHaveBeenCalledExactlyOnceWith("cloud-2");
+});
+
+it("finds Puppy One, says when nothing matches, and clears", async () => {
+  const { menu, onSurfaceChange } = await openPicker({ preference: cloud(5) });
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "zzz" } });
+  expect(menu.queryAllByRole("option")).toHaveLength(0);
+  expect(screen.getByText("No matches found")).toBeInTheDocument();
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(menu.getAllByRole("option")).toHaveLength(6);
+  fireEvent.change(search, { target: { value: "puppy" } });
+  expect(menu.getAllByRole("option")).toHaveLength(1);
+  expect(onSurfaceChange).not.toHaveBeenCalled();
+});
+
+it("leaves the keyboard down on touch until the search is tapped", async () => {
+  const realMatch = window.matchMedia;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    ...realMatch(query), matches: query === "(pointer: coarse)" || query === "(max-width: 639px)",
+  }));
+  const { menu } = await openPicker({ preference: cloud(5) });
+  await waitFor(() => expect(menu.getByRole("option", { name: /Gemini Helium/ })).toHaveFocus());
+  expect(screen.getByRole("searchbox")).not.toHaveFocus();
+});
+
+const linked = (offer: Partial<PuppyModelOffer> = {}) => {
+  const puppyModels = createPuppyModelMenu();
+  puppyModels.offer({}, { models: ["local/a", "local/b"], selected: "local/a", locked: false, loading: false, note: "", retry: null, ...offer });
+  return puppyModels;
+};
+
+it("lists the linked computer's models beside the cloud ones and picks one from One in a single tap", async () => {
+  const puppyModels = linked();
+  const { menu, trigger, onSurfaceChange, onModelChange } = await openPicker({ puppyState: "live", puppyModels });
+  expect(puppyModels.get().open).toBe(true);
+  expect(menu.getAllByRole("option").map((row) => row.textContent)).toEqual(
+    ["Gemini HeliumDefault", "Gemini 4 Hydrogen", "local/a", "local/b"]);
+  expect(menu.getAllByRole("option", { selected: true })).toHaveLength(1);
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  fireEvent.click(menu.getByRole("option", { name: "local/b" }));
+  expect(onSurfaceChange).toHaveBeenCalledExactlyOnceWith("puppy");
+  expect(onModelChange).not.toHaveBeenCalled();
+  expect(puppyModels.get()).toMatchObject({ open: false, picked: "local/b" });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
+it("searches cloud and local models together once they make five", async () => {
+  const { menu } = await openPicker({ puppyState: "live", puppyModels: linked({ models: ["local/a", "local/b", "local/c"] }) });
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "local/c" } });
+  expect(menu.getAllByRole("option")).toHaveLength(1);
+  expect(screen.queryByRole("group", { name: "Cloud" })).toBeNull();
+  fireEvent.change(search, { target: { value: "helium" } });
+  expect(screen.queryByRole("group", { name: "On-device" })).toBeNull();
+});
+
+it("keeps the running local model without a pick, and fixes it while an answer runs", async () => {
+  const puppyModels = linked();
+  const { menu } = await openPicker({ surface: "puppy", puppyState: "live", puppyModels });
+  const running = menu.getByRole("option", { name: "local/a" });
+  expect(running).toHaveAttribute("aria-selected", "true");
+  act(() => puppyModels.offer({}, { ...puppyModels.get().offer!, locked: true, note: "You can switch models after this answer." }));
+  expect(menu.getByRole("option", { name: "local/b" })).toBeDisabled();
+  expect(screen.getByRole("status")).toHaveTextContent("You can switch models after this answer.");
+  act(() => puppyModels.offer({}, { ...puppyModels.get().offer!, locked: false, note: "" }));
+  fireEvent.click(menu.getByRole("option", { name: "local/a" }));
+  expect(puppyModels.get().picked).toBeNull();
+});
+
+it("never lists models from a computer that is no longer paired", async () => {
+  const { menu } = await openPicker({ puppyState: "revoked", puppyModels: linked() });
+  expect(menu.queryByText("local/a")).toBeNull();
+  expect(menu.getByRole("option", { name: /Connect your Puppy/ })).toHaveTextContent("Not paired");
+});
+
+it("offers another try when the list could not be read, and forgets a pick on the way back to One", async () => {
+  const retry = vi.fn();
+  const puppyModels = linked({ models: [], note: "Could not read the models.", retry });
+  puppyModels.pick("local/b");
+  const { menu } = await openPicker({ surface: "puppy", puppyState: "quiet", puppyModels });
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(retry).toHaveBeenCalledOnce();
+  fireEvent.click(menu.getByRole("option", { name: /Gemini Helium/ }));
+  expect(puppyModels.get().picked).toBeNull();
 });

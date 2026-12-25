@@ -261,3 +261,8 @@
   --page-header-section-gap: 0px;
   margin-block-start: calc(4px - var(--top-fade-active, 22px));
 }
+/* A notice above Mail already fills that space. Sit 12px below it instead of sliding under it. */
+:global(.one-app-notification-banner:not(:empty)) ~ .workspaceClearance:global(.app-page-shell),
+:global(.one-app-notification-banner:not(:empty)) ~ * .workspaceClearance:global(.app-page-shell) {
+  margin-block-start: 10px;
+}
