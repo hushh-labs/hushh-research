@@ -3806,12 +3806,30 @@ describe("a chat turn never waits forever", () => {
         interrupted: false,
         detached: false,
       });
-      expect(onComplete).toHaveBeenCalledTimes(1);
+      // Shown as finished, but never reported as confirmed.
+      expect(onComplete).toHaveBeenCalledExactlyOnceWith({ conversationId: "thread-settled-eof", confirmed: false });
       expect(onError).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();
     }
   });
+
+  it.each([[true, false], [false, true]])(
+    "says whether the older connection was told the turn is done (closed early: %s)", async (endsEarly, confirmed) => {
+      mockTransport.emitEvents = (subscriber) => {
+        // The body ends here, before the transport's own closing events.
+        mockTransport.aborted = endsEarly;
+        subscriber.onTextMessageStartEvent?.({ event: { messageId: "a1" } });
+        subscriber.onTextMessageContentEvent?.({ event: { messageId: "a1", delta: "Settled answer." } });
+        subscriber.onTextMessageEndEvent?.({ event: { messageId: "a1" } });
+      };
+      const onComplete = vi.fn();
+      await streamAgentChat({
+        vaultKey: TEST_VAULT_KEY, userId: "user-1", message: "Summarize my day",
+        conversationId: "thread-older", vaultOwnerToken: "owner-token", handlers: { onComplete },
+      });
+      expect(onComplete).toHaveBeenCalledExactlyOnceWith({ conversationId: "thread-older", confirmed });
+    });
 
   it("completes cleanly when AG-UI stream hits EOF after TEXT_MESSAGE_END without RUN_FINISHED", async () => {
     const onError = vi.fn();
