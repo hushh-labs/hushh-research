@@ -58,6 +58,7 @@ import { liveFreshness } from "@/lib/one-location/freshness";
 import { isFixedLocationGrant } from "@/lib/one-location/notifications";
 import { readOneLocationControlState, updateOneLocationControlState } from "@/lib/one-location/location-control-state";
 import { LocationBus } from "@/lib/one-location/location-bus";
+import { readLocationWorkspaceMemory, writeLocationWorkspaceMemory } from "@/lib/one-location/location-workspace-memory";
 import { GOOGLE_MAPS_RENDERER_CONSENT_VERSION } from "@/lib/one-location/map-renderer-consent";
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
@@ -82,7 +83,22 @@ import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 
-const LiveMap = dynamic(() => import("@/components/one-location/live-map").then((module) => module.LiveMap));
+const LiveMap = dynamic(
+  () => import("@/components/one-location/live-map").then((module) => module.LiveMap),
+  {
+    loading: () => (
+      <div
+        role="status"
+        aria-label="Loading map preview"
+        className="flex h-52 w-full items-center justify-center rounded-xl bg-muted/40 text-xs text-muted-foreground"
+      >
+        <div className="flex items-center gap-2 rounded-full border border-border/60 bg-background/85 px-3 py-1.5 shadow-xs">
+          <span>Loading map...</span>
+        </div>
+      </div>
+    ),
+  },
+);
 const LocationChatSafety = dynamic(() => import("@/components/agent/location-chat-action/location-chat-safety").then((module) => module.LocationChatSafety), {
   loading: () => <p role="status">Preparing Save My Soul…</p>,
 });
@@ -200,7 +216,15 @@ async function capturePoint(
     : settings.precision === "approximate" || reducedAccuracy || (position.accuracyM ?? 0) >= 1000
       ? "approximate"
       : "precise";
-  return coarsenPoint(position, effectivePrecision);
+  const resolvedPoint = coarsenPoint(position, effectivePrecision);
+  if (settingsOwnerId) {
+    const workspace = readLocationWorkspaceMemory(settingsOwnerId);
+    writeLocationWorkspaceMemory(settingsOwnerId, {
+      ...workspace,
+      myLocationPoint: resolvedPoint,
+    });
+  }
+  return resolvedPoint;
 }
 
 function freshLocation(capturedAt: string) {
@@ -1852,11 +1876,19 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
                 : await resolveExplicitCompanionAskAudience(token, ownerId, askDraft, loadState);
             askTargetsToRequest = resolvedAsk.targets;
             if (resolvedAsk.unmatched.length > 0) {
-              const formattedUnmatched = resolvedAsk.unmatched.map(formatPersonDisplayCase);
-              const missingNames = formattedUnmatched.join(", ");
-              askNotes.push(
-                `Note: ${missingNames} ${formattedUnmatched.length === 1 ? "isn’t" : "aren’t"} in your connections yet, so no location request was sent to them.`,
+              const alreadyReportedUnmatched = new Set(
+                unmatchedRecipients.map((name) => name.trim().toLocaleLowerCase()),
               );
+              const askOnlyUnmatched = resolvedAsk.unmatched.filter(
+                (name) => !alreadyReportedUnmatched.has(name.trim().toLocaleLowerCase()),
+              );
+              if (askOnlyUnmatched.length > 0) {
+                const formattedUnmatched = askOnlyUnmatched.map(formatPersonDisplayCase);
+                const missingNames = formattedUnmatched.join(", ");
+                askNotes.push(
+                  `Note: ${missingNames} ${formattedUnmatched.length === 1 ? "isn’t" : "aren’t"} in your connections yet, so no location request was sent to them.`,
+                );
+              }
             }
           } else {
             const seenUserIds = new Set<string>();

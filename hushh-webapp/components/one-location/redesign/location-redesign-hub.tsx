@@ -783,7 +783,6 @@ export type LocationHubViewModel = {
   sosActive: boolean;
   sosDispatchStatus?: SosDispatchStatus;
   sosBusy: boolean;
-  sosStartedAtLabel: string | null;
   sosEmergency: EmergencyInfo | null;
   sosEmergencyStatus: EmergencyNumberLookupStatus;
   onResolveSosLocation: (options?: { allowPermissionPrompt?: boolean }) => void;

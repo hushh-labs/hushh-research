@@ -25,6 +25,7 @@ const service = vi.hoisted(() => ({
   storeEnvelope: vi.fn(),
   sendSosEmails: vi.fn(),
   revokeGrant: vi.fn(),
+  stopEmergencySos: vi.fn(),
 }));
 const publisher = vi.hoisted(() => ({ publishPointToGrants: vi.fn() }));
 const sharing = vi.hoisted(() => ({
@@ -44,9 +45,14 @@ const toast = vi.hoisted(() => ({
   info: vi.fn(),
   warning: vi.fn(),
 }));
+const auth = vi.hoisted(() => ({
+  userId: "user-1",
+  vaultOwnerToken: "owner-token",
+}));
 const resource = vi.hoisted(() => ({
   readPresentation: vi.fn(() => null),
   invalidate: vi.fn(),
+  write: vi.fn(),
   load: vi.fn(async (_uid: string, loader: () => Promise<unknown>) => loader()),
 }));
 
@@ -57,14 +63,14 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({
-    userId: "user-1",
-    user: { uid: "user-1" },
+    userId: auth.userId,
+    user: { uid: auth.userId },
     isAuthenticated: true,
     loading: false,
   }),
 }));
 vi.mock("@/lib/vault/vault-context", () => ({
-  useVault: () => ({ vaultOwnerToken: "owner-token", vaultKey: "vault-key" }),
+  useVault: () => ({ vaultOwnerToken: auth.vaultOwnerToken, vaultKey: "vault-key" }),
 }));
 vi.mock("@/lib/one-location/service", () => ({ OneLocationService: service }));
 vi.mock("@/lib/one-location/one-location-state-resource", () => ({
@@ -147,6 +153,8 @@ function stateWith(overrides: Record<string, unknown> = {}) {
 describe("SaveMySoul", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    auth.userId = "user-1";
+    auth.vaultOwnerToken = "owner-token";
     clearSosIncident();
     useVoiceSessionStore.getState().reset();
     // The server lists every grant this screen created: a state read after a
@@ -500,6 +508,220 @@ describe("SaveMySoul", () => {
     });
     await waitFor(() => expect(screen.queryByTestId("sos-active")).toBeNull());
     expect(screen.queryByTestId("sos-voice-state")).toBeNull();
+  });
+
+  const sosGrant = (id: string, shareKind = "sos") => ({
+    id,
+    recipientUserId: "user-2",
+    status: "active",
+    shareKind,
+  });
+  const ORDINARY = sosGrant("grant-ordinary", "share");
+  const STOPPED = "SMS alert stopped";
+  const UNCONFIRMED = "1 Save My Soul share could not be confirmed stopped. Try again.";
+
+  function recordIncident(...grantIds: string[]) {
+    saveSosIncident({
+      grantIds,
+      startedAt: new Date().toISOString(),
+      ownerUserId: "user-1",
+    });
+  }
+
+  async function renderAndStop() {
+    const view = render(<SaveMySoul />);
+    fireEvent.click(await screen.findByTestId("sos-stop"));
+    return view;
+  }
+
+  function switchAccount(view: ReturnType<typeof render>, userId: string) {
+    auth.userId = userId;
+    auth.vaultOwnerToken = `token-${userId}`;
+    view.rerender(<SaveMySoul />);
+  }
+
+  it.each([
+    {
+      name: "a share only the server knows about",
+      recorded: [],
+      live: [sosGrant("grant-server")],
+      revoked: ["grant-server"],
+      after: [],
+      toasted: ["success", STOPPED],
+      left: [],
+    },
+    {
+      name: "an SOS share while an ordinary share stays live",
+      recorded: ["grant-b"],
+      live: [sosGrant("grant-b"), ORDINARY],
+      revoked: ["grant-b"],
+      after: [ORDINARY],
+      toasted: ["success", STOPPED],
+      left: [],
+    },
+    {
+      name: "a share the server did not name but no longer lists",
+      recorded: ["grant-a", "grant-b"],
+      live: [],
+      revoked: ["grant-a"],
+      after: [],
+      cached: true,
+      toasted: ["success", STOPPED],
+      left: [],
+    },
+    {
+      name: "one of two shares, keeping the one still live",
+      recorded: ["grant-a", "grant-b"],
+      live: [sosGrant("grant-a"), sosGrant("grant-b"), ORDINARY],
+      revoked: ["grant-a"],
+      after: [sosGrant("grant-b"), ORDINARY],
+      cached: true,
+      toasted: ["warning", UNCONFIRMED],
+      left: ["grant-b"],
+    },
+    {
+      name: "nothing it can confirm when the state read fails",
+      recorded: ["grant-b"],
+      live: [sosGrant("grant-b")],
+      revoked: [],
+      after: null,
+      toasted: ["warning", UNCONFIRMED],
+      left: ["grant-b"],
+    },
+    {
+      name: "nothing when the request fails",
+      recorded: ["grant-live"],
+      live: [sosGrant("grant-live")],
+      revoked: null,
+      after: [sosGrant("grant-live")],
+      toasted: ["error", "Network error"],
+      left: ["grant-live"],
+    },
+  ])("emergency stop ends $name", async ({ recorded, live, revoked, after, cached, toasted, left }) => {
+    if (recorded.length) recordIncident(...recorded);
+    service.getState.mockResolvedValueOnce(stateWith({ ownerGrants: live }));
+    if (after) service.getState.mockResolvedValue(stateWith({ ownerGrants: after }));
+    else service.getState.mockRejectedValue(new Error("Offline"));
+    if (revoked) service.stopEmergencySos.mockResolvedValueOnce({ revokedGrantIds: revoked });
+    else service.stopEmergencySos.mockRejectedValueOnce(new Error("Network error"));
+
+    render(<SaveMySoul />);
+    const stop = await screen.findByTestId("sos-stop");
+    expect(loadSosIncident("user-1")?.grantIds ?? []).toEqual(recorded);
+    fireEvent.click(stop);
+
+    await waitFor(() =>
+      expect(
+        (["success", "warning", "error"] as const).flatMap((kind) =>
+          toast[kind].mock.calls.map(([message]) => [kind, message]),
+        ),
+      ).toEqual([toasted]),
+    );
+    expect(service.stopEmergencySos).toHaveBeenCalledExactlyOnceWith("owner-token");
+    expect(service.revokeGrant).not.toHaveBeenCalled();
+    expect(loadSosIncident("user-1")?.grantIds ?? []).toEqual(left);
+    expect(resource.write.mock.calls).toEqual(
+      cached ? [["user-1", expect.objectContaining({ ownerGrants: after })]] : [],
+    );
+  });
+
+  it("preserves a newer alert in storage when a late emergency-stop response finishes", async () => {
+    recordIncident("grant-alice");
+    const stopping = Promise.withResolvers<{ revokedGrantIds: string[] }>();
+    service.getState.mockResolvedValueOnce(stateWith({ ownerGrants: [sosGrant("grant-alice")] }));
+    service.getState.mockResolvedValue(stateWith({ ownerGrants: [sosGrant("grant-bob")] }));
+    service.stopEmergencySos.mockReturnValueOnce(stopping.promise);
+
+    await renderAndStop();
+    recordIncident("grant-alice", "grant-bob");
+    stopping.resolve({ revokedGrantIds: ["grant-alice"] });
+
+    await waitFor(() =>
+      expect(loadSosIncident("user-1")?.grantIds).toEqual(["grant-bob"]),
+    );
+    expect(screen.getByTestId("sos-stop")).toBeInTheDocument();
+    expect(toast.success.mock.calls).toEqual([
+      ["Stopped selected Save My Soul shares. Another emergency alert is still active."],
+    ]);
+  });
+
+  it("drops a stop result that lands after an A to B to A account switch", async () => {
+    recordIncident("grant-1", "grant-2");
+    const stopping = Promise.withResolvers<{ revokedGrantIds: string[] }>();
+    service.stopEmergencySos.mockReturnValueOnce(stopping.promise);
+    const view = await renderAndStop();
+
+    switchAccount(view, "user-2");
+    switchAccount(view, "user-1");
+    await act(async () => stopping.resolve({ revokedGrantIds: ["grant-1", "grant-2"] }));
+
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  const BOB = { ...PRIYA, userId: "bob-contact", displayName: "Bob Contact" };
+  const contactsState = (...people: Array<typeof PRIYA>) =>
+    stateWith({ recipients: people, smsContactUserIds: people.map((person) => person.userId) });
+
+  it("ignores late state refreshes after switching accounts", async () => {
+    const accountA = Promise.withResolvers<ReturnType<typeof stateWith>>();
+    const accountB = Promise.withResolvers<ReturnType<typeof stateWith>>();
+    service.getState
+      .mockReturnValueOnce(accountA.promise)
+      .mockReturnValueOnce(accountB.promise);
+
+    const view = render(<SaveMySoul />);
+    await waitFor(() => expect(service.getState).toHaveBeenCalledTimes(1));
+    switchAccount(view, "user-2");
+    await waitFor(() => expect(service.getState).toHaveBeenCalledTimes(2));
+
+    await act(async () => accountB.resolve(contactsState(BOB)));
+    expect(await screen.findByText("Bob Contact")).toBeInTheDocument();
+    await act(async () => accountA.resolve(contactsState(RAHUL)));
+    expect(screen.getByText("Bob Contact")).toBeInTheDocument();
+    expect(screen.queryByText("Rahul Mehta")).not.toBeInTheDocument();
+  });
+
+  it("drops pending send results, contacts, and toasts after an account switch", async () => {
+    const mail = Promise.withResolvers<{ emailed: number; withoutEmail: string[] }>();
+    service.getState
+      .mockResolvedValueOnce(contactsState(PRIYA, RAHUL))
+      .mockResolvedValue(contactsState(BOB));
+    service.sendSosEmails.mockReturnValueOnce(mail.promise);
+
+    const view = render(<SaveMySoul />);
+    fireEvent.click(await screen.findByTestId("sos-send"));
+    await waitFor(() => expect(service.sendSosEmails).toHaveBeenCalled());
+    switchAccount(view, "user-2");
+    expect(await screen.findByText("Bob Contact")).toBeInTheDocument();
+    await act(async () => mail.resolve({ emailed: 2, withoutEmail: [] }));
+
+    expect(screen.getByText("Bob Contact")).toBeInTheDocument();
+    expect(screen.queryByText("Priya Nair")).not.toBeInTheDocument();
+    expect(screen.queryByText("Rahul Mehta")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sos-delivery")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sos-stop")).not.toBeInTheDocument();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("cancels a pending send if the user switches away and back before capture resolves", async () => {
+    const capture = Promise.withResolvers<object>();
+    const point = await service.captureCurrentPosition();
+    service.captureCurrentPosition.mockReset().mockReturnValueOnce(capture.promise);
+
+    const view = render(<SaveMySoul />);
+    fireEvent.click(await screen.findByTestId("sos-send"));
+    await waitFor(() => expect(service.captureCurrentPosition).toHaveBeenCalled());
+    switchAccount(view, "user-2");
+    switchAccount(view, "user-1");
+    await act(async () => capture.resolve(point));
+
+    expect(service.createGrant).not.toHaveBeenCalled();
+    expect(service.sendSosEmails).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("sos-delivery")).not.toBeInTheDocument();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("keeps the Location header contract", () => {
