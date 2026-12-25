@@ -151,8 +151,9 @@ _IF = re.compile(r"\bif\b[^.\n]{0,200}", re.I)
 _NEXT_CHARGE = re.compile(
     r"\b(?:recurring|subscription|renew\w*|starting)\b[^!?]{0,120}?\bwill be charged\b", re.I
 )
+_CHARGED_LATER = r"(?:\b(?:will|shall|going to)|['’]ll) (?:\w+ )?(?:charged?|bill(?:ed)?|debit(?:ed)?)\b(?! (?:as|an?)\b)"
 _AHEAD = re.compile(
-    r"\bwill (?:be|renew|auto\S*)\b|\bupcoming\b|\brenews\b"
+    _CHARGED_LATER + r"|\bwill (?:be|renew|auto\S*)\b|\bupcoming\b|\brenews\b"
     r"|\bnext (?:charge|payment|billing|bill|renewal)\b",
     re.I,
 )
@@ -233,6 +234,15 @@ def _without_ahead(body: str) -> str:
             rest = after if _ANY_MONEY.search(line) else ""
         kept.append(rest)
     return " ".join(" ".join(kept).split())
+
+
+def is_charged_later(evidence: dict[str, Any]) -> bool:
+    """The email says that the charge is still to come, and nothing else in it says that it was paid."""
+    subject, body = evidence["subject"], evidence["email_body"]
+    if not re.search(_CHARGED_LATER, _IF.sub("", body), re.I):
+        return False
+    so_far = f"{subject} {_without_ahead(body)}"
+    return not (_SETTLED.search(so_far) or _PAID_WORDS.search(so_far))
 
 
 def _beside_payment(flat: str, one: tuple[Decimal, str]) -> bool:
@@ -368,6 +378,7 @@ __all__ = [
     "Stated",
     "money",
     "is_a_debt_bill",
+    "is_charged_later",
     "only_amount",
     "pays_a_lender",
     "read_money",

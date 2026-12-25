@@ -63,6 +63,14 @@ describe("a payment with little to go on", () => {
 });
 
 describe("Google and Google Play", () => {
+  it("find a plan billed under both names beside a Google plan in another currency", () => {
+    const mixed = ["2026-08-12", "2026-09-12", "2026-11-12", "2026-12-12"].map((on, index) => paid(index ? "Google" : "Google Play", on, 199));
+    const euro = ["2026-10-03", "2026-11-03", "2026-12-03"].map((on) => paid("Google", on, 499, { money: { currency: "EUR", minor: 499 } }));
+    for (const rows of [[...mixed, ...euro], [...euro, ...mixed]]) {
+      expect(find(...rows).map(({ key }) => key).sort()).toEqual(["pattern:google play|USD", "pattern:google|EUR"]);
+    }
+  });
+
   it("keep the key a plan was saved with, alone or when Google bills it later", () => {
     const play = ["2026-08-12", "2026-09-12", "2026-10-12"].map((on) => paid("Google Play", on, 199));
     const later = ["2026-11-12", "2026-12-12"].map((on) => paid("Google", on, 199));

@@ -963,6 +963,10 @@ def test_two_shops_at_one_price_in_one_hour_are_two_purchases():
     assert sum(Decimal(row["amount"]) for row in both["net"]) == 40
     _, near = _sum(oak, _by_paypal("Oak Market", "OM-55190"))
     assert near["counted"] == 2 and sum(Decimal(row["amount"]) for row in near["net"]) == 40
+    flowers = _mail("Your receipt from Oak Lane Flowers", "Oak Lane Flowers", "Order number: OL-88213\nTotal: $20.00\nPaid via PayPal")  # fmt: skip
+    _, alike = _sum(flowers, _by_paypal("Oak Lane Auto", "OA-55190"))
+    assert alike["counted"] == 2 and sum(Decimal(row["amount"]) for row in alike["net"]) == 40
+    assert _sum(flowers, _by_paypal("Oak Lane Flowers", "PP-70001"))[1]["counted"] == 1
     # The same sale, told by the shop and by the service.
     assert _sum(oak, _by_paypal("Oak Lane", "OL-88213"))[1]["counted"] == 1
     assert _sum(oak, _by_paypal("Oak Lane", "PP-70001"))[1]["counted"] == 1
@@ -987,6 +991,35 @@ def test_refunds_of_two_shops_are_not_one_refund():
 )
 def test_a_card_named_for_a_later_charge_is_not_a_payment(subject, body):
     assert _sum(_mail(subject, "Oak Lane", body))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize("subject", ["Your subscription", "Order confirmed"])
+@pytest.mark.parametrize(
+    "later",
+    [
+        "You'll be charged $20.00 to your Visa on Feb 3.",
+        "You’ll be billed $20.00 to your Visa on Feb 3.",
+        "We'll bill $20.00 to your Visa on Feb 3.",
+        "Oak Lane will charge $20.00 to your Visa on Feb 3.",
+        "Your Visa is going to be charged $20.00 on Feb 3.",
+        "Order number: OL-88213\nTotal: $20.00\nYou'll be charged $20.00 to your Visa on Feb 3.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be billed on Feb 3. Visa 1111",
+    ],
+)
+def test_an_order_does_not_prove_a_charge_that_comes_later(subject, later):
+    assert _sum(_mail(subject, "Oak Lane", later))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Your card will be billed as OAKLANE.",
+        "Paid with Visa 1111. You'll be charged again on Feb 3.",
+    ],
+)
+def test_small_print_about_charges_does_not_hide_an_order(note):
+    body = f"Order number: OL-88213\nTotal: $20.00\n{note}"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[0] == {"$": "20.00"}
 
 
 def test_only_the_paid_amount_counts_beside_a_later_charge():

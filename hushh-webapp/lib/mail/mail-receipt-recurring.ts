@@ -112,7 +112,7 @@ export function findRecurring({ rows }: Pick<ReceiptMonthTotal, "rows">, now: Da
   // started with, so what the owner saved about it, like taking it off the list, still finds it.
   for (const [shop, paid] of shops) {
     const play = shop.startsWith("google|") ? shops.get(shop.replace("google", "google play")) : null;
-    if (play && !found.some(({ shop: name }) => /^google( play)?$/.test(shopName(name)))) {
+    if (play && !found.some(({ key }) => key.startsWith(`pattern:${shop}`) || key.startsWith(`pattern:${shop.replace("google", "google play")}`))) {
       const both = [...paid, ...play].sort((a, b) => Date.parse(a.received_at) - Date.parse(b.received_at));
       found.push(...plansOf(play.includes(both[0]!) ? shop.replace("google", "google play") : shop, both, now));
     }

@@ -42,6 +42,7 @@ from hushh_mcp.services.mail_receipt_forms import (
     RECIPIENT,
     Stated,
     is_a_debt_bill,
+    is_charged_later,
     money,
     only_amount,
     pays_a_lender,
@@ -334,16 +335,17 @@ def read_receipt(message: dict[str, Any]) -> Reading | None:
     if totals and all(c["amount"] == 0 and "due" not in c["label"].casefold() for c in totals):
         return None  # It was free.
     total = _preferred_total(totals)
+    not_yet = bool(_NOT_YET.search(body)) or is_charged_later(evidence)
     signals = evidence["receipt_signals"]
     strict = signals and (settle_order(evidence, total) or settle_text(evidence, total))
     if strict and strict.get("payer_evidence"):
         # The strict rules answer only when the email proves the payment, in these words.
         strict.update(status="paid", status_evidence=strict["payer_evidence"])
-        if _NOT_YET.search(body):
+        if not_yet:
             strict = None
     if not strict and is_a_debt_bill(evidence):
         return None
-    stated = None if _NOT_YET.search(body) else stated_payment(evidence, total)
+    stated = None if not_yet else stated_payment(evidence, total)
     for answer in (strict, stated, read_rest(evidence, total) if signals else None):
         if not answer:
             continue
@@ -424,8 +426,8 @@ def _same_shop(a: Reading, b: Reading) -> bool:
     if not one_is_service or not short:
         return False
     # "Oak Lane" and "Oak Market" share a first word and are two shops. "Uber Receipts" is Uber.
-    words = [_NOT_A_NAME.sub("", name).split()[:2] for name in names]
-    alike = words[0][:1] == words[1][:1] and (words[0] == words[1] or min(map(len, words)) == 1)
+    few, many = sorted((_NOT_A_NAME.sub("", name).split() for name in names), key=len)
+    alike = many[: len(few)] == few
     told = a.by_service or b.by_service
     return (len(short) >= 5 and long.startswith(short)) or (told and alike)
 
