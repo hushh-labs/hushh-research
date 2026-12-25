@@ -4913,12 +4913,14 @@ export function OneLocationAgentPageContent({
         if (nextPermission) {
           setPermission(nextPermission);
         }
-        // Only a real user gesture (or native OS permission check) can prove a
-        // standing denial. Background web mount probes can be rejected by iOS
-        // browsers without ever showing the system dialog.
+        // Only a real user gesture, a standing browser denial ("denied" + PERMISSION_DENIED),
+        // or a native OS permission check proves a standing denial. Background web mount
+        // probes with "prompt" state can be silently rejected by iOS browsers without ever
+        // showing the system dialog, so those wait for a real user tap first.
         const rawDenied = isLocationPermissionDeniedError(error);
         const userInitiated = options?.userInitiated !== false;
-        const denied = rawDenied && (!isWeb() || userInitiated);
+        const standingDenial = nextPermission?.state === "denied";
+        const denied = rawDenied && (!isWeb() || userInitiated || standingDenial);
         if (denied) {
           observedLocationDenialRef.current = true;
           setLocationDenialObserved(true);
@@ -4950,7 +4952,7 @@ export function OneLocationAgentPageContent({
         if (
           shouldSurfaceLocationError({
             hasUsableFix: false,
-            observedDenial: denied,
+            observedDenial: denied && userInitiated,
             blockReason: locationBlockReason(nextPermission),
             blocksUserIntent: announce,
           })
@@ -14578,7 +14580,12 @@ export function OneLocationAgentPageContent({
         const point: PlainLocationPoint | null = readiness.point ?? (recent
           ? { ...recent, sourcePlatform: recent.sourcePlatform ?? "unknown" }
           : null);
-        if (!point) return false;
+        if (!point) {
+          if (retryCapture && (readiness.failure === "denied" || readiness.failure === "blocked")) {
+            setLastLocationCheckedMessage("Still blocked. Enable Location using the steps above, then try again.");
+          }
+          return false;
+        }
 
         if (!sessionIsCurrent()) return false;
 
@@ -15179,6 +15186,7 @@ export function OneLocationAgentPageContent({
             address: onboardingPlace?.address ?? null,
             loadingAddress: onboardingPlace?.loadingAddress ?? false,
             locationAccessBlocked: locationDenialObserved || Boolean(locationBlockReason(permission)),
+            lastLocationCheckedMessage,
             onOpenLocationSettings: !isWeb() ? handleOpenLocationSettings : undefined,
             saving: onboardingPlace?.saving ?? false,
             mapInitial: onboardingPlace?.point ?? null,
