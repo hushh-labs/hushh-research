@@ -209,7 +209,12 @@ describe("Calendar Milestone 2 regressions", () => {
     expect(acceptBtn).toBeDisabled();
     expect(acceptBtn).toHaveAttribute("aria-busy", "true");
     expect(screen.getByTestId("invitation-accept-loading")).toBeInTheDocument();
-    expect(mocks.readInvitationCheck).toHaveBeenCalledTimes(1);
+    // CalendarInvitationsBoard triggers readInvitationCheck inside a passive useEffect
+    // after awaiting getIdToken(), which can run on the next macrotask after DOM commit
+    // when React Scheduler yields under parallel worker load.
+    await waitFor(() => {
+      expect(mocks.readInvitationCheck).toHaveBeenCalledTimes(1);
+    });
     expect(capturedSignal).toBeInstanceOf(AbortSignal);
     expect(capturedSignal?.aborted).toBe(false);
 
