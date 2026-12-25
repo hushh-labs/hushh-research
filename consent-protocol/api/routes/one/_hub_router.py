@@ -86,6 +86,8 @@ from .pod_wake import router as pod_wake_router
 from .profile_discovery import router as profile_discovery_router
 from .profile_research import router as profile_research_router
 from .puppy_relay import router as puppy_relay_router
+from .push_preferences import internal_router as push_preferences_internal_router
+from .push_preferences import router as push_preferences_router
 from .referrals import router as referrals_router
 from .requester_document_payment_source import router as requester_document_payment_source_router
 from .retired_voice import router as retired_voice_router
@@ -153,6 +155,8 @@ router.include_router(location_chat_plans_router)
 router.include_router(location_circle_roles_router)
 router.include_router(location_settings_router)
 router.include_router(lifecycle_reminders_router)
+router.include_router(push_preferences_router)
+router.include_router(push_preferences_internal_router)
 router.include_router(identity_verification_router)
 router.include_router(information_chat_router)
 router.include_router(information_requests_router)

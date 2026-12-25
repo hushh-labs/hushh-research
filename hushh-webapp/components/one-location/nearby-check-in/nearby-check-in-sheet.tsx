@@ -2688,6 +2688,7 @@ export function NearbyCheckInSheet({
           className={cn(sheetStyles.rail, "max-h-[calc(100dvh-env(safe-area-inset-top)-8.5rem-var(--kb-height,0px))] md:inset-y-0 md:left-auto md:right-0 md:h-full md:max-h-none md:w-[var(--check-in-rail-width)] md:border-l md:border-t-0 md:data-[state=closed]:slide-out-to-right md:data-[state=open]:slide-in-from-right", portalContainer && cn(sheetStyles.framedRail, "absolute max-h-[calc(100%-8.5rem-var(--kb-height,0px))] md:max-h-none"))}
           data-testid="one-location-nearby-check-in-sheet"
           data-one-location-nearby-check-in-sheet=""
+          aria-describedby={undefined}
         >
           {/* No build-stage badge. "Preview" reported how finished the FEATURE
             is, which is a fact about our roadmap, not about the person or the
@@ -2695,7 +2696,7 @@ export function NearbyCheckInSheet({
             on the screen, beside the title. Admission to nearby check-in is
             already gated by a build flag and a server cohort, so nobody
             reaches this sheet who was not meant to. */}
-          <SheetHeader className="border-b border-border/60">
+          <SheetHeader className="border-b border-border/60 px-5 pb-4 pt-5 sm:pt-6">
             <div className="flex min-h-9 flex-col justify-center gap-1">
               <SheetTitle asChild>
                 <h1 className={CHECK_IN_DRAWER_TITLE_CLASSNAME}>

@@ -7,15 +7,53 @@ type SosHoldProgressProps = {
 export function SosHoldProgress({ variant, progress }: SosHoldProgressProps) {
   const sms = variant === "sms";
   if (!sms && progress <= 0) return null;
+  const clampedProgress = Math.max(0, Math.min(1, progress));
+
+  if (sms) {
+    // Use exact circle circumference in viewBox coordinates; combining
+    // pathLength="100" with non-scaling-stroke finishes early in Chromium.
+    const radius = 168;
+    const circumference = 2 * Math.PI * radius;
+    return (
+      <svg
+        viewBox="0 0 344 344"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 h-full w-full"
+      >
+        <circle
+          cx="172"
+          cy="172"
+          r={radius}
+          fill="none"
+          stroke="var(--sos-ring-track)"
+          strokeWidth={4}
+        />
+        {clampedProgress > 0 ? (
+          <circle
+            data-testid="sos-sms-progress"
+            cx="172"
+            cy="172"
+            r={radius}
+            fill="none"
+            stroke="var(--app-destructive)"
+            strokeWidth={8}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={circumference * (1 - clampedProgress)}
+            transform="rotate(-90 172 172)"
+          />
+        ) : null}
+      </svg>
+    );
+  }
+
   // Start at the top, clockwise. The composer ring follows its existing pill
   // so both the timer and Cancel remain inside the outline without overlap.
-  const outline = sms
-    ? "M172 4 a168 168 0 1 1 0 336 a168 168 0 1 1 0 -336"
-    : "M36 2 H50 a20 20 0 0 1 0 40 H22 a20 20 0 0 1 0 -40 Z";
+  const outline = "M36 2 H50 a20 20 0 0 1 0 40 H22 a20 20 0 0 1 0 -40 Z";
 
   return (
     <svg
-      viewBox={sms ? "0 0 344 344" : "0 0 72 44"}
+      viewBox="0 0 72 44"
       preserveAspectRatio="none"
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 h-full w-full"
@@ -23,25 +61,23 @@ export function SosHoldProgress({ variant, progress }: SosHoldProgressProps) {
       <path
         d={outline}
         fill="none"
-        stroke={sms ? "var(--sos-ring-track)" : "currentColor"}
-        strokeOpacity={sms ? 1 : 0.25}
+        stroke="currentColor"
+        strokeOpacity={0.25}
         strokeWidth="2"
         vectorEffect="non-scaling-stroke"
       />
-      {progress > 0 ? (
-        <path
-          data-testid={sms ? "sos-sms-progress" : "sos-send-progress"}
-          d={outline}
-          fill="none"
-          stroke={sms ? "var(--app-destructive)" : "currentColor"}
-          strokeWidth={sms ? 5 : 2}
-          strokeLinecap="round"
-          pathLength="100"
-          strokeDasharray="100"
-          strokeDashoffset={100 * (1 - progress)}
-          vectorEffect="non-scaling-stroke"
-        />
-      ) : null}
+      <path
+        data-testid="sos-send-progress"
+        d={outline}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        pathLength="100"
+        strokeDasharray="100"
+        strokeDashoffset={100 * (1 - clampedProgress)}
+        vectorEffect="non-scaling-stroke"
+      />
     </svg>
   );
 }

@@ -494,21 +494,42 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     if (cursor && loadingMoreRef.current) return false;
     const generation = ++pageGeneration.current;
     const current = () => generation === pageGeneration.current && isCurrentRef.current();
-    const clampedLimit =
+    const wanted =
       typeof limit === "number" && Number.isFinite(limit) && limit >= 1
-        ? Math.min(FEED_ATTENTION_MAX_LIMIT, Math.floor(limit))
+        ? Math.floor(limit)
         : undefined;
+    const clampedLimit =
+      wanted !== undefined ? Math.min(FEED_ATTENTION_MAX_LIMIT, wanted) : undefined;
     if (cursor) {
       loadingMoreRef.current = true;
       setLoadingMore(true);
     }
     try {
-      const next = await FeedAttentionService.page(
-        { idToken: await getTokenRef.current(), isCurrent: current },
+      const scope = { idToken: await getTokenRef.current(), isCurrent: current };
+      let next = await FeedAttentionService.page(
+        scope,
         view,
         cursor,
         clampedLimit,
       );
+      // Preserve expanded server tails beyond one 50-row page while keeping each read <= 50.
+      while (
+        !cursor &&
+        wanted !== undefined &&
+        current() &&
+        next.next_cursor &&
+        (next.live?.length ?? 0) + next.items.length < wanted
+      ) {
+        const remaining = wanted - ((next.live?.length ?? 0) + next.items.length);
+        const more = await FeedAttentionService.page(
+          scope,
+          view,
+          next.next_cursor,
+          Math.min(FEED_ATTENTION_MAX_LIMIT, remaining),
+        );
+        if (!more.items.length || more.next_cursor === next.next_cursor) break;
+        next = { ...more, items: [...next.items, ...more.items] };
+      }
       if (!current()) return false;
       setPage(previous => cursor && previous?.view === view ? { ...next, items: [...previous.items, ...next.items] } : next);
       setFailed(false);
@@ -530,8 +551,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   refreshRef.current = refresh;
   const baseCap = Math.min(FEED_ATTENTION_MAX_LIMIT, page?.config?.act_today_cap ?? 5);
   const expandedLimit = useCallback((): number | undefined => {
-    const clamped = Math.min(FEED_ATTENTION_MAX_LIMIT, totalBudgetRef.current);
-    return clamped > baseCap ? clamped : undefined;
+    return totalBudgetRef.current > baseCap ? totalBudgetRef.current : undefined;
   }, [baseCap]);
   const handleResolved = useCallback((originView: AttentionView) => {
     if (originView !== viewRef.current) return;
@@ -544,8 +564,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     setTotalBudget(5);
     const reload = () => {
       if (!retired) {
-        const clamped = Math.min(FEED_ATTENTION_MAX_LIMIT, totalBudgetRef.current);
-        void refresh(null, clamped > 5 ? clamped : undefined);
+        void refresh(null, totalBudgetRef.current > 5 ? totalBudgetRef.current : undefined);
       }
     };
     const onPoll = () => {
@@ -596,14 +615,16 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   useEffect(() => retireDetail, [retireDetail]);
   const feedback = async (item: AttentionCase, operation: AttentionFeedback) => {
     if (busy) return;
+    const origin = view;
     setBusy(true);
     try {
       await FeedAttentionService.feedback({ idToken: await getToken(), isCurrent }, owner, item, operation);
-      if (isCurrent()) await refresh(null, expandedLimit());
+      // After a tab change, the active tab's own effect already owns its rows.
+      if (isCurrent() && viewRef.current === origin) await refresh(null, expandedLimit());
     } catch (error) {
       if (!isCurrent()) return;
       if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") selectLegacy();
-      else setFailed(true);
+      else if (viewRef.current === origin) setFailed(true);
     }
     finally { if (isCurrent()) setBusy(false); }
   };
@@ -749,16 +770,16 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   if (!active) return null;
   return <section className="space-y-3" aria-label="Feed attention">
     <div className="flex flex-wrap items-center gap-2">
-      <div className="inline-flex min-h-9 flex-1 max-w-[var(--app-workspace-content-max-width,var(--container-md))] items-center gap-1 rounded-[11px] bg-[color:var(--app-segmented-track-surface)] p-[3px] text-sm" role="group" aria-label="Feed view">
-        <Button variant="ghost" aria-pressed={view === "for_you"} onClick={() => setView("for_you")} data-voice-control-id="feed.attention.for_you" className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13]">For you</Button>
-        <Button variant="ghost" aria-pressed={view === "following"} onClick={() => setView("following")} className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13]">Following</Button>
-        <Button variant="ghost" onClick={() => window.dispatchEvent(new Event(FEED_SEARCH_OPEN_EVENT))} data-voice-control-id="feed.attention.all_activity" className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground">All activity</Button>
+      <div className="inline-flex min-h-11 flex-1 max-w-[var(--app-workspace-content-max-width,var(--container-md))] items-center gap-1 rounded-[11px] bg-[color:var(--app-segmented-track-surface)] p-[3px] text-sm" role="group" aria-label="Feed view">
+        <Button variant="ghost" aria-pressed={view === "for_you"} onClick={() => setView("for_you")} data-voice-control-id="feed.attention.for_you" className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13] sm:px-3">For you</Button>
+        <Button variant="ghost" aria-pressed={view === "following"} onClick={() => setView("following")} className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13] sm:px-3">Following</Button>
+        <Button variant="ghost" onClick={() => window.dispatchEvent(new Event(FEED_SEARCH_OPEN_EVENT))} data-voice-control-id="feed.attention.all_activity" className="min-h-11 h-auto flex-1 whitespace-normal rounded-[8px] px-2 py-1.5 text-center text-one-heading font-medium text-muted-foreground shadow-none hover:text-foreground sm:px-3">All activity</Button>
       </div>
       <Button variant="ghost" size="compact" onClick={() => void openPrefs()} aria-label="Feed preferences">Preferences</Button>
     </div>
     <div className="flex items-center justify-between px-1">
-      <button type="button" aria-pressed={view === "needs_you"} onClick={() => setView(view === "needs_you" ? "for_you" : "needs_you")} data-voice-control-id="feed.attention.needs_you" className="text-xs font-semibold text-muted-foreground hover:text-foreground aria-pressed:text-[color:var(--app-accent)]">Needs you{totalNeedsYou ? ` · ${totalNeedsYou}` : ""}</button>
-      {view === "needs_you" ? <button type="button" onClick={() => setView("for_you")} className="text-xs font-medium text-[color:var(--app-accent)]">Back to For you</button> : null}
+      <button type="button" aria-pressed={view === "needs_you"} onClick={() => setView(view === "needs_you" ? "for_you" : "needs_you")} data-voice-control-id="feed.attention.needs_you" className="inline-flex min-h-11 h-auto items-center py-1 text-xs font-semibold text-muted-foreground hover:text-foreground aria-pressed:text-[color:var(--app-accent)]">Needs you{totalNeedsYou ? ` · ${totalNeedsYou}` : ""}</button>
+      {view === "needs_you" ? <button type="button" onClick={() => setView("for_you")} className="inline-flex min-h-11 h-auto items-center py-1 text-xs font-medium text-[color:var(--app-accent)]">Back to For you</button> : null}
     </div>
     {loading && !page ? <p role="status" className="py-4 text-sm text-muted-foreground">Loading…</p> : null}
     {failed ? <Button variant="ghost" onClick={() => void refresh(null, expandedLimit())}>Refresh Feed</Button> : null}

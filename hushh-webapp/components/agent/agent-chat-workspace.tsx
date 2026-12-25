@@ -10,6 +10,7 @@ import { warmLocationChatCache } from "@/lib/agent/location-chat-cache";
 import {
   isLocationProposalDismissed,
   isLocationProposalSettled,
+  readLocationProposalSettlement,
 } from "@/lib/agent/location-chat-cache-store";
 import { LocationChatConversationText } from "@/components/agent/location-chat-action/location-chat-conversation-text";
 import { beginLocationChatSetup, consumeLocationChatSetup, getPendingLocationChatSetupId } from "@/lib/agent/location-chat-setup-handoff";
@@ -5264,18 +5265,55 @@ export function AgentChatWorkspace({
     const scope = applicationOwnerId && thread && origin?.id === proposalId && origin.current()
       ? { ownerId: applicationOwnerId, vaultEpoch: vaultSessionEpoch, conversationId: thread } : undefined;
     if (handlingLocationReply.current === proposalId) handlingLocationReply.current = null;
+    const settlement = readLocationProposalSettlement(applicationOwnerId, proposalId);
+    const persistedSettlement = settlement
+      ? { ...(settlement.title ? { title: settlement.title } : {}), status: settlement.status }
+      : undefined;
     const applyLocationText = (current: AgentMessage[]) => {
       const answer = current.findLast(message => message.role === "assistant" &&
         (message.locationReplyFor === proposalId || message.locationChatProposal?.id === proposalId));
-      if (!answer || (answer.locationQuestion ?? answer.locationChatText) === text || answer.receiptRedacted) return current;
-      return current.map(message => message === answer ? { ...message, locationChatText: text, locationQuestion: undefined,
-        locationTextScope: scope,
-        ...(message.locationReplyFor ||
-          (message.locationChatProposal?.action === "stop" &&
-            message.locationChatProposal?.stopAll &&
-            message.locationChatProposal?.autoExecute)
-          ? { text }
-          : {}) } : message);
+      const origin = persistedSettlement
+        ? current.findLast(message => message.role === "assistant" &&
+            message.locationChatProposal?.id === proposalId)
+        : undefined;
+      const answerChanged = Boolean(
+        answer &&
+          (answer.locationQuestion ?? answer.locationChatText) !== text &&
+          !answer.receiptRedacted,
+      );
+      const originChanged = Boolean(
+        origin &&
+          persistedSettlement &&
+          !origin.receiptRedacted &&
+          (origin.locationSettlement?.status !== persistedSettlement.status ||
+            origin.locationSettlement?.title !== persistedSettlement.title),
+      );
+      if (!answerChanged && !originChanged) return current;
+      return current.map(message => {
+        let next = message;
+        if (answerChanged && message === answer) {
+          next = {
+            ...next,
+            locationChatText: text,
+            locationQuestion: undefined,
+            locationTextScope: scope,
+            ...(next.locationReplyFor ||
+              (next.locationChatProposal?.action === "stop" &&
+                next.locationChatProposal?.stopAll &&
+                next.locationChatProposal?.autoExecute)
+              ? { text }
+              : {}),
+          };
+        }
+        if (originChanged && message === origin && persistedSettlement) {
+          next = {
+            ...next,
+            locationSettlement: persistedSettlement,
+            locationTextScope: next.locationTextScope ?? scope,
+          };
+        }
+        return next;
+      });
     };
     const activeSession = applicationOwnerId
       ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
@@ -5338,15 +5376,24 @@ export function AgentChatWorkspace({
         !vaultKey || !isVaultUnlocked || !isVaultSessionEpochCurrent(vaultSessionEpoch) ||
         conversationIdRef.current !== conversationId || workspaceOwnerIdRef.current !== applicationOwnerId) return;
     const authoredMessages = messages.filter((item) =>
-      Boolean(item.locationChatText) &&
+      (Boolean(item.locationChatText) || Boolean(item.locationSettlement)) &&
       ownsLocationTranscript(item.locationTextScope, applicationOwnerId, vaultSessionEpoch, conversationId),
     );
     if (!authoredMessages.length) return;
+    const replyIds = messages
+      .filter((item) => Boolean(item.locationReplyFor))
+      .map((item) => `${item.id}:${item.locationReplyFor}`);
     const stamp = JSON.stringify([
       applicationOwnerId,
       vaultSessionEpoch,
       conversationId,
-      authoredMessages.map((item) => [item.id, item.locationChatText]),
+      authoredMessages.map((item) => [
+        item.id,
+        item.locationChatText ?? null,
+        item.locationSettlement?.title ?? null,
+        item.locationSettlement?.status ?? null,
+      ]),
+      replyIds,
     ]);
     if (lastCachedLocationText.current === stamp) return;
     lastCachedLocationText.current = stamp;
@@ -10254,6 +10301,9 @@ export function AgentChatWorkspace({
           const result = await FirebaseMessaging.requestPermissions();
           const granted = result.receive === "granted";
           if (granted) {
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(new CustomEvent("hushh:retry_push_registration"));
+            }
             toast.success("Notifications enabled on this device.");
           } else {
             toast.info("Notifications are off. You can enable them anytime in device Settings.");
@@ -10272,6 +10322,9 @@ export function AgentChatWorkspace({
           const result = await Notification.requestPermission();
           const granted = result === "granted";
           if (granted) {
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(new CustomEvent("hushh:retry_push_registration"));
+            }
             toast.success("Notifications enabled.");
           }
           return {
@@ -14989,6 +15042,70 @@ export function AgentChatWorkspace({
     return true;
   };
 
+  // Grounded landing handlers for Morning Brief (`/?brief=morning`) and
+  // 7-Day Win-Back (`/?brief=weekly_return`) push taps on `/`.
+  const consumedBriefParamRef = useRef<string | null>(null);
+  const proactiveBriefHandlersRef = useRef({
+    enqueueWorkspaceOperation,
+    getVaultOwnerToken,
+    handleCreateNewChat,
+    sendFollowUpTurn,
+  });
+  proactiveBriefHandlersRef.current = {
+    enqueueWorkspaceOperation,
+    getVaultOwnerToken,
+    handleCreateNewChat,
+    sendFollowUpTurn,
+  };
+  useEffect(() => {
+    if (!hasChatAccess || !vaultKey || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const briefKind = params.get("brief");
+    if (briefKind !== "morning" && briefKind !== "weekly_return") return;
+    if (consumedBriefParamRef.current === briefKind) return;
+    consumedBriefParamRef.current = briefKind;
+
+    params.delete("brief");
+    const nextSearch = params.toString();
+    const cleanedUrl = nextSearch ? `${window.location.pathname}?${nextSearch}` : window.location.pathname;
+    window.history.replaceState(window.history.state, "", cleanedUrl);
+
+    const briefPrompt =
+      briefKind === "morning"
+        ? "Give me my grounded Morning Brief across my calendar, priority mail, and any open requests in One."
+        : "Welcome me back with a quick summary of what is new across my subagents and anything waiting for me in One.";
+
+    setAgentSurface("one");
+    const shouldSkipInitialHistoryLoad = historyLoadKeyRef.current === null;
+    proactiveBriefHandlersRef.current.handleCreateNewChat();
+    skipInitialHistoryLoadRef.current = shouldSkipInitialHistoryLoad;
+    proactiveBriefHandlersRef.current.enqueueWorkspaceOperation({
+      id: `proactive-brief-${briefKind}`,
+      run: async () => {
+        const chatEpoch = chatSessionRef.current.value;
+        const userId = applicationOwnerId;
+        const token = proactiveBriefHandlersRef.current.getVaultOwnerToken();
+        const key = vaultKeyRef.current;
+        const memory = userId && token && key
+          ? await loadAgentPkmContext({
+              userId,
+              vaultOwnerToken: token,
+              vaultKey: key,
+              message: briefPrompt,
+              markdownOnly: true,
+            }).catch(() => EMPTY_PKM_CONTEXT)
+          : EMPTY_PKM_CONTEXT;
+        if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
+        await proactiveBriefHandlersRef.current.sendFollowUpTurn(briefPrompt, {
+          pkmContext: memory.text || undefined,
+          communicationPreferences: memory.communicationPreferences,
+        });
+      },
+    });
+  }, [hasChatAccess, vaultKey, applicationOwnerId]);
+
+  // "One has something for you": a fresh chat, the fixed status chip, then One
+  // writes its message about that one update, grounded in it and in memory.
   // Keep the update scoped to this unlocked owner while Main opens.
   useFeedAttentionTurn({
     ownerId: applicationOwnerId ?? null,
@@ -15342,6 +15459,14 @@ export function AgentChatWorkspace({
         return true;
       }
       if (dispatched.status === "handled") {
+        const thread = conversationIdRef.current;
+        const replyScope =
+          applicationOwnerId &&
+          thread &&
+          liveLocationOrigin.current?.id === proposalId &&
+          liveLocationOrigin.current.current()
+            ? { ownerId: applicationOwnerId, vaultEpoch: vaultSessionEpoch, conversationId: thread }
+            : undefined;
         const userReplyMessage: AgentMessage = {
           id: crypto.randomUUID(),
           role: "user",
@@ -15355,7 +15480,12 @@ export function AgentChatWorkspace({
           role: "assistant",
           ...stampNow(),
           text: dispatched.assistantText,
-          ...(dispatched.immediate ? { locationChatText: dispatched.assistantText } : {}),
+          ...(dispatched.immediate
+            ? {
+                locationChatText: dispatched.assistantText,
+                ...(replyScope ? { locationTextScope: replyScope } : {}),
+              }
+            : {}),
           locationReplyFor: proposalId,
           status: "done",
           renderAsPlainAssistantMessage: true,
@@ -15811,6 +15941,7 @@ export function AgentChatWorkspace({
       "sos_stop",
       "sos_test",
       "emergency_share",
+      "check_in",
       "nearby_check_in",
       "checkout_nearby",
       "view_self",
@@ -15834,6 +15965,7 @@ export function AgentChatWorkspace({
     }
     if (message.receiptRedacted || prop.id === settledLocationReview) return false;
     if (!isResumableWaitingLocationAction(prop.action)) return false;
+    if (message.locationSettlement?.status) return false;
     if (isLocationProposalSettled(applicationOwnerId, prop.id)) return false;
     if (isLocationProposalDismissed(applicationOwnerId, prop.id)) return false;
     return true;
@@ -15902,20 +16034,40 @@ export function AgentChatWorkspace({
   // Keep the active connector card interactive while an OAuth sign-in is open
   // so the person always sees Signing in / Cancel (and immediately gets Connect / Retry back).
   const activeConnectorActionId = !hasActiveReview && !connectorCardBusy ? connectorActionId ?? null : null;
-  const activeConnectingProvider: WorkspaceConnectorProvider | null = useMemo(() => {
+  const activeConnectingProvider: WorkspaceConnectorProvider | "contacts" | null = useMemo(() => {
     const pendingKey = directiveConnect.pending?.key;
     if (!pendingKey) return null;
     if (pendingKey.startsWith("gmail")) return "gmail";
     if (pendingKey === "calendar") return "calendar";
     if (pendingKey === "drive") return "drive";
+    if (pendingKey === "contacts") return "contacts";
     return null;
   }, [directiveConnect.pending?.key]);
+  const directiveConnectCancellable = directiveConnect.pending?.cancellable !== false;
+  const latestVisibleMessageId = latestVisibleMessage?.id ?? null;
+  const latestVisibleServerMessageId = latestVisibleMessage?.serverMessageId;
   const connectorConnectingContextValue = useMemo(
     () => ({
       connectingProvider: activeConnectingProvider,
-      cancelConnect: () => directiveConnect.cancel(),
+      cancelConnect: directiveConnectCancellable
+        ? () => directiveConnect.cancel()
+        : undefined,
+      onDismissConnect: latestVisibleMessageId
+        ? () => {
+            setSettledConnectorMessage({
+              localId: latestVisibleMessageId,
+              serverId: latestVisibleServerMessageId,
+            });
+          }
+        : undefined,
     }),
-    [activeConnectingProvider, directiveConnect],
+    [
+      activeConnectingProvider,
+      directiveConnect,
+      directiveConnectCancellable,
+      latestVisibleMessageId,
+      latestVisibleServerMessageId,
+    ],
   );
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -19035,6 +19187,19 @@ export function AgentChatWorkspace({
                 const liveLocationConversation =
                   (locationConversation || resumedLocation || resumedUnsettledLocation) &&
                   (freshLocation || resumedLocation || resumedUnsettledLocation);
+                const settledCheckInResult =
+                  locationChatReviewEnabled &&
+                  message.locationChatProposal &&
+                  ["nearby_check_in", "check_in", "checkout_nearby"].includes(
+                    message.locationChatProposal.action,
+                  )
+                    ? (readLocationProposalSettlement(
+                        applicationOwnerId,
+                        message.locationChatProposal.id,
+                      ) ??
+                        message.locationSettlement ??
+                        null)
+                    : null;
                 if (isHiddenContinuationMessage(message)) {
                   return null;
                 }
@@ -19639,38 +19804,46 @@ export function AgentChatWorkspace({
                     !message.receiptRedacted && !redactedAnswerIds.has(message.id) &&
                     ((locationConversation && Boolean(message.locationChatProposal)) || (!isChatLoading && !isStreaming && message.locationReplyFor))
                     ? <div ref={setLocationSendHost} className="scroll-mb-64 pb-16" /> : null}
-                  {locationChatReviewEnabled && message.locationChatProposal && returnedLocation?.outcome !== "cancelled" && !(
-                    (message.restoredFromHistory && !resumedLocation && !resumedUnsettledLocation) && (
-                      (locationConversation && usesLocationChildConversation(message.locationChatProposal.action)) ||
-                      [
-                        "pause_updates",
-                        "sos_stop",
-                        "sos_test",
-                        "emergency_share",
-                        "nearby_check_in",
-                        "checkout_nearby",
-                        "view_self",
-                        "sharing_history",
-                        "forget_location_history",
-                        "set_geofence",
-                        "manage_geofences",
-                        "block_location_peer",
-                        "refer_location_share",
-                        "stop_viewing",
-                        "withdraw_request",
-                        "manage_circles",
-                      ].includes(message.locationChatProposal.action) ||
-                      (message.locationChatProposal.action === "stop" && message.locationChatProposal.stopAll === true)
+                  {locationChatReviewEnabled && message.locationChatProposal && returnedLocation?.outcome !== "cancelled" && (
+                    Boolean(
+                      settledCheckInResult &&
+                        (message.restoredFromHistory || message.id !== latestLocationProposalMessageId),
+                    ) || (
+                      !(
+                        (message.restoredFromHistory && !resumedLocation && !resumedUnsettledLocation) && (
+                          (locationConversation && usesLocationChildConversation(message.locationChatProposal.action)) ||
+                          [
+                            "pause_updates",
+                            "sos_stop",
+                            "sos_test",
+                            "emergency_share",
+                            "nearby_check_in",
+                            "checkout_nearby",
+                            "view_self",
+                            "sharing_history",
+                            "forget_location_history",
+                            "set_geofence",
+                            "manage_geofences",
+                            "block_location_peer",
+                            "refer_location_share",
+                            "stop_viewing",
+                            "withdraw_request",
+                            "manage_circles",
+                          ].includes(message.locationChatProposal.action) ||
+                          (message.locationChatProposal.action === "stop" && message.locationChatProposal.stopAll === true)
+                        )
+                      ) && !(locationConversation &&
+                        usesLocationChildConversation(message.locationChatProposal.action) &&
+                        message.id !== latestLocationProposalMessageId)
                     )
-                  ) && !(locationConversation &&
-                    usesLocationChildConversation(message.locationChatProposal.action) &&
-                    message.id !== latestLocationProposalMessageId) ? (
+                  ) ? (
                     <LocationChatActionPanel
                       key={`${applicationOwnerId}:${vaultSessionEpoch}:${message.locationChatProposal.id}:${resumedLocation ? "after-setup" : "original"}`}
                       ownerId={applicationOwnerId}
                       token={isVaultUnlocked ? vaultOwnerToken ?? null : null}
                       vaultKey={isVaultUnlocked ? vaultKey ?? null : null}
                       proposal={resumedLocation ? returnedLocation.proposal : message.locationChatProposal}
+                      persistedSettlement={settledCheckInResult}
                       companionProposals={
                         !resumedLocation && message.locationChatProposals && message.locationChatProposals.length > 1
                           ? (() => {

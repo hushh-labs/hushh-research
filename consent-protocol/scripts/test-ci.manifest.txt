@@ -1033,6 +1033,7 @@ tests/test_one_agent_chat_ingress.py
 
 tests/test_pod_server.py
 tests/test_pod_chat_goals_read.py
+tests/test_goal_intake_engine.py
 tests/test_pod_chat_inspection.py
 tests/test_pod_chat_tasks.py
 tests/test_chat_task_sources.py
@@ -1983,6 +1984,7 @@ tests/test_finance_qa_21dec_regressions.py
 tests/test_finance_wave2_alphaagents_and_commit.py
 tests/test_one_chat_continuous_history_and_wave0.py
 tests/test_one_chat_fuzzy_intelligence_and_location_wave2.py
+tests/test_location_chat_10x_fixes.py
 tests/services/test_mail_rules.py
 tests/test_pod_mail_inbox.py
 tests/test_pod_mail_reply_window.py
@@ -1991,3 +1993,8 @@ tests/test_pod_mail_send_later.py
 tests/test_private_mail_group.py
 tests/test_private_mail_one_request.py
 tests/test_private_mail_sections.py
+
+# Omnichannel push governance, multi-timezone 6-slot dayparting & win-back engine.
+tests/services/test_omnichannel_notification_engine.py
+tests/services/test_one_inactivity_winback_service.py
+tests/services/test_omnichannel_push_e2e_local.py

@@ -425,13 +425,14 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     shellPathname === ROUTES.ONE_LOCATION &&
     (focusedLocationBottomTask ||
       locationAction === "sms-contacts" ||
-      locationAction === "create-circle" ||
-      locationAction === "circle-detail");
+      locationAction === "create-circle");
+  const connectCircleAction = searchParams?.get("action") ?? null;
   const focusedConnectCircleChromeFlow =
     shellPathname === ROUTES.CONNECT &&
+    connectCircleAction !== "circle-detail" &&
     isFocusedConnectCircleTask(
       searchParams?.get("tab") ?? null,
-      searchParams?.get("action") ?? null,
+      connectCircleAction,
       searchParams?.get("circleId") ?? null,
     );
   const productionVoiceRouteHidden = isProductionVoiceBarSuppressedRoute({
@@ -582,12 +583,13 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     normalizedShellPathname === "/profile" ||
     normalizedShellPathname.startsWith("/profile/");
   const focusedLocationMap = isFocusedLocationMapRoute(normalizedShellPathname);
+  // Allow the value-first pre-permission dialog on `/` (canonical post-login chat route)
+  // while keeping active typing uninterrupted inside OneAppNotificationBanner.
   const showNotificationPermissionDialog =
     isAuthenticated &&
     !authLoading &&
     !sessionVerificationRequired &&
     !hidesPersistentChrome &&
-    !isCanonicalChatRoute &&
     !shouldLockFullscreenRoot &&
     !chromeState.useOnboardingChrome &&
     !isPublicRoute(normalizedShellPathname) &&

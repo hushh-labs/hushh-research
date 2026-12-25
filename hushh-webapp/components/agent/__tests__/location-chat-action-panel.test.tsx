@@ -1853,3 +1853,33 @@ test("Wave 11.2 B5b: mixed-entity prompt renders Copy invite link alongside dura
     dirSpy.mockRestore();
   }
 });
+
+test("restored settled nearby_check_in renders read-only result card immediately without GPS or network calls", async () => {
+  vi.clearAllMocks();
+  const ownerId = "owner-restored-checkin";
+  const proposalId = "prop-restored-checkin-1";
+  window.sessionStorage.clear();
+
+  render(
+    <LocationChatActionPanel
+      proposal={{ id: proposalId, action: "nearby_check_in", conversation: true }}
+      ownerId={ownerId}
+      token="token"
+      allowReview={false}
+      persistedSettlement={{
+        title: "Checked in nearby",
+        status: "Checked in at B-21, Sukhdham Enclave for 30 minutes.",
+      }}
+      onUnlock={() => {}}
+    />,
+  );
+
+  expect(screen.getByText("Checked in nearby")).toBeInTheDocument();
+  expect(
+    screen.getByText("Checked in at B-21, Sukhdham Enclave for 30 minutes."),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /check in/i })).toBeNull();
+  expect(getLocationAccountSettings).not.toHaveBeenCalled();
+  expect(OneLocationService.captureCurrentPosition).not.toHaveBeenCalled();
+  expect(OneLocationService.nearbyPlaces).not.toHaveBeenCalled();
+});
