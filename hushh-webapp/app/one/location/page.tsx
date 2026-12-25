@@ -461,7 +461,6 @@ import {
   hasQueuedLocationStop, locationStopQueueRevision, subscribeLocationStopQueue,
 } from "@/lib/location/pending-stops";
 import {
-  getLocationAccountSettings,
   LocationAccountSettingsResource,
   pauseLocationUpdates,
   resumeLocationUpdates,
@@ -2504,7 +2503,6 @@ export function OneLocationAgentPageContent({
   const [saveLocationModalOpen, setSaveLocationModalOpen] = useState(false);
   const [onboardingPlaceSavedForUser, setOnboardingPlaceSavedForUser] = useState<string | null>(null);
   const [savedPlaceCaptureBusy, setSavedPlaceCaptureBusy] = useState(false);
-  const [onboardingLocationResume, setOnboardingLocationResume] = useState(0);
   const placesBannerKey = auth.userId
     ? `one_location_places_banner_dismissed_v1:${auth.userId}`
     : null;
@@ -3029,9 +3027,8 @@ export function OneLocationAgentPageContent({
         paused: false,
         selfPreviewEnabled: true,
       }));
-      markExplicitLocationActivationAndSync();
     },
-    [auth.userId, markExplicitLocationActivationAndSync, updateLocationWorkspace],
+    [auth.userId, updateLocationWorkspace],
   );
   useEffect(() => {
     // Setup owns its own preview. Do not resolve a held workspace point behind it.
@@ -3620,23 +3617,6 @@ export function OneLocationAgentPageContent({
       ),
     [auth.userId, nowMs, state?.requests],
   );
-  // Warm the shared position while the user is still reading the request.
-  //
-  // Approving publishes an encrypted point, so it needs a fix — and nothing on
-  // the review path seeds one. That meant the FIRST approve on an idle queue
-  // always paid a full device acquisition inside its own spinner, which is the
-  // "approve takes seconds" report. Taking the read now moves it off the
-  // critical path; by the time the button is pressed the 20s reuse window in
-  // captureCurrentPosition answers instantly.
-  //
-  // Gated on an ALREADY-granted permission on purpose. A capture that could
-  // raise the system prompt outside a user gesture would spend the single
-  // prompt iOS grants at a moment the user cannot connect to anything they did.
-  useEffect(() => {
-    if (permission?.state !== "granted") return;
-    if (!pendingOwnerRequests.length) return;
-    void OneLocationService.captureCurrentPosition().catch(() => null);
-  }, [pendingOwnerRequests.length, permission?.state]);
   const requestedByMe = useMemo(
     () =>
       (state?.requests ?? []).filter(
@@ -3920,13 +3900,51 @@ export function OneLocationAgentPageContent({
     [smsContactUserIds, smsRosterRecipients, rankedRecipients],
   );
 
+  // Loading a workspace is a read. Only an opted-in owner may have
+  // background key registration or Circle migration on their behalf.
+  const accountSettingsSnapshot = useMemo(
+    () => {
+      void accountSettingsRevision;
+      return LocationAccountSettingsResource.peek(auth.userId);
+    },
+    [accountSettingsRevision, auth.userId],
+  );
+  const sharingEnabled = accountSettingsSnapshot.settings?.sharing_state === "on";
+  useEffect(() => {
+    const userId = auth.userId;
+    const user = auth.user;
+    if (!sharingEnabled || !userId || !user || !vaultOwnerToken || shouldSkipReviewerBackgroundWritesForAutomation()) {
+      workspaceBootstrapUserRef.current = null;
+      return;
+    }
+    if (workspaceBootstrapUserRef.current === userId) return;
+    let cancelled = false;
+    void AccountIdentityService.syncCurrentUser(user)
+      .catch(() => undefined)
+      .then(async () => {
+        if (cancelled || LocationAccountSettingsResource.peek(userId).settings?.sharing_state !== "on") return;
+        await bootstrapCurrentUserLocationRecipientKey({
+          userId,
+          vaultOwnerToken,
+          vaultKey,
+          strictRecovery: true,
+        });
+        if (!cancelled) workspaceBootstrapUserRef.current = userId;
+      })
+      .catch(() => {
+        // The explicit request path verifies key recovery again before sending.
+        if (!cancelled) console.warn("[OneLocation] Recipient key preparation failed.");
+      });
+    return () => { cancelled = true; };
+  }, [auth.user, auth.userId, sharingEnabled, vaultKey, vaultOwnerToken]);
+
   // Normal bootstrap may migrate contacts; bounded rehearsals must remain read-only.
   useEffect(() => {
     setSmsSystemCircleMemberIds(null);
     setSmsRosterRecipients(null);
     setSmsRosterLoading(true);
     const rosterRevision = ++smsRosterRevision.current;
-    if (!auth.userId || !vaultOwnerToken || shouldSkipReviewerBackgroundWritesForAutomation()) {
+    if (!sharingEnabled || !auth.userId || !vaultOwnerToken || shouldSkipReviewerBackgroundWritesForAutomation()) {
       setSmsRosterLoading(false);
       return;
     }
@@ -3955,7 +3973,7 @@ export function OneLocationAgentPageContent({
     return () => {
       cancelled = true;
     };
-  }, [auth.userId, vaultOwnerToken]);
+  }, [auth.userId, sharingEnabled, vaultOwnerToken]);
 
   /**
    * Reconcile the emergency roster from its authoritative endpoint.
@@ -4330,29 +4348,6 @@ export function OneLocationAgentPageContent({
               "Refresh your session before loading location sharing.",
             );
           }
-          const needsBootstrap =
-            workspaceBootstrapUserRef.current !== activeUserId &&
-            !shouldSkipReviewerBackgroundWritesForAutomation();
-          const bootstrapPromise = needsBootstrap
-            ? AccountIdentityService.syncCurrentUser(activeUser)
-                .catch((error) => {
-                  console.warn(
-                    "[OneLocation] Failed to sync account identity:",
-                    error,
-                  );
-                })
-                .then(() =>
-                  bootstrapCurrentUserLocationRecipientKey({
-                    userId: activeUserId,
-                    vaultOwnerToken: activeVaultOwnerToken,
-                    vaultKey,
-                    strictRecovery: true,
-                  }),
-                )
-                .then(() => {
-                  workspaceBootstrapUserRef.current = activeUserId;
-                })
-            : Promise.resolve();
           const [nextPermission, nextState] = await Promise.all([
             OneLocationService.getPermissionState().catch(() => ({
               state: "unavailable" as const,
@@ -4362,7 +4357,6 @@ export function OneLocationAgentPageContent({
             OneLocationStateResource.load(activeUserId, () =>
               OneLocationService.getState(activeVaultOwnerToken),
             ),
-            bootstrapPromise,
           ]);
           setPermission(nextPermission);
           setCreatedPublicInvite((current) => {
@@ -4449,7 +4443,6 @@ export function OneLocationAgentPageContent({
       contactMatchedUserIds,
       setSelectedShareCircleSelections,
       stateEntry?.userId,
-      vaultKey,
       vaultOwnerToken,
     ],
   );
@@ -14162,13 +14155,6 @@ export function OneLocationAgentPageContent({
     [auth.userId, stateEntry, vaultOwnerToken],
   );
 
-  const accountSettingsSnapshot = useMemo(
-    () => {
-      void accountSettingsRevision;
-      return LocationAccountSettingsResource.peek(auth.userId);
-    },
-    [accountSettingsRevision, auth.userId],
-  );
   useEffect(() => {
     if (
       locationExplicitlyActivatedRef.current &&
@@ -14420,45 +14406,16 @@ export function OneLocationAgentPageContent({
       clearLocationOnboardingProgress();
       return;
     }
-    // Sync canonical server sharing consent when the owner finishes first-run
-    // onboarding directly on /one/location so Chat recognizes Location as ready
-    // without forcing a duplicate setup handoff.
-    if (
-      auth.userId &&
-      vaultOwnerToken &&
-      vaultKey &&
-      !shouldSkipReviewerBackgroundWritesForAutomation()
-    ) {
-      try {
-        await bootstrapCurrentUserLocationRecipientKey({
-          userId: auth.userId,
-          vaultOwnerToken,
-          vaultKey,
-        });
-        const existing = await getLocationAccountSettings(vaultOwnerToken);
-        if (existing.sharing_state === "unset" && !existing.sharing_consent_accepted_at) {
-          const { settings } = await updateLocationAccountSettings(vaultOwnerToken, {
-            sharingState: "on",
-            consentVersion: LOCATION_SHARING_CONSENT_VERSION,
-          });
-          LocationAccountSettingsResource.write(auth.userId, settings);
-        }
-      } catch {
-        // Non-blocking: the Location hub still opens and lets the owner toggle sharing.
-      }
-    }
+    // Completing the introduction grants no sharing authority.
     markLocationOnboardingSeen();
     clearLocationOnboardingProgress();
     setLocationOnboardingGate("hidden");
   }, [
-    auth.userId,
     clearContactInvitations,
     clearLocationOnboardingProgress,
     markLocationOnboardingSeen,
     mode,
     onSetupComplete,
-    vaultKey,
-    vaultOwnerToken,
   ]);
 
   const skipLocationOnboarding = useCallback(async () => {
@@ -14697,7 +14654,6 @@ export function OneLocationAgentPageContent({
       }
       const savingUserId = auth.userId;
       const sessionEpoch = savedLocationSessionEpochRef.current;
-      const saveLocationIntent = locationIntentSeqRef.current;
       setSaveLocationSaving(true);
       try {
         // What was on screen wins over what state happened to hold.
@@ -14734,15 +14690,7 @@ export function OneLocationAgentPageContent({
         if (savedLocationSessionEpochRef.current !== sessionEpoch || savedLocationSessionUserId !== savingUserId) {
           return false;
         }
-        // Saving can enable the preview, but a later pause/turn-off wins.
-        if (locationIntentSeqRef.current === saveLocationIntent) {
-          updateOneLocationControlState(savingUserId, (current) => ({
-            ...current,
-            paused: false,
-            selfPreviewEnabled: true,
-          }));
-          markExplicitLocationActivationAndSync();
-        }
+        // Saving a place does not turn on live preview or authorize sharing.
         if (typeof window !== "undefined") {
           try {
             window.localStorage.removeItem(
@@ -14808,7 +14756,6 @@ export function OneLocationAgentPageContent({
     },
     [
       auth.userId,
-      markExplicitLocationActivationAndSync,
       mode,
       savedLocationSessionUserId,
       saveLocationAddress,
@@ -15016,9 +14963,6 @@ export function OneLocationAgentPageContent({
           observedLocationDenialRef.current = false;
           setLocationDenialObserved(false);
           setLastLocationCheckedMessage(null);
-          if (next.locationServicesEnabled !== false) {
-            setOnboardingLocationResume((current) => current + 1);
-          }
         }
       });
     };
@@ -15122,7 +15066,7 @@ export function OneLocationAgentPageContent({
 
   // Use the saved-place acquisition owner without opening another surface.
   const handlePrepareOnboardingLocation = useCallback(
-    (reason: "entry" | "retry") => openSavedPlaceFromBanner(false, false, reason === "retry"),
+    () => openSavedPlaceFromBanner(false, false, true),
     [openSavedPlaceFromBanner],
   );
 
@@ -15171,16 +15115,9 @@ export function OneLocationAgentPageContent({
           onBack={handleOnboardingBack}
           onComplete={dismissLocationOnboarding}
           onSkip={skipLocationOnboarding}
-          // Always passed. This used to be withheld without a vault, which made
-          // the flow drop the invite screen entirely -- hiding it from exactly
-          // the first-run people onboarding exists for. The handler now falls
-          // back to the pre-vault bootstrap call, so the screen is always
-          // reachable and a failure degrades to its own retry rather than to a
-          // missing screen.
           // Keep the acquired point in the account-owned setup draft.
           mapPoint={onboardingPlace ? onboardingFinaleMapPoint : null}
           onPrepareLocation={savedLocationSessionUserId === auth.userId ? handlePrepareOnboardingLocation : undefined}
-          locationResumeAttempt={onboardingLocationResume}
           savedPlace={onboardingPlaceSavedForUser === auth.userId && Boolean(onboardingPlace?.point)}
           place={{
             address: onboardingPlace?.address ?? null,
