@@ -898,9 +898,11 @@ test("Insights keeps both libraries below From One and filters notes by particip
   const dialog = page.getByRole("dialog", { name: "Notes", exact: true });
   await expect(dialog).toBeVisible();
   await expect.poll(async () => (await dialog.boundingBox())?.width).toBeCloseTo(720, 0);
-  await expect(dialog.getByText("QA review · 13 Oct 2026")).toBeVisible();
+  // One row per meeting: its title, then its date, time and people.
+  const row = dialog.getByRole("listitem").filter({ hasText: "QA review" });
+  await expect(row).toContainText("13 Oct");
   await dialog.getByRole("searchbox").fill("unmatched");
   await expect(dialog.getByText("Nothing matches that search.")).toBeVisible();
   await dialog.getByRole("searchbox").fill("Ari");
-  await expect(dialog.getByText("QA review · 13 Oct 2026")).toBeVisible();
+  await expect(row).toBeVisible();
 });

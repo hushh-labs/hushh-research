@@ -18,7 +18,7 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByRole("heading", { name: "Past meetings" })).toBeVisible();
       await expect(page.getByRole("button", { name: /^Weekly review, / })).toBeVisible();
       await expect(page.getByRole("button", { name: "Recordings, 2 meetings" })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Notes, 3 meetings" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Notes, 2 meetings" })).toBeVisible();
 
       // None of the old Insights is left.
       for (const gone of ["This week at a glance", "Schedule health & recent changes", "Past & cancelled meetings"]) {
@@ -64,19 +64,18 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: /^Notes, / }).click();
       const notesSheet = page.getByRole("dialog", { name: "Notes" });
       await expect(notesSheet).toBeVisible();
-      await expect(notesSheet.getByRole("listitem")).toHaveText([/Weekly review · /, /Planning · /, /Daily sync · /]);
+      // Only meetings with a notes file are listed: a saved outcome is not one.
+      await expect(notesSheet.getByRole("listitem")).toHaveText([/Weekly review/, /Planning/]);
       await expect(notesSheet.getByRole("searchbox", { name: "Search notes" })).toBeVisible();
       expect(await fontSizes(page)).toEqual(["12px", "14px", "16px"]);
-      // The dialog scales in on desktop and slides in on mobile.
+      // A centred dialog at every width, phones included: never a sheet from the bottom edge.
       await expect(async () => {
         const notesBox = (await notesSheet.boundingBox())!;
-        if (width >= 768) {
-          expect(Math.abs(notesBox.width - 720)).toBeLessThanOrEqual(1);
-          expect(Math.abs(notesBox.x + notesBox.width / 2 - width / 2)).toBeLessThanOrEqual(2);
-        } else {
-          expect(notesBox.width).toBeGreaterThanOrEqual(width - 1);
-          expect(notesBox.y + notesBox.height).toBeGreaterThanOrEqual(page.viewportSize()!.height - 1);
-        }
+        const view = page.viewportSize()!;
+        if (width >= 768) expect(Math.abs(notesBox.width - 720)).toBeLessThanOrEqual(1);
+        expect(Math.abs(notesBox.x + notesBox.width / 2 - width / 2)).toBeLessThanOrEqual(2);
+        expect(Math.abs(notesBox.y + notesBox.height / 2 - view.height / 2)).toBeLessThanOrEqual(2);
+        expect(view.height - notesBox.y - notesBox.height).toBeGreaterThanOrEqual(8);
       }).toPass({ timeout: 5_000 });
       await shot("notes");
       await notesSheet.getByRole("button", { name: "Close", exact: true }).click();
@@ -86,12 +85,12 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: /^Recordings, / }).click();
       const recordingsSheet = page.getByRole("dialog", { name: "Recordings" });
       await expect(recordingsSheet).toBeVisible();
-      await expect(recordingsSheet.getByRole("listitem")).toHaveText([/Weekly review · /, /Mentor call · /]);
+      await expect(recordingsSheet.getByRole("listitem")).toHaveText([/Weekly review/, /Mentor call/]);
       await shot("recordings");
       await recordingsSheet.getByRole("button", { name: "Close", exact: true }).click();
 
       // This week.
-      await page.getByRole("button", { name: "This week", exact: true }).click();
+      await page.getByRole("button", { name: /min saved$/ }).click();
       const week = page.getByRole("dialog", { name: "This week" });
       await expect(week).toBeVisible();
       await expect(week.getByText(/Recovery never removes a miss\./)).toBeVisible();
@@ -105,8 +104,10 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: /^Weekly review, / }).click();
       const detail = page.getByRole("dialog", { name: "Weekly review" });
       await expect(detail).toBeVisible();
-      await expect(detail.getByRole("searchbox", { name: "Search notes" })).toBeVisible();
-      await expect(detail.getByText("Tuesday, October 13")).toBeVisible();
+      await expect(detail.getByRole("heading", { name: "2 guests" })).toBeVisible();
+      await expect(detail.getByText("Manish Rao")).toBeVisible();
+      await expect(detail.getByRole("heading", { name: "Notes and recording" })).toBeVisible();
+      await expect(detail.getByText(/Tuesday, October 13/)).toBeVisible();
       expect(await fontSizes(page)).toEqual(["12px", "14px", "16px"]);
       await shot("meeting");
       await detail.getByRole("button", { name: "Close", exact: true }).click();
