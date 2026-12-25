@@ -527,6 +527,22 @@ describe("paged memory (Confidential Sandbox)", () => {
       expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({ quietly: true }));
     });
 
+    it("keeps a pending preference out of an explicit save in the same batch", async () => {
+      const { runtime, held } = asking();
+      await runtime.registerSnapshot({ conversationId: "chat", messages: [
+        source("a", "I prefer jasmine tea"),
+        source("b", "Remember that I play chess"),
+      ] });
+      await runtime.waitForCommit();
+      expect(memory.markdown).toContain("I play chess");
+      expect(memory.markdown).not.toContain("jasmine tea");
+      expect(held).toHaveLength(1);
+      expect(held[0]!.markdown).toContain("jasmine tea");
+      held[0]!.answer(false);
+      await runtime.waitForCommit();
+      expect(memory.markdown).not.toContain("jasmine tea");
+    });
+
     it("saves nothing until the owner says so, then saves exactly what was shown", async () => {
       vi.useFakeTimers();
       const { runtime, rewrite, held, onV2Saved, say } = asking();
