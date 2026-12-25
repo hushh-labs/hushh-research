@@ -15,6 +15,7 @@ import {
   resolveRequestId,
   withRequestIdJson,
 } from "@/app/api/_utils/request-id";
+import { fetchRepeatableRead } from "@/app/api/_utils/repeatable-read";
 import { createHotGetJsonCache } from "@/app/api/_utils/hot-get-json-cache";
 
 const pendingCache = createHotGetJsonCache({
@@ -63,7 +64,7 @@ export async function GET(request: NextRequest) {
     }
 
     const load = (async () => {
-      const response = await fetch(
+      const response = await fetchRepeatableRead(
         `${getPythonApiUrl(request)}/api/consent/pending?userId=${encodeURIComponent(userId)}`,
         {
           method: "GET",
