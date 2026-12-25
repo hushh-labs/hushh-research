@@ -173,4 +173,38 @@ describe("One Agent single-source typography scale", () => {
 
     expect(globals).not.toMatch(/@media\s*\(max-width:\s*620px\)/);
   });
+
+  it("keeps in-chat goal, A2UI, experience, and email cards on the 16/14/12 scale and eliminates chat prose size drift", () => {
+    const chatCardFiles: ReadonlyArray<[string, string]> = [
+      ["components/goals/chat-saved-goals-card.tsx", `data-one-type-scale="${ONE_TYPE_SCALE_ATTR}"`],
+      ["components/goals/chat-goal-plan-card.tsx", `data-one-type-scale="${ONE_TYPE_SCALE_ATTR}"`],
+      ["components/a2ui/a2ui-surface-view.tsx", `data-one-type-scale="${ONE_TYPE_SCALE_ATTR}"`],
+      ["components/agent/agent-experience-shell.tsx", `data-one-type-scale="${ONE_TYPE_SCALE_ATTR}"`],
+      ["components/agent/email-draft-card.tsx", `data-one-type-scale="${ONE_TYPE_SCALE_ATTR}"`],
+    ];
+
+    for (const [file, marker] of chatCardFiles) {
+      expect(read(file)).toContain(marker);
+    }
+
+    const savedGoals = read("components/goals/chat-saved-goals-card.tsx");
+    expect(savedGoals).toContain('data-one-type-role="title"');
+    expect(savedGoals).toContain("text-one-title");
+    expect(savedGoals).toContain("text-one-body");
+    expect(savedGoals).toContain("text-one-caption");
+
+    const goalDraft = read("components/goals/chat-goal-plan-card.tsx");
+    expect(goalDraft).toContain('data-one-type-role="title"');
+    expect(goalDraft).toContain("text-one-title");
+    expect(goalDraft).not.toContain("text-[11px]");
+
+    const chatStyles = read("components/agent/chat-message-styles.tsx");
+    expect(chatStyles).toMatch(
+      /ONE_CHAT_ASSISTANT_BUBBLE_CLASSNAME\s*=\s*"px-0 py-1 text-one-body text-foreground"/,
+    );
+    expect(chatStyles).not.toContain("text-[15px]");
+    expect(chatStyles).not.toContain("text-[11.5px]");
+    expect(chatStyles).not.toContain("text-[12px]");
+    expect(chatStyles).not.toContain("text-[14px]");
+  });
 });

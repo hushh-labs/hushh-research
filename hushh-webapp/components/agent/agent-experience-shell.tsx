@@ -20,6 +20,7 @@ export function ExperienceShell({
   return (
     <section
       data-experience-type={experienceType}
+      data-one-type-scale="16-14-12"
       className={`${isConsentReview ? "consent-presentation-surface " : ""}one-card-swap-enter overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard,var(--card))]`}
     >
       <header className="flex items-start gap-3 px-4 pb-4 pt-4 sm:px-5 sm:pt-5">
@@ -31,8 +32,8 @@ export function ExperienceShell({
         </span>
         <div className="min-w-0 flex-1">
           <p className="ui-text-section-label text-muted-foreground">{label}</p>
-          <h3 data-consent-role="row-title" className="mt-1 text-base font-semibold tracking-[-0.015em] text-foreground">{title}</h3>
-          {summary ? <p data-consent-role="body" className="mt-1 text-sm leading-5 text-muted-foreground">{summary}</p> : null}
+          <h3 data-one-type-role="title" className="mt-1 text-one-title font-semibold text-foreground">{title}</h3>
+          {summary ? <p data-consent-role="body" className="mt-1 text-one-body text-muted-foreground">{summary}</p> : null}
         </div>
       </header>
       <div className="border-t border-[color:var(--app-card-border-standard)] px-4 py-4 sm:px-5">{children}</div>
