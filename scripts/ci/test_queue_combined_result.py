@@ -551,6 +551,11 @@ def test_owner_admin_binds_destination_policy_guard_and_exact_tree(branch):
 
     repository = "hushh-labs/hushh-research"
     policy = json.loads((Path(__file__).resolve().parents[2] / "config/ci-governance.json").read_text())
+    policy["authorization"] = {
+        "native_teams": True,
+        "owner_ring_ceiling_users": ["synthetic-owner"],
+        "owner_ring_teams": ["pipeline-editors", "deploy-production"],
+    }
     policy = team.project_policy(policy, {slug: ["synthetic-owner"] for slug in team.TEAM_IDS})
     actor = "synthetic-owner"
     pr = {"state": "open", "draft": False,
