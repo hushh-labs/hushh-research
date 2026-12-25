@@ -1663,16 +1663,24 @@ async def test_saved_findings_never_answer_a_narrower_question(plan, saved):
 @pytest.mark.parametrize("receipt_reads", [True, False])
 @pytest.mark.parametrize("operation", ["list_needs_reply", "mail_brief", "list_recent"])
 @pytest.mark.parametrize(
-    ("account", "read"),
+    ("account", "read", "connected"),
     [
-        ("old@example.com", None),
-        ("my school mail", None),
-        ("Work@example.com", "Work@example.com"),
-        ("", ""),
+        ("old@example.com", None, ("home@example.com", "work@example.com")),
+        ("my school mail", None, ("home@example.com", "work@example.com")),
+        ("Work@example.com", "Work@example.com", ("home@example.com", "work@example.com")),
+        ("", "", ("home@example.com", "work@example.com")),
+        # A mailbox whose address is not known yet is never read in place of a named one.
+        ("Work@example.com", "Work@example.com", ("", "work@example.com")),
+        ("old@example.com", None, ("", "work@example.com")),
+        ("", "", ("", "work@example.com")),
+        ("work@example.com", None, ("", "")),
+        ("work@example.com", None, ("",)),
+        ("", "", ("", "")),
+        ("work@example.com", "", ("work@example.com",)),
     ],
 )
 async def test_a_mailbox_that_is_not_connected_is_asked_about(
-    account, read, operation, receipt_reads
+    account, read, connected, operation, receipt_reads
 ):
     reader, asked, opened = _analysis_reader(), [], []
 
@@ -1682,7 +1690,7 @@ async def test_a_mailbox_that_is_not_connected_is_asked_about(
         return {"findings": []}
 
     async def mailboxes():
-        return [SimpleNamespace(email=f"{name}@example.com") for name in ("home", "work")]
+        return [SimpleNamespace(email=email) for email in connected]
 
     async def saved_mailboxes(**kwargs):
         asked.append(kwargs["address"])
@@ -1704,7 +1712,9 @@ async def test_a_mailbox_that_is_not_connected_is_asked_about(
     )
     if read is None:
         assert result["structured"]["status"] == "input_required"
-        assert "home@example.com, work@example.com" in result["response"]
+        known = ", ".join(filter(None, connected))
+        assert (known or "all your connected mail") in result["response"]
+        assert ("I don't know the address" in result["response"]) is ("" in connected)
         assert not asked and not opened and not reader.calls
     else:
         assert set(asked) <= {read} and opened == [read]

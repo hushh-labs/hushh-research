@@ -133,6 +133,18 @@ async def test_the_owner_can_name_one_mailbox():
     assert result["response"].endswith("I only checked sam.home@example.test.")
 
 
+@pytest.mark.parametrize("operation", ["list_recent", "mail_brief"])
+async def test_a_named_mailbox_is_read_alone_when_another_has_no_address_yet(operation):
+    port = _port()
+    port._addresses = {"default": "", HOME: "sam.home@example.test"}
+    gene, _ = _gene(
+        {"operation": operation, "account": "sam.home@example.test"},
+        {"answer": "She got tickets.", "source_refs": ["mail:1"], "findings": []},
+    )
+    await ask(port, "what is new in my home email", gene, port.reader)
+    assert {box for box, _, _ in port.log} == {HOME}
+
+
 async def test_the_second_one_is_opened_in_the_mailbox_it_is_in():
     port = _port()
     gene, _ = _gene(

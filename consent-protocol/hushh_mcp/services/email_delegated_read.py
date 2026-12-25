@@ -1079,6 +1079,7 @@ async def run_delegated_mail_read(
             selected_ordinal: int | None = None
             # Only a port that reads several mailboxes can name them.
             list_mailboxes = getattr(gmail, "mailboxes", None)
+            boxes: list[Any] = []
             addresses: list[str] = []
             only_mailbox: dict[str, str] = {}
             if message_ids:
@@ -1093,7 +1094,8 @@ async def run_delegated_mail_read(
                 logger.info("one_voice.mail.latency stage=%s ms=%d status=%s", "plan", 0, "skipped")
             else:
                 if callable(list_mailboxes):
-                    addresses = [box.email for box in await list_mailboxes() if box.email]
+                    boxes = await list_mailboxes()
+                    addresses = [box.email for box in boxes if box.email]
                 with mail_latency("plan"):
                     plan = MailReadPlan.model_validate(
                         await gene_runner(
@@ -1126,14 +1128,21 @@ async def run_delegated_mail_read(
                 # There is deliberately no branch from here to the reader.
                 return _receipt_functions_result(conversation_id, plan, receipt_reads)
             named = plan.account.strip()
-            if named and addresses and named.casefold() not in map(str.casefold, addresses):
+            if named and boxes and named.casefold() not in map(str.casefold, addresses):
+                # A mailbox can be connected without its address being known yet.
+                unknown = len(addresses) < len(boxes)
                 return _result(
                     conversation_id,
                     f"I don't see {named} among your connected mailboxes. "
-                    f"Which one should I look in: {', '.join(addresses)}?",
+                    + ("I don't know the address of every one of them yet. " if unknown else "")
+                    + (
+                        f"Which one should I look in: {', '.join(addresses)}?"
+                        if addresses
+                        else "Should I look in all your connected mail?"
+                    ),
                     "input_required",
                 )
-            if named and len(addresses) > 1:
+            if named and len(boxes) > 1:
                 only_mailbox = {"mailbox": named}
             now = clock().astimezone(zone)
             if receipt_reads:
