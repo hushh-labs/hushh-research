@@ -676,6 +676,28 @@ def _compute_next_deletion_fence(
     )
 
 
+def _only_deletes(prev_markdown: str | None, next_markdown: str | None) -> bool:
+    """True only when this save took a line out and wrote nothing new.
+
+    Nothing was added, and a line is gone that no remaining line repeats. The cost: a
+    deletion saved together with any new or changed line leaves no receipt.
+    Words are compared, not meaning: tidying away "Enjoys tea" beside "Likes tea" counts.
+    """
+    # A cleared copy is the app replacing a page it could not send, not a deletion.
+    if next_markdown is None:
+        return False
+
+    def words(line: str) -> set[str]:
+        return {_stem(part) for word in _words(line) for part in _pairs(word)} - {"and"}
+
+    before, after = _content_lines(prev_markdown), _content_lines(next_markdown)
+    before_norms, after_norms = {_norm(line) for line in before}, {_norm(line) for line in after}
+    if after_norms - before_norms:
+        return False
+    stated = [words(line) for line in after]
+    return any(_norm(line) not in after_norms and words(line) not in stated for line in before)
+
+
 @dataclass(frozen=True)
 class MemoryDocument:
     """``markdown`` is None when the owner cleared it or policy blocks this read."""
@@ -881,6 +903,7 @@ async def write_memory_document(
 ) -> bool:
     """Replace the copy. ``markdown=None`` clears it. False when a newer one is stored."""
     from hushh_mcp.services.pod_commit_log import PodLogConflict
+    from hushh_mcp.services.pod_owner_receipts import new_receipt, start_receipt
 
     _require_identity(log, hushh_id, owner_user_id)
     text = None if markdown is None else _admit_markdown(markdown)
@@ -897,6 +920,9 @@ async def write_memory_document(
             stored_at = _parse_time(current["updated_at"])
             if current["markdown"] == text and stored_at >= saved_at:
                 _cache_deletion_fence(fence)
+                # A retry after a lost answer. One already kept or stored is not added again.
+                if kept := current.get("deletion_receipt"):
+                    start_receipt(kept)
                 return True
             if stored_at > saved_at:
                 _cache_deletion_fence(fence)
@@ -909,6 +935,8 @@ async def write_memory_document(
             next_markdown=text,
             prev_fence=fence,
         )
+        deleted = await asyncio.to_thread(_only_deletes, (current or {}).get("markdown"), text)
+        receipt = new_receipt("memory_deleted") if deleted else None
         record = {
             "kind": MEMORY_DOCUMENT_KIND,
             "hushh_id": hushh_id,
@@ -919,6 +947,7 @@ async def write_memory_document(
             "deletion_epoch": next_fence.epoch,
             "deletion_fence": [entry.to_record() for entry in next_fence.entries],
             "deletion_fence_unreadable": next_fence.unreadable,
+            "deletion_receipt": receipt or (current or {}).get("deletion_receipt"),
         }
         # Before the document, so a stop in between leaves this copy ahead, never behind.
         # Conditional, so a late save cannot bring it back after an erasure.
@@ -936,6 +965,9 @@ async def write_memory_document(
             is not None
         ):
             _cache_deletion_fence(next_fence)
+            if receipt is not None:
+                # Not awaited: the caller still has summaries of this memory to stop.
+                start_receipt(receipt)
             return True
     raise PodLogConflict("The memory document kept changing")
 
