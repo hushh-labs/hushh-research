@@ -762,6 +762,21 @@ final class AppUITests: XCTestCase {
         appearanceRestored = true
     }
 
+    // WebKit can project the placeholder as the field value. Only the active
+    // composer's own accessibility group can attest an empty web draft.
+    private func webOneDraftIsEmpty(_ app: XCUIApplication) -> Bool {
+        let hosts = app.webViews.matching(identifier: "native-webview")
+        guard hosts.count == 1 else { return false }
+        let elements = hosts.firstMatch.descendants(matching: .any)
+        let markers = elements.matching(NSPredicate(format: "label IN %@",
+            ["Message composer, empty", "Message composer, in use"]))
+        guard markers.count == 1, markers.firstMatch.label == "Message composer, empty" else { return false }
+        let label = NSPredicate(format: "label == %@", "Message One")
+        let editors = markers.firstMatch.descendants(matching: .any).matching(label)
+        return elements.matching(label).count == 1 && editors.count == 1 &&
+            editors.firstMatch.isHittable && editors.firstMatch.isEnabled
+    }
+
     func testLocalSessionAutomationAdmissionOnly() throws {
         guard ProcessInfo.processInfo.environment["HUSHH_RUN_LOCAL_SESSION_SMOKE"] == "true" else {
             throw XCTSkip("Opt-in credential-free attach-only runner admission")
@@ -866,7 +881,9 @@ final class AppUITests: XCTestCase {
                 // than treating an owner's matching text as an empty draft.
                 return value.isEmpty
             }
-            let oneEmpty = empty(oneEditor)
+            func oneEmpty() -> Bool {
+                native ? empty(oneEditor) : webOneDraftIsEmpty(app)
+            }
             func attachmentPresent() -> Bool {
                 ["Remove text attachment", "Remove selected Drive file", "Remove attachment"].contains {
                     app.buttons[$0].firstMatch.exists
@@ -879,7 +896,7 @@ final class AppUITests: XCTestCase {
                     return control.exists && control.isHittable
                 }
             }
-            guard oneEmpty && !attachmentPresent() && !actionPending() else {
+            guard oneEmpty() && !attachmentPresent() && !actionPending() else {
                 XCTFail("NATIVE_PREPARATION_HAS_PENDING_ONE_DRAFT"); return
             }
             var originalModel: String?
@@ -906,7 +923,8 @@ final class AppUITests: XCTestCase {
                 XCTAssertTrue(restoreOne(), "NATIVE_PREPARATION_ONE_RETURN_NOT_APPLIED")
                 XCTFail("NATIVE_PREPARATION_PUPPY_DRAFT_NOT_EMPTY_OR_UNAVAILABLE"); return
             }
-            guard restoreOne(), waitForAdmittedControl(oneEditor), empty(oneEditor) else {
+            guard restoreOne(), waitForAdmittedControl(oneEditor), oneEmpty(),
+                  !attachmentPresent(), !actionPending() else {
                 XCTFail("NATIVE_PREPARATION_HAS_PENDING_ONE_DRAFT"); return
             }
             print("NATIVE_PREPARATION_GATE empty_drafts=true attachments=false submitted=false")
@@ -2002,11 +2020,11 @@ final class AppUITests: XCTestCase {
             XCTFail("SHARED_DOCK_REQUIRES_UNLOCKED_CHAT"); return
         }
         let initialFrame = web.frame
-        let initialValue = editor.value as? String
-        let initialDraft = initialValue == "Message One..." || initialValue == "Message One…" ? "" : initialValue ?? ""
+        let initialDraft = editor.value as? String
         // Long enough to wrap, without Return (the web editor owns Enter-to-send).
         let synthetic = String(repeating: "Unsent synthetic layout check. ", count: 4)
-        let writesSynthetic = initialDraft.isEmpty
+        let writesSynthetic = app.textViews["native-dock-editor"].firstMatch.exists
+            ? initialDraft?.isEmpty == true : webOneDraftIsEmpty(app)
         editor.tap()
         guard app.keyboards.firstMatch.waitForExistence(timeout: 10) else {
             XCTFail("SHARED_DOCK_SOFTWARE_KEYBOARD_MISSING"); return
@@ -2245,7 +2263,7 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(composer.waitForExistence(timeout: 15) && composer.isHittable)
         let previousDraft = composer.value as? String ?? ""
         let syntheticDraft = "Voice cancellation check. This unsent draft must remain available after stopping."
-        let insertedDraft = previousDraft.isEmpty || previousDraft == "Message One..."
+        let insertedDraft = webOneDraftIsEmpty(app)
         let expectedDraft = insertedDraft ? syntheticDraft : previousDraft
         if insertedDraft {
             composer.tap()
@@ -2258,7 +2276,7 @@ final class AppUITests: XCTestCase {
         )).firstMatch
         addTeardownBlock {
             if cancel.exists && cancel.isHittable { cancel.tap() }
-            if insertedDraft && composer.exists && composer.isHittable {
+            if insertedDraft, composer.exists, composer.isHittable, (composer.value as? String) == syntheticDraft {
                 composer.tap()
                 composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: syntheticDraft.count))
             }
