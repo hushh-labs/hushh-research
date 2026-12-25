@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  MEMORY_ROOT_FOLDERS,
   MemoryFilesHome,
   memoryFileEntries,
   rememberMemoryMoreView,
@@ -90,34 +91,48 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
+const MUSE_FOLDERS = [
+  "agents", "assets", "channels", "config", "data", "docs",
+  "dreams", "hooks", "memory", "subscriptions", "user", "workspace",
+];
+
 describe("memoryFileEntries", () => {
-  it("opens on the owner's real files, then one folder per group that holds pages", () => {
+  it("opens on Muse's twelve folders, then the core files", () => {
+    expect(MEMORY_ROOT_FOLDERS).toEqual(MUSE_FOLDERS);
     const entries = memoryFileEntries([], PAGES, CORE);
     expect(entries.map((entry) => `${entry.kind}:${entry.name}`)).toEqual([
-      "file:memory.md", "file:identity.md", "file:soul.md", "file:style.md", "folder:career",
+      ...MUSE_FOLDERS.map((name) => `folder:${name}`),
+      "file:memory.md", "file:identity.md", "file:soul.md", "file:style.md",
     ]);
-    expect(entries[0]!.detail).toMatch(/^Markdown · \d+ B · Updated /);
-    expect(entries[4]!.detail).toBe("Folder · 1 file");
-    expect(memoryFileEntries(["career"], PAGES, CORE)).toEqual([
+    expect(entries.find((entry) => entry.name === "memory")!.detail).toBe("Folder · What One remembers");
+    expect(entries.find((entry) => entry.name === "memory.md")!.detail).toMatch(/^Markdown · \d+ B · Updated /);
+  });
+
+  it("keeps the owner's page groups inside memory/", () => {
+    expect(memoryFileEntries(["memory"], PAGES, CORE)).toEqual([
+      expect.objectContaining({ kind: "folder", name: "career", detail: "Folder · 1 file" }),
+    ]);
+    expect(memoryFileEntries(["memory", "career"], PAGES, CORE)).toEqual([
       expect.objectContaining({ kind: "file", name: "career.md", doc: "career.md" }),
     ]);
   });
 
-  it("never lists a folder that holds nothing", () => {
-    const pages = [...PAGES, page("sleep", "health", "# Sleep\n\n- Eight hours.")];
-    const folders = memoryFileEntries([], pages, CORE).filter((entry) => entry.kind === "folder");
-    expect(folders.map((entry) => entry.name)).toEqual(["career", "health"]);
-    for (const folder of folders) expect(memoryFileEntries([folder.name], pages, CORE).length).toBeGreaterThan(0);
-    expect(memoryFileEntries([], [], CORE).some((entry) => entry.kind === "folder")).toBe(false);
+  it("opens every other folder empty for now", () => {
+    for (const name of MUSE_FOLDERS.filter((folder) => folder !== "memory")) {
+      expect(memoryFileEntries([name], PAGES, CORE)).toEqual([]);
+    }
   });
 
   it("returns nothing for a folder that is gone or too deep", () => {
     expect(memoryFileEntries(["unknown"], PAGES, CORE)).toEqual([]);
-    expect(memoryFileEntries(["career", "deeper"], PAGES, CORE)).toEqual([]);
+    expect(memoryFileEntries(["memory", "gone"], PAGES, CORE)).toEqual([]);
+    expect(memoryFileEntries(["memory", "career", "deeper"], PAGES, CORE)).toEqual([]);
   });
 
-  it("still lists the core files before memory has loaded", () => {
-    expect(memoryFileEntries([], [], CORE).map((entry) => `${entry.name}:${entry.detail}`)).toEqual([
+  it("still lists the folders and core files before memory has loaded", () => {
+    const entries = memoryFileEntries([], [], CORE);
+    expect(entries.filter((entry) => entry.kind === "folder")).toHaveLength(12);
+    expect(entries.filter((entry) => entry.kind === "file").map((entry) => `${entry.name}:${entry.detail}`)).toEqual([
       "memory.md:Markdown", "identity.md:Markdown", "soul.md:Markdown", "style.md:Markdown",
     ]);
   });
@@ -141,29 +156,31 @@ describe("MemoryFilesHome", () => {
 
   it("walks into a folder and steps back with the app's back button", () => {
     renderHome();
+    openFolder("memory");
     openFolder("career");
-    expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).toContain("career");
+    expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).toBe("Files/memory/career");
     expect(topBarBack()).toBe(true);
-    openFolder("career");
+    expect(screen.getByTestId("memory-entry-folder-career")).toBeTruthy();
     fireEvent.click(screen.getByTestId("memory-files-back"));
     expect(screen.getByTestId("memory-entry-file-memory.md")).toBeTruthy();
     // At the top level the back button belongs to the route again.
     expect(topBarBack()).toBe(false);
   });
 
-  it("says a folder is empty, and promises nothing, when its last page was removed", () => {
-    const ownerId = renderHome();
-    openFolder("career");
-    cleanup();
-    memoryState.pages = PAGES.filter((entry) => entry.folder !== "career");
-    render(<MemoryFilesHome ownerId={ownerId} more={<div />} />);
-    expect(screen.getByTestId("memory-folder-empty").textContent).toBe("This folder is empty");
+  it("says an empty folder is waiting for One", () => {
+    renderHome();
+    openFolder("dreams");
+    expect(screen.getByTestId("memory-folder-empty").textContent).toBe(
+      "Nothing here yetOne adds files to this folder as it learns about you.",
+    );
+    expect(screen.queryByText("Opening your memory…")).toBeNull();
   });
 
   it("opens memory files in the existing Personal wiki viewer", () => {
     renderHome();
     fireEvent.click(within(screen.getByTestId("memory-entry-file-memory.md")).getByRole("button"));
     expect(push).toHaveBeenCalledWith(`${ROUTES.ONE_FILES}?folder=personal-wiki&doc=memory.md`);
+    openFolder("memory");
     openFolder("career");
     fireEvent.click(within(screen.getByTestId("memory-entry-file-career.md")).getByRole("button"));
     expect(push).toHaveBeenLastCalledWith(`${ROUTES.ONE_FILES}?folder=personal-wiki&doc=career.md`);
@@ -233,6 +250,7 @@ describe("MemoryFilesHome", () => {
 
   it("remembers the open folder when the owner comes back", () => {
     const ownerId = renderHome();
+    openFolder("memory");
     openFolder("career");
     cleanup();
     render(<MemoryFilesHome ownerId={ownerId} more={<div />} />);
