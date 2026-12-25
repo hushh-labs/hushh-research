@@ -164,21 +164,23 @@ _MONTH = (
 )
 _MONTH_DAY = rf"{_MONTH}\.? \d|\d{{1,2}}(?:st|nd|rd|th)? (?:of )?{_MONTH}(?!\w)"
 _LATER_DAY = (
-    r"\b(?:start\w*|begin\w*|first|after|once|soon|shortly|later|tonight|tomorrow|upon|ships?\b|at shipping"
+    r"\b(?:start\w*|begin\w*|first|after(?!-)|once|soon|shortly|later|tonight|tomorrow|upon|ships?\b|at shipping"
     r"|dispatch\w*|deliver\w*|we send|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d+[/-]\d"
     r"|(?:in|within) (?:\S+ ){1,4}?(?:minute|hour|day|week|fortnight|month|year)s?\b"
-    r"|at (?:the )?(?:time of )?(?:pick-?up|collection|check-?(?:in|out)|arrival)"
+    r"|at (?:the )?(?:time of )?(?:pick-?up|collection|check-?(?:in|out)|arrival|fulfil+ment)"
     r"|(?:next|this|end of(?: the)?) (?:week|month|year|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|(?<!monthly )(?<!yearly )(?<!annually )at renewal|following|before (?:it|we|ship\w*|deliver\w*)\b|closer to\b|on your next (?!statement\b)"
     r"|on (?:your|the) (?:\w+ ){0,3}(?:date|day)\b|at (?:our|the (?!(?:current|daily|exchange|prevailing)\b))"
     rf"|on (?!your\b|the\b(?! \d))|from (?:\d|your next\b|{_MONTH}\b)|in {_MONTH}\b"
-    rf"|when (?:it|we|you|the|your (?:order|items?|trial))\b|{_MONTH_DAY})"
+    rf"|when(?:ever)?\b(?! (?:convert|pay|us)ing\b)|until\b(?! (?:you |it is )?(?:cancel|$))|in (?:due course|arrears)\b|{_MONTH_DAY})"
 )
 # The same without the word charged or billed.
 # "Charged once, not twice" is not a time. "Once it ships" is.
-_SAYS_WHEN = rf"(?! once\b(?! (?:it|your|the|we)\b))(?=[^.!?\n]{{0,60}}{_LATER_DAY})"
+_JUST_ONCE = r"once(?=[ \t\r]*(?:[^\w\s]|\n|$)| (?:not|only|per|for|an?|each|every|and|in|on|at)\b)"
+_SAYS_WHEN = rf"(?=[^.!?\n]{{0,60}}?(?!{_JUST_ONCE}){_LATER_DAY}| (?:if|unless|pending|provided|subject to)\b)"
 _PAYS_LATER = re.compile(
     r"\b(?:payment|amount|balance|bill|invoice) will be (?:taken|collected|deducted|withdrawn|due)\b"
-    rf"|\b(?:payment|amount|balance|bill|invoice) (?:will be processed|is due){_SAYS_WHEN}"
+    rf"|\b(?:payment|amount|balance|bill|invoice|charge|transaction) (?:will be processed|is due){_SAYS_WHEN}"
+    r"|\bpayment (?:is|gets) processed (?:when|once|after|as soon as|upon)\b"
     r"|\b(?:payment|amount|balance|bill|invoice) is due by\b"
     r"|[$€£]\s?\d[\d.,]* will be (?:taken|collected|deducted|withdrawn|due)\b"
     rf"|\bwe(?:['’]ll| will)? (?:take|collect|process) (?:your |the )?payment{_SAYS_WHEN}"
@@ -194,7 +196,8 @@ _WRAPPED = re.compile(
     r"[ \t\r]*\n\s*(?=[a-z])"
     r"|(?<=[ \n])((?i:in|on|at|by|from|within|after|until|next|this|the|your|every|each|about|you|will|be"
     rf"|{_MONTH})\.?)[ \t\r]*\n\s*"
-    rf"|[ \t\r]*\n[ \t]*(?=(?i:(?!first|ship|deliver|dispatch|start|begin|24/7){_LATER_DAY}(?!['’])[^.\n]{{0,20}}(?:\.|[ \t\r]*(?:\n|$))|(?:hour|day|week|month)s?\b"
+    r"|[ \t\r]*\n[ \t]*(?=(?i:when|once|after(?!-)|until|as soon as)\b[^.?\n]{0,60}(?:\.|[ \t\r]*(?:\n|$)))"
+    rf"|[ \t\r]*\n[ \t]*(?=(?i:(?!first|ship|deliver|dispatch|start|begin|24/7){_LATER_DAY}(?!['’])[^.?\n]{{0,20}}(?:\.|[ \t\r]*(?:\n|$))|(?:hour|day|week|month)s?\b"
     r"|(?:will|be|billed|charged|taken|until|monthly)\b))",
 )
 # After the currency, only a new clause or the statement. Anything else may say when.
@@ -233,7 +236,7 @@ _AHEAD = re.compile(
     re.I,
 )
 _SETTLED = re.compile(
-    r"\b(?:receipt|(?<!be )paid|(?<!be )(?<!get )(?<!gets )charged|thank(?:s| you) for your (?:purchase|payment(?! (?:details|info\w*|method|plan|options?|choice|request))))\b",
+    r"\b(?:receipt(?! of (?:goods|your|the|items?)\b)|(?<!be )paid|(?<!be )(?<!get )(?<!gets )charged|thank(?:s| you) for your (?:purchase|payment(?! (?:details|info\w*|method|plan|options?|choice|request))))\b",
     re.I,
 )
 _RELOADED = re.compile(r"\bthank you for reloading your ([\w&' -]{2,40}?) card\b", re.I)
@@ -299,9 +302,10 @@ def _orders(body: str) -> tuple[Decimal, str, frozenset[tuple[str, str]]] | None
 
 def _without_ahead(body: str) -> str:
     """The email without what it says about a later charge. That runs to the end of the line which
-    names the later amount, or of the sentence when that line names none."""
+    names the later amount, or of the sentence when that line names none. A line that starts with
+    Paid is a sentence of its own."""
     kept = []
-    for sentence in re.split(r"(?<=[.!?])\s+", _IF.sub("", body)):
+    for sentence in re.split(r"(?<=[.!?])\s+|\n\s*(?=P(?:aid|AID)\b)", _IF.sub("", body)):
         rest = sentence
         while starts := [m.start() for p in (_NEXT_CHARGE, _AHEAD) if (m := p.search(rest))]:
             begin = rest.rfind("\n", 0, min(starts)) + 1
