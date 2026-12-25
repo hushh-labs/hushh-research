@@ -547,9 +547,12 @@ class CloudBuildApi:
         operation = self._call("POST", self.base, build)
         return operation["metadata"]["build"]["id"]
 
-    def list_builds(self, filter_expr: str, page_size: int = 50) -> list[dict[str, Any]]:
+    def _build_page(self, filter_expr: str, page_size: int) -> dict[str, Any]:
         query = urllib.parse.urlencode({"filter": filter_expr, "pageSize": page_size})
-        return self._call("GET", f"{self.base}?{query}").get("builds", [])
+        return self._call("GET", f"{self.base}?{query}")
+
+    def list_builds(self, filter_expr: str, page_size: int = 50) -> list[dict[str, Any]]:
+        return self._build_page(filter_expr, page_size).get("builds", [])
 
     def get(self, build_id: str) -> dict[str, Any]:
         return self._call("GET", f"{self.base}/{build_id}")
@@ -557,8 +560,14 @@ class CloudBuildApi:
     def cancel(self, build_id: str) -> None:
         self._call("POST", f"{self.base}/{build_id}:cancel", {})
 
-    def ongoing(self) -> int:
-        return len(self.list_builds('status="WORKING" OR status="QUEUED"', page_size=200))
+    def ongoing(self) -> int | None:
+        # One regional snapshot for admission. A partial count cannot prove spare capacity.
+        active = " OR ".join(f'status="{status}"' for status in sorted(ACTIVE))
+        page = self._build_page(active, page_size=200)
+        builds = page.get("builds", [])
+        if page.get("nextPageToken") or not isinstance(builds, list):
+            return None
+        return len(builds)
 
     def missing_permissions(self, permissions: Sequence[str]) -> list[str]:
         url = (
