@@ -1626,26 +1626,47 @@ jobs:
           test -n "${SIMULATOR_ID:-}" || { echo "::error::SIMULATOR_ID was not selected"; exit 1; }
           # Shared-Keychain tests need the App/NSE entitlements in the simulator.
           # Ad-hoc signing requires no distribution identity or provisioning key.
-          xcodebuild test \
-            -showBuildTimingSummary \
-            -project "${XCODE_PROJECT}" \
-            -scheme "${XCODE_SCHEME}" \
-            -configuration Debug \
-            -destination "platform=iOS Simulator,id=${SIMULATOR_ID}" \
-            -derivedDataPath "${RUNNER_TEMP}/derived-data" \
-            -packageCachePath "${RUNNER_TEMP}/spm-cache" \
-            -clonedSourcePackagesDirPath "${RUNNER_TEMP}/spm" \
-            -onlyUsePackageVersionsFromResolvedFile \
-            -skipPackageUpdates \
-            -resultBundlePath "${RUNNER_TEMP}/AppTests.xcresult" \
-            -skipMacroValidation \
-            -skipPackagePluginValidation \
-            -parallel-testing-enabled NO \
-            -maximum-parallel-testing-workers 1 \
-            -only-testing:AppTests \
-            -only-testing:AppUITests/AppUITests/testAccountNotFoundRecoveryReturnsToLogin \
-            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
-            2>&1 | tee "${RUNNER_TEMP}/xcodebuild-ios-tests.log"
+          ios_args=(
+            -showBuildTimingSummary
+            -project "${XCODE_PROJECT}"
+            -scheme "${XCODE_SCHEME}"
+            -configuration Debug
+            -destination "platform=iOS Simulator,id=${SIMULATOR_ID}"
+            -derivedDataPath "${RUNNER_TEMP}/derived-data"
+            -packageCachePath "${RUNNER_TEMP}/spm-cache"
+            -clonedSourcePackagesDirPath "${RUNNER_TEMP}/spm"
+            -onlyUsePackageVersionsFromResolvedFile
+            -skipPackageUpdates
+            -skipMacroValidation
+            -skipPackagePluginValidation
+            -parallel-testing-enabled NO
+            -maximum-parallel-testing-workers 1
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
+          )
+          # AppTests runs inside App.app. Verify the host exited before XCTest
+          # tries to launch that bundle again for the recovery journey.
+          log="${RUNNER_TEMP}/xcodebuild-ios-tests.log"
+          # Each suite owns one cleanup, even on failure or cancellation.
+          run_ios_suite() (
+            cleanup_native_test_app() {
+              local test_result=$?
+              local cleanup_result=0
+              trap - EXIT
+              python3 hushh-webapp/scripts/native/ios-simulator-cleanup.py "$SIMULATOR_ID" || cleanup_result=$?
+              if (( test_result != 0 )); then
+                exit "$test_result"
+              fi
+              exit "$cleanup_result"
+            }
+            trap cleanup_native_test_app EXIT
+            trap 'exit 130' INT
+            trap 'exit 143' TERM
+            xcodebuild test "${ios_args[@]}" "$@"
+          )
+          run_ios_suite -only-testing:AppTests \
+            -resultBundlePath "${RUNNER_TEMP}/AppTests.xcresult" 2>&1 | tee "$log"
+          run_ios_suite -only-testing:AppUITests/AppUITests/testAccountNotFoundRecoveryReturnsToLogin \
+            -resultBundlePath "${RUNNER_TEMP}/AppUITests.xcresult" 2>&1 | tee -a "$log"
 
       - name: Assert the built app actually ships its App Shortcuts
         shell: bash
@@ -1708,6 +1729,7 @@ jobs:
           name: ios-native-xcode-tests
           path: |
             ${{ runner.temp }}/AppTests.xcresult
+            ${{ runner.temp }}/AppUITests.xcresult
             ${{ runner.temp }}/xcodebuild-ios-tests.log
             ${{ runner.temp }}/simulator-boot.log
             ${{ runner.temp }}/xcodebuild-package-resolution-*.log
