@@ -18,7 +18,7 @@ import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner }
 import { CacheService } from "@/lib/services/cache-service";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarRefreshKey, notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
-import { calendarEventPeople } from "@/lib/calendar/calendar-hussh-people";
+import { calendarEventPeople, invitationGuestAddress, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import { INVITATION_SNAPSHOT_TTL, invitationBoardKey, invitationWindow, pendingInvitationRead, type InvitationOffers, type InvitationSnapshot, type LoadedInvitations } from "@/lib/calendar/calendar-warm-reads";
 import { bookingWindow, dismissEmailMeeting, readEmailMeetings, senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import type { FollowupRequest } from "@/lib/services/calendar-followups-service";
@@ -63,6 +63,8 @@ type Props = {
   onSchedule: (date: string) => void; onBusyChange?: (busy: boolean) => void;
   /** Open the reviewed booking for a meeting an email suggested. Without it, suggestions are not shown. */
   onReviewFollowupMeeting?: (request: FollowupRequest, startAt: string, endAt: string, timeZone: string) => void;
+  /** The owner's own addresses and their Connections' verified ones, already on this device. */
+  knownPeople?: CalendarHusshPeople;
 };
 
 type Loaded = LoadedInvitations;
@@ -84,7 +86,7 @@ const FINAL = ["accepted", "declined", "tentative"];
 const invitationCheckFlights = new Map<string, Promise<InvitationCheck>>();
 
 export function CalendarInvitationsBoard(props: Props) {
-  const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, accountDot, hideNeedsTitle, onSummary, onConnect, onReconnectAccount, onSchedule, onBusyChange, onReviewFollowupMeeting } = props;
+  const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, accountDot, hideNeedsTitle, onSummary, onConnect, onReconnectAccount, onSchedule, onBusyChange, onReviewFollowupMeeting, knownPeople } = props;
   const nativeEnabled = useNativeCalendarEnabled();
   const today = todayIn(now, zone);
   // The day on screen. It starts on today and is kept through replies, refreshes and every sheet.
@@ -185,8 +187,12 @@ export function CalendarInvitationsBoard(props: Props) {
   }, [resourceKey, data, offers, checks, email, dayViews, window_.startAt, window_.endAt]);
 
   const emailOf = data?.account_email || accountEmail;
-  // Only verified profile photos the read already returned; anyone without one gets their generated cartoon.
-  const people = useMemo(() => calendarEventPeople(new Map(), data?.people, userId), [data?.people, userId]);
+  // Only real HUSSH profile photos; anyone without one gets their initials, never an invented face.
+  // The hub matches guests to HUSSH profiles for a shared account. A private agent's guest list is
+  // never sent to the hub, so its faces come from the owner's own Connections, matched on this device.
+  const people = useMemo(() => data?.custody === "private" && knownPeople
+    ? knownPeople : calendarEventPeople(knownPeople ?? new Map(), data?.people, userId), [data?.custody, data?.people, knownPeople, userId]);
+  const photoOf = (address: string | null | undefined) => (address && people.get(address.trim().toLowerCase())?.photoUrl) || null;
   // Check visible invitations that still need a reply, a few at a time, against every connected calendar.
   // Deduplicates concurrent decision checks per invitation+window and aborts cleanly on unmount/window change.
   useEffect(() => {
@@ -434,7 +440,7 @@ export function CalendarInvitationsBoard(props: Props) {
     if (view === "failed") return "failed";
     return availabilityFor(view, { start: Date.parse(opening.start_at), end: Date.parse(opening.end_at) });
   };
-  const card = (row: typeof rows[number]) => <li key={row.key}><InvitationCard event={row.event} zone={zone} today={today} organizerPhoto={people.get(row.event.organizer?.email?.trim().toLowerCase() || "")?.photoUrl} accountEmail={emailOf} status={row.status as InvitationStatus | null} check={row.check} checkFailed={row.failed} hold={row.hold} canOffer={canOffer} busy={working || Boolean(busy)} dot={accountDot} availability={availabilityOf(row)}
+  const card = (row: typeof rows[number]) => <li key={row.key}><InvitationCard event={row.event} zone={zone} organizerPhoto={photoOf(row.event.organizer?.email)} accountEmail={emailOf} status={row.status as InvitationStatus | null} check={row.check} checkFailed={row.failed} hold={row.hold} canOffer={canOffer} busy={working || Boolean(busy)} dot={accountDot} availability={availabilityOf(row)}
     onSchedule={onSchedule} onDetail={() => setSheet({ kind: "detail", event: row.event })} onOverlaps={() => setSheet({ kind: "overlaps", event: row.event })} onRetry={() => retryCheck(row.key)}
     onOffer={opening => setSheet({ kind: "suggest", event: row.event, ...(opening ? { again: { opening } } : {}) })}
     onOpenDecline={() => setSheet({ kind: "decline", event: row.event, reason: "" })}
@@ -458,7 +464,7 @@ export function CalendarInvitationsBoard(props: Props) {
         const suggestedOpening = active?.check?.openings?.[0];
         return <InvitationDetailDialog
           userId={userId}
-          photoFor={email => people.get(email.trim().toLowerCase())?.photoUrl ?? null}
+          photoFor={photoOf}
           event={event}
           zone={zone}
           accountEmail={emailOf}
@@ -486,6 +492,7 @@ export function CalendarInvitationsBoard(props: Props) {
         // being free (or busy) does not decide whether there is anything to propose.
         const read = async () => ({ firebaseIdToken: await tokenGetter.current(), ...(data?.window ?? window_), event, timeZone: zone, custody: data?.custody ?? "shared" as const, accountId, expectedAccountEmail: emailOf });
         return <ProposeTimeSheet event={event} organizer={name} zone={zone} today={today} now={now} initial={sheet.again}
+          photoFor={(key, label) => photoOf(key === "you" ? emailOf : invitationGuestAddress(event, label))}
           loadOpenings={async day => readInvitationOpenings({ ...(await read()), date: day })} loadDayView={async day => readInvitationDayView({ ...(await read()), date: day })}
           onReconnect={reconnect} onAddAccount={props.onAddAccount} revision={props.connectionRevision} busy={working} notice={notice} mailBlocked={notice === MAIL_UNAVAILABLE_FOR_PROPOSAL}
           onSend={({ opening }) => void draft(event, offerReason(event.title), opening)} onClose={close} />;

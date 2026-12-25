@@ -23,6 +23,7 @@ vi.mock("@/lib/calendar/calendar-invitation-email", async original => ({
 }));
 vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: mock.toast }));
 import { CalendarInvitationsBoard } from "@/components/calendar/calendar-invitations-board";
+import type { CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import { CacheService } from "@/lib/services/cache-service";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import type { InvitationCheck } from "@/lib/calendar/calendar-invitation-model";
@@ -50,7 +51,7 @@ function load(custody: "private" | "shared", events: CalendarInvitation[], check
   mock.readInvitationHolds.mockResolvedValue({ open: holds, offersEnabled });
 }
 const onReview = vi.fn();
-function board(withEmail = false, zone = "UTC", extra: { onReconnectAccount?: (accountId: string) => void } = {}) {
+function board(withEmail = false, zone = "UTC", extra: { onReconnectAccount?: (accountId: string) => void; knownPeople?: CalendarHusshPeople } = {}) {
   return render(<CalendarInvitationsBoard userId="owner" accountId="default" accountEmail="me@example.test" zone={zone} now={NOW} getIdToken={async () => "token"} onConnect={vi.fn()} onSchedule={onSchedule} {...extra} {...(withEmail ? { onReviewFollowupMeeting: onReview } : {})} />);
 }
 
@@ -83,8 +84,10 @@ describe("Invitations for a private agent's own login", () => {
     board();
     expect(await screen.findByRole("heading", { name: "Needs your reply" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Design review" })).toBeInTheDocument();
-    // The time and the organizer's name are one line of plain text: neither is a control of its own.
-    expect(screen.getByText("10:00–10:30 AM with Maya Desai").closest("button")).toBeNull();
+    // The time is plain text on its own line; who asked is the face beside it, named for a screen reader.
+    expect(screen.getByText("10:00–10:30 AM").closest("button")).toBeNull();
+    expect(screen.getByRole("img", { name: "Maya Desai" })).toBeInTheDocument();
+    expect(screen.queryByText(/with Maya/)).not.toBeInTheDocument();
     expect(screen.getByText("Requested time")).toBeInTheDocument();
     // Times read cleanly in the owner's zone, with no weekday and no zone suffix anywhere on the card.
     expect(screen.queryByText(/UTC|IST|GMT|Mon ·/)).not.toBeInTheDocument();
@@ -101,37 +104,22 @@ describe("Invitations for a private agent's own login", () => {
     expect(mock.readInvitationCheck.mock.calls[0]![0]).toMatchObject({ custody: "private", event: { id: "a".repeat(64) }, timeZone: "UTC" });
   });
 
-  it("draws a cartoon for each organizer, the same one on every card for the same person, with the name still beside it", async () => {
+  it("shows an organizer's initials, never an invented face, when they have no HUSSH photo", async () => {
     load("private", [
       invite({ id: "a".repeat(64), title: "Design review" }),
-      invite({ id: "b".repeat(64), title: "Budget check-in", organizer: { email: "MAYA@example.test", displayName: "Maya D." } }),
       invite({ id: "c".repeat(64), title: "Roadmap sync", organizer: { email: "jordan@example.test", displayName: "Jordan Lee" } }),
-      invite({ id: "d".repeat(64), title: "Hiring loop", organizer: { email: "priya@example.test", displayName: "Priya Mehta" } }),
     ]);
     board();
     await screen.findByRole("heading", { name: "Design review" });
-    const face = (title: string) => {
-      const heading = screen.getByRole("heading", { name: title });
-      const avatar = heading.closest("header")!.querySelector('[data-slot="avatar"]')!;
-      return { avatar, art: avatar.innerHTML };
-    };
-    const [maya, mayaAgain, jordan, priya] = ["Design review", "Budget check-in", "Roadmap sync", "Hiring loop"].map(face);
-    // A cartoon, named after the person, and not the letter it used to be.
-    expect(maya!.avatar.getAttribute("role")).toBe("img");
-    expect(maya!.avatar.getAttribute("aria-label")).toBe("Maya Desai");
-    expect(maya!.avatar.querySelector("svg")).not.toBeNull();
-    expect(maya!.avatar.textContent).toBe("");
-    // The same address is the same face whatever the display name or case, and other people look different.
-    expect(mayaAgain!.art).toBe(maya!.art);
-    expect(jordan!.art).not.toBe(maya!.art);
-    expect(priya!.art).not.toBe(maya!.art);
-    expect(priya!.art).not.toBe(jordan!.art);
-    // The organizer's name is still shown beside the time, exactly as before.
-    expect(screen.getByText(/with Maya Desai$/)).toBeInTheDocument();
-    expect(screen.getByText(/with Jordan Lee$/)).toBeInTheDocument();
+    const face = (title: string) => screen.getByRole("heading", { name: title }).closest("header")!.querySelector('[data-slot="avatar"]')!;
+    expect(face("Design review").getAttribute("aria-label")).toBe("Maya Desai");
+    expect(face("Design review").textContent).toBe("MD");
+    expect(face("Design review").querySelector("svg")).toBeNull();
+    expect(face("Roadmap sync").textContent).toBe("JL");
+    expect(screen.queryByText(/with (Maya|Jordan)/)).not.toBeInTheDocument();
   });
 
-  it("shows an organizer's verified profile photo when the read returned one, and a cartoon for everyone else", async () => {
+  it("shows an organizer's verified profile photo when the read returned one, and initials for everyone else", async () => {
     class LoadedImage {
       onload: (() => void) | null = null; onerror: (() => void) | null = null; referrerPolicy = "";
       private listeners: Array<() => void> = [];
@@ -160,7 +148,36 @@ describe("Invitations for a private agent's own login", () => {
     await waitFor(() => expect(avatarOf("Design review").querySelector("img")?.getAttribute("src")).toBe(photo));
     expect(avatarOf("Design review").querySelector("[data-person-avatar]")).toBeNull();
     expect(avatarOf("Roadmap sync").querySelector("img")).toBeNull();
-    expect(avatarOf("Roadmap sync").querySelector('[data-person-avatar="cartoon"] svg')).not.toBeNull();
+    expect(avatarOf("Roadmap sync").textContent).toBe("JL");
+    vi.unstubAllGlobals();
+  });
+
+  it("takes faces from the owner's Connections for a private agent only, matched on this device", async () => {
+    class LoadedImage {
+      onload: (() => void) | null = null; onerror: (() => void) | null = null; referrerPolicy = "";
+      private listeners: Array<() => void> = [];
+      addEventListener(type: string, listener: () => void) { if (type === "load") this.listeners.push(listener); }
+      removeEventListener() {}
+      set src(_value: string) { queueMicrotask(() => { this.onload?.(); this.listeners.forEach(listener => listener()); }); }
+    }
+    vi.stubGlobal("Image", LoadedImage);
+    const photo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=";
+    const knownPeople = new Map([["maya@example.test", { userId: "maya-user", displayName: "Maya Desai", photoUrl: photo }]]);
+    const avatar = () => screen.getByRole("heading", { name: "Design review" }).closest("header")!.querySelector('[data-slot="avatar"]')!;
+
+    load("private", [invite()]);
+    const first = board(false, "UTC", { knownPeople });
+    await screen.findByRole("heading", { name: "Design review" });
+    await waitFor(() => expect(avatar().querySelector("img")?.getAttribute("src")).toBe(photo));
+    first.unmount();
+
+    // A shared account's guests come only from the hub's current verified match, never a remembered address.
+    CacheService.getInstance().clear();
+    load("shared", [invite()]);
+    board(false, "UTC", { knownPeople });
+    await screen.findByRole("heading", { name: "Design review" });
+    expect(avatar().querySelector("img")).toBeNull();
+    expect(avatar().textContent).toBe("MD");
     vi.unstubAllGlobals();
   });
 
@@ -168,7 +185,9 @@ describe("Invitations for a private agent's own login", () => {
     load("private", [invite()], busy, new Map(), true);
     const first = board();
     // A clash shows the amber Overlaps line and the clickable Offer time button (Screenshot 9).
-    expect(await screen.findByRole("button", { name: /Overlaps Client call/ })).toBeInTheDocument();
+    const overlap = await screen.findByRole("button", { name: /Overlaps Client call/ });
+    expect(overlap.closest("header")).toBeNull();
+    expect(overlap.closest("article")).toHaveAttribute("data-needs-reply", "true");
     expect(await screen.findByRole("button", { name: "Offer 11:00–11:30 AM" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Decline Design review" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Accept" })).toBeInTheDocument();

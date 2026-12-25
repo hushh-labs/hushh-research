@@ -304,7 +304,7 @@ export function InvitationDetailDialog({
                     <ul className={meeting.guestList}>
                       {guests.map(guest => (
                         <li key={guest.key} className={meeting.guestRow}>
-                          <PersonAvatar className={meeting.guestAvatar} name={guest.name} email={guest.email} photoUrl={guest.email && photoFor ? photoFor(guest.email) : null} />
+                          <PersonAvatar fallback="initials" className={meeting.guestAvatar} name={guest.name} email={guest.email} photoUrl={guest.email && photoFor ? photoFor(guest.email) : null} />
                           <span className={meeting.guestCopy}>
                             <span className={meeting.guestName}>{guest.name}</span>
                             {guest.isOrganizer ? <span className={meeting.guestRole}>Organizer</span> : null}

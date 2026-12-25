@@ -175,7 +175,6 @@ export function CalendarMeetingInspector({
   getIdToken: () => Promise<string>;
   getVaultOwnerToken?: () => string | null;
   onChat?: (prompt?: string) => void;
-  sheet?: boolean;
   disabled: boolean;
   resolving?: boolean;
   readDay?: (date: string, signal: AbortSignal) => Promise<CalendarBoardDay>;
@@ -521,7 +520,7 @@ export function CalendarMeetingInspector({
                     const photo = guest.email && people ? calendarHusshPerson(people, guest.email)?.photoUrl ?? null : null;
                     return (
                       <li key={guest.key} className={styles.guestRow}>
-                        <PersonAvatar className={styles.guestAvatar} name={guest.name} email={guest.email} photoUrl={photo} />
+                        <PersonAvatar fallback="initials" className={styles.guestAvatar} name={guest.name} email={guest.email} photoUrl={photo} />
                         <span className={styles.guestCopy}>
                           <span className={styles.guestName}>{guest.name}</span>
                           {guest.isOrganizer ? <span className={styles.guestRole}>Organizer</span> : null}

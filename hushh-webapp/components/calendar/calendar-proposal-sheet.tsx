@@ -73,11 +73,13 @@ type Status = { tone: "ok" | "warn" | "error" | "info"; text: string; retry?: bo
  * Sending stays two steps (review the email, then decline, hold and email): the email is the owner's,
  * so they see it before it goes.
  */
-export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, loadOpenings, loadDayView, onReconnect, onAddAccount, revision = 0, busy, notice, mailBlocked = false, onSend, onClose }: {
+export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, loadOpenings, loadDayView, photoFor, onReconnect, onAddAccount, revision = 0, busy, notice, mailBlocked = false, onSend, onClose }: {
   event: CalendarInvitation; organizer: string; zone: string; today: string; now: number;
   /** The time it opens on: the card's suggestion, or what the owner had chosen before reviewing the email. */
   initial?: Proposed;
   loadOpenings: (date: string) => Promise<InvitationDayOpenings>; loadDayView: (date: string) => Promise<InvitationDayView>;
+  /** The HUSSH photo for a person in the "Who is free" list, if they have one. */
+  photoFor?: (key: string, label: string) => string | null;
   /** Sign an account of the owner's in again. Absent where that cannot be done from here. */
   onReconnect?: (accountId: string) => void;
   /** Connect one more Google account, such as the work account that can see a colleague's calendar. */
@@ -251,7 +253,7 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
           </p>
           {who.length > 1 ? <ul className={styles.who} aria-label="Who is free">
             {who.map(row => <li key={row.key}>
-              <PersonAvatar className={styles.whoAvatar} name={row.label} />
+              <PersonAvatar fallback="initials" className={styles.whoAvatar} name={row.label} photoUrl={photoFor?.(row.key, row.label)} />
               <span className={styles.whoName}>{row.label}</span>
               <span className={styles.whoState} data-state={row.text ? row.state : undefined}>{row.text}</span>
             </li>)}

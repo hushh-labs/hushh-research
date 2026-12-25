@@ -372,7 +372,7 @@ export function MeetingSheet({
         {guests.length ? <ChevronDown aria-hidden size={18} strokeWidth={2} className={styles.chevron} data-open={guestsOpen || undefined} /> : null}
       </button>
       {guestsOpen ? <ul className={styles.guestList}>{guests.map(guest => <li key={guest.key} className={styles.guestRow}>
-        <PersonAvatar className={styles.guestAvatar} name={guest.label} email={guest.key} />
+        <PersonAvatar fallback="initials" className={styles.guestAvatar} name={guest.label} email={guest.key} />
         <div>
           <span className={styles.guestName}>{guest.label}</span>
           {guest.label !== guest.key ? <small>{guest.key}</small> : null}
