@@ -22,7 +22,7 @@ import {
 
 import { readLabelledSoulFacts, soulFactKey } from "@/lib/pkm/soul-labelled-facts";
 import type { PwmClaim } from "@/lib/services/world-model-decision-service";
-import { emptyMemoryV2, isMemoryV2Blank, isMemoryV2Markdown, MEMORY_V2_SCHEMA, onlyAddsTo, parseMemoryV2, pushMemoryV2Revision, readMemoryV2Revisions, repairMemoryV2, serializeMemoryV2, stampMemoryV2, type MemoryV2Revision } from "@/lib/pkm/memory-v2";
+import { emptyMemoryV2, hasStylePageV2, isMemoryV2Blank, isMemoryV2Markdown, MEMORY_V2_SCHEMA, onlyAddsTo, parseMemoryV2, pushMemoryV2Revision, readMemoryV2Revisions, repairMemoryV2, serializeMemoryV2, stampMemoryV2, withStylePageV2, type MemoryV2Revision } from "@/lib/pkm/memory-v2";
 import { MEMORY_V2_SLOT } from "@/lib/pkm/memory-slot";
 import { noteStoredMemoryV2, resolveMemoryFormat } from "@/lib/pkm/memory-format";
 
@@ -226,12 +226,20 @@ async function openStoredDocument(userId: string, data: unknown): Promise<Stored
   const slot = record(root[MEMORY_V2_SLOT]);
   if (typeof slot.markdown === "string") {
     noteStoredMemoryV2(userId);
-    return pagedDocument(root, repairMemoryV2(omitCredentialsFromMemory(slot.markdown)),
+    return pagedDocument(root, withStylePageV2(omitCredentialsFromMemory(slot.markdown), savedStyleText(root)),
       readSourceSummaries(slot._source_summaries), readChatCheckpoint(slot._chat_memory));
   }
   const stored = readStoredDocument(data);
   if (!stored || await resolveMemoryFormat(userId) !== "v2") return stored;
-  return pagedDocument(root, onboardingMemoryV2(stored), {}, stored.chatMemoryCheckpoint);
+  return pagedDocument(root, onboardingMemoryV2(stored, savedStyleText(root)), {}, stored.chatMemoryCheckpoint);
+}
+
+/** The classic style.md, without any line the owner has since asked to forget. */
+function savedStyleText(root: Record<string, unknown>): string {
+  if (typeof root.style_markdown !== "string") return "";
+  const deleted = new Set(sharedControlFields(root).deletedFactLabels.map(soulFactKey));
+  return omitCredentialsFromMemory(root.style_markdown).split("\n")
+    .filter(line => ![...readLabelledSoulFacts(line).keys()].some(key => deleted.has(key))).join("\n");
 }
 
 /** The paged document with the control fields both formats share. */
@@ -246,11 +254,11 @@ const ONBOARDING_MAX_CHARS = 32_000;
 
 /**
  * A fresh memory holding only what the owner told us while setting up: the
- * profile details and the research statements they accepted. Before any chat
+ * profile details, the research statements they accepted and their style.md. Before any chat
  * has been remembered, every other saved fact came from setup too. Undated and
  * deterministic, so a compare-and-swap against a reread is stable.
  */
-function onboardingMemoryV2(stored: StoredDocument): string {
+function onboardingMemoryV2(stored: StoredDocument, savedStyle: string): string {
   const onlySetup = Boolean(stored.kycIntakeCompletedAt) && !Object.keys(stored.chatMemoryCheckpoint.conversations).length;
   const generated = new Set(Object.values(stored.sourceSummaries).flatMap(source => source.facts));
   const profile = new Map([stored.identityMarkdown, stored.markdown].flatMap(text => [...readLabelledSoulFacts(text)]));
@@ -264,7 +272,10 @@ function onboardingMemoryV2(stored: StoredDocument): string {
       .sort((a, b) => a.key < b.key ? -1 : 1).map(claim => claim.text),
   ];
   let room = ONBOARDING_MAX_CHARS;
-  return insertFactsIntoPages(emptyMemoryV2(), facts.filter(fact => (room -= fact.length + 4) > 0)).markdown;
+  const fresh = insertFactsIntoPages(emptyMemoryV2(), facts.filter(fact => (room -= fact.length + 4) > 0)).markdown;
+  if (!savedStyle.trim()) return fresh;
+  const parsed = parseMemoryV2(fresh);
+  return parsed.ok ? withStylePageV2(serializeMemoryV2(parsed.pages.filter(page => page.slug !== "style")), savedStyle) : fresh;
 }
 
 /** Where a document is written back: a paged one only ever touches its own slot. */
@@ -279,6 +290,10 @@ function storedDocumentFields(current: unknown, document: {
     ...(document.checkpoint ? { _chat_memory: document.checkpoint } : {}),
   };
   const slot = record(root[MEMORY_V2_SLOT]);
+  // The first save after style.md joined keeps the exact document it replaces.
+  const before = typeof slot.markdown === "string" ? omitCredentialsFromMemory(slot.markdown) : "";
+  const revisions = before && !hasStylePageV2(before)
+    ? pushMemoryV2Revision(slot._revisions, before, "style_page") : document.revisions;
   return {
     // Apps from before the paged document need the classic field to exist.
     markdown: typeof root.markdown === "string" ? root.markdown : "",
@@ -286,7 +301,7 @@ function storedDocumentFields(current: unknown, document: {
       ...slot, schema_version: MEMORY_V2_SCHEMA, markdown: document.markdown,
       _source_summaries: document.sourceSummaries,
       ...(document.checkpoint ? { _chat_memory: document.checkpoint } : {}),
-      ...(document.revisions ? { _revisions: document.revisions } : {}),
+      ...(revisions ? { _revisions: revisions } : {}),
       updated_at: document.updatedAt,
     },
   };
