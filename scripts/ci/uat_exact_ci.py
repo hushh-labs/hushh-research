@@ -111,6 +111,8 @@ UAT_PRIVILEGED_PATHS = (
     ":(exclude)deploy/drive/deploy_worker_service_prod.sh",
     ":(exclude)deploy/drive/setup_work_drain_scheduler_prod.sh",
     "deploy/email-auth", "deploy/sso", "deploy/plg/bind_secrets.sh",
+    "deploy/notifications/read_proactive_push_gates.py",
+    "deploy/notifications/proactive-push-gates.json",
     "scripts/deploy", "consent-protocol/db/migrate.py", "consent-protocol/db/migration_authority.py",
     "consent-protocol/db/dev_migration_manifest.py", "consent-protocol/db/connection.py",
     "consent-protocol/hushh_mcp/services/hushh_tech_uat_database_attestation.py",
