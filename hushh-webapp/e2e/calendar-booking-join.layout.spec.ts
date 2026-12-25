@@ -35,12 +35,14 @@ test("booking dropdown arrows have a consistent responsive inset", async ({ page
   for (const width of [320, 393, 480, 481, 620, 621, 767, 768, 1440]) {
     await page.setViewportSize({ width, height: 950 });
     await page.screenshot({ animations: "disabled" });
+    // Inputs keep 16px up to the app's phone breakpoint, so iOS never zooms on focus.
+    const phone = width <= 767;
     for (const label of ["Calendar account and destination", "Where"]) {
       const select = dialog.getByRole("combobox", { name: label, exact: true });
       await select.scrollIntoViewIfNeeded();
       await expect(select).toHaveCSS("font-family", /Google Sans Flex/);
-      await expect(select).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
-      await expect(select).toHaveCSS("line-height", width <= 620 ? "24px" : "21px");
+      await expect(select).toHaveCSS("font-size", phone ? "16px" : "14px");
+      await expect(select).toHaveCSS("line-height", phone ? "24px" : "21px");
       await expect(select).toHaveCSS("font-weight", "400");
       const selectBounds = (await select.boundingBox())!;
       const chevron = select.locator("svg").last();
@@ -56,8 +58,8 @@ test("booking dropdown arrows have a consistent responsive inset", async ({ page
       await expect(chevron).toHaveCSS("pointer-events", "none");
     }
     const title = dialog.getByPlaceholder("Project planning meeting");
-    await expect(title).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
-    await expect(title).toHaveCSS("line-height", width <= 620 ? "24px" : "21px");
+    await expect(title).toHaveCSS("font-size", phone ? "16px" : "14px");
+    await expect(title).toHaveCSS("line-height", phone ? "24px" : "21px");
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   }
