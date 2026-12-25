@@ -610,7 +610,8 @@ def review_saved_goal_workspace(
     Use intent="view" to find or list saved items and open the interactive review
     card in Chat. Pass the owner's title or short phrase as query, or leave it
     empty for the collection. The app loads the live records for the owner to
-    view or select. This tool returns ONLY a client review request
+    view or select. To complete a task, pass its full saved title when you know
+    it. This tool returns ONLY a client review request
     (status="workspace_requested") and never returns saved goal fields or target
     dates to the model. Never interpret workspace_requested or a missing date in
     memory.md as "no target date saved": if saved goal metadata is not in
@@ -643,9 +644,10 @@ def review_saved_goal_workspace(
     if runs_now and offer["status"] == "workspace_requested":
         # Only the app can read the saved tasks, so it alone knows whether one matches.
         offer["message"] = (
-            "The app marks the task complete when your reply finishes if exactly one saved task "
-            "matches, and shows the matches to choose from if not. Say in a few words that you are "
-            "marking it complete now. Do not say it is done and do not ask."
+            "The app marks the task complete when your reply finishes only if exactly one saved "
+            "task has this title. Otherwise it shows what is close, for the owner to tap. Say in a "
+            "few words that you are finding it to mark it complete. Do not say it is done and do "
+            "not ask."
         )
     return offer
 

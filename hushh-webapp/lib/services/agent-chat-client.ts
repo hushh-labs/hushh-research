@@ -370,7 +370,12 @@ export type AgentChatStreamHandlers = {
   onThinkingSummary?: (chunk: string) => void;
   /** Alias for bounded thought summaries across AG-UI and Native ADK transports. */
   onThought?: (chunk: string) => void;
-  onComplete?: (payload: { conversationId: string; model?: string }) => void;
+  /**
+   * The answer can be shown as finished. `confirmed` is true only when the server said the turn
+   * was done. A stream that closed after its last words settles too, without it, and nothing
+   * may be written on the strength of that.
+   */
+  onComplete?: (payload: { conversationId: string; model?: string; confirmed?: boolean }) => void;
   /** Numerical full-request accounting; no prompt or memory text. */
   onContextUsage?: (usage: { modelCallId: string; inputTokens: number; tokenCountMethod: string }) => void;
   onInterrupt?: (payload: { conversationId: string }) => void;
@@ -2940,7 +2945,7 @@ async function streamAgentChatAttempt(input: {
           terminal = true;
         } else {
           activityAttempt?.settled("returned");
-          handlers.onComplete?.({ conversationId: threadId });
+          handlers.onComplete?.({ conversationId: threadId, confirmed: !output.endedEarly });
         }
         return { conversationId: threadId, model: null, text: output.settledText, interrupted, detached: false };
       } catch (error) {
@@ -3331,7 +3336,7 @@ async function streamAgentChatAttempt(input: {
     runTerminal = true;
     serverTerminal = true;
     activityAttempt?.settled("returned");
-    handlers.onComplete?.({ conversationId: threadId });
+    handlers.onComplete?.({ conversationId: threadId, confirmed: false });
     finishTerminalRun();
   };
   const loseStream = () => {
@@ -4515,7 +4520,7 @@ async function streamAgentChatAttempt(input: {
         return;
       }
       activityAttempt?.settled("returned");
-      handlers.onComplete?.({ conversationId: threadId });
+      handlers.onComplete?.({ conversationId: threadId, confirmed: true });
       finishTerminalRun();
     },
     onRunErrorEvent: ({ event }) => {

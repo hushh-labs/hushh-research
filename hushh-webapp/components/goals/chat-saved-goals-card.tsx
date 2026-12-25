@@ -9,7 +9,7 @@ import { approvalTier } from "@/lib/agent/approval-policy";
 import { isChatCardAnswered, markChatCardAnswered } from "@/lib/agent/chat-card-ledger";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import type { Goal } from "@/lib/goals/goal-model";
+import { sameGoalTitle, type Goal } from "@/lib/goals/goal-model";
 import type { SavedGoalsOffer } from "@/lib/agent/chat-action-cards";
 import { beginGoalTaskReview, type GoalTaskReview } from "@/lib/goals/goal-task-review";
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -298,10 +298,12 @@ export function ChatSavedGoalsCard({
   const controlsDisabled = busy || saving || status !== "ready";
 
   // The owner asked for this in their own words and it can be undone, so one clear match just
-  // happens. Only the first look at the saved tasks counts. A second match, a failed load or a
-  // later refresh leaves the card for the owner to tap.
+  // happens. The search above is forgiving, because the owner picks from it. Finishing a task
+  // needs its own title. Only the first look at the saved tasks counts. A second match, a failed
+  // load or a later refresh leaves the card for the owner to tap.
   const onlyMatch = query === offer.query && offer.query && offer.intent === "complete" && matches.length === 1 &&
-    selected && !isGoal(selected) && selected.status === "pending" ? selected : undefined;
+    selected && !isGoal(selected) && selected.status === "pending" &&
+    sameGoalTitle(selected.title, offer.query) ? selected : undefined;
   const firstMatchId = useRef<string | null | undefined>(undefined);
   const decided = useRef(false);
   useEffect(() => {

@@ -484,16 +484,38 @@ describe("Goals workspace", () => {
       expect(mocks.setTaskStatus).not.toHaveBeenCalled();
     });
 
-    it("finishes only the task it first found, even if another takes its place", async () => {
+    it("finishes only the task it first found, even if a namesake takes its place", async () => {
       const view = render(card(live(task.title), "card-11", { busy: true }));
       expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeDisabled();
-      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [{ ...open, id: "task-b", title: `${task.title} again` }] });
+      mocks.loadWorkspace.mockClear();
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [{ ...open, id: "task-b" }] });
       const as = { ...credentials, vaultOwnerToken: "renewed-token" };
       view.rerender(card(live(task.title), "card-11", { as, busy: true }));
-      expect(await screen.findByRole("heading", { name: `${task.title} again` })).toBeVisible();
+      await waitFor(() => expect(mocks.loadWorkspace).toHaveBeenCalledOnce());
+      await act(async () => {});
       view.rerender(card(live(task.title), "card-11", { as }));
-      expect(screen.getByRole("button", { name: "Mark task complete" })).toBeEnabled();
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
       expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+    });
+
+    it("never finishes a task whose title only contains the words", async () => {
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [{ ...open, id: "task-c", title: "Repay parents" }] });
+      const loose = render(card(live("Pay rent"), "card-13"));
+      // The forgiving search still offers it, for the owner to judge.
+      expect(await screen.findByRole("heading", { name: "Repay parents" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Mark task complete" })).toBeEnabled();
+      loose.unmount();
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [{ ...open, id: "task-d", title: "Pay rent deposit" }] });
+      const longer = render(card(live("Pay rent"), "card-14"));
+      expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
+      longer.unmount();
+      expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+
+      const rent = { ...open, id: "task-e", title: "Pay  Rent" };
+      mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [rent] });
+      render(card(live("pay rent"), "card-15"));
+      expect(await screen.findByText("Task marked complete.")).toBeVisible();
+      expect(mocks.setTaskStatus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ task: rent, status: "done" }));
     });
 
     it("tries once even when the permission is still there", async () => {

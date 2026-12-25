@@ -634,9 +634,10 @@ export async function streamNativeCloudChat(input: {
       throw new Error("AGENT_STREAM_INCOMPLETE");
     }
     if (result.endedEarly) {
-      const { endedEarly: _endedEarly, turnId: _turnId, ...settled } = result;
+      const { endedEarly, turnId: _turnId, ...settled } = result;
       handlers.onNativeOutput?.(settled);
-      return settled;
+      // The words can be shown, but nobody said the turn was done.
+      return { ...settled, endedEarly };
     }
     return result;
   };

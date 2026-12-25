@@ -38,7 +38,9 @@ type Turn = { say: string; frames?: string[]; card?: Card; drops?: true; renews?
   /** The reply stays open after its cards until this settles, then ends as usual. */
   until?: Promise<void>;
   /** The Pod reports an error after the cards. */
-  fails?: true };
+  fails?: true;
+  /** The whole answer arrives, then the connection closes before the Pod says it is done. */
+  closesEarly?: true };
 
 const frame = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
 const toolFrame = (card: Card, name = card.tool) => frame("message", { author: "one", content: { role: "user", parts: [
@@ -106,7 +108,7 @@ function pod(script: Turn[]) {
     const opening = [frame("start", { sessionId: body.threadId, turnId: crypto.randomUUID() }), ...(turn.frames ?? [])];
     const ending = turn.drops ? [] : turn.fails ? [frame("error", { code: "MODEL_UNAVAILABLE" })] : [
       frame("message", { id: `a${asked.length}`, author: "one", content: { role: "model", parts: [{ text: turn.say }] } }),
-      frame("done", {}),
+      ...(turn.closesEarly ? [] : [frame("done", {})]),
     ];
     const headers = { "Content-Type": "text/event-stream" };
     if (!turn.until) return new Response([...opening, ...ending].join(""), { headers });
@@ -135,6 +137,28 @@ function pod(script: Turn[]) {
     }),
   }));
   return asked;
+}
+
+/** The older chat connection, for a Pod that does not offer the native one. */
+function olderPod(turn: { say: string; card: Card; closesEarly?: true }) {
+  pod([]);
+  vi.mocked(ApiService.ownerPodRequest).mockImplementation(async () => Response.json({}));
+  const stream = vi.spyOn(ApiService, "apiFetchStream").mockImplementation(async (_path, init) => {
+    const { threadId, runId } = JSON.parse(String(init?.body));
+    const call = { toolCallId: turn.card.id };
+    return new Response([
+      { type: "RUN_STARTED", threadId, runId },
+      { type: "TOOL_CALL_START", ...call, toolCallName: turn.card.tool },
+      { type: "TOOL_CALL_ARGS", ...call, delta: "{}" },
+      { type: "TOOL_CALL_END", ...call },
+      { type: "TOOL_CALL_RESULT", ...call, messageId: "r1", role: "tool", content: JSON.stringify(turn.card.payload) },
+      { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: turn.say },
+      { type: "TEXT_MESSAGE_END", messageId: "a1" },
+      ...(turn.closesEarly ? [] : [{ type: "RUN_FINISHED", threadId, runId, outcome: { type: "success" } }]),
+    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "Content-Type": "text/event-stream" } });
+  });
+  return stream;
 }
 
 const quiet = () => act(() => new Promise<void>(resolve => setTimeout(resolve, 60)));
@@ -560,6 +584,39 @@ describe("a task One may finish by itself", { timeout: 20000 }, () => {
     expect(setStatus).not.toHaveBeenCalled();
   });
 
+  it("writes nothing when the whole answer arrived but the Pod never said it was done", async () => {
+    pod([{ say: SAY, card, frames: [toolFrame(card)], closesEarly: true }]);
+    render(ui());
+    await ask("I finished the agenda", SAY);
+    // The answer is there and so is the card, to tap.
+    expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
+    await quiet();
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+
+  it.each([[true, 0], [undefined, 1]] as const)(
+    "on the older connection, closing early %s writes %i times", async (closesEarly, writes) => {
+      vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "0");
+      const stream = olderPod({ say: SAY, card, closesEarly });
+      render(ui());
+      await ask("I finished the agenda", SAY);
+      expect(stream).toHaveBeenCalledOnce();
+      if (closesEarly) expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
+      else await screen.findByText("Task marked complete.");
+      await quiet();
+      expect(setStatus).toHaveBeenCalledTimes(writes);
+    });
+
+  it("asks when the only task on the list has a different title", async () => {
+    load.mockResolvedValue({ goals: [], tasks: [task("t9", "Redraft agendas for school")] } as never);
+    pod([{ say: SAY, card, frames: [toolFrame(card)] }]);
+    render(ui());
+    await ask("I finished the agenda", SAY);
+    expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeEnabled();
+    await quiet();
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+
   it("writes nothing when a newer message is deleted and its card is the newest again", async () => {
     load.mockReturnValue(new Promise(() => {}) as never);
     pod([{ say: SAY, card, frames: [toolFrame(card)] }, { say: "It is sunny." }]);
@@ -647,10 +704,22 @@ describe("a token that renews while One is working", { timeout: 20000 }, () => {
     expect(kept(asked)).not.toContain("Drafted Finish my project");
   });
 
-  async function savedByTyping() {
+  const directSave = () => {
     const card = goalTurn(1, "Finish my project").card!;
-    const direct = { ...card, payload: { ...card.payload as object, status: "save_requested", type: "goals.direct_save",
+    return { ...card, payload: { ...card.payload as object, status: "save_requested", type: "goals.direct_save",
       draft_id: uuid(1) } };
+  };
+
+  it("does not save a typed goal when the Pod never said the reply was done", async () => {
+    const save = vi.spyOn(GoalsPkmService, "saveChatGoal");
+    pod([{ say: "Saving it.", frames: [toolFrame(directSave())], closesEarly: true }]);
+    render(ui());
+    await ask("save a goal to finish my project", "Saving it.");
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  async function savedByTyping() {
+    const direct = directSave();
     vi.spyOn(GoalsPkmService, "saveChatGoal").mockResolvedValue(
       { id: "goal_1", title: "Finish my project", targetDate: null } as never);
     const undo = vi.spyOn(GoalsPkmService, "undoChatGoal").mockResolvedValue(undefined as never);

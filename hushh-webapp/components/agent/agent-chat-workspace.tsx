@@ -11621,7 +11621,8 @@ export function AgentChatWorkspace({
 
     let nameConversationId: string | null = turnConversationId;
     let preferredNameTurnCompleted = false;
-    let replyCompleted = false;
+    /** The server said this turn is done. Settled words alone are not enough to write anything. */
+    let finishConfirmed = false;
     let turnStopped = false;
     let stopSettlement: Promise<void> | undefined;
     let settledTurnCacheAndNotice = false;
@@ -12974,11 +12975,11 @@ export function AgentChatWorkspace({
               serverMessageId,
             }));
           },
-          onComplete: ({ conversationId: nextConversationId }) => {
+          onComplete: ({ conversationId: nextConversationId, confirmed }) => {
             if (turnStopped || streamAbortController.signal.aborted || !isTurnSessionActive()) return;
             finalizationWatchdog.dispose();
             preferredNameTurnCompleted = true;
-            replyCompleted = true;
+            finishConfirmed = confirmed === true;
             setActiveToolCalls([]);
             if (isWorkspaceMountedRef.current) slowNotice.finish("answered");
             const finalConversationId =
@@ -13221,9 +13222,9 @@ export function AgentChatWorkspace({
         abort: null,
       });
       finalizeSettledTurn(finalConversationId, true);
-      // Only a reply that ran to its end may finish the task it was asked to finish.
+      // Only a reply the server confirmed may finish the task it was asked to finish.
       if (admittedGoal && "workspace" in admittedGoal && admittedGoal.workspace.runsNow && admittedGoalCardId &&
-          replyCompleted && !turnStopped && isTurnSessionActive() && reviewIsCurrent()) {
+          finishConfirmed && !turnStopped && isTurnSessionActive() && reviewIsCurrent()) {
         setFinishingCard({ cardId: admittedGoalCardId, ownerId: userId, unlock: vaultUnlock });
       }
       void runAfterReplyActions();
