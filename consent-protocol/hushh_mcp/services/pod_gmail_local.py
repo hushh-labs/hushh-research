@@ -550,6 +550,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
         require_access: Any,
         address: str = "",
         since: float | None = None,
+        wait: float | None = None,
     ) -> tuple[list[Any], bytes] | None:
         """What the Mail page found in every mailbox, and the key that opens its links."""
         from api.routes.one.pod_todo_sources import private_workspace_model
@@ -576,6 +577,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
             model_factory=private_workspace_model,
             address=address,
             since=since,
+            **({} if wait is None else {"wait": wait}),
         )
         return (boxes, await asyncio.to_thread(resolve_pod_log_key)) if boxes else None
 

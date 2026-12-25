@@ -1,5 +1,15 @@
 # Backend Semantic Boundary
 
+### Declared: One day brief
+
+One loads `read_my_day` through the `how-to-help` skill for a cross-source
+brief. It reads only the authenticated owner's available calendars, mailboxes
+and open tasks. Each source retains its existing authorization and transport.
+The tool reports unavailable, incomplete and truncated coverage separately.
+It never approves a change, stages a proposal or replaces a pending event
+selection. One owns synthesis and prioritization. A day brief does not
+represent a Calendar specialist handoff.
+
 ### Declared: Calendar request review ceiling
 
 Calendar read tools (`calendar_*`) read only the authenticated owner's connected

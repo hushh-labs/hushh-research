@@ -1372,6 +1372,7 @@ class GoogleCalendarService:
             range_start=range_start,
             range_end=range_end,
         )
+        own_busy = busy
         if extra_busy_intervals:
             busy = self.merge_busy_intervals(
                 [*busy, *extra_busy_intervals],
@@ -1394,6 +1395,7 @@ class GoogleCalendarService:
                 window_start=range_start,
                 window_end=range_end,
                 spread=spread,
+                own_busy=own_busy,
             ),
         }
 

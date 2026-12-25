@@ -146,7 +146,7 @@ import { RECEIPT_FUNCTIONS, RECEIPT_TOOL_DECLARATIONS, type ReceiptAnalysisReque
 import { receiptCallRequest, receiptCallRunner, settleReceiptCalls, type ReceiptSetupState } from "./agent-chat-receipt-calls";
 
 import { parseCardAnswer, type CardAnswer } from "@/lib/agent/waiting-card";
-import { readActionCards, type ChatActionCard } from "@/lib/agent/chat-action-cards";
+import { readActionCards, type ChatActionCard, type ChatActionCardGroup } from "@/lib/agent/chat-action-cards";
 import { parseMainLocationProposal, type MainLocationContinuation, type MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 
 export type AgentChatMessage = {
@@ -335,7 +335,7 @@ export type AgentChatStreamHandlers = {
   onFileScheduleProposal?: (proposal: FileScheduleProposal, cardId?: string) => void;
   onPodScheduleProposal?: (proposal: PodScheduleReview, cardId?: string) => void;
   /** One offered a card this app could not read. */
-  onCardUnreadable?: (group: "goal" | "schedule") => void;
+  onCardUnreadable?: (group: ChatActionCardGroup) => void;
   /** Invocation metadata triggers owner-pod rediscovery, never private browser content. */
   onBrowserTaskCreated?: (taskId?: string) => void;
   /** Receipt detail/answer is current-turn only, excluded from replay and PKM. */
@@ -1187,6 +1187,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Google Calendar",
     message: "Preparing your invitation review.",
     activity: "Reviewing an invitation",
+  },
+  read_my_day: {
+    label: "Your day",
+    message: "Looking at your calendars, mail and tasks together.",
+    activity: "Checking your day",
   },
   calendar_summary: {
     label: "Google Calendar",
@@ -5151,6 +5156,7 @@ export async function getAgentChatHistory(input: {
         actionCards?: unknown;
         fileOffered?: unknown;
         nextActions?: unknown;
+        moreActions?: unknown;
         locationConversationText?: boolean;
         locationReplyFor?: string;
         locationSettlement?: unknown;
@@ -5235,7 +5241,7 @@ export async function getAgentChatHistory(input: {
         ? parseStoredTextAttachments(message.metadata?.attachments)
         : [];
       const actionCards = message.role === "assistant" ? readActionCards(message.metadata?.actionCards) : [];
-      const nextActions = message.role === "assistant" ? readNextActions(message.metadata?.nextActions) : null;
+      const nextActions = message.role === "assistant" ? readNextActions(message.metadata?.nextActions, message.metadata?.moreActions) : null;
       const consentAccess = message.role === "assistant"
         ? parseConsentAccess(message.metadata?.consentAccess, endedByBundle)
         : undefined;

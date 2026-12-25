@@ -181,6 +181,8 @@ READ_TOOLS = {
     "calendar_invitations": None,
     "calendar_calendars": None,
     "calendar_events": None,
+    # The day brief: calendar and mail in one read. Mail keeps its own admission inside.
+    "read_my_day": None,
     "calendar_event_detail": None,
     "calendar_availability": None,
     "calendar_schedules": None,
@@ -596,6 +598,10 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
             if isinstance(contact_guard, Mapping) and contact_guard.get("invocation") == invocation:
                 return False
         return True
+    if name == "read_my_day":
+        from hushh_mcp.one_adk.day_brief import read_my_day
+
+        return tool.func is read_my_day
     if name in {"calendar_schedules", "calendar_booking_links"}:
         from hushh_mcp.agents.calendar import booking_tools
 

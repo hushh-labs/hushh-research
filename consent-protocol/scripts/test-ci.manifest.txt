@@ -1990,6 +1990,12 @@ tests/test_action_lifecycle.py
 tests/test_chat_task_state.py
 tests/test_chat_reliability_journeys.py
 
+# Chat answer quality: the day brief, file buttons, unsupported apps and slow accounts.
+tests/test_one_day_brief.py
+tests/test_file_offer.py
+tests/test_manage_connector.py
+tests/test_pre_pod_resilience_and_timeouts.py
+
 # December QA contracts for chat history, finance and location.
 tests/agents/test_location_agent_tools.py
 tests/test_finance_qa_21dec_regressions.py

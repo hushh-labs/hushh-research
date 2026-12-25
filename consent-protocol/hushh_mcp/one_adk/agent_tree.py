@@ -153,6 +153,7 @@ from hushh_mcp.one_adk.consent_redaction import (
     redact_ended_consent_context,
     track_consent_access,
 )
+from hushh_mcp.one_adk.day_brief import read_my_day
 from hushh_mcp.one_adk.drive_write_tools import (
     comment_on_drive_file,
     copy_drive_file,
@@ -2753,6 +2754,8 @@ def _one_roster_tools(
         get_ticker_news,
         get_cached_stock_verdict,
         AgentTool(agent=_build_finance_agent(model=specialist_model)),
+        # Declared only while a calendar or a mailbox is connected (tool_scoping.py).
+        read_my_day,
         ask_email_agent,
         ask_documents_agent,
         ask_location_agent,
