@@ -250,12 +250,7 @@ function LocationControlReview({
   const [busy, setBusy] = useState(
     () => allowReview && proposal.action === "sms_contacts",
   );
-  const savedControlSettlement = readLocationProposalSettlement(ownerId, proposal.id);
-  const [receipt, setReceipt] = useState<{ title?: string; text: string; until?: string } | undefined>(() =>
-    savedControlSettlement
-      ? { title: savedControlSettlement.title, text: savedControlSettlement.status }
-      : undefined,
-  );
+  const [receipt, setReceipt] = useState<{ title?: string; text: string; until?: string }>();
   const [uncertain, setUncertain] = useState(false);
   const [activeSmsRecipientNames, setActiveSmsRecipientNames] = useState<string[]>([]);
   const onConversationTextRef = useRef(onConversationText);
@@ -273,7 +268,7 @@ function LocationControlReview({
   const changeRef = useRef<(resume: boolean) => Promise<void>>(async () => undefined);
   // Consume the reviewed action before dispatch. Only a verified pause can
   // offer a separate Resume, even while React is still rendering the receipt.
-  const available = useRef<"confirm" | "resume" | null>(savedControlSettlement ? null : "confirm");
+  const available = useRef<"confirm" | "resume" | null>("confirm");
 
   // Retire in-flight callbacks even if the same owner later reopens review.
   useLayoutEffect(() => {
@@ -305,7 +300,6 @@ function LocationControlReview({
         if (activeSos.length === 0) {
           available.current = null;
           const msg = "You have no active SMS alert right now.";
-          markLocationProposalSettled(ownerId, proposal.id, { title: "SMS alert", status: msg });
           setReceipt({ title: "SMS alert", text: msg });
           onConversationTextRef.current?.(msg);
         } else {
@@ -325,7 +319,7 @@ function LocationControlReview({
     return () => {
       active = false;
     };
-  }, [allowReview, ownerId, pause, proposal.id, token]);
+  }, [allowReview, ownerId, pause, token]);
 
   useEffect(() => {
     onFinished?.(!allowReview || invalidPause || uncertain || Boolean(receipt));
@@ -384,12 +378,6 @@ function LocationControlReview({
             ? "The timed pause ended. Updates are still paused on this device."
             : "Location updates resumed."
           : `Location updates paused for ${formatDurationMinutes(hours)}. Active shares remain intact.`;
-        const receiptTitle = resume
-          ? stillPausedOnDevice
-            ? "Timed pause ended"
-            : "Updates resumed"
-          : "Location updates paused";
-        markLocationProposalSettled(ownerId, proposal.id, { title: receiptTitle, status: text });
         setReceipt({
           title: resume
             ? stillPausedOnDevice
@@ -450,7 +438,6 @@ function LocationControlReview({
         const text = result.revokedCount > 0
           ? `SMS alert stopped (${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} ended).${result.notifiedRecipients > 0 ? ` ${notifiedLabel}` : ""}`
           : "No active SMS alert was running.";
-        markLocationProposalSettled(ownerId, proposal.id, { title: "SMS alert", status: text });
         setReceipt({ text });
         onConversationText?.(text);
         announce();
