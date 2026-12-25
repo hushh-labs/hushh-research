@@ -2670,12 +2670,12 @@ export function NearbyCheckInSheet({
           // platforms and does on others. Refusing both keeps dismissal identical
           // on web and on device instead of platform-dependent.
           onPointerDownOutside={(event) => event.preventDefault()}
-          // Stop short of the map header instead of the default 85dvh. With the
-          // scrim gone the controls behind are live again, so the sheet must not
-          // be the thing covering them: 8.5rem clears the header's real stack
-          // (56px control row + 8px gap + the Sharing row + its 16px padding)
-          // plus the top safe area, and leaves a visible strip of map between the
-          // two. Phone-only; the md rail is a side sheet and sets max-h-none.
+          // Stop short of the map header and nearby legend pill instead of the
+          // default 85dvh. With the scrim gone the controls behind are live
+          // again, so the sheet must not cover them: 9.25rem clears the top
+          // control row + nearby search-area legend pill plus top safe area,
+          // leaving a visible strip of map between the two. Phone-only; the
+          // md rail is a side sheet and sets max-h-none.
           //
           // The desktop rail width comes from the shared constant so the browser
           // contract that asserts the map keeps the majority of the viewport is
