@@ -33,7 +33,8 @@ vi.mock("@/lib/services/private-google-connections", async original => ({
  * the connection the way a phone does.
  */
 type Card = { id: string; tool: string; payload: unknown };
-type Turn = { say: string; frames?: string[]; card?: Card; drops?: true; renews?: true; locks?: true; file?: true;
+type Step = { label: string; prompt: string; kind: string };
+type Turn = { say: string; frames?: string[]; card?: Card; steps?: Step[]; drops?: true; renews?: true; locks?: true; file?: true;
   metadata?: unknown;
   /** The reply stays open after its cards until this settles, then ends as usual. */
   until?: Promise<void>;
@@ -108,6 +109,8 @@ function pod(script: Turn[]) {
     const opening = [frame("start", { sessionId: body.threadId, turnId: crypto.randomUUID() }), ...(turn.frames ?? [])];
     const ending = turn.drops ? [] : turn.fails ? [frame("error", { code: "MODEL_UNAVAILABLE" })] : [
       frame("message", { id: `a${asked.length}`, author: "one", content: { role: "model", parts: [{ text: turn.say }] } }),
+      ...(turn.steps ? [toolFrame({ id: `steps-${asked.length}`, tool: "suggest_follow_ups",
+        payload: { status: "shown", suggestions: turn.steps.map(({ label }) => label), nextActions: turn.steps } })] : []),
       ...(turn.closesEarly ? [] : [frame("done", {})]),
     ];
     const headers = { "Content-Type": "text/event-stream" };
@@ -133,7 +136,8 @@ function pod(script: Turn[]) {
         { ...row, id: `a${index}`, role: "assistant", content: turn.say,
           // The server returns every goal draft, and any other card for the newest reply only.
           metadata: turn.card && (turn.card.tool === "propose_goal_plan" || index === asked.length - 1)
-            ? { actionCards: [turn.card] } : turn.file ? { fileOffered: true } : turn.metadata ?? null }];
+            ? { actionCards: [turn.card] } : turn.file ? { fileOffered: true }
+              : turn.steps && index === asked.length - 1 ? { nextActions: turn.steps } : turn.metadata ?? null }];
     }),
   }));
   return asked;
@@ -868,5 +872,73 @@ describe("a goal that was already saved", { timeout: 20000 }, () => {
     await reload(view);
     await screen.findByText("Goal saved");
     expect(fixture.milestone).toHaveBeenCalledOnce();
+  });
+});
+
+describe("next steps under a reply", { timeout: 20000 }, () => {
+  const step = (label: string, prompt = label, kind = "reply"): Step => ({ label, prompt, kind });
+  const group = () => screen.queryByRole("group", { name: "Suggested follow-ups" });
+  const labels = () => [...(group()?.querySelectorAll("button") ?? [])].map(button => button.textContent);
+  const times = [step("Today, 4:00 to 4:30 PM IST with Asha", undefined, "time"),
+    step("Ask Asha for free times", "Ask Asha for free times, 30 minutes this week", "ask")];
+
+  it("sends the step as the person's own message, then goes away", async () => {
+    const asked = pod([{ say: "Asha's calendar is private.", steps: times }, { say: "Your request is ready." }]);
+    render(ui());
+    await ask("find time with asha", "Asha's calendar is private.");
+    expect(labels()).toEqual(times.map(({ label }) => label));
+
+    fireEvent.click(screen.getByRole("button", { name: "Ask Asha for free times" }));
+    await screen.findByText("Your request is ready.");
+    await quiet();
+
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toContain("Ask Asha for free times, 30 minutes this week");
+    expect(group()).toBeNull();
+  });
+
+  it("comes back after a reload for the newest reply only", async () => {
+    pod([{ say: "Two times are open.", steps: times }]);
+    const view = render(ui());
+    await ask("find time with asha", "Two times are open.");
+    await reload(view);
+    await waitFor(() => expect(labels()).toEqual(times.map(({ label }) => label)));
+
+    await ask("never mind", "Reply 2");
+    expect(group()).toBeNull();
+  });
+
+  it("sits under a draft without touching the draft's own buttons", async () => {
+    const drafted = goalTurn(1, "Finish my project");
+    const asked = pod([{ ...drafted, steps: [step("Make it two weeks"), step("Leave it for now")] }, { say: "Left it." }]);
+    render(ui());
+    await ask("finish my project", /Drafted Finish my project/);
+    expect(saves()).toHaveLength(1);
+    expect(labels()).toEqual(["Make it two weeks", "Leave it for now"]);
+    // Below the draft: never between the reply and the card it talks about.
+    expect(saves()[0]!.compareDocumentPosition(group()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Leave it for now" }));
+    await screen.findByText("Left it.");
+    expect(asked).toHaveLength(2);
+    expect(screen.queryByText("Goal saved")).toBeNull();
+  });
+
+  it("never stands in for a connection card's own tap", async () => {
+    pod([{ ...connectTurn(), steps: [step("Yes"), step("Find someone else"), step("Tell me about Menasri")] }]);
+    render(ui());
+    await ask("find menasri", "Menasri Vale is on Hussh.");
+    expect(labels()).not.toContain("Yes");
+  });
+
+  it("shows no steps while a card that typed words can answer is waiting", async () => {
+    const asked = pod([connectTurn(), { say: "Which one?", steps: [step("seri, pannunga"), step("Look again")] }, { say: "Done." }]);
+    render(ui());
+    await ask("find menasri", "Menasri Vale is on Hussh.");
+    await ask("tell me about her", "Which one?");
+    expect(group()).toBeNull();
+    // Only the owner's typed words are read against the card.
+    await ask("seri, pannunga", "Done.");
+    expect(JSON.parse(asked[2]!).forwardedProps.screenContext.waiting_card).toBeTruthy();
   });
 });

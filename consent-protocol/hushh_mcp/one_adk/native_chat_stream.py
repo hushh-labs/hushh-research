@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import aclosing
 from typing import Any
 from uuid import uuid4
@@ -22,6 +22,7 @@ from hushh_mcp.one_adk.follow_up_suggestions import (
     encode_follow_up_suggestions_frame,
     synthesize_finance_follow_ups,
     synthesize_location_follow_ups,
+    turn_next_steps,
 )
 from hushh_mcp.one_adk.native_chat_output import (
     encode_native_activity_frames,
@@ -219,6 +220,7 @@ async def native_chat_frames(
         unfinished_work = False
         started = False
         saw_follow_ups = False
+        turn_results: list[Any] = []
         saw_location_proposal = False
         saw_non_location_domain_tool = False
         finance_tool_calls: list[tuple[str, dict[str, Any]]] = []
@@ -275,6 +277,7 @@ async def native_chat_frames(
                     # review boundary to the app.
                     continue
                 if event.author == "one" and responses:
+                    turn_results.extend(responses)
                     for resp in responses:
                         if resp.name == FOLLOW_UP_TOOL_NAME:
                             raw_follow = resp.response if isinstance(resp.response, dict) else {}
@@ -388,8 +391,10 @@ async def native_chat_frames(
             yield _failed(UNFINISHED_WORK_CODE if unfinished_work else EMPTY_RESPONSE_CODE)
             return
         if not awaiting_review and visible and not unfinished_work and not saw_follow_ups:
-            fallback_chips: list[str] = []
-            if finance_tool_calls:
+            fallback_chips: Sequence[Any] = turn_next_steps(turn_results)
+            if fallback_chips:
+                pass
+            elif finance_tool_calls:
                 fallback_chips = synthesize_finance_follow_ups(
                     finance_tool_calls,
                     answer_text=final_answer_text,

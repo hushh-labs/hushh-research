@@ -148,6 +148,38 @@ private struct NativeSupportEditor: UIViewRepresentable {
     }
 }
 
+/// Everyday answers about chat, in the same words as chat-help-guide.tsx. A web test compares them.
+enum NativeChatHelp {
+    struct Topic: Identifiable { let id: String, title: String, body: [String] }
+    static let topics = [
+        Topic(id: "start", title: "Where to start", body: [
+            "Ask “How can you help me today?” One looks at your day, your goals and your tasks.",
+            "Then it suggests two or three things you can do now.",
+        ]),
+        Topic(id: "buttons", title: "Buttons under a reply", body: [
+            "Buttons appear when a reply leaves you a choice, such as picking a time.",
+            "A tap sends that answer for you. It never sends an email, an invite or your location.",
+            "The buttons go away after you tap one or send a new message.",
+        ]),
+        Topic(id: "cards", title: "Cards in chat", body: [
+            "A card shows what One is ready to do, such as an invite, a plan or an email.",
+            "Emails, invites and your live location always wait for your tap.",
+            "Some requests and messages have an “Always allow” switch on their card. Turn it on to skip the question next time.",
+            "Small changes you can undo, such as adding a task, happen right away.",
+            "Cards stay in the chat until you finish them. If one closes, tap “Show it again”.",
+        ]),
+        Topic(id: "times", title: "Finding a time with someone", body: [
+            "Name the person and One offers times that are open on your calendar.",
+            "It keeps the times you already offered to other people in that chat free.",
+            "If their calendar is private, you can ask for their free times. You see the request before it goes, and they choose whether to answer.",
+        ]),
+        Topic(id: "files", title: "Saving a reply as a file", body: [
+            "Ask for a PDF or a spreadsheet when you want one.",
+            "One also offers a file under a large table. Other replies stay in the chat.",
+        ]),
+    ]
+}
+
 @available(iOS 26.0, *)
 private struct NativeSupportContent: View {
     @ObservedObject var model: NativeSupportModel
@@ -188,6 +220,13 @@ private struct NativeSupportContent: View {
                         }.disabled(!model.canSend).accessibilityIdentifier("native-support-send")
                     } footer: {
                         Text("Your message goes to One support, with an internal copy to our support lead. No automatic receipt is sent.")
+                    }
+                    Section("Using chat") {
+                        ForEach(NativeChatHelp.topics) { topic in
+                            DisclosureGroup(topic.title) {
+                                ForEach(topic.body, id: \.self) { Text($0).foregroundStyle(.secondary) }
+                            }.accessibilityIdentifier("native-support-help-\(topic.id)")
+                        }
                     }
                 }
             }.navigationTitle("Help & feedback").navigationBarTitleDisplayMode(.inline)

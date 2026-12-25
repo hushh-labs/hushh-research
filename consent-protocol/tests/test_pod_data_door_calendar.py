@@ -375,7 +375,8 @@ async def test_explicit_calendar_read_preserves_window_operation_and_projection(
     if operation == "events":
         kwargs.update(query="board review", limit=7)
     if operation == "openings":
-        kwargs.update(duration_minutes=45, limit=2)
+        # Only "as soon as possible" asks the hub for its first openings as they come.
+        kwargs.update(duration_minutes=45, limit=2, as_soon_as_possible=True)
     result = await call(ctx, **kwargs)
     assert result["status"] == "ok" and result["operation"] == operation
     assert result["range_start"] == kwargs["start_at"] and result["range_end"] == kwargs["end_at"]
@@ -399,6 +400,41 @@ async def test_explicit_calendar_read_preserves_window_operation_and_projection(
         assert result["truncated"] is True
         assert chosen.await_args.kwargs["query"] == "board review"
         assert chosen.await_args.kwargs["max_results"] == 7
+
+
+@pytest.mark.asyncio
+async def test_a_hosted_pod_makes_the_same_choice_of_times_from_what_is_busy(monkeypatch):
+    """An older hub only knows the first openings, so the pod asks what is busy instead."""
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.agents.calendar import tools
+
+    asked = AsyncMock(
+        return_value={
+            "status": "ok",
+            "state": {
+                "operation": "availability",
+                "busy": [{"start": "2030-10-01T17:00:00Z", "end": "2030-10-01T17:30:00Z"}],
+            },
+        }
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.pod_connector_tools.calendar_reads_via_door", lambda: True
+    )
+    monkeypatch.setattr(pod_side, "serve_specialist_via_data_door", asked)
+    result = await tools.calendar_free_slots(
+        _Ctx({tools._STATE_USER_ID: "synthetic-owner", tools._STATE_TIMEZONE: "UTC"}),
+        start_at="2030-10-01T17:00:00Z",
+        end_at="2030-10-01T21:00:00Z",
+    )
+
+    assert asked.await_args.kwargs["calendar_read"]["operation"] == "availability"
+    assert [one["local_window"] for one in result["openings"]] == [
+        "5:30 PM - 6:00 PM UTC",
+        "6:30 PM - 7:00 PM UTC",
+        "7:30 PM - 8:00 PM UTC",
+    ]
+    assert "busy" not in result and "requested_start_free" not in result
 
 
 @pytest.mark.parametrize(

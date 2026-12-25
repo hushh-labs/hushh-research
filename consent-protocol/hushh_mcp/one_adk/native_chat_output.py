@@ -26,8 +26,7 @@ from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
 from hushh_mcp.one_adk.file_offer import FILE_OFFER_TOOL_NAME, offers_file
 from hushh_mcp.one_adk.follow_up_suggestions import (
     FOLLOW_UP_TOOL_NAME,
-    MIN_SUGGESTIONS,
-    normalize_follow_ups,
+    shown_next_steps,
 )
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, location_chat_proposal_from_result
 from hushh_mcp.one_adk.morphy_a2ui import (
@@ -1991,21 +1990,8 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
         if event.partial or response is None:
             continue
         if response.name == FOLLOW_UP_TOOL_NAME:
-            raw_follow = response.response if isinstance(response.response, dict) else {}
-            if raw_follow.get("status") == "shown":
-                clean_items = normalize_follow_ups(raw_follow.get("suggestions"))
-                if len(clean_items) >= MIN_SUGGESTIONS:
-                    parts.append(
-                        {
-                            "functionResponse": {
-                                "name": FOLLOW_UP_TOOL_NAME,
-                                "response": {
-                                    "status": "shown",
-                                    "suggestions": clean_items,
-                                },
-                            }
-                        }
-                    )
+            if shown := shown_next_steps(response.response):
+                parts.append({"functionResponse": {"name": FOLLOW_UP_TOOL_NAME, "response": shown}})
             continue
         if response.name == FILE_OFFER_TOOL_NAME:
             if offers_file(response):
