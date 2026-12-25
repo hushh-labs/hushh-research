@@ -486,6 +486,7 @@ describe("DirectMessagesPage", () => {
     fireEvent.click(filter);
     const list = screen.getByRole("navigation", { name: "Conversation list" });
     const row = await within(list).findByRole("group", { name: "Ankit Kumar Singh chat" });
+    expect(within(row).queryByLabelText("Favorite chat")).not.toBeInTheDocument();
     fireEvent.keyDown(within(row).getByRole("button", { name: "Chat options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from favorites" }));
     expect(await within(list).findByText("No favorites yet")).toBeVisible();
@@ -2732,6 +2733,20 @@ describe("DirectMessagesPage", () => {
     expect(timestamp).toBeInTheDocument();
     expect(timestamp).toBeVisible();
     expect(timestamp?.parentElement?.parentElement).toContainElement(screen.getByLabelText("Sent"));
+  });
+
+  it.each(["answer-request", "info-request", "wallet-request", "location-share"])("omits Edit from %s message actions", async tag => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation,
+      items: [{ id: "read-only-card", conversationId: "conversation-1", senderIsViewer: true,
+        content: `[${tag}:11111111-2222-4333-8444-555555555555]`, createdAt: "2026-12-24T10:00:00Z", readAt: null }],
+      canSend: true, disconnectedNotice: null, nextBefore: null });
+    renderConnectionThread();
+    await screen.findByRole("article");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByRole("menuitem", { name: "Edit", exact: true })).not.toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Reply", exact: true })).toBeVisible();
+    expect(mocks.editMessage).not.toHaveBeenCalled();
   });
 
   it("keeps People message actions aligned with Circle quick and expanded reactions", async () => {

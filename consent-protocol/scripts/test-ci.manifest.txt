@@ -1969,6 +1969,9 @@ tests/test_pod_mail_compose.py
 tests/test_history_replay_yields.py
 tests/test_finance_200x_logos_filters_parity.py
 
+# Omnichannel push scheduler & Dev-only deploy gate wiring (#11810).
+tests/test_omnichannel_push_deploy_wiring.py
+
 # Typed chat reliability: person statuses, task facts and the 27 journeys on both models.
 tests/test_person_lookup.py
 tests/test_people_offers.py

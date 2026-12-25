@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
-import { CORE_AGENT_MARKDOWN_META, coreAgentMarkdownIds } from "@/lib/pkm/agent-core-markdown-files";
+import { CORE_AGENT_MARKDOWN_IDS, CORE_AGENT_MARKDOWN_META } from "@/lib/pkm/agent-core-markdown-files";
 import { groupMemoryPages, memoryPageFilename, memoryPageSize } from "@/lib/pkm/memory-pages";
 import type { MemoryV2Page } from "@/lib/pkm/memory-v2";
 import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
@@ -180,8 +180,7 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
     return true;
   });
 
-  const coreDocs = useMemo(() => coreAgentMarkdownIds(memoryFormat), [memoryFormat]);
-  const entries = useMemo(() => memoryFileEntries(path, pages, coreDocs), [path, pages, coreDocs]);
+  const entries = useMemo(() => memoryFileEntries(path, pages, CORE_AGENT_MARKDOWN_IDS), [path, pages]);
   const openDoc = (doc: string) =>
     router.push(`${ROUTES.ONE_FILES}?folder=personal-wiki&doc=${encodeURIComponent(doc)}`);
   const menu = <MemoryMoreMenu onMore={() => update((current) => ({ ...current, view: "more" }))} />;

@@ -353,8 +353,8 @@ function NetworkListSession({ mode, personRef, visitKey, embedded, retainedPages
         openPersonProfilePreview({ personRef: person.publicPersonRef }, element);
       }} />)}
     </ul> : null}
-    {result && (!busy || result.page === page) && !people.length ? <div className="py-3 text-[12px] text-muted-foreground">
-      <p data-connect-role="description" role="status">{extended && !query.trim()
+    {result && (!busy || result.page === page) && !people.length ? <div className="py-3 text-one-body text-muted-foreground">
+      <p data-one-type-role="body" role="status" className="text-one-body text-muted-foreground">{extended && !query.trim()
         ? "No extended network profiles to show yet. Connect with people you know to grow your network."
         : `No profiles to show${query.trim() ? " for this name" : " right now"}.`}</p>
       {extended && !query.trim() && onDismiss ? <button data-connect-role="action" type="button"

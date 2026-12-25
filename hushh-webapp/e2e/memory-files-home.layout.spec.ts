@@ -126,7 +126,7 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       // folders that hold a page. No placeholder folder may come back.
       const rows = page.getByTestId("memory-files-list").getByRole("button");
       expect(await rows.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")))).toEqual([
-        "Open memory.md", "Open identity.md", "Open soul.md", "Open folder career", "Open folder preferences",
+        "Open memory.md", "Open identity.md", "Open soul.md", "Open style.md", "Open folder career", "Open folder preferences",
       ]);
       for (const row of await rows.all()) {
         expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);

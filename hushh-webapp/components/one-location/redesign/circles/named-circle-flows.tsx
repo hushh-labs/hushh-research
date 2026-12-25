@@ -3092,7 +3092,7 @@ export function CircleDetailFlow({
                   <Fragment>
                   <TaskSurfaceBody className="space-y-4">
                     <div className="rounded-2xl bg-[color:var(--app-neutral-fill)] p-5 text-center">
-                      <p data-profile-role="name" className="break-all font-mono text-2xl font-bold tracking-[0.12em] text-foreground">
+                      <p data-profile-role="name" className="break-all font-mono text-2xl font-bold leading-tight tracking-[0.12em] text-foreground">
                         {inviteCode.code}
                       </p>
                       <p data-profile-role="description" className={cn(MUTED_TEXT, "mt-3")}>
