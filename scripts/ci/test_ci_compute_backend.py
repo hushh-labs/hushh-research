@@ -268,6 +268,62 @@ class DefaultGraphUnchanged(unittest.TestCase):
         }
         self.assertTrue(gha.truthy(gha.evaluate(condition, queue, status=STATUS)))
 
+    def test_missing_base_script_falls_back_to_github_compute(self):
+        steps = {s["id"]: s for s in WORKFLOW["jobs"]["preflight-gate"]["steps"] if s.get("id")}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy_out = root / "policy.out"
+            plan_out = root / "plan.out"
+            summary = root / "summary.md"
+            env = {
+                **os.environ,
+                "GITHUB_OUTPUT": str(policy_out),
+                "GITHUB_STEP_SUMMARY": str(summary),
+            }
+            subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", steps["compute-policy"]["run"]],
+                cwd=root,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(policy_out.read_text().strip(), "available=false")
+
+            auth_ctx = {
+                "vars": {"CI_COMPUTE_BACKEND": "auto"},
+                "inputs": {},
+                "github": {
+                    "event_name": "pull_request",
+                    "repository": "hushh-labs/hushh-research",
+                    "event": {
+                        "pull_request": {
+                            "head": {"repo": {"full_name": "hushh-labs/hushh-research"}}
+                        }
+                    },
+                },
+                "steps": {"compute-policy": {"outputs": {"available": "false"}}},
+            }
+            self.assertFalse(
+                gha.truthy(gha.evaluate(steps["compute-auth"]["if"], auth_ctx, status=STATUS))
+            )
+            auth_ctx["steps"]["compute-policy"]["outputs"]["available"] = "true"
+            self.assertTrue(
+                gha.truthy(gha.evaluate(steps["compute-auth"]["if"], auth_ctx, status=STATUS))
+            )
+
+            env["GITHUB_OUTPUT"] = str(plan_out)
+            subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", steps["compute-plan"]["run"]],
+                cwd=root,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(plan_out.read_text().strip(), "compute=github")
+            self.assertIn("**github**", summary.read_text())
+
     def test_coordinator_is_skipped_unless_planned(self):
         job = WORKFLOW["jobs"]["cloudbuild-lanes"]
         for compute, expected in (

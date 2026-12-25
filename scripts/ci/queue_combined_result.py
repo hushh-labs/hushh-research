@@ -654,6 +654,10 @@ FULL_PR_MATRIX_JOBS = frozenset({
     "Integration",
     "CI Status Gate",
 })
+# Preflight Checks replaced these jobs and fails unless each check succeeded.
+SPLIT_PREFLIGHT_JOBS = frozenset({
+    "Secret Scan", "DCO", "PR Base Policy", "Path filters", "UI Contracts",
+})
 AUTH_HEALTH_PATHS = frozenset({
     "deploy/observability/auth_health_job.py",
     "deploy/observability/auth_health_inventory.py",
@@ -726,7 +730,12 @@ def _api_truncated_full_matrix_reusable(receipt, state, validation, read=api):
         for job in jobs
         if job.get("status") == "completed" and job.get("conclusion") == "success"
     }
-    if not FULL_PR_MATRIX_JOBS.issubset(succeeded):
+    required = FULL_PR_MATRIX_JOBS
+    present = {str(job.get("name", "")) for job in jobs}
+    if "Preflight Checks" in present:
+        # Any split job that still ran must also have passed.
+        required = (required - (SPLIT_PREFLIGHT_JOBS - present)) | {"Preflight Checks"}
+    if not required.issubset(succeeded):
         return False
     unit_jobs = [job for job in jobs if str(job.get("name", "")).startswith("Web Unit Contracts")]
     if not unit_jobs or not all(
