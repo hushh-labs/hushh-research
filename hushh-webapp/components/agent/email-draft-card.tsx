@@ -93,8 +93,11 @@ type EmailDraftCardProps = {
   /**
    * Reports the draft as it is on screen, including the person's own edits,
    * so a follow-up chat turn can revise it. Observing only; never sends.
+   * `handled` once it is scheduled or in Gmail Drafts as it stands.
    */
-  onDraftChange?: (draft: EmailDraft) => void;
+  onDraftChange?: (draft: EmailDraft, handled?: boolean) => void;
+  /** A schedule request is going out. The returned function takes whether it was accepted. */
+  onDeliveryStart?: (draft: EmailDraft) => (scheduled: boolean) => void;
   /** Observes actual generation; an open editor or saved draft is idle. */
   onDraftingChange?: (drafting: boolean) => void;
   /** Opens the existing connections drawer on Gmail for a never-connected mailbox. */
@@ -182,6 +185,7 @@ function EmailDraftCardView({
   credentialWarning = false,
   onEnableGmailCompose,
   onDraftChange,
+  onDeliveryStart,
   onDraftingChange,
   onOpenConnections,
   onDeliveryPrepared,
@@ -269,10 +273,11 @@ function EmailDraftCardView({
   const sendStartedRef = useRef(false);
   const reviewChangedRef = useRef(false);
 
+  const handled = savedToGmail || Boolean(scheduledSummary && scheduledStatus !== "cancelled");
   useEffect(() => {
     currentDraftRef.current = draft;
-    onDraftChange?.(draft);
-  }, [draft, onDraftChange]);
+    onDraftChange?.(draft, handled);
+  }, [draft, handled, onDraftChange]);
 
   // A source-bound reply's recipient is locked, so its picker never renders:
   // reading the person's connections for it would be a read with no use.
@@ -700,6 +705,7 @@ function EmailDraftCardView({
     if (!auth) return;
     setBusy("schedule");
     setError(null);
+    const finish = onDeliveryStart?.({ ...draft });
     try {
       const tz =
         typeof Intl !== "undefined"
@@ -712,9 +718,11 @@ function EmailDraftCardView({
         timezone: tz,
         recipientDisplay: sourceBoundReply ? sourceBoundEnvelope?.to : undefined,
       });
+      finish?.(true);
       setScheduledSummary(result);
       setScheduledStatus("scheduled");
     } catch (cause) {
+      finish?.(false);
       if (cause instanceof PrivateGoogleUnsupportedError) {
         setPrivateConnectorCustody(true);
         setShowSchedulePicker(false);

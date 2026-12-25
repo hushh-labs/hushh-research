@@ -543,6 +543,7 @@ describe("Mail status owner-session boundary", () => {
     const forgetPendingEmailSendAction = vi.fn();
     const sendStatus = vi.fn();
     const deps = { emailScopeRef, workspaceOwnerIdRef, emailStatusOperationRef,
+      emailDeliveryAuthRef: { current: null }, conversationIdRef: { current: "chat" }, reopenKeptEmailDraft: vi.fn(),
       isVaultSessionEpochCurrent: (value: number) => value === epoch,
       applicationOwnerId: "owner-a", user: { uid: "owner-a", getIdToken: vi.fn(() => token.promise) },
       isVaultUnlocked: true, tokenIsFresh: true, checkingEmailActionId: null,

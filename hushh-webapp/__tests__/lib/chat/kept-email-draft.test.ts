@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
-import { dropKeptEmailDraft, keepEmailDraft, readKeptEmailDraft } from "@/lib/chat/kept-email-draft";
+import { dropKeptEmailDraft, isKeptEmailSending, keepEmailDraft, lockKeptEmailDrafts, readKeptEmailDraft, settleKeptEmailSend, startKeptEmailSend } from "@/lib/chat/kept-email-draft";
 
 const chat = { ownerId: "owner", vaultKey: "a".repeat(64), conversationId: "chat-1" };
 const kept = (body: string) => ({
@@ -47,4 +47,21 @@ it("saves each chat's words on its own, and nothing after sign-out", async () =>
   vi.useRealTimers();
   await vi.waitFor(async () => expect(await readKeptEmailDraft(chat)).toEqual(kept("First chat")));
   expect(await readKeptEmailDraft(other)).toBeNull();
+});
+
+it("writes nothing after the vault locks", async () => {
+  keepEmailDraft(chat, kept("Typed just before the lock"));
+  lockKeptEmailDrafts();
+  vi.runAllTimers();
+  vi.useRealTimers();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(await readKeptEmailDraft(chat)).toBeNull();
+});
+
+it("does not take newer words for the email being sent", () => {
+  startKeptEmailSend("attempt", chat, kept("First"));
+  expect(isKeptEmailSending(chat.ownerId, chat.conversationId)).toBe(true);
+  keepEmailDraft(chat, kept("Second"));
+  expect(isKeptEmailSending(chat.ownerId, chat.conversationId)).toBe(false);
+  settleKeptEmailSend("attempt", "sent");
 });

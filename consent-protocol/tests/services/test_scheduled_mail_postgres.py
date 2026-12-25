@@ -816,6 +816,20 @@ async def test_owner_status_reconciles_only_stale_immediate_sending_without_repl
     assert len(gmail_http.posts) == 0
 
 
+@pytest.mark.parametrize(
+    ("send_at", "expires_at", "state"),
+    [
+        (None, "NOW() - INTERVAL '1 minute'", "expired"),
+        (None, "NOW() + INTERVAL '5 minutes'", "prepared"),
+        ("NOW()", "NOW() - INTERVAL '1 minute'", "prepared"),
+    ],
+)
+async def test_status_says_a_confirmation_expired(ledger, send_at, expires_at, state):
+    action = await _insert(ledger, state="prepared", send_at=send_at, expires_at=expires_at)
+    row = await gmail_delivery_service.reconcile_owner_send_action(user_id=OWNER, action_id=action)
+    assert row["state"] == state
+
+
 async def test_drain_never_claims_terminal_or_in_flight_scheduled_rows(ledger, gmail_http):
     service = _service()
     long_ago = "NOW() - INTERVAL '2 hours'"

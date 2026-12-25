@@ -2063,6 +2063,18 @@ async def reconcile_owner_send_action(*, user_id: str, action_id: str) -> dict[s
                 user_id,
                 cutoff,
             )
+            # Nothing can send it once it has expired, so say so instead of "prepared" forever.
+            await conn.execute(
+                """
+                UPDATE gmail_owner_send_actions
+                SET state = 'expired', updated_at = NOW()
+                WHERE action_id = $1 AND user_id = $2
+                  AND state = 'prepared' AND expires_at <= NOW()
+                  AND send_at IS NULL
+                """,
+                action_id,
+                user_id,
+            )
             row = await conn.fetchrow(_OWNER_SEND_ACTION_SELECT, action_id, user_id)
     return dict(row) if row is not None else None
 

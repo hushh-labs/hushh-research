@@ -411,7 +411,7 @@ describe("EmailDraftCard", () => {
       target: { value: "Account details for Pat" },
     });
     expect(onDraftChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ subject: "Account details for Pat" }),
+      expect.objectContaining({ subject: "Account details for Pat" }), false,
     );
 
     // "Add priya@example.com to cc and remove the account number": One's
@@ -427,7 +427,7 @@ describe("EmailDraftCard", () => {
     expect(screen.getByTestId("one-email-draft-cc")).toHaveValue("priya@example.com");
     expect(screen.queryByText(/12345678/)).not.toBeInTheDocument();
     expect(onDraftChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ cc: "priya@example.com", body: "The details are attached." }),
+      expect.objectContaining({ cc: "priya@example.com", body: "The details are attached." }), false,
     );
     // Negative control: a replaced draft never reaches delivery by itself.
     expect(EmailDeliveryService.prepare).not.toHaveBeenCalled();
@@ -516,7 +516,7 @@ describe("EmailDraftCard", () => {
     fireEvent.input(editor);
     await waitFor(() => expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({
       htmlBody: "<div>Tom &amp; Jerry<div>Bye</div></div>",
-    })));
+    }), false));
   });
 
   it("shows the resolved Drive file and recipient before a separate Send click", async () => {
