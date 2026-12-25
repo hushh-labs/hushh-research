@@ -1,7 +1,7 @@
 "use client";
 
 import { getAuthSessionGeneration, snapshotValidatedAuthSessionOwner, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
-import { followupResourceKey, followupSnapshot, saveFollowupSnapshot, clearFollowupSnapshot } from "@/lib/calendar/calendar-followup-resource";
+import { followupResourceKey, followupSnapshot, saveFollowupSnapshot, clearFollowupSnapshot, followupReadFence } from "@/lib/calendar/calendar-followup-resource";
 import presentationStyles from "./calendar-presentation.module.css";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { CalendarNativeSection, CalendarNativeRow } from "./native-calendar-workspace";
@@ -129,6 +129,7 @@ export function CalendarFollowups({ userId, accountId, accountEmail, zone, expan
     // A refresh supersedes a pending page request, including its loading state.
     setLoadingPage(false);
     const alive = () => !signal?.aborted && requestSeq.current === seq && getAuthSessionGeneration() === authGeneration;
+    const unchanged = followupReadFence();
     if (!quiet) { setLoading(true); setError(""); }
     try {
       const idToken = await tokenGetter.current();
@@ -164,7 +165,7 @@ export function CalendarFollowups({ userId, accountId, accountEmail, zone, expan
       if (alive()) {
         if (offset === 0 && selectedView === "all") {
           firstPageRef.current = nextList;
-          saveFollowupSnapshot(resourceKey, { status: nextStatus, list: nextList });
+          if (unchanged()) saveFollowupSnapshot(resourceKey, { status: nextStatus, list: nextList });
         }
         hasVerifiedRows.current = nextList.conversations.length > 0;
         pageOffsetRef.current = offset; setPageOffset(offset); setList(nextList); setLoading(false); setError("");

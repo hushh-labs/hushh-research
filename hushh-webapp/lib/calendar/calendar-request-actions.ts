@@ -1,6 +1,7 @@
 import { trackedFor } from "@/lib/mail/mail-card-record";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 import { TodoListPkmService, type TodoItem, type TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import type { MailRequest } from "./calendar-mail-requests";
 
 /** What a reply to this request has to do, in the words the mail writer is given. */
@@ -15,6 +16,12 @@ export function requestExpectation(request: MailRequest): string {
  */
 export async function completeMailRequest(session: TodoWriteParams, request: MailRequest, signal: AbortSignal): Promise<void> {
   const load = async () => (await TodoListPkmService.load(session)).tasks;
+  const epoch = snapshotVaultSessionEpoch();
+  /** Asked before each write: a lock, or the owner leaving, saves nothing further. */
+  const stillOpen = () => {
+    signal.throwIfAborted();
+    if (!isVaultSessionEpochCurrent(epoch)) throw new Error("Your vault changed while saving. Try again.");
+  };
   let task: TodoItem | undefined = request.task;
   if (!task) {
     const { box, source, quote } = request;
@@ -32,7 +39,7 @@ export async function completeMailRequest(session: TodoWriteParams, request: Mai
         quote: quote.slice(0, 500),
         ...(request.action.due ? { due_date: request.action.due } : {}),
       });
-      signal.throwIfAborted();
+      stillOpen();
       if (found.account !== box.account || found.connection !== box.connection || found.source !== source)
         throw new Error("The mailbox changed. Open the email again.");
       const tracked = await TodoListPkmService.trackMail(session, found);
@@ -42,6 +49,7 @@ export async function completeMailRequest(session: TodoWriteParams, request: Mai
     }
   }
   if (!task) throw new Error("This could not be saved. Try again.");
+  stillOpen();
   const saved = await TodoListPkmService.setStatus({ ...session, task, status: "done" });
   if (!saved.success) throw new Error("This could not be saved. Try again.");
 }

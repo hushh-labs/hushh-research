@@ -235,11 +235,7 @@
   align-items: center;
   gap: 10px;
 }
-.guestAvatar {
-  width: 32px;
-  height: 32px;
-  flex: none;
-}
+.senders { display: grid; gap: 8px; }
 .guestName {
   font-size: 14px;
   line-height: 20px;

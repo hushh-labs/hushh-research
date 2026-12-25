@@ -40,6 +40,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarMeetingSelection,
     CalendarMeetingStatusBatch,
     CalendarMeetingWorkspace,
+    CalendarPeopleLookup,
     CalendarPublicOptions,
     CalendarRsvpConfirm,
     CalendarRsvpReview,
@@ -58,7 +59,11 @@ from api.routes.one.calendar_workspace_models import (
 from api.routes.one.calendar_workspace_models import (
     CalendarOpeningWindow as CalendarOpeningWindow,
 )
-from hushh_mcp.services.calendar_directory_portraits import invitation_response_with_portraits
+from hushh_mcp.services.calendar_directory_portraits import (
+    calendar_connection_portraits,
+    calendar_directory_portraits,
+    invitation_response_with_portraits,
+)
 from hushh_mcp.services.calendar_read_runtime import read_cache_scope
 from hushh_mcp.services.calendar_schedule_brief import BriefFacts
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
@@ -92,6 +97,11 @@ def _schedule(account_id: str = "default"):
 
 def _selected_schedule(account_id: str):
     return _schedule() if account_id == "default" else _schedule(account_id)
+
+
+def _spends(scope: str, limit: str, identify=hub_content_firebase_read_only) -> list:
+    """The same per-person ceiling a private agent puts on its twin of this route."""
+    return [Depends(person_read_budget(scope, limit, identify))]
 
 
 @router.post("/board/day")
@@ -268,6 +278,40 @@ async def invitations(
         )
     except Exception as exc:
         raise _http(exc) from exc
+
+
+@router.post(
+    "/people/lookup",
+    dependencies=_spends("calendar-people-lookup", RateLimits.CALENDAR_READ),
+)
+async def calendar_people_lookup(
+    payload: CalendarPeopleLookup,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase_read_only),
+):
+    """The same Hussh names and photos Invitations shows, for one meeting's guests."""
+    response.headers["Cache-Control"] = "private, no-store"
+    guests = [{"email": email} for email in payload.emails]
+    return {
+        "people": await calendar_directory_portraits(
+            owner_user_id=firebase_uid, events=[{"attendees": guests}]
+        )
+    }
+
+
+@router.post(
+    "/people/connections",
+    dependencies=_spends(
+        "calendar-people-connections", RateLimits.CALENDAR_READ, require_firebase_auth
+    ),
+)
+async def calendar_people_connections(
+    response: Response,
+    firebase_uid: str = Depends(require_firebase_auth),
+):
+    """A private agent's owner: their own connections only, with nothing from their calendar."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"people": await calendar_connection_portraits(firebase_uid)}
 
 
 @router.post("/invitations/decision")
@@ -465,7 +509,7 @@ def _artifacts(account_id="default"):
     return CalendarMeetingArtifacts(insights=_insights(account_id))
 
 
-@router.post("/insights")
+@router.post("/insights", dependencies=_spends("calendar-insights", RateLimits.CALENDAR_READ))
 async def insights(
     payload: CalendarInsightsDay,
     response: Response,
@@ -645,7 +689,10 @@ async def meeting_detail(
     return result
 
 
-@router.post("/meetings/workspace")
+@router.post(
+    "/meetings/workspace",
+    dependencies=_spends("calendar-meeting-workspace", RateLimits.CALENDAR_READ),
+)
 async def meeting_workspace(
     payload: CalendarMeetingWorkspace,
     response: Response,
@@ -692,7 +739,7 @@ async def meeting_workspace(
         raise _http(exc) from exc
 
 
-@router.post("/schedule/brief")
+@router.post("/schedule/brief", dependencies=_spends("calendar-brief", RateLimits.CALENDAR_BRIEF))
 async def schedule_brief(
     payload: BriefFacts,
     response: Response,
@@ -796,7 +843,12 @@ async def meeting_request_statuses(
     return {"meetings": meetings}
 
 
-@router.post("/meetings/approved-detail")
+@router.post(
+    "/meetings/approved-detail",
+    dependencies=_spends(
+        "calendar-approved-detail", RateLimits.CALENDAR_DETAIL_READ, require_firebase_auth
+    ),
+)
 async def approved_meeting_detail(
     payload: CalendarMeetingRequiredSelection,
     response: Response,
@@ -821,7 +873,10 @@ async def approved_meeting_detail(
     return result
 
 
-@router.post("/meetings/download")
+@router.post(
+    "/meetings/download",
+    dependencies=_spends("calendar-meeting-download", RateLimits.CALENDAR_DETAIL_READ),
+)
 async def meeting_download(
     payload: CalendarMeetingDownload,
     response: Response,
@@ -831,7 +886,9 @@ async def meeting_download(
     return await _meeting_file_action(payload, response, firebase_uid, download=True)
 
 
-@router.post("/meetings/open")
+@router.post(
+    "/meetings/open", dependencies=_spends("calendar-meeting-open", RateLimits.CALENDAR_DETAIL_READ)
+)
 async def meeting_open(
     payload: CalendarMeetingDownload,
     response: Response,
@@ -841,7 +898,12 @@ async def meeting_open(
     return await _meeting_file_action(payload, response, firebase_uid, download=False)
 
 
-@router.post("/meetings/approved-open")
+@router.post(
+    "/meetings/approved-open",
+    dependencies=_spends(
+        "calendar-approved-open", RateLimits.CALENDAR_DETAIL_READ, require_firebase_auth
+    ),
+)
 async def approved_meeting_open(
     payload: CalendarMeetingDownload,
     response: Response,
@@ -853,7 +915,12 @@ async def approved_meeting_open(
     )
 
 
-@router.post("/meetings/approved-download")
+@router.post(
+    "/meetings/approved-download",
+    dependencies=_spends(
+        "calendar-approved-download", RateLimits.CALENDAR_DETAIL_READ, require_firebase_auth
+    ),
+)
 async def approved_meeting_download(
     payload: CalendarMeetingDownload,
     response: Response,

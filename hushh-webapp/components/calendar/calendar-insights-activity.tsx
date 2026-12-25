@@ -7,7 +7,7 @@ import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vau
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { calendarRefreshKey } from "@/lib/calendar/calendar-refresh";
 import { CacheService } from "@/lib/services/cache-service";
-import { insightAttendees, insightKey, insightsWeek, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
+import { insightAttendees, insightKey, insightsWeek, organiserAddress, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import {
   buildPastRows, dueWithin, filterRows, groupByDay, meetingActions, rowsWith, weekSummary,
   type MeetingAction, type PastRow, type TaskPeriod,
@@ -16,7 +16,8 @@ import { completeMailRequest, followupEmail, organiserEmail } from "@/lib/calend
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
-import { MailComposer, type MailComposerRequest } from "@/components/gmail/mail-composer";
+import { MailComposer, type MailComposerRequest, type MailPrefill } from "@/components/gmail/mail-composer";
+import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { FollowupsDialog, RequestDetail, type FollowupEntry, type FollowupTab } from "./calendar-followups-dialog";
 import { ACCOUNT_DOTS, accountSlot } from "@/lib/calendar/calendar-timeline-model";
@@ -29,7 +30,7 @@ import { activityPageKey, readActivityPage, readActivityPair, rememberedActivity
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { CalendarInsightsView, PAST_PAGE, PAST_PREVIEW, type NextStep, type PastPaging } from "./calendar-insights-view";
-import { InsightsFrame, LibrarySheet, MeetingSheet, WeekSheet } from "./calendar-insights-sheets";
+import { InsightsFrame, LibrarySheet, MeetingSheet, SenderSheet, WeekSheet } from "./calendar-insights-sheets";
 import sheetStyles from "./calendar-insights-sheets.module.css";
 import { CalendarConnectorRequiredDialog, type CalendarRequiredConnector } from "./calendar-connector-required-dialog";
 import { useMeetingFileIndex } from "./use-meeting-file-index";
@@ -125,7 +126,8 @@ export function CalendarInsightsActivity({
   const [connectorDialog, setConnectorDialog] = useState<CalendarRequiredConnector | null>(null);
   const [period, setPeriod] = useState<TaskPeriod>("week");
   /** A new email being written, and the list to come back to when it closes. */
-  const [composer, setComposer] = useState<{ request: MailComposerRequest; back: Sheet | null } | null>(null);
+  const [composer, setComposer] = useState<{ request: MailComposerRequest; boxes: FollowupMailbox[]; back: Sheet | null } | null>(null);
+  const [senderPick, setSenderPick] = useState<{ letter: MailPrefill; boxes: FollowupMailbox[]; own: string; back: Sheet | null } | null>(null);
   const mail = usePrivateMailSession();
   // Read without requiring the provider: a follow-up from email can only be saved with an open vault.
   const vault = useContext(VaultContext);
@@ -337,9 +339,12 @@ export function CalendarInsightsActivity({
     const controller = new AbortController();
     const asked = `${mailRefresh}:${showFiles}`, force = mailAsked.current !== "" && mailAsked.current !== asked;
     mailAsked.current = asked;
-    void Promise.allSettled(connectedIds.map(accountId =>
-      recentMailActions(userId, accountId, () => inputs.current.getIdToken(), today, controller.signal, force)
-    )).then(results => {
+    void Promise.allSettled(connectedIds.map(accountId => {
+      const account = inputs.current.accountList.find(item => item.account_id === accountId);
+      // The exact connected login, so a reconnected account is read again.
+      const grant = `${account?.grant_generation ?? ""}:${account?.provider_subject_sha256 ?? ""}:${revision ?? 0}`;
+      return recentMailActions(userId, accountId, grant, () => inputs.current.getIdToken(), today, controller.signal, force);
+    })).then(results => {
       if (controller.signal.aborted || current.current !== identity) return;
       const sources = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
       setMailByAccount({
@@ -352,7 +357,7 @@ export function CalendarInsightsActivity({
       });
     });
     return () => controller.abort();
-  }, [followupsAvailable, privateOwner, connectedIds, identity, userId, today, mailRefresh, showFiles]);
+  }, [followupsAvailable, privateOwner, connectedIds, identity, userId, today, mailRefresh, showFiles, revision]);
   const mailStateCurrent = !privateOwner && followupsAvailable && mailByAccount.key === identity;
   const mailConnected = mailStateCurrent && Object.values(mailByAccount.connected).some(Boolean);
   const checking = !followupsSettled || Boolean(mailChecking) ||
@@ -443,13 +448,15 @@ export function CalendarInsightsActivity({
    */
   function writeMail(draft: { subject: string; body: string }, to: string[], meeting: { title: string; day: string; event?: InsightEvent }) {
     if (privateOwner) {
-      const lanes = mail?.readableLanes ?? [];
-      const own = meeting.event?.account_email?.trim().toLowerCase();
-      const lane = lanes.find(item => item.mailbox.email?.trim().toLowerCase() === own) ?? lanes[0];
-      if (!lane?.mailbox.email) { setConnectorDialog("mail"); return; }
-      const box = { account: lane.mailbox.accountId, connection: lane.mailbox.credentialId, address: lane.mailbox.email };
-      setComposer({ back: sheet, request: { kind: "new", box, prefill: { ...draft, to: to.join(", "), about: [meeting.title, shortDay(meeting.day)].filter(Boolean).join(" · ") } } });
-      setSheet(null);
+      const boxes = (mail?.readableLanes ?? []).flatMap(({ mailbox }) => mailbox.email
+        ? [{ account: mailbox.accountId, connection: mailbox.credentialId, address: mailbox.email }] : []);
+      if (!boxes.length) { setConnectorDialog("mail"); return; }
+      const own = meeting.event?.account_email?.trim().toLowerCase() ?? "";
+      const letter = { ...draft, to: to.join(", "), about: [meeting.title, shortDay(meeting.day)].filter(Boolean).join(" · ") };
+      // The meeting's own address, or the only one when Calendar names none. Another is never picked for the owner.
+      const sender = own ? boxes.find(box => box.address.toLowerCase() === own) : boxes.length === 1 ? boxes[0] : undefined;
+      if (sender) openMail(sender, boxes, letter, sheet);
+      else { setSenderPick({ letter, boxes, own, back: sheet }); setSheet(null); }
       return;
     }
     const accountId = meeting.event?.account_id;
@@ -460,6 +467,11 @@ export function CalendarInsightsActivity({
     }
     setConnectorDialog("mail");
   }
+  function openMail(box: FollowupMailbox, boxes: FollowupMailbox[], letter: MailPrefill, back: Sheet | null) {
+    setComposer({ back, boxes, request: { kind: "new", box, prefill: letter } });
+    setSenderPick(null);
+    setSheet(null);
+  }
   const draftFollowup = (id: string, title: string) => {
     const row = rowFor(id);
     const action = allActions.find(item => item.id === id);
@@ -467,14 +479,12 @@ export function CalendarInsightsActivity({
     const guests = row ? insightAttendees(row.event) : [];
     writeMail(followupEmail({ names: guests.map(guest => guest.label), meeting: meeting.title, day: meeting.day, step: title }), guests.map(guest => guest.key), meeting);
   };
-  /** To the organiser when Calendar names one, otherwise to everyone else on the meeting. */
+  /** To the organiser only when Calendar names one. Otherwise the To line opens empty, for the owner to fill. */
   const askOrganizer = (row: PastRow) => {
-    const organiser = row.event.organizer?.self ? "" : row.event.organizer?.email?.trim() ?? "";
-    const guests = insightAttendees(row.event);
-    const named = guests.find(guest => guest.key === organiser.toLowerCase());
-    const names = organiser ? [row.event.organizer?.displayName?.trim() || named?.label || organiser] : guests.map(guest => guest.label);
-    const to = organiser ? [organiser] : guests.map(guest => guest.key);
-    writeMail(organiserEmail({ names, meeting: row.event.title, day: row.day }), to, { title: row.event.title, day: row.day, event: row.event });
+    const organiser = organiserAddress(row.event);
+    const named = insightAttendees(row.event).find(guest => guest.key === organiser.toLowerCase());
+    const names = organiser ? [row.event.organizer?.displayName?.trim() || named?.label || organiser] : [];
+    writeMail(organiserEmail({ names, meeting: row.event.title, day: row.day }), organiser ? [organiser] : [], { title: row.event.title, day: row.day, event: row.event });
   };
 
   const viewRequest = (id: string) => {
@@ -574,7 +584,11 @@ export function CalendarInsightsActivity({
       onAskOrganizer={() => askOrganizer(meetingRow)}
       getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken}
       onClose={() => setSheet(sheet.from === "followups" ? { kind: "followups", tab: "all" } : sheet.from ? { kind: sheet.from } : null)} /> : null}
-    <MailComposer request={composer?.request ?? null} boxes={composer ? [composer.request.box] : []} mobilePresentation="dialog"
+    {senderPick ? <SenderSheet own={senderPick.own} boxes={senderPick.boxes}
+      onPick={box => openMail(box, senderPick.boxes, senderPick.letter, senderPick.back)}
+      onConnect={() => { setSheet(senderPick.back); setSenderPick(null); setConnectorDialog("mail"); }}
+      onClose={() => { setSheet(senderPick.back); setSenderPick(null); }} /> : null}
+    <MailComposer request={composer?.request ?? null} boxes={composer?.boxes ?? []} mobilePresentation="dialog" showSender
       onClose={() => { setSheet(composer?.back ?? null); setComposer(null); }} />
     <CalendarConnectorRequiredDialog
       open={Boolean(connectorDialog)}

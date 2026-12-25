@@ -9,6 +9,18 @@ import type { FollowupTask } from "@/lib/calendar/use-schedule-tasks";
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(), read: vi.fn(), change: vi.fn(), save: vi.fn(), library: vi.fn(), mail: vi.fn(), open: vi.fn(),
+  session: vi.fn(), people: vi.fn(),
+}));
+vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: () => mocks.session() ?? null }));
+vi.mock("@/lib/services/google-calendar-transport", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/services/google-calendar-transport")>(),
+  scheduleRead: mocks.people,
+}));
+vi.mock("@/components/gmail/mail-composer", () => ({
+  MailComposer: ({ request }: { request: { box: { address: string }; prefill?: { to: string; body: string } } | null }) =>
+    request ? <div role="dialog" aria-label="Mail window">
+      <span>From {request.box.address}</span><span>To {request.prefill?.to || "nobody yet"}</span><span>{request.prefill?.body}</span>
+    </div> : null,
 }));
 vi.mock("@/lib/services/calendar-insights-activity-service", () => ({
   readCalendarActivity: mocks.read, changeCalendarActivity: mocks.change, saveCalendarOutcome: mocks.save,
@@ -41,7 +53,7 @@ function meeting(id: string, title: string, accountId: string, start: string, en
 const design = meeting("design", "Design review", "second", "2026-10-14T10:00:00Z", "2026-10-14T10:30:00Z");
 const product = meeting("product", "Product sync", "default", "2026-10-14T10:30:00Z", "2026-10-14T11:00:00Z");
 const review = meeting("review", "Weekly review", "default", "2026-10-13T14:00:00Z", "2026-10-13T14:30:00Z", {
-  recurring_event_id: "weekly", attendees: [{ email: "manish@hushh.ai", display_name: "Manish" }, { email: "chris@acme.com", display_name: "Chris" }],
+  recurring_event_id: "weekly", organizer: { email: "dana@example.com", displayName: "Dana" }, attendees: [{ email: "manish@hushh.ai", display_name: "Manish" }, { email: "chris@acme.com", display_name: "Chris" }],
 });
 const release = meeting("release", "Release review", "second", "2026-10-02T10:00:00Z", "2026-10-02T10:30:00Z", {
   status: "cancelled", cancel_reason: "Moved to async", attendees: [{ email: "maya@example.com", display_name: "Maya" }],
@@ -76,7 +88,14 @@ describe("Calendar Insights page", () => {
     mocks.library.mockResolvedValue({ meeting_file_access: "missing", meetings: [] });
     mocks.mail.mockResolvedValue({ mail_connected: false, monitoring_enabled: false, scan_state: "off" });
     mocks.save.mockResolvedValue("Decision recorded");
+    mocks.people.mockResolvedValue({ people: {} });
   });
+
+  const lane = (address: string) => ({ mailbox: { accountId: address, credentialId: `login-${address}`, email: address } });
+  const openReview = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: /^Weekly review, / }));
+    return screen.findByRole("dialog", { name: "Weekly review" });
+  };
 
   it("shows the new page and none of the old Insights", async () => {
     workspace();
@@ -349,5 +368,51 @@ describe("Calendar Insights page", () => {
     fireEvent.click(await within(detail).findByRole("button", { name: "Ask organiser" }));
     const mailPopup = await screen.findByRole("dialog", { name: "Connect Gmail" });
     expect(within(mailPopup).getByRole("link", { name: "Connect Gmail" })).toHaveAttribute("href", "/one/connected-systems");
+  });
+
+  it("shows each guest's Hussh name and photo, asking about only this meeting's guests", async () => {
+    const photoUrl = "https://lh3.googleusercontent.com/a/manish";
+    mocks.people.mockResolvedValue({ people: { "manish@hushh.ai": { userId: "manish", displayName: "Manish Rao", photoUrl } } });
+    workspace();
+    const detail = await openReview();
+    expect(await within(detail).findByText("Manish Rao")).toBeVisible();
+    expect(detail.querySelector(`[data-photo-url="${photoUrl}"]`)).not.toBeNull();
+    // Someone Hussh does not know keeps the calendar's name and an initial, never a drawn face.
+    expect(within(detail).getByText("Chris")).toBeVisible();
+    expect(detail.querySelector("[data-person-avatar]")).toBeNull();
+    expect(mocks.people).toHaveBeenCalledWith("people/lookup", { emails: ["chris@acme.com", "manish@hushh.ai"] }, expect.anything());
+  });
+
+  it("sends no calendar address to the server for a private agent's guest photos", async () => {
+    workspace({ privateOwner: true });
+    await openReview();
+    await waitFor(() => expect(mocks.people).toHaveBeenCalledWith("people/connections", {}, expect.anything()));
+    expect(mocks.people).not.toHaveBeenCalledWith("people/lookup", expect.anything(), expect.anything());
+  });
+
+  it("asks which address to send from when the meeting's account has no Mail", async () => {
+    mocks.session.mockReturnValue({ readableLanes: [lane("personal@example.org")] });
+    workspace({ privateOwner: true });
+    fireEvent.click(within(await openReview()).getByRole("button", { name: "Ask organiser" }));
+    const choice = await screen.findByRole("dialog", { name: "Send from" });
+    expect(screen.queryByRole("dialog", { name: "Mail window" })).toBeNull();
+    fireEvent.click(within(choice).getByRole("button", { name: "personal@example.org" }));
+    const mailWindow = await screen.findByRole("dialog", { name: "Mail window" });
+    expect(within(mailWindow).getByText("From personal@example.org")).toBeVisible();
+    expect(within(mailWindow).getByText("To dana@example.com")).toBeVisible();
+  });
+
+  it("addresses nobody when Calendar names no organiser", async () => {
+    mocks.session.mockReturnValue({ readableLanes: [lane("primary@example.com"), lane("personal@example.org")] });
+    mocks.read.mockImplementation(async ({ mode }) => ({
+      complete: true, next_offset: null, memory_complete: true,
+      events: mode === "activity" ? [] : [{ ...review, organizer: undefined }],
+    }));
+    workspace({ privateOwner: true, scope: "default" });
+    fireEvent.click(within(await openReview()).getByRole("button", { name: "Ask by email" }));
+    const mailWindow = await screen.findByRole("dialog", { name: "Mail window" });
+    expect(within(mailWindow).getByText("From primary@example.com")).toBeVisible();
+    expect(within(mailWindow).getByText("To nobody yet")).toBeVisible();
+    expect(within(mailWindow).getByText(/^Hi,/)).toBeVisible();
   });
 });

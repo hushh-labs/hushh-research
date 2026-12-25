@@ -2,22 +2,25 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { Calendar, ChevronRight, CameraIcon, Download, ExternalLink, FileText, Search, X } from "@/components/icons";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
-import { insightAttendees, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
+import { calendarHusshPerson } from "@/lib/calendar/calendar-hussh-people";
+import { insightAttendees, organiserAddress, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import {
   firstName, noun, savedLabel, upperMeridiem, zoneAbbreviation, type PastRow, type WeekSummary,
 } from "@/lib/calendar/calendar-insights-library-model";
 import { compactRange } from "@/lib/calendar/calendar-invitation-model";
 import { meetingLinks, type MeetingLink } from "@/lib/calendar/calendar-meeting-links";
 import { eventInterval, weekDays } from "@/lib/calendar/calendar-schedule-model";
+import { useGuestPeople } from "@/lib/calendar/use-guest-people";
+import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
 import { CalendarDateDialog } from "./calendar-date-dialog";
 import { CalendarMeetingFiles } from "./calendar-meeting-files";
+import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import palette from "./calendar-insights-palette.module.css";
 import styles from "./calendar-insights-sheets.module.css";
 
@@ -97,6 +100,19 @@ export function InsightsFrame({ title, onClose, plain, library, illustratedHeade
       ? "max-h-[min(92dvh,calc(100dvh-2rem-var(--app-safe-area-top-effective,0px)-env(safe-area-inset-bottom,0px)))] gap-0 overflow-hidden rounded-[18px] p-0 sm:max-w-[720px]"
       : "max-h-[min(86dvh,760px,calc(100dvh-2rem-var(--app-safe-area-top-effective,0px)-env(safe-area-inset-bottom,0px)))] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl sm:max-w-[460px]"}>{body}</DialogContent>
   </Dialog>;
+}
+
+/** Which address a new email goes from, when Mail is not connected for the meeting's own account. */
+export function SenderSheet({ own, boxes, onPick, onConnect, onClose }: {
+  own: string; boxes: readonly FollowupMailbox[];
+  onPick: (box: FollowupMailbox) => void; onConnect: () => void; onClose: () => void;
+}) {
+  return <InsightsFrame title="Send from" onClose={onClose}>
+    <p className={styles.rowMeta}>{own ? `Mail isn’t connected for ${own}, this meeting’s account.` : "Choose the address to send from."}</p>
+    <div className={styles.senders}>{boxes.map(box => <MorphyButton key={box.connection} type="button" variant="none" effect="fade" size="compact"
+      className={`${styles.pill} ${styles.soft}`} onClick={() => onPick(box)}>{box.address}</MorphyButton>)}</div>
+    <button type="button" className={styles.emailRow} onClick={onConnect}>Connect another account</button>
+  </InsightsFrame>;
 }
 
 /** A search field in the sheet's own look: a soft fill that turns white and rings blue on focus. */
@@ -252,18 +268,25 @@ export function MeetingSheet({
   onClose: () => void;
 }) {
   const guests = useMemo(() => meetingGuests(row.event), [row.event]);
+  // Each guest as Hussh knows them: their own name and photo, else the calendar's name and an initial.
+  const people = useGuestPeople({ userId, guests: guests.map(guest => guest.key), privateOwner, getIdToken });
+  const shown = guests.map(guest => {
+    const person = calendarHusshPerson(people, guest.key);
+    return { ...guest, name: person?.displayName || guest.label, photoUrl: person?.photoUrl ?? null };
+  });
   const interval = eventInterval(row.event);
   const when = `${longDay(row.day)}${interval ? ` · ${upperMeridiem(compactRange(interval, zone))} ${zoneAbbreviation(zone, interval.start)}` : ""}`;
   const links = useMemo(() => meetingLinks(row.event, account?.google_email ?? row.event.account_email), [row.event, account?.google_email]);
   // Files the meeting library found that the calendar event does not carry itself.
   const library = (["recording", "notes"] as const).filter(kind => row.files.includes(kind) && !links.some(link => link.kind === kind));
-  const organiser = row.event.organizer;
-  const ownMeeting = organiser?.self === true;
+  const ownMeeting = row.event.organizer?.self === true;
+  const organiser = organiserAddress(row.event);
   const nothing = !links.length && !library.length && !row.cancelled;
   // The shared agent's own request card asks a connected organiser from inside the app.
   const requestHere = nothing && !privateOwner && !ownMeeting && !driveMissing && account;
-  const ask = !ownMeeting && (organiser?.email || guests.length)
-    ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.soft}`} onClick={onAskOrganizer}>Ask organiser</MorphyButton>
+  // With no organiser to name, the owner chooses who to ask in the mail window.
+  const ask = !ownMeeting && (organiser || guests.length)
+    ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.soft}`} onClick={onAskOrganizer}>{organiser ? "Ask organiser" : "Ask by email"}</MorphyButton>
     : null;
   const files = (kind: "recording" | "notes") => account ? <CalendarMeetingFiles key={kind} userId={userId} account={account} event={row.event} date={row.day} zone={zone} kind={kind}
     getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} remember /> : null;
@@ -280,11 +303,11 @@ export function MeetingSheet({
 
     <section aria-label="Guests" className={styles.section}>
       <h3 className={styles.sectionTitle}>{guests.length ? noun(guests.length, "guest") : "No other guests"}</h3>
-      {guests.length ? <ul className={styles.guestList}>{guests.map(guest => <li key={guest.key} className={styles.guestRow}>
-        <PersonAvatar className={styles.guestAvatar} name={guest.label} email={guest.key} />
+      {guests.length ? <ul className={styles.guestList}>{shown.map(guest => <li key={guest.key} className={styles.guestRow}>
+        <CalendarPersonAvatar size="md" name={guest.name} photoUrl={guest.photoUrl} source="hussh" />
         <div className={styles.rowCopy}>
-          <span className={styles.guestName}>{guest.label}</span>
-          {guest.label !== guest.key ? <small>{guest.key}</small> : null}
+          <span className={styles.guestName}>{guest.name}</span>
+          {guest.name !== guest.key ? <small>{guest.key}</small> : null}
         </div>
         <span className={styles.guestReply}>{guest.organizer ? "Organiser" : guest.reply}</span>
       </li>)}</ul> : null}

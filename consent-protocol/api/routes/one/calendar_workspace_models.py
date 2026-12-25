@@ -131,6 +131,14 @@ class CalendarAttendanceReview(CalendarDay):
     hold: StrictBool = False
 
 
+class CalendarPeopleLookup(BaseModel):
+    """The guests of one meeting, by address, to show their Hussh name and photo."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    emails: list[str] = Field(min_length=1, max_length=100)
+
+
 class CalendarInvitationsWindow(BaseModel):
     account_id: str = Field(default="default", min_length=1, max_length=128)
     selected_calendar_id: str | None = Field(default=None, max_length=1024)

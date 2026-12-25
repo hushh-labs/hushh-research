@@ -8,16 +8,19 @@ type MailActions = Awaited<ReturnType<typeof readMailActions>>;
 
 /**
  * The same requests are not read again for a minute: switching calendars or coming back to Insights
- * reuses them, and concurrent readers share one read. A change the owner makes drops the copy at
- * once, `force` reads past it, and a partial or still-scanning answer is never kept.
+ * reuses them, and concurrent readers share one read. A change the owner makes, a lock or a
+ * reconnect drops the copy at once, `force` reads past it, and a partial or still-scanning answer
+ * is never kept. `grant` names the connected login, so a reconnected account starts over.
  */
 export async function recentMailActions(
-  userId: string, accountId: string, getIdToken: () => Promise<string>, today: string, signal: AbortSignal, force = false,
+  userId: string, accountId: string, grant: string, getIdToken: () => Promise<string>, today: string, signal: AbortSignal, force = false,
 ): Promise<MailActions> {
-  const slot = mailActionsSlot<MailActions>(userId, accountId, today);
+  const slot = mailActionsSlot<MailActions>(userId, accountId, grant, today);
   if (slot.fresh && !force) return slot.fresh;
-  const result = await coalescedInsightsRead(insightsResourceKey(userId, ["mail-actions", accountId, today]), signal,
+  const result = await coalescedInsightsRead(insightsResourceKey(userId, ["mail-actions", accountId, grant, today]), signal,
     async shared => readMailActions(userId, accountId, await getIdToken(), today, shared));
+  // A lock or a reconnect while this was being read: what came back belongs to the session before it.
+  if (!slot.current()) throw new DOMException("Email requests are out of date", "AbortError");
   if (!result.partial && !result.checking) slot.store(result);
   return result;
 }

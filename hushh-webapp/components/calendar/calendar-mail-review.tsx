@@ -52,10 +52,13 @@ export function CalendarMailReview({ request, zone, busy, onClose, onReview }: {
   const due = action.due ? shortDay(action.due) : "";
   const from = [`${waiting ? "Waiting on" : "From"} ${request.person || "Mail"}`, shortDay(request.askedOn)].filter(Boolean).join(" · ");
 
-  const draft = () => {
-    if (!source) return;
-    setReply({ kind: "reply", box, source, subject: action.title, to: null,
-      ask: { expectation: requestExpectation(request), obligations: [{ title: action.title, reason: request.detail, status: "open" }] } });
+  /** A reply goes to the message the owner chose. Only the one that asked carries the ask with it. */
+  const draft = (target = source) => {
+    if (!target) return;
+    setReply(target === source
+      ? { kind: "reply", box, source: target, subject: action.title, to: null,
+        ask: { expectation: requestExpectation(request), obligations: [{ title: action.title, reason: request.detail, status: "open" }] } }
+      : { kind: "reply", box, source: target, subject: "", to: null });
   };
   const done = async () => {
     const userId = mail?.owner, vaultKey = vault?.getVaultKey(), vaultOwnerToken = vault?.vaultOwnerToken;
@@ -77,13 +80,13 @@ export function CalendarMailReview({ request, zone, busy, onClose, onReview }: {
 
   const answers = <>
     {source ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheet.pill} ${request.meeting ? sheet.soft : sheet.primary}`}
-      disabled={busy || saving} onClick={draft}>{waiting ? "Draft reminder" : "Draft reply"}</MorphyButton> : null}
+      disabled={busy || saving} onClick={() => draft()}>{waiting ? "Draft reminder" : "Draft reply"}</MorphyButton> : null}
     <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${sheet.pill} ${sheet.soft}`}
       disabled={busy || saving} onClick={() => void done()}>{saving ? "Saving…" : "Mark done"}</MorphyButton>
   </>;
 
   return <>
-    {reply ? <MailComposer request={reply} boxes={[box]} onClose={() => setReply(null)} mobilePresentation="dialog" />
+    {reply ? <MailComposer request={reply} boxes={[box]} onClose={() => setReply(null)} mobilePresentation="dialog" showSender />
       : view === "email" && source ? <RequestEmail box={box} source={source} sender={request.person} onReply={draft} onClose={() => setView("detail")} />
       : <InsightsFrame title={action.title} onClose={onClose} plain canvas="card">
         <RequestDetail title={action.title} from={from} quote={request.quote} note={request.detail} failed={failed}

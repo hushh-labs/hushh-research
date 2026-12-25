@@ -6,14 +6,17 @@ vi.mock("@/lib/auth/session-owner", () => ({
   snapshotValidatedAuthSessionOwner: () => ({ userId: "owner", generation: 1 }),
   isValidatedAuthSessionOwnerCurrent: () => true,
   subscribeAuthSessionGeneration: () => () => undefined,
+  getAuthSessionGeneration: () => 1,
 }));
 
 import { invalidateMailActions } from "@/lib/calendar/calendar-followup-resource";
 import { recentMailActions } from "@/lib/calendar/calendar-mail-actions";
 import { CacheService } from "@/lib/services/cache-service";
+import { PRIVATE_GOOGLE_CONNECTOR_CHANGED, PRIVATE_MAIL_GRANTS_CHANGED } from "@/lib/services/private-google-connections";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-const read = (force = false) =>
-  recentMailActions("owner", "default", async () => "token", "2026-12-25", new AbortController().signal, force);
+const read = (force = false, grant = "login-a") =>
+  recentMailActions("owner", "default", grant, async () => "token", "2026-12-25", new AbortController().signal, force);
 
 describe("remembered email requests", () => {
   beforeEach(() => {
@@ -44,8 +47,32 @@ describe("remembered email requests", () => {
 
     CacheService.getInstance().clear();
     mocks.list.mockImplementationOnce(async () => { invalidateMailActions("owner"); return { conversations: [], next_offset: null }; });
-    await read();
+    await expect(read()).rejects.toMatchObject({ name: "AbortError" });
     await read();
     expect(mocks.list).toHaveBeenCalledTimes(4);
+  });
+
+  it("forgets on a lock or a connector change, and rejects a read they overtook", async () => {
+    await read();
+    for (const change of [
+      () => advanceVaultSessionEpoch(),
+      () => window.dispatchEvent(new Event(PRIVATE_GOOGLE_CONNECTOR_CHANGED)),
+      () => window.dispatchEvent(new Event(PRIVATE_MAIL_GRANTS_CHANGED)),
+    ]) {
+      const before = mocks.list.mock.calls.length;
+      change();
+      await read();
+      expect(mocks.list).toHaveBeenCalledTimes(before + 1);
+    }
+
+    mocks.list.mockImplementationOnce(async () => { advanceVaultSessionEpoch(); return { conversations: [], next_offset: null }; });
+    await expect(read(true)).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("reads again for the same account slot once a different login is connected", async () => {
+    await read(false, "login-a");
+    await read(false, "login-b");
+    await read(false, "login-b");
+    expect(mocks.list).toHaveBeenCalledTimes(2);
   });
 });

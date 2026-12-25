@@ -71,6 +71,8 @@ type MailComposerProps = {
   request: MailComposerRequest | null;
   boxes: readonly FollowupMailbox[];
   onClose: () => void;
+  /** Name the sending address even when there is only one, where the owner did not open this from a mailbox. */
+  showSender?: boolean;
   /** A draft was saved, sent, or found gone, so lists of drafts are out of date. */
   onDrafts?: () => void;
   /** On a phone: the whole screen, as Mail uses it, or a centred dialog over the page it came from. */
@@ -105,7 +107,7 @@ export function MailComposer({ request, ...rest }: MailComposerProps): ReactNode
   return shown.request ? <Composer key={shown.count} {...rest} request={shown.request} open={Boolean(request)} /> : null;
 }
 
-function Composer({ request, boxes, open, onClose, onDrafts, mobilePresentation = "fullscreen" }: MailComposerProps & { request: MailComposerRequest; open: boolean }) {
+function Composer({ request, boxes, open, onClose, onDrafts, showSender = false, mobilePresentation = "fullscreen" }: MailComposerProps & { request: MailComposerRequest; open: boolean }) {
   const reply = request.kind === "reply" ? request : null;
   const saved = request.kind === "draft" ? request : null;
   const card = reply?.card;
@@ -543,10 +545,10 @@ function Composer({ request, boxes, open, onClose, onDrafts, mobilePresentation 
   const fixed = (field: string, value: string) => <input id={field} type="text" readOnly value={value} title={value} />;
   const who = (
     <>
-      {boxes.length > 1 ? (
+      {boxes.length > 1 || showSender ? (
         <div className={styles.line}>
           <label htmlFor={`${id}-from`}>From</label>
-          {reply || saved ? <output id={`${id}-from`}>{box.address}</output> : (
+          {reply || saved || boxes.length < 2 ? <output id={`${id}-from`}>{box.address}</output> : (
             <select id={`${id}-from`} value={box.connection} disabled={still}
               onChange={(event) => setBox(boxes.find((row) => row.connection === event.target.value) ?? box)}>
               {boxes.map((row) => <option key={row.connection} value={row.connection}>{row.address}</option>)}
