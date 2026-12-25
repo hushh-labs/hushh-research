@@ -97,6 +97,7 @@ import {
   AlertDialogCancel,
   AlertDialogDescription,
   AlertDialogFooter,
+  AlertDialogContent,
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -108,7 +109,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@hushh/morphy/ui/button";
 import { Button as AppButton } from "@/components/ui/button";
-import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
+import { TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   Archive,
@@ -4197,7 +4198,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   if (!open && !deletingMessage) setDeleteRequest(null);
                 }}
               >
-                <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12" data-messages-type-scale>
+                <AlertDialogContent size="sm" data-one-type-scale="16-14-12" data-messages-type-scale>
                   <AlertDialogHeader>
                     <AlertDialogTitle>
                       {deleteRequest?.scope === "everyone"
@@ -4211,12 +4212,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel disabled={deletingMessage}>No, keep it</AlertDialogCancel>
-                    <AlertDialogAction variant="destructive" disabled={deletingMessage} onClick={(event) => { event.preventDefault(); confirmDelete(); }}>
+                    <AlertDialogCancel size="standard" disabled={deletingMessage}>No, keep it</AlertDialogCancel>
+                    <AlertDialogAction size="standard" variant="destructive" disabled={deletingMessage} onClick={(event) => { event.preventDefault(); confirmDelete(); }}>
                       {deletingMessage ? "Deleting…" : "Yes, delete"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
-                </TaskAlertDialogContent>
+                </AlertDialogContent>
               </AlertDialog>
         </main>
         <CircleMessagesPane active={lane === "circles"} theme={isDark ? "dark" : "light"}
@@ -4226,18 +4227,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       </section>
       <AlertDialog open={Boolean(chatDeleteRequest && chatDeleteRequest.ownerId === userId)}
         onOpenChange={open => { if (!open && !deletingChat) setChatDeleteRequest(null); }}>
-        <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12" data-messages-type-scale>
+        <AlertDialogContent size="sm" data-one-type-scale="16-14-12" data-messages-type-scale>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this conversation?</AlertDialogTitle>
             <AlertDialogDescription>All messages in this chat will be permanently removed from your device.</AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className={styles.deleteChatFooter}>
-            <AlertDialogCancel disabled={Boolean(deletingChat)}>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" disabled={Boolean(deletingChat)} onClick={event => { event.preventDefault(); confirmDeleteChat(); }}>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="standard" disabled={Boolean(deletingChat)}>Cancel</AlertDialogCancel>
+            <AlertDialogAction size="standard" variant="destructive" disabled={Boolean(deletingChat)} onClick={event => { event.preventDefault(); confirmDeleteChat(); }}>
               {deletingChat ? "Deleting…" : "Delete chat"}
             </AlertDialogAction>
           </AlertDialogFooter>
-        </TaskAlertDialogContent>
+        </AlertDialogContent>
       </AlertDialog>
       <Dialog modal open={newChatOpen} onOpenChange={setNewChatOpen}>
         <TaskDialogContent size="form" aria-modal="true" className={styles.newChatDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Choose a connection to message.">
