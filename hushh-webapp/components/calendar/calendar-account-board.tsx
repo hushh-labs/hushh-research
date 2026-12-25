@@ -596,7 +596,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     <AppPageContentRegion>
     <div className={styles.content} data-calendar-account-board data-calendar-presentation>
       {connectionNotice}
-      <SwipeViews tabSetId="calendar" options={BOARD_TABS} activeValue={tab} onSelectionChange={selectTab}
+      <SwipeViews className="min-w-0" tabSetId="calendar" options={BOARD_TABS} activeValue={tab} onSelectionChange={selectTab}
         disabled={busy || actionBusy} viewportMinHeight="fill" heightMode="active">
         <>{visitedTabs.has("board") ? scheduleView : null}</>
         <>{visitedTabs.has("invitations") ? (
