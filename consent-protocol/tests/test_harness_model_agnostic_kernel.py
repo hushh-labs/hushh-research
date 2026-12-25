@@ -159,6 +159,11 @@ def test_layer_two_context_stays_within_its_budget() -> None:
     )
     blocks = agent_tree.build_one_instruction_blocks(ctx, split_clock=True)
     assert len(blocks.context) < 4_500
+    # "See 'finance-and-wallet'" is shorter, and cost the advisor card in 12 of 12 live runs.
+    assert "Load skill 'finance-and-wallet'" in blocks.context
+    # The tool lists these too, but without them here One sent fewer cards for live data.
+    for card in ("SavedPortfolio", "PlaidCashFlow", "MarketSnapshot", "FinanceStockPreview"):
+        assert card in blocks.context
 
 
 def test_strengthened_single_source_domain_skills_cover_required_playbooks() -> None:
