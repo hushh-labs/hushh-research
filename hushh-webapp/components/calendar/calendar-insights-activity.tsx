@@ -7,7 +7,6 @@ import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vau
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { calendarRefreshKey } from "@/lib/calendar/calendar-refresh";
 import { CacheService } from "@/lib/services/cache-service";
-import { useCalendarSplit } from "@/lib/calendar/use-calendar-split";
 import { insightKey, insightsWeek, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import {
   buildPastRows, filterRows, groupByDay, meetingActions, rowsWith, weekSummary,
@@ -90,7 +89,6 @@ export function CalendarInsightsActivity({
   current.current = identity;
   const inputs = useRef({ accountList, getIdToken });
   inputs.current = { accountList, getIdToken };
-  const wide = useCalendarSplit();
   const [result, setResult] = useState<{ key: string; data: State }>({ key: "", data: {} });
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -474,18 +472,18 @@ export function CalendarInsightsActivity({
       onOpenNotes={() => openLibrary("notes", notesEntries)} onOpenRecordings={() => openLibrary("recordings", recordingEntries)} onOpenWeek={() => setSheet({ kind: "week" })}
       onOpenMeeting={row => setSheet({ kind: "meeting", key: row.key, focus: null, from: null })} banner={banner} />
     {sheet?.kind === "notes" || sheet?.kind === "recordings" ? <LibrarySheet kind={sheet.kind}
-      rows={sheet.kind === "notes" ? notesEntries : recordingEntries} today={today} zone={zone} wide={wide}
+      rows={sheet.kind === "notes" ? notesEntries : recordingEntries} today={today} zone={zone}
       missingDrive={missingDrive} onConnect={() => setConnectorDialog("drive")} checking={fileIndex.state === "loading" || historyLoading}
       onClose={close} onOpen={openEntry} /> : null}
-    {sheet?.kind === "week" ? <WeekSheet week={week} days={weekDays} scope={scope === "all" ? "All calendars" : label(selected[0] ?? { google_email: "" })} zone={zone} now={now} wide={wide} onClose={close} /> : null}
+    {sheet?.kind === "week" ? <WeekSheet week={week} days={weekDays} scope={scope === "all" ? "All calendars" : label(selected[0] ?? { google_email: "" })} zone={zone} now={now} onClose={close} /> : null}
     {sheet?.kind === "followups" || sheet?.kind === "waiting" ? <FollowupsSheet waiting={sheet.kind === "waiting"}
-      onViewRequest={viewRequest} actions={sheet.kind === "waiting" ? waiting : open} titles={titles} wide={wide} checking={checking} busy={busy}
+      onViewRequest={viewRequest} actions={sheet.kind === "waiting" ? waiting : open} titles={titles} checking={checking} busy={busy}
       emailAvailable={mailConnected && Boolean(files)} onMarkDone={id => void markDone(id)} onOpenEmail={() => { close(); setShowFiles("followups"); }} onClose={close} /> : null}
     {sheet?.kind === "meeting" && meetingRow ? <MeetingSheet key={meetingRow.key} row={meetingRow}
       series={meetingRow.series ? sources.filter(row => row.series === meetingRow.series) : [meetingRow]}
       zone={zone} today={today} userId={userId} account={account} accountDot={dot(meetingRow.event.account_id)}
       calendarLabel={meetingRow.event.calendar_name || meetingRow.event.account_email || label(account ?? { google_email: "" })}
-      actions={meetingRow.actions} taskActions={taskActions} filesFor={row => row.files} focus={sheet.focus} busy={busy} wide={wide}
+      actions={meetingRow.actions} taskActions={taskActions} filesFor={row => row.files} focus={sheet.focus} busy={busy}
       driveMissing={fileIndex.missing.has(meetingRow.event.account_id)}
       pinned={pinnedSeries.has(meetingRow.series ?? meetingRow.key)}
       onTogglePin={() => {

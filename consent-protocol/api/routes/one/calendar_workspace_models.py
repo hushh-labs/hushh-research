@@ -129,6 +129,8 @@ class CalendarAttendanceReview(CalendarDay):
     compose_message: StrictBool = False
     # Reserve the exactly proposed time with a private busy hold until the organizer answers.
     hold: StrictBool = False
+    # The owner's first name, closing the message they are about to review.
+    signature: str = Field(default="", max_length=80)
 
 
 class CalendarInvitationsWindow(BaseModel):

@@ -7,9 +7,8 @@ import type { InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import type { FollowupTask } from "@/lib/calendar/use-schedule-tasks";
 
 const mocks = vi.hoisted(() => ({
-  list: vi.fn(), read: vi.fn(), change: vi.fn(), save: vi.fn(), library: vi.fn(), mail: vi.fn(), open: vi.fn(), wide: false,
+  list: vi.fn(), read: vi.fn(), change: vi.fn(), save: vi.fn(), library: vi.fn(), mail: vi.fn(), open: vi.fn(),
 }));
-vi.mock("@/lib/calendar/use-calendar-split", () => ({ useCalendarSplit: () => mocks.wide, CALENDAR_SPLIT_MIN_WIDTH: 768 }));
 vi.mock("@/lib/services/calendar-insights-activity-service", () => ({
   readCalendarActivity: mocks.read, changeCalendarActivity: mocks.change, saveCalendarOutcome: mocks.save,
 }));
@@ -67,7 +66,6 @@ describe("Calendar Insights page", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     CacheService.getInstance().clear();
-    mocks.wide = false;
     vi.stubGlobal("open", mocks.open);
     mocks.read.mockImplementation(async ({ accountId, mode }) => ({
       complete: true, next_offset: null, memory_complete: true,

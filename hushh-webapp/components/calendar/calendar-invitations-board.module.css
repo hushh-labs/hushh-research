@@ -144,16 +144,13 @@
 .primary { min-height: 44px; padding: .5rem 1.1rem; border: 1px solid var(--iv-action); border-radius: 9px; background: var(--iv-action); color: var(--iv-on-action); font-size: var(--one-type-label-size); font-weight: 600; }
 .primary:disabled { opacity: .6; }
 .sheetFooter .link { min-height: 44px; padding: 0 .4rem; }
+/* The send is the last thing on the sheet, across its width. */
+.approveFooter { display: grid; justify-items: center; gap: .25rem; width: 100%; }
+.approveFooter .primary { width: 100%; }
 .paper { padding: 14px 16px; border: 1px solid var(--iv-line); border-radius: 12px; background: var(--iv-tint); }
 .paper h3 { margin: 8px 0 0; color: var(--iv-ink); font-size: var(--one-type-title-size); line-height: 24px; font-weight: 600; overflow-wrap: anywhere; }
 .paper p { margin: 7px 0 0; color: var(--iv-muted); line-height: 1.5; }
-.original { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow: auto; }
 .stamp { display: flex; align-items: center; gap: .4rem; color: var(--iv-link); font-size: var(--one-type-action-size); font-weight: 600; }
-.detailList { display: grid; gap: .7rem; margin: 0; }
-.detailRow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .7rem; align-items: start; color: var(--iv-link); }
-.detailRow dt { color: var(--iv-muted); font-size: var(--one-type-caption-size); }
-.detailRow dd { margin: 0; color: var(--iv-ink); overflow-wrap: anywhere; }
-.detailLabel { margin: .4rem 0 0; color: var(--iv-muted); font-size: var(--one-type-caption-size); font-weight: 600; }
 .evidence { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: none; }
 .evidence li { display: grid; gap: 2px; padding: .6rem .75rem; border-radius: 8px; background: var(--iv-busy-bg); color: var(--iv-busy-ink); border-inline-start: 3px solid var(--iv-busy-rule); }
 .evidence span { font-size: var(--one-type-caption-size); font-variant-numeric: tabular-nums; }
@@ -199,6 +196,7 @@
 .dayDivider { --foundation-title3-size: var(--one-type-label-size, 14px); --foundation-title3-line: 20px; --foundation-title3-weight: 600; --foundation-headline-size: var(--one-type-label-size, 14px); --foundation-headline-line: 20px; --foundation-headline-weight: 600; margin: 0; color: var(--iv-muted); font-size: var(--one-type-label-size, 14px); line-height: 20px; font-weight: 600; letter-spacing: 0; text-transform: none; }
 .list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
 .card {
+  position: relative;
   --iv-card: #ffffff;
   --iv-card-line: rgb(230 234 240 / 0.85);
   border: 0;
@@ -214,31 +212,21 @@
 }
 .card .decision { display: grid; gap: 10px; padding: 16px 20px; }
 
-/* The day picker already identifies today. Other dates keep their column. */
-@media (min-width: 720px) {
-  .rowGrid[data-dated="false"] { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.15fr) auto; }
-}
+/* Three fixed tracks: both sides are equal, so the middle one is centred on every card alike. */
 .rowGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) auto minmax(0, 1.15fr) auto;
+  grid-template-columns: minmax(0, 1fr) 14rem minmax(0, 1fr);
+  grid-template-areas: "info offer actions";
   align-items: center;
-  gap: 12px 18px;
+  gap: 12px 16px;
   min-width: 0;
 }
-@media (max-width: 719px) {
-  .rowGrid {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "info date"
-      "offer offer"
-      "actions actions";
-    gap: 10px 12px;
-  }
-  .rowGrid[data-dated="false"] .zoneInfo { grid-column: 1 / -1; }
-  .zoneInfo { grid-area: info; }
-  .zoneDate { grid-area: date; justify-self: end; }
-  .zoneOffer { grid-area: offer; }
-  .zoneActions { grid-area: actions; }
+.zoneInfo { grid-area: info; }
+.zoneOffer { grid-area: offer; justify-content: center; }
+.zoneActions { grid-area: actions; }
+@container invitation (max-width: 41.99rem) {
+  .rowGrid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "info" "offer" "actions"; gap: 10px; }
+  .zoneOffer:empty, .zoneActions:empty { display: none; }
 }
 
 .zoneInfo {
@@ -267,19 +255,21 @@
   min-width: 0;
 }
 .titleBtn {
-  display: inline-flex;
-  align-items: center;
   padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
-  min-width: 0;
-  max-width: 100%;
 }
-.titleBtn:hover h3 { text-decoration: underline; text-underline-offset: 2px; }
+/* The whole card is the title's target; every other control sits above it. */
+.titleBtn::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.card .titleBtn:focus-visible { outline: none; }
+.card:has(.titleBtn:focus-visible) { outline: 2px solid var(--iv-link); outline-offset: 2px; }
+.card:has(.titleBtn:hover) { background: color-mix(in srgb, var(--iv-action) 4%, var(--iv-card)); }
+.clash, .offerBtn, .card .suggest, .card .rsvp, .card .guidance > button, .declineForm { position: relative; z-index: 1; }
 .infoCopy h3 {
   --foundation-title3-size: var(--one-type-label-size, 14px);
   --foundation-title3-line: 20px;
@@ -306,23 +296,8 @@
   line-height: 18px;
 }
 :global(.dark) .facts { color: var(--iv-muted); }
-.when { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
-.timeLink, .card .source {
-  display: inline-flex;
-  align-items: center;
-  min-height: 36px;
-  margin-block: -9px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-size: var(--one-type-caption-size, 12px);
-  line-height: 18px;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-.timeLink:hover, .card .source:hover { text-decoration: underline; text-underline-offset: 2px; }
+.facts { flex-wrap: nowrap; min-width: 0; }
+.facts > .when { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 .clash {
   display: inline-flex;
@@ -347,25 +322,17 @@
 :global(.dark) .clash { color: #fcd34d; }
 :global(.dark) .clash svg { color: #fbbf24; }
 
-.zoneDate {
-  color: #475569;
-  font-size: var(--one-type-caption-size, 12px);
-  line-height: 18px;
-  font-weight: 500;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-:global(.dark) .zoneDate { color: var(--iv-muted); }
-
 .zoneOffer {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
+/* One width whatever the note under the time says, so the icon and the time start at the same place on every card. */
 .offerCopy {
   display: grid;
   gap: 1px;
+  width: 11.5rem;
   min-width: 0;
 }
 .offerBtn {
@@ -411,14 +378,15 @@
   align-items: center;
   gap: 8px;
 }
-@media (max-width: 719px) {
+@container invitation (max-width: 41.99rem) {
   .zoneActions { width: 100%; }
   .card .rsvp { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
 }
 .card .rsvp button {
   min-height: 40px;
-  min-width: 92px;
-  padding: 8px 20px;
+  min-width: 84px;
+  padding: 8px 16px;
+  white-space: nowrap;
   border: 0;
   border-radius: 9px;
   font-size: var(--one-type-label-size, 14px);
@@ -437,14 +405,12 @@
 .card .guidance { display: grid; gap: 4px; padding: 0; background: transparent; }
 .card .guidance > strong { font-size: var(--one-type-label-size, 14px); line-height: 20px; }
 .card .guidance > p { margin: 0; color: var(--iv-muted); font-size: var(--one-type-caption-size, 12px); line-height: 16px; }
-.card .outcome { display: flex; align-items: center; gap: 10px; padding: 0; }
+.card .outcome { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 10px; padding: 0; }
 .card .outcome .rsvp { display: flex; width: auto; }
 .card .outcome .replyState { font-size: 14px; font-weight: 600; }
 .card .outcome[data-response="accepted"] .replyState { color: #08734d; }
 :global(.dark) .card .outcome[data-response="accepted"] .replyState { color: #75e1b5; }
 .card .outcome .replyState svg { color: currentColor; }
-.card .outcome .rsvp .accept { background: #08734d; }
-.card .outcome .rsvp .accept:hover:not(:disabled) { background: #055b3c; }
 .declineForm { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--iv-card-line); }
 .declineForm input { width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid #fecdd3; border-radius: 12px; background: var(--iv-paper); color: var(--iv-ink); font: inherit; font-size: var(--one-type-label-size, 14px); }
 .declineForm input:focus-visible { outline: 2px solid #c81e3a; outline-offset: 1px; }

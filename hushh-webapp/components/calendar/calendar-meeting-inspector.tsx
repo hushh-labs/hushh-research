@@ -56,7 +56,8 @@ export function canChangeMeeting(event: CalendarEventSummary, now: number, zone:
   return Boolean(eventInterval(event) && event.id && !dimmed && !isCalendarEventEnded(event, now, zone) && (event.can_manage ?? event.organizer?.self));
 }
 
-function MeetingHeaderIllustration() {
+/** Office things on a sage desk: notebook, pencil, pages, watch, pass and clipboard. */
+export function MeetingHeaderIllustration() {
   return (
     <svg className={styles.headerArt} viewBox="0 0 460 112" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">
       <rect width="460" height="112" fill="var(--md-banner-bg)" />

@@ -1,6 +1,6 @@
 /*
  * Insights sheets and dialogs. Same three sizes as the page: 16px titles, 14px main lines,
- * 12px for dates, counts and labels. A bottom sheet on a phone, a centred dialog (460px or 720px for libraries) from 768px.
+ * 12px for dates, counts and labels. A centred dialog (460px, or 720px for libraries) on every screen size.
  */
 .frame {
   position: relative;
@@ -76,7 +76,6 @@
 .group { display: grid; gap: 8px; margin-top: 4px; }
 .groupTitle { color: var(--ins-group); }
 .frame[data-library] .head { position: relative; justify-content: center; padding: 12px 54px 20px; }
-/* The bottom sheet already provides a drag handle. */
 @media (min-width: 768px) {
   .frame[data-library] .head { padding-top: 40px; }
   .frame[data-library] .head::before { content: ""; position: absolute; top: 18px; height: 4px; width: 37px; border-radius: 4px; background: var(--ins-line); }

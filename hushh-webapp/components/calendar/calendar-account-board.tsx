@@ -88,6 +88,8 @@ type Props = {
   getIdToken: () => Promise<string>;
   getVaultOwnerToken?: () => string | null; recoverVaultOwnerToken?: () => Promise<string | null>;
   onAddAccount: () => void;
+  /** The signed-in owner's profile name, which signs the emails drafted for them. */
+  ownerName?: string | null;
   onReconnectAccount: (accountId: string) => void;
   onAllowMeetingFiles?: (accountId: string, context: CalendarMeetingReturnContext) => void;
   onDisconnectAccount: (accountId: string) => void;
@@ -165,7 +167,7 @@ function InvitationsSummary({ accounts, date, today, summaries }: { today: strin
     detail={entries.some(entry => entry.failed) ? "Some invitations unavailable" : overlaps ? (day ? day + " · " : "") + overlaps + (overlaps === 1 ? " overlap" : " overlaps") : day} />;
 }
 
-export function CalendarAccountBoard({ userId, status, calendarPeople, busy, connectionRevision, connectionNotice, scheduleTasks = NO_TASKS, taskActions = null, token, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, onAddAccount, onReconnectAccount, onDisconnectAccount, onAllowMeetingFiles, onConnect, onMailConnect, onFollowupMailConnect, onChat }: Props) {
+export function CalendarAccountBoard({ userId, status, calendarPeople, busy, connectionRevision, connectionNotice, scheduleTasks = NO_TASKS, taskActions = null, token, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, onAddAccount, ownerName, onReconnectAccount, onDisconnectAccount, onAllowMeetingFiles, onConnect, onMailConnect, onFollowupMailConnect, onChat }: Props) {
   const nativeFrame = useNativeCalendarFrame();
   const nativeEnabled = useNativeCalendarEnabled();
   const [nativeSharedPage, setNativeSharedPage] = useState({ key: "", page: 0 });
@@ -613,8 +615,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
               accountId={account.account_id} accountEmail={account.google_email} zone={zone} now={now} getIdToken={getIdToken}
               accountDot={ACCOUNT_DOTS[accountSlot((status.accounts || []).map(item => item.account_id), account.account_id)]} hideNeedsTitle onSummary={reportInvitations}
               sharedDate={invitationDate}
-              ownerEvents={board?.accounts.flatMap(item => item.events)}
-              busy={busy} connectionRevision={connectionRevision}
+              busy={busy} connectionRevision={connectionRevision} onAddAccount={onAddAccount} ownerName={ownerName}
               onReconnectAccount={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)}
               onConnect={account.account_id === "default" ? onConnect : () => onReconnectAccount(account.account_id)}
               onSchedule={value => { setDate(value); setTab("board"); }} onReviewFollowupMeeting={followupBooking.get(account.account_id)} /> : unavailableAccount(account))}

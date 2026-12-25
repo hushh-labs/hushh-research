@@ -7,12 +7,10 @@ import {
   type MorphyComboboxOption,
 } from "@hushh/morphy/ui/searchable-combobox";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
-import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { MAX_REASON, type MailDraft } from "@/lib/calendar/calendar-invitation-replies";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
-import { compactRange, dayLabel, intervalOf, organizerName, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
+import { compactRange, dayLabel, intervalOf, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
-import { CalendarJoinLink } from "./calendar-join-link";
 import { CopyMessage } from "./calendar-copy-message";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
 import presentationStyles from "./calendar-presentation.module.css";
@@ -34,33 +32,11 @@ function Stamp({ text }: { text: string }) {
   return <div className={styles.stamp}><InvitationGlyph name="invite" size={17} /><span>{text}</span></div>;
 }
 
-function Row({ icon, label, children }: { icon: "calendar" | "people" | "video"; label: string; children: ReactNode }) {
-  return <div className={styles.detailRow}><InvitationGlyph name={icon} size={18} /><div><dt>{label}</dt><dd>{children}</dd></div></div>;
-}
-
 function ClashList({ clashes, zone }: { clashes: InvitationClash[]; zone: string }) {
   return <ul className={styles.evidence}>{clashes.map((clash, index) => {
     const span = intervalOf(clash.start, clash.end);
     return <li key={`${clash.title}:${index}`}><strong>{clash.title}</strong>{span ? <span>{dayLabel(span.start, zone)} · {compactRange(span, zone)}</span> : null}</li>;
   })}</ul>;
-}
-
-export function OriginalSheet({ event, zone, accountEmail, clashes, onClose }: { event: CalendarInvitation; zone: string; accountEmail?: string | null; clashes: InvitationClash[]; onClose: () => void }) {
-  const span = intervalOf(event.start, event.end);
-  const place = event.conference_name || event.location || null;
-  return <Sheet title="Original invitation" onClose={onClose} footer={<button type="button" className={styles.primary} onClick={onClose}>Done</button>}>
-    <div className={styles.paper}>
-      <Stamp text="Calendar invitation" />
-      <h3>{event.title}</h3>
-      {event.description ? <p className={styles.original}>{event.description}</p> : null}
-    </div>
-    <dl className={styles.detailList}>
-      {span ? <Row icon="calendar" label="When">{dayLabel(span.start, zone, { weekday: "short", day: "numeric", month: "short" })} · {compactRange(span, zone)}</Row> : null}
-      {event.organizer?.email ? <Row icon="people" label="Organizer">{organizerName(event.organizer)}{event.organizer.displayName ? ` · ${event.organizer.email}` : ""}</Row> : null}
-      {place || event.conference_url ? <Row icon="video" label="Where">{place}{place && event.conference_url ? " · " : ""}<CalendarJoinLink url={event.conference_url} accountEmail={accountEmail} label="Join" className={styles.link} /></Row> : null}
-    </dl>
-    {clashes.length ? <><h3 className={styles.detailLabel}>Overlapping events</h3><ClashList clashes={clashes} zone={zone} /></> : null}
-  </Sheet>;
 }
 
 export function OverlapSheet({ title, when, clashes, zone, onClose }: { title: string; when: string; clashes: InvitationClash[]; zone: string; onClose: () => void }) {
@@ -116,11 +92,11 @@ export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, ma
 }) {
   const field = useId();
   const [body, setBody] = useState(draft.body);
-  return <Sheet title="Review your reply" onClose={onClose} busy={busy}
-    footer={<>
-      {!mailBlocked && <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending…" : offer ? "Send suggestion" : "Decline & send"}</button>}
+  return <Sheet title="Mail draft" onClose={onClose} busy={busy}
+    footer={<div className={styles.approveFooter}>
       <button type="button" className={styles.link} disabled={busy} onClick={onBack}>{offer ? "Change time" : "Edit reason"}</button>
-    </>}>
+      {!mailBlocked && <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending…" : "Approve and send"}</button>}
+    </div>}>
     <dl className={styles.envelope}>
       {draft.senderLabel ? <div><dt>From</dt><dd>{draft.senderLabel}</dd></div> : null}
       <div><dt>To</dt><dd>{draft.recipient}</dd></div>

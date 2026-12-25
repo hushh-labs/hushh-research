@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from api.middlewares.rate_limit import limiter
 from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_calendar_schedule import (
     _ACCOUNT,
@@ -580,7 +581,7 @@ def _route(path: str, model: type[BaseModel], run: Any) -> None:
         return JSONResponse(await run(body, **door), headers=_HEADERS)
 
     handler.__name__ = "pod_" + path.strip("/").replace("/", "_").replace("-", "_")
-    router.post(path)(handler)
+    router.post(path)(limiter.limit("120/minute")(handler))
 
 
 def _brief_model() -> type[BaseModel]:

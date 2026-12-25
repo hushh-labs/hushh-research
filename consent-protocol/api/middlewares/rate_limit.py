@@ -19,9 +19,11 @@ straight to Redis when cross-instance precision becomes a requirement.
 
 import logging
 import os
+from collections.abc import Awaitable, Callable
 from functools import lru_cache
+from typing import Any
 
-from fastapi import Request
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from limits import parse
 from limits.limits import RateLimitItem
@@ -348,6 +350,13 @@ class RateLimits:
     PWM_WRITE = "30/minute"  # noqa: S105 - owner PUT/DELETE own PWM
     PWM_READ = "60/minute"  # noqa: S105 - owner GET own PWM
 
+    # Signed-in Calendar traffic, per owner. One screen asks several things at once,
+    # so reads and time checks are generous and cannot starve each other. Changes are
+    # tighter: each one is a person pressing a button.
+    CALENDAR_READ = "120/minute"  # noqa: S105
+    CALENDAR_CHECK = "120/minute"  # noqa: S105
+    CALENDAR_WRITE = "30/minute"  # noqa: S105
+
     # Global fallback per IP
     GLOBAL_PER_IP = "100/minute"  # noqa: S105
 
@@ -362,6 +371,32 @@ def consume_shared_rate_limit_budget(*, limit_value: str, scope: str, key: str) 
     if not limiter.enabled:
         return True
     return bool(limiter.limiter.hit(_parsed_limit(limit_value), scope, key))
+
+
+def owner_rate_limit(
+    scope: str, limit_value: str, identity: Callable[..., Any]
+) -> Callable[..., Awaitable[None]]:
+    """A per-owner budget, consumed only after ``identity`` has verified the sign-in.
+
+    A route dependency, so the handler signature stays as it is. Depending on the route's
+    own sign-in dependency (FastAPI resolves it once per request) means a forged or
+    expired token is refused before it can spend anybody's budget.
+    """
+
+    async def consume(owner: Any = Depends(identity)) -> None:
+        user_id = owner.get("user_id") if isinstance(owner, dict) else owner
+        if consume_shared_rate_limit_budget(
+            limit_value=limit_value, scope=scope, key=f"user:{user_id}"
+        ):
+            return
+        message = "Too many Calendar requests just now. Try again in a minute."
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "RATE_LIMITED", "reason_code": "RATE_LIMITED", "message": message},
+            headers={"Cache-Control": "private, no-store", "Retry-After": "60"},
+        )
+
+    return consume
 
 
 def log_rate_limit_hit(request: Request, limit: str):

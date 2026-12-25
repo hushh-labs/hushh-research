@@ -3,9 +3,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Calendar, ChevronDown, ChevronRight, CameraIcon, FileText, Mail, Search, Users, X } from "@/components/icons";
 import { PersonAvatar } from "@/components/app-ui/person-avatar";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
@@ -73,11 +72,11 @@ function PastMeetingDeskIllustration() {
 }
 
 /**
- * One frame for every Insights detail: a centred dialog (up to 480px) on a tablet or laptop and a
- * draggable bottom sheet on a phone. Both close the same way and keep focus inside until closed.
+ * One frame for every Insights detail: a centred dialog on every screen size. It closes the same way
+ * everywhere and keeps focus inside until closed.
  */
-export function InsightsFrame({ wide, title, onClose, plain, library, illustratedHeader = false, canvas = "canvas", children }: {
-  wide: boolean; title: string; onClose: () => void;
+export function InsightsFrame({ title, onClose, plain, library, illustratedHeader = false, canvas = "canvas", children }: {
+  title: string; onClose: () => void;
   /** The content writes its own heading as the dialog title; the frame keeps only the close control. */
   plain?: boolean; library?: boolean; illustratedHeader?: boolean; canvas?: "canvas" | "card" | "detail"; children: ReactNode;
 }) {
@@ -97,17 +96,9 @@ export function InsightsFrame({ wide, title, onClose, plain, library, illustrate
     )}
     <div className={styles.body}>{children}</div>
   </div>;
-  const change = (open: boolean) => { if (!open) onClose(); };
-  return wide
-    ? <Dialog modal open onOpenChange={change}>
-      <DialogContent showCloseButton={false} srDescription={title} className={library ? "sm:max-w-[720px] max-h-[92dvh] gap-0 overflow-hidden rounded-[18px] p-0" : "sm:max-w-[460px] max-h-[min(86dvh,760px)] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl"}>{body}</DialogContent>
-    </Dialog>
-    : <Sheet modal open onOpenChange={change}>
-      <SheetContent side="bottom" showCloseButton={false} className="max-h-[92dvh] gap-0 overflow-hidden rounded-t-[24px] p-0">
-        <DialogDescription className="sr-only">{title}</DialogDescription>
-        {body}
-      </SheetContent>
-    </Sheet>;
+  return <Dialog modal open onOpenChange={open => { if (!open) onClose(); }}>
+    <DialogContent showCloseButton={false} srDescription={title} className={library ? "sm:max-w-[720px] max-h-[92dvh] gap-0 overflow-hidden rounded-[18px] p-0" : "sm:max-w-[460px] max-h-[min(86dvh,760px)] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl"}>{body}</DialogContent>
+  </Dialog>;
 }
 
 /** A search field in the sheet's own look: a soft fill that turns white and rings blue on focus. */
@@ -126,8 +117,8 @@ function Sorter({ value, onChange }: { value: "newest" | "oldest"; onChange: (va
 }
 
 /** Filter the same occurrences that the tile counts, including separate dates in a series. */
-export function LibrarySheet({ kind, rows, checking, wide, today, zone, missingDrive, onConnect, onClose, onOpen }: {
-  kind: "notes" | "recordings"; rows: PastRow[]; checking: boolean; wide: boolean; today: string; zone: string;
+export function LibrarySheet({ kind, rows, checking, today, zone, missingDrive, onConnect, onClose, onOpen }: {
+  kind: "notes" | "recordings"; rows: PastRow[]; checking: boolean; today: string; zone: string;
   missingDrive: string[]; onConnect: () => void; onClose: () => void; onOpen: (row: PastRow, kind: "notes" | "recordings") => void;
 }) {
   const [query, setQuery] = useState("");
@@ -141,7 +132,7 @@ export function LibrarySheet({ kind, rows, checking, wide, today, zone, missingD
     [event.title, event.outcome, event.calendar_name, dateText(date), ...insightAttendees(event).map(person => person.label)]
       .join(" ").toLocaleLowerCase().includes(text)));
   if (sort === "oldest") shown.reverse();
-  return <InsightsFrame library wide={wide} title={kind === "notes" ? "Notes" : "Recordings"} onClose={onClose}>
+  return <InsightsFrame library title={kind === "notes" ? "Notes" : "Recordings"} onClose={onClose}>
     <SheetSearch label={`Search ${kind}`} value={query} onChange={setQuery} />
     <div className={styles.toolbar}>
       <button type="button" className={styles.dateChip} onClick={() => setPicking(true)} aria-haspopup="dialog">
@@ -179,13 +170,13 @@ export function LibrarySheet({ kind, rows, checking, wide, today, zone, missingD
 }
 
 /** This week: what Calendar can confirm, what you closed, and the time that saved. */
-export function WeekSheet({ week, days, scope, zone, now, wide, onClose }: {
-  week: WeekSummary; days: { date: string; meetings: number; minutes: number }[]; scope: string; zone: string; now: number; wide: boolean; onClose: () => void;
+export function WeekSheet({ week, days, scope, zone, now, onClose }: {
+  week: WeekSummary; days: { date: string; meetings: number; minutes: number }[]; scope: string; zone: string; now: number; onClose: () => void;
 }) {
   const [panel, setPanel] = useState<"attendance" | "daily" | null>(null);
   const toggle = (next: "attendance" | "daily") => setPanel(panel === next ? null : next);
   const bucket = { confirmed: "Confirmed", unknown: "Unknown", missed: "Missed" } as const;
-  return <InsightsFrame wide={wide} title="This week" onClose={onClose} canvas="card">
+  return <InsightsFrame title="This week" onClose={onClose} canvas="card">
     <p className={styles.weekHeadline}>{week.missed} missed · {week.closed.length} waiting closed · {savedLabel(week.minutesSaved)} saved</p>
     <p className={styles.weekMeta}>{scope} · {week.range} · {zoneAbbreviation(zone, now)}</p>
     <p className={styles.weekBody}>{week.confirmed} confirmed · {week.unknown} unknown. Recovery never removes a miss.</p>
@@ -214,12 +205,12 @@ export function WeekSheet({ week, days, scope, zone, now, wide, onClose }: {
 }
 
 /** Follow-ups: the steps your meetings left, with the Mail follow-ups view one step away when Mail is already connected. */
-export function FollowupsSheet({ waiting, onViewRequest, actions, titles, wide, checking, emailAvailable, busy, onMarkDone, onOpenEmail, onClose }: {
+export function FollowupsSheet({ waiting, onViewRequest, actions, titles, checking, emailAvailable, busy, onMarkDone, onOpenEmail, onClose }: {
   waiting: boolean; onViewRequest: (id: string) => void;
-  actions: MeetingAction[]; titles: ReadonlyMap<string, string>; wide: boolean; checking: boolean; emailAvailable: boolean; busy: string | null;
+  actions: MeetingAction[]; titles: ReadonlyMap<string, string>; checking: boolean; emailAvailable: boolean; busy: string | null;
   onMarkDone: (id: string) => void; onOpenEmail: () => void; onClose: () => void;
 }) {
-  return <InsightsFrame wide={wide} title={waiting ? "Waiting on others" : "Follow-ups"} onClose={onClose}>
+  return <InsightsFrame title={waiting ? "Waiting on others" : "Follow-ups"} onClose={onClose}>
     {actions.length ? <ul className={styles.followups}>{actions.map(action => <li key={action.id}>
       <span className={styles.rowCopy}>
         <span className={styles.rowTitle}>{action.title}</span>
@@ -240,12 +231,12 @@ type Entry = { row: PastRow; steps: MeetingAction[] };
  */
 export function MeetingSheet({
   row, series, zone, today, userId, account, accountDot, calendarLabel, actions, taskActions, filesFor, focus, busy,
-  wide, driveMissing = false, pinned = false, onTogglePin, onMove, onConnectorRequired,
+  driveMissing = false, pinned = false, onTogglePin, onMove, onConnectorRequired,
   onSaveOutcome, onMarkDone, onDraftMail, getIdToken, getVaultOwnerToken, onClose,
 }: {
   row: PastRow; series: PastRow[]; zone: string; today: string; userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email"> | undefined;
   accountDot: string; calendarLabel: string; actions: MeetingAction[]; taskActions: ScheduleTaskActions | null;
-  filesFor: (row: PastRow) => ("notes" | "recording")[]; focus: "notes" | "recording" | null; busy: string | null; wide: boolean;
+  filesFor: (row: PastRow) => ("notes" | "recording")[]; focus: "notes" | "recording" | null; busy: string | null;
   driveMissing?: boolean; pinned?: boolean;
   onTogglePin?: () => void; onMove?: (row: PastRow) => void;
   onConnectorRequired?: (connector: CalendarRequiredConnector) => void;
@@ -360,7 +351,7 @@ export function MeetingSheet({
     setOpenFileSection(current => (current === kind ? null : kind));
   };
 
-  return <InsightsFrame wide={wide} title={row.event.title} onClose={onClose} plain illustratedHeader canvas="detail">
+  return <InsightsFrame title={row.event.title} onClose={onClose} plain illustratedHeader canvas="detail">
     <div className={styles.meetingHead}>
       <span className={styles.accountDot} style={{ background: accountDot }} aria-hidden="true" />
       <div className={styles.meetingCopy}>

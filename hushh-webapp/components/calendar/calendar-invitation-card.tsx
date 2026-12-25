@@ -27,8 +27,11 @@ export type InvitationCardProps = {
   dot?: string;
   /** Who is free for the first suggested time. `loading` while the day is being read; `null` when there is no suggestion to read. */
   availability?: Availability | "loading" | "failed" | null;
-  onSchedule: (date: string) => void; onDetail?: () => void; onOriginal: () => void; onOverlaps: () => void; onRetry: () => void;
-  onOffer: () => void; onOpenOfferDialog?: (opening: InvitationOpening) => void; onPropose: (opening: InvitationOpening) => void; onAccept: () => void; onOpenDecline?: () => void; onWithdraw: () => void;
+  /** Opening the card: a click anywhere on it that is not another control. */
+  onDetail: () => void;
+  onSchedule: (date: string) => void; onOverlaps: () => void; onRetry: () => void;
+  /** Offer another time, starting on the suggested one when the card has one. */
+  onOffer: (opening?: InvitationOpening) => void; onAccept: () => void; onOpenDecline?: () => void; onWithdraw: () => void;
   /** Declines on Calendar with the owner's own one-line reason; nothing is sent by email. */
   onDeclineSend: (reason: string) => void;
   /** The same decline, written as an email reply instead. */
@@ -106,16 +109,8 @@ export function InvitationCard(props: InvitationCardProps) {
   const clashTitle = check?.clashes[0]?.title;
   const timeText = interval ? upperRange(compactRange(interval, zone)) : "";
   const note = status === "expired" || status === "unchecked" ? guidance : null;
-
-  const openOffer = () => {
-    if (tryOpening && props.onOpenOfferDialog) {
-      props.onOpenOfferDialog(tryOpening);
-    } else if (tryOpening) {
-      props.onPropose(tryOpening);
-    } else {
-      props.onOffer();
-    }
-  };
+  // One line of plain text: the day when it is not today, the time, and who asked.
+  const when = [tile?.shortDate, timeText].filter(Boolean).join(" · ") + (name ? ` with ${name}` : "");
 
   const actionsZone = status === "waiting" && hold ? (
     <div className={styles.rsvp} role="group" aria-label="Invitation response">
@@ -175,37 +170,21 @@ export function InvitationCard(props: InvitationCardProps) {
   return (
     <article className={styles.card} aria-labelledby={titleId} data-status={status ?? "checking"} data-calendar-invitation-row>
       <div className={styles.decision}>
-        <div className={styles.rowGrid} data-dated={Boolean(tile?.shortDate)}>
-          {/* Zone 1: Avatar + Title + Time & Organizer + Overlaps warning */}
+        <div className={styles.rowGrid}>
+          {/* Who and when. The title's button covers the whole card, so a click anywhere opens it. */}
           <header className={styles.zoneInfo}>
             <PersonAvatar className={styles.avatar} name={name || event.title} email={event.organizer?.email} photoUrl={props.organizerPhoto} />
             <div className={styles.infoCopy}>
               <div className={styles.infoTitleRow}>
-                {props.onDetail ? (
+                <h3 id={titleId}>
                   <button type="button" className={styles.titleBtn} aria-haspopup="dialog" onClick={props.onDetail}>
-                    <h3 id={titleId}>{event.title?.trim() || "Untitled invitation"}</h3>
+                    {event.title?.trim() || "Untitled invitation"}
                   </button>
-                ) : (
-                  <h3 id={titleId}>{event.title?.trim() || "Untitled invitation"}</h3>
-                )}
+                </h3>
               </div>
               <p className={styles.facts}>
-                <span className={styles.when}>
-                  <span className="sr-only">{status === "accepted" ? "Confirmed time" : "Requested time"}</span>
-                  {tile ? (
-                    <button type="button" className={styles.timeLink} aria-label={`View ${tile.label} in Schedule`} onClick={() => props.onSchedule(tile.civil)}>
-                      {timeText}
-                    </button>
-                  ) : <span>{timeText}</span>}
-                  {name ? (
-                    <>
-                      {" "}<span>with</span>{" "}
-                      <button type="button" className={styles.source} aria-haspopup="dialog" aria-label={`Original invitation from ${name}`} onClick={props.onOriginal}>
-                        <span>{name}</span>
-                      </button>
-                    </>
-                  ) : null}
-                </span>
+                <span className="sr-only">{status === "accepted" ? "Confirmed time" : "Requested time"}</span>
+                <span className={styles.when}>{when}</span>
               </p>
               {status === "conflict" ? (
                 <button type="button" className={styles.clash} aria-haspopup="dialog" onClick={props.onOverlaps}>
@@ -219,9 +198,7 @@ export function InvitationCard(props: InvitationCardProps) {
             </div>
           </header>
 
-          {tile?.shortDate && <div className={styles.zoneDate}>{tile.shortDate}</div>}
-
-          {/* Zone 3: Official HushhMark + clickable `Offer 2:00–2:30 PM` + real availability status */}
+          {/* The middle column is the same width on every card, so the offer sits in one place. */}
           <div className={styles.zoneOffer}>
             {tryOpening && canOffer ? (
               <>
@@ -233,7 +210,7 @@ export function InvitationCard(props: InvitationCardProps) {
                     disabled={busy}
                     aria-haspopup="dialog"
                     aria-label={`Offer ${tryRange}`}
-                    onClick={openOffer}
+                    onClick={() => props.onOffer(tryOpening)}
                   >
                     Offer {tryRange}
                   </button>
@@ -246,14 +223,14 @@ export function InvitationCard(props: InvitationCardProps) {
               </>
             ) : canOffer && canRespond && (reply === "needs" || reply === "checking") && status !== "waiting" ? (
               <div className={styles.utility}>
-                <button type="button" className={styles.suggest} disabled={busy} aria-haspopup="dialog" onClick={props.onOffer}>
+                <button type="button" className={styles.suggest} disabled={busy} aria-haspopup="dialog" onClick={() => props.onOffer()}>
                   Offer another time
                 </button>
               </div>
             ) : null}
           </div>
 
-          {/* Zone 4: Decline (left, soft rose) + Accept (right, solid blue) */}
+          {/* Decline (soft rose) and Accept (solid blue) */}
           <div className={styles.zoneActions}>{actionsZone}</div>
         </div>
 
