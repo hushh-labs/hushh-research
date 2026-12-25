@@ -1554,10 +1554,11 @@ def test_puppy_fits_the_latest_digest_lines_in_a_narrow_window(oversized):
 
 
 @pytest.mark.parametrize("single_memory", [True, False])
-async def test_a_pod_turn_leaves_out_wiki_and_saved_memory_when_the_owner_has_one_memory(
+async def test_a_pod_turn_leaves_out_older_memory_when_the_owner_has_one_memory(
     monkeypatch, tmp_path, single_memory
 ):
     """The caller does not say which memory format the owner uses, so the pod checks."""
+    from hushh_mcp.one_adk.memory_page_tools import MEMORY_PAGE_TOOLS
     from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
     from hushh_mcp.services import pod_memory_document, pod_memory_service
     from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
@@ -1592,7 +1593,8 @@ async def test_a_pod_turn_leaves_out_wiki_and_saved_memory_when_the_owner_has_on
     def _build(**kwargs):
         agent = build(**kwargs)
         seen["tools"] = {
-            getattr(tool, "name", None) or getattr(tool, "__name__", "") for tool in agent.tools
+            getattr(tool, "name", None) or getattr(tool, "__name__", ""): tool
+            for tool in agent.tools
         }
         return agent
 
@@ -1633,4 +1635,6 @@ async def test_a_pod_turn_leaves_out_wiki_and_saved_memory_when_the_owner_has_on
     assert ("peanuts" in str(seen["state"])) is not single_memory
     assert seen["state"].get(STATE_SINGLE_MEMORY, False) is single_memory
     assert (seen["memory_service"] is None) is single_memory
-    assert (recall & seen["tools"]) == (set() if single_memory else recall)
+    # Both can look pages up; only the one-memory lookup is bound to memory.md.
+    assert recall <= set(seen["tools"])
+    assert ({seen["tools"][name] for name in recall} == set(MEMORY_PAGE_TOOLS)) is single_memory

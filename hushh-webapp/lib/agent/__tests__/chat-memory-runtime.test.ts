@@ -464,6 +464,16 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(rewrite.mock.calls[0]![0].mode).toBe("import");
   });
 
+  it("names the uploaded file as the source and keeps memory.md short", async () => {
+    memory.markdown = emptyMemoryV2();
+    const facts = Array.from({ length: 160 }, (_, i) => `- Fact ${i} about the house on Elm Street and its garden`);
+    const { runtime } = paged(vi.fn(async () => ({ markdown: emptyMemoryV2().replace("## Facts", `## Facts\n\n${facts.join("\n")}`) })));
+    expect(await runtime.applyOwnerInstruction({ mode: "import", text: "House notes", fileName: "house.txt" }))
+      .toEqual({ ok: true, changedPages: ["memory", "more-facts"], restoredPages: [] });
+    expect(mocks.replace).toHaveBeenLastCalledWith(expect.objectContaining({ upload: { name: "house.txt", text: "House notes" } }));
+    for (const fact of facts) expect(memory.markdown).toContain(`${fact}\n`);
+  });
+
   it("keeps the messages and waits longer after each failed save, unless the owner says remember", async () => {
     vi.useFakeTimers();
     memory.markdown = emptyMemoryV2();
@@ -493,6 +503,104 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(onV2Dropped).toHaveBeenCalledOnce();
     expect(memory.chatMemoryCheckpoint.conversations).toEqual({ chat: ["a"] });
     expect(memory.markdown).toBe(emptyMemoryV2());
+  });
+
+  describe("when the owner wants to be asked first", () => {
+    type Held = { previousMarkdown: string; markdown: string; answer: (save: boolean) => void };
+    const adding = (): Rewrite => vi.fn(async input => ({ markdown: input.messages.reduce((text, message) =>
+      text.replace("## Facts", `## Facts\n\n- ${message.content}`), input.currentMarkdown) }));
+    function asking(rewrite = adding(), ask = true) {
+      memory.markdown = emptyMemoryV2();
+      const held: Held[] = [];
+      const dismiss = vi.fn(), onV2Saved = vi.fn(async () => undefined);
+      const { runtime } = paged(rewrite, { askBeforeSaving: () => ask, onV2Saved,
+        onV2Held: (change: Held) => { held.push(change); return dismiss; } });
+      const say = (id: string, content?: string) => runtime.registerSnapshot({ conversationId: "chat", messages: [source(id, content)] });
+      return { runtime, rewrite, held, dismiss, onV2Saved, say };
+    }
+
+    it("saves by default, and marks it for a quiet note", async () => {
+      const { runtime, held, onV2Saved, say } = asking(adding(), false);
+      await say("a");
+      expect(await runtime.trigger("idle")).toBe(true);
+      expect(held).toEqual([]);
+      expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({ quietly: true }));
+    });
+
+    it("saves nothing until the owner says so, then saves exactly what was shown", async () => {
+      vi.useFakeTimers();
+      const { runtime, rewrite, held, onV2Saved, say } = asking();
+      await say("a");
+      await runtime.trigger("idle");
+      expect(memory.markdown).toBe(emptyMemoryV2());
+      // An open question costs nothing: it is not prepared again and does not slow the next message.
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(rewrite).toHaveBeenCalledOnce();
+      expect(await runtime.awaitSettled(1)).toBe(true);
+      held[0]!.answer(true);
+      await vi.waitFor(() => expect(memory.markdown).toBe(held[0]!.markdown));
+      expect(memory.markdown).toContain("Owner detail a");
+      expect(rewrite).toHaveBeenCalledOnce();
+      expect(onV2Saved).toHaveBeenCalledWith(expect.objectContaining({ quietly: false }));
+    });
+
+    it("lets a declined change go for good", async () => {
+      const { runtime, rewrite, held, say } = asking();
+      await say("a");
+      await runtime.trigger("idle");
+      held[0]!.answer(false);
+      held[0]!.answer(true);
+      await runtime.waitForCommit();
+      await say("a");
+      expect(await runtime.trigger("remember")).toBe(false);
+      expect(memory.markdown).toBe(emptyMemoryV2());
+      expect(rewrite).toHaveBeenCalledOnce();
+      expect(JSON.stringify(durable)).not.toContain("Owner detail a");
+    });
+
+    it("does what the owner asks outright without saving the unanswered change", async () => {
+      const { runtime, held, say } = asking();
+      await say("a");
+      await runtime.trigger("idle");
+      await say("b", "Remember that I play chess");
+      await runtime.waitForCommit();
+      expect(memory.markdown).toContain("I play chess");
+      expect(memory.markdown).not.toContain("Owner detail a");
+      expect(held).toHaveLength(1);
+      // Memory changed since the question, so it is prepared and asked again.
+      held[0]!.answer(true);
+      await vi.waitFor(() => expect(held).toHaveLength(2));
+      expect(memory.markdown).not.toContain("Owner detail a");
+      expect(held[1]!.markdown).toContain("I play chess");
+      expect(held[1]!.markdown).toContain("Owner detail a");
+    });
+
+    it("never asks again about something declined while the next change was being prepared", async () => {
+      const rewrite = adding();
+      const { runtime, held, dismiss, say } = asking(rewrite);
+      await say("a");
+      await runtime.trigger("idle");
+      const prepare = rewrite.getMockImplementation()!;
+      rewrite.mockImplementationOnce(async input => { held[0]!.answer(false); return prepare(input); });
+      await say("b");
+      await runtime.trigger("idle");
+      expect(held).toHaveLength(2);
+      expect(held[1]!.markdown).toContain("Owner detail b");
+      expect(held[1]!.markdown).not.toContain("Owner detail a");
+      runtime.clear();
+      expect(dismiss).toHaveBeenCalled();
+    });
+
+    it("takes the question away when the chat it came from is deleted", async () => {
+      const { runtime, held, dismiss, say } = asking();
+      await say("a");
+      await runtime.trigger("idle");
+      await runtime.withdrawConversation("chat");
+      expect(dismiss).toHaveBeenCalledOnce();
+      held[0]!.answer(true);
+      await runtime.waitForCommit();
+      expect(memory.markdown).toBe(emptyMemoryV2());
+    });
   });
 
   describe("while a request to forget is carried out", () => {

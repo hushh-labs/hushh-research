@@ -108,7 +108,7 @@ export function useChatMemory(input: {
       runtimeRef.current?.peekPendingMessages(excludeConversationId) ?? [],
     recordUsage: (usage: { requestId: string; inputTokens: number }) => runtimeRef.current?.recordUsage(usage) ?? Promise.resolve(),
     activity: () => runtimeRef.current?.activity(),
-    /** Edit memory box / Import .md: same v2 rewrite, safety check and encrypted save as chat. */
+    /** Edit memory box / Upload: same v2 rewrite, safety check and encrypted save as chat. */
     applyOwnerInstruction: async (instruction: { mode: "edit" | "import"; text: string; signal?: AbortSignal }) => {
       const instance = runtimeRef.current;
       if (!instance) return { ok: false as const, reason: "memory_locked" };
