@@ -250,7 +250,12 @@ function LocationControlReview({
   const [busy, setBusy] = useState(
     () => allowReview && proposal.action === "sms_contacts",
   );
-  const [receipt, setReceipt] = useState<{ title?: string; text: string; until?: string }>();
+  const savedControlSettlement = readLocationProposalSettlement(ownerId, proposal.id);
+  const [receipt, setReceipt] = useState<{ title?: string; text: string; until?: string } | undefined>(() =>
+    savedControlSettlement
+      ? { title: savedControlSettlement.title, text: savedControlSettlement.status }
+      : undefined,
+  );
   const [uncertain, setUncertain] = useState(false);
   const [activeSmsRecipientNames, setActiveSmsRecipientNames] = useState<string[]>([]);
   const onConversationTextRef = useRef(onConversationText);
@@ -268,7 +273,7 @@ function LocationControlReview({
   const changeRef = useRef<(resume: boolean) => Promise<void>>(async () => undefined);
   // Consume the reviewed action before dispatch. Only a verified pause can
   // offer a separate Resume, even while React is still rendering the receipt.
-  const available = useRef<"confirm" | "resume" | null>("confirm");
+  const available = useRef<"confirm" | "resume" | null>(savedControlSettlement ? null : "confirm");
 
   // Retire in-flight callbacks even if the same owner later reopens review.
   useLayoutEffect(() => {
@@ -300,6 +305,7 @@ function LocationControlReview({
         if (activeSos.length === 0) {
           available.current = null;
           const msg = "You have no active SMS alert right now.";
+          markLocationProposalSettled(ownerId, proposal.id, { title: "SMS alert", status: msg });
           setReceipt({ title: "SMS alert", text: msg });
           onConversationTextRef.current?.(msg);
         } else {
@@ -319,7 +325,7 @@ function LocationControlReview({
     return () => {
       active = false;
     };
-  }, [allowReview, ownerId, pause, token]);
+  }, [allowReview, ownerId, pause, proposal.id, token]);
 
   useEffect(() => {
     onFinished?.(!allowReview || invalidPause || uncertain || Boolean(receipt));
@@ -372,13 +378,18 @@ function LocationControlReview({
         if (pausedHere.current) {
           updateOneLocationControlState(ownerId, current => ({ ...current, paused: !resume }));
         }
-        announce();
         const stillPausedOnDevice = readOneLocationControlState(ownerId).paused;
         const text = resume
           ? stillPausedOnDevice
             ? "The timed pause ended. Updates are still paused on this device."
             : "Location updates resumed."
           : `Location updates paused for ${formatDurationMinutes(hours)}. Active shares remain intact.`;
+        const receiptTitle = resume
+          ? stillPausedOnDevice
+            ? "Timed pause ended"
+            : "Updates resumed"
+          : "Location updates paused";
+        markLocationProposalSettled(ownerId, proposal.id, { title: receiptTitle, status: text });
         setReceipt({
           title: resume
             ? stillPausedOnDevice
@@ -389,6 +400,7 @@ function LocationControlReview({
           until: resume ? undefined : until,
         });
         onConversationText?.(text);
+        announce();
         if (!resume && authority.current === review) available.current = "resume";
       } else {
         const preState =
@@ -420,7 +432,6 @@ function LocationControlReview({
           throw new Error("Emergency stop was not confirmed");
         }
         clearSosIncident();
-        announce();
         const safeClock = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
         const resolvedNotifiedNames = Array.from(
           new Set(
@@ -439,8 +450,10 @@ function LocationControlReview({
         const text = result.revokedCount > 0
           ? `SMS alert stopped (${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} ended).${result.notifiedRecipients > 0 ? ` ${notifiedLabel}` : ""}`
           : "No active SMS alert was running.";
+        markLocationProposalSettled(ownerId, proposal.id, { title: "SMS alert", status: text });
         setReceipt({ text });
         onConversationText?.(text);
+        announce();
       }
     } catch {
       setUncertain(true);
@@ -599,14 +612,47 @@ export function LocationChatE2eActions({
     dispatchFeedStateChanged("arrived");
   }, [ownerId]);
 
+  const proposalRef = useRef(proposal);
+  proposalRef.current = proposal;
+  const onConversationTextRef = useRef(onConversationText);
+  onConversationTextRef.current = onConversationText;
+
+  const commitSettlement = useCallback(
+    (
+      msg: string,
+      options?: {
+        title?: string;
+        proposalId?: string;
+        notifyConversation?: boolean;
+        notifyChanged?: boolean;
+      },
+    ) => {
+      const targetId = options?.proposalId ?? proposalRef.current.id;
+      markLocationProposalSettled(ownerId, targetId, {
+        ...(options?.title ? { title: options.title } : {}),
+        status: msg,
+      });
+      if (options?.title !== undefined) {
+        setResultTitle(options.title);
+      }
+      setStatus(msg);
+      setSettled(true);
+      if (options?.notifyConversation !== false) {
+        onConversationTextRef.current?.(msg);
+      }
+      if (options?.notifyChanged) {
+        announce();
+      }
+    },
+    [announce, ownerId],
+  );
+  const commitSettlementRef = useRef(commitSettlement);
+  commitSettlementRef.current = commitSettlement;
+
   async function withdrawRequest(request: { id: string; ownerDisplayName?: string | null }) {
     await OneLocationService.withdrawRequest({ vaultOwnerToken: token, requestId: request.id });
-    announce();
     const msg = `Cancelled your location request to ${request.ownerDisplayName || proposal.people?.[0] || "this contact"}.`;
-    setResultTitle("Location request cancelled");
-    setStatus(msg);
-    setSettled(true);
-    onConversationText?.(msg);
+    commitSettlement(msg, { title: "Location request cancelled", notifyChanged: true });
   }
   const withdrawRequestRef = useRef(withdrawRequest);
   withdrawRequestRef.current = withdrawRequest;
@@ -620,11 +666,6 @@ export function LocationChatE2eActions({
     savedOnRequest.current = true;
     void saveSettingsRef.current();
   }, [savesOnRequest]);
-
-  const proposalRef = useRef(proposal);
-  proposalRef.current = proposal;
-  const onConversationTextRef = useRef(onConversationText);
-  onConversationTextRef.current = onConversationText;
   const proposalEffectKey = JSON.stringify([
     proposal.id,
     proposal.action,
@@ -724,10 +765,7 @@ export function LocationChatE2eActions({
             if (allLiveGrants.length === 0 && liveLinks.length === 0 && !resolvedNearbyPlace) {
               hasActiveShares = false;
               const msg = "You’re not actively sharing your location, any Save My Soul alerts, check-ins, or public links right now.";
-              setResultTitle("Location sharing");
-              setStatus(msg);
-              setSettled(true);
-              emitConversationText(msg);
+              commitSettlementRef.current(msg, { proposalId: currentProposal.id, title: "Location sharing" });
             }
           }
         } catch {
@@ -753,7 +791,6 @@ export function LocationChatE2eActions({
               }
               if (!active) return;
               clearSosIncident();
-              announce();
               const namedRecipients = Array.from(
                 new Set(
                   [
@@ -802,10 +839,11 @@ export function LocationChatE2eActions({
                 total === 0
                   ? "No active location shares, Save My Soul alerts, check-ins, or public links were running."
                   : `${summaryParts.join("; ")}. Nothing is sharing your location now.`;
-              setResultTitle("Sharing stopped");
-              setStatus(msg);
-              setSettled(true);
-              emitConversationText(msg);
+              commitSettlementRef.current(msg, {
+                proposalId: currentProposal.id,
+                title: "Sharing stopped",
+                notifyChanged: true,
+              });
             } catch (err) {
               if (active) setError(err instanceof Error ? err.message : "Could not stop location shares.");
             } finally {
@@ -836,7 +874,7 @@ export function LocationChatE2eActions({
       }
 
       if (currentProposal.action === "emergency_share") {
-        if (!allowReview) return;
+        if (!allowReview || Boolean(readLocationProposalSettlement(ownerId, currentProposal.id))) return;
         emitConversationText("Review starting Save My Soul (SMS) alert below.");
         try {
           const [state, directoryRecipients] = await Promise.all([
@@ -889,7 +927,7 @@ export function LocationChatE2eActions({
       }
 
       if (currentProposal.action === "withdraw_request") {
-        if (!allowReview) return;
+        if (!allowReview || Boolean(readLocationProposalSettlement(ownerId, currentProposal.id))) return;
         setBusy(true);
         try {
           const state = await OneLocationService.getState(token);
@@ -921,10 +959,7 @@ export function LocationChatE2eActions({
             const msg = targetHint
               ? `You have no pending outgoing location request to ${targetHint}.`
               : "You have no pending outgoing location requests to cancel.";
-            setResultTitle("Location requests");
-            setStatus(msg);
-            setSettled(true);
-            emitConversationText(msg);
+            commitSettlementRef.current(msg, { proposalId: currentProposal.id, title: "Location requests" });
           } else {
             emitConversationText("Review cancelling your outgoing location request below.");
           }
@@ -946,9 +981,10 @@ export function LocationChatE2eActions({
         }
         const who = currentProposal.people?.[0] || "this contact";
         const msg = `Stopped viewing ${who}’s share here. Their sharing to you continues until it expires or they revoke it.`;
-        setStatus(msg);
-        setSettled(true);
-        if (allowReview) emitConversationText(msg);
+        commitSettlementRef.current(msg, {
+          proposalId: currentProposal.id,
+          notifyConversation: allowReview,
+        });
         return;
       }
 
@@ -1006,9 +1042,7 @@ export function LocationChatE2eActions({
           setActiveLinks(liveLinks);
           if (liveLinks.length === 0) {
             const msg = "You have no active public location links right now.";
-            setStatus(msg);
-            setSettled(true);
-            emitConversationText(msg);
+            commitSettlementRef.current(msg, { proposalId: currentProposal.id, title: "Public location links" });
           } else if (currentProposal.autoExecute === true && currentProposal.stopAll === true) {
             let revoked = 0;
             const revokedTitles: string[] = [];
@@ -1024,13 +1058,13 @@ export function LocationChatE2eActions({
               else if (label) revokedTitles.push(`“${label}”`);
             }
             if (!active) return;
-            announce();
             const titleBit = revokedTitles.length ? ` (${revokedTitles.join(", ")})` : "";
             const msg = `Revoked ${revoked} public location ${revoked === 1 ? "link" : "links"}${titleBit}. Your private shares remain active.`;
-            setResultTitle(revoked === 1 ? "Public link revoked" : "Public links revoked");
-            setStatus(msg);
-            setSettled(true);
-            emitConversationText(msg);
+            commitSettlementRef.current(msg, {
+              proposalId: currentProposal.id,
+              title: revoked === 1 ? "Public link revoked" : "Public links revoked",
+              notifyChanged: true,
+            });
           } else {
             emitConversationText("Review revoking your public location link below.");
           }
@@ -1338,10 +1372,7 @@ export function LocationChatE2eActions({
                 const msg = alreadyNames
                   ? `You already have a ${ownedFallback.name} circle, and ${alreadyNames} ${orderedPeers.length === 1 ? "is" : "are"} already in it.`
                   : `You already have a ${ownedFallback.name} circle (${ownedFallback.memberCount} ${ownedFallback.memberCount === 1 ? "member" : "members"}).`;
-                setResultTitle(ownedFallback.name);
-                setStatus(msg);
-                setSettled(true);
-                emitConversationText(msg);
+                commitSettlementRef.current(msg, { proposalId: currentProposal.id, title: ownedFallback.name });
                 return;
               }
               if (currentProposal.autoExecute === true && peersNotYetInCircle.length > 0 && missingPeople.length === 0) {
@@ -1359,20 +1390,17 @@ export function LocationChatE2eActions({
                   unmatchedNames: [],
                 });
                 const msg = `You already have a ${ownedFallback.name} circle — ${outcome.message}`;
-                announce();
-                setResultTitle(outcome.title);
-                setStatus(msg);
-                setSettled(true);
-                emitConversationText(msg);
+                commitSettlementRef.current(msg, {
+                  proposalId: currentProposal.id,
+                  title: outcome.title,
+                  notifyChanged: true,
+                });
                 return;
               }
             }
             if (op !== "create" && fallback && !isOwnedCircle(fallback)) {
               const msg = `You’re a member of ${fallback.name}, not its owner, so only the Circle owner can update it.`;
-              setResultTitle(fallback.name);
-              setStatus(msg);
-              setSettled(true);
-              emitConversationText(msg);
+              commitSettlementRef.current(msg, { proposalId: currentProposal.id, title: fallback.name });
               return;
             }
 
@@ -1383,10 +1411,7 @@ export function LocationChatE2eActions({
               if (peersToAdd.length === 0 && missingPeople.length === 0 && alreadyMembers.length > 0) {
                 const names = alreadyMembers.map((p) => p.displayName).join(", ");
                 const msg = `${names} ${alreadyMembers.length === 1 ? "is" : "are"} already in ${fallback.name}.`;
-                setResultTitle(fallback.name);
-                setStatus(msg);
-                setSettled(true);
-                emitConversationText(msg);
+                commitSettlementRef.current(msg, { proposalId: currentProposal.id, title: fallback.name });
                 return;
               }
               if (peersToAdd.length > 0) {
@@ -1410,11 +1435,11 @@ export function LocationChatE2eActions({
                   ? ` (${alreadyMembers.map((p) => p.displayName).join(", ")} already in ${fallback.name}.)`
                   : "";
                 const msg = `${outcome.message}${alreadyNote}`;
-                announce();
-                setResultTitle(outcome.title);
-                setStatus(msg);
-                setSettled(true);
-                emitConversationText(msg);
+                commitSettlementRef.current(msg, {
+                  proposalId: currentProposal.id,
+                  title: outcome.title,
+                  notifyChanged: true,
+                });
                 return;
               }
             }
@@ -1429,10 +1454,7 @@ export function LocationChatE2eActions({
                 const rawNames = (currentProposal.people ?? []).map(formatPersonDisplayCase).filter(Boolean);
                 const who = rawNames.join(", ") || "That person";
                 const msg = `${who} ${rawNames.length <= 1 ? "isn’t" : "aren’t"} a member of ${fallback.name}.`;
-                setResultTitle(fallback.name);
-                setStatus(msg);
-                setSettled(true);
-                emitConversationText(msg);
+                commitSettlementRef.current(msg, { proposalId: currentProposal.id, title: fallback.name });
                 return;
               }
               if (currentProposal.autoExecute === true) {
@@ -1446,11 +1468,11 @@ export function LocationChatE2eActions({
                 if (!active) return;
                 const removedNames = removable.map((p) => p.displayName).join(", ");
                 const msg = `${removedNames} removed from ${fallback.name}.`;
-                announce();
-                setResultTitle("Removed from Circle");
-                setStatus(msg);
-                setSettled(true);
-                emitConversationText(msg);
+                commitSettlementRef.current(msg, {
+                  proposalId: currentProposal.id,
+                  title: "Removed from Circle",
+                  notifyChanged: true,
+                });
                 return;
               }
             }
@@ -1485,11 +1507,11 @@ export function LocationChatE2eActions({
                   const totalMembers = 1 + membership.added.length;
                   const countSuffix = ` (${totalMembers} ${totalMembers === 1 ? "member" : "members"} including you${membership.invited.length ? `; ${membership.invited.length} pending invite` : ""}).`;
                   const msg = `${outcome.message.replace(/\.$/, "")}${countSuffix}`;
-                  announce();
-                  setResultTitle(outcome.title);
-                  setStatus(msg);
-                  setSettled(true);
-                  emitConversationText(msg);
+                  commitSettlementRef.current(msg, {
+                    proposalId: currentProposal.id,
+                    title: outcome.title,
+                    notifyChanged: true,
+                  });
                   return;
                 } catch (addErr) {
                   if (!active) return;
@@ -1498,11 +1520,11 @@ export function LocationChatE2eActions({
                 }
               }
               const msg = `Created ${created.name} Circle (1 member — only you so far).`;
-              announce();
-              setResultTitle("Circle created");
-              setStatus(msg);
-              setSettled(true);
-              emitConversationText(msg);
+              commitSettlementRef.current(msg, {
+                proposalId: currentProposal.id,
+                title: "Circle created",
+                notifyChanged: true,
+              });
               return;
             }
 
@@ -1520,11 +1542,11 @@ export function LocationChatE2eActions({
               });
               if (!active) return;
               const msg = `Renamed ${fallback.name} to ${nextName}. Existing shares continue unchanged.`;
-              announce();
-              setResultTitle("Circle renamed");
-              setStatus(msg);
-              setSettled(true);
-              emitConversationText(msg);
+              commitSettlementRef.current(msg, {
+                proposalId: currentProposal.id,
+                title: "Circle renamed",
+                notifyChanged: true,
+              });
               return;
             }
 
@@ -1784,7 +1806,6 @@ export function LocationChatE2eActions({
               endedNearbyPlace = stopAllNearbyPlace;
             }
             clearSosIncident();
-            announce();
             const namedRecipients = Array.from(
               new Set(
                 [
@@ -1836,9 +1857,7 @@ export function LocationChatE2eActions({
               total === 0
                 ? "No active location shares, Save My Soul alerts, check-ins, or public links were running."
                 : `${summaryParts.join("; ")}. Nothing is sharing your location now.`;
-            setStatus(msg);
-            setSettled(true);
-            onConversationText?.(msg);
+            commitSettlement(msg, { title: "Sharing stopped", notifyChanged: true });
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not stop location shares.");
           } finally {
@@ -1871,7 +1890,6 @@ export function LocationChatE2eActions({
             try {
               const stopRes = await OneLocationService.stopEmergencySos(token);
               clearSosIncident();
-              announce();
               const stopTime = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
               const stopNames = Array.from(
                 new Set(
@@ -1889,8 +1907,7 @@ export function LocationChatE2eActions({
                 ? `SMS alert stopped. ${stopNames.join(", ")} notified you are safe (${stopTime}).`
                 : `SMS alert stopped. Your SMS contacts notified you are safe (${stopTime}).`;
               setEmergencyStopped(true);
-              setStatus(stopMsg);
-              onConversationText?.(stopMsg);
+              commitSettlement(stopMsg, { title: "SMS alert stopped", notifyChanged: true });
             } catch (err) {
               setError(err instanceof Error ? err.message : "Could not stop SMS alert.");
             } finally {
@@ -1982,9 +1999,7 @@ export function LocationChatE2eActions({
             const msg = confirmedNames.length
               ? `SMS alert sent to ${confirmedNames.join(", ")} at ${sentClock}. Live location is active for ${formatDurationMinutes(result.durationHours)}.`
               : `SMS alert sent to ${result.recipientCount} SMS ${result.recipientCount === 1 ? "contact" : "contacts"} at ${sentClock}. Live location is active for ${formatDurationMinutes(result.durationHours)}.`;
-            setStatus(msg);
-            setSettled(true);
-            onConversationText?.(msg);
+            commitSettlement(msg, { title: "SMS alert active" });
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not get your location to start the SMS alert.");
           } finally {
@@ -2042,9 +2057,7 @@ export function LocationChatE2eActions({
           try {
             const res = await OneLocationService.testEmergencySos(token);
             setSosTestResult(res);
-            setStatus(res.summary);
-            setSettled(true);
-            onConversationText?.(res.summary);
+            commitSettlement(res.summary, { title: "SMS test" });
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not run SMS test.");
           } finally {
@@ -2224,14 +2237,10 @@ export function LocationChatE2eActions({
                 }
               }
               setSmsContactIds(latestIds);
-              announce();
               const msg = addedNames.length
                 ? `Added ${addedNames.join(", ")} to your SMS emergency contacts.`
                 : "Could not add the selected emergency contact.";
-              setResultTitle("Emergency contact added");
-              setStatus(msg);
-              setSettled(true);
-              onConversationText?.(msg);
+              commitSettlement(msg, { title: "Emergency contact added", notifyChanged: true });
             } catch (err) {
               setError(err instanceof Error ? err.message : "Could not add emergency contact.");
             } finally {
@@ -2311,14 +2320,10 @@ export function LocationChatE2eActions({
                 }
               }
               setSmsContactIds(latestIds);
-              announce();
               const msg = removedNames.length
                 ? `Removed ${removedNames.join(", ")} from your SMS emergency contacts.`
                 : "Could not remove the selected emergency contact.";
-              setResultTitle("Emergency contact removed");
-              setStatus(msg);
-              setSettled(true);
-              onConversationText?.(msg);
+              commitSettlement(msg, { title: "Emergency contact removed", notifyChanged: true });
             } catch (err) {
               setError(err instanceof Error ? err.message : "Could not remove emergency contact.");
             } finally {
@@ -2370,11 +2375,8 @@ export function LocationChatE2eActions({
               sosPriorityUserIds: matchedPeers.map((p) => p.userId),
             });
             LocationAccountSettingsResource.write(ownerId, settings);
-            announce();
             const msg = `SMS alert priority saved: ${matchedPeers.map((p) => p.displayName).join(" → ")}.`;
-            setStatus(msg);
-            setSettled(true);
-            onConversationText?.(msg);
+            commitSettlement(msg, { title: "SMS alert priority", notifyChanged: true });
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not save SMS priority.");
           } finally {
@@ -2516,11 +2518,11 @@ export function LocationChatE2eActions({
               });
               revoked += 1;
             }
-            announce();
             const msg = `Revoked ${revoked} public location ${revoked === 1 ? "link" : "links"}. Your private shares remain active.`;
-            setStatus(msg);
-            setSettled(true);
-            onConversationText?.(msg);
+            commitSettlement(msg, {
+              title: revokeAll ? "Public links revoked" : "Public link revoked",
+              notifyChanged: true,
+            });
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not revoke public link.");
           } finally {
@@ -2632,11 +2634,8 @@ export function LocationChatE2eActions({
               grantId: matchedIncomingGrant.id,
               referredUserId: chosenPeer.userId,
             });
-            announce();
             const msg = `Referred ${sourceLabel}’s location share to ${chosenPeer.displayName}. ${sourceLabel} decides whether to approve.`;
-            setStatus(msg);
-            setSettled(true);
-            onConversationText?.(msg);
+            commitSettlement(msg, { title: "Location referral sent", notifyChanged: true });
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not send location referral.");
           } finally {
@@ -2990,10 +2989,7 @@ export function LocationChatE2eActions({
               : isCheckIn
                 ? `Arrival check-in armed for ${rule.placeLabel}.`
                 : `Arrival rule armed for ${rule.placeLabel}.`;
-            setStatus(msg);
-            setSettled(true);
-            announce();
-            onConversationText?.(msg);
+            commitSettlement(msg, { title: "Location rule armed", notifyChanged: true });
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not arm location rule.");
           } finally {
@@ -3046,9 +3042,7 @@ export function LocationChatE2eActions({
               total > 0
                 ? `Forgotten ${res.forgottenGrantCount} past ${res.forgottenGrantCount === 1 ? "share" : "shares"} and ${res.forgottenEventCount} audit ${res.forgottenEventCount === 1 ? "entry" : "entries"} from the last ${res.days} days.`
                 : `No past location history found in the last ${res.days} days.`;
-            setStatus(msg);
-            setSettled(true);
-            onConversationText?.(msg);
+            commitSettlement(msg, { title: "Location history" });
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not forget location history.");
           } finally {
@@ -3108,9 +3102,7 @@ export function LocationChatE2eActions({
             : targetPrecision === "approximate"
               ? "Default location sharing is now set to approximate only."
               : "Default location sharing is now set to exact.";
-        setStatus(msg);
-        setSettled(true);
-        onConversationText?.(msg);
+        commitSettlement(msg, { title: "Location settings" });
       } catch (err) {
         if (
           turningOff &&
@@ -3236,9 +3228,7 @@ export function LocationChatE2eActions({
         onRecover={(actionId) => {
           if (actionId === "done") {
             const doneMsg = inviteCopiedNotice || "Invite link ready to share.";
-            setSettled(true);
-            setStatus(doneMsg);
-            onConversationText?.(doneMsg);
+            commitSettlement(doneMsg, { title: "One invite link" });
             return;
           }
           if (actionId.startsWith("choose:")) {
@@ -3415,10 +3405,7 @@ export function LocationChatE2eActions({
                   setSentConnectUserIds((prev) => [...prev, targetId]);
                   const msg = `Connection request sent to ${match.displayName}. Once they accept, you can add them to ${circleLabel}.`;
                   setInviteCopiedNotice(msg);
-                  setResultTitle("Connection request sent");
-                  setStatus(msg);
-                  setSettled(true);
-                  onConversationText?.(msg);
+                  commitSettlement(msg, { title: "Connection request sent" });
                 })
                 .catch((err) => {
                   setError(err instanceof Error ? err.message : `Could not send connection request to ${match.displayName}.`);
@@ -3533,11 +3520,7 @@ export function LocationChatE2eActions({
                   result: membership,
                   unmatchedNames: unmatchedPeople,
                 });
-                announce();
-                setResultTitle(outcome.title);
-                setStatus(outcome.message);
-                setSettled(true);
-                onConversationText?.(outcome.message);
+                commitSettlement(outcome.message, { title: outcome.title, notifyChanged: true });
               } else {
                 const outcome = formatCircleMemberAddOutcome({
                   circleName: activeCircle.name,
@@ -3546,11 +3529,7 @@ export function LocationChatE2eActions({
                   result: { added: [], invited: [], skipped: [], skippedReasons: {} },
                   unmatchedNames: unmatchedPeople,
                 });
-                announce();
-                setResultTitle(outcome.title);
-                setStatus(outcome.message);
-                setSettled(true);
-                onConversationText?.(outcome.message);
+                commitSettlement(outcome.message, { title: outcome.title, notifyChanged: true });
               }
             } catch (err) {
               const detail =
@@ -3607,11 +3586,8 @@ export function LocationChatE2eActions({
                 circleId: matchedCircle.id,
                 name: newCircleName,
               });
-              announce();
               const msg = `Renamed ${matchedCircle.name} to ${newCircleName}. Existing shares continue unchanged.`;
-              setStatus(msg);
-              setSettled(true);
-              onConversationText?.(msg);
+              commitSettlement(msg, { title: "Circle renamed", notifyChanged: true });
             } catch (err) {
               setError(err instanceof Error ? err.message : "Could not rename Circle.");
             } finally {
@@ -3654,12 +3630,8 @@ export function LocationChatE2eActions({
                 vaultOwnerToken: token,
                 circleId: matchedCircle.id,
               });
-              announce();
               const msg = `Deleted ${matchedCircle.name} Circle.`;
-              setResultTitle("Circle deleted");
-              setStatus(msg);
-              setSettled(true);
-              onConversationText?.(msg);
+              commitSettlement(msg, { title: "Circle deleted", notifyChanged: true });
             } catch (err) {
               setError(err instanceof Error ? err.message : "Could not delete Circle.");
             } finally {
@@ -3720,11 +3692,7 @@ export function LocationChatE2eActions({
               }
               const removedNames = targetPeers.map((p) => p.displayName).join(", ");
               const msg = `${removedNames} removed from ${matchedCircle.name}.`;
-              announce();
-              setResultTitle("Removed from Circle");
-              setStatus(msg);
-              setSettled(true);
-              onConversationText?.(msg);
+              commitSettlement(msg, { title: "Removed from Circle", notifyChanged: true });
             } else {
               const membership = await OneLocationService.addNamedCircleMembers({
                 vaultOwnerToken: token,
@@ -3738,11 +3706,7 @@ export function LocationChatE2eActions({
                 result: membership,
                 unmatchedNames: unmatchedPeople,
               });
-              announce();
-              setResultTitle(outcome.title);
-              setStatus(outcome.message);
-              setSettled(true);
-              onConversationText?.(outcome.message);
+              commitSettlement(outcome.message, { title: outcome.title, notifyChanged: true });
             }
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not update Circle membership.");
@@ -3808,11 +3772,8 @@ export function LocationChatE2eActions({
             blockedUserId: chosenPeer.userId,
             reason: "removed_from_trusted_location_circle",
           });
-          announce();
           const msg = `${chosenPeer.displayName} can no longer request your location (${res.revokedGrantIds.length} active ${res.revokedGrantIds.length === 1 ? "share" : "shares"} stopped).`;
-          setStatus(msg);
-          setSettled(true);
-          onConversationText?.(msg);
+          commitSettlement(msg, { title: "Blocked", notifyChanged: true });
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not block location requests.");
         } finally {

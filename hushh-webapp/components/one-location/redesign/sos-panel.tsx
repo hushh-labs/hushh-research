@@ -466,11 +466,9 @@ export function SosPanel({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1 space-y-0.5">
               <RowDescription data-testid="sos-recipient-summary" className="text-[color:var(--app-label)]">
-                {formattedRecipientNames
-                  ? `${formattedRecipientNames} will get a Save My Soul (SMS) alert with your message.`
-                  : `${recipientCountLabel} will get a Save My Soul (SMS) alert with your message.`}
+                Your SMS circle will receive an alert
               </RowDescription>
-              {!locationBlocked ? (
+              {!locationBlocked && (deviceLocationPaused || accountSharingOff) ? (
                 <HelperText as="p" className="text-[color:var(--sos-label)]">
                   {locationInclusionDetail}
                 </HelperText>
