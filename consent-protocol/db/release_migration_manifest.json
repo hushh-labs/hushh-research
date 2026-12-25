@@ -430,7 +430,8 @@
     "501_one_signup_campaign_attributions_erasure_safe.sql",
     "502_consent_history_cleared_at.sql",
     "503_gmail_request_monitor_expand.sql",
-    "504_omnichannel_push_preferences_and_telemetry.sql"
+    "504_omnichannel_push_preferences_and_telemetry.sql",
+    "505_information_subscriptions.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -654,7 +655,8 @@
       "475_open_ended_negotiation_escrow_and_push.sql",
       "476_open_ended_answer_revocation_and_disposal.sql",
       "477_unified_shared_ciphertext_envelopes.sql",
-      "478_live_file_grants.sql"
+      "478_live_file_grants.sql",
+      "505_information_subscriptions.sql"
     ],
     "developer": [
       "070_developer_registry.sql",
@@ -930,6 +932,7 @@
     "501_one_signup_campaign_attributions_erasure_safe.sql": "rollback/501_one_signup_campaign_attributions_erasure_safe.rollback.sql",
     "502_consent_history_cleared_at.sql": "rollback/502_consent_history_cleared_at.rollback.sql",
     "503_gmail_request_monitor_expand.sql": "rollback/503_gmail_request_monitor_expand.rollback.sql",
-    "504_omnichannel_push_preferences_and_telemetry.sql": "rollback/504_omnichannel_push_preferences_and_telemetry.rollback.sql"
+    "504_omnichannel_push_preferences_and_telemetry.sql": "rollback/504_omnichannel_push_preferences_and_telemetry.rollback.sql",
+    "505_information_subscriptions.sql": "rollback/505_information_subscriptions.rollback.sql"
   }
 }
