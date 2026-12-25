@@ -122,6 +122,10 @@ export function GoalsIntakeSheet({
   const [phase, setPhase] = useState<IntakePhase>("start");
   const [goalTitle, setGoalTitle] = useState("");
   const [zoneId, setZoneId] = useState<GoalZoneId | null>(null);
+  // Set only when the owner taps a zone, never from the words of the goal.
+  const [tappedZoneId, setTappedZoneId] = useState<GoalZoneId | null>(null);
+  // "Just save it": the goal as typed plus what the owner chose, with no generated plan.
+  const [titleOnly, setTitleOnly] = useState(false);
   const [isPurchase, setIsPurchase] = useState(false);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -131,8 +135,7 @@ export function GoalsIntakeSheet({
   const [targetDateTouched, setTargetDateTouched] = useState(false);
 
   const inferredZoneId = useMemo(() => inferGoalZoneFromTitle(goalTitle), [goalTitle]);
-  // Nothing in the words or a tap named a zone: a one-tap save keeps the goal as typed, without a plan.
-  const zoneKnown = Boolean(zoneId ?? inferredZoneId);
+  const zoneKnown = Boolean(titleOnly ? tappedZoneId : zoneId ?? inferredZoneId);
   const activeZoneId: GoalZoneId = zoneId ?? inferredZoneId ?? "career";
   const activeZone = getGoalZone(activeZoneId) ?? GOAL_ZONES[0]!;
   const isBuying = activeZoneId === "money" && isPurchase;
@@ -147,8 +150,10 @@ export function GoalsIntakeSheet({
     () => extractPersonalizedConstraints(`${goalTitle} ${personalNotes}`),
     [goalTitle, personalNotes],
   );
-  const effectiveTargetDate = targetDateTouched ? targetDate : targetDate || suggestedTargetDate || "";
-  const previewStages: readonly GoalStage[] = zoneKnown
+  const effectiveTargetDate = targetDateTouched || titleOnly
+    ? targetDate
+    : targetDate || suggestedTargetDate || "";
+  const previewStages: readonly GoalStage[] = zoneKnown && !titleOnly
     ? personalizeGoalStages({
         title: goalTitle,
         baseStages: isBuying ? BUYING_GOAL_STAGES : activeZone.stages,
@@ -173,6 +178,11 @@ export function GoalsIntakeSheet({
     onClose();
   }
 
+  function leavePreview(next: "start" | "questions") {
+    setTitleOnly(false);
+    setPhase(next);
+  }
+
   useBackLayer(ROUTES.ONE_GOALS, open ? 3 : 0, () => {
     if (saving) return true;
     if (readbackPending) {
@@ -182,8 +192,7 @@ export function GoalsIntakeSheet({
     }
     if (saveUncertain) return true;
     if (phase === "preview") {
-      setQuestionIndex(Math.max(0, questions.length - 1));
-      setPhase("questions");
+      leavePreview(titleOnly ? "start" : "questions");
       return true;
     }
     if (phase === "questions") {
@@ -216,7 +225,12 @@ export function GoalsIntakeSheet({
     }
   }
 
-  function buildFinalPlan(): GoalPlanInput {
+  /** Without a plan, only what the owner typed or tapped is saved. Nothing read from the words is. */
+  function buildFinalPlan(withoutPlan: boolean): GoalPlanInput {
+    const zone = withoutPlan
+      ? tappedZoneId && getGoalZone(tappedZoneId)
+      : zoneKnown && activeZone;
+    const stages = withoutPlan ? [] : previewStages;
     const cleanTitle = goalTitle.trim() || `${activeZone.label} goal`;
     const labelBySlot = new Map(questions.map((q) => [q.slot, q.label]));
     const summaryBits = Object.entries(answers)
@@ -232,27 +246,38 @@ export function GoalsIntakeSheet({
     return {
       title: cleanTitle,
       outcome,
-      category: zoneKnown ? activeZone.label : null,
-      targetDate: effectiveTargetDate || null,
+      category: zone ? zone.label : null,
+      targetDate: (withoutPlan ? targetDateTouched && targetDate : effectiveTargetDate) || null,
       taskIds: [],
-      steps: flattenedSteps,
-      zoneId: zoneKnown ? activeZone.id : null,
+      steps: withoutPlan ? [] : flattenedSteps,
+      zoneId: zone ? zone.id : null,
       kind: "goal",
-      mode: zoneKnown ? activeZone.defaultMode : "achieve",
-      goalKind: isBuying ? "buying" : "general",
-      stages: previewStages.map((stage) => ({
-        ...stage,
-        steps: stage.steps.map((step) => ({ ...step })),
-      })),
+      mode: zone ? zone.defaultMode : "achieve",
+      goalKind: zone && isBuying ? "buying" : "general",
+      // A goal without a plan has no stages. An empty list is refused by the goal contract.
+      ...(stages.length
+        ? {
+            stages: stages.map((stage) => ({
+              ...stage,
+              steps: stage.steps.map((step) => ({ ...step })),
+            })),
+          }
+        : {}),
       checkin: null,
     };
   }
 
   function handleSaveGoal() {
     if (saving || readbackPending) return;
+    onSave(buildFinalPlan(titleOnly));
+  }
+
+  function handleJustSave() {
+    if (saving || readbackPending) return;
     // The review step owns the saving, failed and "check save status" states.
+    setTitleOnly(true);
     setPhase("preview");
-    onSave(buildFinalPlan());
+    onSave(buildFinalPlan(true));
   }
 
   return (
@@ -328,7 +353,10 @@ export function GoalsIntakeSheet({
                       <button
                         key={zone.id}
                         type="button"
-                        onClick={() => startQuestions(zone.id)}
+                        onClick={() => {
+                          setTappedZoneId(zone.id);
+                          startQuestions(zone.id);
+                        }}
                         className={cn(
                           "flex min-h-11 items-center gap-2.5 rounded-2xl border px-3 py-2 text-left transition-colors",
                           selected
@@ -349,7 +377,7 @@ export function GoalsIntakeSheet({
                     Add your goal to continue
                   </p>
                 ) : null}
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <ActionButton type="button" variant="secondary" size="action" onClick={handleClose}>
                     Cancel
                   </ActionButton>
@@ -359,7 +387,7 @@ export function GoalsIntakeSheet({
                       variant="secondary"
                       size="action"
                       disabled={saving || readbackPending}
-                      onClick={handleSaveGoal}
+                      onClick={handleJustSave}
                     >
                       Just save it
                     </ActionButton>
@@ -367,7 +395,7 @@ export function GoalsIntakeSheet({
                   <ActionButton
                     type="button"
                     size="flow"
-                    className="flex-1"
+                    className="min-w-[5.5rem] flex-1"
                     disabled={!goalTitle.trim()}
                     onClick={() => startQuestions(activeZoneId)}
                   >
@@ -591,7 +619,7 @@ export function GoalsIntakeSheet({
                   variant="secondary"
                   size="action"
                   disabled={saving || readbackPending || saveUncertain}
-                  onClick={() => setPhase("start")}
+                  onClick={() => leavePreview("start")}
                 >
                   Edit
                 </ActionButton>
