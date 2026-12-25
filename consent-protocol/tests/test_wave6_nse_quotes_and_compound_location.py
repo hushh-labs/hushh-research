@@ -171,3 +171,80 @@ def test_location_chat_instruction_directs_parallel_compound_proposals() -> None
     from hushh_mcp.one_adk.location_chat_proposal import LOCATION_CHAT_INSTRUCTION
 
     assert "TOGETHER in the same parallel tool turn" in LOCATION_CHAT_INSTRUCTION
+
+
+def test_propose_location_action_ask_inherits_same_batch_share_duration() -> None:
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk.location_chat_proposal import (
+        STATE_LOCATION_CHAT_CONVERSATION,
+        STATE_LOCATION_CHAT_REVIEW,
+        TOOL_NAME,
+        propose_location_action,
+    )
+
+    batch_calls = [
+        SimpleNamespace(
+            name=TOOL_NAME,
+            args={
+                "action": "share_live",
+                "people": ["Neelesh Meena"],
+                "duration_hours": 0.25,
+                "terms_check": "as_requested",
+            },
+        ),
+        SimpleNamespace(
+            name=TOOL_NAME,
+            args={
+                "action": "ask",
+                "people": ["Neelesh Meena"],
+                "terms_check": "as_requested",
+            },
+        ),
+        SimpleNamespace(
+            name=TOOL_NAME,
+            args={
+                "action": "nearby_check_in",
+                "terms_check": "as_requested",
+            },
+        ),
+    ]
+    event = SimpleNamespace(
+        invocation_id="inv-compound-3way",
+        partial=False,
+        get_function_calls=lambda: batch_calls,
+    )
+    tool_context = SimpleNamespace(
+        state={
+            STATE_LOCATION_CHAT_REVIEW: True,
+            STATE_LOCATION_CHAT_CONVERSATION: True,
+        },
+        invocation_id="inv-compound-3way",
+        _invocation_context=SimpleNamespace(
+            invocation_id="inv-compound-3way",
+            session=SimpleNamespace(events=[event]),
+        ),
+        actions=SimpleNamespace(skip_summarization=False),
+    )
+
+    result = propose_location_action(
+        action="ask",
+        people=["Neelesh Meena"],
+        duration_hours=None,
+        terms_check="as_requested",
+        tool_context=tool_context,
+    )
+    assert result["status"] == "proposal_ready"
+    assert result["action"] == "ask"
+    assert result["durationHours"] == 0.25
+
+    # Explicit ask duration must win over the sibling share duration.
+    explicit = propose_location_action(
+        action="ask",
+        people=["Neelesh Meena"],
+        duration_hours=1.0,
+        terms_check="as_requested",
+        tool_context=tool_context,
+    )
+    assert explicit["status"] == "proposal_ready"
+    assert explicit["durationHours"] == 1.0
