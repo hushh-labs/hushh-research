@@ -435,7 +435,9 @@ def test_the_calendar_of_the_mailbox_is_read_for_that_person(monkeypatch):
 @pytest.fixture
 def reconnectable(monkeypatch):
     """The real grant check and paged read, over a Calendar that can be reconnected."""
-    held = SimpleNamespace(grant="account-a", pages=[], during_first_page=None)
+    held = SimpleNamespace(
+        grant="account-a", pages=[], during_first_page=None, meetings=[event()], release=None
+    )
 
     class Grant:
         async def read_grant_binding(self, *, user_id, service):
@@ -456,10 +458,13 @@ def reconnectable(monkeypatch):
             if expected_binding not in (None, ("owner", "calendar", held.grant)):
                 raise GoogleConnectionError("Google Calendar connection changed")
             held.pages.append((held.grant, page_token))
+            meetings = held.meetings
+            if held.release:
+                await held.release.wait()
             if held.during_first_page and page_token is None:
                 held.during_first_page()
                 return {"events": [], "next_page_token": "page-2"}
-            return {"events": [event()]}
+            return {"events": meetings}
 
     monkeypatch.setattr(
         pod_google_connections, "pod_calendar_service", lambda account_id="default": Calendar()
@@ -492,14 +497,44 @@ def test_a_reconnect_between_frames_never_reuses_the_old_accounts_meetings(recon
 def test_a_reconnect_during_a_read_keeps_the_request(reconnectable):
     def reconnect():
         reconnectable.grant = "account-b"
+        reconnectable.during_first_page = None
 
     reconnectable.during_first_page = reconnect
 
     async def read():
         lookup = settlement.calendar_lookup("owner", "owner@example.com")
-        return await settlement.settle(brief(request()), lookup, now=NOW)
 
-    result = asyncio.run(read())
+        async def frame():
+            return (await settlement.settle(brief(request()), lookup, now=NOW))["attention"]
 
-    assert result["attention"], "the next page must not come from the new account"
-    assert reconnectable.pages == [("account-a", None)]
+        return await frame(), await frame()
+
+    interrupted, retried = asyncio.run(read())
+
+    assert interrupted, "the next page must not come from the new account"
+    assert retried == [], "the same brief must read under the new grant next time"
+    assert reconnectable.pages == [("account-a", None), ("account-b", None)]
+
+
+def test_a_meeting_cancelled_during_a_read_keeps_the_request(reconnectable):
+    async def read():
+        reconnectable.release = asyncio.Event()
+        lookup = settlement.calendar_lookup("owner", "owner@example.com")
+
+        async def frame():
+            return (await settlement.settle(brief(request()), lookup, now=NOW))["attention"]
+
+        waiting = asyncio.create_task(frame())
+        while not reconnectable.pages:
+            await asyncio.sleep(0)
+        # Cancelled in Calendar while the older list was still on its way.
+        reconnectable.meetings = []
+        invalidate_calendar_reads("owner")
+        reconnectable.release.set()
+        return await waiting, await frame()
+
+    stale, fresh = asyncio.run(read())
+
+    assert stale, "a list read before the cancellation must not close the request"
+    assert fresh, "the next read sees the meeting is gone"
+    assert reconnectable.pages == [("account-a", None), ("account-a", None)]

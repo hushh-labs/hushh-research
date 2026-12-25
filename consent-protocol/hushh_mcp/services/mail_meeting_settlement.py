@@ -216,10 +216,14 @@ async def settle_frames(
 # --- the owner's own Calendar, on the private agent -------------------------------------------
 
 _seen: OrderedDict[tuple, tuple[float, asyncio.Task]] = OrderedDict()
+# How often meetings were dropped: a read still waited on then may hold a cancelled one.
+_dropped = 0
 
 
 def forget(owner: str | None = None) -> None:
     """Drop meetings read for Mail: on a Calendar write, a key clear or an erase."""
+    global _dropped
+    _dropped += 1
     for key in [key for key in _seen if owner is None or key[0] == owner]:
         del _seen[key]
 
@@ -304,34 +308,46 @@ def calendar_lookup(owner: str, mailbox: str | None) -> Lookup:
         if not asked:
             asked.append(asyncio.get_running_loop().create_task(_grants(owner, address)))
             asked[0].add_done_callback(_consume)
-        grants = await asyncio.wait_for(asyncio.shield(asked[0]), WAIT_SECONDS)
-        if not grants:
+        asking = asked[0]
+        try:
+            grants = await asyncio.wait_for(asyncio.shield(asking), WAIT_SECONDS)
+            if not grants:
+                return []
+            # From the start of that day, so every request made on it is covered by one read.
+            day = since.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+            key = (owner, sender, day, grants)
+            now = time.monotonic()
+            for old in [old for old, (at, _) in _seen.items() if now - at > CACHE_SECONDS]:
+                del _seen[old]
+            loop = asyncio.get_running_loop()
+            kept = _seen.get(key)
+            if (
+                kept is None
+                or kept[1].get_loop() is not loop
+                or (kept[1].done() and (kept[1].cancelled() or kept[1].exception()))
+            ):
+                task = loop.create_task(_read(owner, grants, sender, day))
+                task.add_done_callback(_consume)
+                kept = _seen[key] = (now, task)
+                while len(_seen) > _CACHE_LIMIT:
+                    _seen.popitem(last=False)
+            dropped = _dropped
+            # The read is not cancelled when this screen stops waiting: the next one finds it done.
+            events = await asyncio.wait_for(asyncio.shield(kept[1]), WAIT_SECONDS)
+            current = await asyncio.wait_for(_in_force(owner, grants), WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            raise  # Still running: the next frame finds it done.
+        except Exception:
+            # A refused or failed read: ask which grants are in force again on the next frame.
+            if asked and asked[0] is asking:
+                asked.clear()
+            raise
+        if not current:
+            # Reconnected or disconnected since: these meetings are not this request's to close.
+            forget(owner)
+            asked.clear()
             return []
-        # From the start of that day, so every request made on it is covered by one read.
-        day = since.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-        key = (owner, sender, day, grants)
-        now = time.monotonic()
-        for old in [old for old, (at, _) in _seen.items() if now - at > CACHE_SECONDS]:
-            del _seen[old]
-        loop = asyncio.get_running_loop()
-        kept = _seen.get(key)
-        if (
-            kept is None
-            or kept[1].get_loop() is not loop
-            or (kept[1].done() and (kept[1].cancelled() or kept[1].exception()))
-        ):
-            task = loop.create_task(_read(owner, grants, sender, day))
-            task.add_done_callback(_consume)
-            kept = _seen[key] = (now, task)
-            while len(_seen) > _CACHE_LIMIT:
-                _seen.popitem(last=False)
-        # The read is not cancelled when this screen stops waiting: the next one finds it done.
-        events = await asyncio.wait_for(asyncio.shield(kept[1]), WAIT_SECONDS)
-        if await asyncio.wait_for(_in_force(owner, grants), WAIT_SECONDS):
-            return events
-        # Reconnected or disconnected since: these meetings are not this request's to close.
-        forget(owner)
-        asked.clear()
-        return []
+        # Dropped while waiting (a meeting cancelled or moved): the request stays open.
+        return events if dropped == _dropped else []
 
     return lookup
