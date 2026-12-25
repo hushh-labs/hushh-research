@@ -858,6 +858,7 @@ export function A2uiSurfaceView({
     return (
       <div
         data-a2ui-surface={surfaceId}
+        data-one-type-scale="16-14-12"
         data-capability-accent={rootCapability}
         className="min-w-0 space-y-2"
       >

@@ -302,7 +302,7 @@ describe("a settled answer in the chat column", () => {
     const inline = screen.getByTestId("agent-message-response-actions");
     // The hover copy lives inside the unboxed prose frame so it can sit at its edge;
     // the always-on row is marked as its touch twin (CSS shows exactly one).
-    expect(hover?.parentElement?.className).toContain("leading-6");
+    expect(hover?.parentElement?.className).toContain("text-one-body");
     expect(hover?.parentElement?.className).not.toContain("bg-[color:var(--one-chat-bubble)]");
     expect(inline).toHaveAttribute("data-hover-twin", "true");
     expect(hover?.querySelector('[aria-label="Copy response"]')).not.toBeNull();
@@ -314,7 +314,7 @@ describe("a settled answer in the chat column", () => {
     render(<AgentBubble message={restored!} />);
     const bubble = screen.getByText("Nothing new today.").closest("[data-agent-response-bubble]");
     expect(bubble).not.toBeNull();
-    expect(bubble?.className).toContain("leading-6");
+    expect(bubble?.className).toContain("text-one-body");
     expect(bubble?.className).not.toContain("bg-[color:var(--one-chat-bubble)]");
     expect(bubble?.className).toContain("w-full");
     expect(bubble?.className).not.toContain("w-fit");
