@@ -269,6 +269,9 @@ def test_known_product_path_does_not_expand_critical_groups() -> None:
     assert selection.groups == ()
     assert "cloudrun-retention" not in selection.check_ids
     assert "agent-orchestration" not in selection.check_ids
+    for name in ("docs/.cursor/rules/a", "hushh-webapp/app/CLAUDE.md", "packages/new/AGENTS.md"):
+        focused = build_selection({"CI_VALIDATION_LEVEL": "focused", "CI_CHANGED_FILES": name})
+        assert "agent-map-integrity" in focused.check_ids
     assert "web-lane-partition" not in selection.check_ids
     assert "governance-teams" not in selection.check_ids
     # Owning package/fixture changes retain the topology check without turning
@@ -363,6 +366,7 @@ def test_release_always_adds_core_authority_checks_and_only_affected_regressions
     assert {"deployment-environment-governance", "release-cadence", "uat-exact-ci"} <= ids
     assert "cloudrun-retention" not in ids
     assert "agent-orchestration" not in ids
+    assert "agent-map-integrity" in ids
     assert "production-verification" in ids
 
 

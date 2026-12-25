@@ -125,7 +125,10 @@
       "consent-protocol/db/legacy_cloud_removal_adoption.py",
       ".agents/skills/skill-authoring/",
       ".agents/skills/",
-      "config/release-version.json"
+      "config/release-version.json",
+      ".agents/",
+      "hushh-webapp/AGENTS.md",
+      "llms.txt"
     ],
     "require_code_owner_reviews": true,
     "restrict_writes_to_merge_users": false,
@@ -253,7 +256,10 @@
       "consent-protocol/db/legacy_cloud_removal_adoption.py",
       ".agents/skills/skill-authoring/",
       ".agents/skills/",
-      "config/release-version.json"
+      "config/release-version.json",
+      ".agents/",
+      "hushh-webapp/AGENTS.md",
+      "llms.txt"
     ],
     "require_code_owner_reviews": true
   },
