@@ -15,7 +15,6 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import type { Goal, GoalEntryKind, GoalStatus, GoalZoneId } from "@/lib/goals/goal-model";
 import { GOAL_ZONES } from "@/lib/goals/goal-playbooks";
-import { GoalsIntakeSheet } from "./goals-intake-sheet";
 import { GoalDetailExtensions } from "./goal-detail-extensions";
 import { goalTasksHref, readGoalLinkId } from "@/lib/goals/goal-navigation";
 import { Button } from "@hushh/morphy/ui/button";
@@ -314,9 +313,6 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   const [loadError, setLoadError] = useState(false);
   const [selectedId, setSelectedId] = useState(requestedId);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [intakeOpen, setIntakeOpen] = useState(false);
-  const [intakeDraftId, setIntakeDraftId] = useState<string>(() => crypto.randomUUID());
-  const [intakeSaveUncertain, setIntakeSaveUncertain] = useState(false);
   const [activeZoneFilter, setActiveZoneFilter] = useState<GoalZoneId | "all">("all");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -437,19 +433,11 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     return true;
   }
 
-  function openIntake() {
-    setError(null);
-    setIntakeSaveUncertain(false);
-    setIntakeDraftId(crypto.randomUUID());
-    setIntakeOpen(true);
-  }
-
   function closeReadback() {
     if (inFlight.current) return;
     pendingReadback.current = null;
     setReadbackPending(false);
     setDraft(null);
-    setIntakeOpen(false);
     setConfirm(null);
     showAllGoals();
     setLoadError(true);
@@ -540,79 +528,6 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     });
   }
 
-  function saveGuidedPlan(plan: GoalPlanInput) {
-    const confirmed = { ...credentials, confirmedByUser: true } as const;
-    const normalized = { ...plan, category: plan.category?.trim() || null };
-    const guidedDraftId = intakeDraftId;
-    let savedId: string | null = null;
-    void write(async isCurrent => {
-      const { goalId, result } = await GoalsPkmService.create(normalized, {
-        ...confirmed,
-        isCurrent,
-        draftId: guidedDraftId,
-      });
-      savedId = goalId;
-      return result.success;
-    }, refreshed => {
-      if (!refreshed.goals.some(goal => goal.id === savedId && goal.status !== "deleted")) {
-        setIntakeSaveUncertain(true);
-        setError("Your save was received, but the goal could not be read back. Refresh before trying again.");
-        return false;
-      }
-      setIntakeSaveUncertain(false);
-      setIntakeOpen(false);
-      setSelectedId(savedId);
-      morphyToast.success("Goal saved.");
-      return true;
-    }).then((ok) => {
-      if (!ok && alive.current) {
-        setIntakeSaveUncertain(true);
-      }
-    });
-  }
-
-  async function verifyIntakeDraftStatus() {
-    if (inFlight.current || pendingReadback.current) return;
-    inFlight.current = true;
-    const epoch = snapshotVaultSessionEpoch();
-    const current = () => alive.current && isVaultSessionEpochCurrent(epoch);
-    setSaving(true);
-    setError(null);
-    try {
-      const existing = await GoalsPkmService.findByDraft({
-        ...credentials,
-        draftId: intakeDraftId,
-      });
-      if (!current()) return;
-      if (existing && existing.status !== "deleted") {
-        setIntakeSaveUncertain(false);
-        setIntakeOpen(false);
-        setSelectedId(existing.id);
-        morphyToast.success("Goal saved.");
-        void reload();
-        return;
-      }
-      setIntakeDraftId(crypto.randomUUID());
-      setIntakeSaveUncertain(false);
-      setError(null);
-    } catch {
-      if (current()) {
-        setError("Couldn’t confirm save status yet. Check again before editing or retrying.");
-      }
-    } finally {
-      inFlight.current = false;
-      if (alive.current) setSaving(false);
-    }
-  }
-
-  function closeUncertainIntake() {
-    if (inFlight.current) return;
-    setIntakeSaveUncertain(false);
-    setIntakeOpen(false);
-    setError(null);
-    void reload();
-  }
-
   function logGoalEntry(
     goal: Goal,
     entry: { kind: GoalEntryKind; note: string; value?: number; unit?: string },
@@ -688,12 +603,11 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
       actions={!draft && !selectedId ? (
         <>
           <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center px-3 text-one-action font-medium text-primary hover:underline">Tasks</Link>
-          <ActionButton variant="secondary" size="flow" disabled={!workspace || loadError} onClick={openIntake}>Guided</ActionButton>
           <ActionButton size="flow" disabled={!workspace || loadError} onClick={() => openEditor(null)}>{newLabel}</ActionButton>
         </>
       ) : null}>
       {!draft && !selectedId && goals.length ? <Input aria-label="Search goals" placeholder="Search goals" value={query} onChange={event => setQuery(event.target.value)} /> : null}
-      {(loadError || (readbackPending && error)) && !confirm && !draft && !intakeOpen ? (
+      {(loadError || (readbackPending && error)) && !confirm && !draft ? (
         <SurfaceCard className="flex flex-wrap items-center justify-between gap-3 p-4">
           <HelperText as="p" role="alert">{readbackPending ? error : "Your goals could not refresh."}</HelperText>
           <Button variant="none" disabled={saving} onClick={() => { if (pendingReadback.current) void retryReadback(); else void reload(); }}>Retry</Button>
@@ -950,22 +864,6 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
           <h2 data-one-type-role="heading" className="font-medium">No goals yet</h2>
           <HelperText>Create a goal, then add its steps.</HelperText>
         </SurfaceCard>
-      ) : null}
-      {intakeOpen ? (
-        <GoalsIntakeSheet
-          open={intakeOpen}
-          existingGoals={goals}
-          saving={saving}
-          error={error}
-          readbackPending={readbackPending}
-          saveUncertain={intakeSaveUncertain}
-          onVerifyDraftStatus={() => void verifyIntakeDraftStatus()}
-          onRetryReadback={() => void retryReadback()}
-          onCloseReadback={closeReadback}
-          onCloseUncertain={closeUncertainIntake}
-          onSave={saveGuidedPlan}
-          onClose={() => { if (!saving) setIntakeOpen(false); }}
-        />
       ) : null}
       <AlertDialog open={confirm !== null && !!selected} onOpenChange={open => { if (!open && !saving) { if (pendingReadback.current) closeReadback(); else setConfirm(null); } }}>
         <TaskAlertDialogContent taskSize="confirm">
