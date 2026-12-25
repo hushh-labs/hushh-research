@@ -69,6 +69,8 @@ describe("canonical Wiki Autowriter & native media preview helpers", () => {
     expect(hasExplicitMemoryAsk("Please remember that I am vegetarian.")).toBe(true);
     expect(hasExplicitMemoryAsk("Save this to my wiki: board meets Thursdays.")).toBe(true);
     expect(hasExplicitMemoryAsk("What is the weather tomorrow?")).toBe(false);
+    // An ordinary preference, not a request to save: "ask before saving" must hold it.
+    expect(hasExplicitMemoryAsk("I always prefer aisle seats.")).toBe(false);
 
     expect(extractLeadingTldr("Concise summary", "Body text")).toBe("Concise summary");
     expect(extractLeadingTldr("", "**TL;DR:** Key takeaway line.\n\nDetails")).toBe(
