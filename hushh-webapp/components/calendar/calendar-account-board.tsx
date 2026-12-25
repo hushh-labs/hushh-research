@@ -53,7 +53,7 @@ import type { ScheduleTaskActions, ScheduleTasks } from "@/lib/calendar/use-sche
 import { prepCandidates, usePrepSourcesState } from "./use-schedule-prep";
 import { useFocusBlockState, useScheduleBrief } from "./use-schedule-brief";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
-import { dayBounds, eventInterval, monthGrid, occurrenceKey, shiftDate, weekStart, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
+import { dayBounds, dedupeOccurrences, eventInterval, monthGrid, occurrenceKey, shiftDate, weekStart, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
 import { CalendarBookingDialog, type BookingOpening } from "./calendar-booking-dialog";
 import { CalendarFollowupsService, type FollowupRequest } from "@/lib/services/calendar-followups-service";
 import { calendarJoinHref } from "./calendar-join-link";
@@ -363,11 +363,15 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   useEffect(() => {
     if (!board) return;
     const upcoming: Parameters<typeof rememberMeetings>[1][number][] = [], gone: string[] = [], listed = new Set<string>();
-    for (const account of board.accounts) for (const event of account.events) {
+    const copies = board.accounts.flatMap(account => account.events.map(event => ({ event, account })));
+    // One meeting on two accounts rings once.
+    const ringing = new Set(dedupeOccurrences(copies.filter(({ event, account }) =>
+      event.status !== "cancelled" && responseStatus(event, account.google_email) !== "declined").map(copy => copy.event)).map(occurrenceKey));
+    for (const { event, account } of copies) {
       const key = occurrenceKey(event), startAt = Date.parse(event.start?.dateTime || "");
       listed.add(key);
       if (!Number.isFinite(startAt)) continue;
-      if (event.status === "cancelled" || responseStatus(event, account.google_email) === "declined") gone.push(key);
+      if (!ringing.has(key)) gone.push(key);
       else if (startAt > Date.now()) upcoming.push({ key, title: event.title?.trim() || "Untitled meeting", startAt, joinUrl: meetingLink(event.conference_url), accountEmail: account.google_email });
     }
     // Only a complete day proves a meeting is missing; a partial one says nothing about it.
@@ -531,7 +535,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     }
     return outcome;
   };
-  const changeFailed = (failure: unknown) => morphyToast.error(failure instanceof Error ? failure.message : "Calendar couldn't be changed. Try again.", { className: presentationStyles.toast });
+  const changeFailed = (failure: unknown, done: readonly string[] = []) => morphyToast.error(
+    [...done.map(line => `${line}.`), failure instanceof Error ? failure.message : "Calendar couldn't be changed. Try again."].join(" "),
+    { className: presentationStyles.toast });
   const keepMeeting = async (_kept: CalendarEventSummary, others: CalendarEventSummary[]) => {
     if (busy || actionBusy) return;
     setActionBusy(true);
@@ -544,7 +550,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       }
       morphyToast.success(`${done.join(". ")}.`, { className: presentationStyles.toast });
     } catch (failure) {
-      changeFailed(failure);
+      changeFailed(failure, done);
     } finally {
       setActionBusy(false);
       settleChange();

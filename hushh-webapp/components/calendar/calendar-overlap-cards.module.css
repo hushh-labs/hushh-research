@@ -11,6 +11,19 @@
 .copy small { font-size: 12px; line-height: 18px; opacity: .72; }
 .keep { flex: none; min-height: 44px; min-width: 76px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--app-accent, #1e5fd8); color: var(--app-accent-fg, #fff); font-size: 14px; font-weight: 600; }
 .keep:disabled { opacity: .5; }
+/* Calendar's 16 and 14 sizes, set through the shared tokens the dialog's heading and buttons read. */
+.confirm {
+  overflow-wrap: anywhere;
+  --foundation-title2-size: 16px; --foundation-title2-line: 22px; --foundation-title2-weight: 600;
+  --foundation-title3-size: 16px; --foundation-title3-line: 22px; --foundation-title3-weight: 600;
+  --type-button-label-size: 14px; --type-button-label-line: 20px;
+}
+/* Also asked from inside a meeting's own window, so the shade sits level with it and dims it. */
+.confirmShade { z-index: var(--z-dialog); }
+.confirm .confirmDetail { font-size: 14px; line-height: 20px; }
+.confirmDetail span { display: block; }
+.confirmDetail span + span { margin-top: 6px; }
+.confirm button { min-height: 44px; }
 :global(.dark) .clash { border-color: #5c4a17; background: #33290f; color: #fdf6e3; }
 :global(.dark) .clash h3 { color: #fcd34d; }
 :global(.dark) .clash li + li { border-color: #5c4a17; }
