@@ -29,6 +29,8 @@ const REVISION_LABELS: Record<string, string> = {
   owner_edit: "Before you edited a page",
   owner_import: "Before an import",
   restore: "Before a restore",
+  style_page: "Before style.md was added",
+  style_settings: "Before a Settings change",
 };
 
 function revisionLabel(reason: string): string {
@@ -113,8 +115,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
     if (!initialPage || !pages.length || consumed.current === initialPage) return;
     consumed.current = initialPage;
     const slug = initialPage.replace(/\.md$/i, "");
-    // style.md moved into soul.md; an old link still lands on the right page.
-    const page = pages.find((item) => item.slug === (slug === "style" ? "soul" : slug));
+    const page = pages.find((item) => item.slug === slug);
     if (page) openPage(page);
     onInitialSelectionConsumed?.();
   }, [initialPage, pages, openPage, onInitialSelectionConsumed]);
