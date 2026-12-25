@@ -3023,7 +3023,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 <button
                   type="button"
                   onClick={() => setShowArchivedChats((value) => !value)}
-                  className="flex w-full items-center justify-between rounded-[12px] px-3 py-2 text-[13px] font-medium text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                  className="flex w-full items-center justify-between rounded-[12px] px-3 py-2 text-[var(--one-type-label-size,14px)] font-medium text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                 >
                   <span className="flex items-center gap-2">
                     <Archive className="h-4 w-4 text-muted-foreground" aria-hidden="true" />

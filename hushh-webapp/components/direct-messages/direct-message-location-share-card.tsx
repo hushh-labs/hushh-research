@@ -261,7 +261,7 @@ export function DirectMessageLocationShareCard({
         </span>
         {!isVaultUnlocked || checking ? (
           isVaultUnlocked ? (
-            <span className="text-[11px] text-muted-foreground">Checking…</span>
+            <span className="text-[var(--one-type-caption-size,12px)] text-muted-foreground">Checking…</span>
           ) : null
         ) : active ? (
           <StatusPill tone="live">Active</StatusPill>

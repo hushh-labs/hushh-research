@@ -129,7 +129,7 @@ export function DirectMessageMediaGalleryDialog({
       <DialogContent
         data-one-type-scale="16-14-12"
         data-messages-type-scale
-        className="flex max-h-[82vh] max-w-lg flex-col gap-4 rounded-[18px] p-5"
+        className="flex max-h-[82dvh] max-w-lg flex-col gap-4 rounded-[18px] p-5"
         onEscapeKeyDown={event => { if (selected) { event.preventDefault(); setViewing(null); } }}
         onCloseAutoFocus={(event) => {
           if (jumpingRef.current) {
@@ -139,10 +139,10 @@ export function DirectMessageMediaGalleryDialog({
         }}
       >
         <DialogHeader className="gap-1 text-left">
-          <DialogTitle className="text-[17px] font-semibold tracking-tight">
+          <DialogTitle className="text-[var(--one-type-title-size,16px)] font-semibold tracking-tight">
             {peerLabel}
           </DialogTitle>
-          <DialogDescription className="text-[13px] text-muted-foreground">
+          <DialogDescription className="text-[var(--one-type-caption-size,12px)] text-muted-foreground">
             Media, links, documents, and starred messages from loaded history.
           </DialogDescription>
         </DialogHeader>
@@ -162,7 +162,7 @@ export function DirectMessageMediaGalleryDialog({
         >
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/4)] rounded-[8px] bg-background shadow-sm transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            className="pointer-events-none absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/4)] rounded-[7px] bg-background shadow-sm transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)]"
             style={{ transform: `translate3d(${activeIndex * 100}%, 0, 0)` }}
           />
           {TABS.map((tab) => {
@@ -173,10 +173,11 @@ export function DirectMessageMediaGalleryDialog({
                 key={tab.id}
                 type="button"
                 role="tab"
+                tabIndex={selected ? 0 : -1}
                 aria-selected={selected}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  "relative z-10 flex items-center justify-center gap-1 rounded-[8px] px-2 text-[13px] font-medium transition-colors duration-150",
+                  "relative z-10 flex items-center justify-center gap-1 rounded-[7px] px-2 text-[var(--one-type-caption-size,12px)] font-medium transition-colors duration-150",
                   selected
                     ? "text-[color:var(--app-accent)]"
                     : "text-muted-foreground hover:text-foreground",
@@ -184,7 +185,7 @@ export function DirectMessageMediaGalleryDialog({
               >
                 <span>{tab.label}</span>
                 {count > 0 ? (
-                  <span className="text-[11px] tabular-nums opacity-75">{count}</span>
+                  <span className="text-[var(--one-type-caption-size,12px)] tabular-nums opacity-75">{count}</span>
                 ) : null}
               </button>
             );
@@ -408,8 +409,8 @@ function EmptyGalleryState({
       <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/[0.05] text-muted-foreground dark:bg-white/[0.08]">
         {icon}
       </span>
-      <p className="text-[14px] font-medium text-foreground">{title}</p>
-      <p className="max-w-xs text-[13px] text-muted-foreground">{description}</p>
+      <p className="text-[var(--one-type-label-size,14px)] font-medium text-foreground">{title}</p>
+      <p className="max-w-xs text-[var(--one-type-caption-size,12px)] text-muted-foreground">{description}</p>
     </div>
   );
 }

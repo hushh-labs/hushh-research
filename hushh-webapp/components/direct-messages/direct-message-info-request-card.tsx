@@ -482,7 +482,7 @@ export function DirectMessageInfoRequestCard({
         {badge ? (
           <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
         ) : loading ? (
-          <span className="text-[11px] text-muted-foreground">Checking…</span>
+          <span className="text-[var(--one-type-caption-size,12px)] text-muted-foreground">Checking…</span>
         ) : null}
       </div>
 
