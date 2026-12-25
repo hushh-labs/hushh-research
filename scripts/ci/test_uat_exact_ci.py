@@ -1022,6 +1022,65 @@ class ExactUatAttemptTest(unittest.TestCase):
                 )
             observed.assert_not_called()
 
+    def test_ordinary_uat_pins_proactive_push_gate_helper_and_config(self):
+        with tempfile.TemporaryDirectory(prefix="hussh-push-gate-authority-") as root:
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_", "GH_"))}
+
+            def git(*args):
+                try:
+                    return subprocess.check_output(["git", "-C", root, *args], env=env, stderr=subprocess.DEVNULL)
+                except subprocess.CalledProcessError as error:
+                    raise subject.Refused("Git authority lookup failed") from error
+
+            def write(path, text):
+                target = Path(root, path)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text, encoding="utf-8")
+
+            def commit():
+                git("add", ".")
+                git("commit", "-qm", "fixture")
+                return git("rev-parse", "HEAD").decode().strip()
+
+            git("init", "-q")
+            git("config", "user.name", "CI fixture")
+            git("config", "user.email", "ci@example.invalid")
+            git("config", "core.hooksPath", "/dev/null")
+            write(subject.BACKEND_TEST_MANIFEST, "tests/test_main.py\n")
+            helper_path = "deploy/notifications/read_proactive_push_gates.py"
+            config_path = "deploy/notifications/proactive-push-gates.json"
+            launcher_path = "scripts/deploy/backend-deploy.sh"
+            write(launcher_path, "#!/usr/bin/env bash\n")
+            write(helper_path, "print('ok')\n")
+            write(config_path, '{"dev": {"ONE_PROACTIVE_PUSH_ENABLED": "true"}}\n')
+            authority = commit()
+            git("update-ref", "refs/remotes/origin/main", authority)
+
+            # Passing case: candidate changes only application code while helper, config,
+            # and launcher remain byte-identical to Main authority.
+            write("consent-protocol/app.py", "VERSION = 2\n")
+            identical_candidate = commit()
+
+            with patch.object(subject, "git", side_effect=git):
+                self.assertEqual(
+                    subject.verify_git_authority(identical_candidate, authority, authority, current=False),
+                    git("rev-parse", f"{identical_candidate}^{{tree}}").decode().strip(),
+                )
+
+                # Negative control 1: only the candidate helper changes -> must refuse before execution.
+                write(helper_path, "print('tampered')\n")
+                drifted_helper = commit()
+                with self.assertRaisesRegex(subject.Refused, "read_proactive_push_gates.py"):
+                    subject.verify_git_authority(drifted_helper, authority, authority, current=False)
+                write(helper_path, "print('ok')\n")
+                commit()
+
+                # Negative control 2: only the candidate gate JSON changes -> must refuse before execution.
+                write(config_path, '{"uat": {"ONE_PROACTIVE_PUSH_ENABLED": "true"}}\n')
+                drifted_config = commit()
+                with self.assertRaisesRegex(subject.Refused, "proactive-push-gates.json"):
+                    subject.verify_git_authority(drifted_config, authority, authority, current=False)
+
 
 class ExactUatPartitionTest(unittest.TestCase):
     def test_full_targeted_coverage_preserves_partition(self):
