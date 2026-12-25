@@ -601,6 +601,51 @@ async def test_a_pod_that_may_not_report_sends_no_receipt(hub, log, monkeypatch,
     assert (receipts._UNSAVED == {}) is (state == "erased")
 
 
+@pytest.mark.parametrize("state", ["held", "fenced", "uncertain"])
+@pytest.mark.parametrize("when", ["finding", "sending"])
+async def test_a_pod_replaced_during_a_beat_neither_sends_nor_settles(
+    hub, log, monkeypatch, ledger, when, state
+):
+    import pod_server
+
+    retired = []
+    monkeypatch.setattr(pod_server, "schedule_fenced_pod_retirement", retired.append)
+    await receipts.keep_receipt(receipts.new_receipt("reply_stopped"))
+    authority = await _authority(log)
+
+    def replace():
+        authority._lease.state.return_value = state
+
+    find, post, settled = pod_server.waiting_receipts, hub.client.post, []
+
+    async def finding():
+        found = await find()
+        if when == "finding":
+            replace()
+        return found
+
+    def sending(path, json=None):
+        answer = post(path, json=json)
+        if when == "sending":
+            replace()
+        return answer
+
+    async def settling(ids):
+        settled.append(ids)
+        await receipts.receipts_stored(ids)
+
+    monkeypatch.setattr(pod_server, "waiting_receipts", finding)
+    monkeypatch.setattr(pod_server, "receipts_stored", settling)
+    hub.client.post = sending
+    assert await _beat(hub)
+    (body,) = hub.bodies
+    held = state == "held"
+    assert ("ownerReceipts" in body) is (held or when == "sending")
+    assert len(settled) == held
+    assert len(await receipts.waiting_receipts()) == (not held)
+    assert retired == (["heartbeat_fenced"] if state == "fenced" else [])
+
+
 @pytest.mark.parametrize("cancelled", [False, True])
 async def test_a_devices_links_close_before_its_receipt_is_saved(log, monkeypatch, cancelled):
     from api.routes.one import pod_session
