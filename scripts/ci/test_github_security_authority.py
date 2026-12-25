@@ -867,11 +867,11 @@ class LiveTeamPolicyTest(unittest.TestCase):
         committed = json.loads(
             (Path(__file__).resolve().parents[2] / 'config/ci-governance.json').read_text(encoding='utf-8')
         )
-        expected_ceiling = {'ankitkumarsingh1702', 'kushaltrivedi5', 'msainani'}
+        expected_ceiling = {'ankitkumarsingh1702', 'kushaltrivedi5'}
         auth = committed.get('authorization', {})
         self.assertTrue(auth.get('native_teams'))
         self.assertEqual(set(auth.get('owner_ring_ceiling_users', [])), expected_ceiling)
-        self.assertEqual(len(auth.get('owner_ring_ceiling_users', [])), 3)
+        self.assertEqual(len(auth.get('owner_ring_ceiling_users', [])), 2)
         self.assertEqual(auth.get('owner_ring_teams'), ['pipeline-editors', 'deploy-production'])
 
         maintainers = sorted([*expected_ceiling, 'RGlodAkshat', 'imsharukhan', 'DamriaNeelesh'])
@@ -889,15 +889,15 @@ class LiveTeamPolicyTest(unittest.TestCase):
         self.assertEqual(set(projected['main']['merge_users']), expected_ceiling)
         self.assertEqual(projected['pr_train']['review_bypass_users'], maintainers)
 
-    def test_fourth_user_in_owner_or_production_ring_fails_closed_immediately(self):
+    def test_unapproved_user_in_owner_or_production_ring_fails_closed_immediately(self):
         committed = json.loads(
             (Path(__file__).resolve().parents[2] / 'config/ci-governance.json').read_text(encoding='utf-8')
         )
-        expected_ceiling = ['ankitkumarsingh1702', 'kushaltrivedi5', 'msainani']
-        maintainers = sorted([*expected_ceiling, 'RGlodAkshat', 'fourth-engineer'])
+        expected_ceiling = ['ankitkumarsingh1702', 'kushaltrivedi5']
+        maintainers = sorted([*expected_ceiling, 'msainani', 'RGlodAkshat', 'extra-engineer'])
         for protected_slug in ('pipeline-editors', 'deploy-production'):
-            for fourth in ('RGlodAkshat', 'fourth-engineer'):
-                with self.subTest(team=protected_slug, fourth=fourth):
+            for unapproved in ('msainani', 'RGlodAkshat', 'extra-engineer'):
+                with self.subTest(team=protected_slug, unapproved=unapproved):
                     teams = {
                         'allowed-maintainers-to-approve': maintainers,
                         'deploy-dev': maintainers,
@@ -905,7 +905,7 @@ class LiveTeamPolicyTest(unittest.TestCase):
                         'pipeline-editors': list(expected_ceiling),
                         'deploy-production': list(expected_ceiling),
                     }
-                    teams[protected_slug] = sorted([*expected_ceiling, fourth])
+                    teams[protected_slug] = sorted([*expected_ceiling, unapproved])
                     with self.assertRaisesRegex(
                         self.team.Refused, 'Owner/production team authority exceeds committed ceiling'
                     ):
@@ -976,7 +976,7 @@ class LiveTeamPolicyTest(unittest.TestCase):
         committed = json.loads(
             (Path(__file__).resolve().parents[2] / 'config/ci-governance.json').read_text(encoding='utf-8')
         )
-        expected_ceiling = {'ankitkumarsingh1702', 'kushaltrivedi5', 'msainani'}
+        expected_ceiling = {'ankitkumarsingh1702', 'kushaltrivedi5'}
         projected = self.team.local_policy(committed)
         self.assertTrue(projected['main']['protected_pipeline_edit_users'])
         self.assertTrue(projected['main']['merge_users'])
