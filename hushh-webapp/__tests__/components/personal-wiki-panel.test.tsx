@@ -244,6 +244,14 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
     expect(screen.queryByTestId("files-personal-wiki-folder")).toBeNull();
   });
 
+  it("drops the Files / Personal wiki switch when Files is opened as the Personal wiki", async () => {
+    render(<FilesWorkspace initialFolder="personal-wiki" />);
+    await screen.findByText("Travel Preferences");
+    expect(screen.getByTestId("files-personal-wiki-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("files-section-switcher")).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Files" })).toBeNull();
+  });
+
   it("opens initialDoc core markdown sheet and keeps Core agent files usable even when remote wiki overview fails", async () => {
     files.wikiOverview.mockRejectedValueOnce(new Error("POD_UNAVAILABLE"));
     const onConsumed = vi.fn();

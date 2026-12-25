@@ -61,34 +61,63 @@ function fileDetail(page: MemoryV2Page | undefined): string {
 }
 
 /**
- * Rows for one level of the owner's memory. The first level lists the core
- * files, which are known before memory loads, then one folder per group of
- * pages One has added. A folder is listed only when it holds a file.
+ * The folder layout every owner sees, after Muse's. Only `memory/` holds real
+ * files today; the others are the version 1 shape that One and its agents fill
+ * over time, so they open empty until then.
+ */
+export const MEMORY_FOLDER = "memory";
+
+export const MEMORY_ROOT_FOLDERS: readonly string[] = [
+  "agents",
+  "assets",
+  "channels",
+  "config",
+  "data",
+  "docs",
+  "dreams",
+  "hooks",
+  MEMORY_FOLDER,
+  "subscriptions",
+  "user",
+  "workspace",
+];
+
+/**
+ * Rows for one level. The first level lists the folders, then the core files,
+ * which are known before memory loads. `memory/` lists one folder per group of
+ * pages One has added; every other folder is empty for now.
  */
 export function memoryFileEntries(
   path: readonly string[],
   pages: readonly MemoryV2Page[],
   coreDocs: readonly string[],
 ): MemoryFileEntry[] {
-  const { folders } = groupMemoryPages(pages);
   if (path.length === 0) {
     const byFile = new Map(pages.map((page) => [memoryPageFilename(page), page]));
     return [
+      ...MEMORY_ROOT_FOLDERS.map((name): MemoryFileEntry => ({
+        kind: "folder",
+        name,
+        detail: name === MEMORY_FOLDER ? "Folder · What One remembers" : "Folder",
+      })),
       ...coreDocs.map((doc): MemoryFileEntry => ({
         kind: "file",
         name: CORE_AGENT_MARKDOWN_META[doc as keyof typeof CORE_AGENT_MARKDOWN_META]?.title ?? doc,
         detail: fileDetail(byFile.get(doc)),
         doc,
       })),
-      ...folders.map((group): MemoryFileEntry => ({
-        kind: "folder",
-        name: group.folder,
-        detail: `Folder · ${group.pages.length} ${group.pages.length === 1 ? "file" : "files"}`,
-      })),
     ];
   }
-  if (path.length > 1) return [];
-  const group = folders.find((candidate) => candidate.folder === path[0]);
+  if (path[0] !== MEMORY_FOLDER || path.length > 2) return [];
+  const { folders } = groupMemoryPages(pages);
+  if (path.length === 1) {
+    return folders.map((group) => ({
+      kind: "folder",
+      name: group.folder,
+      detail: `Folder · ${group.pages.length} ${group.pages.length === 1 ? "file" : "files"}`,
+    }));
+  }
+  const group = folders.find((candidate) => candidate.folder === path[1]);
   return (group?.pages ?? []).map((page) => ({
     kind: "file",
     name: memoryPageFilename(page),
@@ -205,8 +234,10 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
     );
   }
 
-  const pagesPending = memoryFormat === "v2" && loading;
-  const pagesFailed = memoryFormat === "v2" && failed;
+  // Real files live at the top level and under memory/; only there can loading show.
+  const holdsRealFiles = path.length === 0 || path[0] === MEMORY_FOLDER;
+  const pagesPending = holdsRealFiles && memoryFormat === "v2" && loading;
+  const pagesFailed = holdsRealFiles && memoryFormat === "v2" && failed;
   const selectTab = (value: string) => {
     if (value !== "files" && value !== "vault") return;
     update((current) => current.tab === value ? current : { ...current, tab: value });
@@ -311,7 +342,8 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
               ) : entries.length === 0 ? (
                 <SurfaceInset className="flex flex-col items-center gap-2 px-4 py-10 text-center" data-testid="memory-folder-empty">
                   <FolderSimpleIcon className="size-8 text-[color:var(--app-tertiary-label)]" />
-                  <p className="font-semibold text-foreground">This folder is empty</p>
+                  <p className="font-semibold text-foreground">Nothing here yet</p>
+                  <p className="max-w-xs text-sm text-muted-foreground">One adds files to this folder as it learns about you.</p>
                 </SurfaceInset>
               ) : null}
 
