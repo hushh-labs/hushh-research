@@ -977,7 +977,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             <HelperText role="alert">{error}</HelperText>
             {readbackPending ? <Button variant="none" disabled={saving} onClick={() => void retryReadback()}>Retry refresh</Button> : null}
           </div> : null}
-          <AlertDialogFooter className="border-t-0!">
+          <AlertDialogFooter>
             <AlertDialogCancel size="action" disabled={saving} onClick={() => { if (pendingReadback.current) closeReadback(); }}>{readbackPending ? "Close" : "Cancel"}</AlertDialogCancel>
             <AlertDialogAction size="flow" variant={confirm === "delete" ? "destructive" : "default"} disabled={saving || readbackPending} onClick={event => {
               event.preventDefault();
