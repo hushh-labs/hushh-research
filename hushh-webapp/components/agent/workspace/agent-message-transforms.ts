@@ -1,7 +1,8 @@
 import { compactActivityReceipts, type CompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
 import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
+import type { AlwaysAllowCategory } from "@/lib/agent/approval-policy";
 import type { ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
-import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
+import type { ChatActionCard } from "@/lib/agent/chat-action-cards";
 import { legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import type { MeetingSelection } from "@/lib/services/calendar-insights-service";
 import type { AgentPkmCaptureStatus } from "@/lib/agent/agent-pkm-capture-runtime";
@@ -79,12 +80,19 @@ import type { LocationConversationScope } from "@/lib/agent/main-chat-location-c
 
 export type AgentMessage = {
   compactActivityReceipts?: CompactActivityReceipt[];
-  // Live transcript only. Never serialize draft controls or proposals to chat history.
-  planningActivity?: { ownerId: string; epoch: number; outcomes: ChatPlanningOutcome[]; goalDraft?: GoalPlanProposal };
+  // Live transcript only: what the owner did with a planning card, for this unlock.
+  planningActivity?: { ownerId: string; unlock: number; outcomes: ChatPlanningOutcome[] };
+  /** Cards this answer offered that still wait on the owner, live or restored. */
+  actionCards?: ChatActionCard[];
+  /** The person asked for a file, so a list in this answer can be downloaded. */
+  fileOffered?: true;
   locationChatProposal?: MainLocationProposal;
   locationChatProposals?: MainLocationProposal[];
   locationChatText?: string;
+  /** What the Location card is still asking, when this message says something else about it. */
+  locationQuestion?: string;
   locationTextScope?: LocationConversationScope;
+  locationSettlement?: { title?: string; status: string };
   locationReplyFor?: string;
   locationComposerProposal?: boolean;
   id: string;
@@ -133,6 +141,12 @@ export type AgentMessage = {
   // in the generic turn stream panel.
   renderAsPlainAssistantMessage?: boolean;
   specialistDirective?: SpecialistDirectiveEvent | null;
+  /** The confirmed action behind this message ran and succeeded. Never set from One's words. */
+  actionReceipt?: "completed";
+  /** What kind of action it was; see `lib/agent/action-lifecycle.ts`. */
+  actionArea?: string;
+  /** Sent without asking because of this "Always allow" choice. Shown with a way to turn it off. */
+  autoAllowed?: AlwaysAllowCategory;
   streamEvents?: AgentVisibleStreamEvent[];
   sources?: AgentSource[];
   structuredExperience?: AgentStructuredExperience | null;
@@ -455,6 +469,11 @@ export type AgentWalletWidget =
 export type AgentTurnSource = "typed";
 export type AgentRunTurnOptions = {
   source: AgentTurnSource;
+  /**
+   * When the owner sent this. Only set for text from the message box, so a suggestion, a
+   * quoted message or a turn the app started can never answer a card.
+   */
+  typedAtMs?: number;
   directLocationComposer?: boolean;
   locationShareSubmission?: symbol;
   calendarMeeting?: MeetingSelection;
@@ -1737,8 +1756,13 @@ export function storedMessageToAgentMessage(
     ...(message.metadata?.locationChatProposals?.length
       ? { locationChatProposals: message.metadata.locationChatProposals }
       : {}),
+    ...(message.metadata?.actionCards?.length ? { actionCards: message.metadata.actionCards } : {}),
+    ...(message.metadata?.fileOffered ? { fileOffered: true as const } : {}),
     ...(message.metadata?.locationReplyFor ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
     ...(message.metadata?.locationConversationText ? { locationChatText: displayText } : {}),
+    ...(message.metadata?.locationSettlement?.status
+      ? { locationSettlement: message.metadata.locationSettlement }
+      : {}),
     ...(restoredThinkingSummary ? { thinkingSummary: restoredThinkingSummary } : {}),
     ...(attachments.length ? { attachments } : {}),
     structuredExperience: connectorRead,
@@ -1954,7 +1978,9 @@ export function agentMessagesToStoredMessages(
       receipts.length > 0 ||
       storedExperiences.length > 0 ||
       Boolean(message.locationChatProposal) ||
-      Boolean(message.locationChatText || message.locationReplyFor) ||
+      Boolean(message.actionCards?.length) ||
+      Boolean(message.fileOffered) ||
+      Boolean(message.locationChatText || message.locationReplyFor || message.locationSettlement) ||
       Boolean(message.attachments?.length) ||
       message.kind === "selection" ||
       Boolean(message.consentBundleId) ||
@@ -1979,8 +2005,11 @@ export function agentMessagesToStoredMessages(
           ...(message.locationChatProposals?.length
             ? { locationChatProposals: message.locationChatProposals }
             : {}),
+          ...(message.actionCards?.length ? { actionCards: message.actionCards } : {}),
+          ...(message.fileOffered ? { fileOffered: true as const } : {}),
           ...(message.locationChatText ? { locationConversationText: true } : {}),
           ...(message.locationReplyFor ? { locationReplyFor: message.locationReplyFor } : {}),
+          ...(message.locationSettlement?.status ? { locationSettlement: message.locationSettlement } : {}),
           ...(message.kind === "selection" ? { kind: "selection", display: message.text } : {}),
           ...(message.attachments?.length ? { attachments: message.attachments } : {}),
           ...(message.consentBundleId ? { consentBundleId: message.consentBundleId } : {}),

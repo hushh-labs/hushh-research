@@ -16,6 +16,8 @@ import {
 } from "./chat-memory-runtime";
 import { rewriteChatMemory } from "./chat-memory-rewrite";
 import { reportMemoryRemoval, startMemoryRemoval } from "./memory-removal-receipt";
+import { askToSaveMemory, showMemorySaved } from "./memory-save-receipt";
+import { asksBeforeSavingMemory } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat, resolveMemoryFormatForSaving } from "@/lib/pkm/memory-format";
 import type { SharedFilesAccess } from "@/lib/files/shared/store";
 import type { SynthesisBatchItemInput } from "@/lib/files/wiki/library";
@@ -626,7 +628,9 @@ export function ownerChatMemory(input: {
     },
     onV2RemovalStarted: startMemoryRemoval,
     onV2Removal: (result) => reportMemoryRemoval(input.userId, result, current),
-    onV2Saved: async ({ previousMarkdown, markdown, changedPages }) => {
+    askBeforeSaving: () => asksBeforeSavingMemory(input.userId),
+    onV2Held: (change) => askToSaveMemory(change),
+    onV2Saved: async ({ previousMarkdown, markdown, changedPages, quietly }) => {
       const session = getSession();
       if (!session) return;
       const [{ syncStyleFromMemoryV2, clearCoreAgentMarkdownCache }, { clearAgentPkmContext }] = await Promise.all([
@@ -635,6 +639,7 @@ export function ownerChatMemory(input: {
       ]);
       clearCoreAgentMarkdownCache(session.userId);
       clearAgentPkmContext(session.userId, { preserveMarkdown: true });
+      if (quietly) showMemorySaved({ getSession, previousMarkdown, markdown });
       await syncStyleFromMemoryV2({ ...session, previousMarkdown, markdown, changedPages });
     },
     rewrite: async (request) => {

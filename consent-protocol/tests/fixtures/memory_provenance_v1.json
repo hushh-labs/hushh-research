@@ -1,0 +1,19 @@
+{
+  "statement": "Plants tomatoes in March",
+  "fileName": "garden plan.txt",
+  "fileText": "PRIVATE ORIGINAL: plants tomatoes in March, soil notes, fence budget",
+  "provenance": {
+    "uploads": [
+      {
+        "name": "garden plan.txt",
+        "compiledAt": "2026-12-24T12:00:00.000Z",
+        "factIds": [
+          "wcl_d84e8096c040d381"
+        ]
+      }
+    ],
+    "firstSaved": {
+      "wcl_d84e8096c040d381": "2026-12-24"
+    }
+  }
+}

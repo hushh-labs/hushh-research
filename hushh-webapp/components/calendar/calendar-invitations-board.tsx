@@ -82,6 +82,7 @@ type Snapshot = InvitationSnapshot;
 const CHECKS_AT_ONCE = 3;
 const RESPONDED_PAGE = 10;
 const FINAL = ["accepted", "declined", "tentative"];
+const invitationCheckFlights = new Map<string, Promise<InvitationCheck>>();
 
 export function CalendarInvitationsBoard(props: Props) {
   const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, accountDot, hideNeedsTitle, onSummary, onConnect, onReconnectAccount, onSchedule, onBusyChange, onReviewFollowupMeeting } = props;
@@ -111,7 +112,7 @@ export function CalendarInvitationsBoard(props: Props) {
   const [working, setWorking] = useState(false);
   const [shown, setShown] = useState(RESPONDED_PAGE);
   // Who is free for each suggested time: one read of that day per invitation, run after the check that found the opening.
-  const [dayViews, setDayViews] = useState<Record<string, InvitationDayView | "failed">>({});
+  const [dayViews, setDayViews] = useState<Record<string, InvitationDayView | "failed">>(seed?.dayViews ?? {});
   const flight = useRef(false), request = useRef(0), controller = useRef<AbortController | null>(null);
   const tokenGetter = useRef(getIdToken); tokenGetter.current = getIdToken;
   const nowRef = useRef(now); nowRef.current = now;
@@ -134,7 +135,15 @@ export function CalendarInvitationsBoard(props: Props) {
       })().catch(() => { if (current()) { setEmail([]); setEmailFailed(true); } });
     };
     const cached = CacheService.getInstance().peek<Snapshot>(resourceKey);
-    if (!force && cached?.isFresh) { setData(cached.data.data); setOffers(cached.data.offers); setChecks(cached.data.checks); readMail(cached.data.data); setLoading(false); return; }
+    if (!force && cached?.isFresh) {
+      setData(cached.data.data);
+      setOffers(cached.data.offers);
+      setChecks(cached.data.checks);
+      setDayViews(cached.data.dayViews ?? {});
+      readMail(cached.data.data);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       // A background warm-up of this very read is already on its way: wait for it rather than ask twice.
@@ -143,7 +152,14 @@ export function CalendarInvitationsBoard(props: Props) {
         await warming.catch(() => undefined);
         if (!current()) return;
         const warmed = CacheService.getInstance().peek<Snapshot>(resourceKey);
-        if (warmed?.isFresh) { setData(warmed.data.data); setOffers(warmed.data.offers); setChecks(warmed.data.checks); readMail(warmed.data.data); return; }
+        if (warmed?.isFresh) {
+          setData(warmed.data.data);
+          setOffers(warmed.data.offers);
+          setChecks(warmed.data.checks);
+          setDayViews(warmed.data.dayViews ?? {});
+          readMail(warmed.data.data);
+          return;
+        }
       }
       const firebaseIdToken = await tokenGetter.current();
       if (!current()) return;
@@ -154,7 +170,7 @@ export function CalendarInvitationsBoard(props: Props) {
         readInvitationHolds({ ...auth, accountId }).catch(() => ({ open: new Map<string, InvitationHold>(), offersEnabled: false })),
       ]);
       if (!current()) return;
-      setData({ ...list, window: window_ }); setOffers(holds); setChecks({});
+      setData({ ...list, window: window_ }); setOffers(holds); setChecks({}); setDayViews({});
       readMail({ ...list, window: window_ }, firebaseIdToken);
     } catch (failure) {
       if (current()) { setData(null); setError(failure instanceof Error ? failure : new Error("Invitations could not be loaded.")); }
@@ -163,12 +179,17 @@ export function CalendarInvitationsBoard(props: Props) {
 
   useEffect(() => { void load(); return () => { controller.current?.abort(); }; }, [load]);
   useEffect(() => CacheService.getInstance().subscribe(event => { if (event.type === "set" && event.key === calendarRefreshKey(userId)) void load(true); }), [userId, load]);
-  useEffect(() => { if (data) CacheService.getInstance().set<Snapshot>(resourceKey, { data, offers, checks, email }, INVITATION_SNAPSHOT_TTL); }, [resourceKey, data, offers, checks, email]);
+  useEffect(() => {
+    if (data && data.window.startAt === window_.startAt && data.window.endAt === window_.endAt) {
+      CacheService.getInstance().set<Snapshot>(resourceKey, { data, offers, checks, email, dayViews }, INVITATION_SNAPSHOT_TTL);
+    }
+  }, [resourceKey, data, offers, checks, email, dayViews, window_.startAt, window_.endAt]);
 
   const emailOf = data?.account_email || accountEmail;
   // Only verified profile photos the read already returned; anyone without one gets their generated cartoon.
   const people = useMemo(() => calendarEventPeople(new Map(), data?.people, userId), [data?.people, userId]);
   // Check visible invitations that still need a reply, a few at a time, against every connected calendar.
+  // Deduplicates concurrent decision checks per invitation+window and aborts cleanly on unmount/window change.
   useEffect(() => {
     if (!data) return;
     const wanted = data.events.filter(event => {
@@ -177,23 +198,40 @@ export function CalendarInvitationsBoard(props: Props) {
       return event.response_status === "needsAction" && event.can_respond && span && span.start > nowRef.current && inView && !checks[invitationKey(event.calendar_id, event.id!)];
     });
     if (!wanted.length) return;
-    let cancelled = false;
+    const abort = new AbortController();
     const queue = [...wanted];
     const worker = async () => {
-      for (let event = queue.shift(); event && !cancelled; event = queue.shift()) {
+      for (let event = queue.shift(); event && !abort.signal.aborted; event = queue.shift()) {
         const key = invitationKey(event.calendar_id, event.id!);
+        const flightKey = `${userId}:${accountId}:${data.window.startAt}:${data.window.endAt}:${key}`;
         let value: InvitationCheck | "failed";
         try {
-          value = await readInvitationCheck({ firebaseIdToken: await tokenGetter.current(), ...data.window, event, timeZone: zone, custody: data.custody, accountId, expectedAccountEmail: emailOf });
-        } catch { value = "failed"; }
-        if (!cancelled) setChecks(previous => ({ ...previous, [key]: value }));
+          let inflight = invitationCheckFlights.get(flightKey);
+          if (!inflight) {
+            const token = await tokenGetter.current();
+            if (abort.signal.aborted) return;
+            inflight = readInvitationCheck({
+              firebaseIdToken: token, ...data.window, event, timeZone: zone,
+              custody: data.custody, accountId, expectedAccountEmail: emailOf,
+              signal: abort.signal,
+            }).finally(() => {
+              if (invitationCheckFlights.get(flightKey) === inflight) invitationCheckFlights.delete(flightKey);
+            });
+            invitationCheckFlights.set(flightKey, inflight);
+          }
+          value = await inflight;
+        } catch (err) {
+          if (abort.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
+          value = "failed";
+        }
+        if (!abort.signal.aborted) setChecks(previous => ({ ...previous, [key]: value }));
       }
     };
     void Promise.all(Array.from({ length: Math.min(CHECKS_AT_ONCE, queue.length) }, worker));
-    return () => { cancelled = true; };
+    return () => { abort.abort(); };
     // `checks` is read only to skip finished invitations; a result must not restart the queue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, date, zone, accountId, emailOf, checkRun]);
+  }, [data, date, zone, accountId, emailOf, checkRun, userId]);
 
   // Read the day of the first suggested time for each clashing invitation on screen, a few at a time. A person who
   // cannot be read stays Unknown; nothing is called free until it was read.
@@ -209,21 +247,30 @@ export function CalendarInvitationsBoard(props: Props) {
       if (!dayViews[id]) wanted.push({ id, event, day });
     }
     if (!wanted.length) return;
-    let cancelled = false;
+    const abort = new AbortController();
     const worker = async () => {
-      while (!cancelled) {
+      while (!abort.signal.aborted) {
         const next = wanted.shift();
         if (!next) break;
         const { id, event, day } = next;
         let value: InvitationDayView | "failed";
         try {
-          value = await readInvitationDayView({ firebaseIdToken: await tokenGetter.current(), ...data.window, event, timeZone: zone, custody: data.custody, accountId, expectedAccountEmail: emailOf, date: day });
-        } catch { value = "failed"; }
-        if (!cancelled) setDayViews(previous => ({ ...previous, [id]: value }));
+          const token = await tokenGetter.current();
+          if (abort.signal.aborted) return;
+          value = await readInvitationDayView({
+            firebaseIdToken: token, ...data.window, event, timeZone: zone,
+            custody: data.custody, accountId, expectedAccountEmail: emailOf, date: day,
+            signal: abort.signal,
+          });
+        } catch (err) {
+          if (abort.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
+          value = "failed";
+        }
+        if (!abort.signal.aborted) setDayViews(previous => ({ ...previous, [id]: value }));
       }
     };
     void Promise.all(Array.from({ length: Math.min(CHECKS_AT_ONCE, wanted.length) }, worker));
-    return () => { cancelled = true; };
+    return () => { abort.abort(); };
     // `dayViews` is read only to skip finished days; a result must not restart the queue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, checks, date, zone, accountId, emailOf]);

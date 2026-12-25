@@ -718,7 +718,9 @@ def build_pod_specialist_runtime(
                         model=model,
                     ),
                     gmail_service=email_port,
-                    reader_factory=email_port.metadata_reader,
+                    reader_factory=getattr(
+                        email_port, "all_mail_reader", email_port.metadata_reader
+                    ),
                     model_call=email_model,
                     model=adk_model,
                     ready=lambda: True,

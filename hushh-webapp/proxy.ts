@@ -95,6 +95,7 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   "/profile/pkm": ROUTES.PKM,
   [ROUTES.PROFILE_REFERRALS]: ROUTES.ONE_REFERRALS,
   "/profile/referrals": ROUTES.ONE_REFERRALS,
+  [ROUTES.PKM_RECENT]: ROUTES.PKM,
   [ROUTES.PKM_LOGINS]: "/one/vault?tab=logins",
 };
 

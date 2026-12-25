@@ -25,21 +25,41 @@ const dismissedProposalsByUser = new Map<string, Set<string>>();
 const settledProposalsByUser = new Map<string, Map<string, LocationProposalSettlement>>();
 let globalGeneration = 0;
 
+// Detailed receipts belong in memory and encrypted chat history only.
+function serializeSettledMarkers(map: Map<string, LocationProposalSettlement>): string {
+  return JSON.stringify(
+    Object.fromEntries(Array.from(map, ([id, { settledAt }]) => [id, { settledAt }])),
+  );
+}
+
 function readSessionSettledMap(ownerId: string): Map<string, LocationProposalSettlement> {
   const existing = settledProposalsByUser.get(ownerId);
   if (existing) return existing;
   const hydrated = new Map<string, LocationProposalSettlement>();
   if (typeof window !== "undefined") {
     try {
-      const raw = window.sessionStorage?.getItem(`${SETTLED_STORAGE_PREFIX}${ownerId}`);
+      const storage = window.sessionStorage;
+      const storageKey = `${SETTLED_STORAGE_PREFIX}${ownerId}`;
+      const raw = storage?.getItem(storageKey);
       if (raw) {
-        const parsed = JSON.parse(raw) as Record<string, LocationProposalSettlement>;
-        if (parsed && typeof parsed === "object") {
-          for (const [key, value] of Object.entries(parsed)) {
-            if (value && typeof value.status === "string" && typeof value.settledAt === "number") {
-              hydrated.set(key, value);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          parsed = null;
+        }
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          for (const [key, value] of Object.entries(parsed).slice(-MAX_DISMISSED_PROPOSALS_PER_USER)) {
+            if (key && Number.isSafeInteger(value?.settledAt) && value.settledAt >= 0) {
+              hydrated.set(key, { status: "Location action completed.", settledAt: value.settledAt });
             }
           }
+        }
+        // Remove legacy plaintext before attempting a quota-limited replacement.
+        const markers = serializeSettledMarkers(hydrated);
+        if (raw !== markers) {
+          storage.removeItem(storageKey);
+          if (hydrated.size) storage.setItem(storageKey, markers);
         }
       }
     } catch {
@@ -55,7 +75,7 @@ function writeSessionSettledMap(ownerId: string, map: Map<string, LocationPropos
   try {
     window.sessionStorage?.setItem(
       `${SETTLED_STORAGE_PREFIX}${ownerId}`,
-      JSON.stringify(Object.fromEntries(map.entries())),
+      serializeSettledMarkers(map),
     );
   } catch {
     // Ignore storage quota / privacy mode errors.
@@ -159,7 +179,9 @@ export function currentLocationChatDirectoryGeneration(ownerId: string): number 
 
 export function invalidateLocationChatDirectory(ownerId: string | null | undefined): void {
   if (!ownerId) return;
+  generationByUser.set(ownerId, (generationByUser.get(ownerId) ?? 0) + 1);
   directoryByUser.delete(ownerId);
+  inflightByUser.delete(ownerId);
 }
 
 export function discardLocationChatDirectory(ownerId: string | null | undefined): void {
@@ -186,11 +208,13 @@ export function discardAllLocationChatDirectories(): void {
   generationByUser.clear();
   if (typeof window !== "undefined") {
     try {
-      for (const ownerId of settledProposalsByUser.keys()) {
-        window.sessionStorage?.removeItem(`${SETTLED_STORAGE_PREFIX}${ownerId}`);
-      }
-      for (const ownerId of dismissedProposalsByUser.keys()) {
-        window.sessionStorage?.removeItem(`${DISMISSED_STORAGE_PREFIX}${ownerId}`);
+      // After a reload, owners may have session entries but no in-memory map.
+      const storage = window.sessionStorage;
+      for (let index = storage.length - 1; index >= 0; index -= 1) {
+        const key = storage.key(index);
+        if (key?.startsWith(SETTLED_STORAGE_PREFIX) || key?.startsWith(DISMISSED_STORAGE_PREFIX)) {
+          storage.removeItem(key);
+        }
       }
     } catch {
       // Ignore storage errors.

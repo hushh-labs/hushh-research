@@ -298,9 +298,20 @@ export const SegmentedPill = React.forwardRef<
       if (!press || press.pointerId !== event.pointerId) return;
       if (!cancelled) {
         // A sideways scrub picks its own target on release.
-        if (scrubStateRef.current?.velocityTracker) return;
+        const scrub = scrubStateRef.current;
+        if (scrub?.velocityTracker) return;
+        // The dock locks its position during a press. A hit within the release
+        // tolerance of its starting point needs no layout after the tab swap.
+        const tolerance = 8;
+        if (
+          scrub &&
+          scrub.pointerId === event.pointerId &&
+          Math.abs(event.clientY - scrub.startY) <= tolerance
+        ) {
+          return;
+        }
         const bar = event.currentTarget.getBoundingClientRect();
-        if (event.clientY >= bar.top - 8 && event.clientY <= bar.bottom + 8) return;
+        if (event.clientY >= bar.top - tolerance && event.clientY <= bar.bottom + tolerance) return;
       }
       pressSelectionRef.current = null;
       if (press.previous !== press.selected) onValueChange(press.previous);

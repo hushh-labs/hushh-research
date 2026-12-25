@@ -875,6 +875,7 @@ type BusyState =
   | "refer"
   | "revoke"
   | "sos"
+    | "stopAllShares"
   | "locationSettings"
   | "selfLocation"
   | "driveTo"
@@ -3033,7 +3034,8 @@ export function OneLocationAgentPageContent({
     [auth.userId, markExplicitLocationActivationAndSync, updateLocationWorkspace],
   );
   useEffect(() => {
-    if (!myLocationPoint) {
+    // Setup owns its own preview. Do not resolve a held workspace point behind it.
+    if (locationOnboardingGate !== "hidden" || !myLocationPoint) {
       myLocationGeocodeKeyRef.current = null;
       setMyLocationAddress(null);
       return;
@@ -3063,7 +3065,7 @@ export function OneLocationAgentPageContent({
     return () => {
       cancelled = true;
     };
-  }, [auth.userId, myLocationPoint, vaultOwnerToken]);
+  }, [auth.userId, locationOnboardingGate, myLocationPoint, vaultOwnerToken]);
   const clearMyLocationPreview = useCallback(() => {
     updateLocationWorkspace((current) => ({
       ...current,
@@ -4757,6 +4759,13 @@ export function OneLocationAgentPageContent({
       fastNetworkFallback?: boolean;
       getMaxAgeMs?: () => number;
       requirePoint?: boolean;
+      /**
+       * False for non-gesture background probes (e.g. onboarding screen mount).
+       * On web, mobile browsers like iOS Safari and Google app can silently reject
+       * non-gesture getCurrentPosition() calls without showing the OS prompt, so a
+       * non-gesture web denial must not lock the UI into the "browser is blocking" state.
+       */
+      userInitiated?: boolean;
     }): Promise<{
       ready: boolean;
       point?: PlainLocationPoint;
@@ -4904,17 +4913,25 @@ export function OneLocationAgentPageContent({
         if (nextPermission) {
           setPermission(nextPermission);
         }
-        // Only an attempt can prove a denial. Record it so the UI can say
-        // "blocked" and offer settings, instead of guessing from a query.
-        const denied = isLocationPermissionDeniedError(error);
-        observedLocationDenialRef.current = denied;
-        setLocationDenialObserved(denied);
+        // Only a real user gesture (or native OS permission check) can prove a
+        // standing denial. Background web mount probes can be rejected by iOS
+        // browsers without ever showing the system dialog.
+        const rawDenied = isLocationPermissionDeniedError(error);
+        const userInitiated = options?.userInitiated !== false;
+        const denied = rawDenied && (!isWeb() || userInitiated);
+        if (denied) {
+          observedLocationDenialRef.current = true;
+          setLocationDenialObserved(true);
+        } else if (!rawDenied) {
+          observedLocationDenialRef.current = false;
+          setLocationDenialObserved(false);
+        }
 
         // Not a refusal, and we are holding a position. Use it and say
         // nothing: this is the case that produced most of the noise, because
         // a device that declines one reading is routine and the owner has
         // nothing to do about it.
-        const held = denied || options?.requireMeasurement ? null : heldFix();
+        const held = rawDenied || options?.requireMeasurement ? null : heldFix();
         if (held) {
           if (shouldCapturePoint && !options?.isStale?.()) {
             activateMyLocation(held);
@@ -4922,7 +4939,7 @@ export function OneLocationAgentPageContent({
           return { ready: true, point: held, origin: "restored" };
         }
 
-        const failure: LocationFailure = denied
+        const failure: LocationFailure = rawDenied
           ? "denied"
           : locationBlockReason(nextPermission)
             ? "blocked"
@@ -7979,23 +7996,6 @@ export function OneLocationAgentPageContent({
     if (!owner) throw new Error("Sign in to review the active SMS.");
     const operation = sosOperations.current.begin(owner);
     if (!operation) throw new Error("An SMS operation is still finishing. Review its result first.");
-    const stoppedRecipientNames = [
-      ...new Set([
-        ...activeSosGrantsRef.current
-          .filter((grant) => grantIds.includes(grant.id))
-          .map((grant) => grantCounterpartyLabel(grant).trim())
-          .filter(Boolean),
-        ...sosSentRecipientNames.map((name) => name.trim()).filter(Boolean),
-      ]),
-    ];
-    const formattedStoppedNames =
-      stoppedRecipientNames.length === 0
-        ? ""
-        : stoppedRecipientNames.length === 1
-          ? stoppedRecipientNames[0]!
-          : stoppedRecipientNames.length === 2
-            ? `${stoppedRecipientNames[0]} and ${stoppedRecipientNames[1]}`
-            : `${stoppedRecipientNames.slice(0, -1).join(", ")}, and ${stoppedRecipientNames[stoppedRecipientNames.length - 1]}`;
     setBusy("sos");
     try {
       const result = await stopSosShares({ grantIds, signal,
@@ -8026,18 +8026,65 @@ export function OneLocationAgentPageContent({
         clearSosIncident(); setSosIncident(null);
         setSosDispatch(null);
         setSosSentRecipientNames([]);
-        toast.success(
-          formattedStoppedNames
-            ? `SMS alert stopped. ${formattedStoppedNames} will no longer receive your live location.`
-            : "SMS alert stopped.",
-        );
+        toast.success("SMS alert stopped");
       }
       scheduleOneLocationStateRefresh("location_share_revoked");
       return result;
     } finally {
       if (sosOperations.current.finish(owner, operation) && sosOwnerRef.current === owner) setBusy((current) => current === "sos" ? null : current);
     }
-  }, [auth.userId, scheduleOneLocationStateRefresh, setSosIncident, sosSentRecipientNames, vaultOwnerToken]);
+  }, [auth.userId, scheduleOneLocationStateRefresh, setSosIncident, vaultOwnerToken]);
+
+  const handleStopAllShares = useCallback(async () => {
+    const owner = auth.userId;
+    if (!owner) {
+      toast.error("Sign in to stop active shares.");
+      return false;
+    }
+    if (!vaultOwnerToken) {
+      toast.error(vaultUnlockPrompt("to stop active shares."));
+      return false;
+    }
+    const operation = sosOperations.current.begin(owner);
+    if (!operation) {
+      toast.error("An SMS operation is still finishing. Review its result before stopping all shares.");
+      return false;
+    }
+    setBusy("stopAllShares");
+    try {
+      const result = await OneLocationService.revokeAllOwnerGrants({
+        vaultOwnerToken, includeSos: true, includePublicLinks: false,
+      });
+      if (sosOwnerRef.current !== owner) return false;
+      const current = sosIncidentRef.current;
+      const revoked = new Set(result.revokedGrantIds);
+      // A newer incident survives unless this receipt actually covers it.
+      const sosStillActive = Boolean(current && !current.grantIds.every(id => revoked.has(id)));
+      if (current && !sosStillActive) {
+        clearSosIncident();
+        setSosIncident(null);
+        setSosDispatch(null);
+        setSosSentRecipientNames([]);
+      }
+      scheduleOneLocationStateRefresh("location_share_revoked");
+      if (sosStillActive) {
+        toast.warning("Earlier shares stopped; a new SMS alert is still active.");
+      } else {
+        toast.success("All location and SMS shares stopped.");
+      }
+      return true;
+    } catch (error) {
+      if (sosOwnerRef.current === owner) {
+        scheduleOneLocationStateRefresh("location_share_revoked");
+        toast.error(oneLocationErrorMessage(error, "Could not confirm all shares stopped. Review active shares before trying again."));
+      }
+      return false;
+    } finally {
+      if (sosOperations.current.finish(owner, operation) && sosOwnerRef.current === owner) {
+        setBusy(current => current === "stopAllShares" ? null : current);
+      }
+    }
+  }, [auth.userId, vaultOwnerToken, scheduleOneLocationStateRefresh, setSosIncident]);
 
   // Lets the "Check more" remedy re-run the sync (and so reopen the web
   // Contact Picker) without the callback having to reference itself.
@@ -14519,6 +14566,7 @@ export function OneLocationAgentPageContent({
               isStale: () => !intentIsCurrent(),
               autoOpenSettings: false,
               announce: showModal,
+              userInitiated: activateLocation || showModal || retryCapture,
               ...(!showModal ? { getMaxAgeMs: () => 0 } : {}),
             });
         if (!intentIsCurrent()) return false;
@@ -15366,6 +15414,7 @@ export function OneLocationAgentPageContent({
     onWithdrawRequest: (requestId) => void handleWithdrawRequest(requestId),
     onViewGrant: (grant) => void handleView(grant),
     onStopGrant: (grantId) => void handleRevoke(grantId),
+    onStopAllShares: handleStopAllShares,
     onAskReshare: (grant) => void handleAskReshare(grant),
     editingGrantId,
     requestingMoreTimeKey,

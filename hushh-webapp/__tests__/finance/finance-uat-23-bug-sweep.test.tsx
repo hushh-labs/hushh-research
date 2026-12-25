@@ -142,7 +142,8 @@ describe("UAT 23-bug Finance & One Chat regression sweep", () => {
       "- Growth: AI data centers",
       "- Risk: Valuation swings",
     ].join("\n");
-    const listExport = extractStructuredChatExport(multiSectionList);
+    expect(extractStructuredChatExport(multiSectionList)).toBeNull();
+    const listExport = extractStructuredChatExport(multiSectionList, { fileRequested: true });
     expect(listExport?.title).toBe("Apple (AAPL) & NVIDIA (NVDA)");
   });
 

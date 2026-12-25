@@ -27,7 +27,7 @@ def validate_source_confinement(root: Path, errors: list[str]) -> None:
 
 
 FORBIDDEN_DEVELOPMENT_ROOTS = (".claude", ".codex", ".qwen", ".gemini", ".cursor", ".windsurf")
-FORBIDDEN_ENTRYPOINTS = ("CLAUDE.md", "CODEX.md", "QWEN.md", "GEMINI.md")
+FORBIDDEN_ENTRYPOINTS = ("CLAUDE.md", "CODEX.md", "QWEN.md", "GEMINI.md", ".cursorrules")
 
 
 def nested_vendor_sources(paths: list[str]) -> list[str]:
@@ -40,7 +40,8 @@ def nested_vendor_sources(paths: list[str]) -> list[str]:
     )
 
 
-def validate_platform_agent_sources(root: Path, errors: list[str]) -> None:
+def validate_platform_agent_sources(root: Path, errors: list[str]) -> list[str]:
+    """Return the same tracked inventory for policy checks. Fixture roots may have no Git index."""
     for name in FORBIDDEN_DEVELOPMENT_ROOTS:
         path = root / name
         if path.exists() or path.is_symlink():
@@ -49,7 +50,7 @@ def validate_platform_agent_sources(root: Path, errors: list[str]) -> None:
         if (root / name).exists() or (root / name).is_symlink():
             errors.append(f"{name}: duplicate operating entrypoint; use root AGENTS.md")
     if not (root / ".git").exists():
-        return
+        return []
     try:
         result = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z"], check=True,
@@ -58,9 +59,10 @@ def validate_platform_agent_sources(root: Path, errors: list[str]) -> None:
         paths = [path.decode("utf-8") for path in result.stdout.split(b"\0") if path]
     except (OSError, subprocess.SubprocessError, UnicodeError):
         errors.append("Cannot verify tracked development instruction sources")
-        return
+        return []
     for path in nested_vendor_sources(paths):
         errors.append(f"{path}: vendor instruction source; use AGENTS.md and .agents")
+    return paths
 
 
 def validate_canonical_framework(root: Path, errors: list[str]) -> None:

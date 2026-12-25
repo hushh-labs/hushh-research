@@ -15,8 +15,13 @@ describe("Location Your Map route contract", () => {
     expect(resolveTopShellTabSet(ROUTES.ONE_LOCATION_MAP)).toBeNull();
   });
 
-  it("keeps Check in immersive so its map controls stay the single header", () => {
+  it("keeps Check in immersive on both native and web so the full-bleed map and rail stay clean", () => {
     expect(resolveAppRouteLayout(ROUTES.ONE_LOCATION_CHECK_IN)).toMatchObject({
+      mode: "hidden",
+      persistentChrome: "none",
+      interactionLayerPolicy: { allowedFamilies: [] },
+    });
+    expect(resolveAppRouteLayout(ROUTES.ONE_LOCATION_CHECK_IN, "web")).toMatchObject({
       mode: "hidden",
       persistentChrome: "none",
       interactionLayerPolicy: { allowedFamilies: [] },
@@ -24,13 +29,14 @@ describe("Location Your Map route contract", () => {
     expect(resolveTopShellTabSet(ROUTES.ONE_LOCATION_CHECK_IN)).toBeNull();
   });
 
-  it.each([ROUTES.ONE_LOCATION_MAP, ROUTES.ONE_LOCATION_CHECK_IN])(
-    "uses the standard top bar on web for %s",
-    (route) => {
-      expect(resolveAppRouteLayout(route, "web")).toMatchObject({ mode: "standard", persistentChrome: "top-only", pageTopLocalOffset: "-26px" });
-      expect(resolveTopShellRouteProfile(route, "web").model.mode).toBe("bar");
-    },
-  );
+  it("keeps Your Map immersive on both native and web so the full-bleed map fills the desktop viewport", () => {
+    expect(resolveAppRouteLayout(ROUTES.ONE_LOCATION_MAP, "web")).toMatchObject({
+      mode: "hidden",
+      persistentChrome: "none",
+      interactionLayerPolicy: { allowedFamilies: [] },
+    });
+    expect(resolveTopShellRouteProfile(ROUTES.ONE_LOCATION_MAP, "web").model.mode).toBe("hidden");
+  });
 
   it("keeps Hotel Check-In hidden until a real eligible stay exists", () => {
     expect(

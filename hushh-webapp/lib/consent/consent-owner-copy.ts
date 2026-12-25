@@ -280,7 +280,7 @@ export function consentListEmptyMessage(params: {
   switch (params.surface) {
     case "requests":
       return params.sentDocumentRequests
-        ? "No document requests are waiting for a response."
+        ? "Nothing you sent is waiting for a response."
         : "No requests need your review.";
     case "active":
       return "No one currently has active access.";
@@ -289,38 +289,4 @@ export function consentListEmptyMessage(params: {
     default:
       return "No connections are available yet.";
   }
-}
-
-/**
- * The two answers the Consent page leads with: who can see the owner's
- * information, and what needs their decision. Names come from the Active
- * list when it has loaded; the count comes from the summary.
- */
-export function consentOverviewCopy(params: {
-  activeCount: number;
-  pendingCount: number;
-  activeNames: readonly string[];
-}): { whoCanSee: string; needsDecision: string } {
-  const names = [...new Set(params.activeNames.map((name) => name.trim()).filter(Boolean))];
-  const activeCount = Math.max(params.activeCount, names.length);
-  let whoCanSee: string;
-  if (activeCount === 0) {
-    whoCanSee = "No one can see your information right now.";
-  } else if (names.length === 0) {
-    whoCanSee = `${activeCount} ${activeCount === 1 ? "share is" : "shares are"} active. Open one to stop sharing.`;
-  } else {
-    const shown = names.slice(0, 2);
-    const others = Math.max(0, names.length - shown.length);
-    const who =
-      others > 0
-        ? `${shown.join(", ")} and ${others} more`
-        : shown.join(" and ");
-    whoCanSee = `${who} can see your information. Stop sharing on any row.`;
-  }
-  const pending = Math.max(0, params.pendingCount);
-  const needsDecision =
-    pending === 0
-      ? "Nothing needs your decision."
-      : `${pending} ${pending === 1 ? "request needs" : "requests need"} your decision.`;
-  return { whoCanSee, needsDecision };
 }

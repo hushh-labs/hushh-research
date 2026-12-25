@@ -29,6 +29,7 @@ flowchart TB
 | Contribute and pass PR checks | [Contributor guide](../../contributing.md) · [Testing](../../TESTING.md) · [PR checklist](quality/pr-impact-checklist.md) |
 | Read API, route, cache, and native contracts | [Technical references](references.md) · [Web & mobile docs](../../hushh-webapp/docs/README.md) · [Backend docs](../../consent-protocol/docs/README.md) |
 | Author or update documentation | [Documentation standard](documentation.md) |
+| Keep local disk and worktrees healthy | [Worktree and dependency hygiene](worktree-and-dependency-hygiene.md) |
 | Work with the coding-agent framework | [Engineering principles](engineering-principles.md) · [`.agents` guide](../../.agents/README.md) · [Framework checks](agents/README.md) |
 
 > [!NOTE]

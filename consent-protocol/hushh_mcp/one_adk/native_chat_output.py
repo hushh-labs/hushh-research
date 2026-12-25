@@ -15,20 +15,19 @@ from google.adk.events import Event
 from pydantic import ValidationError
 
 from hushh_mcp.adk_bridge.contract import SpecialistReadResult
-from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
-from hushh_mcp.one_adk.file_schedule_proposal import (
-    FILE_SCHEDULE_TOOL,
-    file_schedule_proposal_from_result,
+from hushh_mcp.one_adk.action_card_history import (
+    ACTION_CARD_TOOLS,
+    CARD_UNAVAILABLE,
+    action_card,
 )
+from hushh_mcp.one_adk.approval_policy import CHAT_CONNECTION_ACTIONS
+from hushh_mcp.one_adk.card_answer import ACTION_ID as CARD_ANSWER_ACTION
+from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
+from hushh_mcp.one_adk.file_offer import FILE_OFFER_TOOL_NAME, offers_file
 from hushh_mcp.one_adk.follow_up_suggestions import (
     FOLLOW_UP_TOOL_NAME,
     MIN_SUGGESTIONS,
     normalize_follow_ups,
-)
-from hushh_mcp.one_adk.goal_plan_proposal import (
-    GOAL_PLAN_TOOL,
-    SAVED_GOALS_TOOL,
-    goal_plan_proposal_from_result,
 )
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, location_chat_proposal_from_result
 from hushh_mcp.one_adk.morphy_a2ui import (
@@ -58,12 +57,6 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_verified_advisors_surface,
     validate_surface_message,
 )
-from hushh_mcp.one_adk.pod_schedule_proposal import (
-    POD_SCHEDULE_CONTROL_TOOL,
-    POD_SCHEDULE_TOOL,
-    pod_schedule_control_from_result,
-    pod_schedule_proposal_from_result,
-)
 from hushh_mcp.one_adk.state_keys import STATE_GMAIL_TODO_REVIEW, STATE_PENDING_DIRECTIVE
 from hushh_mcp.services.chat_key import current_chat_key_markers
 from hushh_mcp.services.email_mail_brief import MailBrief
@@ -82,6 +75,7 @@ _HIDDEN_NATIVE_TOOLS = frozenset(
         A2UI_TOOL_NAME,
         "adk_request_confirmation",
         "suggest_follow_ups",
+        FILE_OFFER_TOOL_NAME,
         "react_to_message",
     }
 )
@@ -113,6 +107,10 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "drive.connect",
         "contacts.connect",
         "consent.cancel_request",
+        "consent.deny",
+        "consent.revoke",
+        "connect.send_request",
+        *CHAT_CONNECTION_ACTIONS,
         "finance.review_portfolio_import",
         "finance.commit_portfolio_artifact",
     }
@@ -123,6 +121,12 @@ _CALENDAR_STATE_PROVENANCE_DIRECTIVES: dict[str, str] = {
 }
 _STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
     {
+        "consent.deny",
+        "consent.revoke",
+        "connect.send_request",
+        # Only the reading of the owner's own message answers a card, never a tool result.
+        CARD_ANSWER_ACTION,
+        *CHAT_CONNECTION_ACTIONS,
         "finance.review_portfolio_import",
         "finance.commit_portfolio_artifact",
     }
@@ -261,12 +265,18 @@ def _validate_client_directive(
         action_key = _extract_directive_action_key(payload)
         if action_key is None or action_key in _CALENDAR_STATE_PROVENANCE_DIRECTIVES:
             return None
-        # Finance statement review and commit directives must originate strictly
-        # from server-authored session state_delta keys, never from inline MCP
-        # or tool function_response payloads.
+        # Finance statement review and commit directives, and connection requests, must
+        # originate strictly from server-authored session state_delta keys, never from
+        # inline MCP or tool function_response payloads.
         if action_key in _STATE_PROVENANCE_DIRECTIVE_ACTIONS:
             expected_state_key = f"{STATE_PENDING_DIRECTIVE}:{action_key}"
             if state_key != expected_state_key or kind != "action":
+                return None
+        if action_key == "connect.send_request":
+            from hushh_mcp.one_adk.people_offers import is_card  # noqa: PLC0415
+
+            # No card the server resolved, no card on screen.
+            if not is_card(payload.get("slots")):
                 return None
     try:
         sanitized = _sanitize_directive_value(payload)
@@ -279,7 +289,8 @@ def _validate_client_directive(
     return kind, sanitized
 
 
-def _client_directive_frames(event: Event) -> list[str]:
+def client_directives(event: Event) -> list[dict[str, Any]]:
+    """The reviewed actions this event asks the app to show, live or read back from history."""
     if event.partial is True:
         return []
     candidates: list[tuple[str | None, Any]] = []
@@ -319,7 +330,7 @@ def _client_directive_frames(event: Event) -> list[str]:
     )
     markers = current_chat_key_markers()
     seen: set[str] = set()
-    out: list[str] = []
+    out: list[dict[str, Any]] = []
     for state_key, raw_candidate in candidates:
         validated = _validate_client_directive(raw_candidate, state_key=state_key)
         if validated is None:
@@ -335,20 +346,26 @@ def _client_directive_frames(event: Event) -> list[str]:
             continue
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         directive_id = f"{event_prefix}:{digest[:16]}" if event_prefix else f"dir_{digest[:24]}"
-        encoded = json.dumps(
-            {"id": directive_id, "kind": kind, "payload": sanitized_payload},
-            allow_nan=False,
-            separators=(",", ":"),
-        )
+        directive = {"id": directive_id, "kind": kind, "payload": sanitized_payload}
+        encoded = json.dumps(directive, allow_nan=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > _MAX_CLIENT_DIRECTIVE_BYTES:
             continue
         if any(marker in encoded for marker in markers):
             continue
         seen.add(canonical)
-        out.append(f"event: client_directive\ndata: {encoded}\n\n")
+        out.append(directive)
         if len(out) >= _MAX_CLIENT_DIRECTIVES_PER_EVENT:
             break
     return out
+
+
+def _client_directive_frames(event: Event) -> list[str]:
+    return [
+        "event: client_directive\ndata: "
+        + json.dumps(directive, allow_nan=False, separators=(",", ":"))
+        + "\n\n"
+        for directive in client_directives(event)
+    ]
 
 
 def _browser_task_receipt(event: Event, response: Any) -> dict[str, Any] | None:
@@ -1629,6 +1646,23 @@ def _mail_surfaces(result: Any) -> list[dict[str, Any]]:
         return []
 
 
+def with_connector_card_id(
+    surfaces: list[dict[str, Any]], response: Any, event_id: Any
+) -> list[dict[str, Any]]:
+    """Give a connector card one id, the same in the live reply and in saved history.
+
+    The app remembers a card it settled by this id. Each projection builds its own surface,
+    so an id made there would leave a reloaded card asking to connect again.
+    """
+    from hushh_mcp.one_adk.action_card_history import action_card_id
+
+    for surface in surfaces:
+        create = surface.get("createSurface") or {}
+        if (create.get("dataModel") or {}).get("surfaceKind") == "connector_status":
+            create["surfaceId"] = action_card_id(response.id, event_id, response.name)
+    return surfaces
+
+
 def project_post_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict[str, Any]]:
     """Return validated post-tool Morphy-One A2UI v1.0 surfaces for live SSE projection."""
     if not tool_name or tool_name == A2UI_TOOL_NAME:
@@ -1973,6 +2007,17 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                         }
                     )
             continue
+        if response.name == FILE_OFFER_TOOL_NAME:
+            if offers_file(response):
+                parts.append(
+                    {
+                        "functionResponse": {
+                            "name": FILE_OFFER_TOOL_NAME,
+                            "response": {"status": "shown"},
+                        }
+                    }
+                )
+            continue
         if response.name == "start_browser_task":
             if receipt := _browser_task_receipt(event, response):
                 frames.append(
@@ -1987,31 +2032,16 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 if proposal:
                     parts.append({"functionResponse": {"name": TOOL_NAME, "response": proposal}})
             continue
-        if response.name in (GOAL_PLAN_TOOL, SAVED_GOALS_TOOL):
-            proposal = goal_plan_proposal_from_result(
-                response.response, workspace=response.name == SAVED_GOALS_TOOL
-            )
-            if proposal:
-                parts.append({"functionResponse": {"name": response.name, "response": proposal}})
-            continue
-        if response.name in (POD_SCHEDULE_TOOL, POD_SCHEDULE_CONTROL_TOOL):
-            project = (
-                pod_schedule_control_from_result
-                if response.name == POD_SCHEDULE_CONTROL_TOOL
-                else pod_schedule_proposal_from_result
-            )
-            proposal = project(response.response)
-            if proposal:
-                parts.append({"functionResponse": {"name": response.name, "response": proposal}})
-            continue
-        if response.name == FILE_SCHEDULE_TOOL:
-            schedule_proposal = file_schedule_proposal_from_result(response.response)
-            if schedule_proposal:
+        if response.name in ACTION_CARD_TOOLS:
+            card = action_card(response, event.id)
+            if card:
+                # An offered card that cannot be read says so, and the app offers it again.
                 parts.append(
                     {
                         "functionResponse": {
-                            "name": FILE_SCHEDULE_TOOL,
-                            "response": schedule_proposal,
+                            "id": card["id"],
+                            "name": card["tool"],
+                            "response": card["payload"] or {"status": CARD_UNAVAILABLE},
                         }
                     }
                 )
@@ -2059,7 +2089,9 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 )
             continue
         if response.name and response.name != A2UI_TOOL_NAME:
-            enriched = _enriched_tool_a2ui_surfaces(response.name, response.response)
+            enriched = with_connector_card_id(
+                _enriched_tool_a2ui_surfaces(response.name, response.response), response, event.id
+            )
             if enriched:
                 parts.append(
                     {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal
 
 from ag_ui.core import RunAgentInput
@@ -41,6 +42,7 @@ from hushh_mcp.one_adk.account_context_contract import (
 )
 from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
 from hushh_mcp.one_adk.agui_factory import _authenticated_capabilities
+from hushh_mcp.one_adk.card_answer import STATE_WAITING_CARD, admit_waiting_card
 from hushh_mcp.one_adk.connector_continuation import (
     STATE_CONNECTOR_CONTINUATION,
     admit_connector_continuation,
@@ -156,6 +158,7 @@ from hushh_mcp.one_adk.wiki_turn_admission import (
 from hushh_mcp.services.action_directive_ledger import ActionDirectiveAuthorityError
 from hushh_mcp.services.external_mcp_client import ExternalMcpError
 from hushh_mcp.services.message_feedback_service import MessageFeedbackError
+from hushh_mcp.services.pod_owner_receipts import keep_receipt, new_receipt
 from hushh_mcp.services.pod_subject_work import subject_revoked
 
 router = APIRouter(
@@ -484,6 +487,7 @@ def _trusted_turn_state(
         STATE_CONNECTOR_CONTINUATION: admit_connector_continuation(forwarded),
         REQUEST_MAIN_CHAT: forwarded.get("mainChat") is True,
         STATE_PENDING_EMAIL_DRAFT: admit_pending_email_draft(forwarded),
+        STATE_WAITING_CARD: admit_waiting_card(forwarded),
     }
     return state, options
 
@@ -972,13 +976,12 @@ async def history(
             _safe_agent_history_metadata(event, submitted, providers),
         ),
     )
-    from hushh_mcp.services.pod_chat_message_delete import (
-        deleted_message_ids_for_conversation,
-    )
+    from hushh_mcp.services.pod_chat_message_delete import chat_marks_for_conversation
 
-    deleted_ids = await deleted_message_ids_for_conversation(
+    deleted_ids, answered_cards = await chat_marks_for_conversation(
         getattr(owner, "log", None), owner_id=owner.owner, conversation_id=conversation_id
     )
+    result["answeredCards"] = sorted(answered_cards)
     if deleted_ids and isinstance(result.get("messages"), list):
         result["messages"] = [
             item
@@ -1154,6 +1157,55 @@ async def delete_message(
 ):
     """Record an encrypted per-message tombstone for one owner conversation."""
     from hushh_mcp.services.pod_chat_message_delete import tombstone_chat_message
+
+    receipt = await _seal_chat_mark(
+        owner,
+        conversation_id,
+        lambda: tombstone_chat_message(
+            owner.log,
+            owner_id=owner.owner,
+            conversation_id=conversation_id,
+            message_id=message_id,
+        ),
+        invalid_code="POD_CHAT_MESSAGE_ID_INVALID",
+    )
+    return {
+        "conversation_id": receipt["conversation_id"],
+        "message_id": receipt["message_id"],
+        "deleted": True,
+    }
+
+
+@router.put("/conversations/{conversation_id}/answered-cards/{card_id}")
+async def answer_card(
+    conversation_id: str,
+    card_id: str,
+    owner: PodChatContext = Depends(owner_context),
+):
+    """Remember that the owner finished with one card, so a reload never offers it again."""
+    from hushh_mcp.services.pod_chat_message_delete import record_answered_card
+
+    return await _seal_chat_mark(
+        owner,
+        conversation_id,
+        lambda: record_answered_card(
+            owner.log,
+            owner_id=owner.owner,
+            conversation_id=conversation_id,
+            card_id=card_id,
+        ),
+        invalid_code="POD_CHAT_CARD_ID_INVALID",
+    )
+
+
+async def _seal_chat_mark(
+    owner: PodChatContext,
+    conversation_id: str,
+    seal: Callable[[], Awaitable[dict[str, Any]]],
+    *,
+    invalid_code: str,
+) -> dict[str, Any]:
+    """Seal one mark on a conversation this owner has, under a live turn permit."""
     from hushh_mcp.services.pod_upgrade_admission import ADMISSION, pod_incarnation
 
     exists = False
@@ -1174,23 +1226,11 @@ async def delete_message(
     try:
         await owner.require_access()
         try:
-            receipt = await tombstone_chat_message(
-                owner.log,
-                owner_id=owner.owner,
-                conversation_id=conversation_id,
-                message_id=message_id,
-            )
+            return await seal()
         except ValueError as exc:
-            raise HTTPException(
-                400, detail={"code": "POD_CHAT_MESSAGE_ID_INVALID", "message": str(exc)}
-            ) from None
+            raise HTTPException(400, detail={"code": invalid_code, "message": str(exc)}) from None
     finally:
         await permit.release()
-    return {
-        "conversation_id": receipt["conversation_id"],
-        "message_id": receipt["message_id"],
-        "deleted": True,
-    }
 
 
 def _turn_running(owner: PodChatContext, conversation_id: str) -> bool:
@@ -1335,6 +1375,12 @@ async def attach_agent_turn_stream(
     )
 
 
+async def _keep_stop_receipt(transport_status: str, uncertain: bool) -> None:
+    """Only the press that ended a reply reads "cancelled"; a repeat or a late one does not."""
+    if transport_status == "cancelled":
+        await keep_receipt(new_receipt("reply_stopped", step_may_have_finished=uncertain))
+
+
 @router.post("/runs/{conversation_id}/stop")
 async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(owner_context)):
     """Cancel an active running or preparing turn and settle it promptly; idempotent when idle.
@@ -1350,6 +1396,7 @@ async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(
     settlement = queued_input_registry.request_stop(owner.owner, conversation_id)
     if settlement is not None:
         transport_status = await stop_active_turn(owner.owner, conversation_id, cancel_active=True)
+        await _keep_stop_receipt(transport_status, bool(uncertain))
         reason = "settling" if transport_status == "settling" else "cancelled"
         return {
             "stopped": True,
@@ -1358,6 +1405,7 @@ async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(
             **uncertain,
         }
     transport_status = await stop_active_turn(owner.owner, conversation_id, cancel_active=False)
+    await _keep_stop_receipt(transport_status, bool(uncertain))
     if transport_status in ("cancelled", "settling"):
         return {"stopped": True, "returned": [], "reason": transport_status, **uncertain}
     if queued_input_registry.has_settled_conversation(owner.owner, conversation_id):

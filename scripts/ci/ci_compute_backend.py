@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import gzip
 import hashlib
 import http.client
 import json
@@ -40,6 +41,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gha_workflow as gha  # noqa: E402
+from cloudbuild_lane_runner import decode_facts  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY_PATH = ROOT / "config" / "ci-governance.json"
@@ -51,6 +53,10 @@ MODES = ("github", "cloudbuild", "auto", "shadow")
 OFFLOAD_EVENTS = ("pull_request", "merge_group")
 ACTIVE = frozenset({"QUEUED", "PENDING", "WORKING"})
 INFRA_FAILURE = frozenset({"TIMEOUT", "CANCELLED", "INTERNAL_ERROR", "EXPIRED"})
+# Google's limits: https://docs.cloud.google.com/build/docs/configuring-builds/substitute-variable-values
+MAX_SUBSTITUTION_CHARS = 4000
+FACTS_KEY = "_FACTS_B64"
+FACTS_KEY_RE = re.compile(rf"{FACTS_KEY}(?:_(\d+))?")
 TAG_RE = re.compile(r"^[\w][\w.-]{0,127}$")
 NEEDS_REF = re.compile(r"needs(?:\['([\w-]+)'\]|\.([\w-]+))\.outputs(?:\.([\w-]+)|\['([\w-]+)'\])")
 
@@ -254,6 +260,35 @@ class Facts:
         }
 
 
+def facts_keys(substitutions: Mapping[str, Any]) -> list[str]:
+    """The facts substitutions, in the order the lane step joins them."""
+    keys = [key for key in substitutions if FACTS_KEY_RE.fullmatch(key)]
+    return sorted(keys, key=lambda key: int(FACTS_KEY_RE.fullmatch(key).group(1) or 0))
+
+
+def facts_substitutions(payload: Mapping[str, Any], declared: Mapping[str, Any]) -> dict[str, str]:
+    """Facts spread over the substitutions the build config declares.
+
+    Facts that fit one value stay plain base64. Larger ones (a long
+    ``backend_test_files``) are gzipped and split. Every declared key is always
+    sent because MUST_MATCH rejects a build that leaves one out.
+    """
+    keys = facts_keys(declared) or [FACTS_KEY]
+    raw = json.dumps(payload, sort_keys=True).encode()
+    blob = base64.b64encode(raw).decode()
+    if len(blob) > MAX_SUBSTITUTION_CHARS and len(keys) > 1:
+        blob = base64.b64encode(gzip.compress(raw, mtime=0)).decode()
+    if len(blob) > MAX_SUBSTITUTION_CHARS * len(keys):
+        raise ValueError(
+            f"{payload['job']}: lane facts need {len(blob)} characters; "
+            f"deploy/ci.cloudbuild.yaml holds {MAX_SUBSTITUTION_CHARS * len(keys)}"
+        )
+    return {
+        key: blob[index * MAX_SUBSTITUTION_CHARS : (index + 1) * MAX_SUBSTITUTION_CHARS]
+        for index, key in enumerate(keys)
+    }
+
+
 KEY_FIELDS = ("event", "sha", "base_sha", "base_ref", "repository", "job", "shard", "needs")
 
 
@@ -378,10 +413,20 @@ class Action:
     reason: str = ""
 
 
+def infra_failures(builds: Iterable[BuildRecord]) -> int:
+    return sum(1 for b in builds if b.status in INFRA_FAILURE and b.status != "CANCELLED")
+
+
 def decide_adoption(
     builds: Sequence[BuildRecord], *, run_attempt: str, max_infra_retries: int
 ) -> Action:
-    """Same key builds: reuse success, join running, retry infra failures once."""
+    """Same key builds: reuse success, join running, retry infra failures once.
+
+    A cancelled build says nothing about the code: CI cancels its own builds
+    whenever a pull request is reopened or changes draft state. It is run again
+    and never counted as an infrastructure failure. An explicit GitHub re-run
+    always gets one fresh build unless a success can be reused.
+    """
     ordered = sorted(builds, key=lambda b: b.create_time, reverse=True)
     for build in ordered:
         if build.status == "SUCCESS":
@@ -392,12 +437,14 @@ def decide_adoption(
     if not ordered:
         return Action("submit", reason="no matching build")
     newest = ordered[0]
+    already = any(b.origin == "github" and b.attempt == run_attempt for b in ordered)
+    if run_attempt not in ("", "1") and not already:
+        return Action("submit", reason=f"explicit GitHub re-run attempt {run_attempt}")
+    if newest.status == "CANCELLED":
+        return Action("submit", reason="the matching build was cancelled")
     if newest.status == "FAILURE":
-        already = any(b.origin == "github" and b.attempt == run_attempt for b in ordered)
-        if run_attempt not in ("", "1") and not already:
-            return Action("submit", reason=f"explicit GitHub re-run attempt {run_attempt}")
         return Action("fail", newest.id, "a matching build failed its checks")
-    infra = sum(1 for b in ordered if b.status in INFRA_FAILURE)
+    infra = infra_failures(ordered)
     if newest.status in INFRA_FAILURE and infra <= max_infra_retries:
         return Action("submit", reason=f"infrastructure {newest.status}; retry {infra}")
     return Action("fail", newest.id, f"{newest.status} after {infra} infrastructure attempts")
@@ -500,9 +547,12 @@ class CloudBuildApi:
         operation = self._call("POST", self.base, build)
         return operation["metadata"]["build"]["id"]
 
-    def list_builds(self, filter_expr: str, page_size: int = 50) -> list[dict[str, Any]]:
+    def _build_page(self, filter_expr: str, page_size: int) -> dict[str, Any]:
         query = urllib.parse.urlencode({"filter": filter_expr, "pageSize": page_size})
-        return self._call("GET", f"{self.base}?{query}").get("builds", [])
+        return self._call("GET", f"{self.base}?{query}")
+
+    def list_builds(self, filter_expr: str, page_size: int = 50) -> list[dict[str, Any]]:
+        return self._build_page(filter_expr, page_size).get("builds", [])
 
     def get(self, build_id: str) -> dict[str, Any]:
         return self._call("GET", f"{self.base}/{build_id}")
@@ -510,8 +560,14 @@ class CloudBuildApi:
     def cancel(self, build_id: str) -> None:
         self._call("POST", f"{self.base}/{build_id}:cancel", {})
 
-    def ongoing(self) -> int:
-        return len(self.list_builds('status="WORKING" OR status="QUEUED"', page_size=200))
+    def ongoing(self) -> int | None:
+        # One regional snapshot for admission. A partial count cannot prove spare capacity.
+        active = " OR ".join(f'status="{status}"' for status in sorted(ACTIVE))
+        page = self._build_page(active, page_size=200)
+        builds = page.get("builds", [])
+        if page.get("nextPageToken") or not isinstance(builds, list):
+            return None
+        return len(builds)
 
     def missing_permissions(self, permissions: Sequence[str]) -> list[str]:
         url = (
@@ -545,30 +601,42 @@ def record_of(build: Mapping[str, Any]) -> BuildRecord:
     )
 
 
-STEP_FIELDS = (
-    "name",
-    "id",
-    "entrypoint",
-    "args",
-    "env",
-    "dir",
-    "script",
-    "secretEnv",
-    "volumes",
-    "waitFor",
-    "timeout",
-    "allowFailure",
-    "allowExitCodes",
-    "automapSubstitutions",
-)
+# Added to each step by the server. Everything else in a step is compared, so a
+# field nobody has reviewed blocks reuse instead of slipping through.
+SERVER_STEP_FIELDS = frozenset({"status", "timing", "pullTiming", "exitCode"})
+# Ways to put files, credentials or outputs into a build without touching its steps.
+FOREIGN_BUILD_INPUTS = ("dependencies", "gitConfig", "images", "artifacts")
+FOREIGN_OPTIONS = ("secretEnv", "volumes", "automapSubstitutions")
+SUBSTITUTION_REF = re.compile(r"\$(?:(\$)|\{([A-Z_][A-Z0-9_]*)\}|([A-Z_][A-Z0-9_]*))")
 
 
 def normalize_steps(steps: Any) -> list[dict[str, Any]]:
     """Comparable step definitions (drops server-added status and timing fields)."""
     return [
-        {name: step.get(name) for name in STEP_FIELDS if step.get(name) not in (None, [], "")}
+        {
+            name: value
+            for name, value in step.items()
+            if name not in SERVER_STEP_FIELDS and value not in (None, [], "", False)
+        }
         for step in (steps or [])
     ]
+
+
+def substitute(value: Any, values: Mapping[str, str]) -> Any:
+    """Fill in ``$NAME``, ``${NAME}`` and ``$$`` once, as Cloud Build does.
+
+    A name missing from ``values`` raises KeyError. Filled-in text is never
+    expanded again.
+    """
+    if isinstance(value, str):
+        return SUBSTITUTION_REF.sub(
+            lambda m: "$" if m.group(1) else values[m.group(2) or m.group(3)], value
+        )
+    if isinstance(value, Mapping):
+        return {key: substitute(item, values) for key, item in value.items()}
+    if isinstance(value, list):
+        return [substitute(item, values) for item in value]
+    return value
 
 
 def build_trust_problems(
@@ -583,19 +651,22 @@ def build_trust_problems(
     Labels are only an index: anyone allowed to create builds can label one.
     A build counts only if it ran as the worker identity, with the canonical
     steps from the trusted base config, for exactly the requested inputs.
+    Google returns steps with the variables already filled in, so the trusted
+    steps are filled in with the values we expect before they are compared.
     """
     problems = []
     account = str(build.get("serviceAccount", "")).rsplit("/", 1)[-1]
     if account != policy.worker_service_account:
         problems.append(f"service account {account or 'default'} is not the CI worker")
-    if normalize_steps(build.get("steps")) != normalize_steps(config.get("steps")):
-        problems.append("steps differ from the base branch deploy/ci.cloudbuild.yaml")
     if build.get("availableSecrets") or build.get("secrets"):
         problems.append("build requests secrets")
     if build.get("source"):
         problems.append("build carries uploaded source")
-    if (build.get("options") or {}).get("env"):
-        problems.append("build sets options.env")
+    problems += [f"build sets {name}" for name in FOREIGN_BUILD_INPUTS if build.get(name)]
+    options = build.get("options") or {}
+    problems += [
+        f"build sets options.{name}" for name in ("env", *FOREIGN_OPTIONS) if options.get(name)
+    ]
     if build.get("logsBucket") != f"gs://{policy.logs_bucket}/logs":
         problems.append("logs bucket differs")
     subs = build.get("substitutions") or {}
@@ -610,13 +681,34 @@ def build_trust_problems(
             problems.append(f"{name} does not match")
     if subs.get("_LANE_IMAGE") != policy.lane_image:
         problems.append("lane image differs")
+    keys = facts_keys(config.get("substitutions") or {}) or [FACTS_KEY]
+    undeclared = sorted(set(subs) - {*expected, "_LANE_IMAGE", *keys})
+    if undeclared:
+        problems.append(f"undeclared substitutions {', '.join(undeclared)}")
     try:
-        facts = json.loads(base64.b64decode(subs.get("_FACTS_B64", ""), validate=True))
+        # Only the keys the trusted config joins; the worker never sees any other.
+        # Decoding is strict base64, so these values cannot carry shell text below.
+        parts = {key: subs.get(key, "") for key in keys}
+        facts = decode_facts("".join(parts.values()))
     except (ValueError, TypeError):
         return problems + ["lane facts unreadable"]
+    values = {
+        **expected,
+        **parts,
+        "_LANE_IMAGE": policy.lane_image,
+        "BUILD_ID": str(build.get("id", "")),
+    }
+    try:
+        trusted_steps = substitute(normalize_steps(config.get("steps")), values)
+    except KeyError as error:
+        return problems + [f"base branch steps use unknown variable {error.args[0]}"]
+    if normalize_steps(build.get("steps")) != normalize_steps(trusted_steps):
+        problems.append("steps differ from the base branch deploy/ci.cloudbuild.yaml")
+    if set(facts) != set(payload):
+        problems.append("lane fact names differ")
     if facts.get("event") != payload["event"]:
         problems.append(f"built for {facts.get('event')}, requested {payload['event']}")
-    for name in KEY_FIELDS:
+    for name in (*KEY_FIELDS, "pr", "pr_head_sha"):
         if name != "event" and facts.get(name) != payload[name]:
             problems.append(f"lane fact {name} does not match")
     return problems
@@ -677,7 +769,6 @@ def build_body(
         options.pop("machineType", None)
     else:
         options["machineType"] = policy.fallback_machine_type
-    facts = base64.b64encode(json.dumps(payload, sort_keys=True).encode()).decode()
     return {
         "steps": config["steps"],
         "timeout": f"{(timeout_minutes + policy.bootstrap_slack_minutes) * 60}s",
@@ -686,7 +777,7 @@ def build_body(
             "_SHA": payload["sha"],
             "_BASE_SHA": payload["base_sha"],
             "_PR": payload.get("pr", ""),
-            "_FACTS_B64": facts,
+            **facts_substitutions(payload, config.get("substitutions") or {}),
             "_LANE_IMAGE": policy.lane_image,
             "_RESULTS_BUCKET": policy.logs_bucket,
         },
@@ -816,7 +907,7 @@ def start(run: LaneRun, api: CloudBuildApi, policy: Policy, config: Mapping[str,
     )
     run.action = action.kind
     run.notes.append(action.reason)
-    run.infra_attempts = sum(1 for b in existing if b.status in INFRA_FAILURE)
+    run.infra_attempts = infra_failures(existing)
     if action.kind == "submit":
         body = build_body(
             policy,
@@ -1001,6 +1092,11 @@ def cmd_plan(_: argparse.Namespace) -> int:
             and not exact_source
         ):
             ongoing = CloudBuildApi(policy.project, policy.region, gcloud_token(False)).ongoing()
+        if ongoing is not None:
+            # Facts that cannot be sent keep the run on GitHub instead of failing it.
+            declared = gha.load_yaml(CLOUDBUILD_CONFIG).get("substitutions") or {}
+            for run in prepare(lanes, facts, workflow, policy, "", origin="github"):
+                facts_substitutions(run.payload, declared)
         if (
             mode == "auto"
             and ongoing is not None

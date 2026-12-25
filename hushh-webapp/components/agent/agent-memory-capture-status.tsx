@@ -47,7 +47,7 @@ function MemorySaveCardWithOffers({
   return (
     <AgentMemorySaveCard
       receipt={receipt}
-      memoryHref={ROUTES.PKM_RECENT}
+      memoryHref={ROUTES.PKM}
       renderLink={({ href, className, children }) => (
         <Link href={href} className={className}>{children}</Link>
       )}
@@ -98,7 +98,7 @@ export function AgentMemoryCaptureStatus({
     return (
       <AgentMemorySaveCard
         receipt={status.receipt}
-        memoryHref={ROUTES.PKM_RECENT}
+        memoryHref={ROUTES.PKM}
         renderLink={({ href, className, children }) => (
           <Link href={href} className={className}>{children}</Link>
         )}
@@ -122,7 +122,7 @@ export function AgentMemoryCaptureStatus({
       ) : null}
       {!running && status.phase !== "needs_unlock" ? (
         <Link
-          href={ROUTES.PKM_RECENT}
+          href={ROUTES.PKM}
           className="inline-flex min-h-11 cursor-pointer items-center text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           View Memory

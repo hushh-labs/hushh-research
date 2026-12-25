@@ -36,7 +36,7 @@ Legend: ☐ todo · ◐ in progress · ☑ shipped (on branch, flag-safe, verifi
 1. ☑ **Living home greeting (W).** Name + warm, time-aware greeting on `/one`.
 2. ◐ **The "your Agent One is alive" presence + reveal (W+B).** ☑ Honest flag-safe status endpoint + a "Your Agent One" card (reserved → live) on the home. ☐ The dedicated post-phone-verify reveal screen (touches the live onboarding path — held for a considered pass).
 3. ☐ **One proactive "here's your next best action" card on `/one` (W).** Grounded in real setup/consent state (needs a small information plumb beyond `capabilityStatusById`).
-4. ☐ **Calm the trust surface (W).** "Who can see your information" summary atop the consent center; warmer naming; IDs behind a disclosure; designed empty states; restore a real PCHP receipts view. *(Substantial; 2,581-line surface.)*
+4. ◐ **Calm the trust surface (W).** ☑ Sleek zero-duplication Consent Center (opens straight on the list without repeating a summary card above the rows; unified Requests Received/Sent control, quiet status pills, time-grouped History sections, normal-flow pagination, and IDs kept inside detail sheets). ☐ Remaining follow-ups: designed empty states and a real PCHP receipts view.
 5. ☑ **Fix the auth-outage contract drift (B+W).** Typed `AUTH_PROVIDER_UNAVAILABLE`; client keys off the code, not prose. *Real bug — fixed.*
 6. ☑ **Dependency-aware `/health/ready` (B).** `SELECT 1` + Firebase check → 503 when down. *Real hole — fixed.*
 7. ☑ **Enforce the emoji policy (S+W).** Decorative emoji removed in both repos; `EMOJI_STRICT=1` in search-console CI.

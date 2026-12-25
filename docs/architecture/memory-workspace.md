@@ -63,6 +63,45 @@ it. The existing writer still checks current sharing and revision authority.
 Keep and Forget share equal-width, at least 44px-high targets, including narrow
 WebKit layouts and the loading/confirmation states.
 
+## The paged memory and its wiki index
+
+An owner whose memory is paged has one original text: the pages in the private
+`_memory_v2` slot of the encrypted `one_memory` domain. Beside it:
+
+| Private field | Holds | Rule |
+| --- | --- | --- |
+| `_memory_v3` | When each fact was first saved and from where, the names of uploaded files, and ids of removed facts | Rebuilt from the text on every save; never holds page text or a file's text |
+| `_ask_before_saving` | The owner's **Ask before saving memory** choice | Off unless the owner turns it on |
+
+- **Saving from chat.** By default a change is saved and a note offers Undo. With
+  asking on, the prepared change is shown first and saved only on Save. An open
+  question never delays the next message. Explicit remember and forget requests act
+  at once in both modes.
+- **Older notes.** History offers Find older notes. It reads the classic files and the
+  earlier agent wiki, leaves out facts the owner removed or has since changed, lists
+  the rest, and adds them only after the owner agrees. Older stores are never written.
+  A removal of an unlabelled fact is known only from the index or the last 20 versions.
+- **Upload.** A `.md` or `.txt` file goes to the same writer as chat. The writer puts its
+  facts on topic pages, links related pages as `[[page]]`, and drops what memory already
+  says. The file itself is not kept. A page shows which files its facts came from.
+  The agent's sealed copy keeps each file's name, the UTC time it was written up and the
+  ids of its facts, so `trace_claim` can name the file. The name goes when its last fact
+  does.
+- **When a fact was saved.** The same copy keeps the day each fact was first saved, so a
+  later edit to its page does not change the date a lookup gives. The app sends this
+  `provenance` only after the agent answers a save with `provenanceVersion: 1`, because
+  older agents refuse a save that carries it.
+- **A short `memory.md`.** When a chat save or upload leaves it over 8,000 bytes (about
+  2,000 tokens), the oldest facts move, word for word, to a topic page. Nothing moves
+  from a `memory.md` the owner wrote by hand.
+- **Agent lookup.** Typed chat, voice and scheduled tasks can call `search_wiki`,
+  `read_wiki_page` and `trace_claim`. Typed chat and scheduled tasks receive the whole
+  document up to 16,000 characters. Above that they receive the four core pages and one
+  line for each topic page, and read the pages they need. Voice receives an excerpt.
+  The app and agent derive the same fact ids; tests on both sides share one example.
+  A lookup leaves out what the owner removed after the message was sent.
+- **Own-cloud owners** keep the classic document and their agent's wiki.
+
 ## V1 conversational STM and memory.md
 
 Canonical typed chat uses the complete encrypted ADK transcript until compaction.
@@ -230,8 +269,8 @@ memory for them; own-cloud owners and Puppy keep the behavior described elsewher
 on this page.
 
 - **Document:** one encrypted `memory.md`, split into pages by
-  `<!-- PAGE: slug | folder: x | updated: date -->` headers. `memory`, `identity` and
-  `soul` always exist; at most 30 pages and 96,000 characters. It is stored at
+  `<!-- PAGE: slug | folder: x | updated: date -->` headers. `memory`, `identity`,
+  `soul` and `style` always exist; at most 31 pages and 96,000 characters. It is stored at
   `one_memory._memory_v2`. The older `one_memory.markdown` stays as it was, so a
   rollback loses nothing.
 - **First use:** the document starts empty apart from onboarding answers. Earlier chat
@@ -242,9 +281,16 @@ on this page.
   request are put back, and pages beyond the limit are folded into `memory`. A save
   that fails keeps its messages and waits longer before each retry; the owner is told
   if it is finally given up.
-- **Core files:** only `memory`, `identity` and `soul`. There is no `style.md`: how One
-  writes lives in `soul` and in Settings. One reads and edits these pages, never an
-  older copy kept in the sandbox.
+- **Core files:** `memory`, `identity`, `soul` (persona and principles) and `style`
+  (voice, pacing, formatting and the Styling Core). One reads and edits these pages,
+  never an older copy kept in the sandbox. A document saved before `style` joined gets
+  the page when it is next read: the owner's earlier style text, plus the writing lines
+  that had moved to `soul`. The next save keeps the document it replaces in the version
+  history. An agent accepts a document with or without the `style` page.
+- **Style and Settings:** tone, length, language and em dashes stay the same in both
+  places. A save in Settings or chat onboarding updates those lines in `style`; a changed
+  line in `style` updates Settings. Settings wins if they differ. A standing note written
+  by hand in `style` is never replaced from Settings.
 - **Sandbox copy:** each save refreshes an encrypted, read-only copy in the sandbox.
   Scheduled runs and voice read it while the vault is locked.
 - **Long chats:** older messages are covered by one rolling summary, refreshed in the

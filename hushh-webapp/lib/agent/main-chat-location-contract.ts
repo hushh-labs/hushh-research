@@ -1,3 +1,4 @@
+import { locationApprovalTier } from "@/lib/agent/approval-policy";
 import { isSharedDevIosSimulator } from "@/lib/app-env";
 import { splitSpokenNames } from "@/lib/one-location/resolve-spoken-names";
 
@@ -233,10 +234,14 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     "setup_location", "enable_location", "enable_device_location", "resume_updates",
     "sos_review", "sos_stop", "sos_test",
     "manage_places", "manage_ratings", "manage_contacts", "manage_settings",
-    "disable_auto_approve", "manage_links", "nearby_check_in", "checkout_nearby", "view_self", "manage_geofences",
+    "disable_auto_approve", "manage_links", "checkout_nearby", "view_self", "manage_geofences",
   ].some((entry) => entry === action);
   if (dedicatedReview && (people?.length || circles?.length || input.durationHours != null ||
       input.durationMode != null || input.direction != null)) return null;
+  if (action === "nearby_check_in" && (people?.length || circles?.length || input.durationMode != null ||
+      input.direction != null ||
+      (input.durationHours != null && (typeof input.durationHours !== "number" || !Number.isFinite(input.durationHours) ||
+        input.durationHours < 0.25 || input.durationHours > 2)))) return null;
   if (action === "emergency_share" && (people?.length || circles?.length || input.durationMode != null || input.direction != null ||
       (input.durationHours != null && (typeof input.durationHours !== "number" || !Number.isFinite(input.durationHours) || input.durationHours > 2)))) return null;
   if (action === "sms_contacts" && (input.durationHours != null || input.durationMode != null || input.direction != null)) return null;
@@ -292,10 +297,9 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     ? input.checkInMessage.trim().slice(0, 160) : undefined;
   const sourceOwner = typeof input.sourceOwner === "string" && input.sourceOwner.trim()
     ? input.sourceOwner.trim().slice(0, 120) : undefined;
-  return {
+  const proposal: MainLocationProposal = {
     id: input.id, action, people, circles,
     ...(input.conversation === true ? { conversation: true as const } : {}),
-    ...(input.autoExecute === true ? { autoExecute: true as const } : {}),
     ...(typeof input.durationHours === "number" && Number.isFinite(input.durationHours) && input.durationHours > 0
       ? { durationHours: input.durationHours } : {}),
     ...(input.durationMode === "timed" || input.durationMode === "until_stopped" ? { durationMode: input.durationMode } : {}),
@@ -326,4 +330,10 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     ...(sourceOwner ? { sourceOwner } : {}),
     ...(input.autoStopOnArrival === true ? { autoStopOnArrival: true } : {}),
   };
+  // Skipping the question is only ever for changes that end or reduce access. A new end time
+  // is judged again by the card, which knows when each share ends now.
+  if (input.autoExecute === true &&
+      // "Always allow" for a request is checked by the card, against this person's own choice.
+      (action === "set_duration" || action === "ask" || locationApprovalTier(proposal) === "auto_execute")) proposal.autoExecute = true;
+  return proposal;
 }

@@ -215,7 +215,10 @@ def test_heavy_day_is_capped_normalized_and_source_diverse_before_any_page_slice
     ]
     result = select_attention([*routine, *meaningful], [], NOW, CONFIG)
     assert len(result.visible) <= 7
-    assert len(result.visible) + len(result.digest) == len(meaningful)
+    assert all(not case.needs_you for case in result.digest)
+    assert len({case.id for case in [*result.visible, *result.needs_you, *result.digest]}) == len(
+        meaningful
+    )
     assert {case.latest.subagent for case in result.visible} >= {"calendar", "finance", "mail"}
     agents = [case.latest.subagent for case in result.visible]
     assert not any(len(set(agents[i : i + 3])) == 1 for i in range(len(agents) - 2))

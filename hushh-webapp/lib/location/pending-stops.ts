@@ -1,4 +1,5 @@
 import { OneLocationService } from "@/lib/one-location/service";
+import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { ApiError } from "@/lib/services/api-client";
 
 const PREFIX = "one:location-pending-stops:";
@@ -54,7 +55,7 @@ export function subscribeLocationStopQueue(callback: () => void) {
 }
 
 export function flushLocationStops(owner: string, token: string): Promise<boolean> {
-  if (typeof navigator === "undefined" || !navigator.onLine) return Promise.resolve(false);
+  if (typeof navigator === "undefined" || !isNetworkOnline()) return Promise.resolve(false);
   const ongoing = flushed.get(owner);
   if (ongoing) return ongoing;
   const result = (async () => {

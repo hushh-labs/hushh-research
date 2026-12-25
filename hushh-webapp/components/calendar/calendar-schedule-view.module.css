@@ -31,6 +31,8 @@
   color: var(--s-ink);
   font-family: var(--font-app-body), Inter, system-ui, sans-serif;
 }
+/* Keep the day column within the swipe viewport even when its contents are wider. */
+.schedule { grid-template-columns: minmax(0, 1fr); }
 :global(.dark) .schedule, :global(.dark) .headRow {
   --s-canvas: #171c22;
   --s-paper: #222a33;

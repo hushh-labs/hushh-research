@@ -49,11 +49,17 @@ vi.mock("@/lib/hermes/use-puppy-link", () => ({
   usePuppyLink: () => mocks.link.current,
 }));
 
+vi.mock("@/components/agent/puppy-menu-models", () => ({
+  PuppyMenuModels: ({ onScreen, hushhId, deviceId }: { onScreen: boolean; hushhId: string; deviceId: string }) =>
+    <output data-testid="menu-models">{JSON.stringify({ onScreen, hushhId, deviceId })}</output>,
+}));
+
 vi.mock("@/components/agent/puppy-model-picker", () => ({
   PuppyModelPicker: () => null,
 }));
 
 import { PuppyOneSurface } from "@/components/agent/puppy-one-surface";
+import { createPuppyModelMenu } from "@/lib/agent/puppy-model-menu";
 import { clearPuppySetupTiming } from "@/lib/agent/puppy-setup-timing";
 import { AgentDockPortal, AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface, RetainedAgentBar } from "@/components/agent/agent-bar-surface";
@@ -125,6 +131,17 @@ afterEach(() => {
 });
 
 describe("PuppyOneSurface identity", () => {
+  it("lists the computer's models for the chat menu while One is on screen, and steps back for Puppy", async () => {
+    mocks.localHost = false;
+    mocks.link.current = reporting();
+    const modelMenu = createPuppyModelMenu();
+    const view = render(<PuppyOneSurface active={false} modelMenu={modelMenu} />);
+    expect(JSON.parse((await screen.findByTestId("menu-models", {}, { timeout: 3000 })).textContent!))
+      .toEqual({ onScreen: false, hushhId: "pod-1", deviceId: "dev-1" });
+    view.rerender(<PuppyOneSurface active modelMenu={modelMenu} />);
+    expect(screen.queryByTestId("menu-models")).toBeNull();
+  });
+
   it("opens the Puppy composer on first activation without a second Start step", async () => {
     mocks.fetchPuppyStatus.mockResolvedValue({ connected: true, model: "local-model" });
     function Workspace() {
