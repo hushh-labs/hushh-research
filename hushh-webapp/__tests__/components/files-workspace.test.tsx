@@ -347,6 +347,18 @@ describe("Files form submission", () => {
     expect(within(tablist).getByRole("tab", { name: "Personal wiki" })).toBeInTheDocument();
   });
 
+  it("keeps the Files upload link and picker out of Personal wiki", async () => {
+    render(<FilesWorkspace initialFolder="personal-wiki" initialAction="upload" />);
+    await screen.findByTestId("files-personal-wiki-view");
+    expect(screen.queryByLabelText("Choose a file to upload")).toBeNull();
+    expect(screen.queryByTestId("files-link-notice")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    expect(await screen.findByLabelText("Choose a file to upload")).toBeInTheDocument();
+    expect(screen.getByTestId("files-link-notice")).toHaveAttribute("data-notice", "upload");
+    expect(files.upload).not.toHaveBeenCalled();
+  });
+
   // QA 18 Dec Fx1: the label read 100% while the bar was nearly empty. Both
   // now come from one value, and a failure keeps the last real percent.
   it("draws the upload bar and its label from the same percent", async () => {

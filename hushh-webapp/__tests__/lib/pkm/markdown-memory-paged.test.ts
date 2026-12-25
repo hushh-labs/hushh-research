@@ -32,6 +32,8 @@ import {
 } from "@/lib/pkm/markdown-memory";
 import { emptyMemoryV2, parseMemoryV2, readMemoryV2Page, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 import { memoryClaimId, readMemoryV3 } from "@/lib/pkm/memory-v3";
+import { loadAgentPkmContext } from "@/lib/agent/agent-pkm-memory";
+import { saveMemoryPage } from "@/lib/pkm/agent-core-markdown-files";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
 const session = { userId: "owner", vaultKey: "key", vaultOwnerToken: "token" };
@@ -110,6 +112,22 @@ describe("the index and settings beside the pages", () => {
 });
 
 describe("Confidential Sandbox paged memory store", () => {
+  it.each(["soul", "identity", "memory", "style"])("uses the edited %s.md on the next turn without a reload", async (slug) => {
+    const before = `# ${slug}.md\n\n- Previous detail`;
+    store.data = paged(spliceMemoryV2Page(emptyMemoryV2(), slug, before));
+    const turn = () => loadAgentPkmContext({ ...session, markdownOnly: true, requireDecrypted: true });
+    expect((await turn()).text).toContain("Previous detail");
+
+    const result = await saveMemoryPage({
+      ...session, slug, expectedStoredMarkdown: before, markdown: `# ${slug}.md\n\n- Updated detail`,
+      beforeEffect: async () => undefined,
+    });
+    expect(result.success).toBe(true);
+    const next = await turn();
+    expect(next.text).toContain("Updated detail");
+    expect(next.text).not.toContain("Previous detail");
+  });
+
   it("puts each kind of fact on the right page and never past a page marker", async () => {
     await append(["Likes tea", { text: "Prefers short replies", section: "Preferences" },
       { text: "Call the bank on Monday", section: "Commitments" }, "Legal name: Asha Rao"]);
