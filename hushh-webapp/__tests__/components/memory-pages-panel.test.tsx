@@ -81,11 +81,11 @@ describe("MemoryPagesPanel", () => {
     panel();
     const table = await screen.findByLabelText("Personal wiki files");
     const names = within(table).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
-    expect(names).toEqual(["Open memory.md", "Open identity.md", "Open soul.md", "Open career-goals.md", "Open health.md"]);
+    expect(names).toEqual(["Open memory.md", "Open identity.md", "Open soul.md", "Open style.md", "Open career-goals.md", "Open health.md"]);
     expect(table).toHaveTextContent("career/Career");
     const body = readMemoryV2Page(memory.markdown, "health")!.body;
     expect(screen.getByTestId("memory-page-health")).toHaveTextContent(`${body.length} B`);
-    for (const gone of [/auto-save/i, /optimize/i, /style\.md/i, /version \d/i, /^r\d/i]) expect(screen.queryByText(gone)).toBeNull();
+    for (const gone of [/auto-save/i, /optimize/i, /version \d/i, /^r\d/i]) expect(screen.queryByText(gone)).toBeNull();
   });
 
   it("shows matching lines and opens the page at that line", async () => {
@@ -143,7 +143,7 @@ describe("MemoryPagesPanel", () => {
     await screen.findByTestId("memory-page-health");
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     const history = await screen.findByRole("region", { name: "Version history" });
-    await waitFor(() => expect(history).toHaveTextContent("Before an import · 3 pages"));
+    await waitFor(() => expect(history).toHaveTextContent("Before an import · 4 pages"));
     fireEvent.click(within(history).getByRole("button", { name: /^Restore version/ }));
     expect(replace).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
@@ -161,10 +161,10 @@ describe("MemoryPagesPanel", () => {
     expect(blob.size).toBe(new TextEncoder().encode(memory.markdown).byteLength);
   });
 
-  it("opens a linked page, sends old style.md links to soul.md, and clears on lock", async () => {
+  it("opens a linked style.md page and clears on lock", async () => {
     const consumed = vi.fn();
     const view = panel({ initialPage: "style.md", onInitialSelectionConsumed: consumed });
-    expect(await screen.findByTestId("files-markdown-document-sheet")).toHaveTextContent("soul.md");
+    expect(await screen.findByTestId("files-markdown-document-sheet")).toHaveTextContent("style.md");
     expect(consumed).toHaveBeenCalledOnce();
     Object.assign(vault, { vaultKey: null, vaultOwnerToken: null });
     view.rerender(<MemoryPagesPanel ownerId="owner" />);

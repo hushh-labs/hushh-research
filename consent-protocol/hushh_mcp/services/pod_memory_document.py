@@ -63,6 +63,16 @@ _UNSPACED_RE: Final = re.compile(
 )
 _MARKER_LINE_RE: Final = re.compile(r"^\s*<!--\s*PAGE:.*?-->\s*$")
 _HEADING_LINE_RE: Final = re.compile(r"^\s*#{1,6}\s+")
+#: How One writes, picked from a fixed list in Settings. Choosing another value deletes no fact:
+#: "Language: English" becoming "Language: Hindi" must not hide "I speak English at work".
+_STYLE_PAGE_RE: Final = re.compile(r"^\s*<!--\s*PAGE:\s*(?:soul|style)\b")
+_STYLE_SETTING_RE: Final = re.compile(
+    r"^(?:tone: (?:direct|warm|casual|formal|executive)"
+    r"|(?:response )?length: (?:short|balanced|detailed)"
+    r"|(?:avoid|no) em dashes: (?:yes|no|true|false|on|off)"
+    r"|language: (?:automatic|english|spanish|french|german|italian|portuguese|dutch|hindi"
+    r"|chinese|japanese|korean|arabic))$"
+)
 #: Too common to identify a deleted fact, but they do say what a corrected one was about.
 _TOPIC_WORDS: Final = frozenset(
     "like likes prefer prefers preferred live lives work works favorite favourite name color "
@@ -488,6 +498,23 @@ def _extract_fence_from_record(
     return fence if fence.key_ids <= checkable else replace(fence, unreadable=True)
 
 
+def _style_settings(markdown: str | None) -> set[str]:
+    """Writing settings on the soul and style pages that no other page also states."""
+    settings: set[str] = set()
+    elsewhere: set[str] = set()
+    on_style_page = False
+    for raw in (markdown or "").splitlines():
+        if _MARKER_LINE_RE.match(raw):
+            on_style_page = _STYLE_PAGE_RE.match(raw) is not None
+            continue
+        norms = {_norm(line) for line in _content_lines(raw)}
+        if on_style_page:
+            settings |= {norm for norm in norms if _STYLE_SETTING_RE.match(norm)}
+        else:
+            elsewhere |= norms
+    return settings - elsewhere
+
+
 def _norm(line: str) -> str:
     return " ".join(line.lower().split())
 
@@ -559,6 +586,7 @@ def _compute_next_deletion_fence(
     next_lines = _content_lines(next_markdown)
     prev_norms = {_norm(line) for line in prev_lines}
     next_norms = {_norm(line) for line in next_lines}
+    unfenced = next_norms | _style_settings(prev_markdown)
     added = {at for at, line in enumerate(next_lines) if _norm(line) not in prev_norms}
     #: Which lines say each word, before and after, and the latter by fingerprint.
     said_before, said = _lines_by_word(prev_lines), _lines_by_word(next_lines)
@@ -588,7 +616,7 @@ def _compute_next_deletion_fence(
     entries = [entry for entry in prev_fence.entries if not readded(entry)]
     changed = next_markdown is None and bool(prev_markdown)
     for line in prev_lines:
-        if _norm(line) in next_norms:
+        if _norm(line) in unfenced:
             continue
         correction = _old_and_about(line, next_lines, said_before, said, added)
         if correction is not None:
