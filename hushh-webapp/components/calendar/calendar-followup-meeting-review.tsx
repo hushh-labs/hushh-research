@@ -18,7 +18,8 @@ export function MeetingReview({ request, zone, busy, onReview }: {
     onReview={(start, end, tz) => onReview(request, start, end, tz)} />;
 }
 
-const FIELD = "grid min-w-0 gap-1 text-[12px] font-medium leading-[17px]";
+/** The small label type stays on the label; the controls inside keep the app's own 16px field type. */
+const FIELD = "grid min-w-0 gap-1 text-[12px] font-medium leading-[17px] [&_button]:font-normal [&_button]:leading-6 [&_input]:font-normal [&_input]:leading-6";
 /** The whole field opens the picker, not only the small icon at its end. */
 const openPicker = (event: { currentTarget: HTMLInputElement }) => {
   try { event.currentTarget.showPicker?.(); } catch { /* A browser without a picker keeps typing. */ }
