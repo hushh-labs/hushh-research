@@ -49,7 +49,7 @@ import {
   SectionCard,
   StatusPill,
 } from "@hushh/morphy/ui/surface-primitives";
-import { PersonProfileHero, PersonProfileTaskContent, PersonProfileEmptyState } from "./person-profile-hero";
+import { PersonProfileHero, PersonProfileTaskContent } from "./person-profile-hero";
 import {
   PersonRequestHistorySheet,
   PersonSharedWithYouSheet,
@@ -269,9 +269,8 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
   const profileMissing = profileState.personRef === resolvedPersonRef && profileState.missing === true;
   const [connectConfirmOpen, setConnectConfirmOpen] = useState(false);
   const [connectPrivacyDetailsOpen, setConnectPrivacyDetailsOpen] = useState(false);
-  const [blockConfirmOpen, setBlockConfirmOpen] = useState(false);
+  const [safetySelection, setSafetySelection] = useState<{ target: string; action: "report" | "block" } | null>(null);
   const [blockingUser, setBlockingUser] = useState(false);
-  const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState("spam");
   const [reportingUser, setReportingUser] = useState(false);
   const [publicReadFailed, setPublicReadFailed] = useState(false);
@@ -912,22 +911,27 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
     }
   };
 
-  const reportableRequestId = viewerProfile?.relationship.status === "pending_incoming"
+  const incomingRequestId = viewerProfile?.relationship.status === "pending_incoming"
     ? viewerProfile.relationship.requestId
     : null;
 
+  const canBlockPerson = Boolean(incomingRequestId) || viewerProfile?.relationship.status === "connected";
+
+  const safetyTarget = JSON.stringify([userId, resolvedPersonRef, incomingRequestId, viewerProfile?.relationship.connectionId]);
+  const selectedSafetyAction = safetySelection?.target === safetyTarget ? safetySelection.action : null;
+
   const handleReportPerson = async () => {
-    if (!user || !userId || !reportableRequestId || reportingUser) return;
+    if (!user || !userId || !incomingRequestId || reportingUser) return;
     setReportingUser(true);
     try {
       const idToken = await user.getIdToken();
       await ConnectionsService.report({
         idToken,
-        requestId: reportableRequestId,
+        requestId: incomingRequestId,
         reason: reportReason as ConnectionReportReason,
       });
       CacheSyncService.onConnectionGraphMutated(userId);
-      setReportOpen(false);
+      setSafetySelection(null);
       toast.success("Report submitted. Their request is declined and they are blocked.");
       setViewerReloadToken((value) => value + 1);
     } catch (reason) {
@@ -938,16 +942,18 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
   };
 
   const handleBlockPerson = async () => {
-    if (!user || !userId || blockingUser) return;
+    if (!user || !userId || !canBlockPerson || blockingUser) return;
     setBlockingUser(true);
     try {
       const idToken = await user.getIdToken();
-      await DirectMessagesService.blockUser({
-        idToken,
-        blockedPersonRef: resolvedPersonRef,
-      });
+      if (incomingRequestId) {
+        await ConnectionsService.reject({ idToken, requestId: incomingRequestId, block: true });
+      } else {
+        const receipt = await DirectMessagesService.blockUser({ idToken, blockedPersonRef: resolvedPersonRef });
+        if (receipt.blocked !== true) throw new Error("Could not verify the block.");
+      }
       CacheSyncService.onConnectionGraphMutated(userId);
-      setBlockConfirmOpen(false);
+      setSafetySelection(null);
       toast.success(`${profile?.displayName || "This person"} has been blocked.`);
       setViewerReloadToken((value) => value + 1);
     } catch (reason) {
@@ -1157,7 +1163,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
           className={embedded ? "flex flex-col items-start gap-2" : "flex min-h-[50vh] flex-col items-center justify-center gap-2"}
           data-native-route="native-route-person-profile"
         >
-          <p className="text-sm text-muted-foreground" role={publicProfileUnavailable ? "alert" : "status"}>
+          <p className="text-one-body text-muted-foreground" role={publicProfileUnavailable ? "alert" : "status"}>
             {publicProfileUnavailable ? "This profile is unavailable." : "Loading profile…"}
           </p>
           {publicProfileUnavailable && !profileMissing ? <Button type="button" variant="none" onClick={() => setPublicReloadToken((value) => value + 1)}>Try again</Button> : null}
@@ -1193,10 +1199,10 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 </ShellActionSurface>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem variant="destructive" disabled={relationshipBusy} onSelect={() => void updateRelationship("remove")} data-voice-control-id="person-profile-remove-connection">
+                <DropdownMenuItem variant="destructive" className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={relationshipBusy} onSelect={() => void updateRelationship("remove")} data-voice-control-id="person-profile-remove-connection">
                   Remove connection
                 </DropdownMenuItem>
-                <DropdownMenuItem variant="destructive" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
+                <DropdownMenuItem variant="destructive" className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={blockingUser} onSelect={() => setSafetySelection({ target: safetyTarget, action: "block" })} data-testid="person-profile-block-user">
                   Block user
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -1210,7 +1216,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                     ? "Request pending"
                     : "Not connected"}
               </StatusPill>
-              {user ? (
+              {user && incomingRequestId ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button type="button" variant="plain" size="icon-touch" aria-label="Safety and profile options" data-testid="person-profile-safety-menu">
@@ -1218,15 +1224,12 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem variant="destructive" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
+                    <DropdownMenuItem variant="destructive" className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={blockingUser} onSelect={() => setSafetySelection({ target: safetyTarget, action: "block" })} data-testid="person-profile-block-user">
                       Block user
                     </DropdownMenuItem>
-                    {/* The server only accepts a report on a request this person sent. */}
-                    {reportableRequestId ? (
-                      <DropdownMenuItem onSelect={() => setReportOpen(true)} data-testid="person-profile-report-user">
-                        Report user
-                      </DropdownMenuItem>
-                    ) : null}
+                    <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" onSelect={() => setSafetySelection({ target: safetyTarget, action: "report" })} data-testid="person-profile-report-user">
+                      Report user
+                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : null}
@@ -1352,7 +1355,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                     Cancel request
                   </Button>
                 ) : null}
-                {viewerProfile.relationship.status === "pending_incoming" && viewerProfile.relationship.requestId ? (
+                {incomingRequestId ? (
                   <>
                     <Button
                       type="button"
@@ -1455,26 +1458,28 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
           </DialogContent>
         </Dialog>
 
-        <Dialog open={blockConfirmOpen} onOpenChange={setBlockConfirmOpen}>
+        <Dialog open={selectedSafetyAction === "block"} onOpenChange={open => { if (!open) setSafetySelection(null); }}>
           <DialogContent className="sm:max-w-md" data-testid="person-profile-block-confirm-dialog">
             <DialogHeader className="pr-8 text-left">
               <DialogTitle>Block {profile.displayName || "this person"}?</DialogTitle>
               <DialogDescription>
-                Blocking stops new direct messages from this account.
+                {incomingRequestId
+                  ? "Blocking declines this request and stops new connection requests from this account."
+                  : "Blocking stops new messages between you in direct chats and shared Circles. History and location sharing stay unchanged."}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter className="gap-2 sm:gap-2">
-              <Button type="button" variant="none" effect="fade" size="compact" disabled={blockingUser} onClick={() => setBlockConfirmOpen(false)}>
+              <Button type="button" variant="none" effect="fade" size="compact" disabled={blockingUser} onClick={() => setSafetySelection(null)}>
                 Cancel
               </Button>
-              <Button type="button" variant="destructive" size="compact" disabled={blockingUser} data-testid="person-profile-block-confirm" onClick={() => void handleBlockPerson()}>
+              <Button type="button" variant="destructive" size="compact" disabled={blockingUser || !canBlockPerson} data-testid="person-profile-block-confirm" onClick={() => void handleBlockPerson()}>
                 {blockingUser ? "Blocking…" : "Block"}
               </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
 
-        <Dialog open={reportOpen} onOpenChange={setReportOpen}>
+        <Dialog open={selectedSafetyAction === "report"} onOpenChange={open => { if (!open) setSafetySelection(null); }}>
           <DialogContent className="sm:max-w-md" data-testid="person-profile-report-dialog">
             <DialogHeader className="pr-8 text-left">
               <DialogTitle>Report {profile.displayName || "user"}</DialogTitle>
@@ -1497,7 +1502,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               ))}
             </div>
             <DialogFooter className="gap-2 sm:gap-2">
-              <Button type="button" variant="none" effect="fade" size="compact" onClick={() => setReportOpen(false)}>
+              <Button type="button" variant="none" effect="fade" size="compact" onClick={() => setSafetySelection(null)}>
                 Cancel
               </Button>
               <Button
@@ -1506,7 +1511,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 effect="fill"
                 size="compact"
                 data-testid="person-profile-report-submit"
-                disabled={reportingUser || !reportableRequestId}
+                disabled={reportingUser || !incomingRequestId}
                 onClick={() => void handleReportPerson()}
               >
                 {reportingUser ? "Submitting…" : "Submit report"}
@@ -1576,11 +1581,11 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                   />
                 </SettingsGroup>
               ) : (
-                <PersonProfileEmptyState
-                  icon={<LockKeyhole />}
-                  label="Nothing shared yet"
-                  description="Information this person shares with you appears here."
-                />
+                <SectionCard className={styles.empty}>
+                  <span className={styles.emptyIcon} aria-hidden="true"><LockKeyhole /></span>
+                  <p className="text-one-body text-muted-foreground">Nothing shared yet</p>
+                  <p className="sr-only">Information this person shares with you appears here.</p>
+                </SectionCard>
               )}
             </section>
 
@@ -1700,7 +1705,10 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                   </SettingsGroup>
                 );
               })() : (
-                <PersonProfileEmptyState icon={<FileText />} label="No requests yet" />
+                <SectionCard className={styles.empty}>
+                  <span className={styles.emptyIcon} aria-hidden="true"><FileText /></span>
+                  <p className="text-one-body text-muted-foreground">No requests yet</p>
+                </SectionCard>
               )}
             </section>
           </>

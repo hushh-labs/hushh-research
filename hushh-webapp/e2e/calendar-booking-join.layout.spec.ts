@@ -11,6 +11,9 @@ async function chooseAccount(page: Page, email: string) {
   await page.getByRole("menuitemradio", { name: new RegExp(email) }).click();
 }
 async function openFirstSlot(page: Page) {
+  const toggle = page.getByRole("button", { name: "Find free time" });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("region", { name: "Free time" }).locator("button[data-opening]").first().click();
 }
 
@@ -37,8 +40,8 @@ test("booking dropdown arrows have a consistent responsive inset", async ({ page
       const select = dialog.getByRole("combobox", { name: label, exact: true });
       await select.scrollIntoViewIfNeeded();
       await expect(select).toHaveCSS("font-family", /Google Sans Flex/);
-      await expect(select).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
-      await expect(select).toHaveCSS("line-height", width <= 620 ? "24px" : "21px");
+      await expect(select).toHaveCSS("font-size", width <= 767 ? "16px" : "14px");
+      await expect(select).toHaveCSS("line-height", width <= 767 ? "24px" : "21px");
       await expect(select).toHaveCSS("font-weight", "400");
       const selectBounds = (await select.boundingBox())!;
       const chevron = select.locator("svg").last();
@@ -54,8 +57,8 @@ test("booking dropdown arrows have a consistent responsive inset", async ({ page
       await expect(chevron).toHaveCSS("pointer-events", "none");
     }
     const title = dialog.getByPlaceholder("Project planning meeting");
-    await expect(title).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
-    await expect(title).toHaveCSS("line-height", width <= 620 ? "24px" : "21px");
+    await expect(title).toHaveCSS("font-size", width <= 767 ? "16px" : "14px");
+    await expect(title).toHaveCSS("line-height", width <= 767 ? "24px" : "21px");
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   }

@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 import hushh_mcp.services.gmail_metadata_reader as metadata_reader_module
+from hushh_mcp.services.gmail_message_text import message_html
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
 from hushh_mcp.services.gmail_receipts_service import GmailApiError, GmailReceiptsService
 from mcp_modules.log_redaction import SensitiveLogFilter, redact_log_value
@@ -488,6 +489,33 @@ async def test_read_can_be_revalidated_after_interpretation():
     gmail.row["revoked"] = True
     with pytest.raises(GmailMetadataError, match="connection_changed"):
         await reader.require_current()
+
+
+async def test_a_search_gmail_answers_with_no_content_found_nothing():
+    # Gmail answers a search that matches nothing with 204 and no body.
+    reader = _reader(_Gmail(), lambda _: httpx.Response(204))
+    found = await reader.read("search_inbox", {"query": "purple elephant"})
+    assert (found["status"], found["untrusted_external_content"]) == ("ok", [])
+
+
+async def test_the_mail_search_box_shows_no_results_when_gmail_sends_no_content():
+    def respond(request):
+        if request.url.path.endswith("/threads"):
+            return httpx.Response(204)
+        return _response({"messagesTotal": 1, "messagesUnread": 0})
+
+    page = await _reader(_Gmail(), respond).conversation_page(folder="all", query="purple elephant")
+    assert page["conversations"] == []
+
+
+async def test_one_email_answered_with_no_content_is_not_an_empty_success():
+    def respond(request):
+        if request.url.path.endswith("/messages"):
+            return _response({"messages": [{"id": "message-1", "threadId": "thread-1"}]})
+        return httpx.Response(204)
+
+    with pytest.raises(GmailMetadataError, match="retryable"):
+        await _reader(_Gmail(), respond).read("search_inbox", {"query": "invoice"})
 
 
 @pytest.mark.parametrize(
@@ -1013,6 +1041,86 @@ async def test_thread_read_returns_each_message_body_in_thread_order():
         ("mail:1", "First"),
         ("mail:2", "Second"),
     ]
+
+
+def _long_thread(count, broken=()):
+    def respond(request):
+        if request.url.path.endswith("/messages/m-1"):
+            return _response({"id": "m-1", "threadId": "thread-1"})
+        assert request.url.path.endswith("/threads/thread-1")
+        messages = [
+            {**_full_message(f"m-{n}", [_part("text/plain", f"Body {n}")]), "snippet": f"Line {n}"}
+            for n in range(1, count + 1)
+        ]
+        for n in broken:
+            messages[n - 1]["payload"]["parts"] = "not a list"
+        return _response({"id": "thread-1", "messages": messages})
+
+    return respond
+
+
+async def test_reading_a_long_conversation_names_the_older_messages_that_did_not_fit():
+    reader = _reader(_Gmail(), _long_thread(14))
+    page = await reader.read_threads(message_ids=["m-1"], every_message=True)
+    assert [i["body"] for i in page["untrusted_external_content"]] == [
+        f"Body {n}" for n in range(5, 15)
+    ]
+    left_out = reader.left_out_messages()
+    assert [identity for identity, _ in left_out] == ["m-1", "m-2", "m-3", "m-4"]
+    head = left_out[0][1]
+    assert set(head) == {"subject", "sender", "received_at", "preview"}
+    assert (head["sender"], head["preview"]) == ("Alice", "Line 1")
+    # Neither a provider id nor the older mail reaches the result a model could be shown.
+    assert "m-1" not in json.dumps(page) and "Line 1" not in json.dumps(page)
+
+
+async def test_the_formatted_body_is_for_the_owners_screen_and_never_in_the_result():
+    page = "<table><tr><td>Total <b>15.00</b></td></tr></table><p style='display:none'>secret</p>"
+    message = _full_message(
+        "m-1",
+        [
+            {
+                "mimeType": "multipart/alternative",
+                "parts": [_part("text/plain", "Total 15.00"), _part("text/html", page)],
+            },
+            _part("text/html", "<b>attached</b>", filename="page.html"),
+        ],
+    )
+    reader = _reader(_Gmail(), lambda request: _response(message))
+    result = await reader.read_threads(message_ids=["m-1"], whole_thread=False)
+    assert reader.message_html("m-1") == page
+    assert reader.message_html("m-2") == ""
+    # The result can be shown to a model, so neither the markup nor hidden words are in it.
+    assert "<table>" not in json.dumps(result) and "secret" not in json.dumps(result)
+
+
+def test_words_beside_the_formatted_part_are_kept_as_words():
+    payload = {"parts": [_part("text/html", "<b>Hi</b>"), _part("text/plain", "Leave: <list>")]}
+    assert message_html(payload) == (
+        '<b>Hi</b><div style="white-space:pre-wrap">Leave: &lt;list&gt;</div>'
+    )
+
+
+def test_formatting_that_is_missing_too_large_or_unreadable_falls_back_to_text():
+    assert message_html({"mimeType": "text/plain", "body": {"data": _b64("Hi")}}) == ""
+    assert message_html(_part("text/html", "x" * 500_001)) == ""
+    assert message_html({"parts": "not a list"}) == ""
+    assert message_html(None) == ""
+
+
+async def test_one_unreadable_message_keeps_its_place_only_when_the_owner_reads_the_conversation():
+    page = await _reader(_Gmail(), _long_thread(3, broken=[2])).read_threads(
+        message_ids=["m-1"], every_message=True
+    )
+    items = page["untrusted_external_content"]
+    assert [(i["body"], i.get("unreadable")) for i in items] == [
+        ("Body 1", None),
+        ("", True),
+        ("Body 3", None),
+    ]
+    # Checks, drafts and chat still refuse a conversation they could not read in full.
+    with pytest.raises(GmailMetadataError, match="invalid_response"):
+        await _reader(_Gmail(), _long_thread(3, broken=[2])).read_threads(message_ids=["m-1"])
 
 
 async def test_parallel_metadata_reads_are_bounded_and_keep_listing_order():

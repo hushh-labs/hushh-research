@@ -2683,6 +2683,25 @@
       "trust_boundary": "Boolean opt-in and revision only; positive UAT deployment lane also required. No owner records or secrets.",
       "plaintext_posture": "non_personal_rollout_metadata_only",
       "expected_row_growth": "one_fixed_row"
+    },
+    {
+      "id": "one_omnichannel_push_retention",
+      "owner": "backend-runtime-governance",
+      "data_class": "personal_metadata",
+      "lifecycle_status": "current",
+      "exact_tables": [
+        "one_push_notification_preferences",
+        "one_user_engagement_state",
+        "one_proactive_push_outbox",
+        "one_push_engagement_ledger"
+      ],
+      "primary_access_path": "Owner-authenticated GET/PATCH push preferences, debounced presence heartbeat, click attribution endpoint, and OIDC-authenticated 5-minute Cloud Scheduler omnichannel drain coordinating 6-slot local-timezone dayparting and 24h-30d inactivity win-back with 45-minute Push-First to Email-Fallback de-confliction.",
+      "retention_policy": "One preference row and one engagement state row per active owner. Proactive push outbox rows are deduplicated per (user_id, dedup_key) and expire automatically at expires_at. Engagement ledger retains zero-PII dispatch, click, and 24-hour return indicators.",
+      "deletion_behavior": "All four tables cascade immediately via ON DELETE CASCADE from actor_profiles and are guarded by install_account_deletion_write_guards(). Preference updates suppressing daily briefs, nudges, or specific subagents immediately suppress matching pending outbox rows via trigger.",
+      "plaintext_posture": "closed_metadata_and_safe_templates_only",
+      "expected_row_growth": "One preference row and one engagement row per active owner; bounded deduplicated proactive outbox and zero-PII push engagement ledger rows.",
+      "utilization_policy": "Strict Zero-PII lock-screen posture: never persists raw message prose, email contents, portfolio balances, GPS coordinates, or private credentials. Active real-time subagent pushes remain unthrottled and isolated from proactive collapse tags.",
+      "trust_boundary": "Owner-authenticated read/write for preferences, heartbeat, and click telemetry; OIDC-authenticated internal Cloud Scheduler for drain. RLS denies anon/authenticated browser roles; service_role only."
     }
   ]
 }

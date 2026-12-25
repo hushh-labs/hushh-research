@@ -357,6 +357,22 @@ def test_consent_projection_skips_unrelated_authority_reads_and_preserves_caps(m
     }
 
 
+def test_owner_receipts_do_not_crowd_out_consent_signals(monkeypatch):
+    """The read keeps the newest 100 rows, and receipts are not sharing history."""
+    from unittest.mock import Mock
+
+    from hushh_mcp.services.pod_access_audit import OWNER_RECEIPT_ACTIONS
+
+    service = OneLocationAgentService()
+    batch = Mock(side_effect=lambda reads, **_: {name: [] for name, _, _ in reads})
+    monkeypatch.setattr(service, "_run_batched_read_queries", batch)
+    service._apply_kai_circle_recommendations(owner_user_id="o", recipients=[{"userId": "f"}])
+    reads = {name: (query, params) for name, query, params in batch.call_args.args[0]}
+    query, params = reads["consent_audit"]
+    assert "action <> ALL(:receipt_actions)" in query
+    assert params["receipt_actions"] == sorted(OWNER_RECEIPT_ACTIONS)
+
+
 def test_batched_reads_keep_bound_values_timestamp_parity_and_independent_fallback(monkeypatch):
     service = OneLocationAgentService()
     tasks = [

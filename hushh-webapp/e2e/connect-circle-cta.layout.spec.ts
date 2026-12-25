@@ -73,11 +73,8 @@ const SM_BREAKPOINT_PX = 640;
 /**
  * The real stylesheet, compiled once per worker.
  *
- * `globals.css` is used rather than a bare `@import "tailwindcss"` because the
- * type this measures is defined there, not in Tailwind: `ui-text-input-value`
- * sets the search field to 17px/22px Jakarta via `--type-input-value-*`. Compiling
- * without it would measure a 16px system font and quietly prove nothing about
- * the field that shipped.
+ * Compile the app stylesheet so the input-size override and the shipped
+ * typeface both reach the field. Browser defaults can also measure 16px.
  *
  * `@source` directives are stripped: they exist to widen the scanner across the
  * component tree for the real build, and here the candidate list is explicit.
@@ -128,7 +125,7 @@ async function buildStylesheet(candidates: string[]): Promise<string> {
 /**
  * Write a fixture directory and return its `file://` URL.
  *
- * The fixture inlines the shipped Plus Jakarta Sans faces after removing
+ * The fixture inlines the shipped Google Sans Flex faces after removing
  * absolute app font URLs. Placeholder widths then use the product typeface.
  */
 async function buildFixture(name: string, body: string, candidates: string[]) {
@@ -445,11 +442,13 @@ const SEARCH_CANDIDATES = [
 const searchRowBody = (empty: boolean) => `<div class="block w-full">
   <div class="relative">
     <input data-testid="connect-search" placeholder="${CONNECT_SEARCH_PLACEHOLDER}"
-      class="${INPUT_CLASSNAME} ${CONNECT_SEARCH_INPUT_CLASSNAME} ${
+      type="text" data-slot="input" class="${cn(
+        INPUT_CLASSNAME,
+        CONNECT_SEARCH_INPUT_CLASSNAME,
         empty
           ? CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME
-          : CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME
-      }" />
+          : CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME,
+      )}" />
   </div>
 </div>`;
 
@@ -457,7 +456,7 @@ const searchRowBody = (empty: boolean) => `<div class="block w-full">
  * How much room the placeholder actually has, and how much it needs.
  *
  * Width is measured by laying the string out in the field's own computed font
- * rather than estimated from a character count -- Jakarta is proportional, and a
+ * rather than estimated from a character count -- Google Sans Flex is proportional, and a
  * per-character average is wrong by enough to make a fit assertion meaningless.
  */
 function probePlaceholder(text: string) {
@@ -479,7 +478,13 @@ function probePlaceholder(text: string) {
   const needed = ruler.getBoundingClientRect().width;
   ruler.remove();
 
-  return { available, needed, fontSize: style.fontSize };
+  return {
+    available,
+    needed,
+    fontSize: style.fontSize,
+    inputSize: style.getPropertyValue("--connect-input-size").trim(),
+    family: style.fontFamily,
+  };
 }
 
 test.describe("Connect search row", () => {
@@ -495,22 +500,15 @@ test.describe("Connect search row", () => {
       );
       await fontsReady(page);
 
-      // The fixture must be measuring the real 17px field type. If globals.css
-      // ever stops reaching this page, every assertion below would pass against
-      // a smaller fallback font and prove nothing.
       const current = await page.evaluate(
         probePlaceholder,
         CONNECT_SEARCH_PLACEHOLDER,
       );
-      expect(current.fontSize, "field is at the app's real input type").toBe(
-        "17px",
-      );
+      expect(current.inputSize).toBe("16px");
+      expect(current.fontSize).toBe(current.inputSize);
+      expect(current.family).toContain("Google Sans Flex");
 
-      // Sub-pixel tolerance, matching the 0.5px this file already allows on every
-      // other measured box. Text advance widths differ by a fraction between the
-      // Linux CI webkit and macOS webkit for the same pinned font -- "Search people"
-      // measures 116.0px locally and 116.15625px on the runner. 0.5px cannot mask a
-      // real clip: the mutation check below is a placeholder eight characters longer.
+      // Allow only subpixel rounding across engines.
       expect(
         current.needed,
         `"${CONNECT_SEARCH_PLACEHOLDER}" needs ${current.needed.toFixed(1)}px of ${current.available.toFixed(1)}px`,

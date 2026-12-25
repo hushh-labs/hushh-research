@@ -7,6 +7,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { InviteFlow, type LocationHubViewModel } from "@/components/one-location/redesign/location-redesign-hub";
+import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import {
   Children,
   type ReactNode,
@@ -54,10 +56,6 @@ vi.mock("@/lib/observability/product-activity-client", async (importOriginal) =>
   captureProductAttempt: activityAttempt.capture,
 }));
 
-function openDropdownMenu(trigger: HTMLElement) {
-  fireEvent.keyDown(trigger, { key: "Enter", code: "Enter" });
-}
-
 const {
   mockUseRequireAuth,
   mockUseVault,
@@ -90,6 +88,7 @@ const {
   mockSendSosEmails,
   mockViewEnvelope,
   mockRevokeGrant,
+  mockRevokeAllOwnerGrants,
   mockShortenGrant,
   mockSetGrantDuration,
   mockRequestAccess,
@@ -162,6 +161,7 @@ const {
   mockSendSosEmails: vi.fn(),
   mockViewEnvelope: vi.fn(),
   mockRevokeGrant: vi.fn(),
+  mockRevokeAllOwnerGrants: vi.fn(),
   mockShortenGrant: vi.fn(),
   mockSetGrantDuration: vi.fn(),
   mockRequestAccess: vi.fn(),
@@ -483,6 +483,7 @@ vi.mock("@/lib/one-location/service", () => ({
       .mockResolvedValue({ background: "unavailable" }),
     viewEnvelope: mockViewEnvelope,
     revokeGrant: mockRevokeGrant,
+    revokeAllOwnerGrants: mockRevokeAllOwnerGrants,
     shortenGrant: mockShortenGrant,
     setGrantDuration: mockSetGrantDuration,
     requestAccess: mockRequestAccess,
@@ -1060,6 +1061,7 @@ async function openShareConfirmStep() {
   expect(
     await screen.findByRole("heading", { name: "Ready to share?" }),
   ).toBeTruthy();
+  expect(screen.getByText("They'll be notified and see your live location until sharing ends. You can stop sharing at any time.")).toBeVisible();
 }
 
 async function openAskFlow() {
@@ -1483,6 +1485,34 @@ describe("OneLocationAgentPage", () => {
       };
     });
     mockSendConnectionRequest.mockResolvedValue(undefined);
+  });
+
+  it("explains connection-first invites before and after creating a link for a later Circle choice", async () => {
+    const onCreateCircleInvite = vi.fn();
+    const vm = {
+      circles: [
+        { id: "family", name: "Family", role: "owner" },
+        { id: "friends", name: "Friends", role: "owner" },
+      ],
+      durationHours: "1", inviteDurationHours: "1", setInviteDurationHours: vi.fn(),
+      circleInviteUrl: "", latestActiveCircleInvite: null,
+      busy: null, onCreateCircleInvite, expiresLabel: () => "Expires in 1 hour",
+      onShareCircleInvite: vi.fn(), onCopyCircleInvite: vi.fn(), onRevokeCircleInvite: vi.fn(),
+    } as unknown as LocationHubViewModel;
+    const { rerender } = render(<InviteFlow vm={vm} />);
+    expect(screen.getByText(/This link creates a connection first.*add them to Family/)).toBeVisible();
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Target circle" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "Friends", exact: true }));
+    expect(screen.getByText(/After they accept, add them to Friends from Add people/)).toBeVisible();
+    expect(screen.getByText(/The link doesn't add them to a Circle/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Create invite" }));
+    expect(onCreateCircleInvite).toHaveBeenCalledTimes(1);
+    rerender(<InviteFlow vm={{ ...vm, circleInviteUrl: "https://one.example/invite/test", latestActiveCircleInvite: { id: "invite", expiresAt: "2026-12-24T13:00:00Z" } as LocationHubViewModel["latestActiveCircleInvite"] }} />);
+    expect(screen.getByRole("heading", { name: "Link created" })).toBeVisible();
+    expect(screen.getByText("Connection invite")).toBeVisible();
+    expect(screen.getByText("Expires in 1 hour")).toBeVisible();
+    expect(screen.getByText(/After they accept, add them to Friends from Add people/)).toBeVisible();
+    expect(screen.queryByText(/Invite for Friends/)).toBeNull();
   });
 
   it("resolves and shares with a spoken recipient beyond the initial recipient page", async () => {
@@ -2424,10 +2454,10 @@ describe("OneLocationAgentPage", () => {
     );
     expect(within(primary).getByText("You're not sharing")).toBeTruthy();
     expect(
-      within(primary).getByText(
+      within(primary).queryByText(
         "Share your live location with a circle or a contact. You choose for how long.",
       ),
-    ).toBeTruthy();
+    ).toBeNull();
 
     const actions = await screen.findByTestId("one-location-now-actions");
     expect(actions.className).toContain("space-y-2.5");
@@ -4004,10 +4034,8 @@ describe("OneLocationAgentPage", () => {
       expect(selectedFamilyRow).not.toBeDisabled();
     });
     expect(
-      within(shareHeader).getByText(
-        "They will see your live location. You choose for how long next.",
-      ),
-    ).toBeTruthy();
+      within(shareHeader).queryByText("Pick who can see your live location."),
+    ).toBeNull();
     expect(within(selectedFamilyRow).getByText("3 members")).toBeTruthy();
 
     fireEvent.click(
@@ -4046,10 +4074,8 @@ describe("OneLocationAgentPage", () => {
         screen.getByRole("heading", { name: "Who can see you?" }).closest(
           "header",
         )!,
-      ).getByText(
-        "They will see your live location. You choose for how long next.",
-      ),
-    ).toBeTruthy();
+      ).queryByText("Pick who can see your live location."),
+    ).toBeNull();
     expect(
       screen.getByText("Choose at least one person or circle."),
     ).toBeTruthy();
@@ -4092,10 +4118,10 @@ describe("OneLocationAgentPage", () => {
     if (!reopenedShareHeader)
       throw new Error("Reopened share flow header was not rendered.");
     expect(
-      within(reopenedShareHeader).getByText(
-        "They will see your live location. You choose for how long next.",
+      within(reopenedShareHeader).queryByText(
+        "Pick who can see your live location.",
       ),
-    ).toBeTruthy();
+    ).toBeNull();
     expect(reopenedFamilyRow).toHaveAttribute("aria-pressed", "true");
     expect(within(selectedFriendsRow).getByText("3 members")).toBeTruthy();
 
@@ -5010,7 +5036,7 @@ describe("OneLocationAgentPage", () => {
     const stop = screen.getByRole("button", { name: "Stop SMS alert" });
     expect(stop).toBeEnabled();
     fireEvent.click(stop);
-    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Stop SMS alert?" })).getByRole("button", { name: "Stop alert" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: /^Stop SMS alert and / })).getByRole("button", { name: "Stop alert" }));
     await waitFor(() => expect(mockRevokeGrant).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop SMS alert" })).toBeNull());
     const calls = vi.mocked(toast.success).mock.calls.length;
@@ -5104,7 +5130,7 @@ describe("OneLocationAgentPage", () => {
     await act(async () => { releasePassive({ state: "prompt", precise: null, background: "foreground-only", locationServicesEnabled: true }); });
     expect(mockCreateGrant).toHaveBeenCalledTimes(grantsAfter);
     fireEvent.click(screen.getByRole("button", { name: "Stop SMS alert" }));
-    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Stop SMS alert?" })).getByRole("button", { name: "Stop alert" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: /^Stop SMS alert and / })).getByRole("button", { name: "Stop alert" }));
     await waitFor(() => expect(mockRevokeGrant).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop SMS alert" })).toBeNull());
   });
@@ -5527,6 +5553,42 @@ describe("OneLocationAgentPage", () => {
       await screen.findByTestId("one-location-onboarding-features"),
     ).toBeTruthy();
     expect(screen.queryByText("Workspace state unavailable")).toBeNull();
+  });
+
+  it.each([
+    ["LocationPermissionDeniedError", false],
+    ["TimeoutError", true],
+  ] as const)("handles %s during passive setup capture with a prior point", async (name, reuse) => {
+    const { writeLocationWorkspaceMemory } = await import("@/lib/one-location/location-workspace-memory");
+    const onboarding = await import("@/components/one-location/onboarding/one-location-onboarding-flow");
+    const point = { latitude: 12, longitude: 34, capturedAt: new Date().toISOString(), sourcePlatform: "web" as const };
+    writeLocationWorkspaceMemory("user_a", { myLocationPoint: point, decryptedPoints: {} });
+    mockGetPermissionState.mockResolvedValue({ state: "prompt", precise: null, background: "foreground-only", locationServicesEnabled: true });
+    mockCaptureCurrentPosition.mockRejectedValue(Object.assign(new Error("Capture failed"), { name }));
+
+    // Drive the page callback directly so no child retry can mask a failed entry.
+    const flow = vi.spyOn(onboarding, "OneLocationOnboardingFlow").mockImplementation(() => <></>);
+    try {
+      render(<OneLocationAgentPage mode="setup" />);
+      await waitFor(() => expect(flow.mock.lastCall?.[0].onPrepareLocation).toBeDefined());
+      const prepare = flow.mock.lastCall![0].onPrepareLocation!;
+      flow.mockClear();
+      let accepted: boolean | undefined;
+      await act(async () => { accepted = await prepare("entry"); });
+      expect(mockCaptureCurrentPosition).toHaveBeenCalled();
+      expect(accepted).toBe(reuse);
+      const previews = flow.mock.calls.flatMap(([props]) => props.place?.mapInitial ?? []);
+      if (reuse) {
+        expect(previews).toContainEqual(expect.objectContaining(point));
+        expect(mockReverseGeocode).toHaveBeenCalledTimes(1);
+        expect(mockReverseGeocode).toHaveBeenCalledWith(expect.objectContaining({ lat: 12, lng: 34 }));
+      } else {
+        expect(previews).toHaveLength(0);
+        expect(mockReverseGeocode).not.toHaveBeenCalled();
+      }
+    } finally {
+      flow.mockRestore();
+    }
   });
 
   it("keeps pre-vault setup from staging a place the person did not save", async () => {
@@ -5991,7 +6053,8 @@ describe("OneLocationAgentPage", () => {
     });
     expect(createLinkButton).toHaveClass("h-11", "min-h-11", "self-start", "rounded-full");
     const invite = screen.getByRole("button", { name: "Invite", exact: true });
-    expect(invite.parentElement).toBe(createLinkButton.parentElement);
+    expect(screen.getByTestId("one-location-links-invite-section")).toContainElement(invite);
+    expect(invite.parentElement).not.toBe(createLinkButton.parentElement);
     expect(screen.getByRole("combobox", { name: "Duration" })).toHaveClass("h-11");
     expect(screen.getByText("Public location link")).toBeVisible();
     expect(screen.getByText("Anyone with the link can see your live location until the link ends.")).toBeVisible();
@@ -6718,8 +6781,10 @@ describe("OneLocationAgentPage", () => {
         active_invite_count: 1,
       }),
     );
-    expect(screen.getByTestId("one-location-links-live-url")).toHaveTextContent(
-      longPublicUrl,
+    const liveUrlLink = screen.getByTestId("one-location-links-live-url");
+    expect(liveUrlLink).toHaveAttribute("href", longPublicUrl);
+    expect(liveUrlLink).toHaveTextContent(
+      "https://uat.one.hushh.ai/one/location/view/aQluqHFAdg..",
     );
     // The result replaces the form in place, on the same tab -- no third
     // screen, and no "Done" to dismiss back to where you already are.
@@ -8086,10 +8151,9 @@ describe("OneLocationAgentPage", () => {
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
 
     fireEvent.click(screen.getByRole("button", { name: "People" }));
-    openDropdownMenu(
-      await screen.findByRole("button", { name: /Add or manage people/i }),
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Find contacts$/i }),
     );
-    fireEvent.click(screen.getByRole("menuitem", { name: /Find contacts/i }));
 
     expect(mockRequestContactCheck).toHaveBeenCalledTimes(1);
     expect(mockRequestGoogleContactsToken).not.toHaveBeenCalled();
@@ -8194,12 +8258,11 @@ describe("OneLocationAgentPage", () => {
     // mock state.
     mockListRecipientsPage.mockClear();
     expect(
-      await screen.findByRole("button", { name: /Add or manage people/i }),
+      await screen.findByRole("button", { name: /^Invite to One$/i }),
     ).toBeTruthy();
-    openDropdownMenu(
-      await screen.findByRole("button", { name: /Add or manage people/i }),
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Find contacts$/i }),
     );
-    fireEvent.click(screen.getByRole("menuitem", { name: /Find contacts/i }));
 
     await waitFor(() =>
       expect(mockSyncOneLocationContactSignals).toHaveBeenCalledWith(
@@ -8286,11 +8349,11 @@ describe("OneLocationAgentPage", () => {
     await skipLocationEntryFlow();
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "People" }));
-    openDropdownMenu(
-      await screen.findByRole("button", { name: /Add or manage people/i }),
-    );
+    const findContacts = await screen.findByRole("button", {
+      name: /^Find contacts$/i,
+    });
     await act(async () => {
-      fireEvent.click(screen.getByRole("menuitem", { name: /Find contacts/i }));
+      fireEvent.click(findContacts);
     });
     // A real source read completes after the launching menu has dismissed.
     // Keep that boundary so its focus restoration cannot race mock results.
@@ -8358,10 +8421,9 @@ describe("OneLocationAgentPage", () => {
     await skipLocationEntryFlow();
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "People" }));
-    openDropdownMenu(
-      await screen.findByRole("button", { name: /Add or manage people/i }),
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Find contacts$/i }),
     );
-    fireEvent.click(screen.getByRole("menuitem", { name: /Find contacts/i }));
 
     await waitFor(() => expect(graphMutation).toHaveBeenCalledWith("user_a"));
     expect(mockSyncOneLocationContactSignals).toHaveBeenCalledTimes(1);
@@ -8383,8 +8445,9 @@ describe("OneLocationAgentPage", () => {
     if (entry === "people") {
       await skipLocationEntryFlow();
       fireEvent.click(screen.getByRole("button", { name: "People" }));
-      openDropdownMenu(await screen.findByRole("button", { name: /Add or manage people/i }));
-      fireEvent.click(screen.getByRole("menuitem", { name: /Find contacts/i }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /^Find contacts$/i }),
+      );
     } else {
       await leaveLocationFeatureStep();
       const panel = await openReadyContactsPanel();
@@ -8437,10 +8500,9 @@ describe("OneLocationAgentPage", () => {
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
 
     fireEvent.click(screen.getByRole("button", { name: "People" }));
-    openDropdownMenu(
-      await screen.findByRole("button", { name: /Add or manage people/i }),
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Find contacts$/i }),
     );
-    fireEvent.click(screen.getByRole("menuitem", { name: /Find contacts/i }));
 
     await waitFor(() =>
       expect(mockRequestGoogleContactsToken).toHaveBeenCalled(),
@@ -8460,12 +8522,9 @@ describe("OneLocationAgentPage", () => {
       expect.objectContaining({ result: "error" }),
     );
     // And the button is usable again rather than stuck mid-scan.
-    openDropdownMenu(
-      await screen.findByRole("button", { name: /Add or manage people/i }),
-    );
     expect(
-      screen.getByRole("menuitem", { name: /Find contacts/i }),
-    ).toBeTruthy();
+      screen.getByRole("button", { name: /^Find contacts$/i }),
+    ).toBeEnabled();
   });
 
   it("waits for verified phone hydration before syncing Google People", async () => {
@@ -8570,17 +8629,15 @@ describe("OneLocationAgentPage", () => {
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
 
     fireEvent.click(screen.getByRole("button", { name: "People" }));
-    const addPeople = await screen.findByRole("button", {
-      name: /Add or manage people/i,
+    const findContacts = await screen.findByRole("button", {
+      name: /^Find contacts$/i,
     });
-    openDropdownMenu(addPeople);
-    fireEvent.click(screen.getByRole("menuitem", { name: /Find contacts/i }));
+    fireEvent.click(findContacts);
 
     await waitFor(() =>
       expect(mockSyncOneLocationContactSignals).toHaveBeenCalledTimes(1),
     );
-    openDropdownMenu(addPeople);
-    const busyFindContacts = screen.getByRole("menuitem", {
+    const busyFindContacts = screen.getByRole("button", {
       name: /Finding contacts/i,
     });
     expect(busyFindContacts).toHaveAttribute("aria-busy", "true");
@@ -8614,7 +8671,9 @@ describe("OneLocationAgentPage", () => {
     expect(createLink).toHaveAttribute("data-ui-action-size", "action");
     expect(createLink).toHaveAttribute("data-ui-primary");
     expect(createLink).toHaveClass("bg-[color:var(--app-accent)]");
-    const invite = within(linksCard).getByRole("button", { name: "Invite", exact: true });
+    expect(within(linksCard).queryByRole("button", { name: "Invite", exact: true })).toBeNull();
+    const inviteSection = screen.getByTestId("one-location-links-invite-section");
+    const invite = within(inviteSection).getByRole("button", { name: "Invite", exact: true });
     expect(invite).toHaveAttribute("data-ui-action-size", "action");
     expect(invite).not.toHaveAttribute("data-ui-primary");
     expect(screen.queryByTestId("one-location-links-invite-link")).toBeNull();
@@ -8667,15 +8726,15 @@ describe("OneLocationAgentPage", () => {
     expect(
       search.compareDocumentPosition(peopleList) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    const addPeople = screen.getByRole("button", {
-      name: /Add or manage people/i,
+    const invitePeople = screen.getByRole("button", {
+      name: /^Invite to One$/i,
     });
     const between = Array.from(
       document.querySelectorAll("button, a[href], input, textarea, select"),
     ).filter(
       (el) =>
         el !== search &&
-        el !== addPeople &&
+        el !== invitePeople &&
           !peopleList.contains(el) &&
         search.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING &&
           peopleList.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING,
@@ -8687,20 +8746,16 @@ describe("OneLocationAgentPage", () => {
     expect(
       screen.queryByRole("button", { name: /Share to contacts/i }),
     ).toBeNull();
-    expect(addPeople).toBeTruthy();
+    expect(invitePeople).toBeTruthy();
     expect(
-      search.compareDocumentPosition(addPeople) &
+      search.compareDocumentPosition(invitePeople) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    openDropdownMenu(addPeople);
     expect(
-      screen.getByRole("menuitem", { name: /Find contacts/i }),
+      screen.getByRole("button", { name: /^Find contacts$/i }),
     ).toBeTruthy();
     expect(
-      screen.getByRole("menuitem", { name: /Invite to One/i }),
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("menuitem", { name: /Manage connections/i }),
+      screen.getByRole("button", { name: /^Manage connections$/i }),
     ).toBeTruthy();
     expect(
       screen.queryByRole("button", {
@@ -8731,23 +8786,19 @@ describe("OneLocationAgentPage", () => {
       await switchLocationTab("People", "People");
 
       const search = await screen.findByPlaceholderText(/Search people/i);
-      const addPeople = screen.getByRole("button", {
-        name: /Add or manage people/i,
+      const invitePeople = screen.getByRole("button", {
+        name: /^Invite to One$/i,
       });
 
       expect(
-        search.compareDocumentPosition(addPeople) &
+        search.compareDocumentPosition(invitePeople) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
-      openDropdownMenu(addPeople);
       expect(
-        screen.getByRole("menuitem", { name: /Find contacts/i }),
+        screen.getByRole("button", { name: /^Find contacts$/i }),
       ).toBeTruthy();
       expect(
-        screen.getByRole("menuitem", { name: /Invite to One/i }),
-      ).toBeTruthy();
-      expect(
-        screen.getByRole("menuitem", { name: /Manage connections/i }),
+        screen.getByRole("button", { name: /^Manage connections$/i }),
       ).toBeTruthy();
     } finally {
       window.matchMedia = originalMatchMedia;
@@ -8876,10 +8927,10 @@ describe("OneLocationAgentPage", () => {
 
     await waitFor(() => expect(mockGetState).toHaveBeenCalled());
     await switchLocationTab("People", "People");
-    // Empty state keeps a direct recovery CTA, while the header menu keeps
-    // connection management, invite, and sync actions without scattering them.
-    const addPeopleMenu = screen.getByRole("button", {
-      name: /Add or manage people/i,
+    // Empty state keeps a direct recovery CTA, the plus button invites
+    // directly, and secondary actions live separately below the list.
+    const invitePeople = screen.getByRole("button", {
+      name: /^Invite to One$/i,
     });
     const addPeopleCta = screen.getByRole("button", {
       name: /Find or invite someone/i,
@@ -8888,15 +8939,12 @@ describe("OneLocationAgentPage", () => {
       addPeopleCta.textContent?.includes("Find or invite someone"),
     ).toBe(true);
     expect(addPeopleCta).toBeTruthy();
-    openDropdownMenu(addPeopleMenu);
+    expect(invitePeople).toBeTruthy();
     expect(
-      screen.getByRole("menuitem", { name: /Find contacts/i }),
+      screen.getByRole("button", { name: /^Find contacts$/i }),
     ).toBeTruthy();
     expect(
-      screen.getByRole("menuitem", { name: /Invite to One/i }),
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("menuitem", { name: /Manage connections/i }),
+      screen.getByRole("button", { name: /^Manage connections$/i }),
     ).toBeTruthy();
     // "Share to contacts" is deliberately absent: it minted a PUBLIC link,
     // which is the Links tab's job, not a control belonging beside named
@@ -9452,6 +9500,53 @@ describe("OneLocationAgentPage", () => {
       vi.useRealTimers();
     }
   }, 15000);
+
+  it.each([true, false])("confirms Stop all, keeps its scope explicit and handles completion (success: %s)", async (succeeds) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(DURING_A_LIVE_SHARE));
+    mockLocationSearchParams("action=active-shares");
+    const initial = multiGrantLocationState();
+    initial.ownerGrants.push({ ...initial.ownerGrants[0]!, id: "grant-sms", shareKind: "sos" });
+    mockGetState.mockResolvedValue(initial);
+    let finish!: () => void;
+    mockRevokeAllOwnerGrants.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => succeeds ? resolve({ revokedCount: initial.ownerGrants.length,
+        revokedGrantIds: initial.ownerGrants.map(grant => grant.id), revokedLinkIds: [] }) : reject(new Error("Could not confirm stop"));
+    }));
+    try {
+      render(<OneLocationAgentPage />);
+      await skipLocationEntryFlow({ expectMain: false });
+      await screen.findByRole("heading", { name: "Manage sharing" });
+      fireEvent.click(screen.getByRole("button", { name: "Stop all", exact: true }));
+      const dialog = screen.getByRole("alertdialog", { name: "Stop all shares?" });
+      expect(dialog).toHaveTextContent("2 active shares, including your active SMS alert.");
+      expect(dialog).toHaveTextContent("Public location links and nearby check-ins will stay active.");
+      expect(mockRevokeAllOwnerGrants).not.toHaveBeenCalled();
+      if (succeeds) {
+        act(() => expect(unwindBackLayer("/one/location", new URLSearchParams("action=active-shares"))).toBe(true));
+      } else fireEvent.click(within(dialog).getByRole("button", { name: "Keep sharing" }));
+      expect(mockRevokeAllOwnerGrants).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Stop all", exact: true }));
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Stop all", exact: true }));
+      expect(mockRevokeAllOwnerGrants).toHaveBeenCalledExactlyOnceWith({
+        vaultOwnerToken: expect.any(String), includeSos: true, includePublicLinks: false,
+      });
+      expect(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Stopping…" })).toBeDisabled();
+      act(() => expect(unwindBackLayer("/one/location", new URLSearchParams("action=active-shares"))).toBe(true));
+      expect(screen.getByRole("alertdialog")).toBeVisible();
+      expect(mockRevokeGrant).not.toHaveBeenCalled();
+      if (succeeds) mockGetState.mockResolvedValue({ ...initial, ownerGrants: [] });
+      await act(async () => finish());
+      if (succeeds) {
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+        await screen.findByText("No active shares");
+        expect(screen.queryByRole("button", { name: "Stop all" })).toBeNull();
+      } else {
+        expect(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Stop all", exact: true })).toBeEnabled();
+        expect(screen.queryByText("No active shares")).toBeNull();
+      }
+    } finally { vi.useRealTimers(); }
+  });
 
   it.each([false, true])("keeps the duration dialog modal and restores its grant control (replaced trigger: %s)", async (replaceTrigger) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

@@ -27,7 +27,8 @@ names and pass or fail rules.
    uses a private pool of `e2-standard-4` (4 CPUs, 16 GB). The default pool has
    no 16 GB type, so without the pool it uses `E2_HIGHCPU_32`. Smaller machines
    change results (an 8 GB machine ran `tsc` out of memory), so the mirror never
-   adds `NODE_OPTIONS` to hide it.
+   adds `NODE_OPTIONS` to hide it. These machines run tests two to five times slower
+   than GitHub's, so Vitest allows 15 seconds per test here instead of 5.
 6. **macOS stays on GitHub.** `iOS Native` runs on the `xcode-27` runner in
    every mode.
 7. **One switch, instant rollback.** The repository variable `CI_COMPUTE_BACKEND`
@@ -52,7 +53,7 @@ GitHub runners. Running builds finish or are cancelled with their GitHub run.
 
 Forks, runs without cloud credentials, manual runs and exact-source
 qualifications stay on GitHub. The planner also keeps GitHub if it cannot
-read Cloud Build inventory or if ongoing builds plus selected lanes exceed 24.
+read Cloud Build inventory or if ongoing builds plus selected lanes exceed 96.
 
 ### How auto chooses a backend
 
@@ -62,8 +63,9 @@ of these conditions sends eligible Linux lanes to Cloud Build.
 
 - `queued >= 6` Ubuntu jobs.
 - `oldest >= 120s` for a queued Ubuntu job.
-- `in_progress + queued + planned_lanes > 16`. Each selected Linux shard counts
-  as one lane. Exactly 16 stays on GitHub unless another condition fires.
+- `in_progress + queued + planned_lanes > 12`. Each selected Linux shard counts
+  as one lane. Exactly 12 stays on GitHub unless another condition fires. GitHub
+  runs 20 jobs at once for the organization, so this leaves 8 for iOS and deploys.
 
 With 14 Ubuntu jobs running and none queued, 11 incoming lanes bring the
 projected load to 25. Preflight Gate logs the three counts, the oldest wait
@@ -94,10 +96,13 @@ running twice and keep stale work from wasting quota.
   - Succeeded: reuse it.
   - Queued or running: wait for it.
   - Failed its checks: fail the lane. An explicit GitHub re-run submits once more.
-  - Timed out, cancelled or infrastructure error: retry once, then fail.
+  - Cancelled: run it again. A cancellation says nothing about the code.
+  - Timed out or infrastructure error: retry once, then fail. An explicit GitHub
+    re-run submits once more.
 - **Never trust a label alone.** Anyone who can create builds can add labels.
   A build is reused only when it ran as the CI worker identity, its steps equal
-  `deploy/ci.cloudbuild.yaml` from the base branch, it requests no secrets, and
+  `deploy/ci.cloudbuild.yaml` from the base branch with the expected values
+  filled in, it declares no other variables, it requests no secrets, and
   its commit, base, event, pull request, lane, log and result destinations equal
   the request, with no uploaded source and no extra build environment. Anything else is
   ignored, logged, and run fresh.
@@ -132,10 +137,13 @@ with your own Google sign-in to watch builds and read logs.
 
 - `e2-standard-4` private pool workers bill per build minute. A full pull
   request is about 13 builds.
-- Regional quota: 30 concurrent builds and 128 CPUs per region. On the private
-  pool, 24 builds at 4 CPUs stays under both. On the default pool, 32 CPU
-  machines fit only 4 at once and further builds wait in the Cloud Build queue,
-  so create the private pool before using the mirror at scale.
+- Private pool quota: 2,400 concurrent CPUs in `us-central1`. The ceiling of 96
+  builds at 4 CPUs uses 384. On 24 December 2026 a ceiling of 24 sent 26 of 57
+  runs back to GitHub runners.
+- Default pool quota: 128 CPUs per region. 32 CPU machines fit only 4 at once and
+  further builds wait in the Cloud Build queue, so lower the ceiling before
+  removing the private pool.
+- API quota: 90 build creations and 900 build reads per minute for the project.
 - Logs and results live in `gs://hussh-ci-cloudbuild-logs-ci` for 14 days.
 
 ## One-time setup (provisioned)

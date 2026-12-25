@@ -35,7 +35,54 @@ const THREE_ROW_TABLE = `### Weekly Mail Summary
 | Maya | Mobile Polish | Ready |
 | Legal | Partner NDA | Waiting |`;
 
+const CAPABILITY_LIST = `Here is how I can help you today:
+
+- **Mail**: Draft, search and summarize your email
+- **Calendar**: Find open times and prepare invites
+- **Location**: Share where you are for a while
+- **Goals**: Turn a goal into steps
+- **Files**: Search and organize your Drive
+- **Money**: Check balances and bills`;
+
+const CAPABILITY_TABLE = `| Area | What I can do |
+| --- | --- |
+| Mail | Draft and search your email |
+| Calendar | Find open times |
+| Goals | Turn a goal into steps |
+| Files | Search your Drive |`;
+
+const EXPENSE_TABLE = `| Item | Amount |
+| --- | --- |
+| Hotel | $420.00 |
+| Taxi | $38.50 |
+| Dinner | $61.20 |`;
+
 describe("extractStructuredChatExport & CSV hardening", () => {
+  it.each([
+    ["a list of what One can do", CAPABILITY_LIST],
+    ["a two column table of plain words", CAPABILITY_TABLE],
+    ["a list of six tasks", SIX_ITEM_LIST],
+  ])("never offers a file for %s on its own", (_, reply) => {
+    expect(extractStructuredChatExport(reply)).toBeNull();
+    expect(extractStructuredChatExport(reply, { fileRequested: true })).not.toBeNull();
+  });
+
+  it("offers a file for figures and for tables with several columns", () => {
+    expect(extractStructuredChatExport(EXPENSE_TABLE)?.headers).toEqual(["Item", "Amount"]);
+    expect(extractStructuredChatExport(THREE_ROW_TABLE)?.rows).toHaveLength(3);
+    // The same figures in another script are still figures.
+    expect(extractStructuredChatExport(
+      "| मद | राशि |\n| --- | --- |\n| होटल | ४२० |\n| टैक्सी | ३८ |\n| खाना | ६१ |",
+    )?.rows).toHaveLength(3);
+  });
+
+  it("turns even a short list or table into a file once the person asked for one", () => {
+    expect(extractStructuredChatExport("- Milk\n- Bread and eggs", { fileRequested: true })?.itemCount).toBe(2);
+    expect(extractStructuredChatExport("| Item | Amount |\n| --- | --- |\n| Hotel | $420 |", { fileRequested: true })
+      ?.rows).toHaveLength(1);
+    expect(extractStructuredChatExport("I can put that in a file.", { fileRequested: true })).toBeNull();
+  });
+
   it("returns null for short replies, 5-item lists, 2-row tables, and fenced code", () => {
     expect(extractStructuredChatExport("Sounds good, I will follow up shortly.")).toBeNull();
 
@@ -65,8 +112,8 @@ describe("extractStructuredChatExport & CSV hardening", () => {
     expect(extractStructuredChatExport(fencedOnly)).toBeNull();
   });
 
-  it("extracts a 6+ item structured list with title, slug, and item/details columns", () => {
-    const result = extractStructuredChatExport(SIX_ITEM_LIST);
+  it("extracts a requested list with title, slug, and item/details columns", () => {
+    const result = extractStructuredChatExport(SIX_ITEM_LIST, { fileRequested: true });
     expect(result).not.toBeNull();
     expect(result?.kind).toBe("list");
     expect(result?.title).toBe("Loops to close");
@@ -160,6 +207,7 @@ describe("ChatListExportBar and AgentBubble integration", () => {
           id: "stream-1",
           role: "assistant",
           text: SIX_ITEM_LIST,
+          fileOffered: true,
           timestamp: "10:00",
           status: "streaming",
         }}
@@ -173,6 +221,7 @@ describe("ChatListExportBar and AgentBubble integration", () => {
           id: "err-1",
           role: "assistant",
           text: SIX_ITEM_LIST,
+          fileOffered: true,
           timestamp: "10:00",
           status: "error",
         }}
@@ -186,6 +235,7 @@ describe("ChatListExportBar and AgentBubble integration", () => {
           id: "done-1",
           role: "assistant",
           text: SIX_ITEM_LIST,
+          fileOffered: true,
           timestamp: "10:00",
           status: "done",
         }}
@@ -193,9 +243,20 @@ describe("ChatListExportBar and AgentBubble integration", () => {
     );
     const exportBar = screen.getByTestId("chat-list-export-bar");
     expect(exportBar).toHaveAttribute("data-export-kind", "list");
+    expect(exportBar).toHaveTextContent("6 items");
     expect(screen.getByTestId("agent-message-response-actions")).toHaveAttribute(
       "data-below-cards",
       "true",
     );
+  });
+
+  it("keeps an ordinary answer free of download buttons, whatever it lists", () => {
+    render(
+      <AgentBubble
+        message={{ id: "help-1", role: "assistant", text: CAPABILITY_LIST, timestamp: "10:00", status: "done" }}
+      />,
+    );
+    expect(screen.getByText(/Find open times/)).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-list-export-bar")).toBeNull();
   });
 });

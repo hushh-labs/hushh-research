@@ -42,12 +42,12 @@ for (const width of [390, 1280]) {
       const menu = page.getByRole("listbox");
       const panel = page.locator(width < 640 ? '[data-slot="sheet-content"]' : '[data-slot="popover-content"]')
         .filter({ has: menu });
-      for (const model of ["Gemini 4 Hydrogen", "Puppy One", "Gemini Helium"]) {
+      for (const model of ["Gemini 4 Hydrogen", "Connect your Puppy", "Gemini Helium"]) {
         const trigger = (await picker.boundingBox())!;
         await picker.click();
         await expect(panel).toBeVisible();
         await expect(menu.getByRole("option")).toHaveCount(3);
-        await expect(menu.getByRole("option", { name: /Puppy One/ })).toContainText("Pair device");
+        await expect(menu.getByRole("option", { name: /Connect your Puppy/ })).toContainText("Not paired");
         if (model === "Gemini 4 Hydrogen") {
           await expect(menu.getByRole("option", { name: /Gemini Helium/ })).toContainText("Default");
         }
@@ -74,7 +74,7 @@ for (const width of [390, 1280]) {
         }
         await menu.getByRole("option", { name: model }).click();
         await expect(menu).toBeHidden();
-        await expect(picker).toHaveAccessibleName(`Model and runtime, ${model}`);
+        await expect(picker).toHaveAccessibleName(`Model and runtime, ${model === "Connect your Puppy" ? "Puppy One" : model}`);
       }
       expect(errors).toEqual([]);
     });

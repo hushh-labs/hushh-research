@@ -13,6 +13,7 @@ vault key. Off unless ONE_CAREER_ENABLED.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -113,4 +114,10 @@ async def parse_resume(
                 "message": "We couldn't read your resume right now. Try again shortly.",
             },
         ) from None
+    try:
+        from hushh_mcp.services.push_notifications import send_career_activity_push
+
+        await asyncio.to_thread(send_career_activity_push, str(token_data["user_id"]))
+    except Exception as push_exc:  # noqa: BLE001
+        logger.debug("career.resume_push_skipped error_type=%s", type(push_exc).__name__)
     return {"resume": resume, "truncated": bool(parsed.truncated)}

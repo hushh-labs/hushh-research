@@ -42,7 +42,7 @@ export function readLabelledSoulFacts(
   if (markdown && isMemoryV2Markdown(markdown)) {
     const parsed = parseMemoryV2(markdown);
     const bodyOf = (slug: string) => parsed.ok ? (parsed.pages.find(page => page.slug === slug)?.body ?? "") : "";
-    return new Map(["memory", "soul", "identity"].flatMap(slug => [...readLabelledLines(bodyOf(slug))]));
+    return new Map(["memory", "soul", "style", "identity"].flatMap(slug => [...readLabelledLines(bodyOf(slug))]));
   }
   return readLabelledLines(markdown);
 }

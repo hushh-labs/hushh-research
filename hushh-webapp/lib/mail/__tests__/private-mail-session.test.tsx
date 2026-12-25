@@ -347,7 +347,7 @@ it("counts only what is waiting on the owner: a snoozed or dismissed card is not
   localStorage.clear();
   mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
   mocks.list.mockResolvedValue([{accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}}]);
-  const card = (id: string) => ({id, person: "Maya", action: {kind: "draft_reply", sourceId: "ms1." + id, draft: null}});
+  const card = (id: string) => ({id, kind: "reply", obligations: [], person: "Maya", action: {kind: "draft_reply", sourceId: "ms1." + id, draft: null}});
   const decision = (item: string, state: string, over: object) => ({
     id: "t_" + item, status: "pending", sourceAgent: "gmail",
     mailReminder: {account: "A", connection: "grant-A", subject: "attention", item, state, stamp: "ms1." + item, source: null}, ...over,
@@ -380,12 +380,15 @@ it("derives All Mail and single mailbox Follow-ups from one read, excluding repl
   mocks.tasks.mockClear().mockResolvedValue({ tasks: [
     ...items, { id: "old", mailFollowup: { account: "B", connection: "grant-old" } },
     { id: "cross", mailFollowup: { account: "A", connection: "grant-B" } },
+    // What the owner put away on the Overview, so Follow-ups can put it away too.
+    ...["A", "B", "C"].map(account => ({ id: "decided-" + account, mailReminder: { account, connection: "grant-" + account } })),
+    { id: "groceries" },
   ] });
   const { result } = renderHook(() => usePrivateMailSession(), { wrapper: PrivateMailSessionProvider });
   await waitFor(() => expect(result.current?.allMailTasks).toBeDefined());
   const all = await result.current!.allMailTasks!;
   const selected = await result.current!.savedTasks!;
-  expect(all.tasks.map(row => row.id)).toEqual(["A", "B"]);
-  expect(selected.tasks.map(row => row.id)).toEqual(["A"]);
+  expect(all.tasks.map(row => row.id)).toEqual(["A", "B", "decided-A", "decided-B"]);
+  expect(selected.tasks.map(row => row.id)).toEqual(["A", "decided-A"]);
   expect(mocks.tasks).toHaveBeenCalledOnce();
 });

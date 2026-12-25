@@ -11,9 +11,10 @@ existing window keeps it across restarts and a verified reconnect to the same ac
 
 | State | Location | Written by | Lifetime |
 | --- | --- | --- | --- |
-| Message bodies, snippets, headers, attachments | Nowhere. Read into memory for one model call. | none | the call |
+| Message bodies, snippets, attachments | Nowhere. Read into memory for one model call, or for the receipt rules. | none | the call |
 | Scan checkpoint and Gmail `historyId` | Sealed object `projections/mail-sync-v1.bin` beside the pod commit log, one entry per mailbox | the pod, with each page it finishes | until the mailbox is disconnected, the owner or model changes, or the pod is erased |
 | Assessed-conversation ledger: a signature of the exact messages, the verified findings, an opaque sealed source id and a short verified quote | Same object | the pod | an open action never expires by age; a passing update shows for 14 days; a conversation with nothing open is forgotten oldest first only if the object nears its 24 MiB bound |
+| What the receipt rules read in each receipt email: shop, sender, subject, amount, time, order numbers and Gmail ids, never body text | Sealed object `projections/mail-receipts-v1.bin`, one entry per mailbox | the pod, as receipts are added up | until the mailbox is disconnected or the pod is erased. The next time receipts are added up, emails older than about 13 months are dropped, and all of it when the rules changed |
 | Tasks and Follow-ups obligations | Client-encrypted PKM domain `one_todos` (the canonical Tasks backbone) | the owner's unlocked app, on the owner's action | until the owner removes them |
 | Long-term facts from mail | The existing owner-confirmed `propose_pkm_fact` path | the owner | unchanged |
 
@@ -49,16 +50,23 @@ erasure closes its slot like the other projections. A disconnect removes only th
    then reads from the later of the saved position minus one day and the start of the mailbox's
    current recovery window. Any skipped interval is reported in `coverage.uncovered_gaps` with
    `from` and `to` in UTC epoch seconds. A finished recovery can still have partial coverage.
-6. **Rules first.** Automated mail that plain rules fully understand is settled without the model
+6. **Ask after the listing.** By default nothing is asked until Gmail has listed the whole window.
+   The same mail then goes to three requests made together, one each for what needs the owner,
+   reminders and updates (at most 400 messages; the rest waits and is counted as not read). Their
+   answers are checked and saved as one, and if one fails none is saved. New mail is read the same
+   way in groups. `MAIL_OVERVIEW_AI_REQUESTS=1` asks for all sections in one answer instead. Rules
+   do not answer for the model here. Steps 7 and 8 describe the batches used with
+   `MAIL_ONE_REQUEST_ENABLED=false`; quotes are verified the same way in both.
+7. **Rules first.** Automated mail that plain rules fully understand is settled without the model
    (`mail_rules.py`). Everything else goes to the model. The first scan never lists promotions, social
    and forums mail. Later changes can bring it in, and then it goes to the model only when it holds a
    word that may need the owner, a day still to come, or a language the rules cannot read.
-7. **Model use.** Conversations are packed into calls of at most 16 messages (the first message and
+8. **Model use.** Conversations are packed into calls of at most 16 messages (the first message and
    the newest seven of a long conversation). The model decides relevance, urgency, commitments and
    whether a request was really answered. Code verifies every quote against the message it names,
    builds the opaque source ids and decides what is saved. A finding that cannot be verified is
    assessed again after six hours, three times at most, until its conversation changes.
-8. **Closing Mail.** Answers that already came back are saved when the screen closes, within ten
+9. **Closing Mail.** Answers that already came back are saved when the screen closes, within ten
    seconds.
 
 ## Background updates and older history

@@ -808,6 +808,7 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
 
       const proposalView = render(
         <ChatAgentScheduleReview
+          requestId="chat-card-1"
           ownerId="owner-1"
           disabled={false}
           proposal={{

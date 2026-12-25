@@ -5,8 +5,8 @@ import { pkmMemoryRowLabels, type PkmMemoryCard } from "@/lib/pkm/pkm-memory-car
 
 /**
  * One memory as an iOS-style navigation row: a short name, the readable value
- * beneath it, and a chevron. Used by Recently learned, category browsing, and
- * search results so those three surfaces never drift apart.
+ * beneath it, and a chevron. Used by category browsing and
+ * search results so those surfaces never drift apart.
  *
  * Deliberately carries no metadata (source, timestamp, sharing state) and no
  * inline edit/forget controls — those live in the memory detail view. When a

@@ -71,6 +71,7 @@ import { DirectMessageVoiceRecorder } from "./direct-message-voice-recorder";
 import { DirectMessageVoicePlayer } from "./direct-message-voice-player";
 import { DirectMessageInboxRow } from "./direct-message-inbox-row";
 import { MessageMuteMenuItem } from "./message-mute-menu-item";
+import { MessageSafetyDialog, MessageSafetyMenuItems, type SafetyAction } from "@/components/direct-messages/message-safety-dialog";
 import { MessageInfoDialog } from "./message-info-dialog";
 import { DirectMessageForwardDialog } from "./direct-message-forward-dialog";
 import {
@@ -177,7 +178,7 @@ import styles from "./direct-messages-page.module.css";
 import { MessageDeliveryStatus } from "./message-delivery-status";
 import { connectionChoiceDetails } from "@/lib/direct-messages/connection-choice-details";
 import quietStyles from "./messages-quiet-action.module.css";
-import { DirectMessageSharedContent, MessageSearchText, directMessagePlainText } from "./direct-message-shared-content";
+import { DirectMessageSharedContent, MessageSearchText, directMessagePlainText, canEditDirectMessage } from "./direct-message-shared-content";
 import { messageSearchHasMatch } from "@/lib/direct-messages/message-search";
 import { DirectMessageSharedLedgerProvider } from "./direct-message-shared-ledger-context";
 import {
@@ -187,7 +188,6 @@ import {
 } from "./direct-message-share-request-dialogs";
 import { DirectMessageCardRequestDialog } from "./direct-message-card-request-dialog";
 import { copyToClipboard } from "@/lib/utils/clipboard";
-import { isWalletCardShare } from "@/lib/wallet/wallet-card-share";
 import { connectionMessagePreview as walletMessagePreview } from "@/lib/finance-sharing/message-preview";
 
 type ThreadState = {
@@ -668,7 +668,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const forwardBusy = useRef(false);
   const [editingMessage, setEditingMessage] = useState<DirectMessage | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
-  const [infoSelection, setInfoSelection] = useState<{ scope: object; opening: MessageMenuOpening } | null>(null);
+  const [messageDialogSelection, setMessageDialogSelection] = useState<{ scope: object; opening: MessageMenuOpening; action: "info" | SafetyAction } | null>(null);
   const [editingContent, setEditingContent] = useState("");
   const [editLimitError, setEditLimitError] = useState<string | null>(null);
   const [deleteRequest, setDeleteRequest] = useState<{
@@ -687,7 +687,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const messageMenuOpening = useRef<MessageMenuOpening | null>(null);
   const replyFocus = useRef<MessageMenuOpening | null>(null);
   const editFocus = useRef<{ opening: MessageMenuOpening; message: DirectMessage } | null>(null);
-  const infoFocus = useRef<{ opening: MessageMenuOpening; scope: object } | null>(null);
+  const messageDialogFocus = useRef<{ opening: MessageMenuOpening; scope: object } | null>(null);
   const forwardFocus = useRef<{ opening: MessageMenuOpening; message: DirectMessage; ownerId: string; selection: string; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
   const inboxLoadGeneration = useRef(0);
   const successfulInboxOwner = useRef<string | null>(null);
@@ -707,7 +707,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     messageMenuOpening.current = null;
     replyFocus.current = null;
     editFocus.current = null;
-    infoFocus.current = null;
+    messageDialogFocus.current = null;
     forwardFocus.current = null;
   }, []);
   const pageRef = useRef<HTMLElement | null>(null);
@@ -741,10 +741,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const messageSearchOpen = readScope !== null && messageSearchScope === readScope;
   const setMessageSearchOpen = useCallback((open: boolean) => setMessageSearchScope(open ? readScope : null), [readScope]);
   const isCurrentRead = readScope !== null && settledReadScopes.includes(readScope);
-  const infoScope = useMemo(() => ({ readScope, userId, lane, admitted: isCurrentRead, loadingThread, resolvingSelection,
+  const messageDialogScope = useMemo(() => ({ readScope, userId, lane, admitted: isCurrentRead, loadingThread, resolvingSelection,
     key: vault?.vaultKey, token: vault?.vaultOwnerToken, unlocked: vault?.isVaultUnlocked }),
   [readScope, userId, lane, isCurrentRead, loadingThread, resolvingSelection, vault?.vaultKey, vault?.vaultOwnerToken, vault?.isVaultUnlocked]);
-  const currentInfoScope = useRef(infoScope); currentInfoScope.current = infoScope;
+  const currentMessageDialogScope = useRef(messageDialogScope); currentMessageDialogScope.current = messageDialogScope;
   // Reuse the owner-bound read admission for main's loading/status UI. A
   // second route-only completion key could re-admit another owner's thread.
   const pendingSelection = resolvingSelection || loadingThread || (selectedRouteKey !== null && !isCurrentRead && !threadError);
@@ -865,7 +865,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setForwardRequest(null);
     forwardBusy.current = false;
     setEditingMessage(null);
-    setInfoSelection(null);
+    setMessageDialogSelection(null);
     setEditingContent("");
     setEditLimitError(null);
     setDeleteRequest(null);
@@ -997,10 +997,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [atBottom, setAtBottom] = useState(true);
   const [readRevision, setReadRevision] = useState(0);
   const blockingLayer = Boolean(useVoiceSurfaceMetadata()?.interactionLayer?.blocksUnderlyingActions);
-  const infoMessage = infoSelection?.scope === infoScope && isCurrentRead && !pendingSelection && lane === "people" && !blockingLayer &&
-    infoSelection.opening.generation === operationGeneration.current
-    ? messages.find(message => message.id === infoSelection.opening.messageId &&
-      message.conversationId === activeConversationId && !message.deletedForEveryoneAt) : undefined;
+  const selectedDialogMessage = messageDialogSelection?.scope === messageDialogScope && isCurrentRead && !pendingSelection && lane === "people" && !blockingLayer &&
+    messageDialogSelection.opening.generation === operationGeneration.current
+    ? messages.find(message => message.id === messageDialogSelection.opening.messageId &&
+      message.conversationId === activeConversationId && message.conversationId === messageDialogSelection.opening.conversationId &&
+      !message.deletedForEveryoneAt && (messageDialogSelection.action === "info" || !message.senderIsViewer)) : undefined;
   const copyAdmission = useRef(false);
   copyAdmission.current = isCurrentRead && !pendingSelection && !blockingLayer;
   const messageLongPress = useLongPress(
@@ -2175,8 +2176,16 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       "image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "audio/wav",
       "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain",
     ];
-    if (!allowed.includes(file.type) || !file.size || file.size > 5 * 1024 * 1024) {
-      morphyToast.error("Choose a photo, MP4 or WebM video, voice recording, PDF, Word, or text file up to 5 MB.");
+    if (file.size > 5 * 1024 * 1024) {
+      morphyToast.error("File exceeds the 5 MB limit. Choose a smaller file.");
+      return;
+    }
+    if (!file.size) {
+      morphyToast.error("This file is empty. Choose a file up to 5 MB.");
+      return;
+    }
+    if (!allowed.includes(file.type)) {
+      morphyToast.error("Unsupported file type.");
       return;
     }
     attachmentDrafts.current.set(draftScope, file);
@@ -2625,10 +2634,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   };
 
   const startEditing = (message: DirectMessage) => {
+    const latest = messagesRef.current.find(item => item.id === message.id && item.conversationId === message.conversationId);
+    if (!latest || !canEditDirectMessage(latest)) return;
     const opening = messageMenuOpening.current;
     if (!opening || opening.generation !== operationGeneration.current ||
         opening.messageId !== message.id || opening.conversationId !== message.conversationId) return;
-    editFocus.current = { opening, message };
+    editFocus.current = { opening, message: latest };
     setOpenMessageMenu(null);
     setActiveMessageActions(null);
   };
@@ -2641,6 +2652,16 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     forwardFocus.current = { opening, message, ownerId: userId, selection: routeSelection, principal };
     setOpenMessageMenu(null);
     setActiveMessageActions(null);
+  };
+
+  const restoreMessageFocus = (event: Event) => {
+    event.preventDefault();
+    const focus = messageDialogFocus.current;
+    messageDialogFocus.current = null;
+    const opening = focus?.opening;
+    if (!focus || focus.scope !== currentMessageDialogScope.current || !opening || opening.generation !== operationGeneration.current || !readAdmission.current.admitted ||
+        readAdmission.current.lane !== "people" || currentThread.current.conversation?.id !== opening.conversationId) return;
+    messageListRef.current?.querySelector<HTMLElement>(`[data-chat-message="${CSS.escape(opening.messageId)}"] button[aria-label="Message options"]`)?.focus();
   };
 
   const openMessageActions = (message: DirectMessage) => {
@@ -2660,8 +2681,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   };
 
   const saveEdit = () => {
-    if (savingEdit || !user || !isCurrentRead || !editingMessage || editingMessage.conversationId !== activeConversationId || !editingContent.trim()) return;
-    if (editingContent.trim() === editingMessage.content.trim()) return;
+    const trimmedEdit = editingContent.trim();
+    if (savingEdit || !user || !isCurrentRead || !editingMessage || editingMessage.conversationId !== activeConversationId || !trimmedEdit) return;
+    const latest = messagesRef.current.find(message => message.id === editingMessage.id && message.conversationId === editingMessage.conversationId);
+    if (!latest || !canEditDirectMessage(latest) || !canEditDirectMessage({ ...editingMessage, content: trimmedEdit })) return;
+    if (trimmedEdit === editingMessage.content.trim()) return;
     if (editingContent.length > DIRECT_MESSAGE_MAX_LENGTH) { setEditLimitError(MESSAGE_LIMIT_FEEDBACK); return; }
     const message = editingMessage;
     const content = editingContent;
@@ -3155,7 +3179,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         aria-label="Pinned chat"
                       />
                     ) : null}
-                    {conversation.favorite ? <Star weight="fill" className="h-3 w-3 text-muted-foreground" aria-label="Favorite chat" /> : null}
                     {conversation.muted ? (
                       <BellOff
                         className="h-3 w-3 text-muted-foreground"
@@ -3450,6 +3473,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   const opening = messageMenuOpening.current?.messageId === message.id &&
                     messageMenuOpening.current.conversationId === message.conversationId
                       ? messageMenuOpening.current : null;
+                  const openMessageDialog = (action: "info" | SafetyAction) => {
+                    if (!opening || opening !== messageMenuOpening.current || opening.generation !== operationGeneration.current ||
+                        !isCurrentRead || pendingSelection || blockingLayer) return;
+                    messageDialogFocus.current = { opening, scope: messageDialogScope };
+                    setMessageDialogSelection({ scope: messageDialogScope, opening, action });
+                    setOpenMessageMenu(null);
+                  };
                   const isSwipingMessage = messageSwipeReply.state.messageId === message.id;
                   const swipeOffsetX = isSwipingMessage ? messageSwipeReply.state.offsetX : 0;
                   const swipeReleasing = isSwipingMessage && messageSwipeReply.state.releasing;
@@ -3709,7 +3739,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         event.preventDefault();
                                         return;
                                       }
-                                      if (infoFocus.current?.opening === opening) {
+                                      if (messageDialogFocus.current?.opening === opening) {
                                         event.preventDefault();
                                         return;
                                       }
@@ -3786,19 +3816,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         {bookmarks.pinnedMessageId === message.id ? "Unpin" : "Pin"}
                                       </DropdownMenuItem>
                                     ) : null}
-                                    {message.senderIsViewer && !message.deletedForEveryoneAt && !isWalletCardShare(message.content) ? (
+                                    {canEditDirectMessage(message) ? (
                                       <DropdownMenuItem onSelect={() => startEditing(message)}>
                                         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                                         Edit
                                       </DropdownMenuItem>
                                     ) : null}
-                                    {!message.deletedForEveryoneAt ? <DropdownMenuItem className="min-h-11" onSelect={() => {
-                                      if (!opening || opening !== messageMenuOpening.current || opening.generation !== operationGeneration.current ||
-                                          !isCurrentRead || pendingSelection || blockingLayer) return;
-                                      infoFocus.current = { opening, scope: infoScope };
-                                      setInfoSelection({ scope: infoScope, opening });
-                                      setOpenMessageMenu(null);
-                                    }}><Info className="h-3.5 w-3.5" aria-hidden="true" />Message info</DropdownMenuItem> : null}
+                                    {!message.deletedForEveryoneAt ? <DropdownMenuItem className="min-h-11" onSelect={() => openMessageDialog("info")}>
+                                      <Info className="h-3.5 w-3.5" aria-hidden="true" />Message info
+                                    </DropdownMenuItem> : null}
+                                    {!message.senderIsViewer && !message.deletedForEveryoneAt && user && userId && isCurrentRead && !pendingSelection && !blockingLayer
+                                      ? <MessageSafetyMenuItems onSelect={openMessageDialog} /> : null}
                                     <DropdownMenuItem
                                       variant="destructive"
                                       onSelect={() => {
@@ -3896,7 +3924,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       onChange={(event) => { chooseAttachment(event.target.files?.[0]); event.target.value = ""; }} />
                     {hasRouteSelection && isCurrentRead && !thread.canSend && messages.length > 0 ? (
                       <div className={styles.readOnlyNotice} role="status">
-                        {thread.disconnectedNotice || "You are no longer connected."}
+                        {thread.disconnectedNotice || "Messaging is unavailable for this conversation."}
                       </div>
                     ) : null}
                     {replyingTo ? (
@@ -4091,18 +4119,19 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     {draft && persistedDraft.status ? <span className="sr-only" role="status">{persistedDraft.status}</span> : null}
                   </form>
                   </AgentDockPortal> : null}
-              <MessageInfoDialog open={Boolean(infoMessage)} onOpenChange={open => { if (!open) setInfoSelection(null); }}
-                sentAt={infoMessage?.createdAt} editedAt={infoMessage?.editedAt}
-                receipt={infoMessage?.senderIsViewer ? { kind: "people", delivered: Boolean(infoMessage.deliveredAt), deliveredAt: infoMessage.deliveryAcknowledgedAt, readAt: infoMessage.readAt } : undefined}
-                onCloseAutoFocus={event => {
-                  event.preventDefault();
-                  const focus = infoFocus.current;
-                  infoFocus.current = null;
-                  const opening = focus?.opening;
-                  if (!focus || focus.scope !== currentInfoScope.current || !opening || opening.generation !== operationGeneration.current || !readAdmission.current.admitted ||
-                      readAdmission.current.lane !== "people" || currentThread.current.conversation?.id !== opening.conversationId) return;
-                  messageListRef.current?.querySelector<HTMLElement>(`[data-chat-message="${CSS.escape(opening.messageId)}"] button[aria-label="Message options"]`)?.focus();
-                }} />
+              <MessageInfoDialog open={Boolean(selectedDialogMessage && messageDialogSelection?.action === "info")} onOpenChange={open => { if (!open) setMessageDialogSelection(null); }}
+                sentAt={selectedDialogMessage?.createdAt} editedAt={selectedDialogMessage?.editedAt}
+                receipt={selectedDialogMessage?.senderIsViewer ? { kind: "people", delivered: Boolean(selectedDialogMessage.deliveredAt), deliveredAt: selectedDialogMessage.deliveryAcknowledgedAt, readAt: selectedDialogMessage.readAt } : undefined}
+                onCloseAutoFocus={restoreMessageFocus} />
+              {selectedDialogMessage && messageDialogSelection && messageDialogSelection.action !== "info" && user && userId ? (
+                <MessageSafetyDialog key={messageDialogSelection.opening.sequence} kind="direct" ownerId={userId}
+                  threadId={selectedDialogMessage.conversationId} messageId={selectedDialogMessage.id} action={messageDialogSelection.action}
+                  getToken={() => user.getIdToken()} onClose={() => setMessageDialogSelection(null)} onCloseAutoFocus={restoreMessageFocus}
+                  onBlocked={() => {
+                    setThread(current => ({ ...current, canSend: false, disconnectedNotice: "You blocked this person." }));
+                    void loadThread({ preserveMessages: true });
+                  }} />
+              ) : null}
               <Dialog modal open={Boolean(editingMessage)} onOpenChange={(open) => {
                 if (!open && !savingEdit) { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }
               }}>
@@ -4138,13 +4167,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         saveEdit();
                       }
                     }} />
-                  <p id="message-edit-length-feedback" className={editLimitError || editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH ? "m-0 text-xs text-destructive" : editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH * 0.9 ? "m-0 text-xs text-muted-foreground" : "sr-only"} role={editLimitError || editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH ? "status" : undefined} aria-live="polite">
-                    {editLimitError ?? messageLengthLabel(editingContent.length)}
-                  </p>
-                  <div className={styles.messageEditActions}>
-                    <Button disabled={savingEdit} onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }}>Cancel</Button>
-                    <Button variant="blue-gradient" disabled={savingEdit || !editingContent.trim() || editingContent.trim() === (editingMessage?.content ?? "").trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH} onClick={saveEdit}>{savingEdit ? "Saving…" : "Save"}</Button>
-                  </div>
+                  {(() => {
+                    const trimmedEdit = editingContent.trim();
+                    const editingDisallowed = Boolean(
+                      editingMessage &&
+                      trimmedEdit &&
+                      !canEditDirectMessage({ ...editingMessage, content: trimmedEdit }),
+                    );
+                    const feedbackText = editingDisallowed
+                      ? "Documents and shared request cards cannot be edited in Messages."
+                      : editLimitError ?? messageLengthLabel(editingContent.length);
+                    const showAlert = Boolean(editingDisallowed || editLimitError || editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH);
+                    return <>
+                      <p id="message-edit-length-feedback" className={showAlert ? "m-0 text-xs text-destructive" : editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH * 0.9 ? "m-0 text-xs text-muted-foreground" : "sr-only"} role={showAlert ? "status" : undefined} aria-live="polite">
+                        {feedbackText}
+                      </p>
+                      <div className={styles.messageEditActions}>
+                        <Button disabled={savingEdit} onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }}>Cancel</Button>
+                        <Button variant="blue-gradient" disabled={savingEdit || !trimmedEdit || trimmedEdit === (editingMessage?.content ?? "").trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH || editingDisallowed} onClick={saveEdit}>{savingEdit ? "Saving…" : "Save"}</Button>
+                      </div>
+                    </>;
+                  })()}
                   </div>
                 </DialogContent>
               </Dialog>

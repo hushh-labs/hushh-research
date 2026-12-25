@@ -462,7 +462,7 @@ describe("named Circle flows", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
     fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     const choice = await screen.findByRole("button", { name: "Add Asha Meena" });
-    expect(choice).toHaveAccessibleDescription(/^Connected .+ · Connected from your contacts$/);
+    expect(choice).toHaveAccessibleDescription(/Connected .*Oct 30, 2026.*Connected from your contacts/);
     expect(screen.getByRole("img", { name: "Connected from your contacts" })).toBeInTheDocument();
     expect(screen.getByText("Connected from your contacts", { exact: false })).toHaveClass("sr-only");
     fireEvent.click(choice);
@@ -811,6 +811,21 @@ describe("named Circle flows", () => {
     },
   );
 
+  it("shows the remaining capacity and bounds selection to that number", async () => {
+    const props = detailProps(vi.fn(async () => circle("family", "Family")));
+    props.onLoadEligibleConnections = vi.fn(async () => ({
+      eligibleConnections: [
+        { connectionId: "c-one", userId: "one", displayName: "Asha" },
+        { connectionId: "c-two", userId: "two", displayName: "Jordan" },
+      ], pendingInvites: [], remainingCapacity: 1,
+    }));
+    render(<CircleDetailFlow circleId="family" {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add people" }));
+    expect(await screen.findByText("You can add up to 1 person at a time.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Select Asha" }));
+    expect(screen.getByRole("button", { name: "Select Jordan" })).toBeDisabled();
+  });
+
   it("distinguishes sanitized names with relationship context and submits the selected identity", async () => {
     const props = detailProps(vi.fn(async () => circle("family", "Family")));
     props.onLoadEligibleConnections = vi.fn(async () => ({
@@ -824,15 +839,14 @@ describe("named Circle flows", () => {
     await openCirclePeoplePicker();
     const choices = await screen.findAllByRole("checkbox", { name: "Add Hussh member to Family" });
     expect(choices).toHaveLength(3);
-    expect(choices[0]).toHaveAccessibleDescription(/^Connected /);
-    expect(choices[1]).toHaveAccessibleDescription(/^Connected /);
-    const description = (choice: HTMLElement) => document.getElementById(choice.getAttribute("aria-describedby")!)!.textContent!;
-    const selectedDescription = description(choices[1]);
-    expect(description(choices[0])).not.toBe(selectedDescription);
+    const selected = screen.getByRole("checkbox", { name: "Add Hussh member to Family", description: /Connected .*Oct 19, 2026/ });
+    const selectedDescription = document.getElementById(selected.getAttribute("aria-describedby")!)!.textContent!;
+    expect(screen.getByText(/Connected .*Oct 18, 2026/)).toBeVisible();
+    expect(screen.getByText(/Connected .*Oct 19, 2026/)).toBeVisible();
     expect(choices[2]).toHaveAccessibleDescription("Connection details unavailable");
     expect(choices[0].getAttribute("aria-describedby")).not.toBe(choices[1].getAttribute("aria-describedby"));
     expect(screen.queryByText(/one@example|two@example|\*\*\*1234/)).toBeNull();
-    fireEvent.click(choices[1]);
+    fireEvent.click(selected);
     fireEvent.click(screen.getByRole("tab", { name: "Selected (1)" }));
     expect(screen.getByRole("checkbox", { name: "Add Hussh member to Family" })).toHaveAccessibleDescription(selectedDescription);
     fireEvent.click(screen.getByRole("button", { name: "Add people", exact: true }));
@@ -3275,6 +3289,31 @@ describe("named Circle flows", () => {
     ).toBeNull();
   });
 
+  it("hides rename controls for an SMS Circle owner", async () => {
+    const smsCircle = {
+      ...circle("circle-sms-rename", "SMS Circle"),
+      systemKind: "sms" as const,
+      isSystem: true,
+      viewerCapabilities: {
+        canInviteMembers: true,
+        canViewInviteCode: false,
+        canRotateInviteCode: false,
+        canManageCircle: true,
+        canModerateInvites: true,
+      },
+    };
+    render(
+      <CircleDetailFlow
+        circleId="circle-sms-rename"
+        {...detailProps(vi.fn(async () => smsCircle))}
+      />,
+    );
+
+    expect(await screen.findByText("SMS Circle")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByText("Rename Circle")).toBeNull();
+  });
+
   it("still offers an ordinary Circle's owner the delete door", async () => {
     render(
       <CircleDetailFlow
@@ -3286,6 +3325,7 @@ describe("named Circle flows", () => {
     expect(
       await screen.findByRole("button", { name: /Delete circle/i }),
     ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Leave circle/i })).toBeNull();
   });
 });

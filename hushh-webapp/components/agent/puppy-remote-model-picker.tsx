@@ -7,11 +7,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@hushh/morphy/ui/morphy";
 import { usePuppyCatalog, type PuppyCatalog } from "@/lib/agent/use-puppy-catalog";
 import { cn } from "@/lib/utils";
-import { CHAT_MODEL_PICKER_CLASSNAME } from "@/components/agent/chat-message-styles";
-import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { focusModelSearch, matchesModel, MODEL_SEARCH_MIN, ModelSearchField, noModelMatch } from "@/components/agent/model-search-field";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 
-type Scope = "chat" | "global";
+export type ModelScope = "chat" | "global";
 export type PuppyMachineState = "live" | "quiet" | "unavailable";
 
 const STATE_DOT: Record<PuppyMachineState, string> = {
@@ -20,7 +19,7 @@ const STATE_DOT: Record<PuppyMachineState, string> = {
   unavailable: "bg-muted-foreground/40",
 };
 
-function stateSentence(state: PuppyMachineState, machine: string): string {
+export function machineStateSentence(state: PuppyMachineState, machine: string): string {
   const Machine = machine.charAt(0).toUpperCase() + machine.slice(1);
   if (state === "live") return `${Machine} is online.`;
   if (state === "quiet") return `${Machine} hasn't checked in recently. Open Puppy on it to reconnect.`;
@@ -28,18 +27,18 @@ function stateSentence(state: PuppyMachineState, machine: string): string {
 }
 
 /** Use a model for this chat, or make it the machine's default. */
-function ModelScopeDialog({ choice, hasTurns, pending, onCancel, onConfirm }: {
+export function ModelScopeDialog({ choice, hasTurns, pending, onCancel, onConfirm }: {
   choice: string | null;
   hasTurns: boolean;
   pending: boolean;
   onCancel: () => void;
-  onConfirm: (scope: Scope) => void;
+  onConfirm: (scope: ModelScope) => void;
 }) {
-  const [scope, setScope] = useState<Scope>("chat");
+  const [scope, setScope] = useState<ModelScope>("chat");
   useEffect(() => { if (choice) setScope("chat"); }, [choice]);
   return (
     <Dialog modal open={Boolean(choice)} onOpenChange={(value) => { if (!value) onCancel(); }}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent data-puppy-model-scope className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Use {choice}?</DialogTitle>
           <DialogDescription>Pick where this model applies. An answer already running keeps its model.</DialogDescription>
@@ -72,6 +71,8 @@ function ModelList({ catalog, selected, loading, locked, machine, onPick }: {
   machine: string;
   onPick: (model: string) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const list = useRef<HTMLDivElement>(null);
   if (!catalog?.models.length) {
     return loading ? (
       <p className="flex min-h-10 items-center gap-2 px-2 text-xs text-muted-foreground" role="status">
@@ -79,18 +80,35 @@ function ModelList({ catalog, selected, loading, locked, machine, onPick }: {
       </p>
     ) : null;
   }
+  const searchable = catalog.models.length >= MODEL_SEARCH_MIN;
+  const shown = searchable ? catalog.models.filter(({ id }) => matchesModel(query, id)) : catalog.models;
+  const first = () => list.current?.querySelector<HTMLButtonElement>("[data-model]:enabled");
   return (
-    <div className="max-h-60 overflow-y-auto" aria-busy={loading || undefined}>
+    <>
+    {searchable ? <ModelSearchField value={query} onChange={setQuery} className="rounded-xl"
+      onEnterList={() => first()?.focus()} onPickFirst={() => first()?.click()} /> : null}
+    <div ref={list} className="max-h-60 overflow-y-auto" aria-busy={loading || undefined}
+      onKeyDown={(event) => {
+        const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+        if (!step) return;
+        const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-model]:enabled"));
+        const at = rows.indexOf(event.target as HTMLButtonElement);
+        if (at < 0) return;
+        event.preventDefault();
+        rows[(at + step + rows.length) % rows.length]?.focus();
+      }}>
       {locked ? <p className="px-2 pb-1 text-xs text-muted-foreground">You can switch models after this answer.</p> : null}
-      {catalog.models.map(({ id }) => (
-        <button key={id} type="button" aria-current={selected === id ? "true" : undefined} disabled={locked}
+      {shown.map(({ id }) => (
+        <button key={id} type="button" data-model aria-current={selected === id ? "true" : undefined} disabled={locked}
           className="flex min-h-10 w-full items-center gap-2 rounded-xl px-2 text-left text-sm hover:bg-muted disabled:opacity-60 disabled:hover:bg-transparent"
           onClick={() => onPick(id)}>
           <span className="min-w-0 flex-1 truncate">{id}</span>
           {selected === id ? <Check className="size-4 shrink-0 text-[color:var(--app-accent)]" aria-label="Current" /> : null}
         </button>
       ))}
+      {shown.length ? null : noModelMatch}
     </div>
+    </>
   );
 }
 
@@ -123,7 +141,7 @@ function ModelSection({ error, connectionMessage, onRetry, ...list }: Parameters
  */
 export function PuppyRemoteModelPicker({
   hushhId, deviceId, vaultOwnerToken, chatModel, busy, hasTurns, onChatModel, onGlobalModel,
-  inline = false, active = true, machineState = "unavailable", machine = "your computer", lastKnownModel = null, footer, memoryPhrase, onOpenChange,
+  active = true, machineState = "unavailable", machine = "your computer", lastKnownModel = null, footer, memoryPhrase, onOpenChange,
 }: {
   hushhId: string | null;
   deviceId: string | null;
@@ -133,7 +151,6 @@ export function PuppyRemoteModelPicker({
   hasTurns: boolean;
   onChatModel: (model: string, catalogVersion: string) => void;
   onGlobalModel: (previousDefault: string, catalog: PuppyCatalog) => void;
-  inline?: boolean;
   active?: boolean;
   machineState?: PuppyMachineState;
   machine?: string;
@@ -159,7 +176,7 @@ export function PuppyRemoteModelPicker({
   }, [active]);
   useEffect(() => { if (active && open) void load(); }, [active, open, load]);
 
-  function confirm(scope: Scope) {
+  function confirm(scope: ModelScope) {
     const model = choice;
     setChoice(null);
     if (!active || !model || !catalog || !catalog.models.some(({ id }) => id === model)) return;
@@ -193,19 +210,13 @@ export function PuppyRemoteModelPicker({
         {/* Enabled whenever the agent is known: the memory grant inside is the
             agent's, so it must stay reachable mid-answer and with no device. */}
         <PopoverTrigger asChild>
-          {inline ? (
-            <button {...trigger} className={cn(CHAT_MODEL_PICKER_CLASSNAME, "inline-flex items-center justify-center touch-manipulation")}>
-              <MaterialRipple variant="none" effect="fade" disableHover disabled={trigger.disabled} />
-              {label}
-            </button>
-          ) : (
-            <ShellActionSurface {...trigger} variant="pill" wrapperClassName="min-w-0 max-w-full" contentClassName="justify-start"
-              className="h-11 min-w-0 max-w-full px-3 text-xs font-normal sm:px-3 sm:text-sm">
-              {label}
-            </ShellActionSurface>
-          )}
+          <ShellActionSurface {...trigger} variant="pill" wrapperClassName="min-w-0 max-w-full" contentClassName="justify-start"
+            className="h-11 min-w-0 max-w-full px-3 text-xs font-normal sm:px-3 sm:text-sm">
+            {label}
+          </ShellActionSurface>
         </PopoverTrigger>
         <PopoverContent data-puppy-model-menu align="start" className="max-h-[var(--radix-popover-content-available-height)] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain p-2" aria-label="Available local models"
+          onOpenAutoFocus={(event) => { focusModelSearch(event, event.currentTarget as HTMLElement | null); }}
           onCloseAutoFocus={(event) => {
             const picked = choiceAfterClose.current;
             if (!active || !picked) return;
@@ -215,7 +226,7 @@ export function PuppyRemoteModelPicker({
           }}>
           <div className="flex items-start gap-2 px-2 pb-2 pt-1">
             <Laptop className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <p className="text-xs leading-5 text-muted-foreground">{stateSentence(machineState, machine)}</p>
+            <p className="text-xs leading-5 text-muted-foreground">{machineStateSentence(machineState, machine)}</p>
           </div>
           {deviceId && vaultOwnerToken ? (
             <ModelSection catalog={catalog} selected={selected} loading={loading} locked={busy} machine={machine}

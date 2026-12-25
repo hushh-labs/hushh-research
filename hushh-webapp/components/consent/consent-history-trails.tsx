@@ -151,10 +151,18 @@ export function formatConsentHistoryStatus(status?: string | null) {
     accepted: "Allowed",
     pod_access_allowed: "System check",
     pod_access_denied: "Blocked",
+    memory_deleted: "Deleted",
+    reply_stopped: "Stopped",
+    device_removed: "Removed",
   };
   if (labels[normalized]) return labels[normalized];
   const spaced = normalized.replaceAll("_", " ");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+/** The owner's receipts for deleted memory, a stopped reply or a device's removed access. */
+export function isOwnerReceiptEntry(entry: ConsentCenterEntry) {
+  return entry.metadata?.audit_kind === "owner_receipt";
 }
 
 function eventTimeMs(value?: string | number | null) {

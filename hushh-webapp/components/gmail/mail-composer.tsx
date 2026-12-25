@@ -1,0 +1,753 @@
+"use client";
+
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+
+import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
+import { Sparkle, Trash2 } from "@/components/icons";
+import { useAuth } from "@/hooks/use-auth";
+import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
+import { chosenFiles, formatBytes, typeLabel } from "@/lib/mail/mail-attachments";
+import { draftAge } from "@/lib/mail/mail-card-record";
+import type { FollowupMailbox, MailFollowup } from "@/lib/mail/mail-followup-model";
+import { deleteMailDraft, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
+import { sendReviewedMail } from "@/lib/mail/mail-send-now";
+import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
+import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import { MailFollowupsService, type DraftObligation, type DraftProgress, type DraftWriting, type SmartReply } from "@/lib/services/mail-followups-service";
+import { areScheduledTasksAvailable, PodScheduledTasksClient } from "@/lib/services/pod-scheduled-tasks";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { useVault } from "@/lib/vault/vault-context";
+import { localInput, whenLabel } from "./mail-brief-menu";
+import styles from "./mail-composer.module.css";
+import { MailDraftAttachments } from "./mail-draft-attachments";
+import { MailDraftRecipients, parseAddresses } from "./mail-draft-recipients";
+import { draftStageLine } from "./mail-draft-wait";
+import { MailSmartReplies } from "./mail-smart-replies";
+import mailStyles from "./mail-workspace.module.css";
+
+/** Where a reply that was asked for on a card is kept, and what its card does once it went out. */
+export type MailReplyCard = {
+  /** The draft already kept on the card. It opens as it was left. */
+  draft?: Draft;
+  /** Something about this card the owner should read before sending. */
+  note?: string;
+  /** Why nothing can be sent from this card now. The words can still be kept. */
+  blocked?: string;
+  /** The owner may send this and still wait for an answer. */
+  canWait?: boolean;
+  /** Looks for their answer first. True ends this reply: there is nothing left to ask. */
+  check?: (signal: AbortSignal) => Promise<boolean>;
+  keep: (draft: Draft, signal: AbortSignal) => Promise<unknown>;
+  /** Deletes the draft kept on the card. The card stays. */
+  remove?: () => Promise<unknown>;
+  /** False keeps the send on record, so pressing Send again finds that email and never repeats it. */
+  sent: (draft: Draft, sent: { source: string | null; at: string; keepOpen: boolean }) => Promise<boolean>;
+  /** How this card sends later, and the time already chosen on it. False when it cannot. */
+  schedule?: false | { at?: string; send: (draft: Draft, when: Date, signal: AbortSignal) => Promise<string> };
+};
+export type MailComposerRequest =
+  | { kind: "new"; box: FollowupMailbox }
+  | {
+      kind: "reply"; box: FollowupMailbox; source: string; subject: string; to: string | null;
+      /** The owner asked for this reply to be written, so writing starts at once. Otherwise it opens empty. */
+      ask?: { expectation: string; obligations?: DraftObligation[]; writing?: DraftWriting };
+      card?: MailReplyCard;
+      /** What gets focus back when this closes, if a dialog between it and this window has already gone. */
+      opener?: HTMLElement | (() => HTMLElement | null | undefined);
+    }
+  | {
+      kind: "draft"; box: FollowupMailbox; source: string; subject: string;
+      /** The owner pressed Delete in a list: the question is there as soon as the draft can be seen. */
+      remove?: boolean;
+      /** What gets focus back when this closes. The draft may have left its list by then. */
+      opener?: () => HTMLElement | null | undefined;
+    };
+/** What the owner has to answer before anything else can happen here. */
+type Question = { about: "leave" | "delete" } | { about: "changed"; doing: Doing };
+type Doing = "send" | "save" | "delete";
+type MailComposerProps = {
+  request: MailComposerRequest | null;
+  boxes: readonly FollowupMailbox[];
+  onClose: () => void;
+  /** A draft was saved, sent, or found gone, so lists of drafts are out of date. */
+  onDrafts?: () => void;
+};
+type Draft = NonNullable<MailFollowup["draft"]>;
+type Words = { subject: string; body: string };
+
+const OVER_GMAIL: Record<Doing, string> = { save: "Save mine", send: "Confirm and send", delete: "Delete it anyway" };
+/** A second press this soon after the question belongs to the first press, not to the answer. */
+const SAME_PRESS_MS = 600;
+const PLAINER = "Your changes remove this draft’s formatting.";
+const ARRIVED = Symbol("arrived");
+const WRITE_FAILED = "One could not write this. Your own words are unchanged. Try again.";
+const codeOf = (cause: unknown) => (cause as { code?: unknown } | null)?.code;
+const messageOf = (cause: unknown, fallback: string) => (cause instanceof Error && cause.message ? cause.message : fallback);
+
+/** Rendered inside the window, so it runs when the window is really there and has taken focus itself. */
+function FocusField({ field }: { field: RefObject<HTMLElement | null> }) {
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => field.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [field]);
+  return null;
+}
+
+/** The one window for a new email, a reply and a draft. Every request starts with its own message. */
+export function MailComposer({ request, ...rest }: MailComposerProps): ReactNode {
+  const [shown, setShown] = useState({ request, count: 0 });
+  // Kept while the window closes, and replaced by the next request.
+  if (request && request !== shown.request) setShown({ request, count: shown.count + 1 });
+  return shown.request ? <Composer key={shown.count} {...rest} request={shown.request} open={Boolean(request)} /> : null;
+}
+
+function Composer({ request, boxes, open, onClose, onDrafts }: MailComposerProps & { request: MailComposerRequest; open: boolean }) {
+  const reply = request.kind === "reply" ? request : null;
+  const saved = request.kind === "draft" ? request : null;
+  const card = reply?.card;
+  const schedule = card?.schedule;
+  const { user, userId } = useAuth();
+  const { vaultOwnerToken } = useVault();
+  const [epoch] = useState(snapshotVaultSessionEpoch);
+  const id = useId();
+
+  const [box, setBox] = useState(request.box);
+  // A message the owner sent names the owner as its sender: who it goes to is then read from the email.
+  const [to, setTo] = useState(card?.draft ? card.draft.to : reply?.to && reply.to.toLowerCase() !== request.box.address.toLowerCase() ? reply.to : "");
+  const [words, setWords] = useState<Words>(card?.draft ? { subject: card.draft.subject, body: card.draft.body } : { subject: reply ? replySubject(reply.subject) : saved?.subject ?? "", body: "" });
+  const [extra, setExtra] = useState<Pick<Draft, "cc" | "bcc" | "replyAll" | "attachments">>(card?.draft ? pickExtra(card.draft) : {});
+  /** The email can ask the owner to take over, or to pass it on: the reply is then for that person. */
+  const [goes, setGoes] = useState<Pick<Draft, "handOver" | "delegate">>({ handOver: card?.draft?.handOver, delegate: card?.draft?.delegate });
+  const [replyAllCc, setReplyAllCc] = useState<string[]>([]);
+  const [unfinished, setUnfinished] = useState(false);
+  const [attaching, setAttaching] = useState(false);
+  const [toLeft, setToLeft] = useState(false);
+
+  /** The draft as it is in Gmail, once it was read. */
+  const [kept, setKept] = useState<SavedDraft | null>(null);
+  const [tried, setTried] = useState<string[]>([]);
+  const [warned, setWarned] = useState(false);
+  const [reading, setReading] = useState(Boolean(saved || (reply && !reply.ask && !card?.draft)));
+  const [readAgain, setReadAgain] = useState(0);
+  const [canSendLater, setCanSendLater] = useState(false);
+  const [sendAt, setSendAt] = useState((schedule && schedule.at) || "");
+  const [keepOpen, setKeepOpen] = useState(false);
+  const [busy, setBusy] = useState<Doing | null>(null);
+  const [asked, setAsked] = useState("");
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [error, setError] = useState("");
+  const [gone, setGone] = useState(false);
+
+  const [asking, setAsking] = useState(false);
+  const [wish, setWish] = useState("");
+  const [writing, setWriting] = useState<DraftProgress | true | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [written, setWritten] = useState<{ before: Words; after: Words; notes: string[]; suggestions: readonly SmartReply[] } | null>(null);
+
+  /** What was pressed to open this. The shared dialog cannot return to it by itself, as it is not its trigger. */
+  const [opener] = useState(() => ({ from: reply?.opener ?? saved?.opener ?? document.activeElement }));
+  const firstField = useRef<HTMLInputElement>(null);
+  const bodyField = useRef<HTMLTextAreaElement>(null);
+  const wishField = useRef<HTMLTextAreaElement>(null);
+  const lock = useRef(false);
+  const askedAt = useRef(0);
+  const work = useRef<AbortController | null>(null);
+  const alive = useRef(true);
+  const checked = useRef(false);
+  /** Finds the draft again after an edit in Gmail replaced the message it was opened by. */
+  const handle = useRef<string>(undefined);
+  const refresh = useRef(onDrafts);
+  useEffect(() => { refresh.current = onDrafts; }, [onDrafts]);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; work.current?.abort(); };
+  }, []);
+  useEffect(() => { if (asking) wishField.current?.focus(); }, [asking]);
+
+  // Who the reply goes to, as the email itself says. No model is asked. If it cannot be read, what the
+  // Inbox showed stays, and the agent still checks it before anything is sent.
+  useEffect(() => {
+    // Asked to be written, or already kept on its card: who it goes to comes with the words.
+    if (!reply || (!readAgain && (reply.ask || reply.card?.draft))) return;
+    const controller = new AbortController();
+    MailFollowupsService.blankReply(reply.box, reply.source, controller.signal)
+      .then((found) => {
+        if (controller.signal.aborted) return;
+        setTo(found.to);
+        setWords((now) => ({ ...now, subject: found.subject }));
+        setReplyAllCc(found.replyAllCc);
+      }, () => undefined)
+      .finally(() => { if (!controller.signal.aborted) setReading(false); });
+    return () => controller.abort();
+  }, [reply, readAgain]);
+  useEffect(() => {
+    if (!saved) return;
+    const controller = new AbortController();
+    openSavedDraft(saved.box, saved.source, controller.signal, handle.current)
+      .then((found) => {
+        const staged = found.read_only ? [] : found.attachments;
+        // Closed while it was opening: its files are not needed any more.
+        if (controller.signal.aborted) return void MailFollowupsService.discardAttachments(staged.map((file) => file.id));
+        setKept(found);
+        if (saved.remove && !handle.current) setQuestion({ about: "delete" });
+        handle.current = found.draft;
+        setTo(found.to);
+        setWords({ subject: found.subject, body: found.body });
+        setExtra({ cc: list(found.cc), bcc: list(found.bcc), attachments: staged });
+      }, (cause) => {
+        if (controller.signal.aborted) return;
+        setError(messageOf(cause, "This draft could not be opened. Try again."));
+        if (codeOf(cause) === "GMAIL_DRAFT_GONE") {
+          setGone(true);
+          refresh.current?.();
+        }
+      })
+      .finally(() => { if (!controller.signal.aborted) setReading(false); });
+    return () => controller.abort();
+  }, [saved, readAgain]);
+  useEffect(() => {
+    if (saved || schedule !== undefined || !userId || !areScheduledTasksAvailable()) return;
+    const controller = new AbortController();
+    // An extra: when it cannot be checked it is simply not offered.
+    new PodScheduledTasksClient(userId).status(controller.signal)
+      .then((status) => { if (!controller.signal.aborted) setCanSendLater(Boolean(status.available && status.mail_send_later)); }, () => undefined);
+    return () => controller.abort();
+  }, [saved, schedule, userId]);
+  const start = useEffectEvent(() => { if (reply?.ask || card?.draft) void write(true); });
+  useEffect(() => start(), []);
+
+  const people = parseAddresses(to);
+  const files = extra.attachments ?? [];
+  /** A reply is bound to its conversation. A message for someone else is an email of its own. */
+  const bound = Boolean(reply && !goes.delegate);
+  const draft: Draft = {
+    ...extra,
+    to: bound ? to : people.addresses.join(", "),
+    // Someone already in To is not sent a second copy.
+    cc: extra.cc?.filter((address) => !people.addresses.includes(address)),
+    bcc: extra.bcc?.filter((address) => !people.addresses.includes(address)),
+    subject: words.subject.trim(),
+    body: words.body,
+    ...(bound ? (goes.handOver ? { handOver: true } : {}) : { delegate: true }),
+    ...(kept ? { saved: { draft: kept.draft, source: kept.source, tried } } : {}),
+  };
+  const hasRecipient = people.addresses.length > 0 && !people.problem;
+  /** A reply keeps the conversation's own subject, so it stays in its thread. */
+  const inThread = Boolean(bound || kept?.reply);
+  const onCard = bound ? card : undefined;
+  /** Only words that changed lose the formatting they have in Gmail. */
+  const plainer = Boolean(kept?.formatted && words.body !== kept.body);
+  const typed = saved ? Boolean(kept && !kept.read_only && (
+    to !== kept.to || words.subject !== kept.subject || words.body !== kept.body || unfinished || wish.trim() ||
+    (extra.cc ?? []).join() !== list(kept.cc).join() || (extra.bcc ?? []).join() !== list(kept.bcc).join() ||
+    files.map((file) => file.id).join() !== kept.attachments.map((file) => ("id" in file ? file.id : "")).join()
+  )) : card?.draft ? Boolean(
+    words.body !== card.draft.body || words.subject !== card.draft.subject || to !== card.draft.to || unfinished ||
+    JSON.stringify(pickExtra(extra)) !== JSON.stringify(pickExtra(card.draft))
+  ) : Boolean(
+    words.body.trim() || files.length || extra.cc?.length || extra.bcc?.length || unfinished || wish.trim() ||
+    (!bound && (to.trim() || words.subject.trim())),
+  );
+  const change = (next: Partial<Words>) => { setWords((now) => ({ ...now, ...next })); setAsked(""); };
+
+  function close() {
+    work.current?.abort();
+    onClose();
+  }
+  /** Files kept with the draft on its card stay with it, unless that draft goes too. */
+  function letFilesGo(deleted = false) {
+    const onDraft = card?.draft?.attachments?.map((file) => file.id) ?? [];
+    const here = files.map((file) => file.id);
+    const ids = deleted ? [...new Set([...here, ...onDraft])] : here.filter((held) => !onDraft.includes(held));
+    chosenFiles.forget(ids);
+    if (ids.length) void MailFollowupsService.discardAttachments(ids);
+  }
+  function stay() {
+    setQuestion(null);
+    setError("");
+    bodyField.current?.focus();
+  }
+  /** What is only in this window goes. A draft in Gmail stays as it was. */
+  function discard() {
+    letFilesGo();
+    close();
+  }
+  function askToClose() {
+    // Sending and saving finish first, so what happened can be said here.
+    if (lock.current) return;
+    if (typed) setQuestion({ about: "leave" });
+    else discard();
+  }
+
+  /** One attempt at a time. A failure keeps the window and every word in it. */
+  async function attempt(kind: Doing, run: (signal: AbortSignal) => Promise<string>, explain: (cause: unknown) => string) {
+    if (lock.current || !userId) return;
+    lock.current = true;
+    const controller = new AbortController();
+    work.current = controller;
+    setBusy(kind);
+    setError("");
+    try {
+      const said = await run(controller.signal);
+      toast(said);
+      if (alive.current) onClose();
+    } catch (cause) {
+      const message = explain(cause);
+      if (codeOf(cause) === "GMAIL_DRAFT_GONE") refresh.current?.();
+      if (alive.current && codeOf(cause) === "GMAIL_DRAFT_CHANGED") setQuestion({ about: "changed", doing: kind });
+      if (alive.current) setError(message);
+      else if (!controller.signal.aborted) toast.error(message);
+    } finally {
+      lock.current = false;
+      if (alive.current) setBusy(null);
+    }
+  }
+
+  /**
+   * The owner chose their own words over the edit made in Gmail, so the write is about that version now.
+   * Gmail cannot write "only if unchanged": an edit in the moment between this read and the write is lost.
+   */
+  async function overGmail(signal: AbortSignal) {
+    const now = await openSavedDraft(box, kept!.source, signal, kept!.draft);
+    if (!now.read_only) void MailFollowupsService.discardAttachments(now.attachments.map((file) => file.id));
+    const mine = { ...kept!, source: now.source };
+    setKept(mine);
+    return mine;
+  }
+  /** The version in Gmail replaces what is here. */
+  function openGmailVersion() {
+    letFilesGo();
+    setKept(null);
+    setTried([]);
+    setWritten(null);
+    setAsked("");
+    setError("");
+    setQuestion(null);
+    setReading(true);
+    setReadAgain((count) => count + 1);
+  }
+
+  function send() {
+    if (lock.current || !userId) return;
+    if (unfinished) return setError("Finish the Cc or Bcc address, or clear it.");
+    const missing = [!inThread && !draft.subject ? "subject" : "", !words.body.trim() ? "message" : ""].filter(Boolean).join(" or ");
+    const doubt = [
+      missing ? `There is no ${missing}.` : "",
+      plainer && (!warned || asked.includes(PLAINER)) ? PLAINER : "",
+    ].filter(Boolean).join(" ");
+    if (doubt && asked !== doubt) {
+      askedAt.current = Date.now();
+      setError("");
+      if (plainer) setWarned(true);
+      return setAsked(doubt);
+    }
+    if (doubt && Date.now() - askedAt.current < SAME_PRESS_MS) return;
+    void deliver();
+  }
+  const deliver = (over = false) => {
+    const source = reply?.source ?? saved?.source ?? "new";
+    return attempt("send", async (signal) => {
+      const email = over ? { ...draft, saved: { draft: kept!.draft, source: (await overGmail(signal)).source, tried } } : draft;
+      if (sendAt) {
+        const when = new Date(sendAt);
+        if (schedule) return schedule.send(draft, when, signal);
+        await MailFollowupsService.scheduleReply(box, { owner: userId!, source, draft, sendAt: when }, signal);
+        return `Scheduled for ${whenLabel(when)}.`;
+      }
+      await sendReviewedMail(box, {
+        owner: userId!, source, draft: email,
+        allowed: () => isVaultSessionEpochCurrent(epoch),
+        onRestaged: (attachments) => setExtra((now) => ({ ...now, attachments })),
+        onSent: onCard && ((delivered) => onCard.sent(draft, { source: delivered, at: new Date().toISOString(), keepOpen })),
+      }, signal);
+      if (kept) onDrafts?.();
+      if (card && !bound) return "Sent. This request stays open until you have what you need.";
+      return keepOpen ? "Sent. Waiting for their reply." : "Sent.";
+    }, (cause) => messageOf(cause, "This email could not be sent. Nothing was sent. Try again."));
+  };
+
+  const saveDraft = (over = false) => attempt("save", async (signal) => {
+    if (onCard) {
+      await onCard.keep({ ...draft, draftedAt: new Date().toISOString() }, signal);
+      return "Saved in Follow-ups.";
+    }
+    await saveMailDraft(box, {
+      owner: userId!, draft, saved: over ? await overGmail(signal) : kept, answering: bound ? reply?.source : undefined, tried,
+      allowed: () => isVaultSessionEpochCurrent(epoch),
+    }, signal);
+    letFilesGo();
+    onDrafts?.();
+    return "Saved in Gmail Drafts.";
+  }, (cause) => {
+    // Kept, so the next save finds that same draft.
+    if (cause instanceof SaveUnconfirmed) setTried((before) => [...before, cause.content].slice(-5));
+    return messageOf(cause, "This draft could not be saved. Try again.");
+  });
+
+  const canDelete = Boolean(kept || (card?.draft && card.remove));
+  function askToDelete() {
+    askedAt.current = Date.now();
+    setError("");
+    setQuestion({ about: "delete" });
+  }
+  /** Gmail has no Trash for drafts, so this runs only on the owner's answer, for the one draft on screen. */
+  function deleteDraft(over = false) {
+    if (Date.now() - askedAt.current < SAME_PRESS_MS) return;
+    void attempt("delete", async (signal) => {
+      if (kept) {
+        await deleteMailDraft(box, {
+          owner: userId!, saved: over ? await overGmail(signal) : kept, tried,
+          allowed: () => isVaultSessionEpochCurrent(epoch),
+        }, signal);
+        onDrafts?.();
+      } else await card!.remove!();
+      letFilesGo(true);
+      return "Draft deleted.";
+    }, (cause) => messageOf(cause, "This draft could not be deleted. Nothing was deleted. Try again."));
+  }
+  const over: Record<Doing, () => unknown> = { save: () => saveDraft(true), send: () => deliver(true), delete: () => deleteDraft(true) };
+
+  /** The email a reply is written from. Without one, One asks what to write. */
+  const answering = reply?.source ?? kept?.answers;
+  /** Only when asked. The owner's own words stay on hand for Undo, and nothing is sent. */
+  async function write(opening = false) {
+    if (lock.current || writing) return;
+    const controller = new AbortController();
+    work.current = controller;
+    const { signal } = controller;
+    const signer = ownerSignatureName(user, box.address);
+    setWriting(true);
+    setError("");
+    setAsked("");
+    let failed = WRITE_FAILED;
+    try {
+      let notes: string[] = [];
+      let suggestions: readonly SmartReply[] = [];
+      let after: Words;
+      if (answering) {
+        const ask = reply?.ask;
+        let others: string[] = [];
+        // A draft kept on the card is shown as it was left, and never written over by itself.
+        const drafting = opening && card?.draft ? null : MailFollowupsService.draft(
+          box, answering, ask?.expectation ?? `Reply to this message: ${(reply?.subject || words.subject).trim() || "No subject"}`.slice(0, 500), signal, {
+            ...(ask ? { obligations: ask.obligations, writing: ask.writing, fresh: Boolean(written || card?.draft) } : { direct: true, fresh: true }),
+            signer,
+            onNotes: (found) => { notes = found.missing; suggestions = found.suggestions; others = found.replyAllCc; },
+            onProgress: (progress) => { if (!signal.aborted) setWriting(progress); },
+          });
+        // Their answer is looked for while the words are written, so the owner waits for the slower of the two.
+        const looking = checked.current ? null : card?.check?.(signal).then((arrived) => {
+          if (arrived) throw ARRIVED;
+          checked.current = true;
+        }, (cause) => {
+          failed = messageOf(cause, "We could not check whether they replied. Try again.");
+          throw cause;
+        }).finally(() => { if (!signal.aborted) setChecking(false); });
+        setChecking(Boolean(looking));
+        const [answer] = await Promise.all([drafting, looking]);
+        signal.throwIfAborted();
+        if (!answer) return;
+        if (ask) {
+          setGoes({ handOver: answer.handOver, delegate: answer.delegate });
+          // An address the owner typed for someone else stays.
+          if (!goes.delegate || !to.trim()) setTo(answer.to);
+          setReplyAllCc(others);
+          if (answer.handOver) setExtra((now) => ({ ...now, cc: answer.cc }));
+          after = { subject: answer.subject, body: answer.body };
+        } else {
+          // An agent that is not updated yet can still write to someone else. This reply stays with its person.
+          if (answer.delegate || answer.handOver || (people.addresses.length && !people.addresses.includes(answer.to.toLowerCase()))) throw new Error(WRITE_FAILED);
+          after = { ...words, body: answer.body };
+        }
+      } else {
+        const answer = await EmailDeliveryService.draft({
+          firebaseIdToken: "", vaultOwnerToken: vaultOwnerToken ?? "", signal, plain: signer ? { signer } : {},
+          instruction: words.subject.trim() ? `${wish.trim()}\n\nSubject: ${words.subject.trim()}` : wish.trim(),
+        });
+        notes = answer.missingDetails;
+        after = { subject: words.subject.trim() ? words.subject : answer.subject, body: answer.body };
+      }
+      signal.throwIfAborted();
+      // Written again without a change in between: Undo still goes back to the owner's own words.
+      const again = written && written.after.body === words.body && written.after.subject === words.subject;
+      setWritten({ before: again ? written.before : words, after, notes, suggestions });
+      setWords(after);
+      setAsking(false);
+      requestAnimationFrame(() => bodyField.current?.focus());
+    } catch (cause) {
+      const stopped = signal.aborted;
+      controller.abort();
+      if (!alive.current || work.current !== controller) return;
+      if (cause === ARRIVED && !stopped) {
+        toast("Their reply arrived.");
+        return onClose();
+      }
+      if (!stopped) setError(failed);
+      // Who it goes to would have come with the words, so it is read on its own.
+      if (reply && !to) { setReading(true); setReadAgain((count) => count + 1); }
+    } finally {
+      if (alive.current && work.current === controller) { setWriting(null); setChecking(false); }
+    }
+  }
+  function undo() {
+    if (!written) return;
+    setWords(written.before);
+    setWritten(null);
+    bodyField.current?.focus();
+  }
+
+  const readOnly = readOnlyReason(kept);
+  // Nothing can be typed over a draft that is not here yet.
+  const still = busy !== null || writing !== null || Boolean(saved && !kept) || Boolean(readOnly);
+  const cannotSave = unfinished ? "Finish the Cc or Bcc address to save it." : people.problem ? "Finish the To address to save it." : "";
+  const when = sendAt ? Date.parse(sendAt) : null;
+  // A scheduled email carries no files, and a follow-up for someone else is an email of its own: neither can wait.
+  const cannotWait = when !== null && (files.length > 0 || Boolean(card && !bound));
+  const blocked = still || Boolean(card?.blocked) || attaching || reading || !hasRecipient || cannotWait || (when !== null && !(when > Date.now()));
+  const about = card?.blocked ?? [card?.note, card?.draft && !written ? draftAge(card.draft) : ""].filter(Boolean).join(" ");
+  const progress = (
+    <>
+      <button type="button" className={styles.tool} onClick={() => work.current?.abort()}>Stop</button>
+      <span className={styles.note} role="status">{answering ? draftStageLine(!writing || writing === true ? undefined : writing, checking) : "Writing your email…"}</span>
+    </>
+  );
+  const tools = asking || readOnly ? null : writing ? progress : (
+    <>
+      <button type="button" className={styles.tool} disabled={still} onClick={() => (answering ? void write() : setAsking(true))}>
+        <Sparkle size={18} aria-hidden="true" />
+        <span>Write it for me</span>
+      </button>
+      {written ? <button type="button" className={styles.tool} disabled={still} onClick={undo}>Undo</button> : null}
+    </>
+  );
+  const bin = canDelete ? (
+    <button type="button" className={styles.bin} aria-label="Delete draft" title="Delete draft" disabled={busy !== null || writing !== null} onClick={askToDelete}>
+      <Trash2 size={18} aria-hidden="true" />
+    </button>
+  ) : null;
+  /** Text the owner cannot change, on one line: a long address never moves the message. All of it can be read. */
+  const fixed = (field: string, value: string) => <input id={field} type="text" readOnly value={value} title={value} />;
+  const who = (
+    <>
+      {boxes.length > 1 ? (
+        <div className={styles.line}>
+          <label htmlFor={`${id}-from`}>From</label>
+          {reply || saved ? <output id={`${id}-from`}>{box.address}</output> : (
+            <select id={`${id}-from`} value={box.connection} disabled={still}
+              onChange={(event) => setBox(boxes.find((row) => row.connection === event.target.value) ?? box)}>
+              {boxes.map((row) => <option key={row.connection} value={row.connection}>{row.address}</option>)}
+            </select>
+          )}
+        </div>
+      ) : null}
+      <div className={`${styles.line} ${styles.to}`}>
+        <label htmlFor={`${id}-to`}>To</label>
+        {bound ? (
+          to ? fixed(`${id}-to`, to) : <output id={`${id}-to`}>
+            {reading || writing ? "Reading the email…" : (
+              <>Not found. <button type="button" className={styles.link} onClick={() => { setReading(true); setReadAgain((count) => count + 1); }}>Try again</button></>
+            )}
+          </output>
+        ) : (
+          <input ref={firstField} id={`${id}-to`} type="text" inputMode="email" autoComplete="off" autoCapitalize="none" spellCheck={false}
+            value={to} readOnly={still}
+            aria-invalid={toLeft && Boolean(people.problem)} aria-describedby={toLeft && people.problem ? `${id}-to-problem` : undefined}
+            onChange={(event) => { setTo(event.target.value); setToLeft(false); }} onBlur={() => setToLeft(true)} />
+        )}
+      </div>
+    </>
+  );
+  const message = (
+    <textarea
+      ref={bodyField}
+      className={styles.body}
+      aria-label="Message"
+      aria-busy={writing !== null}
+      placeholder={saved && reading ? "Opening your draft…" : "Message"}
+      maxLength={12_000}
+      readOnly={still}
+      // The words as they arrive. The owner's own stay untouched until the draft is finished.
+      value={(writing && writing !== true && writing.text) || words.body}
+      onChange={(event) => change({ body: event.target.value })}
+    />
+  );
+
+  return (
+    <AdaptiveDetailSurface
+      open={open}
+      title={inThread ? "Reply" : saved ? "Draft" : "New email"}
+      onOpenChange={(next) => { if (!next) askToClose(); }}
+      onCloseAutoFocus={(event) => {
+        const back = typeof opener.from === "function" ? opener.from() : opener.from;
+        if (!(back instanceof HTMLElement) || !back.isConnected || back === document.body) return;
+        event.preventDefault();
+        back.focus({ preventScroll: true });
+      }}
+      mobilePresentation="fullscreen"
+      desktopMaxWidthClassName="sm:!max-w-[600px]"
+      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
+      bodyClassName={styles.content}
+      footer={
+        <div className={styles.footer}>
+          {error ? <p role="alert" className={styles.error}>{error}</p> : null}
+          {question?.about === "changed" ? (
+            <div role="group" aria-label="This draft changed in Gmail" className={styles.actions}>
+              <button type="button" className={question.doing === "delete" ? styles.danger : styles.send} disabled={busy !== null} aria-busy={busy !== null} onClick={() => void over[question.doing]()}>
+                {OVER_GMAIL[question.doing]}
+              </button>
+              <button type="button" className={styles.link} disabled={busy !== null} autoFocus onClick={openGmailVersion}>Open the Gmail version</button>
+            </div>
+          ) : question?.about === "delete" ? (
+            <div role="group" aria-label="Delete this draft" className={styles.question}>
+              <p role="alert">Delete this draft? You can&#39;t get it back.</p>
+              <div className={styles.actions}>
+                <button type="button" className={styles.danger} disabled={busy !== null} aria-busy={busy === "delete"} onClick={() => deleteDraft()}>
+                  {busy === "delete" ? "Deleting…" : "Delete draft"}
+                </button>
+                <button type="button" className={styles.link} disabled={busy !== null} autoFocus onClick={stay}>Keep it</button>
+              </div>
+            </div>
+          ) : question ? (
+            <div role="group" aria-label="Close this email" className={styles.question}>
+              <p role="alert">
+                {saved || (card?.draft && bound) ? "Save your changes to this draft?" : onCard ? "Save this reply in Follow-ups?" : goes.delegate ? "Save this email in Gmail Drafts?" : reply ? "Save this reply in Gmail Drafts?" : "Save this email in Gmail Drafts?"}
+                {cannotSave ? ` ${cannotSave}` : plainer ? " They remove its formatting." : ""}
+              </p>
+              <div className={styles.actions}>
+                {!cannotSave ? (
+                  <button type="button" className={styles.send} disabled={still || attaching} aria-busy={busy === "save"} onClick={() => void saveDraft()}>
+                    {busy === "save" ? "Saving…" : "Save draft"}
+                  </button>
+                ) : null}
+                <button type="button" className={styles.danger} disabled={busy !== null} onClick={discard}>{saved || card?.draft ? "Discard changes" : "Discard"}</button>
+                <button type="button" className={styles.link} disabled={busy !== null} onClick={stay}>Keep writing</button>
+              </div>
+            </div>
+          ) : readOnly || (saved && !kept && !reading) ? (
+            <div className={styles.actions}>
+              {readOnly ? <p className={styles.note}>{readOnly}</p> : gone ? null : (
+                <button type="button" className={styles.link} onClick={() => { setError(""); setReading(true); setReadAgain((count) => count + 1); }}>Try again</button>
+              )}
+              <button type="button" className={styles.link} onClick={close}>Close</button>
+              {bin}
+            </div>
+          ) : (
+            <>
+              {asked ? <p role="alert" className={styles.note}>{asked} Send it anyway?</p> : null}
+              {about ? <p className={styles.note}>{about}</p> : null}
+              {onCard?.canWait && !sendAt ? (
+                <label className={styles.wait}>
+                  <input type="checkbox" checked={keepOpen} disabled={still} onChange={(event) => setKeepOpen(event.target.checked)} />
+                  Keep this open until they reply
+                </label>
+              ) : null}
+              {sendAt ? (
+                <label className={styles.when}>
+                  <span>Send at</span>
+                  <input type="datetime-local" value={sendAt} min={localInput(new Date())} disabled={still}
+                    onChange={(event) => { if (event.target.value) setSendAt(event.target.value); }} />
+                </label>
+              ) : null}
+              <div className={styles.actions}>
+                <button type="button" className={styles.send} disabled={blocked} aria-busy={busy === "send"} onClick={send}>
+                  {busy === "send" ? (sendAt ? "Scheduling…" : "Sending…") : sendAt ? "Schedule send" : "Confirm and send"}
+                </button>
+                {sendAt ? (
+                  <button type="button" className={styles.link} disabled={still} onClick={() => setSendAt("")}>Send now instead</button>
+                ) : (schedule || canSendLater) && !files.length && !(card && !bound) ? (
+                  <button type="button" className={styles.link} disabled={still} onClick={() => setSendAt(localInput(new Date(Date.now() + 3_600_000)))}>Send later</button>
+                ) : null}
+                {bin}
+              </div>
+            </>
+          )}
+        </div>
+      }
+    >
+      {readOnly ? (
+        <div>
+          {who}
+          {(["cc", "bcc"] as const).map((kind) => extra[kind]?.length ? (
+            <div key={kind} className={styles.line}>
+              <label htmlFor={`${id}-${kind}`}>{kind === "cc" ? "Cc" : "Bcc"}</label>
+              <output id={`${id}-${kind}`}>{extra[kind].join(", ")}</output>
+            </div>
+          ) : null)}
+        </div>
+      ) : (
+        <MailDraftRecipients
+          draft={{ ...draft, cc: extra.cc, bcc: extra.bcc }}
+          replyAllCc={replyAllCc}
+          onUnfinished={setUnfinished}
+          onChange={({ cc, bcc, replyAll }) => setExtra((now) => ({ ...now, cc, bcc, replyAll }))}
+        >
+          {who}
+        </MailDraftRecipients>
+      )}
+      {toLeft && people.problem ? <p id={`${id}-to-problem`} role="alert" className={styles.error}>{people.problem}</p> : null}
+      <div className={styles.line}>
+        <label htmlFor={`${id}-subject`}>Subject</label>
+        {inThread ? fixed(`${id}-subject`, words.subject) : (
+          <input id={`${id}-subject`} type="text" maxLength={998} value={words.subject} readOnly={still}
+            onChange={(event) => change({ subject: event.target.value })} />
+        )}
+      </div>
+      {readOnly ? (
+        <>
+          {message}
+          {kept?.attachments.length ? (
+            <ul className={styles.note} aria-label="Attachments">
+              {kept.attachments.map((file, index) => <li key={index}>{file.name} · {typeLabel(file.name, file.mime)} · {formatBytes(file.size)}</li>)}
+            </ul>
+          ) : null}
+        </>
+      ) : (
+        <MailDraftAttachments
+          attachments={files}
+          disabled={still}
+          addDisabled={Boolean(sendAt)}
+          notice={sendAt ? "A scheduled email cannot carry files." : undefined}
+          upload={MailFollowupsService.attach}
+          discard={(ids) => { void MailFollowupsService.discardAttachments(ids); }}
+          onAdd={(file) => setExtra((now) => ({ ...now, attachments: [...(now.attachments ?? []), file] }))}
+          onRemove={(gone) => setExtra((now) => ({ ...now, attachments: now.attachments?.filter((file) => file.id !== gone) }))}
+          onBusyChange={setAttaching}
+          tools={tools}
+        >
+          {message}
+        </MailDraftAttachments>
+      )}
+      {asking ? (
+        <form className={styles.ask} onSubmit={(event) => { event.preventDefault(); if (wish.trim()) void write(); }}>
+          <label htmlFor={`${id}-wish`}>What should this email say?</label>
+          <textarea ref={wishField} id={`${id}-wish`} rows={3} maxLength={4000} value={wish} readOnly={still}
+            onChange={(event) => setWish(event.target.value)} />
+          <div className={styles.actions}>
+            {writing ? progress : (
+              <>
+                <button type="submit" className={styles.tool} disabled={still || !wish.trim()}>Write it</button>
+                <button type="button" className={styles.link} disabled={still} onClick={() => { setAsking(false); setWish(""); }}>Cancel</button>
+              </>
+            )}
+          </div>
+        </form>
+      ) : null}
+      {written && !writing && !still ? (
+        <MailSmartReplies suggestions={written.suggestions} body={words.body} generated={written.after.body} onChoose={(body) => change({ body })} />
+      ) : null}
+      <p role="status" className="sr-only">{written && !writing ? "One wrote this message." : ""}</p>
+      {written?.notes.length && !writing ? <div className={styles.note}>{written.notes.map((note) => <p key={note}>{note}</p>)}</div> : null}
+      {saved && (reading || saved.remove) ? null : <FocusField field={reply || saved ? bodyField : firstField} />}
+    </AdaptiveDetailSurface>
+  );
+}
+
+const pickExtra = ({ cc, bcc, replyAll, attachments }: Partial<Draft>) => ({ cc, bcc, replyAll, attachments });
+const list = (addresses: string) => addresses.split(", ").filter(Boolean);
+
+function replySubject(subject: string) {
+  const own = subject.trim();
+  if (!own) return "";
+  return /^re:/i.test(own) ? own : `Re: ${own}`.trim();
+}

@@ -18,36 +18,6 @@ const widths = [320, 360, 390, 430, 768, 1440] as const;
 const orbitClass = "relative mx-auto size-[14rem] sm:size-[17rem]";
 const growthCardClass = "overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-4 py-6 sm:px-6";
 const candidateGridClass = "mt-4 grid grid-cols-1 gap-2 min-[430px]:grid-cols-2";
-const fixtureClasses = [
-  ...Array.from(fs.readFileSync(path.join(process.cwd(), "components/connect/circles/connect-circles-tab.tsx"), "utf8").matchAll(/className="([^"]+)"/g), (match) => match[1]),
-  "ml-auto inline-flex min-h-9 items-center justify-center rounded-full px-4 text-xs font-semibold",
-  orbitClass,
-  CONNECT_CIRCLE_GRID_CLASSNAME,
-  CONNECT_CIRCLE_TILE_CLASSNAME,
-  growthCardClass,
-  candidateGridClass,
-  cn("w-full min-h-0 overflow-hidden", CONNECT_SWIPE_CLIP_GUARD_CLASSNAME),
-  CONNECT_SWIPE_PANE_INSET_CLASSNAME,
-  "flex w-full min-h-0 transform-gpu",
-  "flex-[0_0_100%] min-h-0 min-w-0 max-w-full",
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
-  "mx-auto w-full max-w-[50rem] space-y-4",
-  "relative size-full sm:hidden",
-  "relative hidden size-full sm:block",
-  "absolute left-1/2 top-1/2 size-16 -translate-x-1/2 -translate-y-1/2 rounded-full",
-  "absolute z-10 size-10 -translate-x-1/2 -translate-y-1/2 rounded-full",
-  "flex w-full min-w-0 items-start justify-between gap-3",
-  "flex h-11 min-w-0 items-center",
-  "flex items-center -space-x-2",
-  "relative inline-flex size-11 shrink-0 items-center justify-center rounded-full border-2 border-[color:var(--app-card-surface-default-solid)] bg-[color:var(--app-card-surface-default-solid)]",
-  "ml-2 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full",
-  "rounded-[var(--app-card-radius-standard)] bg-[color:var(--app-card-surface-default-solid)] px-[var(--surface-card-content-px)] py-4",
-  "ui-text-card-title mt-4 max-w-full [overflow-wrap:anywhere] text-[color:var(--app-primary-label)]",
-  "ui-text-row-description mt-1 max-w-full text-[color:var(--app-secondary-label)]",
-  "flex min-w-0 items-center gap-2 rounded-[var(--app-card-radius-compact)] px-2.5 py-2",
-  "size-4",
-];
-
 let fixtureUrl: string;
 
 function radialNodes(count: number): string {
@@ -97,13 +67,7 @@ test.beforeAll(async () => {
     },
   });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "connect-living-layout-"));
-  fs.writeFileSync(
-    path.join(dir, "fixture.css"),
-    compiler.build(fixtureClasses.flatMap((classes) => classes.split(/\s+/))),
-  );
-  fs.writeFileSync(
-    path.join(dir, "fixture.html"),
-    `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="fixture.css"></head>
+  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="fixture.css"></head>
     <body style="margin:0;background:#f7f8ff"><main class="mx-auto w-full max-w-[50rem] space-y-4" style="padding:16px;box-sizing:border-box">
       <section class="rounded-[var(--app-card-radius-standard)] bg-[color:var(--app-card-surface-default-solid)] px-[var(--surface-card-content-px)] py-4">
         <h2>Your circles</h2>
@@ -137,8 +101,15 @@ test.beforeAll(async () => {
           </div>
         </div>
       </div>
-    </main></body></html>`,
+    </main></body></html>`;
+  // Compile the markup under test. The newer swipe rows no longer supply
+  // the legacy avatar grid's col-span utilities to the fixture.
+  const candidates = Array.from(html.matchAll(/class="([^"]+)"/g), match => match[1]);
+  fs.writeFileSync(
+    path.join(dir, "fixture.css"),
+    compiler.build(candidates.flatMap(classes => classes.split(/\s+/))),
   );
+  fs.writeFileSync(path.join(dir, "fixture.html"), html);
   fixtureUrl = pathToFileURL(path.join(dir, "fixture.html")).href;
 });
 

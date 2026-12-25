@@ -101,6 +101,17 @@ describe("Goals sharing the encrypted task domain", () => {
     }
   });
 
+  it("matches a restored draft to a live goal of the same name, never to one finished long ago", async () => {
+    const read = vi.mocked(PersonalKnowledgeModelService.loadDomainData);
+    const find = (item: Goal) => {
+      read.mockResolvedValueOnce(goalDomain([item]));
+      return GoalsPkmService.findSavedDraft({ ...persistence, draftId: "0d5c2c4e-8f1b-5a57-9f0d-000000000001", title: "stay  active" });
+    };
+    await expect(find(goal)).resolves.toEqual(goal);
+    await expect(find({ ...goal, status: "completed", completedAt: goal.updatedAt })).resolves.toBeNull();
+    await expect(find({ ...goal, status: "deleted", deletedAt: goal.updatedAt })).resolves.toBeNull();
+  });
+
   it("loads private goals without interpreting a failed read as empty", async () => {
     const read = vi.mocked(PersonalKnowledgeModelService.loadDomainData);
     read.mockResolvedValueOnce(null).mockResolvedValueOnce(goalDomain());
@@ -869,7 +880,7 @@ describe("Schedule's durable task links", () => {
 });
 
 describe("a reply Gmail confirmed", () => {
-  async function sentFrom(waitingOn: "owner" | "participant", change: { keepOpen?: true } = {}) {
+  async function sentFrom(waitingOn: "owner" | "participant", change: { keepOpen?: true } | { draft: undefined } = {}) {
     vi.clearAllMocks();
     const save = mockSuccessfulWrite();
     const source = "ms1." + "s".repeat(32);
@@ -886,7 +897,7 @@ describe("a reply Gmail confirmed", () => {
     }
     let rows = await apply(TodoListPkmService.trackMail(persistence, finding));
     const sent = { source: "ms1." + "z".repeat(32), at: "2026-12-04T10:00:00.000Z" };
-    rows = await apply(TodoListPkmService.updateMail(persistence, rows[0]!, { sent, ...change }));
+    rows = await apply(TodoListPkmService.updateMail(persistence, rows[0]!, "draft" in change ? change : { sent, ...change }));
     return { rows, sent, again: async () => apply(TodoListPkmService.updateMail(persistence, rows[0]!, { sent: { at: "2026-12-04T11:00:00.000Z" } })) };
   }
 
@@ -895,6 +906,12 @@ describe("a reply Gmail confirmed", () => {
     expect(rows[0]).toMatchObject({ status: "done", mailFollowup: { sent, watching: false } });
     expect(rows[0]!.mailFollowup!.draft).toBeUndefined();
     expect(rows[0]!.completedAt).toBeTruthy();
+  });
+
+  it("forgets a draft the owner deleted, and stays open", async () => {
+    const { rows } = await sentFrom("owner", { draft: undefined });
+    expect(rows[0]).toMatchObject({ status: "pending" });
+    expect(rows[0]!.mailFollowup!.draft).toBeUndefined();
   });
 
   it("keeps waiting when the owner chose to wait for the answer", async () => {
@@ -974,6 +991,20 @@ describe("the owner's decisions about Mail Overview items", () => {
     expect(row!.deletedAt).not.toBeNull();
     // The reminder that would have brought it back is cancelled, so it never fires.
     expect(row!.personalReminder?.state).toBe("cancelled");
+  });
+
+  it("records several decisions in one save, and replaces them in one save", async () => {
+    const saved = store([task]);
+    const items = ["u1", "u2", "u3"];
+    const mark = (state: "dismissed" | "set") => TodoListPkmService.decideMailItems(persistence,
+      items.map(item => ({ meta: meta({ subject: "update", item, state }), title: item, status: "deleted" as const })));
+    await mark("dismissed");
+    expect(saved.save).toHaveBeenCalledOnce();
+    expect(saved.tasks().filter(row => row.mailReminder?.state === "dismissed")).toHaveLength(3);
+    await mark("set");
+    expect(saved.save).toHaveBeenCalledTimes(2);
+    expect(saved.tasks().filter(row => row.mailReminder?.state === "set" && row.status === "deleted")).toHaveLength(3);
+    expect(saved.tasks()).toHaveLength(4);
   });
 
   it("holds a reminder the owner wrote with its own date and time", async () => {
@@ -1071,4 +1102,23 @@ it("persists Mail promotion, handoffs, snooze, moves, splits and dismissals thro
   expect(mailboxTasks(again, [box])).toMatchObject([{ column: "Done" }]);
   const reopened = await reload(TodoListPkmService.moveMail(persistence, closed, "To Do", guards[0]));
   expect(mailboxTasks(reopened, [box])).toMatchObject([{ column: "To Do" }]);
+
+  // Undo puts back exactly what the change took away, and only while nothing else changed it since.
+  const before = reopened.find(row => row.id === initial.id)!;
+  const same = (row: typeof before) => ({ ...row, revision: 0, updatedAt: "" });
+  const changes = [
+    () => TodoListPkmService.remove({ ...persistence, task: before }),
+    () => TodoListPkmService.setStatus({ ...persistence, task: before, status: "done" }),
+    () => TodoListPkmService.moveMail(persistence, before, "In Progress", guards[0]),
+    () => TodoListPkmService.setPersonalReminder(persistence, before, due, guards[0], true),
+  ];
+  const saved = domain;
+  for (const change of changes) {
+    domain = saved;
+    const changed = (await reload(change())).find(row => row.id === before.id)!;
+    expect(same(changed)).not.toEqual(same(before));
+    const back = (await reload(TodoListPkmService.restoreMail(persistence, before, guards[0]))).find(row => row.id === before.id)!;
+    expect(same(back)).toEqual(same(before));
+    await expect(reload(TodoListPkmService.restoreMail(persistence, before, guards[0]))).rejects.toThrow("changed");
+  }
 });

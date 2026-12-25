@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ACCENT_NO_FOUC_SCRIPT,
   ACCENT_STORAGE_KEY,
   DEFAULT_ACCENT,
+  LIGHT_ACCENT_TOKENS,
   normalizeAccent,
   readAccent,
   resolvedAccentHex,
@@ -116,4 +119,17 @@ describe("the accent, resolved to a literal", () => {
     expect(gold).not.toBe(blue);
     expect(gold).toMatch(/^#[0-9a-f]{6}$/i);
   });
+});
+
+it.each([
+  ["blue", ":root", "/* ── App accent family (dark)"],
+  ["gold", 'html[data-accent="gold"] {', 'html[data-accent="gold"] .dark'],
+] as const)("keeps the %s light preview equal to the app's own tokens", (accent, from, to) => {
+  const css = readFileSync("app/globals.css", "utf8");
+  const start = accent === "blue" ? css.indexOf("The ONE switchable accent identity") : css.indexOf(from);
+  const block = css.slice(start, css.indexOf(to, start));
+  for (const [name, value] of Object.entries(LIGHT_ACCENT_TOKENS[accent])) {
+    if (name === "--app-focus-ring") continue;
+    expect(block.match(new RegExp(`${name}: ([^;]+);`))?.[1], name).toBe(value);
+  }
 });

@@ -1,0 +1,196 @@
+/* Sizes are the phone's; the desktop block below them is the same design at 36 / 26. */
+.headline {
+  --light: var(--cl-light-text);
+  --hatch: repeating-linear-gradient(
+    -45deg,
+    transparent 0 1.7px,
+    var(--cl-plum-line) 1.7px 2.25px
+  );
+  --letter-line: 0.8px;
+  --mark-margin: 0 1px 0 4px;
+  --mark-margin-first: 0 4px 0 1px;
+  --mark-padding: 0 7px 3px;
+  --mark-edge: 1.5px;
+  --mark-corner: 1px;
+  --mark-line: 30px;
+  --handle: 8px;
+  --handle-out: -5px;
+
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  padding: 29px 0 0;
+  color: var(--cl-plum-deep);
+  font-size: var(--cl-headline-size);
+  font-weight: 700;
+  line-height: var(--cl-headline-line);
+  letter-spacing: var(--cl-headline-spacing);
+}
+
+.headline[data-variant='intro'] {
+  --light: var(--cl-white);
+  --mark-margin: 0 4px;
+  padding-top: 25px;
+}
+
+[data-device='desktop'] .headline {
+  --hatch: repeating-linear-gradient(
+    -45deg,
+    transparent 0 2.2px,
+    var(--cl-plum-line) 2.2px 2.9px
+  );
+  --letter-line: 1.1px;
+  --mark-margin: 0 1.38px 0 5.54px;
+  --mark-margin-first: 0 5.54px 0 6.92px;
+  --mark-padding: 0 9.69px 4.15px;
+  --mark-edge: 2.08px;
+  --mark-corner: 1.38px;
+  --mark-line: 41.54px;
+  --handle: 11.08px;
+  --handle-out: -6.92px;
+
+  padding-top: 10px;
+}
+
+[data-device='desktop'] .headline[data-variant='intro'] {
+  --mark-margin: 0 5.54px;
+  padding-top: 27px;
+}
+
+/* Letters: a deep plum outline filled with fine slanted lines. */
+.drawn {
+  background-image: var(--hatch), linear-gradient(var(--cl-plum-deep), var(--cl-plum-deep));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: var(--letter-line) var(--cl-plum-deep);
+}
+
+/* The marked word: a plum box with a handle at each corner, as if it was just selected. */
+.mark {
+  position: relative;
+  display: inline-block;
+  margin: var(--mark-margin);
+  padding: var(--mark-padding);
+  border-radius: var(--mark-corner);
+  background-color: var(--cl-plum);
+  box-shadow: 0 0 0 var(--mark-edge) var(--cl-plum);
+  color: var(--light);
+  line-height: var(--mark-line);
+}
+
+.markFirst {
+  margin: var(--mark-margin-first);
+}
+
+.handle {
+  position: absolute;
+  width: var(--handle);
+  height: var(--handle);
+  border: var(--mark-edge) solid var(--cl-plum);
+  border-radius: var(--mark-corner);
+  background: var(--light);
+}
+
+.topLeft,
+.bottomLeft {
+  left: var(--handle-out);
+}
+
+.topRight,
+.bottomRight {
+  right: var(--handle-out);
+}
+
+.topLeft,
+.topRight {
+  top: var(--handle-out);
+}
+
+.bottomLeft,
+.bottomRight {
+  bottom: var(--handle-out);
+}
+
+.sheet {
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 0;
+  display: block;
+  width: 390px;
+  height: 92px;
+  translate: -50% 0;
+  overflow: visible;
+}
+
+.headline[data-variant='intro'] .sheet {
+  top: 13px;
+  height: 86px;
+}
+
+[data-device='desktop'] .sheet {
+  top: -32.92px;
+  width: 1052.31px;
+  height: 74.77px;
+}
+
+[data-device='desktop'] .headline[data-variant='intro'] .sheet {
+  top: 10.38px;
+  height: 67.85px;
+}
+
+.headline:focus {
+  outline: none;
+}
+
+/* Match globals.css's @layer base h1 lock so Plus Jakarta Sans and the
+   exact phone/desktop token sizes stay locked to guides.ts. */
+@layer base {
+  h1.headline {
+    font-family: var(--cl-font) !important;
+    font-size: var(--cl-headline-size) !important;
+    font-weight: 700 !important;
+    line-height: var(--cl-headline-line) !important;
+    letter-spacing: var(--cl-headline-spacing) !important;
+  }
+}
+
+/* The lines are drawn one after the other, then the dots appear. */
+.levels,
+.uprights,
+.construction {
+  /* motion-gate: allow raw-cubic-bezier -- exact designer curve from agent-one-onboarding */
+  animation: draw 0.9s cubic-bezier(0.4, 0, 0.2, 1) backwards;
+}
+
+.uprights {
+  animation-delay: 0.15s;
+}
+
+.construction {
+  animation-delay: 0.35s;
+}
+
+.corners {
+  fill: var(--light);
+  /* motion-gate: allow tailwind-ease -- exact designer ink reveal from agent-one-onboarding */
+  animation: appear 0.6s ease-out 1.3s backwards;
+}
+
+@keyframes draw {
+  from {
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}

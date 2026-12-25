@@ -41,6 +41,7 @@ from hushh_mcp.runtime_settings import get_core_security_settings
 from hushh_mcp.services.answer_request_presentation import answer_request_presentation
 from hushh_mcp.services.connection_graph_service import lock_connection_graph_users
 from hushh_mcp.services.message_reactions import REACTION_EMOJIS
+from hushh_mcp.services.message_safety import MessageSafetyAction, report_message
 from hushh_mcp.services.pkm_answer_receiving_queries import PARTICIPANT_PRESENTATIONS
 
 logger = logging.getLogger(__name__)
@@ -1283,6 +1284,23 @@ class DirectMessagesService:
         )
         return bool(row)
 
+    def message_safety(self, user: str, conversation: str, payload: MessageSafetyAction) -> dict:
+        row = self._message_for_participant(user, conversation, str(payload.message_id))
+        if (
+            not row
+            or not row["sender_user_id"]
+            or row["sender_user_id"] == user
+            or row["deleted_for_everyone_at"] is not None
+        ):
+            raise DirectMessagesError(
+                "MESSAGE_UNAVAILABLE", "Message unavailable.", status_code=404
+            )
+        sender = row["sender_user_id"]
+        if payload.action == "block":
+            receipt = self.block_user(user, blocked_user_id=sender)
+            return {"blocked": receipt["blocked"]}
+        return report_message("direct", user, sender, conversation, payload)
+
     def block_user(
         self,
         blocker_user_id: str,
@@ -1345,6 +1363,10 @@ class DirectMessagesService:
                 "Messaging preferences could not be updated. Please try again.",
                 status_code=503,
             ) from exc
+        if not row:
+            raise DirectMessagesError(
+                "DIRECT_MESSAGE_BLOCK_FAILED", "Block could not be verified.", status_code=503
+            )
         return {
             "blocked": True,
             "peerPersonRef": person_ref,
@@ -1858,7 +1880,27 @@ class DirectMessagesService:
                     require_sender=True,
                     deleted_error_message="A deleted message cannot be edited.",
                 )
-                _, attachment = _opened_message_content(self._cipher.open(current))
+                previous_content, attachment = _opened_message_content(self._cipher.open(current))
+                read_only_prefixes = self._OPAQUE_SHARE_PREFIXES + (
+                    "[wallet-access:",
+                    "[advisor-review:",
+                    "[finance-share:",
+                )
+                read_only_document = (
+                    attachment
+                    and attachment.get("kind") == "document"
+                    and not str(attachment.get("mimeType") or "").startswith("audio/")
+                )
+                if (
+                    read_only_document
+                    or previous_content.strip().lower().startswith(read_only_prefixes)
+                    or normalized_content.lower().startswith(read_only_prefixes)
+                ):
+                    raise DirectMessagesError(
+                        "DIRECT_MESSAGE_EDIT_UNSUPPORTED",
+                        "Documents and shared request cards cannot be edited in Messages.",
+                        status_code=409,
+                    )
                 envelope = self._cipher.seal(
                     _stored_message_content(normalized_content, attachment),
                     conversation_id=conversation_key,
