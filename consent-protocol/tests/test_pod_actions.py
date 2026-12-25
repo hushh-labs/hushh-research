@@ -1700,9 +1700,10 @@ async def test_overview_trash_claims_only_the_reviewed_message(monkeypatch, case
     modify = AsyncMock(return_value="fixture-token")
     connection = SimpleNamespace(get_modify_access_token=modify)
 
-    def select_connection(owner, *, local_grant):
+    def select_connection(owner, *, local_grant, cached_only: bool = False):
         assert owner == "owner"
         assert local_grant is held
+        assert cached_only is False
         return connection
 
     monkeypatch.setattr(pod_mail_followups, "PodGmailConnection", select_connection)
