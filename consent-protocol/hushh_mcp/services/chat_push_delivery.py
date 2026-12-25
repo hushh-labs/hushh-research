@@ -124,6 +124,19 @@ def transport_bytes(payload: dict[str, str]) -> int:
     return len(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
 
 
+def _encoded_message_bytes(messaging_mod, message) -> int | None:
+    """Measure serialized FCM HTTP v1 wire size when real firebase_admin encoder is available."""
+    service = getattr(messaging_mod, "_MessagingService", None)
+    encode = getattr(service, "encode_message", None)
+    if not callable(encode):
+        return None
+    try:
+        wire = encode(message)
+        return len(json.dumps(wire, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    except Exception:
+        return None
+
+
 def retry_registered_chat_pushes(user: str, db=None) -> int:
     """Bring forward a bounded set of pending retries after preview-key repair.
 
@@ -308,6 +321,10 @@ def deliver_chat_push(
                     payload["user_id"] = user  # Legacy doorbells retain their owner fence.
                 if preview:
                     payload.update(chat_preview=preview, preview_context=context)
+                # iOS carries message_data in both FCM `data` and `apns.payload`,
+                # counting twice against FCM HTTP v1's 4 KiB payload ceiling.
+                platform_name = str(row["platform"] or "").strip().lower()
+                payload_budget = 1550 if platform_name == "ios" else 3000
                 identity = None
                 if row.get("preview_public_key") and data.get("sender_label"):
                     identity = {
@@ -318,7 +335,10 @@ def deliver_chat_push(
                         "text": "",
                     }
                     # Identity is authoritative and sealed separately: a sender cannot spoof it.
-                    for avatar in (identity["avatar"], ""):
+                    avatar_candidates = (
+                        ("",) if platform_name == "ios" else (identity["avatar"], "")
+                    )
+                    for avatar in avatar_candidates:
                         identity["avatar"] = avatar
                         try:
                             payload["chat_identity"] = seal_preview(
@@ -330,30 +350,50 @@ def deliver_chat_push(
                             payload["preview_context"] = context
                         except Exception:
                             payload.pop("chat_identity", None)
-                        if transport_bytes(payload) <= 3000:
+                        if transport_bytes(payload) <= payload_budget:
                             break
                 # Leave room for APS, provider routing and presentation fields under 4 KiB.
-                if transport_bytes(payload) > 3000:
+                if transport_bytes(payload) > payload_budget:
                     payload.pop("chat_preview", None)
-                if transport_bytes(payload) > 3000:
+                if transport_bytes(payload) > payload_budget:
                     payload.pop("chat_identity", None)
+                alert_title = "New message" if kind == "direct_message" else "Circle chat"
+                alert_body = (
+                    f"{counts['chat_unread_count']} unread messages"
+                    if int(counts.get("chat_unread_count", "0")) > 1
+                    else "You have a new message"
+                    if kind == "direct_message"
+                    else "You have a new circle message"
+                )
                 message = build_push_message(
                     messaging,
                     token=row["token"],
                     platform=row["platform"],
                     data=payload,
-                    title="New message" if kind == "direct_message" else "Circle chat",
-                    body=(
-                        f"{counts['chat_unread_count']} unread messages"
-                        if int(counts.get("chat_unread_count", "0")) > 1
-                        else "You have a new message"
-                        if kind == "direct_message"
-                        else "You have a new circle message"
-                    ),
+                    title=alert_title,
+                    body=alert_body,
                     request_url=link,
                     notification_tag=tag,
                     show_alert=True,
                 )
+                # Final hard guard against FCM HTTP v1 4096-byte INVALID_ARGUMENT rejection.
+                for drop_key in ("chat_preview", "chat_identity"):
+                    wire_bytes = _encoded_message_bytes(messaging, message)
+                    if wire_bytes is None or wire_bytes <= 3950:
+                        break
+                    if drop_key in payload:
+                        payload.pop(drop_key, None)
+                        message = build_push_message(
+                            messaging,
+                            token=row["token"],
+                            platform=row["platform"],
+                            data=payload,
+                            title=alert_title,
+                            body=alert_body,
+                            request_url=link,
+                            notification_tag=tag,
+                            show_alert=True,
+                        )
                 # Preview construction can yield to avatar IO; recheck the source
                 # after that work, while the installation's delivery lock is held.
                 if eligible is not None and not eligible(False, conn):
@@ -370,7 +410,11 @@ def deliver_chat_push(
             except Exception as exc:
                 complete = False
                 logger.warning(
-                    "chat_push.device_failed kind=%s error_type=%s", kind, type(exc).__name__
+                    "chat_push.device_failed kind=%s platform=%s error_type=%s fcm_code=%s",
+                    kind,
+                    str(row.get("platform") or ""),
+                    type(exc).__name__,
+                    str(getattr(exc, "code", "") or ""),
                 )
         # Release the modern provider lock before touching its legacy shadow:
         # old registration's DB trigger locks legacy then modern, never reverse.

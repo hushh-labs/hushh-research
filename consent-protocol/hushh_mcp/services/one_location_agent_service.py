@@ -2114,6 +2114,14 @@ class OneLocationAgentService:
                 "notification_category": "ONE_LOCATION",
                 **{key: str(value) for key, value in safe_data.items() if str(value or "").strip()},
             }
+            if (
+                show_alert
+                and str(message_data.get("sync_only") or "").strip().lower() != "true"
+                and "badge_count" not in message_data
+            ):
+                from hushh_mcp.services.chat_notification_state import alert_badge_count
+
+                message_data["badge_count"] = str(alert_badge_count(user_id, db=get_db()))
             if _contains_plaintext_location_key(message_data):
                 logger.warning(
                     "one.location.notification_blocked_plaintext_keys type=%s user=%s",
