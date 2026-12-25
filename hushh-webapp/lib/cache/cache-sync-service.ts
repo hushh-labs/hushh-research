@@ -1039,6 +1039,7 @@ export class CacheSyncService {
       OneLocationStateResource.discard(userId);
       OneLocationMapPreferencesResource.discard(userId);
       clearLocationWorkspaceMemory(userId);
+      discardLocationChatDirectory(userId);
       clearOneLocationControlRuntime(userId);
       cache.invalidateUser(userId);
       void import("@/lib/services/connected-systems-resource-service")

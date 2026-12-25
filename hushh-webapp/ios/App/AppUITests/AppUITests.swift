@@ -329,6 +329,82 @@ final class AppUITests: XCTestCase {
         return XCTWaiter.wait(for: [ready], timeout: 10) == .completed
     }
 
+    // The web header owns a single model picker. Never confirm a model
+    // change, initiate pairing, or fall back to text from a conversation.
+    private func webRuntimePicker(_ web: XCUIElement) -> XCUIElement {
+        web.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Model and runtime, ")
+        ).firstMatch
+    }
+
+    private func runtimeGroup(_ web: XCUIElement, named name: String) -> XCUIElement {
+        let groups = web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name))
+        return groups.containing(NSPredicate(value: true)).firstMatch
+    }
+
+    private func openWebPuppy(_ web: XCUIElement) -> String? {
+        let picker = webRuntimePicker(web)
+        guard waitForAdmittedControl(picker) else { return nil }
+        let original = String(picker.label.dropFirst("Model and runtime, ".count))
+        guard !original.isEmpty, original != "Puppy One" else { return nil }
+        picker.tap()
+        let group = runtimeGroup(web, named: "On-device")
+        // These are runtime navigation rows, including the unlinked card.
+        // Never follow a setup link or accept a model change.
+        let entries = group.descendants(matching: .any).matching(
+            NSPredicate(format: "label MATCHES %@", "^(Connect your Puppy(,? Not paired)?|Puppy One(,? (Coming soon|Ready|Paired|Unavailable))?)$")
+        )
+        // A linked catalog replaces the generic row. Previewing a row only
+        // opens Puppy or a scope dialog. The latter must always be cancelled.
+        let options = group.buttons
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            entries.firstMatch.exists || options.firstMatch.exists
+        }, object: group)
+        guard XCTWaiter.wait(for: [ready], timeout: 10) == .completed else { return nil }
+        let entry = entries.firstMatch.exists ? entries.firstMatch : options.firstMatch
+        guard waitForAdmittedControl(entry) else { return nil }
+        let confirmation = web.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "Use " + entry.label + "?")
+        ).firstMatch
+        entry.tap()
+        let cancels = web.buttons.matching(NSPredicate(format: "label == %@", "Cancel"))
+        let applyModel = web.buttons["Use this model"].firstMatch
+        func modelDialogReady() -> Bool {
+            confirmation.exists && applyModel.exists && applyModel.isHittable &&
+                cancels.count == 1 && cancels.firstMatch.isHittable
+        }
+        let opened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            modelDialogReady() ||
+                (picker.exists && picker.isHittable && picker.label == "Model and runtime, Puppy One")
+        }, object: web)
+        guard XCTWaiter.wait(for: [opened], timeout: 10) == .completed else { return nil }
+        if modelDialogReady() { cancels.firstMatch.tap() }
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            picker.exists && picker.isHittable && picker.label == "Model and runtime, Puppy One"
+        }, object: picker)
+        guard XCTWaiter.wait(for: [selected], timeout: 10) == .completed else {
+            if picker.exists && picker.label == "Model and runtime, Puppy One" {
+                XCTAssertTrue(restoreWebCloud(web, model: original), "WEB_RUNTIME_NOT_RESTORED")
+            }
+            return nil
+        }
+        return original
+    }
+
+    private func restoreWebCloud(_ web: XCUIElement, model: String) -> Bool {
+        let picker = webRuntimePicker(web)
+        guard waitForAdmittedControl(picker), picker.label == "Model and runtime, Puppy One" else { return false }
+        picker.tap()
+        let cloud = runtimeGroup(web, named: "Cloud")
+        let rows = cloud.descendants(matching: .any).matching(NSPredicate(format: "label == %@", model))
+        guard waitForAdmittedControl(rows.firstMatch), rows.count == 1 else { return false }
+        rows.firstMatch.tap()
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            picker.exists && picker.isHittable && picker.label == "Model and runtime, " + model
+        }, object: picker)
+        return XCTWaiter.wait(for: [restored], timeout: 10) == .completed
+    }
+
     private func printSupportControlAdmission(_ app: XCUIApplication) {
         for (name, id) in [("message", "native-support-message"), ("cancel", "native-support-cancel"),
                            ("send", "native-support-send"), ("kinds", "native-support-kind"), ("scene", "native-support-scene")] {
@@ -768,8 +844,8 @@ final class AppUITests: XCTestCase {
             let nativeSelector = app.segmentedControls["chat-agent-surface"].firstMatch
             let nativeEditor = app.textViews["native-dock-editor"].firstMatch
             let native = nativeSelector.exists
-            let cloud = native ? nativeSelector.buttons["One, your cloud agent"].firstMatch : web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "One, your cloud agent")).firstMatch
-            let puppy = native ? nativeSelector.buttons["Puppy One"].firstMatch : web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Puppy One")).firstMatch
+            let cloud = nativeSelector.buttons["One, your cloud agent"].firstMatch
+            let puppy = nativeSelector.buttons["Puppy One"].firstMatch
             let oneEditor = rehearsalChatComposer(app)
             func portReady(_ choice: XCUIElement, label: String) -> Bool {
                 if !native { return true }
@@ -779,7 +855,7 @@ final class AppUITests: XCTestCase {
                 return XCTWaiter.wait(for: [applied], timeout: 10) == .completed
             }
             let editorReady = waitForAdmittedControl(oneEditor)
-            let puppyReady = waitForAdmittedControl(puppy)
+            let puppyReady = waitForAdmittedControl(native ? puppy : webRuntimePicker(web))
             print("NATIVE_PREPARATION_CONTROLS editor=\(editorReady) puppy=\(puppyReady)")
             guard editorReady && puppyReady && portReady(cloud, label: "Message One") else {
                 XCTFail("NATIVE_PREPARATION_REQUIRES_ONE_CONTEXT"); return
@@ -806,20 +882,31 @@ final class AppUITests: XCTestCase {
             guard oneEmpty && !attachmentPresent() && !actionPending() else {
                 XCTFail("NATIVE_PREPARATION_HAS_PENDING_ONE_DRAFT"); return
             }
-            puppy.tap()
-            defer {
-                if cloud.exists && cloud.isHittable && (native ? !cloud.isSelected : !oneEditor.isHittable) {
-                    cloud.tap()
-                    XCTAssertTrue(portReady(cloud, label: "Message One"), "NATIVE_PREPARATION_ONE_RETURN_NOT_APPLIED")
-                }
+            var originalModel: String?
+            if native {
+                puppy.tap()
+            } else {
+                guard let model = openWebPuppy(web) else { XCTFail("WEB_PREPARATION_PUPPY_UNAVAILABLE"); return }
+                originalModel = model
+            }
+            func restoreOne() -> Bool {
+                if let model = originalModel { return restoreWebCloud(web, model: model) }
+                guard waitForAdmittedControl(cloud) else { return false }
+                if !cloud.isSelected { cloud.tap() }
+                return portReady(cloud, label: "Message One")
             }
             let puppyEditor = native ? nativeEditor : web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Message Puppy One")).firstMatch
-            guard portReady(puppy, label: "Message Puppy"), empty(puppyEditor), !attachmentPresent(), !actionPending() else {
+            // Disabled builds render an explicit preview instead of an editor.
+            // Pairing builds still expose a locked draft, which must be empty.
+            let preview = web.buttons["Back to One"].firstMatch
+            let comingSoon = web.staticTexts["Coming soon"].firstMatch
+            let previewOnly = !native && comingSoon.waitForExistence(timeout: 2) && comingSoon.isHittable &&
+                preview.exists && preview.isHittable && !puppyEditor.exists
+            guard portReady(puppy, label: "Message Puppy"), previewOnly || empty(puppyEditor), !attachmentPresent(), !actionPending() else {
+                XCTAssertTrue(restoreOne(), "NATIVE_PREPARATION_ONE_RETURN_NOT_APPLIED")
                 XCTFail("NATIVE_PREPARATION_PUPPY_DRAFT_NOT_EMPTY_OR_UNAVAILABLE"); return
             }
-            guard waitForAdmittedControl(cloud) else { XCTFail("NATIVE_PREPARATION_REQUIRES_ONE_CONTEXT"); return }
-            cloud.tap()
-            guard portReady(cloud, label: "Message One"), waitForAdmittedControl(oneEditor), empty(oneEditor) else {
+            guard restoreOne(), waitForAdmittedControl(oneEditor), empty(oneEditor) else {
                 XCTFail("NATIVE_PREPARATION_HAS_PENDING_ONE_DRAFT"); return
             }
             print("NATIVE_PREPARATION_GATE empty_drafts=true attachments=false submitted=false")
@@ -1953,15 +2040,11 @@ final class AppUITests: XCTestCase {
         }
         let openProfile = app.buttons["Open Profile"].firstMatch
         let closeProfile = app.buttons["Close Profile"].firstMatch
-        let puppy = web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Puppy One")).firstMatch
-        let cloud = web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "One, your cloud agent")).firstMatch
         for cycle in 0..<10 {
-            guard waitForAdmittedControl(puppy) else { XCTFail("SHARED_DOCK_AGENT_TAB_MISSING"); return }
-            puppy.tap()
+            guard let model = openWebPuppy(web) else { XCTFail("SHARED_DOCK_AGENT_TAB_MISSING"); return }
             let cloudCovered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !editor.exists || !editor.isHittable }, object: app)
             XCTAssertEqual(XCTWaiter.wait(for: [cloudCovered], timeout: 10), .completed, "SHARED_DOCK_CLOUD_EDITOR_STILL_INTERACTIVE")
-            guard waitForAdmittedControl(cloud) else { XCTFail("SHARED_DOCK_CLOUD_TAB_MISSING"); return }
-            cloud.tap()
+            guard restoreWebCloud(web, model: model) else { XCTFail("SHARED_DOCK_CLOUD_TAB_MISSING"); return }
             guard waitForAdmittedControl(editor) else { XCTFail("SHARED_DOCK_CLOUD_EDITOR_NOT_RESTORED"); return }
             XCTAssertTrue((editor.value as? String) == expectedDraft, "SHARED_DOCK_AGENT_TAB_CHANGED_DRAFT")
             guard waitForAdmittedControl(openProfile) else { XCTFail("SHARED_DOCK_PROFILE_ENTRY_MISSING"); return }
@@ -2726,7 +2809,7 @@ final class AppUITests: XCTestCase {
         // Consent tabs change the authored route query while retaining the
         // same Back geometry. Unlike local Mail pager state, this exercises
         // the actual replacement contract, not merely same-route stability.
-        let consent = webView.links["Open Consent"].firstMatch
+        let consent = webView.links["Open Access"].firstMatch
         XCTAssertTrue(consent.waitForExistence(timeout: 15), "CONSENT_ENTRY_UNAVAILABLE")
         for _ in 0..<4 { if consent.isHittable { break }; webView.swipeDown() }
         for _ in 0..<4 { if consent.isHittable { break }; webView.swipeUp() }
@@ -2739,7 +2822,7 @@ final class AppUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [measured], timeout: 5), .completed, "NATIVE_BACK_MEASUREMENTS_UNAVAILABLE")
         let originalFrame = back.frame
         var completedHandoffs = 0
-        for name in ["Active", "History", "Connections", "Requests"] {
+        for name in ["Shared", "History", "Requests"] {
             let tab = webView.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
             XCTAssertTrue(tab.waitForExistence(timeout: 10) && tab.isHittable)
             if tab.isSelected { continue }
@@ -3042,7 +3125,8 @@ final class AppUITests: XCTestCase {
                 XCTAssertEqual(hosts.count, 1)
                 XCTAssertEqual(selector.frame, selectorFrame, "NATIVE_MATERIAL_SELECTOR_SLOT_SHIFTED")
                 XCTAssertFalse(web.textViews["Message One"].firstMatch.isHittable)
-                XCTAssertFalse(web.buttons["One, your cloud agent"].firstMatch.isHittable,
+                let runtimePicker = webRuntimePicker(web)
+                XCTAssertFalse(runtimePicker.exists && runtimePicker.isHittable,
                     "NATIVE_MATERIAL_INTERACTIVE_WEB_SELECTOR_DUPLICATE")
                 print("NATIVE_MATERIAL_CYCLE family=\(family) completed=\(cycle + 1)")
             }
@@ -3406,6 +3490,8 @@ final class AppUITests: XCTestCase {
             let permitted = nestedNative.exists ? nestedNative.descendants(matching: .any).matching(publicNames).count : 0
             XCTAssertEqual(web.descendants(matching: .any).matching(publicNames).count, permitted,
                            "Authored DOM and native selector both remained accessible")
+            let runtimePicker = webRuntimePicker(web)
+            XCTAssertFalse(runtimePicker.exists && runtimePicker.isHittable, "Native picker left a second web picker interactive")
             assertSameHost()
         }
         assertNativeTargets()
@@ -3810,7 +3896,7 @@ final class AppUITests: XCTestCase {
         }
         let app = XCUIApplication()
         app.activate()
-        assertNativeWorkspaceTabs(app, labels: ["Active", "History", "Connections", "Requests"])
+        assertNativeWorkspaceTabs(app, labels: ["Shared", "History", "Requests"])
     }
 
     private func assertNativeWorkspaceTabs(_ app: XCUIApplication, labels: [String]) {
@@ -6539,10 +6625,10 @@ final class AppUITests: XCTestCase {
                 print("WORKSPACE_FINANCE_INTRO visible=\(setupIntro.exists)")
                 print("WORKSPACE_FINANCE_ADMISSION setup=\(setup) workspace=\(tab("Portfolio").exists)")
                 XCTAssertFalse(setup, "WORKSPACE_FINANCE_SETUP_REQUIRED")
-                select("Portfolio"); select("Analysis"); select("Market")
+                select("Portfolio"); select("Stocks"); select("Market")
             case "consent":
-                openAgent("Consent")
-                select("Active"); select("History"); select("Connections"); select("Requests")
+                openAgent("Access")
+                select("Shared"); select("History"); select("Requests")
             default:
                 openAgent("Wallet")
                 func walletPaneReady(_ isVisible: @escaping () -> Bool, failure: String) -> Bool {
@@ -8575,10 +8661,9 @@ final class AppUITests: XCTestCase {
                 NSLog("PERF_STOP name=\(name)")
                 perfSettle(2.5)
             }
-            func tapLabel(_ label: String, contains: Bool = false) -> Bool {
-                let format = contains ? "label CONTAINS[c] %@" : "label == %@"
+            func tapLabel(_ label: String) -> Bool {
                 let element = app.webViews.descendants(matching: .any)
-                    .matching(NSPredicate(format: format, label)).firstMatch
+                    .matching(NSPredicate(format: "label == %@", label)).firstMatch
                 guard element.waitForExistence(timeout: 4) else {
                     NSLog("PERF_SKIPPED name=session-tap reason=label_not_found label=\(label)")
                     return false
@@ -8669,14 +8754,17 @@ final class AppUITests: XCTestCase {
             perfTapNav(app, label: "Dashboard")
             stop("one")
             for (agent, tabs) in [
-                ("Finance", ["Portfolio", "Analysis"]),
+                ("Finance", ["Portfolio", "Stocks"]),
                 ("Wallet", []), ("Location", []), ("Advisor", []), ("Mail", []),
-                ("Calendar", []), ("KYC", []), ("Memory", []), ("Consent", []),
+                ("Calendar", []), ("KYC", []), ("Memory", []), ("Access", []),
             ] {
-                guard tapLabel(agent) || tapLabel("\(agent),", contains: true) else { continue }
-                stop("agent-\(agent.lowercased())")
+                guard tapRosterLink(webView, agent: agent) else { continue }
+                // Keep the historical stop IDs for paired comparisons.
+                let key = agent == "Access" ? "consent" : agent.lowercased()
+                stop("agent-\(key)")
                 for tab in tabs where tapLabel(tab) {
-                    stop("agent-\(agent.lowercased())-\(tab.lowercased())")
+                    let tabKey = tab == "Stocks" ? "analysis" : tab.lowercased()
+                    stop("agent-\(key)-\(tabKey)")
                 }
                 returnToTab("Dashboard")
                 perfSettle(1.5)
@@ -8751,7 +8839,7 @@ final class AppUITests: XCTestCase {
         // Checks log JOURNEY_CHECK / JOURNEY_METRIC / JOURNEY_GEOMETRY; the
         // test itself fails only when the app cannot be reached at all, so a
         // missing surface is reported next to its screenshot, not hidden.
-        // It never taps Allow: a decline is always undone inside its window.
+        // Use isolated reviewer data. Undo can time out after a decline.
         if section == "journeys" {
             let app = XCUIApplication()
             app.launchArguments = ["-CapacitorStorage.hushh_perf_probe", "1"]
@@ -8962,9 +9050,9 @@ final class AppUITests: XCTestCase {
             mark("BEGIN", "04-consent-center")
             perfTapNav(app, label: "Dashboard")
             perfSettle(1.5)
-            if tapFirst(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Consent", "Consent,")) {
+            if tapRosterLink(webView, agent: "Access") {
                 stop("04-consent", settle: 2.5)
-                let declines = app.webViews.buttons.matching(labelled("Don't allow"))
+                let declines = app.webViews.buttons.matching(labelled("Decline"))
                 let allows = app.webViews.buttons.matching(labelled("Allow"))
                 NSLog("JOURNEY_COUNT name=consent_pending_rows decline=\(declines.count) allow=\(allows.count)")
                 for index in 0..<min(3, declines.count) {
@@ -8973,7 +9061,12 @@ final class AppUITests: XCTestCase {
                 for index in 0..<min(3, allows.count) {
                     geometry("consent-allow-\(index)", allows.element(boundBy: index))
                 }
-                if declines.count > 0 {
+                // A row tap and Decline are reserved for a disposable fixture.
+                // Do not infer permission from an unlocked reviewer session.
+                if environment["HUSHH_PERF_CONSENT_FIXTURE"] != "single-disposable-request" {
+                    NSLog("PERF_SKIPPED name=consent-decision reason=controlled_fixture_required")
+                    check("04", "consent_fixture", false, "reason=controlled_fixture_required")
+                } else if declines.count == 1 && allows.count == 1 {
                     let firstDecline = declines.element(boundBy: 0)
                     let window = app.windows.firstMatch.frame
                     check("04", "decision_buttons_unclipped", allows.element(boundBy: 0).frame.maxX <= window.maxX - 8)
@@ -8992,8 +9085,8 @@ final class AppUITests: XCTestCase {
                     }
                     perfSettle(1.5)
                     let rowsBefore = declines.count
-                    let decline = app.webViews.buttons.matching(labelled("Don't allow")).firstMatch
-                    if decline.exists {
+                    let decline = declines.firstMatch
+                    if rowsBefore == 1 && allows.count == 1 && decline.isHittable && decline.isEnabled {
                         tapElement(decline)
                         let undo = app.webViews.buttons.matching(labelled("Undo")).firstMatch
                         if undo.waitForExistence(timeout: 2) {
@@ -9004,12 +9097,14 @@ final class AppUITests: XCTestCase {
                             check("04", "undo_toast", false, "reason=undo_not_found")
                         }
                         perfSettle(2.0)
-                        let rowsAfter = app.webViews.buttons.matching(labelled("Don't allow")).count
+                        let rowsAfter = declines.count
                         check("04", "undo_restores_row", rowsAfter == rowsBefore, "before=\(rowsBefore) after=\(rowsAfter)")
                         stop("04-consent--after-undo", settle: 0.3)
+                    } else {
+                        check("04", "consent_fixture", false, "reason=decision_not_admitted")
                     }
                 } else {
-                    check("04", "pending_rows_present", false, "reason=no_pending_requests")
+                    check("04", "pending_rows_present", false, "reason=expected_single_pending_request")
                 }
             } else {
                 check("04", "consent_center_opened", false)
@@ -9665,6 +9760,22 @@ final class AppUITests: XCTestCase {
         start.press(forDuration: 0.04, thenDragTo: end, withVelocity: XCUIGestureVelocity(rawValue: 2000), thenHoldForDuration: 0)
     }
 
+    private func tapRosterLink(_ webView: XCUIElement, agent: String) -> Bool {
+        let link = webView.links["Open \(agent)"].firstMatch
+        guard link.waitForExistence(timeout: 4) else {
+            NSLog("PERF_SKIPPED name=roster-tap reason=link_not_found label=\(agent)")
+            return false
+        }
+        for _ in 0..<4 { if link.isHittable { break }; webView.swipeDown() }
+        for _ in 0..<6 { if link.isHittable { break }; webView.swipeUp() }
+        guard link.isHittable else {
+            NSLog("PERF_SKIPPED name=roster-tap reason=link_not_hittable label=\(agent)")
+            return false
+        }
+        link.tap()
+        return true
+    }
+
     private func perfTapNav(_ app: XCUIApplication, label: String) {
         // UITabBarItem labels are system-owned and need not be bare titles.
         // Prefer the authored item identifier already used for admission;
@@ -9712,8 +9823,7 @@ final class AppUITests: XCTestCase {
             return
         }
         // The bottom bar is the lowest match on screen. "Last in the tree"
-        // picked the header's One/Puppy toggle on Chat, where "One" is also
-        // the title, so a walk that tapped the One tab stayed on Chat.
+        // can pick a header title on Chat instead of the One tab.
         var element = candidates.element(boundBy: count - 1)
         var lowest = -CGFloat.greatestFiniteMagnitude
         for index in 0..<count {
