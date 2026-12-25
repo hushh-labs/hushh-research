@@ -262,6 +262,7 @@ APP_SURFACE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         rf"/api/one/pod/agent-chat/(?:history|conversations)/{_CONVERSATION}",
         rf"/api/one/pod/agent-chat/conversations/{_CONVERSATION}/clear",
         rf"/api/one/pod/agent-chat/conversations/{_CONVERSATION}/messages/[A-Za-z0-9_.:-]{{1,256}}",
+        rf"/api/one/pod/agent-chat/conversations/{_CONVERSATION}/answered-cards/[A-Za-z0-9_.:-]{{1,256}}",
         rf"/api/one/pod/agent-chat/history/{_CONVERSATION}/information-requests",
         rf"/api/one/pod/agent-chat/information-requests/{_UUID}/conversation",
         r"/api/one/pod/agent-chat/connectors/[A-Za-z0-9_-]{1,128}/mcp/review",
