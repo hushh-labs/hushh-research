@@ -5515,11 +5515,12 @@ export function AgentChatWorkspace({
     },
   });
 
+  // A draft that a reload reopened belongs to the newest answer, so that answer must not offer it again.
+  const emailDraftCardId = () => emailDraftCardIdRef.current ??
+    messagesRef.current.findLast((message) => message.role === "assistant")?.actionCards
+      ?.find((card) => card.kind === "unavailable" && card.of === "mail")?.id ?? "";
   const hideEmailDraft = () => {
-    // A draft that a reload reopened belongs to the newest answer, so that answer must not offer it again.
-    markChatCardAnswered(applicationOwnerId, emailDraftCardIdRef.current ??
-      messages.findLast((message) => message.role === "assistant")?.actionCards
-        ?.find((card) => card.kind === "unavailable" && card.of === "mail")?.id);
+    markChatCardAnswered(applicationOwnerId, emailDraftCardId());
     emailDraftCardIdRef.current = null;
     // A retry can start before effects flush. Do not pass the retired draft to it.
     pendingEmailDraftFrameRef.current = null;
@@ -16702,6 +16703,8 @@ export function AgentChatWorkspace({
             setEmailDraftSaveState(state);
           }}
           onDeliveryStart={async (draft, actionId, askedAt) => {
+            // A newer answer may offer another draft before this one ends.
+            emailDraftCardIdRef.current = emailDraftCardId();
             emailScheduleOpenRef.current = actionId;
             const finish = (outcome: "sent" | "failed" | "unknown") => {
               if (outcome !== "unknown" && emailScheduleOpenRef.current === actionId) emailScheduleOpenRef.current = null;
