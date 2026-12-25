@@ -643,8 +643,12 @@ export function createChatMemoryRuntime(deps: {
         // "Remember this" must not also save the change the owner has not answered yet.
         const waiting = pending.messages.filter(message => !isHeld(message));
         const approved = held?.approved ? held : null;
+        // Under ask-first, a direct request authorizes only its own message.
+        // The next pass prepares the remaining captures for separate review.
+        const explicit = waiting.filter(asksExplicitly);
         const candidates = approved ? pending.messages.filter(message => approved.ids.has(key(message)))
-          : waiting.some(asksExplicitly) || isEphemeralZeroFactBatch(waiting) ? waiting : pending.messages;
+          : explicit.length && format === "v2" && deps.askBeforeSaving?.() ? explicit
+          : explicit.length || isEphemeralZeroFactBatch(waiting) ? waiting : pending.messages;
         for (const message of candidates) {
           if (messages.length >= MAX_BATCH_MESSAGES || chars + message.content.length > MAX_BATCH_CHARS) break;
           messages.push({ ...message }); chars += message.content.length;
@@ -752,7 +756,7 @@ export function createChatMemoryRuntime(deps: {
           ({ markdown: nextMarkdown, changedPages } = shortIndex(verdict));
           removalPages = verdict.removalPages;
           if (deps.onV2Held && deps.askBeforeSaving?.() && nextMarkdown.trim() !== currentMarkdown.trim() &&
-            !snapshot.messages.some(asksExplicitly)) {
+            !snapshot.messages.every(asksExplicitly)) {
             // The owner answered the earlier question while this was being prepared; act on that first.
             if (snapshot.shown && (held !== snapshot.shown || snapshot.shown.approved)) continue;
             hold(snapshot.messages, currentMarkdown, nextMarkdown, changedPages);

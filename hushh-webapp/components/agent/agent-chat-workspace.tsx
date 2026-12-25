@@ -4,7 +4,7 @@ import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision"
 import dynamic from "next/dynamic";
 import { chatTasksAvailable } from "@/lib/agent/chat-tasks-availability";
 import { locationReviewActionForLegacyDirective, MAIN_CHAT_LOCATION_ENABLED, parseMainLocationProposal, type MainLocationContinuation } from "@/lib/agent/main-chat-location-contract";
-import { directLocationShareTerms, dispatchLocationComposerReply, isNaturalCancelReply, isResumableWaitingLocationProposal, ownsLocationTranscript, preserveLiveLocationMessages, sanitizeHistoricalLocationText, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
+import { directLocationShareTerms, dispatchLocationComposerReply, isNaturalCancelReply, isResumableWaitingLocationProposal, normalizeCompoundLocationProposals, ownsLocationTranscript, preserveLiveLocationMessages, sanitizeHistoricalLocationText, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 import { buildNearbyCheckInHref } from "@/lib/one-location/check-in-navigation";
 import { warmLocationChatCache } from "@/lib/agent/location-chat-cache";
 import {
@@ -11799,15 +11799,10 @@ export function AgentChatWorkspace({
       const rawNextQueue = baseQueue.some((item) => item.id === proposal.id)
         ? baseQueue
         : [...baseQueue, proposal];
-      // Normalize compound [ask, share_live, ...rest] turns so share_live is primary
-      // and ask is its immediate companion while preserving any 3rd clause (e.g. check_in).
-      const hasShareAndAsk =
-        rawNextQueue.length >= 2 &&
-        rawNextQueue[0]?.action === "ask" &&
-        (rawNextQueue[1]?.action === "share_live" || rawNextQueue[1]?.action === "share_private");
-      const orderedQueue = hasShareAndAsk
-        ? [rawNextQueue[1]!, rawNextQueue[0]!, ...rawNextQueue.slice(2)]
-        : rawNextQueue;
+      // Normalize compound turns containing both share_live/share_private and ask
+      // regardless of arrival order (e.g. [ask, nearby_check_in, share_live]),
+      // inheriting the share's duration onto ask when omitted while preserving any 3rd clause.
+      const orderedQueue = normalizeCompoundLocationProposals(rawNextQueue);
       turnLocationProposals = orderedQueue;
       const primaryProposal = orderedQueue[0] ?? proposal;
       turnPrimaryLocationProposalId = primaryProposal.id;
@@ -11838,11 +11833,7 @@ export function AgentChatWorkspace({
         const merged = msgQueue.some((item) => item.id === proposal.id)
           ? msgQueue
           : [...msgQueue, proposal];
-        const reorder =
-          merged.length >= 2 &&
-          merged[0]?.action === "ask" &&
-          (merged[1]?.action === "share_live" || merged[1]?.action === "share_private");
-        const nextQueue = reorder ? [merged[1]!, merged[0]!, ...merged.slice(2)] : merged;
+        const nextQueue = normalizeCompoundLocationProposals(merged);
         return {
           ...message,
           locationChatProposal: nextQueue[0] ?? proposal,

@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   exactDirectSharePlans,
+  formatLocationClockTime,
   locationChoiceFromReply,
   locationConfirmActionLabel,
   locationDurationReply,
   locationPlanSentence,
   locationReviewDecision,
   locationReviewText,
+  normalizeCompoundLocationProposals,
   stripUniqueMaskedPhone,
 } from "../main-chat-location-conversation";
 
@@ -159,5 +161,52 @@ describe("main-chat-location-conversation natural phrase parsing", () => {
       ],
     );
     expect(ok).toBe(true);
+  });
+
+  it("formats set_duration end time with human-readable clock time instead of raw locale timestamps", () => {
+    const nextEnd = new Date(Date.now() + 30 * 60_000).toISOString();
+    const expectedClock = formatLocationClockTime(nextEnd);
+    const sentence = locationPlanSentence(
+      [
+        {
+          planId: "p-end-time",
+          action: "set_duration",
+          status: "executed",
+          personUserId: "u-neelesh",
+          personDisplayLabel: "Neelesh Meena",
+          durationHours: 0.5,
+          durationMode: "timed",
+          nextExpiresAt: nextEnd,
+        },
+      ],
+      [{ label: "Neelesh Meena", personUserId: "u-neelesh" }],
+      true,
+    );
+    expect(sentence).toBe(
+      `Changed the end time of your location share with Neelesh Meena until ${expectedClock}.`,
+    );
+    expect(sentence).not.toMatch(/\d{1,2}\/\d{1,2}\/\d{4},\s*\d{1,2}:\d{2}:\d{2}/);
+  });
+
+  it("normalizes out-of-order 3-action compound proposals and propagates share duration onto ask", () => {
+    const normalized = normalizeCompoundLocationProposals([
+      { id: "p-ask", action: "ask", people: ["Neelesh Meena"] },
+      { id: "p-checkin", action: "nearby_check_in" },
+      { id: "p-share", action: "share_live", people: ["Neelesh Meena"], durationHours: 0.25 },
+    ]);
+    expect(normalized.map((item) => item.action)).toEqual([
+      "share_live",
+      "ask",
+      "nearby_check_in",
+    ]);
+    expect(normalized[1]?.durationHours).toBe(0.25);
+
+    // Explicit ask duration is never overwritten by the share duration.
+    const preserved = normalizeCompoundLocationProposals([
+      { id: "p-ask", action: "ask", people: ["Neelesh Meena"], durationHours: 2 },
+      { id: "p-share", action: "share_live", people: ["Neelesh Meena"], durationHours: 0.25 },
+    ]);
+    expect(preserved.map((item) => item.action)).toEqual(["share_live", "ask"]);
+    expect(preserved[1]?.durationHours).toBe(2);
   });
 });

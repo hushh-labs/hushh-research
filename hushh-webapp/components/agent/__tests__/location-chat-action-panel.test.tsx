@@ -1944,3 +1944,96 @@ test("compound Share + Ask + nearby_check_in surfaces queued nearby check-in pre
   });
   expect(text.mock.lastCall?.[1]).toContain("Tap Share & request to confirm both, or Cancel.");
 });
+
+test("mixed compound Share & Request receipt reports unmatched person note once instead of twice", async () => {
+  vi.clearAllMocks();
+  const ownerId = "owner-compound-dedupe-unmatched";
+  forgetOneLocationControlPreference(ownerId);
+
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
+  const publicKeyJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const neelesh = { personUserId: "user-neelesh", label: "Neelesh Meena" };
+  const sharePlan = {
+    planId: "plan-share-mixed",
+    action: "share_live" as const,
+    status: "pending" as const,
+    personUserId: neelesh.personUserId,
+    personDisplayLabel: neelesh.label,
+    durationHours: 0.25,
+    durationMode: "timed" as const,
+    expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    recipientKey: { keyId: "neelesh-key", publicKeyJwk },
+  };
+  const askPlan = {
+    planId: "plan-ask-mixed",
+    action: "ask" as const,
+    status: "pending" as const,
+    personUserId: neelesh.personUserId,
+    personDisplayLabel: neelesh.label,
+    durationHours: 0.25,
+    durationMode: "timed" as const,
+  };
+
+  vi.mocked(OneLocationService.getPermissionState).mockResolvedValue({
+    state: "granted",
+    precise: true,
+  } as Awaited<ReturnType<typeof OneLocationService.getPermissionState>>);
+  vi.mocked(OneLocationService.captureCurrentPosition).mockResolvedValue({
+    latitude: 25.18,
+    longitude: 75.87,
+    capturedAt: new Date().toISOString(),
+    sourcePlatform: "web",
+  });
+  vi.mocked(getLocationAccountSettings).mockResolvedValue({
+    sharing_state: "on",
+    precision: "precise",
+  } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([]);
+  vi.mocked(resolveMainLocationChoices).mockResolvedValue([
+    { label: "Neelesh Meena", targets: [neelesh] },
+    { label: "Vyomesh", targets: [] },
+  ]);
+  vi.mocked(prepareMainLocationPlan).mockImplementation(async (_token, proposal) =>
+    proposal.action === "ask" ? askPlan : sharePlan,
+  );
+  vi.mocked(executeMainLocationPlan).mockImplementation(async (_token, planId) =>
+    planId === askPlan.planId
+      ? {
+          ...askPlan,
+          status: "executed" as const,
+          requestId: "req-1",
+          nextExpiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+        }
+      : {
+          ...sharePlan,
+          status: "executed" as const,
+          grantId: "grant-1",
+        },
+  );
+
+  const text = vi.fn();
+  render(
+    <LocationChatActionPanel
+      proposal={{ id: "mixed-share", action: "share_live", people: ["Neelesh Meena", "Vyomesh"], durationHours: 0.25 }}
+      companionProposals={[
+        { id: "mixed-ask", action: "ask", people: ["Neelesh Meena", "Vyomesh"], durationHours: 0.25 },
+      ]}
+      ownerId={ownerId}
+      token="token"
+      allowReview
+      onUnlock={() => {}}
+      onConversationText={text}
+      onConversationReply={() => {}}
+    />,
+  );
+
+  const confirmBtn = await screen.findByRole("button", { name: "Share & request" });
+  fireEvent.click(confirmBtn);
+
+  await waitFor(() => {
+    const settledCopy = text.mock.lastCall?.[1] ?? "";
+    expect(settledCopy).toContain("Also sent a location request to Neelesh Meena");
+    const vyomeshNoteCount = (settledCopy.match(/Note:\s*Vyomesh/gi) ?? []).length;
+    expect(vyomeshNoteCount).toBe(1);
+  });
+});

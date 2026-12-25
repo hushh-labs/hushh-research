@@ -719,7 +719,7 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
   if (first.action === "view") return `${audience} already ${names.length === 1 ? "shares" : "share"} their location with you.`;
   const action = managementVerbs[first.action];
   if (action) {
-    const end = first.nextExpiresAt ? new Date(first.nextExpiresAt).toLocaleString() : "";
+    const end = first.nextExpiresAt ? formatLocationClockTime(first.nextExpiresAt) : "";
     const terms = first.action === "stop" || first.action === "decline" ? "" :
       first.durationMode === "until_stopped" ? " until you stop" : end ? ` until ${end}` : term;
     return `${action[completed ? 1 : 0]} ${audience}${terms}${completed || !includeDecision ? "." : decisionPrompt}`;
@@ -742,8 +742,8 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
     first.shareMode === "task_bound" && first.taskLabel
       ? ` for ${first.taskLabel}`
       : "";
-  const scheduledStart = first.startsAt ? new Date(first.startsAt).toLocaleString() : "";
-  const fixedEnd = first.nextExpiresAt ? new Date(first.nextExpiresAt).toLocaleString() : "";
+  const scheduledStart = first.startsAt ? formatLocationClockTime(first.startsAt) : "";
+  const fixedEnd = first.nextExpiresAt ? formatLocationClockTime(first.nextExpiresAt) : "";
   const clockEnd = first.nextExpiresAt ? formatLocationClockTime(first.nextExpiresAt) : "";
   const effectiveTerm =
     scheduledStart && fixedEnd
@@ -777,4 +777,36 @@ export function locationReviewText(plans: readonly MainLocationPlan[], targets: 
     ? `Tap ${confirmButton} to confirm, or Cancel.`
     : "Confirm below, or Cancel.";
   return terms.every(Boolean) ? [...terms, decisionLine].join("\n") : "";
+}
+
+/**
+ * Normalize compound Location proposal queues containing both a share
+ * (`share_live`/`share_private`) and a reciprocal `ask` regardless of order
+ * (for example `[ask, nearby_check_in, share_live]`). Places share primary,
+ * pairs `ask` directly behind it (inheriting the share duration if `ask`
+ * omitted an explicit duration), and preserves any remaining clauses in order.
+ */
+export function normalizeCompoundLocationProposals(
+  queue: readonly MainLocationProposal[],
+): MainLocationProposal[] {
+  if (queue.length < 2) return [...queue];
+  const shareIdx = queue.findIndex(
+    (item) => item.action === "share_live" || item.action === "share_private",
+  );
+  const askIdx = queue.findIndex((item) => item.action === "ask");
+  if (shareIdx === -1 || askIdx === -1) return [...queue];
+  const share = queue[shareIdx]!;
+  const rawAsk = queue[askIdx]!;
+  const shouldInheritDuration =
+    rawAsk.durationHours == null &&
+    !rawAsk.durationMode &&
+    !rawAsk.endsAt &&
+    typeof share.durationHours === "number" &&
+    Number.isFinite(share.durationHours) &&
+    share.durationHours > 0;
+  const normalizedAsk: MainLocationProposal = shouldInheritDuration
+    ? { ...rawAsk, durationHours: share.durationHours }
+    : rawAsk;
+  const rest = queue.filter((_, idx) => idx !== shareIdx && idx !== askIdx);
+  return [share, normalizedAsk, ...rest];
 }

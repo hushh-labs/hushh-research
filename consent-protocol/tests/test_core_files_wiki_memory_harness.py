@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 from google.adk.tools import FunctionTool
 
 from hushh_mcp.one_adk import agent_tree
@@ -22,6 +23,7 @@ from hushh_mcp.one_adk.owner_style import (
     propose_style_settings,
 )
 from hushh_mcp.one_adk.request_secrets import consume_request_secret, store_request_secret
+from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY, STATE_USER_ID
 from hushh_mcp.one_adk.wiki_recall_tools import (
     STATE_WIKI_CLIENT_READY,
     STATE_WIKI_HOT_DIGEST,
@@ -167,6 +169,44 @@ def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
         consume_request_secret(pkm_ref)
         consume_request_secret(style_ref)
         consume_request_secret(digest_ref)
+
+
+@pytest.mark.parametrize("page", ["soul", "identity", "memory", "style"])
+def test_next_turn_uses_edited_core_page_in_the_dynamic_tail(page, monkeypatch):
+    from hushh_mcp.one_adk import core_files_tools
+
+    owner = "wiki-owner"
+    monkeypatch.setitem(core_files_tools._CORE_FILES_OVERRIDES, owner, {f"{page}.md": "stale-copy"})
+    monkeypatch.setattr(agent_tree, "_INVOCATION_INSTRUCTION_CACHE", agent_tree.OrderedDict())
+    invocation = object()
+    token = agent_tree._STEP_DYNAMIC_CONTEXT.set(None)
+    try:
+        for current, stale in (
+            ("first-version", "next-version"),
+            ("next-version", "first-version"),
+        ):
+            packet = f"<!-- PAGE: {page} -->\n# {page}.md\n\n- {current}\n"
+            ref = store_request_secret(packet, preserve_whitespace=True)
+            try:
+                context = SimpleNamespace(
+                    _invocation_context=invocation,
+                    invocation_id=current,
+                    state={
+                        STATE_USER_ID: owner,
+                        STATE_SINGLE_MEMORY: True,
+                        STATE_EXECUTION_SURFACE: "typed_chat",
+                        agent_tree.STATE_PKM_CONTEXT: ref,
+                        "temp:hussh:split_dynamic_context": True,
+                    },
+                )
+                prefix = agent_tree._one_runtime_instruction(context)
+                _, tail = agent_tree._STEP_DYNAMIC_CONTEXT.get()
+                assert current in tail and current not in prefix
+                assert stale not in tail and "stale-copy" not in tail
+            finally:
+                consume_request_secret(ref)
+    finally:
+        agent_tree._STEP_DYNAMIC_CONTEXT.reset(token)
 
 
 def test_core_files_and_wiki_content_cannot_escalate_adk_tool_authority() -> None:

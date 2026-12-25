@@ -331,7 +331,7 @@ export async function ownerPodRequest(
     }
     if (!pinned) {
       await untilCancelled(
-        ownerPod.refreshEndpointFromHub(uid, transport),
+        ownerPod.refreshEndpointFromHub(uid, transport, "if-missing"),
         init.signal,
       );
       return untilCancelled(
@@ -1288,7 +1288,7 @@ export async function prewarmOwnerPodChatAccess(ports: {
       const transport = await ports.transport();
       const pinned = await ownerPod.loadPinnedEndpoint(uid);
       if (!pinned) {
-        await ownerPod.refreshEndpointFromHub(uid, transport);
+        await ownerPod.refreshEndpointFromHub(uid, transport, "if-missing");
       }
       let connection: PodConnection;
       try {
