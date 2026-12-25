@@ -255,11 +255,17 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
+          # Check out the trusted UAT policy after fetching the PR merge and both
+          # parents. Keep evaluating the exact submitted head, including fork PRs.
+          if [[ "$PR_BASE_REF" == uat ]]; then
+            git switch --detach "$PR_BASE_SHA"
+          fi
           python3 scripts/ci/verify-pr-base-policy.py \
             --base-ref "$PR_BASE_REF" \
             --head-ref "$PR_HEAD_REF" \
