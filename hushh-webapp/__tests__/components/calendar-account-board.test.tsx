@@ -380,7 +380,20 @@ describe("three-account Calendar board", () => {
     const row = screen.getByRole("button", { name: "Review Brief" });
     // jsdom lacks PointerEvent. Give the row pointer coordinates alongside the pager's touch stream.
     const pointer = (type: string, clientX: number) => fireEvent(row, new MouseEvent(type, { bubbles: true, clientX, clientY: 100 }));
-    pointer("pointerdown", 60);
+    const title = within(row).getByText("Brief");
+    // Cancelling a drag or losing capture on the row itself must never commit it.
+    for (const stop of ["pointercancel", "lostpointercapture"]) {
+      pointer("pointerdown", 60);
+      pointer("pointermove", 200);
+      pointer(stop, 200);
+      pointer("pointerup", 200);
+      expect(keep).not.toHaveBeenCalled();
+    }
+    // Touch implicitly captures the title. Transferring capture to the row
+    // bubbles lostpointercapture from that title before the drag commits.
+    fireEvent(title, new MouseEvent("pointerdown", { bubbles: true, clientX: 60, clientY: 100 }));
+    pointer("pointermove", 79);
+    fireEvent(title, new Event("lostpointercapture", { bubbles: true }));
     swipeCalendar(row, "right");
     pointer("pointermove", 330);
     pointer("pointerup", 330);
