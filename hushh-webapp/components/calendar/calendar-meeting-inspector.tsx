@@ -56,7 +56,8 @@ export function canChangeMeeting(event: CalendarEventSummary, now: number, zone:
   return Boolean(eventInterval(event) && event.id && !dimmed && !isCalendarEventEnded(event, now, zone) && (event.can_manage ?? event.organizer?.self));
 }
 
-function MeetingHeaderIllustration() {
+/** Office things on a sage desk: notebook, pencil, pages, watch, pass and clipboard. */
+export function MeetingHeaderIllustration() {
   return (
     <svg className={styles.headerArt} viewBox="0 0 460 112" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">
       <rect width="460" height="112" fill="var(--md-banner-bg)" />
@@ -174,7 +175,6 @@ export function CalendarMeetingInspector({
   getIdToken: () => Promise<string>;
   getVaultOwnerToken?: () => string | null;
   onChat?: (prompt?: string) => void;
-  sheet?: boolean;
   disabled: boolean;
   resolving?: boolean;
   readDay?: (date: string, signal: AbortSignal) => Promise<CalendarBoardDay>;
@@ -520,7 +520,7 @@ export function CalendarMeetingInspector({
                     const photo = guest.email && people ? calendarHusshPerson(people, guest.email)?.photoUrl ?? null : null;
                     return (
                       <li key={guest.key} className={styles.guestRow}>
-                        <PersonAvatar className={styles.guestAvatar} name={guest.name} email={guest.email} photoUrl={photo} />
+                        <PersonAvatar fallback="initials" className={styles.guestAvatar} name={guest.name} email={guest.email} photoUrl={photo} />
                         <span className={styles.guestCopy}>
                           <span className={styles.guestName}>{guest.name}</span>
                           {guest.isOrganizer ? <span className={styles.guestRole}>Organizer</span> : null}

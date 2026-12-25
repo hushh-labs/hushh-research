@@ -18,6 +18,7 @@ import secrets
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from datetime import date as local_date
+from functools import partial
 from typing import Any, Literal
 from urllib.parse import quote, urlparse
 from zoneinfo import ZoneInfo
@@ -118,21 +119,26 @@ def proposed_time_paragraph(
     owner reviews the same sentence whichever cloud holds their Google login.
     """
     display_zone = ZoneInfo(time_zone)
-
-    def label(value: str) -> str:
-        return (
-            datetime.fromisoformat(value.replace("Z", "+00:00"))
-            .astimezone(display_zone)
-            .strftime("%d %b %Y, %H:%M")
-        )
-
+    start, end = (
+        datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(display_zone)
+        for value in (start_at, end_at)
+    )
+    until = f"{end:%H:%M}" if end.date() == start.date() else f"{end:%a %d %b %Y, %H:%M}"
     text = (
-        f"\n\nProposed time: {label(start_at)} – {label(end_at)} ({time_zone}), {minutes} minutes. "
+        f"\n\nProposed time: {start:%a %d %b %Y, %H:%M} – {until} ({time_zone}), {minutes} minutes. "
         "Please confirm and update your invitation."
     )
     if hold:
         text += f"\nI am holding this time for {hold_hours()} hours."
     return text
+
+
+def signed_message(body: str, signature: str) -> str:
+    """``body`` closed with the owner's name, once. A message already signed is left as written."""
+    name = " ".join(signature.split())
+    if not name or re.search(r"\nbest regards,?[ \t]*(\n[^\n]*)?\s*$", body, re.IGNORECASE):
+        return body
+    return f"{body.rstrip()}\n\nBest regards,\n{name}"
 
 
 def day_window(
@@ -1138,6 +1144,19 @@ class CalendarScheduleService:
         date is the caller's mistake and is reported as one.
         """
         start, end = day_window(date, time_zone, "00:00", "24:00")
+        return await self._people_busy_between(
+            start,
+            end,
+            user_id=user_id,
+            event=event,
+            owner_email=owner_email,
+            binding=binding,
+        )
+
+    async def _people_busy_between(
+        self, start, end, *, user_id, event, owner_email, binding
+    ) -> list[tuple[datetime, datetime]]:
+        """``_people_busy`` for any stretch of time, so a search across days can use it."""
         try:
             seen = await self._day_people(
                 user_id=user_id,
@@ -1283,7 +1302,16 @@ class CalendarScheduleService:
         elif suggest and state == "busy" and board is not None and complete:
             try:
                 openings = await board.shared_openings(
-                    user_id=user_id, focus=focus, time_zone=time_zone
+                    user_id=user_id,
+                    focus=focus,
+                    time_zone=time_zone,
+                    people_busy=partial(
+                        self._people_busy_between,
+                        user_id=user_id,
+                        event=event,
+                        owner_email=str(snapshot["account_email"] or ""),
+                        binding=binding,
+                    ),
                 )
             except GoogleConnectionError:
                 openings = []
@@ -1491,6 +1519,7 @@ class CalendarScheduleService:
         expected_account_email: str | None = None,
         review_kind: AttendanceReviewKind = "legacy_owner",
         hold: bool = False,
+        signature: str = "",
     ):
         if hold and not (
             offer_times and exact_time and response_status == "declined" and not mail_only_retry
@@ -1677,7 +1706,7 @@ class CalendarScheduleService:
                     ("Another time for " if offer_times else "Unable to attend: ")
                     + " ".join(str(event.get("summary") or "our meeting").split())
                 )[:256],
-                "body": body + ("\n\n" + link if link else ""),
+                "body": signed_message(body + ("\n\n" + link if link else ""), signature),
             }
             if composed is not None:
                 draft["subject"] = composed.subject

@@ -37,9 +37,12 @@ test("Calendar product font and real action targets survive responsive boundarie
   const card = page.getByRole("article", { name: "QA Product Sync" });
   await expect(card.getByRole("button", { name: /^Overlaps QA Existing meeting/ })).toBeVisible();
   await expect(card.getByRole("heading", { name: "QA Product Sync" })).toHaveCSS("font-family", /Google Sans Flex|Plus Jakarta Sans/);
-  for (const target of [card.getByRole("button", { name: "Original invitation from Priya Mehta" }), card.getByRole("button", { name: /^View .* in Schedule$/ })]) {
-    expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(36);
-  }
+  // The title's button is stretched over the card, so a click on the time or the name opens the invitation.
+  await card.getByText(/10:00.{1,3}10:30 AM/).click({ force: true });
+  const opened = page.getByRole("dialog", { name: "QA Product Sync" });
+  await expect(opened).toBeVisible();
+  await opened.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(opened).toBeHidden();
   // Visibility precedes the end of the swipe. Measure hover only at the snapped position.
   await expect.poll(() => card.evaluate(element => {
     const panel = element.closest('[role="tabpanel"]')!;
@@ -398,7 +401,7 @@ for (const width of [320, 375, 390, 1440]) {
   test(`Invitations cards, compare times, clash confirmation and accept at ${width}px`, async ({ page }, testInfo) => {
     const { errors, unexpectedRequests, calls } = await openFixture(page, width);
     await expect(page.getByRole("button", { name: "Try Calendar Agent with One", exact: true })).toHaveCount(0);
-    const cta = disconnectCalendarButton(page);
+    const cta = page.getByRole("button", { name: "Disconnect Google Calendar", exact: true });
     const scheduleBounds = (await cta.boundingBox())!;
     expect(scheduleBounds.width).toBeLessThanOrEqual(420);
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
@@ -412,9 +415,10 @@ for (const width of [320, 375, 390, 1440]) {
     expect(invitationBounds.width).toBe(scheduleBounds.width);
     expect(invitationBounds.height).toBe(scheduleBounds.height);
     const card = page.getByRole("article", { name: "QA Product Sync" });
-    // The reference card: one amber line for the clash, the time with the organizer's name, a short account label, and nothing else of the old copy.
+    // The card: one amber line for the clash, only the time under the title, and nothing else of the old copy.
     await expect(card.getByRole("button", { name: /^Overlaps QA Existing meeting/ })).toBeVisible();
-    await expect(card).toContainText(/10:00.{1,3}10:30 AM\s+with\s+Priya Mehta/i);
+    await expect(card).toContainText(/10:00.{1,3}10:30 AM/i);
+    await expect(card).not.toContainText(/with Priya/i);
     await expect(card).not.toContainText(/@|From One|Compare times|free for all|works for you|\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/);
     await expect(card.getByText(/UTC|IST|GMT/)).toHaveCount(0);
     await expect(card.getByText("Today", { exact: true })).toHaveCount(0);
@@ -431,28 +435,25 @@ for (const width of [320, 375, 390, 1440]) {
     await expect(overlaps.getByText("QA Existing meeting")).toBeVisible();
     await overlaps.getByRole("button", { name: "Done", exact: true }).click();
     await expect(overlaps).toBeHidden();
-    await card.getByRole("button", { name: "Original invitation from Priya Mehta" }).click();
-    const original = page.getByRole("dialog", { name: "Original invitation" });
-    await expect(original.getByText("Synthetic event details for rendered QA.")).toBeVisible();
-    await original.getByRole("button", { name: "Done", exact: true }).click();
-    // Screenshot 9 -> 10 -> 11: Offer button opens centered Offer another time dialog, Change time transitions to availability grid.
+    await card.getByRole("button", { name: "QA Product Sync", exact: true }).click();
+    const detail = page.getByRole("dialog", { name: "QA Product Sync" });
+    await expect(detail.getByRole("radiogroup", { name: "Going?" })).toBeVisible();
+    // A centred dialog at every width, never docked to the bottom edge.
+    const windowBox = (await detail.boundingBox())!;
+    expect(windowBox.x).toBeGreaterThan(0);
+    expect(Math.abs(windowBox.y + windowBox.height / 2 - page.viewportSize()!.height / 2)).toBeLessThanOrEqual(2);
+    await expect(detail.getByText(/^\d+ guests?$/)).toBeVisible();
+    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-window-${testInfo.project.name}-${width}.png`) });
+    await detail.getByRole("button", { name: "Close", exact: true }).click();
+    // Offer another time is one screen: suggested times, date and time, who is free, the day, and one button at the bottom.
     await card.getByRole("button", { name: /^Offer / }).click();
     const offerDialog = page.getByRole("dialog", { name: "Offer another time" });
-    await expect(offerDialog).toBeVisible();
-    await expect(offerDialog.getByText("New time", { exact: true })).toBeVisible();
-    await expect(offerDialog.getByRole("button", { name: "Change time", exact: true })).toBeVisible();
-    await expect(offerDialog.getByRole("button", { name: "Review draft", exact: true })).toBeEnabled();
-    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-offer-dialog-${testInfo.project.name}-${width}.png`) });
-    await offerDialog.getByRole("button", { name: "Change time", exact: true }).click();
-    const changeDialog = page.getByRole("dialog", { name: "Change time" });
-    await expect(changeDialog).toBeVisible();
-    await expect(changeDialog.getByRole("button", { name: "Previous time slot", exact: true })).toBeVisible();
-    await expect(changeDialog.getByRole("button", { name: "Next time slot", exact: true })).toBeVisible();
-    await expect(changeDialog.getByRole("button", { name: "Review draft", exact: true })).toBeEnabled();
+    await expect(offerDialog.getByLabel("Start time")).toBeVisible();
+    await expect(offerDialog.getByRole("button", { name: "Review draft", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-change-time-${testInfo.project.name}-${width}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-offer-dialog-${testInfo.project.name}-${width}.png`) });
     await page.keyboard.press("Escape");
-    await expect(changeDialog).toBeHidden();
+    await expect(offerDialog).toBeHidden();
     await card.getByRole("button", { name: "Accept", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: "Accept this invitation?" });
     await expect(sheet.getByText("QA Existing meeting")).toBeVisible();
@@ -465,7 +466,7 @@ for (const width of [320, 375, 390, 1440]) {
     await expect(accepted.getByText("Accepted", { exact: true })).toHaveCSS("color", "rgb(8, 115, 77)");
     const view = accepted.getByRole("button", { name: "View in Schedule" });
     await expect(view).toHaveCSS("border-radius", "9px");
-    await expect(view).toHaveCSS("background-color", "rgb(8, 115, 77)");
+    await expect(view).toHaveCSS("background-color", "rgb(8, 100, 190)");
     expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);
   });
 }
@@ -590,17 +591,22 @@ for (const width of [390, 1280]) {
     await expect(page.getByRole("article", { name: "QA Tomorrow" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Needs your reply" })).toHaveCount(1);
     await expect(page.getByRole("tablist", { name: "Invitation filters" })).toHaveCount(0);
+    // The suggested time starts at one place on every card, whatever the note under it says.
+    const offers = page.getByRole("article").getByRole("button", { name: /^Offer \d/ });
+    await expect(offers.first()).toBeVisible();
+    const lefts = await offers.evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().x)));
+    expect(new Set(lefts).size, `offer positions ${lefts.join(", ")}`).toBe(1);
     await page.screenshot({ path: path.join(screenshotDirectory, `invitations-day-list-${width}.png`) });
     for (const index of [1, 9]) {
-      const source = page.getByRole("article", { name: `QA Invitation ${index}`, exact: true }).getByRole("button", { name: /^Original invitation from/ });
+      const source = page.getByRole("article", { name: `QA Invitation ${index}`, exact: true }).getByRole("button", { name: `QA Invitation ${index}`, exact: true });
       await source.scrollIntoViewIfNeeded();
       await source.click();
-      const modal = page.getByRole("dialog", { name: "Original invitation", exact: true });
+      const modal = page.getByRole("dialog", { name: `QA Invitation ${index}`, exact: true });
       await expect(modal.getByRole("heading", { name: `QA Invitation ${index}` })).toBeVisible();
       const detailBox = (await modal.boundingBox())!;
       expect(Math.abs(detailBox.x + detailBox.width / 2 - width / 2)).toBeLessThanOrEqual(2);
       await page.screenshot({ path: path.join(screenshotDirectory, `invitations-day-selected-${index}-${width}.png`) });
-      await modal.getByRole("button", { name: "Done", exact: true }).click();
+      await modal.getByRole("button", { name: "Close", exact: true }).click();
       await expect(modal).toBeHidden();
     }
     const before = reads;
@@ -671,22 +677,28 @@ test("decline drafts the email from one line, sends it once and stays on the sam
   const { calls, errors, unexpectedRequests } = await openFixture(page, 390);
   await page.getByRole("tab", { name: "Invitations", exact: true }).click();
   // Screenshot 6 -> 7: Clicking invitation title opens Invitation Detail (Going? Yes/No/Maybe), and No opens Decline invitation.
+  // A tap while the tab is still sliding belongs to the swipe, so wait for the panel to settle.
+  await expect.poll(() => page.getByRole("article", { name: "QA Product Sync" }).evaluate(element => {
+    const panel = element.closest('[role="tabpanel"]')!;
+    const viewport = panel.closest("[data-swipe-views-root]")!;
+    return panel.getBoundingClientRect().left - viewport.getBoundingClientRect().left;
+  })).toBe(0);
   await page.getByRole("button", { name: "QA Product Sync", exact: true }).click();
   const detail = page.getByRole("dialog");
   await expect(detail.getByText("Going?", { exact: true })).toBeVisible();
   await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, "invitation-detail-390.png") });
-  await detail.getByRole("button", { name: "No", exact: true }).click();
+  await detail.getByRole("radio", { name: "No", exact: true }).click();
   const declineDialog = page.getByRole("dialog", { name: "Decline invitation" });
   await expect(declineDialog.getByRole("button", { name: "Another commitment", exact: true })).toBeVisible();
   await expect(declineDialog.getByRole("button", { name: "Travelling", exact: true })).toBeVisible();
   await declineDialog.getByLabel(/One-line reason for/).fill("I have another commitment.");
   await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, "invitation-decline-390.png") });
   await declineDialog.getByRole("button", { name: "Draft email", exact: true }).click();
-  const review = page.getByRole("dialog", { name: "Review your reply" });
+  const review = page.getByRole("dialog", { name: "Mail draft" });
   await expect(review.getByText("qa-organizer-0@example.test")).toBeVisible();
   await expect(review.getByLabel("Message")).toHaveValue("I have another commitment.");
   expect(calls.filter(call => call.path.endsWith("/attendance/workspace/confirm"))).toHaveLength(0);
-  await review.getByRole("button", { name: "Decline & send", exact: true }).click();
+  await review.getByRole("button", { name: "Approve and send", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(page.url()).toContain("/calendar-connected-fixture");
   expect(calls.filter(call => call.path.endsWith("/attendance/workspace/confirm"))).toHaveLength(1);

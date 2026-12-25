@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 
+from api.middlewares.rate_limit import limiter
 from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_todo_sources import _HEADERS, _admit, _calendar_event, _door, _key, _refuse
 from api.utils.private_no_store import PrivateNoStoreRoute
@@ -417,6 +418,7 @@ async def _body(request: Request, model: type[BaseModel]) -> Any:
 
 
 @router.post("/calendar/schedule/today")
+@limiter.limit("120/minute")
 async def calendar_schedule_today_route(
     request: Request,
     x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
@@ -429,6 +431,7 @@ async def calendar_schedule_today_route(
 
 
 @router.post("/calendar/schedule/availability")
+@limiter.limit("120/minute")
 async def calendar_schedule_availability_route(
     request: Request,
     x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
@@ -441,6 +444,7 @@ async def calendar_schedule_availability_route(
 
 
 @router.post("/calendar/schedule/event")
+@limiter.limit("120/minute")
 async def calendar_schedule_event_route(
     request: Request,
     x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
