@@ -838,3 +838,45 @@ def test_a_row_names_the_numbers_of_every_email_it_was_told_in():
     assert row["emails"] == 2
     assert any("88213" in number for number in row["numbers"])
     assert any("7712" in number for number in row["numbers"])
+
+
+def test_a_link_right_after_the_payment_does_not_hide_the_proof():
+    paid = _mail(
+        "Your receipt from Notely, Inc. #2041", "Notely, Inc.",
+        "Receipt from Notely, Inc.\nAmount paid $20.00 https://pay.notely.zz/receipt/2041\nThank you for your order.",
+    )  # fmt: skip
+    assert _sum(paid)[0] == {"$": "20.00"}
+
+
+@pytest.mark.parametrize("gap", ["\n\n\n", " |\n| ", "\n\n|\n"])
+def test_a_total_and_its_amount_may_stand_in_two_cells(gap):
+    lunch = _mail(
+        "Your receipt from Blue Fern Cafe", "Blue Fern Cafe",
+        f"Thank you for your order.\nPaid with Visa ending 1111\nTotal{gap}$24.60",
+    )  # fmt: skip
+    assert _sum(lunch)[0] == {"$": "24.60"}
+
+
+def test_a_total_does_not_take_the_amount_of_the_next_line():
+    lunch = _mail(
+        "Your receipt from Blue Fern Cafe", "Blue Fern Cafe",
+        "Thank you for your order.\nTotal\n\nSee the app for details\n\nSave $5.00 next time",
+    )  # fmt: skip
+    assert _sum(lunch)[0] == {}
+
+
+@pytest.mark.parametrize(
+    "words, rows",
+    [
+        ("We received your payment.\nIf your payment is unsuccessful we will email you.", 1),
+        ("Your payment was unsuccessful.\nIf your payment is late, call us.", 0),
+    ],
+)
+def test_what_would_happen_if_a_payment_failed_is_not_a_failure(words, rows):
+    bill = _mail("Your Fernway payment", "Fernway Insurance", f"{words}\nPayment amount: $139.00")
+    assert len(month.add_up([r for r in [month.read_receipt(bill)] if r])["rows"]) == rows
+
+
+def test_an_upcoming_monthly_payment_is_not_a_purchase():
+    soon = _mail("Your upcoming monthly payment", "Gridphone", "Amount due: $35.00 on Dec 28.")
+    assert month.read_receipt(soon) is None

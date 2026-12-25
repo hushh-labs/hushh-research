@@ -108,7 +108,7 @@ _NOT_THEIR_REFUND = re.compile(
 # Not one purchase: a sum of many, or one that has not happened.
 _NOT_ONE_PURCHASE = re.compile(
     r"\b(?:(?:monthly|weekly|annual|yearly|spending|account) (?:\w+ )?summary"
-    r"|upcoming (?:charge|payment|renewal|receipt|invoice)|receipt preview"
+    r"|upcoming (?:\w+ )?(?:charge|payment|renewal|receipt|invoice)|receipt preview"
     r"|(?:payment|renewal) reminder|your (?:\w+ )?receipts|year in review)\b",
     re.I,
 )

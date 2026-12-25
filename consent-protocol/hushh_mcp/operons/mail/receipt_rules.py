@@ -293,12 +293,17 @@ def settle_order(
     }
 
 
+# A quote with a link in it is refused as proof.
+_LINK = re.compile(r"\S*(?:https?://|www\.|mailto:)", re.I)
+
+
 def _passage(text: str, match: re.Match[str]) -> str:
-    """The matched words and what follows them, cut at a word, exactly as the email has them."""
+    """The matched words and what follows them, cut at a word or a link, exactly as the email has them."""
     end = match.start() + 100
-    return (
+    words = (
         text[match.start() :] if end >= len(text) else text[match.start() : end].rsplit(" ", 1)[0]
     )
+    return _LINK.split(words, maxsplit=1)[0].rstrip()
 
 
 def _sent_for_shop(evidence: dict[str, Any]) -> bool:
@@ -570,7 +575,13 @@ def read_rest(evidence: dict[str, Any], total_candidate: dict[str, Any] | None) 
             "attention_evidence": words,
         }
 
-    if failed := _FAILED.search(both):
+    # "If your payment is unsuccessful" is not a payment that failed.
+    failures = (
+        match
+        for match in _FAILED.finditer(both)
+        if not re.search(r"\bif\b[^.\n]*$", both[max(0, match.start() - 200) : match.start()], re.I)
+    )
+    if failed := next(failures, None):
         return told("purchase", "invoice", **alert("payment_failed", failed))
     if overdue := _OVERDUE.search(both):
         return told("purchase", "invoice", **alert("overdue", overdue))

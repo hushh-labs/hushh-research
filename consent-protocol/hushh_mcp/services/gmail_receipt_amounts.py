@@ -39,7 +39,7 @@ TOTAL = re.compile(
     r"\b(grand\s+total|order\s+total|invoice\s+total|total\s+amount|"
     r"total\s+(?:paid|charged)|amount\s+(?:paid|charged|due)|payment\s+(?:total|received)|"
     r"total\s+(?:due|payable)|balance\s+due|(?:net|amount)\s+payable|invoice\s+amount|"
-    r"total)\b[ \t]*(?:is[ \t]*)?[:=|-]?[ \t]*(?:\r?\n[ \t]*)?(?:("
+    r"total)\b[ \t]*(?:is[ \t]*)?[:=|-]?[ \t]*(?:(?:\r?\n|\|)[ \t]*){0,4}(?:("
     + _ISO_CODE
     + r")[ \t]*)?"
     + _MONEY
