@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -400,6 +401,10 @@ MONTHS |= {
     "goods and tax make the charge": ("25.80", 1, 0, [CARE]),
     "goods and tax do not make the charge": (None, 0, None, [
         (CARE[0], CARE[1], CARE[2].replace("$25.80", "$35.80"), 0)]),
+    "a charge without a tax line": ("24.00", 1, 0, [
+        (CARE[0], CARE[1], CARE[2].replace("Tax\n$1.80\n", "").replace("$25.80", "$24.00"), 0)]),
+    "goods without a tax line do not make the charge": (None, 0, None, [
+        (CARE[0], CARE[1], CARE[2].replace("Tax\n$1.80\n", ""), 0)]),
     "two payments of one price on one day": ("20.00", 2, 0, [_cloud("AAA111"), _cloud("BBB222")]),
     "one payment told twice": ("10.00", 1, 0, [_cloud("AAA111"), _cloud("AAA111")]),
     "several orders in one email": ("109.60", 1, 0, [_ordered(
@@ -872,3 +877,693 @@ def test_a_row_names_the_numbers_of_every_email_it_was_told_in():
     assert row["emails"] == 2
     assert any("88213" in number for number in row["numbers"])
     assert any("7712" in number for number in row["numbers"])
+
+
+def test_a_link_right_after_the_payment_does_not_hide_the_proof():
+    paid = _mail(
+        "Your receipt from Notely, Inc. #2041", "Notely, Inc.",
+        "Receipt from Notely, Inc.\nAmount paid $20.00 https://pay.notely.zz/receipt/2041\nThank you for your order.",
+    )  # fmt: skip
+    assert _sum(paid)[0] == {"$": "20.00"}
+
+
+@pytest.mark.parametrize("gap", ["\n\n\n", " |\n| ", "\n\n|\n"])
+def test_a_total_and_its_amount_may_stand_in_two_cells(gap):
+    lunch = _mail(
+        "Your receipt from Blue Fern Cafe", "Blue Fern Cafe",
+        f"Thank you for your order.\nPaid with Visa ending 1111\nTotal{gap}$24.60",
+    )  # fmt: skip
+    assert _sum(lunch)[0] == {"$": "24.60"}
+
+
+def test_a_total_does_not_take_the_amount_of_the_next_line():
+    lunch = _mail(
+        "Your receipt from Blue Fern Cafe", "Blue Fern Cafe",
+        "Thank you for your order.\nTotal\n\nSee the app for details\n\nSave $5.00 next time",
+    )  # fmt: skip
+    assert _sum(lunch)[0] == {}
+
+
+@pytest.mark.parametrize(
+    "words, rows",
+    [
+        ("We received your payment.\nIf your payment is unsuccessful we will email you.", 1),
+        ("Your payment was unsuccessful.\nIf your payment is late, call us.", 0),
+    ],
+)
+def test_what_would_happen_if_a_payment_failed_is_not_a_failure(words, rows):
+    bill = _mail("Your Fernway payment", "Fernway Insurance", f"{words}\nPayment amount: $139.00")
+    assert len(month.add_up([r for r in [month.read_receipt(bill)] if r])["rows"]) == rows
+
+
+def test_an_upcoming_monthly_payment_is_not_a_purchase():
+    soon = _mail("Your upcoming monthly payment", "Gridphone", "Amount due: $35.00 on Dec 28.")
+    assert month.read_receipt(soon) is None
+
+
+NOTE = "By ordering you accept our returns statement. Items sold by Oak Lane. Add it to your Apple Wallet. Gift cards and subscriptions are not returnable."
+# (what was spent, subject, shop, body), as shops lay them out.
+PAID_IN_OTHER_WORDS = [
+    (20.00, "Your Oak Lane order is complete", "Oak Lane", f"Total (USD) $20.00\nPayment\nMastercard 1111 $20.00\nJan 3\n{NOTE}"),
+    (20.00, "Thanks for your mobile order", "Oak Lane", f"Subtotal $18.50\nTotal $20.00\nCard type: Visa\nAuthorization: 77A1\nApproved Amount: $20.00\n{NOTE}"),
+    (20.00, "Order confirmation for the Lantern Walk", "Oak Lane", f"$20.00 paid by Discover\nLast 4 digits: 1111\nAmount paid $20.00\n{NOTE}"),
+    (20.00, "Thank you for your purchase", "Oak Lane", f"Recurring subscription fee: $20.00 will be charged on 02/04/2027\nTotal: $20.00\nPayPal me@mail.zz: $20.00\nWallet amount: $0.00\n{NOTE}"),
+    (20.00, "Your purchase of Game Club has been processed", "Oak Lane", "We've charged USD 20.00 to PayPal. Starting Feb 3 your payment of USD 20.00 will be charged every month."),
+    (20.00, "Payment received, thanks!", "Oak Lane", "We've received your payment and renewed your service.\nPayment method: Visa ending in 1111\nPayment amount: $20.00"),
+    (20.00, "We received your Auto Pay payment", "Oak Lane", "Payment amount $20.00\nDue date 01/03/27\nIf your payment is unsuccessful, pay again to keep your policy."),
+    (20.00, "We're preparing it: thanks for your order", "Oak Lane", f"Order number: OL-88213\nTotal: $20.00\n{NOTE}"),
+    (20.00, "Your ticket for Lantern Walk", "Oak Lane", f"Order total: $20.00\nOrder 88213441\n{NOTE}"),
+    (30.00, "Ordered 2 items: Books", "Oak Lane", "Order # 113-1111111-1111111\nGrand Total: $10.00\nOrder # 113-2222222-2222222\nEstimated Grand Total: $20.00\nItems sold by Oak Lane."),
+    (NOT, "Your order was received", "Oak Lane", "Order number: OL-88213\nTotal: $20.00\nAmount due upon arrival: $20.00"),
+    (NOT, "Thanks for your order", "Oak Lane", "Order number: OL-88213\nPAY AT STORE\nTotal: $20.00"),
+    (NOT, "Thanks for your order", "Oak Lane", "Order number: OL-88213\nTotal: $20.00\nYour Visa 1111 will be charged $20.00 when it is ready."),
+    (NOT, "Thanks for your order", "Oak Lane", "Order number: OL-88213\nTotal: $20.00\nPaid with credits"),
+    (NOT, "Your invoice is ready", "Oak Lane", "Invoice ID: IN-88213\nAmount: $20.00\nWe accept Visa and PayPal."),
+    (NOT, "Payment received, thanks!", "Harborline", "We've received your payment.\nPayment amount: $20.00\nYour service: Visa account. Available credit: $900.00"),
+    (NOT, "Payment received", "Oak Lane", "Thank you, we received your payment of $20.00 with Visa."),
+    (NOT, "Your order: Visa offer", "Oak Lane", "Save $20.00 when you pay with Visa. Order today."),
+    (NOT, "Sam's order", "Oak Lane", "Sam paid with Visa. Order number: OL-88213\nTotal: $20.00\nVisa 1111 $20.00"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("number", range(len(PAID_IN_OTHER_WORDS)))
+def test_small_print_does_not_hide_a_payment_or_make_one(number):
+    spent, *mail = PAID_IN_OTHER_WORDS[number]
+    net, _ = _sum(_mail(*mail))
+    assert [Decimal(a) for a in net.values()] == ([] if spent is NOT else [Decimal(str(spent))])
+
+
+def test_a_shop_and_the_service_that_took_the_money_tell_of_one_sale():
+    def paypal(name, at=60):
+        return _mail(f"Receipt from {name}", "", f"You paid $20.00 USD to {name}\nTransaction ID: 8AB12345CD678901E", sender=PAYPAL, at=at)  # fmt: skip
+
+    shop = _mail("Thank you for your purchase", "Oak Lane", "Total: $20.00\nPayPal me@mail.zz: $20.00")  # fmt: skip
+    owed = _mail("Your pre-order", "Oak Lane", "Order number: OL-88213\nTotal: $20.00")
+    assert _sum(shop, paypal("Holding Group Ent"))[1]["counted"] == 1
+    assert _sum(shop, paypal("OAKLANE 611"))[1]["counted"] == 1
+    assert _sum(shop, paypal("Red Leaf", DAY))[1]["counted"] == 2
+    assert _sum(owed, paypal("Holding Group Ent"))[1] == {"net": [{"currency": "USD", "amount": "20.00"}], "counted": 1, "not_counted": 0}  # fmt: skip
+
+
+def test_two_sites_that_collect_for_one_office_tell_of_one_payment():
+    body = "Total charged $40.25\nRecipient\nPine County Tax Office\nVisa 1111"
+    mail = [_mail("Pine County payment receipt", site, body, at=at) for at, site in enumerate(("GovPay", "PayFast"))]  # fmt: skip
+    assert _sum(*mail)[1]["counted"] == 1
+
+
+def test_a_refund_that_was_made_is_not_a_refund_asked_for():
+    made = _mail("Your purchase has been refunded", "Oak Lane", "We've issued the refund.\nTotal\nrefund: $20.00 to your PayPal\nView your refund request")  # fmt: skip
+    asked = _mail("Your refund request has been received", "Oak Lane", "Refund request: $20.00 to your PayPal")  # fmt: skip
+    assert _sum(made)[0] == {"$": "-20.00"}
+    billed = _mail("Your refund from Oak Lane", "Oak Lane", "Refund from Oak Lane $20.00\nRefunded on May 6, 2027\nTotal $20.00\nAdjusted invoice total $0.00")  # fmt: skip
+    note = _mail("Credit note from Oak Lane", "Oak Lane", "Total credit $20.00\nRefund issued to Visa 1111 $20.00", at=5)  # fmt: skip
+    assert _sum(billed, note)[1] == {"net": [{"currency": "$", "amount": "-20.00"}], "counted": 1, "not_counted": 0}  # fmt: skip
+    assert _sum(asked)[1] == {"net": [], "counted": 0, "not_counted": 0}
+
+
+def test_money_the_owner_was_sent_is_not_listed():
+    got = _mail("Payment received", "", "Sam\n+$5.00\nPayment received\nDeposited to\nCash balance", sender="Cash App <cash@square.com>")  # fmt: skip
+    assert _sum(got)[1] == {"net": [], "counted": 0, "not_counted": 0}
+
+
+def _by_paypal(shop, number, *, at=600):
+    return _mail(f"Receipt from {shop}", "", f"You paid $20.00 USD to {shop}\nOrder number: {number}", sender=PAYPAL, at=at)  # fmt: skip
+
+
+def test_two_shops_at_one_price_in_one_hour_are_two_purchases():
+    oak = _mail("Your receipt from Oak Lane", "Oak Lane", "Order number: OL-88213\nTotal: $20.00\nPaid via PayPal")  # fmt: skip
+    assert _sum(oak)[0] == {"$": "20.00"}
+    _, both = _sum(oak, _by_paypal("Red Leaf", "RL-55190"))
+    assert both["counted"] == 2 and both["not_counted"] == 0
+    assert sum(Decimal(row["amount"]) for row in both["net"]) == 40
+    _, near = _sum(oak, _by_paypal("Oak Market", "OM-55190"))
+    assert near["counted"] == 2 and sum(Decimal(row["amount"]) for row in near["net"]) == 40
+    flowers = _mail("Your receipt from Oak Lane Flowers", "Oak Lane Flowers", "Order number: OL-88213\nTotal: $20.00\nPaid via PayPal")  # fmt: skip
+    _, alike = _sum(flowers, _by_paypal("Oak Lane Auto", "OA-55190"))
+    assert alike["counted"] == 2 and sum(Decimal(row["amount"]) for row in alike["net"]) == 40
+    for name in ("Oak Lane Flowers", "Oak Lane Flowers Co"):
+        assert _sum(flowers, _by_paypal(name, "PP-70001"))[1]["counted"] == 1
+    for name in ("Oak Lane Flowers", "Oak Laneway", "Oak"):
+        for pair in ((oak, _by_paypal(name, "OF-55190")), (_by_paypal(name, "OF-55190", at=-600), oak)):  # fmt: skip
+            _, two = _sum(*pair)
+            assert (two["counted"], two["not_counted"]) == (2, 0), name
+    # The same sale, told by the shop and by the service.
+    assert _sum(oak, _by_paypal("Oak Lane", "OL-88213"))[1]["counted"] == 1
+    assert _sum(oak, _by_paypal("Oak Lane", "PP-70001"))[1]["counted"] == 1
+
+
+def test_refunds_of_two_shops_are_not_one_refund():
+    oak = _mail("Your refund from Oak Lane", "Oak Lane", "Order number: OL-88213\nWe have issued a refund of $20.00.\nPaid via PayPal")  # fmt: skip
+    red = _mail("Your refund from Red Leaf", "Red Leaf", "Order number: RL-55190\nWe have issued a refund of $20.00.\nPaid via PayPal", at=600)  # fmt: skip
+    assert _sum(oak)[0] == {"$": "-20.00"}
+    assert _sum(oak, red)[1]["counted"] == 2
+    assert _sum(oak, {**oak, "id": "again"})[1]["counted"] == 1
+
+
+@pytest.mark.parametrize("subject", ["Your subscription", "Thank you for your purchase"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Your subscription will be charged $20.00 to your Visa on Feb 3.",
+        "Your subscription will be charged\n$20.00 to your Visa on Feb 3.",
+        "Total: $20.00\nYour plan will renew on Feb 3.\nUpcoming charge\nVisa 1111 $20.00",
+    ],
+)
+def test_a_card_named_for_a_later_charge_is_not_a_payment(subject, body):
+    assert _sum(_mail(subject, "Oak Lane", body))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize("subject", ["Your subscription", "Order confirmed"])
+@pytest.mark.parametrize(
+    "later",
+    [
+        "You'll be charged $20.00 to your Visa on Feb 3.",
+        "You’ll be billed $20.00 to your Visa on Feb 3.",
+        "We'll bill $20.00 to your Visa on Feb 3.",
+        "Oak Lane will charge $20.00 to your Visa on Feb 3.",
+        "Your Visa is going to be charged $20.00 on Feb 3.",
+        "Order number: OL-88213\nTotal: $20.00\nYou'll be charged $20.00 to your Visa on Feb 3.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be billed on Feb 3. Visa 1111",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be billed $20.00 monthly starting Feb 3.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be billed in 3 days.",
+        "Order number: OL-88213\nTotal: $20.00\nYou'll be billed a total of $20.00 on Feb 3.",
+        "Order number: OL-88213\nTotal: $20.00\nYou'll be billed a total of $20.00.",
+        "Order number: OL-88213\nTotal: $20.00\nYou'll be billed as agreed on Feb 3.",
+        "Order number: OL-88213\nTotal: $20.00\nYou'll be billed as soon as it ships.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be charged $20.00 monthly on the 3rd.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be charged in USD on your next billing date.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be charged as items are dispatched.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be billed in USD on Feb 3.",
+        "Order number: OL-88213\nTotal: $20.00\nYou will be billed $20.00 every month from Feb 3.",
+    ],
+)
+def test_an_order_does_not_prove_a_charge_that_comes_later(subject, later):
+    assert _sum(_mail(subject, "Oak Lane", later))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Payment will be taken in two weeks.",
+        "$20.00 will be deducted on Feb 3.",
+        "The amount will be collected next month.",
+        "We'll take payment when it ships.",
+        "Your bill is due in two weeks.",
+        "You will be invoiced in two weeks.",
+        "Billing starts in two weeks.",
+    ],
+)
+def test_a_payment_still_to_come_is_not_spent(note):
+    body = f"Order number: OL-88213\nTotal: $20.00\n{note}"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+    paid = f"{body}\nPaid with Visa 1111 $20.00"
+    assert _sum(_mail("Order confirmed", "Oak Lane", paid))[0] == {"$": "20.00"}
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "You will be billed in USD in two weeks.",
+        "You will be billed in USD tomorrow.",
+        "You will be billed in USD, at pickup.",
+        "Your card will automatically be charged tomorrow.",
+        "Your card will then be billed as soon as it ships.",
+        "You will be billed as OAKLANE in 2 weeks.",
+        "You will be billed as OAKLANE on Feb 3.",
+        "You will be billed monthly from Feb 3.",
+        "Payment will be taken in two weeks.",
+        "Your card will not be charged until your order ships.",
+        "Your card will not be debited until your order ships.",
+        "Your card gets charged in two weeks.",
+        "You will be billed as OAKLANE in March.",
+        "You will be billed at renewal.",
+    ],
+)
+def test_a_line_break_anywhere_does_not_hide_a_later_bill(note):
+    texts = [note, note.upper(), note.title()]
+    for words, ends in ((note.split(), ("\n", " \n", "\r\n", "\n\n")), (note.upper().split(), ("\n",)), (note.title().split(), ("\n",))):  # fmt: skip
+        texts += [" ".join(words[:at]) + end + " ".join(words[at:]) for at in range(1, len(words)) for end in ends]  # fmt: skip
+    for text in texts:
+        body = f"Order number: OL-88213\nTotal: $20.00\n{text}"
+        assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0, text
+
+
+@pytest.mark.parametrize("end", [" ", "\n"])
+@pytest.mark.parametrize(
+    "when",
+    ["February 3.", "Feb. 3", "3 February", "02/03/2027.", "2027-02-03", "TOMORROW.", "IN TWO WEEKS.",
+     "On Friday", "Next month", "Within 48 hours", "When it ships", "At pickup"],
+)  # fmt: skip
+@pytest.mark.parametrize("how", ["in USD", "as OAKLANE"])
+def test_a_later_day_on_the_next_line_is_part_of_the_bill(how, when, end):
+    body = (
+        f"Order number: OL-88213\nTotal: $20.00\nYou will be billed {how}{end}{when.rstrip('.')}."
+    )
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+    paid = f"{body}\nPaid with Visa 1111 $20.00"
+    assert _sum(_mail("Order confirmed", "Oak Lane", paid))[0] == {"$": "20.00"}
+
+
+@pytest.mark.parametrize("end", ["", ".", "!", "\nOrder placed on Feb 3"])
+@pytest.mark.parametrize("gap", [" ", "\n"])
+@pytest.mark.parametrize(
+    "when",
+    ["tomorrow", "tonight", "next week", "next Friday", "in two weeks", "within 7 days",
+     "on February 3", "on 02/03/2027", "soon", "when it ships"],
+)  # fmt: skip
+@pytest.mark.parametrize(
+    "form",
+    ["Your payment will be processed", "We will take payment", "You will be billed in USD",
+     "You will be billed as OAKLANE", "Your card gets charged", "Your bill is due"],
+)  # fmt: skip
+def test_a_later_payment_needs_no_period_to_be_seen(form, when, gap, end):
+    for text in (f"{when}{end}", f"{when.upper()}{end}", f"{when[0].upper()}{when[1:]}{end}"):
+        body = f"Order number: OL-88213\nTotal: $20.00\n{form}{gap}{text}"
+        assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0, text
+
+
+@pytest.mark.parametrize("gap", [" ", "\n"])
+@pytest.mark.parametrize("word", ["when", "once", "after", "until", "as soon as"])
+@pytest.mark.parametrize(
+    "event",
+    ["stock arrives", "goods are ready", "inventory becomes available", "booking is confirmed",
+     "the booking is confirmed", "ready", "a room is assigned", "an appointment is confirmed",
+     "a week has passed", "a week's stay is confirmed",
+     "a day-pass is issued", "every guest confirms", "in stock"],
+)  # fmt: skip
+@pytest.mark.parametrize(
+    "form",
+    ["Your payment will be processed", "Your payment will be processed securely",
+     "We will take payment", "Your card gets charged", "You will be billed as OAKLANE"],
+)  # fmt: skip
+def test_a_payment_that_waits_for_anything_is_later(form, event, word, gap):
+    for text in (f"{word} {event}", f"{word} {event}.", f"{word.capitalize()} {event}"):
+        body = f"Order number: OL-88213\nTotal: $20.00\n{form}{gap}{text}"
+        assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0, text
+        # "Payment after" is always read as owed.
+        if (form, word) != ("We will take payment", "after"):
+            for line in ("Paid with Visa 1111 $20.00", "paid with Visa 1111 $20.00"):
+                paid = _sum(_mail("Order confirmed", "Oak Lane", f"{body}\n{line}"))
+                assert paid[1]["counted"] == 1, (text, line)
+
+
+@pytest.mark.parametrize("end", ["", "."])
+@pytest.mark.parametrize("paid", ["Paid", "paid", "PAID"])
+@pytest.mark.parametrize(
+    "above",
+    [f"Next payment due {month}" for month in ("May", "June", "July", "JULY", "August")]
+    + [
+        "Your card will be billed shortly",
+        "Your plan renews monthly",
+        "Your card will be billed automatically",
+    ],
+)
+def test_a_paid_line_is_not_part_of_the_line_above(above, paid, end):
+    body = f"Order number: OL-88213\nTotal: $20.00\n{above}{end}\n{paid} with Visa 1111 $20.00"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[0] == {"$": "20.00"}
+
+
+def test_a_next_payment_without_a_paid_line_is_still_owed():
+    body = "Order number: OL-88213\nTotal: $20.00\nNext payment due July\nThank you!"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize("words", ["be", "be fully", "be automatically", "not be"])
+def test_a_wrapped_will_be_paid_is_not_paid(words):
+    body = f"Order number: OL-88213\nTotal: $20.00\nYour order will {words}\npaid with Visa 1111 $20.00 when it ships"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize("next_line", ["When will it arrive?", "After-sales support: visit our site", "Order placed on Feb 3", "Delivery: Feb 5", "First item: Mug", "Shipping to Pune", "Oak Lane, 3 Main St", "Tomorrow we will email tracking.", "24/7 support", "12 Market Street", "5 Marlowe Road"])  # fmt: skip
+@pytest.mark.parametrize("how", ["in USD", "as OAKLANE"])
+def test_the_next_line_of_an_order_is_not_part_of_the_bill(how, next_line):
+    body = f"Order number: OL-88213\nTotal: $20.00\nYou will be billed {how}\n{next_line}"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[0] == {"$": "20.00"}
+
+
+@pytest.mark.parametrize("end", [" ", "\n"])
+def test_a_line_break_does_not_hide_a_payment(end):
+    body = f"Order number: OL-88213\nTotal: $20.00\nPaid with Visa 1111. Your card will be billed{end}as OAKLANE{end}in USD{end}on your statement.\nOrder placed on Feb 3"  # fmt: skip
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[0] == {"$": "20.00"}
+    body = "Order number: OL-88213\nTotal: $20.00\nYour card will be billed as OAKLANE\nOrder placed on Feb 3"  # fmt: skip
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[0] == {"$": "20.00"}
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Once your order ships, your card will be charged as OAKLANE.",
+        "After your free month, you will be charged $20.00 every month.",
+        "On Feb 3 your card will be charged in USD.",
+        "Nothing has been taken yet: your card will be charged in USD.",
+        "Your card will be charged as your order is processed.",
+        "Your card will be charged as each item leaves our warehouse.",
+        "You will be charged as items are packed.",
+        "Your card will be charged each time an item is sent.",
+        "You will be charged monthly on the next billing date.",
+        "You will be charged $20.00 every month on the renewal date.",
+        "You will be charged monthly following your free period.",
+        "You will be charged as a single payment at the property.",
+        "You will be charged in USD, at our studio.",
+        "You will not be charged any amount today.",
+        "Your card will not be charged any money at this time.",
+        "You won't be charged any money for now.",
+        "You will not be charged for delivery today; the courier collects the money.",
+        "You will not be charged any fees now. We take payment when it ships.",
+        "You will not be charged extra. We charge your card at dispatch.",
+        "Thank you for your payment method. You will be billed in March.",
+        "Billed on 3 Feb",
+        "Billed on: Feb 3",
+        "Charge date: 2027-02-03",
+        "Billing date: 02/03/2027",
+        "Pay your driver on arrival",
+        "Your financing application is under review.",
+        "Your bill of $20.00 is set to be paid with Visa 1111 on Feb 3.",
+        "You will be billed at renewal.",
+    ],
+)
+def test_a_charge_that_waits_for_something_is_not_spent(note):
+    body = f"Order number: OL-88213\nTotal: $20.00\n{note}"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Paid with Visa 1111 $20.00\nBilled monthly: you will be billed once",
+        "Paid with Visa 1111 $20.00\nyou will be billed once",
+        "Paid with Visa 1111 $20.00\nWill be billed monthly at renewal",
+        "Paid with Visa 1111 $20.00\nUntil you cancel, you will be billed once",
+        "You will be billed monthly, cancel any time before it renews.",
+        "You will be billed monthly at renewal.",
+        "You will be billed monthly and can cancel before we renew.",
+        "Your card gets charged once, not once per item.",
+        "Your card gets charged in USD.",
+        "Your card gets charged for shipping.",
+        "Your subscription billing date: Feb 3",
+        "Your following billing date: Feb 3",
+        "Your new billing date is Feb 3",
+        "Change your payment date: Feb 3 is the last day",
+        "Your next subscription billing date: Feb 3",
+        "You will not be charged for returns.",
+        "You will not be charged again until Feb 3.",
+        "You will be billed in USD at the current rate.",
+    ],
+)
+def test_a_note_about_other_bills_does_not_hide_an_order(note):
+    body = f"Order number: OL-88213\nTotal: $20.00\n{note}"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[0] == {"$": "20.00"}
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "We reversed the refund. Refund amount: $20.00",
+        "We can no longer issue a refund of $20.00. Refund amount: $20.00",
+        "We neither approved nor issued a refund of $20.00.",
+        "Once your item arrives, $20.00 is refunded to your card. Refund amount: $20.00",
+    ],
+)
+def test_a_refund_that_was_not_made_gives_nothing_back(note):
+    order = _mail("Order confirmed", "Oak Lane", "Order number: OL-88213\nTotal: $50.00")
+    refund = _mail("Your refund", "Oak Lane", f"Order number: OL-88213\n{note}", at=86400)
+    refund["id"] = "m-2"
+    assert _sum(order, refund)[0] == {"$": "50.00"}
+
+
+@pytest.mark.parametrize("paid", ["", "Paid with Visa 1111 $20.00\n"])
+@pytest.mark.parametrize(
+    "end", ["", ".", "\nOrder placed on Feb 3", ". Your order arrives tomorrow."]
+)
+@pytest.mark.parametrize("verb", ["charged", "billed", "debited"])
+@pytest.mark.parametrize(
+    "note",
+    ["will be {} monthly", "will be {} each year", "will be {} $20.00 every month",
+     "will be {} as OAKLANE on your statement", "will be {} in USD", "will be {} again",
+     "will not be {} again", "won't be {} twice", "will not be {} any extra fees"],
+)  # fmt: skip
+def test_small_print_in_any_words_does_not_hide_an_order(note, verb, end, paid):
+    body = f"Order number: OL-88213\nTotal: $20.00\n{paid}Your card {note.format(verb)}{end}"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[0] == {"$": "20.00"}
+
+
+@pytest.mark.parametrize("how", ["Billed on", "Billing date:", "Charged on", "Payment date is"])
+def test_a_billing_day_counts_once_it_has_come(how):
+    def counted(days, year=" %Y"):
+        mail = _mail("Order confirmed", "Oak Lane", "")
+        day = datetime.fromtimestamp(int(mail["internalDate"]) / 1000 + days * 86400, UTC)
+        body = f"Order number: OL-88213\nTotal: $20.00\n{how} {day.strftime('%b %d' + year)}"
+        return _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"]
+
+    for year in ("", " %Y"):
+        assert [counted(days, year) for days in (-40, -1, 0, 5, 40)] == [1, 1, 1, 0, 0]
+
+
+@pytest.mark.parametrize("how", ["", " in USD", " in USD,", " as OAKLANE", " $20.00", " monthly"])
+@pytest.mark.parametrize(
+    "when",
+    [
+        "in two weeks", "in 2 weeks", "in 24 hours", "in 48 hours", "in one month", "in a month",
+        "in two days", "in 30 days", "in about three weeks", "in the next 24 hours", "within 7 days",
+        "tomorrow", "tonight", "next week", "this Friday", "by Monday", "at the end of the month",
+        "on Feb 3", "on 2/3", "at delivery",
+    ],
+)  # fmt: skip
+def test_a_bill_for_a_later_time_is_not_spent(how, when):
+    body = f"Order number: OL-88213\nTotal: $20.00\nYou will be billed{how} {when}."
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Your card will be billed as OAKLANE.",
+        "Your card will be billed as OAKLANE on your statement.",
+        "Your card will be billed as OAKLANE on your next statement.",
+        "You will be billed as OAKLANE, 12 Market Street.",
+        "You will be billed in USD as OAKLANE.",
+        "Your statement will show the charge as OAKLANE.",
+        "Your payment will be processed securely.",
+        "Your card gets charged once\nThank you!",
+        "Your card gets charged once a month",
+        "Your card gets charged once every billing cycle.",
+        "Your payment will be processed by our bank",
+        "Paid with Visa 1111 $20.00\nYour payment will be processed tomorrow",
+        "Paid with Visa 1111. It will be billed as OAKLANE in USD on your card statement.",
+        "Your card will be billed in USD on your statement.",
+        "You will be billed in USD, and your bank may add a fee when converting.",
+        "This purchase will be billed as OAKLANE from our store.",
+        "You will be billed again next month.",
+        "You will be billed again when your plan renews.",
+        "You will be billed $20.00 every month unless you cancel before your next billing date.",
+        "Paid with Visa 1111. You'll be charged again on Feb 3.",
+        "We will not charge you again for this order.",
+        "We'll never charge you hidden fees.",
+        "Your statement will show this; you will be billed in USD.",
+        "Your subscription will renew monthly. You will be billed monthly until you cancel.",
+        "Visa ending 1111 $20.00\nYou will be billed $20.00 each month until you cancel.",
+    ],
+)
+def test_small_print_about_charges_does_not_hide_an_order(note):
+    body = f"Order number: OL-88213\nTotal: $20.00\n{note}"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[0] == {"$": "20.00"}
+
+
+def test_only_the_paid_amount_counts_beside_a_later_charge():
+    body = "Amount paid $15.00\nVisa 1111 $15.00\nYou'll be charged $20.00 to your Visa on Feb 3."
+    assert _sum(_mail("Your receipt", "Oak Lane", body))[0] == {"$": "15.00"}
+
+
+def test_a_paid_receipt_may_also_name_the_next_charge():
+    for ahead in (
+        "Your subscription will be charged $20.00 to your Visa on Feb 3.",
+        "Your next payment of $20.00 to your Visa is on Feb 3.",
+    ):
+        for body in (f"Amount paid $20.00\nVisa 1111 $20.00\n{ahead}", f"{ahead}\nAmount paid $20.00"):  # fmt: skip
+            assert _sum(_mail("Your receipt", "Oak Lane", body))[0] == {"$": "20.00"}, body
+
+
+@pytest.mark.parametrize(
+    "denied",
+    [
+        "We have not issued a refund of $20.00.",
+        "We haven't issued a refund of $20.00.",
+        "Your refund of $20.00 has not been issued.",
+        "We were unable to process your refund of $20.00.",
+    ],
+)
+def test_a_refund_that_was_denied_changes_nothing(denied):
+    bought = _mail("Your receipt from Oak Lane", "Oak Lane", "Order number: OL-88213\nTotal: $50.00\nVisa 1111 $50.00")  # fmt: skip
+    about = _mail("About your refund", "Oak Lane", denied, at=DAY)
+    made = _mail("Your refund from Oak Lane", "Oak Lane", "We have issued a refund of $20.00.", at=2 * DAY)  # fmt: skip
+    assert _sum(bought, about)[0] == {"$": "50.00"}
+    assert _sum(bought, about, made)[0] == {"$": "30.00"}
+
+
+@pytest.mark.parametrize(
+    "policy", ["cannot be refunded", "can't be refunded", "will not be refunded"]
+)
+def test_a_refund_policy_does_not_hide_a_refund_that_was_made(policy):
+    made = _mail("Your refund from Oak Lane", "Oak Lane", f"We've issued a refund of $20.00. Shipping {policy}.")  # fmt: skip
+    assert _sum(made)[0] == {"$": "-20.00"}
+
+
+@pytest.mark.parametrize("subject", ["Your subscription", "Your receipt", "Order confirmed"])
+@pytest.mark.parametrize("before", ["", "Your payment was received. "])
+def test_an_amount_that_is_only_a_later_charge_is_not_counted(subject, before):
+    body = f"{before}Upcoming charge: $20.00 to your Visa on Feb 3."
+    assert _sum(_mail(subject, "Notely", body))[0] == {}
+
+
+@pytest.mark.parametrize(
+    ("subject", "body"),
+    [
+        ("Your Notely plan", "Notely Pro\nRenewal date: Feb 3\nPayment method: Visa 1111\nPrice: $20.00"),
+        ("Your Notely plan", "On Feb 3 you'll be charged $20.00 to your Visa 1111."),
+        ("Your subscription", "You'll be charged $20.00 to your Visa on Feb 3."),
+        ("Welcome to Oak Gym", "Your card on file is Visa 1111.\nMonthly dues: $20.00"),
+        ("New lamp for you", "Buy with Visa: $20.00"),
+        ("Your statement", "Thanks, your last payment was received.\nNew balance: $20.00\nAutoPay with Visa 1111"),
+    ],
+)  # fmt: skip
+def test_a_card_beside_a_price_is_not_proof_of_payment(subject, body):
+    assert _sum(_mail(subject, "Notely", body))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Reply if you have questions\nPayment due at pickup",
+        "Let us know if you need help\nYour payment was declined",
+        "Payment status: Pending",
+        "Status\nPending",
+        "Your card was authorized for this amount.",
+        "We have authorized $20.00.",
+        "Your card hasn't yet been charged.",
+        "Your card will not be charged until we ship.",
+        "We charge your Visa 1111 when your order ships.",
+        "Payment scheduled Feb 3",
+        "Payment method: COD",
+        "Payment method: Invoice, net 30",
+        "A temporary hold of $20.00 was placed on Visa 1111",
+    ],
+)
+def test_an_order_that_is_not_paid_yet_is_not_counted(note):
+    body = f"Thank you for your order.\nOrder number: OL-88213\nTotal: $20.00\n{note}"
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+
+
+def test_an_email_too_long_to_read_whole_is_not_counted_on_a_guess():
+    body = "Total $20.00\nVisa 1111 $20.00\n" + "Terms of sale apply. " * 900
+    body += "\nYour card will be charged when it ships."
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0
+
+
+BOUGHT_FOR_50 = ("Your receipt from Oak Lane", "Oak Lane", "Order number: OL-88213\nTotal: $50.00\nVisa 1111 $50.00")  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("net", "subject", "body"),
+    [
+        ("50.00", "About your refund", "If approved, you will be refunded on Feb 3. Refund amount: $20.00"),
+        ("50.00", "About your refund", "We issued a prepaid refund label. Refund amount: $20.00 once we receive it."),
+        ("50.00", "About your refund", "We issued your refund request number 8821. Refund amount: $20.00"),
+        ("50.00", "About your refund", "Your refund request for $20.00 was denied. Refund amount: $20.00"),
+        ("50.00", "About your refund", "Refund total: $20.00\nStatus: pending"),
+        ("50.00", "About your refund", "Your refund of $20.00 was denied. Amount refunded: $0.00"),
+        ("50.00", "About your refund", "You asked for a refund of $20.00. Amount refunded: $0.00"),
+        ("30.00", "About your refund", "Refund of $20.00 issued. Amount refunded: $20.00"),
+        ("30.00", "Your refund request was approved", "We have issued a refund of $20.00 to Visa 1111."),
+        ("30.00", "Your refund", "We've processed your refund of $20.00."),
+        ("30.00", "Your refund", "We have issued a refund of $20.00. We do not issue refunds for gift wrap."),
+        ("30.00", "Your refund", "We have issued a refund of $20.00. No refund is given for shipping."),
+    ],
+)  # fmt: skip
+def test_only_money_that_came_back_is_taken_off(net, subject, body):
+    assert _sum(_mail(*BOUGHT_FOR_50), _mail(subject, "Oak Lane", body, at=DAY))[0] == {"$": net}
+
+
+def test_two_senders_a_day_apart_are_two_purchases():
+    cafe = [
+        _mail("Your receipt", "Blue Fern Cafe", "Amount paid $4.50", sender=f"Blue Fern Cafe <hi@{at}>", at=n * DAY)
+        for n, at in enumerate(("bluefern.zz", "tillpost.zz"))
+    ]  # fmt: skip
+    assert _sum(*cafe)[0] == {"$": "9.00"}
+    gifts = [
+        _mail(f"Your receipt from {shop}", shop, "Total $20.00\nVisa 1111\nRecipient\nSam Lee", at=n * DAY)
+        for n, shop in enumerate(("Oak Lane", "Red Leaf"))
+    ]  # fmt: skip
+    assert _sum(*gifts)[0] == {"$": "40.00"}
+
+
+NUMBERED_ORDER = "Order number: OL-88213\nTotal: $20.00\n"
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        "Payment will be captured when your order ships.",
+        "We will capture payment at dispatch.",
+        "Your card won't be touched until we ship.",
+        "Amount to pay: $20.00",
+        "You will pay $20.00 on Feb 3.",
+        "Your balance of $20.00 is due July 3.",
+        "We will email you a payment link.",
+    ],
+)
+def test_an_order_that_says_when_money_moves_is_not_spent_yet(later):
+    _, result = _sum(_mail("Order confirmed", "Oak Lane", NUMBERED_ORDER + later))
+    assert (result["counted"], result["not_counted"]) == (0, 1)
+
+
+def test_who_gets_the_parcel_is_not_the_shop():
+    parcel = "Total: $20.00\nPaid with Visa 1111\nRecipient:\nMaya Fern\n"
+    oak = _mail("Your receipt from Oak Lane", "Oak Lane", parcel)
+    leaf = _mail("Your receipt from Red Leaf", "Red Leaf", parcel, at=600)
+    assert _sum(oak, leaf)[0] == {"$": "40.00"}
+    cancelled = _mail("Your order was cancelled", "Red Leaf", "Your order was cancelled.\nTotal: $20.00\nRecipient:\nMaya Fern\n", at=9 * 86400)  # fmt: skip
+    assert _sum(oak, cancelled)[0] == {"$": "20.00"}
+
+
+@pytest.mark.parametrize("name", ["Receipts", "Customer Service"])
+def test_two_shops_with_one_general_sender_name_are_both_shown(name):
+    body = "Total: $20.00\nPaid with Visa 1111"
+    _, result = _sum(
+        _mail("Your receipt", name, body, sender=f"{name} <hello@oaklane.zz>"),
+        _mail("Your receipt", name, body, sender=f"{name} <hello@redleaf.zz>", at=600),
+    )
+    assert result["counted"] + result["not_counted"] == 2
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "If you want to keep this order, update your card: your payment was declined.",
+        "If you still want these items, note that your payment was declined.",
+    ],
+)
+def test_an_earlier_if_does_not_hide_a_declined_payment(words):
+    assert _sum(_mail("Order confirmed", "Oak Lane", NUMBERED_ORDER + words))[1]["counted"] == 0
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "If, for any reason, your payment was declined, contact us.",
+        "If your card expires, or your payment was declined, contact us.",
+        "If your bank says that your\npayment was declined, contact us.",
+    ],
+)
+def test_small_print_about_a_declined_payment_does_not_hide_a_paid_order(words):
+    paid = NUMBERED_ORDER + "Paid with Visa 1111\n" + words
+    assert _sum(_mail("Order confirmed", "Oak Lane", paid))[1]["counted"] == 1
+
+
+def test_one_shop_writing_from_two_addresses_is_counted_once_and_listed_once():
+    body = "Total: $20.00\nPaid with Visa 1111"
+    money, result = _sum(
+        _mail("Your receipt", "Oak Lane", body, sender="Oak Lane <hello@oaklane.zz>"),
+        _mail("Your receipt", "Oak Lane", body, sender="Oak Lane <hello@oakmail.zz>", at=60),
+    )
+    assert money == {"$": "20.00"}
+    assert (result["counted"], result["not_counted"]) == (1, 1)
