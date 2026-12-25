@@ -48,6 +48,7 @@ from hushh_mcp.services.mail_receipt_forms import (
     pays_a_lender,
     read_money,
     stated_payment,
+    unwrapped,
 )
 
 _logger = logging.getLogger(__name__)
@@ -335,7 +336,7 @@ def read_receipt(message: dict[str, Any]) -> Reading | None:
     if totals and all(c["amount"] == 0 and "due" not in c["label"].casefold() for c in totals):
         return None  # It was free.
     total = _preferred_total(totals)
-    not_yet = bool(_NOT_YET.search(body)) or is_charged_later(evidence)
+    not_yet = bool(_NOT_YET.search(unwrapped(body))) or is_charged_later(evidence)
     signals = evidence["receipt_signals"]
     strict = signals and (settle_order(evidence, total) or settle_text(evidence, total))
     if strict and strict.get("payer_evidence"):

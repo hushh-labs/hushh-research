@@ -156,6 +156,13 @@ _CHARGED_LATER = (
     r"(?:charged?|bill(?:ed)?|debit(?:ed)?)\b"
 )
 # Small print on how a charge looks or repeats, which says nothing about this one. A later day does.
+# A line that ends inside a sentence: the next one starts small, or this one ends on a small word.
+_WRAPPED = re.compile(
+    r"[ \t]*\n\s*(?=[a-z])"
+    r"|(?<=[ \n])((?i:in|on|at|by|from|within|after|until|next|this|the|your|every|each|about"
+    r"|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|january|february|march|april|june|july"
+    r"|august|september|october|november|december)\.?)[ \t]*\n\s*",
+)
 # The same without the word charged or billed.
 _PAYS_LATER = re.compile(
     r"\b(?:payment|amount|balance|bill|invoice) (?:will be (?:taken|collected|processed|deducted|withdrawn|due)|is due (?:in|on|by))\b"
@@ -170,9 +177,10 @@ _LATER_DAY = (
     r"\b(?:start\w*|begin\w*|first|after|once|soon|shortly|later|tonight|tomorrow|upon|ships?"
     r"|dispatch\w*|deliver\w*|we send|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d+[/-]\d"
     r"|(?:in|within) (?:\S+ ){1,4}?(?:minute|hour|day|week|fortnight|month|year)s?\b"
+    r"|at (?:the )?(?:time of )?(?:pick-?up|collection|check-?(?:in|out)|arrival)"
     r"|(?:next|this|end of the) (?:week|month|year)|on your next (?!statement\b)"
     r"|on (?!your\b|the\b(?! \d))|from (?:\d|your next\b)"
-    rf"|when (?:it|we|the|your (?:order|items?|trial))\b|{_MONTH_DAY})"
+    rf"|when (?:it|we|you|the|your (?:order|items?|trial))\b|{_MONTH_DAY})"
 )
 # After the currency, only a new clause or the statement. Anything else may say when.
 _IN_CURRENCY = (
@@ -267,13 +275,19 @@ def _without_ahead(body: str) -> str:
     return " ".join(" ".join(kept).split())
 
 
+def unwrapped(body: str) -> str:
+    """The email with its wrapped sentences on one line again."""
+    return _WRAPPED.sub(lambda match: f"{match[1] or ''} ", body)
+
+
 def is_charged_later(evidence: dict[str, Any]) -> bool:
     """The email says that the charge is still to come, and nothing else in it says that it was paid."""
     subject, body = evidence["subject"], evidence["email_body"]
+    whole = unwrapped(body)
     later = re.finditer(
-        _CHARGED_LATER + r"((?:[^.!?\n]|[.!?](?=\S)){0,120})", _IF.sub("", body), re.I
+        _CHARGED_LATER + r"((?:[^.!?\n]|[.!?](?=\S)){0,120})", _IF.sub("", whole), re.I
     )
-    if all(_SMALL_PRINT.match(match[1]) for match in later) and not _PAYS_LATER.search(body):
+    if all(_SMALL_PRINT.match(match[1]) for match in later) and not _PAYS_LATER.search(whole):
         return False
     so_far = f"{subject} {_without_ahead(body)}"
     return not (_SETTLED.search(so_far) or _PAID_WORDS.search(so_far))
@@ -413,6 +427,7 @@ __all__ = [
     "money",
     "is_a_debt_bill",
     "is_charged_later",
+    "unwrapped",
     "only_amount",
     "pays_a_lender",
     "read_money",

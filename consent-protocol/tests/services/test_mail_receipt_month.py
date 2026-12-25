@@ -1045,6 +1045,36 @@ def test_a_payment_still_to_come_is_not_spent(note):
     assert _sum(_mail("Order confirmed", "Oak Lane", paid))[0] == {"$": "20.00"}
 
 
+@pytest.mark.parametrize(
+    "note",
+    [
+        "You will be billed in USD in two weeks.",
+        "You will be billed in USD tomorrow.",
+        "You will be billed in USD, at pickup.",
+        "You will be billed as OAKLANE in 2 weeks.",
+        "You will be billed as OAKLANE on Feb 3.",
+        "You will be billed monthly from Feb 3.",
+        "Payment will be taken in two weeks.",
+        "Your card will not be charged until your order ships.",
+    ],
+)
+def test_a_line_break_anywhere_does_not_hide_a_later_bill(note):
+    words = note.split()
+    breaks = [" ".join(words[:at]) + end + " ".join(words[at:])
+              for at in range(1, len(words)) for end in ("\n", " \n", "\n\n")]  # fmt: skip
+    for text in (note, *breaks):
+        body = f"Order number: OL-88213\nTotal: $20.00\n{text}"
+        assert _sum(_mail("Order confirmed", "Oak Lane", body))[1]["counted"] == 0, text
+
+
+@pytest.mark.parametrize("end", [" ", "\n"])
+def test_a_line_break_does_not_hide_a_payment(end):
+    body = f"Order number: OL-88213\nTotal: $20.00\nPaid with Visa 1111. Your card will be billed{end}as OAKLANE{end}in USD{end}on your statement.\nOrder placed on Feb 3"  # fmt: skip
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[0] == {"$": "20.00"}
+    body = "Order number: OL-88213\nTotal: $20.00\nYour card will be billed as OAKLANE\nOrder placed on Feb 3"  # fmt: skip
+    assert _sum(_mail("Order confirmed", "Oak Lane", body))[0] == {"$": "20.00"}
+
+
 @pytest.mark.parametrize("how", ["", " in USD", " in USD,", " as OAKLANE", " $20.00", " monthly"])
 @pytest.mark.parametrize(
     "when",
