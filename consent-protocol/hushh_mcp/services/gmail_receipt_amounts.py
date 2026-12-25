@@ -55,7 +55,7 @@ SUFFIX_TOTAL = re.compile(
     + _MONEY
     + r"(?:[ \t]*("
     + _TRAILING_CURRENCY
-    + r"))?[ \t]+(Paid|Due)\b",
+    + r"))?[ \t]+(Paid|Due)\b(?!\s+date\b)",
     re.I,
 )
 # A receipt can state its transaction in prose. Keep the whole labelled phrase

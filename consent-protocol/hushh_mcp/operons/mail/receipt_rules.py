@@ -26,7 +26,7 @@ _CONFIRMS = re.compile(
     re.I,
 )
 _OTHER_SUBJECT = re.compile(
-    r"\b(?:refund\w*|return\w*|cancel\w*|ship(?:ped|ping|ment)?|dispatched|deliver\w*|delay\w*"
+    r"(?<!['’])\b(?:refund\w*|return\w*|cancel\w*|ship(?:ped|ping|ment)?|dispatched|deliver\w*|delay\w*"
     r"|update[ds]?|chang\w*|problem|issue|action|reminder|review|re|fwd?)\b",
     re.I,
 )
@@ -57,7 +57,7 @@ _NOT_SURE = re.compile(
 )
 # "Alex paid with Visa": somebody is named, and it is not the owner.
 _SOMEBODY_PAID = re.compile(
-    r"\b(?!(?:You|Total|Amount|Payment|Already|Order|Date|Method|Status|Fully)\b)[A-Z][a-z]+ paid\b"
+    r"\b(?!(?:You|Total|Amount|Payment|Already|Order|Date|Method|Status|Fully|Items|Refund)\b)[A-Z][a-z]+ paid\b"
 )
 # The words a total may be called by. "Total tax" and "Total -$5" are other things.
 _TOTAL_WORDS = frozenset(

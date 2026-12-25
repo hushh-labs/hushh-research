@@ -884,3 +884,68 @@ def test_what_would_happen_if_a_payment_failed_is_not_a_failure(words, rows):
 def test_an_upcoming_monthly_payment_is_not_a_purchase():
     soon = _mail("Your upcoming monthly payment", "Gridphone", "Amount due: $35.00 on Dec 28.")
     assert month.read_receipt(soon) is None
+
+
+NOTE = "By ordering you accept our returns statement. Items sold by Oak Lane. Add it to your Apple Wallet. Gift cards and subscriptions are not returnable."
+# (what was spent, subject, shop, body), as shops lay them out.
+PAID_IN_OTHER_WORDS = [
+    (20.00, "Your Oak Lane order is complete", "Oak Lane", f"Total (USD) $20.00\nPayment\nMastercard 1111 $20.00\nJan 3\n{NOTE}"),
+    (20.00, "Thanks for your mobile order", "Oak Lane", f"Subtotal $18.50\nTotal $20.00\nCard type: Visa\nAuthorization: 77A1\nApproved Amount: $20.00\n{NOTE}"),
+    (20.00, "Order confirmation for the Lantern Walk", "Oak Lane", f"$20.00 paid by Discover\nLast 4 digits: 1111\nAmount paid $20.00\n{NOTE}"),
+    (20.00, "Thank you for your purchase", "Oak Lane", f"Recurring subscription fee: $20.00 will be charged on 02/04/2027\nTotal: $20.00\nPayPal me@mail.zz: $20.00\nWallet amount: $0.00\n{NOTE}"),
+    (20.00, "Your purchase of Game Club has been processed", "Oak Lane", "We've charged USD 20.00 to PayPal. Starting Feb 3 your payment of USD 20.00 will be charged every month."),
+    (20.00, "Payment received, thanks!", "Oak Lane", "We've received your payment and renewed your service.\nPayment method: Visa ending in 1111\nPayment amount: $20.00"),
+    (20.00, "We received your Auto Pay payment", "Oak Lane", "Payment amount $20.00\nDue date 01/03/27\nIf your payment is unsuccessful, pay again to keep your policy."),
+    (20.00, "We're preparing it: thanks for your order", "Oak Lane", f"Order number: OL-88213\nTotal: $20.00\n{NOTE}"),
+    (20.00, "Your ticket for Lantern Walk", "Oak Lane", f"Order total: $20.00\nOrder 88213441\n{NOTE}"),
+    (30.00, "Ordered 2 items: Books", "Oak Lane", "Order # 113-1111111-1111111\nGrand Total: $10.00\nOrder # 113-2222222-2222222\nEstimated Grand Total: $20.00\nItems sold by Oak Lane."),
+    (NOT, "Your order was received", "Oak Lane", "Order number: OL-88213\nTotal: $20.00\nAmount due upon arrival: $20.00"),
+    (NOT, "Thanks for your order", "Oak Lane", "Order number: OL-88213\nPAY AT STORE\nTotal: $20.00"),
+    (NOT, "Thanks for your order", "Oak Lane", "Order number: OL-88213\nTotal: $20.00\nYour Visa 1111 will be charged $20.00 when it is ready."),
+    (NOT, "Thanks for your order", "Oak Lane", "Order number: OL-88213\nTotal: $20.00\nPaid with credits"),
+    (NOT, "Your invoice is ready", "Oak Lane", "Invoice ID: IN-88213\nAmount: $20.00\nWe accept Visa and PayPal."),
+    (NOT, "Payment received, thanks!", "Harborline", "We've received your payment.\nPayment amount: $20.00\nYour service: Visa account. Available credit: $900.00"),
+    (NOT, "Payment received", "Oak Lane", "Thank you, we received your payment of $20.00 with Visa."),
+    (NOT, "Your order: Visa offer", "Oak Lane", "Save $20.00 when you pay with Visa. Order today."),
+    (NOT, "Sam's order", "Oak Lane", "Sam paid with Visa. Order number: OL-88213\nTotal: $20.00\nVisa 1111 $20.00"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("number", range(len(PAID_IN_OTHER_WORDS)))
+def test_small_print_does_not_hide_a_payment_or_make_one(number):
+    spent, *mail = PAID_IN_OTHER_WORDS[number]
+    net, _ = _sum(_mail(*mail))
+    assert [Decimal(a) for a in net.values()] == ([] if spent is NOT else [Decimal(str(spent))])
+
+
+def test_a_shop_and_the_service_that_took_the_money_tell_of_one_sale():
+    def paypal(name, at=60):
+        return _mail(f"Receipt from {name}", "", f"You paid $20.00 USD to {name}\nTransaction ID: 8AB12345CD678901E", sender=PAYPAL, at=at)  # fmt: skip
+
+    shop = _mail("Thank you for your purchase", "Oak Lane", "Total: $20.00\nPayPal me@mail.zz: $20.00")  # fmt: skip
+    owed = _mail("Your pre-order", "Oak Lane", "Order number: OL-88213\nTotal: $20.00")
+    assert _sum(shop, paypal("Holding Group Ent"))[1]["counted"] == 1
+    assert _sum(shop, paypal("OAKLANE 611"))[1]["counted"] == 1
+    assert _sum(shop, paypal("Red Leaf", DAY))[1]["counted"] == 2
+    assert _sum(owed, paypal("Holding Group Ent"))[1] == {"net": [{"currency": "USD", "amount": "20.00"}], "counted": 1, "not_counted": 0}  # fmt: skip
+
+
+def test_two_sites_that_collect_for_one_office_tell_of_one_payment():
+    body = "Total charged $40.25\nRecipient\nPine County Tax Office\nVisa 1111"
+    mail = [_mail("Pine County payment receipt", site, body, at=at) for at, site in enumerate(("GovPay", "PayFast"))]  # fmt: skip
+    assert _sum(*mail)[1]["counted"] == 1
+
+
+def test_a_refund_that_was_made_is_not_a_refund_asked_for():
+    made = _mail("Your purchase has been refunded", "Oak Lane", "We've issued the refund.\nTotal\nrefund: $20.00 to your PayPal\nView your refund request")  # fmt: skip
+    asked = _mail("Your refund request has been received", "Oak Lane", "Refund request: $20.00 to your PayPal")  # fmt: skip
+    assert _sum(made)[0] == {"$": "-20.00"}
+    billed = _mail("Your refund from Oak Lane", "Oak Lane", "Refund from Oak Lane $20.00\nRefunded on May 6, 2027\nTotal $20.00\nAdjusted invoice total $0.00")  # fmt: skip
+    note = _mail("Credit note from Oak Lane", "Oak Lane", "Total credit $20.00\nRefund issued to Visa 1111 $20.00", at=5)  # fmt: skip
+    assert _sum(billed, note)[1] == {"net": [{"currency": "$", "amount": "-20.00"}], "counted": 1, "not_counted": 0}  # fmt: skip
+    assert _sum(asked)[1] == {"net": [], "counted": 0, "not_counted": 0}
+
+
+def test_money_the_owner_was_sent_is_not_listed():
+    got = _mail("Payment received", "", "Sam\n+$5.00\nPayment received\nDeposited to\nCash balance", sender="Cash App <cash@square.com>")  # fmt: skip
+    assert _sum(got)[1] == {"net": [], "counted": 0, "not_counted": 0}

@@ -15,11 +15,13 @@ from typing import Any
 from hushh_mcp.operons.mail.money_normalizer import parse_locale_decimal
 from hushh_mcp.operons.mail.receipt_rules import (
     _BANK,
+    _CONFIRMS,
     _FAILED,
     _FORWARDED,
-    _NOT_SURE,
-    _OTHER_MONEY,
+    _NOT_BOUGHT,
     _OTHER_SUBJECT,
+    _SOMEBODY_PAID,
+    _plain_total,
 )
 from hushh_mcp.services.gmail_receipt_amounts import receipt_currency
 
@@ -38,6 +40,14 @@ def read_money(match: re.Match[str], name: str = "") -> tuple[Decimal, str] | No
     return (amount, currency) if amount and currency else None
 
 
+_ANY_MONEY = re.compile(r"(?<![\w.,-])" + money())
+
+
+def only_amount(text: str) -> tuple[Decimal, str] | None:
+    found = {amount for match in _ANY_MONEY.finditer(text) if (amount := read_money(match))}
+    return found.pop() if len(found) == 1 else None
+
+
 @dataclass(frozen=True)
 class Stated:
     amount: Decimal
@@ -50,12 +60,16 @@ class Stated:
 
 # "You paid $12.00 USD to Oak Lane", from a payment service.
 _YOU_PAID_TO = re.compile(
-    r"\b[Yy]ou (?P<how>paid|authorized) " + money() + r" to (?P<shop>[^\n]{2,80}?)\s*(?:\n|$)"
+    r"\b[Yy]ou (?P<how>paid|authorized) "
+    + money()
+    + r" (?:payment )?to (?P<shop>[^\n]{2,80}?)\s*(?:\n|$)"
 )
 # "Your payment amount of $10.00 to Oak Lane was received on".
 _RECEIVED_BY = re.compile(
     r"\b[Yy]our payment (?:amount )?of " + money() + r" to (?P<shop>[^\n.]{2,80}?) was received\b"
 )
+# A payment site names who it collected for.
+RECIPIENT = re.compile(r"(?:^|\n)recipient:?\s*\n(?P<shop>[^\n]{3,80})", re.I)
 _PAYMENT_ID = re.compile(r"\bPayment ID: *([A-Z0-9][A-Z0-9 -]{4,40}?) *(?:\n|$)")
 _BEEN_CHARGED = re.compile(r"\byou(?:['’]ve| have) been\s+charged\b", re.I)
 _MAYBE = re.compile(r"\b(?:if|once|after|when|until|unless|think|believe)\b[^.]{0,200}", re.I)
@@ -63,19 +77,76 @@ _NOT_CHARGED_YET = re.compile(r"\bfree trial\b|\btrial has started\b|\bpayable (
 _CAME_BACK = re.compile(r"\b(?:refunded|returned|back) to\b|^\s*(?:return|refund)\s*$", re.I | re.M)
 _ORDER = re.compile(
     r"\border\s*(?:#|number|no\.?)\s*:?\s*(?P<order>(?=[A-Z-]*\d)[A-Z\d][A-Z\d-]{5,40})\b"
-    r"|\bgrand total:?\s*(?-i:" + money() + r")",
+    r"|(?<!item )(?<!items )\b(?:grand )?total:?\s*(?-i:" + money() + r")",
     re.I,
 )
 _ORDERED = re.compile(r"^ordered\b", re.I)
-_ORDER_FOOTER = re.compile(r"\binvoice\b|\bsold by\b|\bestimated (?=grand total\b)", re.I)
-_THANKS = re.compile(r"\bthank(?:s| you) for your order\b", re.I)
 # What was bought, any tax, and then the card it was taken from with the sum of both.
 _TAKEN_FROM = re.compile(
     r"\bSubtotal\s*:?\s*" + money("_a") + r"(?:\s+(?:Tax|VAT|GST)\s*:?\s*" + money("_b")
     + r")?\s+[^\n]{0,24}\b(?:Card|Visa|Mastercard|Amex|PayPal|Pay)\b[^\n$€£₹¥]{0,24}\s+" + money("_c")
 )  # fmt: skip
 # A total in a table: its name and its amount are two cells.
-_TABLE_TOTAL = re.compile(r"(?:^|\n)Total\s*:?[ |]*" + money() + r"[ |]*(?:\n|$)")
+_TABLE_TOTAL = re.compile(
+    r"(?:^|\n)Total\s*(?:\([A-Z]{3}\))?\s*:?[ |]*" + money() + r"[ |]*(?:\n|$)"
+)
+_METHOD = (
+    r"(?:visa|master ?card|amex|american express|discover|paypal\w*|apple ?pay|google ?pay"
+    r"|(?:credit|debit) card)"
+)
+# The total again, beside the card that paid it: "Mastercard 1111 $20.00", "$20.00 paid by Visa".
+_PAID_BEFORE = re.compile(
+    rf"(?:\b(?:(?:amount|total) (?:paid|charged)|approved amount|paid|charged)|\b{_METHOD}\b[^$€£₹¥]{{0,48}})"
+    r"[\s:*|]*$",
+    re.I,
+)
+_PAID_AFTER = re.compile(
+    rf"^\s*(?:(?:was )?(?:paid|charged) (?:by|with|to)|to) (?:your )?{_METHOD}\b", re.I
+)
+# The payment is over, in words.
+_PAID_WORDS = re.compile(
+    r"\b(?:payment|transaction) (?:status:? ?)?(?:was|is|has been) (?:successful\w*|completed?|received|processed)\b"
+    r"|\bpayment has been completed\b|\bstatus:? paid\b|\bpaid (?:with|via):? \w"
+    r"|\byour purchase is (?:confirmed|complete)\b|\breceived your (?:auto ?pay )?payment\b",
+    re.I,
+)
+# A card bill is "payment received" too. This one is for something the owner has.
+_FOR_A_SERVICE = re.compile(
+    r"\b(?:renewed )?your (?:policy|plan|service|subscription|membership|coverage)\b", re.I
+)
+_CREDIT_LINE = re.compile(
+    r"\b(?:available credit|credit limit|statement balance|loan|cardholder)\b", re.I
+)
+_BOUGHT = re.compile(
+    r"\border (?:is |was )?(?:confirm\w*|complete\w*|received|being processed)\b|\bgot your order\b"
+    r"|\bthanks? (?:you )?for (?:your order|(?:your )?purchas\w+)\b|\byour tickets? for\b"
+    r"|\byour [\w'’ ]{2,40} order$",
+    re.I,
+)
+# Not paid yet, or not all of it, or by somebody else. Small print has none of these.
+_OWED = re.compile(
+    r"\b(?:amount|balance|total|payment) due\b(?! date)(?!:? ?[$€£₹]? ?0(?:\.00)?(?![\d.,]))"
+    r"|\bpay (?:on|at|when|later|by|the|in (?:store|person|cash|\d))\b|\bpay(?:able|ing)? (?:at|on|upon) \w+"
+    r"|\bcash on\b|\bin cash\b|\bplease pay\b|\bunpaid\b|\bon hold\b|\bauthori[sz]ation hold\b"
+    r"|\b(?:payment|order|charge|transaction) (?:is )?pending\b|\bpending (?:payment|charge|order)\b"
+    r"|\bawait\w* (?:your |for )?(?:\w+ )?(?:payment|transfer)\b|\bcomplete your (?:payment|order|purchase)\b"
+    r"|\bnot (?:yet )?(?:been )?(?:charged|paid)\b|n['’]t (?:be |been )?(?:yet )?charged\b"
+    r"|\b(?:will|to) be (?:charged|debited)\b|\bestimated (?:total|amount|cost|price|fare)\b"
+    r"|\binstal+ments?\b|\bscheduled (?:payment|for|on)\b|\bpayment is scheduled\b|\btrial\b|\bdeposit\b"
+    r"|\byour (?:customer|buyer)\b|\b(?:sold an item|you(?:['’]ve)? sold|paid you|sent you|new order from)\b"
+    r"|\bon behalf\b|\bfor you\. total\b|\bgift card:? ?-|\bmoney back\b|\brefund(?:ed|s)?(?: amount| total)?[\s:=-]{0,4}[$€£₹¥]"
+    r"|\bcredits? applied\b"
+    r"|\bpaid with credits?\b(?! card)|\bdonation (?!0(?:\.00)?\b)",
+    re.I,
+)
+_NUMBERED = re.compile(
+    r"\border\b[^.\d]{0,20}#[ :]?\w*\d{4,}|\border (?:(?:id|number):? ?#?\w*\d{4,}|\d{6,})", re.I
+)
+_IF = re.compile(r"\bif\b[^.]{0,200}", re.I)
+# The next charge of a plan says nothing about this one.
+_NEXT_CHARGE = re.compile(
+    r"\b(?:recurring|subscription|renew\w*|starting)\b[^!?]{0,120}?\bwill be charged\b", re.I
+)
 _RELOADED = re.compile(r"\bthank you for reloading your ([\w&' -]{2,40}?) card\b", re.I)
 
 # Paying a card or a loan is not a purchase. What the card bought has its own receipts.
@@ -137,15 +208,56 @@ def _orders(body: str) -> tuple[Decimal, str, frozenset[tuple[str, str]]] | None
     )
 
 
+def _beside_payment(flat: str, one: tuple[Decimal, str]) -> bool:
+    """The email's one total stands beside the card that paid it, or the word paid."""
+    for match in _ANY_MONEY.finditer(flat):
+        if read_money(match) == one and (
+            _PAID_BEFORE.search(flat[max(0, match.start() - 80) : match.start()])
+            or _PAID_AFTER.search(flat[match.end() : match.end() + 60])
+        ):
+            return True
+    return False
+
+
+def _paid_or_ordered(evidence: dict[str, Any], one: tuple[Decimal, str], flat: str) -> str | None:
+    """What kind of proof the email is, when nothing in it says that money is still owed."""
+    subject, sender = evidence["subject"], evidence["from_name"] or ""
+    if (
+        _OTHER_SUBJECT.search(subject)
+        or _NOT_BOUGHT.search(subject)
+        or _BANK.search(f"{sender} {subject}")
+        or _SOMEBODY_PAID.search(evidence["email_body"])
+        or _OWED.search(_NEXT_CHARGE.sub("", flat))
+    ):
+        return None
+    if _beside_payment(flat, one):
+        return "receipt"
+    if _NEXT_CHARGE.search(flat):
+        return None  # Only the next charge is certain.
+    if _PAID_WORDS.search(f"{subject} {flat}") and (
+        not re.search(r"\breceived your\b|\bpayment\b", subject, re.I)
+        or re.search(r"\breceipt\b", subject, re.I)
+        or (_FOR_A_SERVICE.search(evidence["email_body"]) and not _CREDIT_LINE.search(flat))
+    ):
+        return "receipt"
+    if re.search(r"\breceipt\b", subject, re.I) and re.search(_METHOD, flat, re.I):
+        return "receipt"
+    numbered = evidence["order_candidates"] or _NUMBERED.search(f"{subject} {flat}")
+    if numbered and (_BOUGHT.search(subject) or _CONFIRMS.search(subject)):
+        return "order_confirmation"
+    return None
+
+
 def stated_payment(evidence: dict[str, Any], total: dict[str, Any] | None) -> Stated | None:
     """The payment an email states in one of these forms. The caller has ruled out refunds."""
     subject, body = evidence["subject"], evidence["email_body"]
     sender = evidence["from_name"] or ""
+    flat = _IF.sub("", " ".join(body.split()))
     if (
         evidence["promotion"]
         or _FORWARDED.search(subject)
         or _FORWARDED.search(body)
-        or _FAILED.search(f"{subject}\n{body}")
+        or _FAILED.search(f"{subject}\n{flat}")
         or re.search(r"\b(?:cancel\w*|refund\w*|declined)\b", subject, re.I)
     ):
         return None
@@ -173,9 +285,9 @@ def stated_payment(evidence: dict[str, Any], total: dict[str, Any] | None) -> St
         numbers = frozenset({("payment", number.group(1).casefold())}) if number else frozenset()
         return Stated(*paid, match["shop"], "payment_confirmation", numbers) if paid else None
 
-    if _ORDERED.search(subject) and _THANKS.search(body):
-        plain = _ORDER_FOOTER.sub("", body)
-        found = None if _NOT_SURE.search(plain) or _OTHER_MONEY.search(plain) else _orders(body)
+    if _ORDERED.search(subject):
+        plain = re.sub(r"\bestimated (?=grand total\b)", "", flat, flags=re.I)
+        found = None if _OWED.search(plain) else _orders(body)
         return Stated(found[0], found[1], sender, "order_confirmation", found[2]) if found else None
 
     one = next(iter(totals)) if len(totals) == 1 and total else None
@@ -200,7 +312,25 @@ def stated_payment(evidence: dict[str, Any], total: dict[str, Any] | None) -> St
         and not _BANK.search(sender)
     ):
         return Stated(*one, sender, "receipt")  # Money for one shop is spent there.
-    return None
+    if total and not _plain_total(total["excerpt"]):
+        return None
+    if not totals and not one and (re.search(_METHOD, flat, re.I) or _FOR_A_SERVICE.search(body)):
+        one = only_amount(f"{subject}\n{body}")
+    if total and re.search(r"\bcharged\b", total["excerpt"], re.I):
+        flat = re.sub(r"\bnot charged\b", "", flat, flags=re.I)  # One item of it.
+    document = _paid_or_ordered(evidence, one, flat) if one else None
+    if not one or not document:
+        return None
+    return Stated(*one, sender, document)
 
 
-__all__ = ["Stated", "money", "is_a_debt_bill", "pays_a_lender", "read_money", "stated_payment"]
+__all__ = [
+    "RECIPIENT",
+    "Stated",
+    "money",
+    "is_a_debt_bill",
+    "only_amount",
+    "pays_a_lender",
+    "read_money",
+    "stated_payment",
+]
