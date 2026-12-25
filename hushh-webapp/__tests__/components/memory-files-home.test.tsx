@@ -50,7 +50,7 @@ const PAGES: MemoryV2Page[] = [
   page("soul", null, "# soul\n\n- Be brief."),
   page("career", "career", "# Career\n\n- Engineer at Hussh."),
 ];
-const CORE = ["memory.md", "identity.md", "soul.md"] as const;
+const CORE = ["memory.md", "identity.md", "soul.md", "style.md"] as const;
 
 let ownerSeq = 0;
 function renderHome() {
@@ -86,10 +86,10 @@ describe("memoryFileEntries", () => {
   it("opens on the owner's real files, then one folder per group that holds pages", () => {
     const entries = memoryFileEntries([], PAGES, CORE);
     expect(entries.map((entry) => `${entry.kind}:${entry.name}`)).toEqual([
-      "file:memory.md", "file:identity.md", "file:soul.md", "folder:career",
+      "file:memory.md", "file:identity.md", "file:soul.md", "file:style.md", "folder:career",
     ]);
     expect(entries[0]!.detail).toMatch(/^Markdown · \d+ B · Updated /);
-    expect(entries[3]!.detail).toBe("Folder · 1 file");
+    expect(entries[4]!.detail).toBe("Folder · 1 file");
     expect(memoryFileEntries(["career"], PAGES, CORE)).toEqual([
       expect.objectContaining({ kind: "file", name: "career.md", doc: "career.md" }),
     ]);
@@ -110,7 +110,7 @@ describe("memoryFileEntries", () => {
 
   it("still lists the core files before memory has loaded", () => {
     expect(memoryFileEntries([], [], CORE).map((entry) => `${entry.name}:${entry.detail}`)).toEqual([
-      "memory.md:Markdown", "identity.md:Markdown", "soul.md:Markdown",
+      "memory.md:Markdown", "identity.md:Markdown", "soul.md:Markdown", "style.md:Markdown",
     ]);
   });
 });
@@ -176,7 +176,7 @@ describe("MemoryFilesHome", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
-  it("lists classic core files for owners without the single memory file", () => {
+  it("lists the same core files for owners without the single memory file", () => {
     memoryState.format = "v1";
     memoryState.pages = [];
     renderHome();

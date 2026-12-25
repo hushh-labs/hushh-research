@@ -777,7 +777,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "0eeec9246872c3b14773ee2259c9cdab1bd993ab21d9bfab346433907e5f7e4f",
+      "system_instruction_sha256": "e2864e027ab3b553d9319c6aa1a2d547c40f578d31a334e7514edcd4ca5da436",
       "telemetry_namespace": "agent.chat_memory",
       "tools": [],
       "ui_type": "chat",
