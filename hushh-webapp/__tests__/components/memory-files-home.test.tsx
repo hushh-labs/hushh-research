@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -30,6 +30,12 @@ const memoryState = vi.hoisted(() => ({
 vi.mock("@/lib/pkm/use-memory-format", () => ({ useMemoryFormat: () => memoryState.format }));
 vi.mock("@/lib/pkm/use-memory-pages", () => ({
   useMemoryPages: () => ({ pages: memoryState.pages, loading: memoryState.loading, failed: memoryState.failed, retry: vi.fn() }),
+}));
+
+const asking = vi.hoisted(() => ({ on: false, save: vi.fn() }));
+vi.mock("@/lib/pkm/markdown-memory", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/pkm/markdown-memory")>(),
+  asksBeforeSavingMemory: () => asking.on, setAskBeforeSavingMemory: asking.save,
 }));
 
 const secretsProps = vi.hoisted(() => ({ singleList: undefined as boolean | undefined }));
@@ -78,6 +84,8 @@ beforeEach(() => {
   memoryState.loading = false;
   memoryState.failed = false;
   push.mockReset();
+  asking.on = false;
+  asking.save.mockReset();
 });
 
 afterEach(() => cleanup());
@@ -182,15 +190,33 @@ describe("MemoryFilesHome", () => {
     renderHome();
     expect(screen.getByTestId("memory-entry-file-style.md")).toBeTruthy();
     expect(screen.getByTestId("memory-entry-file-memory.md")).toBeTruthy();
+    // Their wiki pages live on their own agent, one tap away; the setting is for the paged memory only.
+    openFolder("personal-wiki");
+    expect(push).toHaveBeenLastCalledWith(`${ROUTES.ONE_FILES}?folder=personal-wiki`);
+    expect(screen.queryByRole("switch")).toBeNull();
   });
 
-  it("offers only More in the options menu, and Back leaves More", async () => {
+  it("turns on asking at once, and turns it back if it was not saved", async () => {
+    asking.save.mockResolvedValue(false);
     renderHome();
-    fireEvent.keyDown(screen.getByRole("button", { name: "Memory options" }), { key: "Enter" });
-    await screen.findByRole("menuitem", { name: "More" });
-    const items = screen.getAllByRole("menuitem");
-    expect(items.map((item) => item.textContent)).toEqual(["More"]);
-    fireEvent.click(items[0]!);
+    const toggle = screen.getByRole("switch", { name: "Ask before saving memory" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).not.toBeDisabled();
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+    asking.save.mockImplementation(async ({ enabled }: { enabled: boolean }) => { asking.on = enabled; return true; });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(asking.save).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true })));
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("opens Memory sharing from a named action, and Back leaves it", () => {
+    renderHome();
+    expect(screen.queryByRole("button", { name: "Memory options" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Memory sharing" }));
+    // The action would only point at the screen already open.
+    expect(screen.queryByTestId("memory-sharing-action")).toBeNull();
     expect(screen.getByTestId("more-content")).toBeTruthy();
     expect(screen.queryByTestId("memory-files-tab")).toBeNull();
     expect(topBarBack()).toBe(true);

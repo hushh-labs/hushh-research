@@ -26,9 +26,10 @@ vi.mock("@/lib/services/pkm-write-coordinator", () => ({ PkmWriteCoordinator: {
 
 import {
   appendMarkdownMemoryFacts, clearMarkdownMemory, loadMarkdownMemory, loadMemoryV2Revisions, markdownMemoryToAgentContext,
-  peekMarkdownMemory, replaceMarkdownMemoryDocument, stageMarkdownMemoryFacts,
+  asksBeforeSavingMemory, loadOlderNotesSource, peekMarkdownMemory, replaceMarkdownMemoryDocument, setAskBeforeSavingMemory, stageMarkdownMemoryFacts,
 } from "@/lib/pkm/markdown-memory";
 import { emptyMemoryV2, parseMemoryV2, readMemoryV2Page, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
+import { memoryClaimId, readMemoryV3 } from "@/lib/pkm/memory-v3";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
 const session = { userId: "owner", vaultKey: "key", vaultOwnerToken: "token" };
@@ -43,6 +44,46 @@ const page = (slug_: string) => readMemoryV2Page(slot()?.markdown ?? "", slug_)?
 
 beforeEach(() => { vi.clearAllMocks(); store.data = null; store.format = "v2"; publishValidatedAuthSessionOwner("owner"); });
 afterEach(() => { clearMarkdownMemory(); publishValidatedAuthSessionOwner(null); });
+
+describe("the index and settings beside the pages", () => {
+  const index = () => readMemoryV3(store.data?._memory_v3)!;
+  const save = async (markdown: string, revisionReason?: "undo" | "older_notes") => replaceMarkdownMemoryDocument({ ...session, markdown,
+    expectedMarkdown: (await reload()).markdown, expectedPersisted: true, beforeEffect: async () => undefined, revisionReason });
+
+  it("follows every save without touching any older copy", async () => {
+    const classic = { markdown: "# memory.md\n\n- Classic fact\n", identity_markdown: "- Name: Asha" };
+    store.data = { ...classic, ...{ _memory_v2: paged(emptyMemoryV2())._memory_v2 } };
+    await append(["Likes tea"]);
+    const tea = await memoryClaimId("Likes tea");
+    expect(index().claims[tea]).toMatchObject({ source: "app" });
+    expect((await save(slot().markdown.replace("- Likes tea", "- Likes coffee"))).success).toBe(true);
+    expect(index().tombstones).toEqual([tea]);
+    expect(index().claims[await memoryClaimId("Likes coffee")]).toMatchObject({ source: "owner" });
+    expect(store.data).toMatchObject(classic);
+    // What the owner removed is on hand when older notes are looked through.
+    const source = (await loadOlderNotesSource(session))!;
+    expect(readMemoryV3(source.index)!.tombstones).toEqual([tea]);
+    expect(source.classic.memory).toContain("Classic fact");
+  });
+
+  it("asks before saving only once the owner turns it on, on every device and after any save", async () => {
+    await append(["Likes tea"]);
+    await reload();
+    expect(asksBeforeSavingMemory("owner")).toBe(false);
+    expect(await setAskBeforeSavingMemory({ ...session, enabled: true })).toBe(true);
+    expect(page("memory")).toContain("- Likes tea");
+    clearMarkdownMemory();
+    expect(asksBeforeSavingMemory("owner")).toBe(false);
+    await append(["Plays chess"]);
+    await reload();
+    expect(asksBeforeSavingMemory("owner")).toBe(true);
+  });
+
+  it("can be turned on before anything was ever saved, and the memory still opens", async () => {
+    expect(await setAskBeforeSavingMemory({ ...session, enabled: true })).toBe(true);
+    expect((await reload()).markdown).toBe(emptyMemoryV2());
+  });
+});
 
 describe("Confidential Sandbox paged memory store", () => {
   it("puts each kind of fact on the right page and never past a page marker", async () => {

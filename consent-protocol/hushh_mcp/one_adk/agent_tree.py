@@ -2684,7 +2684,7 @@ def _one_roster_tools(
     from hushh_mcp.one_adk.memory_tool_schema import memory_recall_tools
 
     if single_memory:
-        # The whole memory.md arrives with the message; there is nothing to recall.
+        # The one memory.md has its own page lookup, below.
         memory_available = False
     memory_tools = memory_recall_tools(memory_available)
 
@@ -2890,6 +2890,10 @@ def _one_roster_tools(
                 review_pod_schedule_control,
             )
         )
+    if single_memory:
+        from hushh_mcp.one_adk.memory_page_tools import memory_page_tools
+
+        tools.extend(memory_page_tools())
     if pod_mode() and os.getenv("POD_FILES_ENABLED", "").lower() in {"1", "true"}:
         from hushh_mcp.one_adk.files_agent import build_files_agent
         from hushh_mcp.one_adk.wiki_recall_tools import pod_wiki_recall_tools
