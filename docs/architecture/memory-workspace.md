@@ -84,6 +84,13 @@ An owner whose memory is paged has one original text: the pages in the private
 - **Upload.** A `.md` or `.txt` file goes to the same writer as chat. The writer puts its
   facts on topic pages, links related pages as `[[page]]`, and drops what memory already
   says. The file itself is not kept. A page shows which files its facts came from.
+  The agent's sealed copy keeps each file's name, the UTC time it was written up and the
+  ids of its facts, so `trace_claim` can name the file. The name goes when its last fact
+  does.
+- **When a fact was saved.** The same copy keeps the day each fact was first saved, so a
+  later edit to its page does not change the date a lookup gives. The app sends this
+  `provenance` only after the agent answers a save with `provenanceVersion: 1`, because
+  older agents refuse a save that carries it.
 - **A short `memory.md`.** When a chat save or upload leaves it over 8,000 bytes (about
   2,000 tokens), the oldest facts move, word for word, to a topic page. Nothing moves
   from a `memory.md` the owner wrote by hand.
@@ -92,6 +99,7 @@ An owner whose memory is paged has one original text: the pages in the private
   document up to 16,000 characters. Above that they receive the four core pages and one
   line for each topic page, and read the pages they need. Voice receives an excerpt.
   The app and agent derive the same fact ids; tests on both sides share one example.
+  A lookup leaves out what the owner removed after the message was sent.
 - **Own-cloud owners** keep the classic document and their agent's wiki.
 
 ## V1 conversational STM and memory.md

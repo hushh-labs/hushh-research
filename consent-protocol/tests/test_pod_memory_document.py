@@ -170,7 +170,10 @@ async def test_route_needs_the_owner_and_reports_refusals(log, monkeypatch):
     def request(markdown):
         return route.MemoryDocumentRequest(markdown=markdown, updatedAt=EARLY)
 
-    assert await route.put_memory_document(request(DOCUMENT), None, "Bearer s") == {"stored": True}
+    assert await route.put_memory_document(request(DOCUMENT), None, "Bearer s") == {
+        "stored": True,
+        "provenanceVersion": 1,
+    }
     assert admit.await_args.kwargs == {"scope": route.SCOPE_POD_CONFIG, "held": True}
     refused = await route.put_memory_document(request("no pages"), None, "Bearer s")
     assert refused.status_code == 422
@@ -418,7 +421,7 @@ async def test_put_memory_document_cancels_inflight_chat_summary_on_deletion(log
     initial = DOCUMENT.replace("- Likes tea", "- Likes tea\n- Codeword: Orion-7")
     assert await route.put_memory_document(
         route.MemoryDocumentRequest(markdown=initial, updatedAt=EARLY), None, "Bearer s"
-    ) == {"stored": True}
+    ) == {"stored": True, "provenanceVersion": 1}
 
     gate = asyncio.Event()
     inflight = asyncio.create_task(gate.wait())
@@ -427,7 +430,7 @@ async def test_put_memory_document_cancels_inflight_chat_summary_on_deletion(log
     try:
         assert await route.put_memory_document(
             route.MemoryDocumentRequest(markdown=DOCUMENT, updatedAt=LATE), None, "Bearer s"
-        ) == {"stored": True}
+        ) == {"stored": True, "provenanceVersion": 1}
         with pytest.raises(asyncio.CancelledError):
             await inflight
     finally:

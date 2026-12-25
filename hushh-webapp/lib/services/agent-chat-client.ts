@@ -111,7 +111,7 @@ import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
 import { CONSENTED_MEMORY_MAX_CHARS, LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
-import { peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
+import { peekMarkdownMemory, peekMemoryProvenance } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
 import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
@@ -2530,7 +2530,8 @@ function refreshSandboxMemoryCopy(userId: string): void {
   const memory = peekMarkdownMemory(userId);
   if (!memory || !isMemoryV2Markdown(memory.markdown)) return;
   void import("./pod-memory-document-sync")
-    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown: memory.markdown, updatedAt: memory.updatedAt }))
+    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown: memory.markdown, updatedAt: memory.updatedAt,
+      provenance: peekMemoryProvenance(userId) }))
     .catch(() => undefined);
 }
 

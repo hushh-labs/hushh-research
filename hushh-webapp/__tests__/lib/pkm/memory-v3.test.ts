@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MEMORY_V2_MAX_CHARS, emptyMemoryV2, onlyAddsTo, parseMemoryV2, readMemoryV2Page, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 import {
-  MEMORY_INDEX_MAX_BYTES, fitMemoryIndex, memoryClaimId, mergeOlderNotes, preferenceTopicFor, reconcileMemoryV3, uploadsCitedBy, type OlderNotePage,
+  MEMORY_INDEX_MAX_BYTES, fitMemoryIndex, memoryClaimId, mergeOlderNotes, preferenceTopicFor, reconcileMemoryV3, memoryProvenance, uploadsCitedBy, type OlderNotePage,
 } from "@/lib/pkm/memory-v3";
 
 const now = new Date("2026-12-24T12:00:00Z");
@@ -58,6 +58,13 @@ describe("uploaded files", () => {
     expect(saved.claims[await memoryClaimId("Speaks Hindi")]).not.toHaveProperty("source_id");
     expect(await uploadsCitedBy(saved, "- Plants tomatoes in March")).toEqual(["garden plan.txt"]);
     expect(await uploadsCitedBy(saved, "- Speaks Hindi")).toEqual([]);
+    const told = [{ name: "garden plan.txt", compiledAt: "2026-12-24T12:00:00.000Z", factIds: [await memoryClaimId("Plants tomatoes in March")] }];
+    expect(memoryProvenance(saved)?.uploads).toEqual(told);
+    expect(memoryProvenance(saved)?.firstSaved).toEqual(Object.fromEntries(Object.entries(saved.claims).map(([id, { observed_at }]) => [id, observed_at])));
+    // Saved before times were kept.
+    const dated = { ...saved, sources: { [id!]: { name: "garden plan.txt", added_at: "2026-12-20" } } };
+    expect(memoryProvenance(dated)?.uploads).toEqual([{ ...told[0], compiledAt: "2026-12-20" }]);
+    expect(memoryProvenance(null)).toBeUndefined();
 
     const later = await reconcileMemoryV3({ previous: saved, previousMarkdown: after, markdown: after, source: "chat", now });
     expect(later.sources).toEqual(saved.sources);
