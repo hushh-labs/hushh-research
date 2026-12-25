@@ -14,21 +14,24 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { CORE_AGENT_MARKDOWN_META, isCoreAgentMarkdownId, saveMemoryPage } from "@/lib/pkm/agent-core-markdown-files";
-import { loadMemoryV2Revisions, peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
+import { loadMemoryUploads, loadMemoryV2Revisions, peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
 import {
   MEMORY_IMPORT_MAX_CHARS, downloadMemoryMarkdown, groupMemoryPages, memoryPageFilename, memoryPagePreview,
   memoryPages, memoryPageSize, restoreMemoryRevision, searchMemoryPages, updateMemoryWithOne,
   type MemorySearchLine,
 } from "@/lib/pkm/memory-pages";
 import type { MemoryV2Page, MemoryV2Revision } from "@/lib/pkm/memory-v2";
+import { addOlderNotes, findOlderNotes, type OlderNotesFound } from "@/lib/pkm/older-notes";
 import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
 
 const REVISION_LABELS: Record<string, string> = {
   owner_edit: "Before you edited a page",
-  owner_import: "Before an import",
+  owner_import: "Before an upload",
   restore: "Before a restore",
+  undo: "Before an undo",
+  older_notes: "Before older notes were added",
   style_page: "Before style.md was added",
   style_settings: "Before a Settings change",
 };
@@ -78,6 +81,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
   const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null);
   const [revisions, setRevisions] = useState<MemoryV2Revision[] | null>(null);
   const [confirmRestore, setConfirmRestore] = useState<MemoryV2Revision | null>(null);
+  const [olderNotes, setOlderNotes] = useState<OlderNotesFound | null>(null);
   const [target, setTarget] = useState<Extract<FilesMarkdownDocumentTarget, { kind: "core" }> | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const job = useRef<AbortController | null>(null);
@@ -86,8 +90,18 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
   useEffect(() => {
     if (unlocked) return;
     job.current?.abort();
-    setTarget(null); setRevisions(null); setConfirmRestore(null); setHistoryOpen(false); setEditing(false);
+    setTarget(null); setRevisions(null); setConfirmRestore(null); setHistoryOpen(false); setEditing(false); setOlderNotes(null);
   }, [unlocked]);
+
+  const [uploads, setUploads] = useState<Record<string, string[]>>({});
+  useEffect(() => {
+    if (!ownerId || !vaultKey || !vaultOwnerToken || !pages.length) { setUploads({}); return; }
+    let active = true;
+    // Only names a page's source, so a page opens the same without it.
+    loadMemoryUploads({ userId: ownerId, vaultKey, vaultOwnerToken, pages })
+      .then((found) => { if (active) setUploads(found); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [ownerId, vaultKey, vaultOwnerToken, pages]);
 
   const { core, folders } = useMemo(() => groupMemoryPages(pages), [pages]);
   const results = useMemo(() => searchMemoryPages(pages, query), [pages, query]);
@@ -96,19 +110,22 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
 
   const openPage = useCallback((page: MemoryV2Page, focusLine?: number) => {
     const docId = memoryPageFilename(page);
+    const files = uploads[page.slug] ?? [];
     setTarget({
       kind: "core",
       docId,
       title: docId,
-      subtitle: isCoreAgentMarkdownId(docId) ? CORE_AGENT_MARKDOWN_META[docId].subtitle : page.title,
+      subtitle: [isCoreAgentMarkdownId(docId) ? CORE_AGENT_MARKDOWN_META[docId].subtitle : page.title,
+        ...(files.length ? [`From ${files.join(", ")}`] : [])].join(" · "),
       markdown: page.body,
       storedMarkdown: page.body,
       persisted: true,
       isDefaultTemplate: false,
       updatedAt: page.updated,
       focusLine,
+      linkedPages: pages.filter((item) => item.slug !== page.slug && page.body.includes(`[[${item.slug}]]`)),
     });
-  }, []);
+  }, [pages, uploads]);
 
   const consumed = useRef<string | null>(null);
   useEffect(() => {
@@ -141,9 +158,9 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
     return outcome.ok;
   }, []);
 
-  const importFile = useCallback(async (file: File) => {
-    if (!/\.md$/i.test(file.name)) {
-      setNotice({ ok: false, message: "Choose a single .md file." });
+  const uploadFile = useCallback(async (file: File) => {
+    if (!/\.(?:md|txt)$/i.test(file.name)) {
+      setNotice({ ok: false, message: "Choose a .md or .txt file." });
       return;
     }
     // UTF-8 needs at most four bytes per character, so this never refuses a valid file.
@@ -156,9 +173,13 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
       setNotice({ ok: false, message: "That file is empty." });
       return;
     }
+    if (text.includes("\0")) {
+      setNotice({ ok: false, message: "That file isn't plain text. Choose a .md or .txt file." });
+      return;
+    }
     if (!ownerId || !vaultKey || !vaultOwnerToken) return;
-    await run("One is merging your file…", (signal) =>
-      updateMemoryWithOne({ userId: ownerId, vaultKey, vaultOwnerToken, mode: "import", text, signal,
+    await run("One is writing up your file…", (signal) =>
+      updateMemoryWithOne({ userId: ownerId, vaultKey, vaultOwnerToken, mode: "import", text, fileName: file.name, signal,
         readToken: () => tokenRef.current() }));
   }, [ownerId, vaultKey, vaultOwnerToken, run]);
 
@@ -188,6 +209,24 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
         ? `Restored the version from ${formatSavedAt(revision.saved_at)}.`
         : result.message ?? "Could not restore that version." };
     });
+  };
+
+  const lookForOlderNotes = () => {
+    if (!ownerId || !vaultKey || !vaultOwnerToken) return;
+    const epoch = snapshotVaultSessionEpoch();
+    void run("Looking for older notes…", async (signal) => {
+      const found = await findOlderNotes({ userId: ownerId, vaultKey, vaultOwnerToken, signal });
+      if (!isVaultSessionEpochCurrent(epoch)) return { ok: false, message: "" };
+      if (found.added.length) setOlderNotes(found);
+      return { ok: found.complete || found.added.length > 0, message: found.message };
+    });
+  };
+
+  const confirmOlderNotes = () => {
+    const found = olderNotes;
+    setOlderNotes(null);
+    if (!found || !ownerId || !vaultKey || !vaultOwnerToken) return;
+    void run("Adding older notes…", () => addOlderNotes({ userId: ownerId, vaultKey, vaultOwnerToken, found }));
   };
 
   const download = () => {
@@ -256,14 +295,14 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
           <input
             ref={fileInput}
             type="file"
-            accept=".md,text/markdown"
-            aria-label="Choose a .md file to import"
+            accept=".md,.txt,text/markdown,text/plain"
+            aria-label="Choose a .md or .txt file to upload"
             className="hidden"
             disabled={disabled}
             onChange={(event) => {
               const chosen = event.target.files?.[0];
               event.target.value = "";
-              if (chosen && !disabled) void importFile(chosen);
+              if (chosen && !disabled) void uploadFile(chosen);
             }}
           />
           <Button type="button" variant="outline" size="compact" disabled={disabled} aria-haspopup="dialog"
@@ -273,7 +312,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
           </Button>
           <Button type="button" variant="outline" size="compact" disabled={disabled} onClick={() => fileInput.current?.click()}>
             <Upload className="mr-1.5 size-3.5" aria-hidden="true" />
-            Import .md
+            Upload
           </Button>
           <Button type="button" variant="outline" size="compact" disabled={disabled} aria-expanded={historyOpen}
             onClick={() => void openHistory()}>
@@ -315,6 +354,12 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
               </div>
             );
           })}
+          <div className="flex items-center justify-between gap-3 px-3 py-2">
+            <p className="text-xs text-muted-foreground">Notes from before your memory became pages are still stored.</p>
+            <Button type="button" variant="outline" size="compact" disabled={disabled} onClick={lookForOlderNotes}>
+              Find older notes
+            </Button>
+          </div>
         </section>
       ) : null}
 
@@ -402,6 +447,10 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
         target={target}
         busy={Boolean(working)}
         onClose={() => setTarget(null)}
+        onOpenPage={(slug) => {
+          const page = pages.find((item) => item.slug === slug);
+          if (page) openPage(page);
+        }}
         onSaveCore={async ({ docId, markdown, expectedStoredMarkdown }) => {
           if (!ownerId || !vaultKey || !vaultOwnerToken) return false;
           const epoch = snapshotVaultSessionEpoch();
@@ -428,6 +477,24 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
         <EditMemorySheet key={ownerId} open={editing} onOpenChange={setEditing} ownerId={ownerId}
           vaultKey={vaultKey} getToken={getVaultOwnerToken} />
       ) : null}
+
+      <AlertDialog open={olderNotes !== null} onOpenChange={(next) => { if (!next) setOlderNotes(null); }}>
+        <AlertDialogContent data-one-type-scale="16-14-12">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Add {olderNotes?.added.length} older {olderNotes?.added.length === 1 ? "note" : "notes"}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {olderNotes?.message} Nothing you have now changes, and you can go back in History.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <ul aria-label="Older notes to add" tabIndex={0} className="max-h-64 list-disc space-y-1 overflow-auto rounded-lg bg-muted/30 py-2 pl-7 pr-3 text-xs">
+            {olderNotes?.added.map((fact) => <li key={fact} className="break-words">{fact}</li>)}
+          </ul>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmOlderNotes}>Add to memory</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={confirmRestore !== null} onOpenChange={(next) => { if (!next) setConfirmRestore(null); }}>
         <AlertDialogContent data-one-type-scale="16-14-12">

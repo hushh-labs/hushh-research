@@ -96,19 +96,22 @@ const FAILURES: Record<string, string> = {
 const pageNames = (slugs: readonly string[]) => slugs.map((slug) => `${slug}.md`).join(", ");
 
 /**
- * .md import: the same LLM update, safety check and
+ * Edit or upload: the same LLM update, safety check and
  * encrypted save as chat, with no chat reply. Returns the line to show.
  */
 export async function updateMemoryWithOne(params: MemoryAccess & {
   mode: "edit" | "import";
   text: string;
+  /** The uploaded file's name, kept as the source of what One writes from it. */
+  fileName?: string;
   readToken: () => string | null;
   signal?: AbortSignal;
 }): Promise<{ ok: boolean; message: string }> {
   const result = await ownerChatMemory({
     userId: params.userId, vaultKey: params.vaultKey, vaultEpoch: snapshotVaultSessionEpoch(),
     token: params.vaultOwnerToken, readToken: params.readToken,
-  }).applyOwnerInstruction({ mode: params.mode, text: params.text, signal: params.signal });
+  }).applyOwnerInstruction({ mode: params.mode, text: params.text,
+    ...(params.fileName ? { fileName: params.fileName } : {}), signal: params.signal });
   if (!result.ok) {
     return { ok: false, message: FAILURES[result.reason.split(":")[0]!] ??
       "One couldn't make that change safely, so nothing was changed. Try again or word it differently." };
@@ -118,8 +121,11 @@ export async function updateMemoryWithOne(params: MemoryAccess & {
   const kept = result.restoredPages.length
     ? ` ${pageNames(result.restoredPages)} ${result.restoredPages.length === 1 ? "was" : "were"} left as written. To change it, say exactly what to change or edit the page.`
     : "";
-  if (!result.changedPages.length) return { ok: !kept, message: kept ? `Nothing was changed.${kept}` : "Nothing needed changing." };
-  return { ok: true, message: `Memory updated: ${pageNames(result.changedPages)}.${kept}` };
+  if (!result.changedPages.length) return { ok: !kept, message: kept ? `Nothing was changed.${kept}`
+    : params.fileName ? `Your memory already has what ${params.fileName} says.` : "Nothing needed changing." };
+  return { ok: true, message: params.fileName
+    ? `One wrote up ${params.fileName} in ${pageNames(result.changedPages)}.${kept}`
+    : `Memory updated: ${pageNames(result.changedPages)}.${kept}` };
 }
 
 /** Put an earlier version back. The version it replaces joins the history, so this can be undone. */
