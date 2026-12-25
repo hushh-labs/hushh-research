@@ -616,6 +616,73 @@ def _index_turns(events: list[Any], project_event: Callable) -> tuple:
     )
 
 
+def _stock_preview_richness(create: dict[str, Any], dm: dict[str, Any]) -> tuple[int, int]:
+    raw_stock = dm.get("stock")
+    stock: dict[str, Any] = raw_stock if isinstance(raw_stock, dict) else {}
+    raw_watch = stock.get("watchPrice")
+    has_watch = 1 if isinstance(raw_watch, (int, float)) and not isinstance(raw_watch, bool) else 0
+    raw_components = create.get("components")
+    components: list[Any] = raw_components if isinstance(raw_components, list) else []
+    has_verdict = 0
+    for comp in components:
+        if isinstance(comp, dict) and comp.get("component") == "SurfaceCard":
+            subtitle = str(comp.get("subtitle") or "")
+            if any(
+                marker in subtitle
+                for marker in ("· Buy", "· Hold", "· Sell", "· Strong Buy", "· Reduce")
+            ):
+                has_verdict = 1
+                break
+    return (has_watch, has_verdict)
+
+
+def _dedupe_turn_a2ui_cards(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse duplicate Finance A2UI cards within a single turn on history reload.
+
+    When one turn calls both ``get_cached_stock_verdict("AAPL")`` and single-ticker
+    ``get_market_quotes(["AAPL"])``, live streaming shows one preview card while raw
+    tool folding would emit two. Keep the richer verdict/alert card per ticker.
+    """
+    out: list[dict[str, Any]] = []
+    stock_index: dict[str, tuple[int, tuple[int, int]]] = {}
+    singleton_index: dict[tuple[str, str], int] = {}
+    for card in cards:
+        if not isinstance(card, dict) or card.get("activityType") != "one.a2ui_surface.v1":
+            out.append(card)
+            continue
+        raw_content = card.get("content")
+        content: dict[str, Any] = raw_content if isinstance(raw_content, dict) else {}
+        raw_message = content.get("message")
+        message: dict[str, Any] = raw_message if isinstance(raw_message, dict) else {}
+        raw_create = message.get("createSurface")
+        create: dict[str, Any] = raw_create if isinstance(raw_create, dict) else {}
+        raw_dm = create.get("dataModel")
+        dm: dict[str, Any] = raw_dm if isinstance(raw_dm, dict) else {}
+        surface_kind = str(dm.get("surfaceKind") or "").strip()
+        if surface_kind == "stock_preview":
+            ticker = str(dm.get("ticker") or "").strip().upper()
+            if ticker:
+                score = _stock_preview_richness(create, dm)
+                existing = stock_index.get(ticker)
+                if existing is not None:
+                    prev_pos, prev_score = existing
+                    if score >= prev_score:
+                        out[prev_pos] = card
+                        stock_index[ticker] = (prev_pos, score)
+                    continue
+                stock_index[ticker] = (len(out), score)
+                out.append(card)
+                continue
+        if surface_kind in {"market_quotes", "verified_advisors", "finance_portfolio"}:
+            key = (surface_kind, str(dm.get("section") or "").strip().lower())
+            if key in singleton_index:
+                out[singleton_index[key]] = card
+                continue
+            singleton_index[key] = len(out)
+        out.append(card)
+    return out
+
+
 def project_conversation_history(
     events: list[Any],
     conversation_id: str,
@@ -689,10 +756,12 @@ def project_conversation_history(
             and index == (answer_index if answer_index is not None else last_card.get(turn))
         )
         if is_anchor:
-            cards = [
-                *held_cards.pop(turn, []),
-                *((metadata or {}).get("structuredExperiences") or []),
-            ]
+            cards = _dedupe_turn_a2ui_cards(
+                [
+                    *held_cards.pop(turn, []),
+                    *((metadata or {}).get("structuredExperiences") or []),
+                ]
+            )
             activity = _safe_turn_activity(turn_events.get(turn, []))
             if cards:
                 metadata = {

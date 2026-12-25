@@ -888,6 +888,7 @@ function EmailDraftCardView({
   return (
     <section
       data-testid="one-email-draft-card"
+      data-one-type-scale="16-14-12"
       aria-label="Mail draft"
       ref={dropdownContainerRef}
       className="mb-5 overflow-hidden rounded-[calc(var(--app-card-radius-compact)+4px)] border border-border/80 bg-card shadow-[var(--app-card-shadow-standard)]"
@@ -899,10 +900,10 @@ function EmailDraftCardView({
             <Mail className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-sm font-semibold text-foreground">
+            <h2 data-one-type-role="heading" className="text-one-heading font-semibold text-foreground">
               {sourceBoundReply ? "Review reply" : "Review Mail Draft"}
             </h2>
-            <p className="text-xs text-muted-foreground">
+            <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">
               {sourceBoundReply
                 ? "Goes in the original thread when you tap Send reply"
                 : "Verify recipients and content before sending"}
