@@ -230,8 +230,8 @@ memory for them; own-cloud owners and Puppy keep the behavior described elsewher
 on this page.
 
 - **Document:** one encrypted `memory.md`, split into pages by
-  `<!-- PAGE: slug | folder: x | updated: date -->` headers. `memory`, `identity` and
-  `soul` always exist; at most 30 pages and 96,000 characters. It is stored at
+  `<!-- PAGE: slug | folder: x | updated: date -->` headers. `memory`, `identity`,
+  `soul` and `style` always exist; at most 31 pages and 96,000 characters. It is stored at
   `one_memory._memory_v2`. The older `one_memory.markdown` stays as it was, so a
   rollback loses nothing.
 - **First use:** the document starts empty apart from onboarding answers. Earlier chat
@@ -242,9 +242,16 @@ on this page.
   request are put back, and pages beyond the limit are folded into `memory`. A save
   that fails keeps its messages and waits longer before each retry; the owner is told
   if it is finally given up.
-- **Core files:** only `memory`, `identity` and `soul`. There is no `style.md`: how One
-  writes lives in `soul` and in Settings. One reads and edits these pages, never an
-  older copy kept in the sandbox.
+- **Core files:** `memory`, `identity`, `soul` (persona and principles) and `style`
+  (voice, pacing, formatting and the Styling Core). One reads and edits these pages,
+  never an older copy kept in the sandbox. A document saved before `style` joined gets
+  the page when it is next read: the owner's earlier style text, plus the writing lines
+  that had moved to `soul`. The next save keeps the document it replaces in the version
+  history. An agent accepts a document with or without the `style` page.
+- **Style and Settings:** tone, length, language and em dashes stay the same in both
+  places. A save in Settings or chat onboarding updates those lines in `style`; a changed
+  line in `style` updates Settings. Settings wins if they differ. A standing note written
+  by hand in `style` is never replaced from Settings.
 - **Sandbox copy:** each save refreshes an encrypted, read-only copy in the sandbox.
   Scheduled runs and voice read it while the vault is locked.
 - **Long chats:** older messages are covered by one rolling summary, refreshed in the

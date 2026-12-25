@@ -420,16 +420,15 @@ async def resolve_hussh_reference_attachment(
             # One memory.md: the page itself, never an older copy or a template.
             raw = state_get("hussh:pkm_context") if callable(state_get) else None
             packet = resolve_request_secret(raw, preserve_whitespace=True) if raw else ""
-            page = "soul.md" if ref_target == "style.md" else ref_target
             return (
                 {
                     "id": uri,
-                    "name": page,
+                    "name": ref_target,
                     "mimeType": "text/markdown",
                     "referenceKind": "core",
                     "source": "consented_turn",
                 },
-                (single_memory_page(packet, page) or "This page is empty.").encode("utf-8"),
+                (single_memory_page(packet, ref_target) or "This page is empty.").encode("utf-8"),
             )
         port = active_core_files_port()
         if port is not None and resolved_owner and ref_target in _EDITABLE_CORE_FILES:
