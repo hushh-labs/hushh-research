@@ -183,8 +183,11 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
   const fit = (opening: InvitationOpening): string | null => {
     if (!ready) return null;
     const rows = availabilityFor(ready, { start: Date.parse(opening.start_at), end: Date.parse(opening.end_at) }).rows;
-    const unread = rows.filter(row => row.state === "unknown").length;
-    return rows.some(row => row.state === "busy") ? "Someone is busy" : unread ? `${unread} not checked` : "Everyone free";
+    if (rows.some(row => row.state === "busy")) return "Someone is busy";
+    const unread = rows.filter(row => row.state === "unknown");
+    if (!unread.length) return "Everyone free";
+    // The list's own words: a calendar nobody shared is not one that failed to load.
+    return `${unread.length} ${unread.every(row => unreadable.get(row.key) === "Not shared") ? "not shared" : "not checked"}`;
   };
 
   const aim = proposal?.start ?? original?.start ?? now;

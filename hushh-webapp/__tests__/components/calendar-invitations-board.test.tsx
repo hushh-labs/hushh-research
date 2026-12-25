@@ -882,7 +882,7 @@ describe("Offer another time", () => {
     const dialog = await openPropose();
     await ready(dialog);
     // Guest One's calendar is not shared, so the time is not called free for everyone.
-    expect(within(dialog).getByRole("button", { name: /^11:00–11:30 am/ })).toHaveTextContent("1 not checked");
+    expect(within(dialog).getByRole("button", { name: /^11:00–11:30 am/ })).toHaveTextContent("1 not shared");
   });
 
   it("stops at the last look when the time was taken since, and sends nothing", async () => {

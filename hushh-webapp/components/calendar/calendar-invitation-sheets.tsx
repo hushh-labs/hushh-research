@@ -20,6 +20,8 @@ import styles from "./calendar-invitations-board.module.css";
 export function Sheet({ title, onClose, busy, footer, wide, children }: { title: string; onClose: () => void; busy?: boolean; footer?: ReactNode; /** A sheet that holds a whole day beside its form: up to 72rem on a wide screen, the same frame on a phone. */ wide?: boolean; children: ReactNode }) {
   return <Dialog modal open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <DialogContent className={`${presentationStyles.portal} ${connectTypography.surface} ${styles.sheet}${wide ? ` ${styles.sheetWide}` : ""}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" srDescription={title}
+      // The window itself takes focus, so opening one never drops a phone into a date or message field.
+      onOpenAutoFocus={event => { event.preventDefault(); (event.target as HTMLElement | null)?.focus({ preventScroll: true }); }}
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
       <DialogTitle className={styles.sheetTitle}>{title}</DialogTitle>
       <div className={styles.sheetBody}>{children}</div>
