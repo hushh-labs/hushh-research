@@ -536,7 +536,51 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
     expect(saved.checkin).toBeNull();
   });
 
-  it("saves optional check-in cadence and highlights first step in preview", () => {
+  it("saves only the goal when Just save it cannot tell the zone", () => {
+    const onSave = vi.fn();
+    render(
+      <GoalsIntakeSheet open existingGoals={[]} saving={false} onSave={onSave} onClose={vi.fn()} />,
+    );
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
+      target: { value: "Quit smoking" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Just save it" }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0]?.[0]).toMatchObject({
+      title: "Quit smoking",
+      category: null,
+      zoneId: null,
+      steps: [],
+      stages: [],
+      checkin: null,
+    });
+    expect(screen.queryByText("Career")).toBeNull();
+  });
+
+  it("shows saving, a failed save and Check save status after Just save it", () => {
+    const props = {
+      open: true,
+      existingGoals: [],
+      onSave: vi.fn(),
+      onClose: vi.fn(),
+      onVerifyDraftStatus: vi.fn(),
+    };
+    const { rerender } = render(<GoalsIntakeSheet {...props} saving={false} />);
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
+      target: { value: "Run a 5K" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Just save it" }));
+
+    rerender(<GoalsIntakeSheet {...props} saving />);
+    expect(screen.getByText("Saving…")).toBeInTheDocument();
+    rerender(<GoalsIntakeSheet {...props} saving={false} saveUncertain error="Could not confirm the save." />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not confirm the save.");
+    fireEvent.click(screen.getByRole("button", { name: "Check save status" }));
+    expect(props.onVerifyDraftStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("highlights first step in preview and keeps checkin null", () => {
     const onSave = vi.fn();
     render(
       <GoalsIntakeSheet
@@ -555,14 +599,10 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
     fireEvent.click(screen.getByRole("button", { name: "Save now" }));
 
     expect(screen.getByText("First step")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Weekly" }));
+    expect(screen.queryByRole("group", { name: "Check-in cadence" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
 
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave.mock.calls[0]?.[0].checkin).toEqual({
-      enabled: true,
-      channel: "feed",
-      cadence: "weekly",
-    });
+    expect(onSave.mock.calls[0]?.[0].checkin).toBeNull();
   });
 });

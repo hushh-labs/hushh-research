@@ -22,7 +22,7 @@ import { TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfac
 import { HelperText } from "@/components/app-ui/typography";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
-import type { Goal, GoalCheckinConfig, GoalStage, GoalZoneId } from "@/lib/goals/goal-model";
+import type { Goal, GoalStage, GoalZoneId } from "@/lib/goals/goal-model";
 import {
   BUYING_GOAL_STAGES,
   BUYING_QUESTIONS,
@@ -36,14 +36,6 @@ import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
 import { cn } from "@/lib/utils";
 
 type IntakePhase = "start" | "questions" | "preview";
-type CheckinChoice = "none" | GoalCheckinConfig["cadence"];
-
-const CHECKIN_CHOICES: readonly { value: CheckinChoice; label: string }[] = [
-  { value: "none", label: "No reminders" },
-  { value: "weekly", label: "Weekly" },
-  { value: "biweekly", label: "Every 2 weeks" },
-  { value: "monthly", label: "Monthly" },
-] as const;
 
 const EXAMPLE_GOAL_CHIPS = [
   "Buy an iPhone 16",
@@ -137,9 +129,10 @@ export function GoalsIntakeSheet({
   const [personalNotes, setPersonalNotes] = useState("");
   const [targetDate, setTargetDate] = useState("");
   const [targetDateTouched, setTargetDateTouched] = useState(false);
-  const [checkinChoice, setCheckinChoice] = useState<CheckinChoice>("none");
 
   const inferredZoneId = useMemo(() => inferGoalZoneFromTitle(goalTitle), [goalTitle]);
+  // Nothing in the words or a tap named a zone: a one-tap save keeps the goal as typed, without a plan.
+  const zoneKnown = Boolean(zoneId ?? inferredZoneId);
   const activeZoneId: GoalZoneId = zoneId ?? inferredZoneId ?? "career";
   const activeZone = getGoalZone(activeZoneId) ?? GOAL_ZONES[0]!;
   const isBuying = activeZoneId === "money" && isPurchase;
@@ -155,12 +148,14 @@ export function GoalsIntakeSheet({
     [goalTitle, personalNotes],
   );
   const effectiveTargetDate = targetDateTouched ? targetDate : targetDate || suggestedTargetDate || "";
-  const previewStages: readonly GoalStage[] = personalizeGoalStages({
-    title: goalTitle,
-    baseStages: isBuying ? BUYING_GOAL_STAGES : activeZone.stages,
-    extraNotes: personalNotes,
-    targetDate: effectiveTargetDate || null,
-  });
+  const previewStages: readonly GoalStage[] = zoneKnown
+    ? personalizeGoalStages({
+        title: goalTitle,
+        baseStages: isBuying ? BUYING_GOAL_STAGES : activeZone.stages,
+        extraNotes: personalNotes,
+        targetDate: effectiveTargetDate || null,
+      })
+    : [];
   const flattenedSteps = previewStages
     .flatMap((stage) => stage.steps.map((step) => step.title))
     .slice(0, 8);
@@ -237,31 +232,26 @@ export function GoalsIntakeSheet({
     return {
       title: cleanTitle,
       outcome,
-      category: activeZone.label,
+      category: zoneKnown ? activeZone.label : null,
       targetDate: effectiveTargetDate || null,
       taskIds: [],
       steps: flattenedSteps,
-      zoneId: activeZone.id,
+      zoneId: zoneKnown ? activeZone.id : null,
       kind: "goal",
-      mode: activeZone.defaultMode,
+      mode: zoneKnown ? activeZone.defaultMode : "achieve",
       goalKind: isBuying ? "buying" : "general",
       stages: previewStages.map((stage) => ({
         ...stage,
         steps: stage.steps.map((step) => ({ ...step })),
       })),
-      checkin:
-        checkinChoice === "none"
-          ? null
-          : {
-              enabled: true,
-              channel: "feed",
-              cadence: checkinChoice,
-            },
+      checkin: null,
     };
   }
 
   function handleSaveGoal() {
     if (saving || readbackPending) return;
+    // The review step owns the saving, failed and "check save status" states.
+    setPhase("preview");
     onSave(buildFinalPlan());
   }
 
@@ -479,7 +469,9 @@ export function GoalsIntakeSheet({
           ) : (
             <div className="space-y-4">
               <div className="space-y-1.5 rounded-xl border border-border/70 bg-foreground/[0.02] p-3.5">
-                <p className="text-xs font-medium text-muted-foreground">{activeZone.label}</p>
+                {zoneKnown ? (
+                  <p className="text-xs font-medium text-muted-foreground">{activeZone.label}</p>
+                ) : null}
                 <p className="text-base font-semibold text-foreground">
                   {goalTitle.trim() || `${activeZone.label} goal`}
                 </p>
@@ -514,31 +506,6 @@ export function GoalsIntakeSheet({
                       }}
                     />
                   </div>
-                  <div className="space-y-1.5 pt-1">
-                    <p className="text-xs text-muted-foreground">Check-ins (optional)</p>
-                    <div role="group" aria-label="Check-in cadence" className="flex flex-wrap gap-1.5">
-                      {CHECKIN_CHOICES.map((option) => {
-                        const selected = checkinChoice === option.value;
-                        return (
-                          <button
-                            key={option.value}
-                            type="button"
-                            aria-pressed={selected}
-                            disabled={saving || readbackPending || saveUncertain}
-                            onClick={() => setCheckinChoice(option.value)}
-                            className={cn(
-                              "min-h-8 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                              selected
-                                ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)]/55 text-foreground"
-                                : "border-border bg-background text-muted-foreground hover:bg-muted/50",
-                            )}
-                          >
-                            {option.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
                 </div>
               </div>
               {previewStages[0]?.steps[0] ? (
@@ -551,30 +518,32 @@ export function GoalsIntakeSheet({
                   </p>
                 </div>
               ) : null}
-              <div className="space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Plan stages ({previewStages.length})
-                </p>
-                <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
-                  {previewStages.map((stage, stageIdx) => (
-                    <div key={stage.name} className="rounded-xl border border-border/70 px-3 py-2">
-                      <p className="text-xs font-semibold text-foreground">
-                        {`Stage ${stageIdx + 1} - ${stage.name}${stage.timing ? ` (${stage.timing})` : ""}`}
-                      </p>
-                      <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
-                        {stage.steps.map((step) => (
-                          <li key={step.title} className="flex items-start justify-between gap-2">
-                            <span>{step.title}</span>
-                            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground">
-                              {step.owner === "one" ? "One" : "You"}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
+              {previewStages.length ? (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Plan stages ({previewStages.length})
+                  </p>
+                  <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
+                    {previewStages.map((stage, stageIdx) => (
+                      <div key={stage.name} className="rounded-xl border border-border/70 px-3 py-2">
+                        <p className="text-xs font-semibold text-foreground">
+                          {`Stage ${stageIdx + 1} - ${stage.name}${stage.timing ? ` (${stage.timing})` : ""}`}
+                        </p>
+                        <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
+                          {stage.steps.map((step) => (
+                            <li key={step.title} className="flex items-start justify-between gap-2">
+                              <span>{step.title}</span>
+                              <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                                {step.owner === "one" ? "One" : "You"}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              ) : null}
               {error ? (
                 <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
                   <HelperText as="p" role="alert" className="text-destructive">
