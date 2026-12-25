@@ -7,15 +7,17 @@ import {
   AgentSuggestionList,
   visibleFollowUps,
 } from "@/components/agent/agent-follow-up-suggestions";
+import type { NextAction } from "@/lib/agent/follow-up-suggestions";
 
 type Message = {
   id: string;
   role: "user" | "assistant";
   status?: "streaming" | "done" | "error";
-  followUps?: string[];
+  followUps?: NextAction[];
 };
 
 const FOLLOW_UPS = ["Find a free hour after 2pm", "Move standup to 9:30"];
+const step = (label: string, prompt = label, kind: NextAction["kind"] = "reply"): NextAction => ({ label, prompt, kind });
 
 /** Chips below each bubble invoke turn submission into chat directly. */
 function Transcript({
@@ -50,7 +52,7 @@ function Transcript({
 
 const answered: Message[] = [
   { id: "u-1", role: "user", status: "done" },
-  { id: "a-1", role: "assistant", status: "done", followUps: FOLLOW_UPS },
+  { id: "a-1", role: "assistant", status: "done", followUps: FOLLOW_UPS.map((label) => step(label)) },
 ];
 
 describe("smart follow-ups", () => {
@@ -126,6 +128,35 @@ describe("smart follow-ups", () => {
     expect(visibleFollowUps({ id: "a-1", role: "assistant", status: "done" }, "a-1", false)).toEqual([]);
     render(<Transcript messages={[answered[0], { id: "a-1", role: "assistant", status: "done" }]} />);
     expect(screen.queryByTestId("agent-follow-up-suggestions")).toBeNull();
+  });
+
+  it("sends the exact message behind a button once, and says only its label", () => {
+    const onSend = vi.fn();
+    const said = "Book Thu 24 Dec, 4:00 to 4:30 PM IST with Sharukh and Neelesh";
+    render(<Transcript onSend={onSend} messages={[answered[0]!, {
+      ...answered[1]!, followUps: [step("Thu 4:00 PM", said, "time"), step("Show later times")],
+    }]} />);
+    expect(screen.queryByText(said)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Thu 4:00 PM" }));
+    expect(onSend).toHaveBeenCalledExactlyOnceWith(said);
+  });
+
+  it("marks the tapped step by the message it sent", () => {
+    render(<AgentFollowUpSuggestions suggestions={[step("4 PM", "Take 4 PM"), step("5 PM", "Take 5 PM")]}
+      selectedSuggestion="Take 5 PM" onSelect={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "5 PM" })).toHaveAttribute("data-selected", "true");
+    expect(screen.getByRole("button", { name: "4 PM" })).not.toHaveAttribute("data-selected");
+  });
+
+  it("never offers a bare yes or no, or a step that would repeat its Connect button", () => {
+    const labels = (message: Message, connectCard = false) =>
+      visibleFollowUps(message, message.id, false, connectCard).map(({ label }) => label);
+    const message: Message = { ...answered[1]!, followUps: [
+      step("Yes"), step("See the details", "go ahead"), step("👍"), step("Hold this one, show the next"),
+      step("Connect Gmail", "Connect Gmail", "connect"),
+    ] };
+    expect(labels(message)).toEqual(["Hold this one, show the next", "Connect Gmail"]);
+    expect(labels(message, true)).toEqual(["Hold this one, show the next"]);
   });
 
   it("handles empty lists, single items, special characters, and long text", () => {

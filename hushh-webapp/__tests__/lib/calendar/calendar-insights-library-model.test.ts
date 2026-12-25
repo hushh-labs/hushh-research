@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import {
-  buildPastRows, dayGroupLabel, fileKey, filterRows, groupByDay, libraryEntries, meetingActions, organisationName,
-  rowsWith, savedLabel, seriesCadence, upperMeridiem, weekSummary, zoneAbbreviation, type FileKind, type MeetingAction,
+  buildPastRows, dayGroupLabel, dueWithin, fileKey, filterRows, groupByDay, libraryEntries, meetingActions, organisationName,
+  rowsWith, savedLabel, upperMeridiem, weekSummary, zoneAbbreviation, type FileKind, type MeetingAction,
 } from "@/lib/calendar/calendar-insights-library-model";
+import { meetingLinks } from "@/lib/calendar/calendar-meeting-links";
 
 const zone = "UTC";
 const today = "2026-12-18";
@@ -17,10 +18,11 @@ function meeting(id: string, title: string, start: string, extra: Partial<Insigh
   };
 }
 
+const manish = [{ email: "manish@hushh.ai", display_name: "Manish" }];
 const standup = [
-  meeting("s1", "Team standup", "2026-12-17T09:00:00Z", { recurring_event_id: "standup", attendees: [{ email: "manish@hushh.ai", display_name: "Manish" }] }),
-  meeting("s2", "Team standup", "2026-12-16T09:00:00Z", { recurring_event_id: "standup", outcome: "Launch moves to Friday" }),
-  meeting("s3", "Team standup", "2026-12-15T09:00:00Z", { recurring_event_id: "standup" }),
+  meeting("s1", "Team standup", "2026-12-17T09:00:00Z", { recurring_event_id: "standup", attendees: manish }),
+  meeting("s2", "Team standup", "2026-12-16T09:00:00Z", { recurring_event_id: "standup", outcome: "Launch moves to Friday", attendees: manish }),
+  meeting("s3", "Team standup", "2026-12-15T09:00:00Z", { recurring_event_id: "standup", attendees: manish }),
 ];
 const mentor = meeting("m1", "Mentors", "2026-12-04T10:00:00Z", {
   attendees: [{ email: "vibhas@iitkgp.ac.in", display_name: "Vibhas Rao" }, { email: "owner@hushh.ai", self: true }],
@@ -28,7 +30,7 @@ const mentor = meeting("m1", "Mentors", "2026-12-04T10:00:00Z", {
 const mentor2 = meeting("m2", "Mentors", "2026-11-20T10:00:00Z", { attendees: [{ email: "vibhas@iitkgp.ac.in", display_name: "Vibhas Rao" }] });
 const personal = meeting("p1", "Coffee", "2026-12-10T08:00:00Z", { attendees: [{ email: "friend@gmail.com", display_name: "Sam" }] });
 const solo = meeting("o1", "Planning", "2026-12-12T08:00:00Z", { attendees: [{ email: "lin@hushh.ai", display_name: "Lin" }] });
-const cancelled = meeting("c1", "Review", "2026-12-14T08:00:00Z", { status: "cancelled", cancel_reason: "Moved to async" });
+const cancelled = meeting("c1", "Review", "2026-12-14T08:00:00Z", { status: "cancelled", cancel_reason: "Moved to async", attendees: manish });
 const upcoming = meeting("u1", "Tomorrow sync", "2026-12-19T09:00:00Z");
 
 function files(entries: [InsightEvent, FileKind[]][]) {
@@ -41,6 +43,19 @@ describe("past meetings", () => {
   it("lists only meetings that ended or were cancelled, newest first", () => {
     expect(rows.map(row => row.event.id)).toEqual(["s1", "s2", "s3", "c1", "o1", "p1", "m1", "m2"]);
     expect(rows.find(row => row.event.id === "u1")).toBeUndefined();
+  });
+
+  it("leaves out holidays, birthdays and time the owner blocked for themselves", () => {
+    const allDay = (id: string, title: string) => ({ ...meeting(id, title, "2026-12-16T09:00:00Z"), start: { date: "2026-12-16" }, end: { date: "2026-12-17" } });
+    const kept = buildPastRows([
+      allDay("h1", "Christmas Eve"),
+      allDay("b1", "Hazarat Ali's Birthday"),
+      meeting("f1", "Deep work", "2026-12-16T10:00:00Z"),
+      meeting("v1", "Call with a link", "2026-12-16T11:00:00Z", { conference_url: "https://meet.google.com/abc-defg-hij" }),
+      meeting("n1", "Recorded talk", "2026-12-16T12:00:00Z", { attachments: [{ kind: "recording", title: "Talk", file_url: "https://drive.google.com/file/d/abc/view" }] }),
+    ], { now, zone });
+    expect(kept.map(row => row.event.id).sort()).toEqual(["n1", "v1"]);
+    expect(rowsWith(kept, "recording").map(row => row.event.id)).toEqual(["n1"]);
   });
 
   it("shows a meeting once when two calendars carry it", () => {
@@ -90,12 +105,13 @@ describe("past meetings", () => {
 describe("Notes and Recordings libraries", () => {
   const rows = buildPastRows([...standup, mentor, mentor2, personal, solo, cancelled], {
     now, zone,
-    files: files([[standup[0]!, ["notes", "recording"]], [mentor, ["notes"]], [mentor2, ["notes", "recording"]], [personal, ["notes"]], [solo, ["notes"]], [cancelled, ["notes"]]]),
+    files: files([[standup[0]!, ["notes", "recording"]], [standup[1]!, ["notes"]], [mentor, ["notes"]], [mentor2, ["notes", "recording"]], [personal, ["notes"]], [solo, ["notes"]], [cancelled, ["notes"]]]),
   });
 
-  it("counts a meeting for notes when a file exists or an outcome was saved, never when cancelled", () => {
+  it("counts a meeting for notes only when it has a file, never when cancelled", () => {
     expect(rowsWith(rows, "notes").map(row => row.event.id).sort()).toEqual(["m1", "m2", "o1", "p1", "s1", "s2"]);
     expect(rowsWith(rows, "recording").map(row => row.event.id).sort()).toEqual(["m2", "s1"]);
+    expect(rowsWith(buildPastRows(standup, { now, zone }), "notes")).toEqual([]);
   });
 
   it("pins a recurring series and names an outside organisation from its guests' domain", () => {
@@ -112,9 +128,9 @@ describe("Notes and Recordings libraries", () => {
     expect(libraryEntries(rows, "notes").filter(entry => entry.group === "other").map(entry => entry.title)).toEqual(["Planning"]);
   });
 
-  it("carries the saved outcome as the topic and totals the open steps", () => {
+  it("totals the open steps across a series", () => {
     const action: MeetingAction = { id: "a", title: "x", done: false, series: ["default", "primary", "standup"].join("\u001f"), occurrenceRef: "", meetingDate: "2026-12-16", due: null, completedAt: null };
-    const withAction = buildPastRows(standup, { now, zone, actions: [action], files: files([[standup[0]!, ["notes"]]]) });
+    const withAction = buildPastRows(standup, { now, zone, actions: [action], files: files([[standup[0]!, ["notes"]], [standup[1]!, ["notes"]]]) });
     const [entry] = libraryEntries(withAction, "notes");
     expect(entry).toMatchObject({ openActions: 1, topic: null });
     expect(libraryEntries(withAction, "notes")[0]!.rows.map(row => row.event.id)).toEqual(["s1", "s2"]);
@@ -126,11 +142,29 @@ describe("Notes and Recordings libraries", () => {
 });
 
 describe("helpers", () => {
-  it("reads a cadence only from enough real days", () => {
-    expect(seriesCadence(["2026-12-15", "2026-12-16", "2026-12-17"])).toBe("Daily");
-    expect(seriesCadence(["2026-12-01", "2026-12-08", "2026-12-15"])).toBe("Weekly");
-    expect(seriesCadence(["2026-12-01", "2026-12-15"])).toBeNull();
-    expect(seriesCadence(["2026-12-01", "2026-12-04", "2026-12-20"])).toBeNull();
+  it("counts a task in the chosen period, keeping overdue ones in view", () => {
+    expect(dueWithin("2026-12-10", "today", today)).toBe(true);
+    expect(dueWithin("2026-12-20", "week", today)).toBe(true);
+    expect(dueWithin("2026-12-21", "week", today)).toBe(false);
+    expect(dueWithin("2026-12-31", "month", today)).toBe(true);
+    expect(dueWithin("2027-01-01", "month", today)).toBe(false);
+    expect(dueWithin(null, "today", today)).toBe(false);
+    expect(dueWithin(null, "week", today)).toBe(true);
+    expect(dueWithin("2027-05-01", "all", today)).toBe(true);
+  });
+
+  it("offers only Google's own files, opened in the account that has the meeting", () => {
+    const links = meetingLinks({ attachments: [
+      { kind: "notes", title: "Notes by Gemini", file_url: "https://docs.google.com/document/d/abc123/edit" },
+      { kind: "recording", title: "Recording", file_url: "https://drive.google.com/file/d/vid456/view" },
+      { kind: "transcript", title: "Transcript", file_url: "https://docs.google.com/document/d/tr789/edit" },
+      { kind: "notes", title: "Elsewhere", file_url: "https://docs.google.com.example.net/document/d/x/edit" },
+      { kind: "notes", title: "Script", file_url: "javascript:alert(1)" },
+    ] }, "owner@hushh.ai");
+    expect(links.map(link => link.title)).toEqual(["Notes by Gemini", "Recording"]);
+    expect(links[0]!.open).toBe("https://docs.google.com/document/d/abc123/edit?authuser=owner%40hushh.ai");
+    expect(links[0]!.download).toContain("/document/d/abc123/export?format=pdf");
+    expect(links[1]!.download).toContain("https://drive.google.com/uc?export=download&id=vid456");
   });
 
   it("names organisations and saved time in plain words", () => {

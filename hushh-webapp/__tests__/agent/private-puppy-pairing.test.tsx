@@ -16,7 +16,17 @@ const mocks = vi.hoisted(() => ({
   getPersonalAgentStatus: vi.fn(),
   pendingRevocations: vi.fn(),
   refreshPuppyLink: vi.fn(),
+  startPairing: vi.fn(),
+  stopPairing: vi.fn(),
   trackEvent: vi.fn(),
+}));
+
+vi.mock("@/lib/services/puppy-link-store", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/services/puppy-link-store")>(),
+  watchPuppyPairing: () => {
+    mocks.startPairing();
+    return mocks.stopPairing;
+  },
 }));
 
 vi.mock("@/lib/observability/client", async (importOriginal) => {
@@ -208,6 +218,8 @@ describe("PrivatePuppyInferencePanel pairing flow", () => {
       { returnsToOrigin: true },
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "Copy hermes model" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("hermes model"));
     fireEvent.click(screen.getByRole("button", { name: "Copy /hussh-one connect dev" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("/hussh-one connect dev"));
 
@@ -264,6 +276,9 @@ describe("PrivatePuppyInferencePanel pairing flow", () => {
 
     expect(screen.getByText("Puppy answered")).toBeInTheDocument();
     expect(screen.getByTestId("puppy-pairing-card")).toBeInTheDocument();
+    expect(mocks.startPairing).toHaveBeenCalledOnce();
+    rerender(<PrivatePuppyInferencePanel active={false} />);
+    expect(mocks.stopPairing).toHaveBeenCalledOnce();
     expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeDisabled();
   });
 

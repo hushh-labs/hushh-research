@@ -591,3 +591,83 @@ def test_private_check_in_terms_and_sibling_static_pin_split_block_nearby_check_
     )
     assert compound_ok["status"] == location_chat_proposal.PROPOSAL_READY
     assert compound_ok["action"] == "nearby_check_in"
+
+
+@pytest.mark.parametrize("audience", ["people", "circles"])
+@pytest.mark.parametrize("nearby_first", [False, True])
+@pytest.mark.parametrize(
+    ("kind", "blocked"),
+    [
+        ("private_pin", True),
+        ("pin_note", True),
+        ("pin_place", True),
+        ("bare_pin", False),
+        ("live", False),
+        ("ask", False),
+    ],
+)
+def test_nearby_check_in_batch_privacy(
+    audience: str, nearby_first: bool, kind: str, blocked: bool
+) -> None:
+    loc = location_chat_proposal
+    sibling = {
+        "action": "ask" if kind == "ask" else "share_live",
+        audience: ["Fixture"],
+        "terms_check": "private_check_in" if kind == "private_pin" else "as_requested",
+    }
+    nearby = {"action": "nearby_check_in", "terms_check": "as_requested"}
+    if kind in {"live", "ask"}:
+        sibling["duration_hours"] = 1
+        nearby["check_in_place"] = "Office"
+    else:
+        sibling["share_mode"] = "static_pin"
+    if kind == "pin_note":
+        sibling["check_in_message"] = "Arrived"
+    if kind == "pin_place":
+        nearby["check_in_place"] = "Office"
+    batch = [nearby, sibling] if nearby_first else [sibling, nearby]
+    calls = [SimpleNamespace(name=loc.TOOL_NAME, args=args) for args in batch]
+    event = SimpleNamespace(invocation_id="batch", partial=False, get_function_calls=lambda: calls)
+    ctx = SimpleNamespace(
+        invocation_id="batch",
+        state={loc.STATE_LOCATION_CHAT_CONVERSATION: True},
+        actions=SimpleNamespace(skip_summarization=False),
+        _invocation_context=SimpleNamespace(
+            invocation_id="batch", session=SimpleNamespace(events=[event])
+        ),
+    )
+    for call in calls:
+        result = loc.propose_location_action(**call.args, tool_context=ctx)
+        rejected = blocked if call.args is nearby else kind == "private_pin"
+        assert (loc.location_chat_proposal_from_result(result) is None) == rejected
+
+
+def test_nearby_ignores_malformed_action_and_prior_batch() -> None:
+    loc = location_chat_proposal
+    prior = SimpleNamespace(
+        name=loc.TOOL_NAME,
+        args={
+            "action": "share_live",
+            "share_mode": "static_pin",
+            "people": ["Fixture"],
+            "terms_check": "private_check_in",
+        },
+    )
+    malformed = SimpleNamespace(name=loc.TOOL_NAME, args={"action": []})
+    nearby = SimpleNamespace(name=loc.TOOL_NAME, args={"action": "nearby_check_in"})
+    events = [
+        SimpleNamespace(invocation_id="turn", partial=False, get_function_calls=lambda: [prior]),
+        SimpleNamespace(
+            invocation_id="turn", partial=False, get_function_calls=lambda: [malformed, nearby]
+        ),
+    ]
+    ctx = SimpleNamespace(
+        invocation_id="turn",
+        state={loc.STATE_LOCATION_CHAT_CONVERSATION: True},
+        actions=SimpleNamespace(skip_summarization=False),
+        _invocation_context=SimpleNamespace(
+            invocation_id="turn", session=SimpleNamespace(events=events)
+        ),
+    )
+    result = loc.propose_location_action(**nearby.args, tool_context=ctx)
+    assert loc.location_chat_proposal_from_result(result) is not None

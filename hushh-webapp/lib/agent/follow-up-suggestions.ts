@@ -1,17 +1,29 @@
 /**
- * Smart follow-ups: 2-3 next questions One wrote in the same model response as
- * its answer, carried by the `suggest_follow_ups` tool result.
+ * Next steps: two or three choices One wrote in the same model response as its
+ * answer, carried by the `suggest_follow_ups` tool result.
  *
- * The server tool validates and ends the turn; this parser only admits what the
- * server marked `shown`, with the same bounds, so a malformed or partial result
- * renders nothing rather than a garbled chip. Suggestions are turn content:
- * they live in memory on the latest answer and are never logged or persisted.
+ * The server validates them and ends the turn; this parser only admits what the
+ * server marked `shown`, with the same bounds, so a malformed result renders
+ * nothing rather than a garbled button. A tap sends `prompt` as an ordinary typed
+ * turn, so every approval rule still applies. Next steps are turn content and are
+ * never logged.
  */
 export const FOLLOW_UP_TOOL_NAME = "suggest_follow_ups" as const;
 
-const MIN_SUGGESTIONS = 2;
-const MAX_SUGGESTIONS = 3;
-const MAX_SUGGESTION_CHARS = 80;
+export type NextActionKind = "reply" | "time" | "ask" | "connect";
+export type NextAction = {
+  /** What the button says. */
+  label: string;
+  /** What a tap sends as the person's own next message. */
+  prompt: string;
+  kind: NextActionKind;
+};
+
+const MIN_ACTIONS = 2;
+const MAX_ACTIONS = 3;
+const MAX_LABEL_CHARS = 80;
+const MAX_PROMPT_CHARS = 240;
+const KINDS: readonly string[] = ["reply", "time", "ask", "connect"] satisfies NextActionKind[];
 const CONTROL = /[\x00-\x1f\x7f]/;
 
 function parseRecord(value: unknown): Record<string, unknown> | null {
@@ -28,16 +40,29 @@ function parseRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** The chips to show, or null when the result does not carry 2-3 valid ones. */
-export function parseFollowUpSuggestions(content: unknown): string[] | null {
+const line = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.trim() === value && value.length > 0 &&
+  value.length <= max && !CONTROL.test(value);
+
+/** The buttons to show, or null when the list does not hold 2 or 3 valid ones. */
+export function readNextActions(raw: unknown): NextAction[] | null {
+  if (!Array.isArray(raw) || raw.length < MIN_ACTIONS || raw.length > MAX_ACTIONS) return null;
+  const actions: NextAction[] = [];
+  for (const item of raw) {
+    // A private agent from before the typed list sends plain words.
+    const { label, prompt, kind } = typeof item === "string"
+      ? { label: item, prompt: item, kind: "reply" }
+      : parseRecord(item) ?? {};
+    if (!line(label, MAX_LABEL_CHARS) || !line(prompt, MAX_PROMPT_CHARS)) return null;
+    actions.push({
+      label, prompt, kind: KINDS.includes(kind as string) ? kind as NextActionKind : "reply",
+    });
+  }
+  return new Set(actions.map(({ label }) => label.toLowerCase())).size === actions.length ? actions : null;
+}
+
+export function parseFollowUpSuggestions(content: unknown): NextAction[] | null {
   const result = parseRecord(content);
-  const raw = result?.suggestions;
-  if (result?.status !== "shown" || !Array.isArray(raw)) return null;
-  const suggestions = raw.filter((item): item is string =>
-    typeof item === "string" && item.trim() === item && item.length > 0 &&
-    item.length <= MAX_SUGGESTION_CHARS && !CONTROL.test(item));
-  if (suggestions.length !== raw.length) return null;
-  if (suggestions.length < MIN_SUGGESTIONS || suggestions.length > MAX_SUGGESTIONS) return null;
-  if (new Set(suggestions.map((item) => item.toLowerCase())).size !== suggestions.length) return null;
-  return suggestions;
+  if (result?.status !== "shown") return null;
+  return readNextActions(result.nextActions ?? result.suggestions);
 }

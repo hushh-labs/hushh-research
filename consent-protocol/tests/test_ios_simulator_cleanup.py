@@ -232,17 +232,7 @@ def test_shutdown_proof_rejects_missing_foreign_duplicate_or_malformed_inventory
     assert result["simulator_state"] == "unavailable"
 
 
-_CI_TRAP_LOST = pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Guard lost in merge 0d514ebe2c: the ios-native-check step in .github/workflows/ci.yml "
-        "no longer installs the cleanup_native_test_app exit trap. ios-test.sh still does. "
-        "Restore the trap in ci.yml, then drop this marker."
-    ),
-)
-
-
-@pytest.mark.parametrize("host", [pytest.param("ci", marks=_CI_TRAP_LOST), "cold-audit"])
+@pytest.mark.parametrize("host", ["ci", "cold-audit"])
 @pytest.mark.parametrize(
     "test_result,cleanup_result,expected", [(0, 0, 0), (0, 1, 1), (42, 0, 42), (42, 1, 42)]
 )

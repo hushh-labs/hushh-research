@@ -131,6 +131,16 @@ class CalendarAttendanceReview(CalendarDay):
     hold: StrictBool = False
 
 
+class CalendarPeopleLookup(BaseModel):
+    """One meeting on the owner's calendar, whose guests are shown with their Hussh photo."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(default="default", min_length=1, max_length=128)
+    calendar_id: str = Field(min_length=1, max_length=1024)
+    event_id: str = Field(min_length=1, max_length=2048)
+
+
 class CalendarInvitationsWindow(BaseModel):
     account_id: str = Field(default="default", min_length=1, max_length=128)
     selected_calendar_id: str | None = Field(default=None, max_length=1024)

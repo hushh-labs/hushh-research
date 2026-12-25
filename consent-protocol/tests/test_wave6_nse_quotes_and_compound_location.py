@@ -143,34 +143,28 @@ def test_finance_market_tools_quote_row_sanitizes_yahoo_and_infers_inr() -> None
 
 
 @pytest.mark.asyncio
-async def test_finance_market_tools_quote_reuses_cached_verdict_when_live_unavailable(
+async def test_finance_market_tools_quote_reports_unavailable_without_reentering_verdict(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from hushh_mcp.one_adk import finance_market_tools as tools
 
     monkeypatch.setattr(tools, "pod_mode", lambda: False)
-    monkeypatch.setattr(tools, "fetch_market_data_batch", AsyncMock(return_value={}))
-    monkeypatch.setattr(tools, "_fetch_quote", AsyncMock(return_value=None))
-    monkeypatch.setattr(
-        tools,
-        "get_cached_stock_verdict",
-        AsyncMock(
-            return_value={
-                "status": "ok",
-                "ticker": "TSLA",
-                "company_name": "Tesla, Inc.",
-                "quote": {"price": 367.36, "change_percent": 0.32, "source": "Yahoo Chart"},
-            }
-        ),
-    )
+    batch = AsyncMock(return_value={})
+    single = AsyncMock(return_value=None)
+    verdict = AsyncMock()
+    monkeypatch.setattr(tools, "fetch_market_data_batch", batch)
+    monkeypatch.setattr(tools, "_fetch_quote_uncached", single)
+    monkeypatch.setattr(tools, "get_cached_stock_verdict", verdict)
 
     result = await tools.get_market_quotes(["TSLA"])
-    assert result["status"] == "ok"
-    assert result["unavailable"] == []
-    assert result["quotes"][0]["ticker"] == "TSLA"
-    assert result["quotes"][0]["price"] == 367.36
-    assert result["quotes"][0]["source"] == "Market Data"
-    assert result["quotes"][0]["is_stale"] is True
+
+    batch.assert_awaited_once_with(["TSLA"], tools.PUBLIC_MARKET_AUDIENCE, None)
+    single.assert_awaited_once_with("TSLA")
+    # A verdict would request the same quote while its batch lookup is still pending.
+    verdict.assert_not_called()
+    assert result["status"] == "unavailable"
+    assert result["unavailable"] == ["TSLA"]
+    assert result["quotes"] == []
 
 
 def test_location_chat_instruction_directs_parallel_compound_proposals() -> None:

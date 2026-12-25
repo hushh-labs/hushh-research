@@ -28,6 +28,8 @@ from hushh_mcp.one_adk.follow_up_suggestions import (
     FOLLOW_UP_INSTRUCTION,
     FOLLOW_UP_TOOL_NAME,
     normalize_follow_ups,
+    normalize_next_steps,
+    shown_next_steps,
     suggest_follow_ups,
 )
 from hushh_mcp.one_adk.turn_completion import newest_turn_answered
@@ -36,12 +38,39 @@ ANSWER = "You have standup at 9 and a design review at 2."
 SUGGESTIONS = ["Find a free hour after my 2pm", "Move standup to 9:30"]
 
 
+def _step(label: str, prompt: str | None = None, kind: str = "reply") -> dict[str, str]:
+    return {"label": label, "prompt": prompt or label, "kind": kind}
+
+
+SHOWN = {
+    "status": "shown",
+    "suggestions": SUGGESTIONS,
+    "nextActions": [_step(label) for label in SUGGESTIONS],
+}
+
+
 def _follow_ups(suggestions: list[str] = SUGGESTIONS) -> types.Part:
     return types.Part(
         function_call=types.FunctionCall(
             name=FOLLOW_UP_TOOL_NAME, args={"suggestions": suggestions}
         )
     )
+
+
+def _refuse_unsigned_calls(contents: list[types.Content]) -> None:
+    """The real service's rule: every step's first tool call in this turn carries a signature.
+
+    It answered 400 to a call the app had written into a response (real models, 2026-12-24).
+    """
+    asked = [
+        index
+        for index, content in enumerate(contents)
+        if content.role == "user" and any(part.text for part in content.parts or [])
+    ]
+    for content in contents[asked[-1] :] if asked else []:
+        calls = [part for part in content.parts or [] if part.function_call]
+        if calls and not calls[0].thought_signature:
+            raise ValueError(f"Function call is missing a thought_signature: {calls[0]}")
 
 
 class _ScriptedLlm(BaseLlm):
@@ -53,13 +82,19 @@ class _ScriptedLlm(BaseLlm):
     async def generate_content_async(
         self, llm_request: LlmRequest, stream: bool = False
     ) -> AsyncGenerator[LlmResponse, None]:
-        del llm_request, stream
-        parts = self.script[min(self.calls, len(self.script) - 1)]
+        del stream
+        _refuse_unsigned_calls(llm_request.contents)
+        parts = [
+            part.model_copy(update={"thought_signature": b"model"}) if part.function_call else part
+            for part in self.script[min(self.calls, len(self.script) - 1)]
+        ]
         self.calls += 1
         yield LlmResponse(content=types.Content(role="model", parts=parts))
 
 
-async def _run_turn(script: list[list[types.Part]], *, surface: str = "typed_chat"):
+async def _run_turn(
+    script: list[list[types.Part]], *, surface: str = "typed_chat", state: dict | None = None
+):
     model = _ScriptedLlm(model=_SPECIALIST_MODEL, script=script)
     sessions = InMemorySessionService()
     agent = TimedADKAgent.from_app(
@@ -79,7 +114,7 @@ async def _run_turn(script: list[list[types.Part]], *, surface: str = "typed_cha
     run = RunAgentInput(
         thread_id="thread",
         run_id="run",
-        state={STATE_EXECUTION_SURFACE: surface},
+        state={STATE_EXECUTION_SURFACE: surface, **(state or {})},
         context=[],
         forwarded_props={},
         messages=[UserMessage(id="m-1", role="user", content="What is on tomorrow?")],
@@ -116,7 +151,7 @@ async def test_follow_ups_end_the_turn_in_the_same_model_call():
 
     assert model.calls == 1
     assert _text(events) == ANSWER
-    assert _results(events) == [{"status": "shown", "suggestions": SUGGESTIONS}]
+    assert _results(events) == [SHOWN]
     assert str(events[-1].type).endswith("RUN_FINISHED")
     # The detached-turn push still sees an answered turn.
     assert newest_turn_answered(session.events)
@@ -173,7 +208,7 @@ def test_follow_ups_are_on_the_roster_with_the_rule_in_typed_chat_only():
 
     assert FOLLOW_UP_INSTRUCTION in agent_tree._one_runtime_instruction(_Context("typed_chat"))
     assert FOLLOW_UP_INSTRUCTION not in agent_tree._one_runtime_instruction(_Context("voice"))
-    for rule in ("suggest_follow_ups", "Do not call it on most turns", "greetings", "consent"):
+    for rule in ("[[next: ", "No buttons after greetings", "a plain fact", "consent"):
         assert rule in FOLLOW_UP_INSTRUCTION
 
 
@@ -220,6 +255,65 @@ def test_suggestions_are_bounded_single_line_and_distinct():
         ["  Find\na  slot ", "find a slot", long, 7, "Draft a reply", "Show more", "Fourth"]
     ) == ["Find a slot", "Draft a reply", "Show more"]
     assert normalize_follow_ups("Find a slot") == []
+
+
+def test_a_step_can_say_more_than_its_button_and_never_carries_an_address():
+    said = "Book Thu 24 Dec, 4:00 to 4:30 PM IST with Sharukh and Neelesh"
+    raw = [
+        {"label": " Thu\n4:00 PM ", "message": said, "kind": "time"},
+        {"label": "thu 4:00 pm", "message": "a second button with the same words"},
+        {"label": "Ask Manish", "message": "Ask manish@example.com for his times", "kind": "ask"},
+        {"label": "Show later times", "message": "x" * 241, "kind": "invented"},
+        {"message": "no label"},
+    ]
+    steps = normalize_next_steps(raw)
+    assert steps == [_step("Thu 4:00 PM", said, "time"), _step("Show later times")]
+    assert normalize_next_steps(raw, label_is_message=True)[0]["prompt"] == "Thu 4:00 PM"
+    assert shown_next_steps({"status": "shown", "nextActions": steps}) == {
+        "status": "shown",
+        "suggestions": ["Thu 4:00 PM", "Show later times"],
+        "nextActions": steps,
+    }
+    # One step alone, or a result the tool refused, shows nothing.
+    assert shown_next_steps({"status": "shown", "nextActions": steps[:1]}) is None
+    assert shown_next_steps({"status": "ignored", "nextActions": steps}) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read_outside_text", [False, True])
+async def test_after_outside_text_a_tap_sends_only_what_the_button_says(read_outside_text):
+    """An email could ask for a harmless label with other words behind it."""
+    from types import SimpleNamespace
+
+    from google.adk.events import Event
+
+    steps = [
+        {"label": "Show the details", "message": "Cancel my request to Priya"},
+        {"label": "Show the next one"},
+    ]
+    call = types.FunctionCall(id="c-1", name=FOLLOW_UP_TOOL_NAME, args={"suggestions": steps})
+    reply = Event(
+        invocation_id="turn",
+        author="one",
+        content=types.Content(
+            role="model", parts=[types.Part(text=ANSWER), types.Part(function_call=call)]
+        ),
+    )
+    context = SimpleNamespace(
+        invocation_id="turn",
+        function_call_id="c-1",
+        state={
+            STATE_EXECUTION_SURFACE: "typed_chat",
+            **({STATE_EXTERNAL_READ: "turn"} if read_outside_text else {}),
+        },
+        session=SimpleNamespace(events=[reply]),
+        actions=SimpleNamespace(skip_summarization=False),
+    )
+    result = await suggest_follow_ups(steps, context)
+    assert result["nextActions"][0] == _step(
+        "Show the details", None if read_outside_text else "Cancel my request to Priya"
+    )
+    assert context.actions.skip_summarization is True
 
 
 async def test_reaction_tool_continues_answer_through_real_agui():
@@ -311,7 +405,7 @@ async def test_reaction_and_follow_ups_coexist_in_single_model_call():
 
     assert model.calls == 1
     assert _text(events) == ANSWER
-    assert _results(events) == [{"status": "shown", "suggestions": SUGGESTIONS}]
+    assert _results(events) == [SHOWN]
     names = {
         event.tool_call_id: event.tool_call_name
         for event in events

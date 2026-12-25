@@ -42,6 +42,7 @@ import accountStyles from "@/components/profile/profile-your-account.module.css"
 import auxiliaryTabStyles from "@/components/profile/profile-auxiliary-tabs.module.css";
 import secondaryTypographyStyles from "@/components/profile/profile-secondary-typography.module.css";
 import { AgentSettingsPanel } from "@/components/profile/agent-settings-panel";
+import { ChatHelpGuide } from "@/components/profile/chat-help-guide";
 import { ByocCloudSetupPage } from "@/components/connections/byoc-cloud-setup-page";
 import { useNativeProfileFeatures } from "./use-native-profile-features";
 import { NativeProfilePresentation } from "./native-profile-menu";
@@ -4120,6 +4121,7 @@ function ProfilePageContent({
           </Button>
         </form>
       )}
+      <ChatHelpGuide />
     </div>
   );
 
@@ -5248,7 +5250,7 @@ function ProfilePageContent({
             continueAccountDeletion={cloudCleanupProvider === "gcp"}
             onUnlock={() => { setShowDeleteConfirm(false); requestVaultUnlock("delete_account"); }}
             onFinish={handleDeleteAccount} onLeave={handleSignOut} /> : null}
-          <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
+          <AlertDialogFooter className="flex-col-reverse gap-2 !border-t-0 sm:flex-row">
             <AlertDialogCancel
               size="action"
               disabled={isDeleting}
@@ -5286,7 +5288,7 @@ function ProfilePageContent({
               {resetDialogDescription}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
+          <AlertDialogFooter className="flex-col-reverse gap-2 !border-t-0 sm:flex-row">
             <AlertDialogCancel
               size="action"
               disabled={isResetting}
@@ -5601,7 +5603,7 @@ function NotificationsPreferenceGroup() {
   return (
     <SettingsGroup title="Notifications">
       {pushPrompt ? <FeedPushPromptView model={pushPrompt} /> : null}
-      <PushNotificationPreferencePanel />
+      <PushNotificationPreferencePanel showDeviceStatusRow={!pushPrompt} />
     </SettingsGroup>
   );
 }

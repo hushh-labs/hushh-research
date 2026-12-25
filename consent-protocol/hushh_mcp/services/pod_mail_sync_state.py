@@ -440,6 +440,16 @@ class MailboxLedger:
             unverified,
         )
 
+    def picture(self, now: float) -> dict[str, Any]:
+        """What is saved, shaped like an Overview frame, without asking Gmail anything."""
+        attention, updates, unverified = self.view(now)
+        return {
+            "attention": attention,
+            "updates": updates,
+            "last_synced_at": int(self.history["at"]) or None,
+            "coverage": self.coverage(complete=False, unverified=bool(unverified)),
+        }
+
     def verification(self, now: float) -> dict[str, Any]:
         """What could not be verified, and whether it is still being looked at again.
 

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal, NotRequired, Self, TypedDict
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -26,6 +28,8 @@ class OpeningOptions(TypedDict):
     suggestion_limit: int
     suggestions_limited: bool
     searched_from: NotRequired[str]
+    skipped_holidays: NotRequired[list[str]]
+    requested_start_free: NotRequired[bool]
 
 
 def opening_options(
@@ -93,6 +97,203 @@ def upcoming_opening_options(
     options = opening_options(ahead, duration_minutes, limit)
     options["searched_from"] = earliest.isoformat().replace("+00:00", "Z")
     return options
+
+
+Interval = tuple[datetime, datetime]
+# A window longer than this names days, not hours, so it is kept to the owner's daytime.
+_NAMED_HOURS = timedelta(hours=12)
+_SEVERAL_DAYS = timedelta(hours=36)
+_DAYTIME = (9, 21)
+_WAKING = (8, 21)
+_THEIR_WAKING = (7, 22)
+# More choices than this is a list of what is free, not a few times to pick from.
+_MAX_SPACED = 5
+# Closed nearly everywhere. A search over several days passes them; a search for the day does not.
+_HOLIDAYS = {(12, 25): "Christmas Day", (1, 1): "New Year's Day"}
+
+
+@dataclass(frozen=True)
+class SpacedSearch:
+    """How to turn free time into a few times worth offering."""
+
+    time_zone: str
+    # Times already put to someone else in this chat. Used only when nothing else is left.
+    avoid: tuple[Interval, ...] = ()
+    their_time_zone: str | None = None
+    # False when the owner's own weekly hours have already cut the free time.
+    daytime_only: bool = True
+
+
+def _utc(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _within(start: datetime, length: timedelta, zone: ZoneInfo, hours: tuple[int, int]) -> bool:
+    """Whether the meeting starts and ends on one local day between these hours."""
+    first, last = start.astimezone(zone), (start + length).astimezone(zone)
+    return (
+        first.hour >= hours[0]
+        and first.date() == last.date()
+        and last.hour * 60 + last.minute <= hours[1] * 60
+    )
+
+
+def _daytime(start: datetime, end: datetime, zone: ZoneInfo) -> list[Interval]:
+    """The owner's daytime on every local day this window touches."""
+    day, last = start.astimezone(zone).date(), end.astimezone(zone).date()
+    windows = []
+    while day <= last:
+        opens, closes = (
+            datetime(day.year, day.month, day.day, hour, tzinfo=zone).astimezone(UTC)
+            for hour in _DAYTIME
+        )
+        if max(opens, start) < min(closes, end):
+            windows.append((max(opens, start), min(closes, end)))
+        day += timedelta(days=1)
+    return windows
+
+
+def _cut(gaps: Iterable[Interval], windows: list[Interval]) -> list[Interval]:
+    gaps = list(gaps)
+    return [
+        (max(left, opens), min(right, closes))
+        for opens, closes in windows
+        for left, right in gaps
+        if left < closes and right > opens
+    ]
+
+
+def _starts(left: datetime, right: datetime, length: timedelta, zone: ZoneInfo) -> list[datetime]:
+    """Round clock times that fit this gap, or its own start when no round time does."""
+    step = 15 if length <= timedelta(minutes=15) else 30
+    local = left.astimezone(zone)
+    past = timedelta(minutes=local.minute % step, seconds=local.second)
+    at = left + timedelta(minutes=step) - past if past else left
+    found = []
+    while at + length <= right:
+        found.append(at)
+        at += timedelta(minutes=step)
+    return found or ([left] if left + length <= right else [])
+
+
+def _overlaps(start: datetime, length: timedelta, held: Iterable[Interval]) -> bool:
+    return any(start < end and start + length > begin for begin, end in held)
+
+
+def _apart(
+    tiers: list[list[Interval]], spaces: list[timedelta], length: timedelta, limit: int
+) -> list[Interval]:
+    """Up to ``limit`` times, the best tier first and as far apart as there is room for.
+
+    Two well spaced times are a better choice than three in a row, so the space between
+    them only shrinks when there would be a single one.
+    """
+    picked: list[Interval] = []
+    for space in spaces:
+        if len(picked) > 1:
+            break
+        for tier in tiers:
+            for one in tier:
+                if len(picked) < limit and all(
+                    abs(one[0] - other[0]) >= max(space, length) for other in picked
+                ):
+                    picked.append(one)
+    return sorted(picked)
+
+
+def spaced_opening_options(
+    gaps: Iterable[Interval],
+    duration_minutes: int,
+    limit: int,
+    *,
+    window_start: datetime,
+    window_end: datetime,
+    spread: SpacedSearch,
+) -> OpeningOptions:
+    """A few round, separate times in the owner's day, instead of the first ones back to back.
+
+    Hours the owner named are kept, waking ones first. A longer window is kept to daytime.
+    ``requested_start_free`` is False when something on the calendar pushed the first time later.
+    """
+    zone, length = ZoneInfo(spread.time_zone), timedelta(minutes=duration_minutes)
+    window_start, window_end = window_start.astimezone(UTC), window_end.astimezone(UTC)
+    earliest = max(window_start, next_minute())
+    named_hours = window_end - earliest <= _NAMED_HOURS
+    several_days = window_end - earliest > _SEVERAL_DAYS
+    windows = (
+        _daytime(earliest, window_end, zone)
+        if spread.daytime_only and not named_hours
+        else [(earliest, window_end)]
+        if earliest < window_end
+        else []
+    )
+    skipped = {}
+    if several_days and spread.daytime_only:
+        days = {opens: opens.astimezone(zone).date() for opens, _ in windows}
+        skipped = {
+            day: name
+            for day in days.values()
+            if (name := _HOLIDAYS.get((day.month, day.day))) is not None
+        }
+        windows = [one for one in windows if days[one[0]] not in skipped]
+    free = _cut([(left.astimezone(UTC), right.astimezone(UTC)) for left, right in gaps], windows)
+    options = opening_options(free, duration_minutes, limit)
+    begins = windows[0][0] if windows else earliest
+    options["requested_start_free"] = any(left <= begins < right for left, right in free)
+    if begins > window_start:
+        options["searched_from"] = _utc(begins)
+    if skipped:
+        options["skipped_holidays"] = [
+            f"{day:%a, %b} {day.day} ({name})" for day, name in sorted(skipped.items())
+        ]
+    if limit > _MAX_SPACED:
+        return options
+
+    found: list[Interval] = []
+    for left, right in free:
+        starts = _starts(left, right, length, zone)
+        if left == window_start and left + length <= right:
+            starts.insert(0, left)  # The exact minute the owner named.
+        found.extend((start, right) for start in dict.fromkeys(starts))
+    kept = [one for one in found if not _overlaps(one[0], length, spread.avoid)]
+    best = kept or found
+    tiers = [best]
+    if named_hours:
+        tiers.insert(0, [one for one in best if _within(one[0], length, zone, _WAKING)])
+    if spread.their_time_zone:
+        theirs = ZoneInfo(spread.their_time_zone)
+        tiers.insert(0, [o for o in tiers[0] if _within(o[0], length, theirs, _THEIR_WAKING)])
+    hour = timedelta(hours=1)
+    spaces = [3 * hour, hour, length] if several_days else [hour, length]
+    picked = _apart(tiers, spaces, length, limit)
+    if kept or len(picked) >= len(options["openings"]):
+        options["openings"] = [
+            {"start_at": _utc(start), "end_at": _utc(start + length), "available_until": _utc(end)}
+            for start, end in picked
+        ]
+    return options
+
+
+def choose_openings(
+    gaps: Iterable[Interval],
+    duration_minutes: int,
+    limit: int,
+    *,
+    window_start: datetime,
+    window_end: datetime,
+    spread: SpacedSearch | None = None,
+) -> OpeningOptions:
+    """Separate daytime times when asked for, otherwise the earliest ones as they come."""
+    if spread is None:
+        return upcoming_opening_options(gaps, duration_minutes, limit, window_start=window_start)
+    return spaced_opening_options(
+        gaps,
+        duration_minutes,
+        limit,
+        window_start=window_start,
+        window_end=window_end,
+        spread=spread,
+    )
 
 
 class CalendarOpening(BaseModel):

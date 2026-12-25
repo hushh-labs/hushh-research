@@ -55,7 +55,6 @@ const SHEET_CONSUMERS = [
   "components/app-ui/action-menu.tsx",
   "components/app-ui/settings-ui.tsx",
   "components/calendar/calendar-account-board.tsx",
-  "components/calendar/calendar-insights-sheets.tsx",
   "components/calendar/calendar-invitation-detail-dialog.tsx",
   "components/calendar/calendar-offer-time-dialogs.tsx",
   "components/computer-use/computer-use-task-card.tsx",

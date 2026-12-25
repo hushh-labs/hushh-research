@@ -163,6 +163,16 @@ describe("Inbox receipt chat", () => {
     for (const secret of ["secret@example.com", "private email body", "sealed-thread"]) expect(JSON.stringify(result)).not.toContain(secret);
   });
 
+  it("keeps a Google Play plan off the list after the owner took it off", async () => {
+    const run = setup();
+    const rows = ["Google Play", "Google Play", "Google Play", "Google"].map((shop, index) => ({ ...row(`plan-${index}`, "1.99"), shop, received_at: new Date(2026, 8 + index, 9, 12).toISOString() }));
+    mocks.read.mockResolvedValue({ counted: 4, not_counted: 0, partial: false, rows, net: [{ currency: "USD", amount: "7.96" }] });
+    const recurring = { ...query, group_by: "recurring" as const, limit: 25 };
+    expect(await run("receipt_spending", recurring)).toMatchObject({ results: [{ every: "monthly" }] });
+    mocks.notes.mockResolvedValue({ hidden: ["pattern:google play|USD"], filed: [], categories: null, bills: [] });
+    expect(await inboxReceiptChatRunner(session, new AbortController().signal)("receipt_spending", recurring)).toMatchObject({ results: [] });
+  });
+
   it("counts and lists a cost the owner added, as the screen does", async () => {
     const run = setup();
     const rent = newCost({ name: "Rent", money: { currency: "USD", minor: 120000 }, every: "monthly", on: "2026-12-01" }, new Date(), "rent");

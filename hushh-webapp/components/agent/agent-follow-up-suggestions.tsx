@@ -3,27 +3,35 @@
 import { useId } from "react";
 import { Check, ChevronRight } from "@/components/icons";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import type { NextAction } from "@/lib/agent/follow-up-suggestions";
+import { isBareReviewReply } from "@/lib/agent/mcp-review-typed-reply";
 
 type FollowUpMessage = {
   id: string;
   role: "user" | "assistant";
   status?: "streaming" | "done" | "error";
-  followUps?: string[];
+  followUps?: NextAction[];
 };
 
 /**
- * Suggestions only belong to the newest settled answer. Once the person sends the
- * next turn that answer is no longer last, so its chips disappear without any
- * extra bookkeeping; reloaded history never carries them.
+ * Next steps only belong to the newest settled answer. Once the person sends the
+ * next turn that answer is no longer last, so its buttons disappear without any
+ * extra bookkeeping; saved chats carry them for the newest answer only.
+ *
+ * A next step never does a card's job. Only words typed in the message box can answer a
+ * waiting card, so a button that just says yes or no would do nothing the person expects.
+ * Beside a Connect card, a second Connect button only repeats it.
  */
 export function visibleFollowUps(
   message: FollowUpMessage,
   latestMessageId: string | null | undefined,
   busy: boolean,
-): string[] {
+  connectCardShown = false,
+): NextAction[] {
   if (busy || message.id !== latestMessageId) return [];
   if (message.role !== "assistant" || message.status !== "done") return [];
-  return message.followUps ?? [];
+  return (message.followUps ?? []).filter(({ kind, prompt }) =>
+    !(connectCardShown && kind === "connect") && !isBareReviewReply(prompt));
 }
 
 /**
@@ -44,12 +52,14 @@ export function AgentFollowUpSuggestions({
   disabledReason,
   onSelect,
 }: {
-  suggestions: readonly string[];
+  suggestions: readonly (string | NextAction)[];
+  /** The message a tapped button sent, while that turn starts. */
   selectedSuggestion?: string | null;
   disabled?: boolean;
   busy?: boolean;
   disabledReason?: string;
-  onSelect: (suggestion: string) => void;
+  /** Receives the exact message to send, which can say more than the button. */
+  onSelect: (prompt: string) => void;
 }) {
   return (
     <AgentSuggestionList
@@ -80,7 +90,7 @@ export function AgentSuggestionList({
   latestControls = false,
   onSelect,
 }: {
-  suggestions: readonly string[];
+  suggestions: readonly (string | NextAction)[];
   label: string;
   testId: string;
   /** The latest answer's own choices: transcript geometry keeps them clear of
@@ -114,8 +124,9 @@ export function AgentSuggestionList({
           {disabledReason}
         </span>
       ) : null}
-      {suggestions.map((suggestion, index) => {
-        const isSelected = hasSelection && selectedSuggestion === suggestion;
+      {suggestions.map((item, index) => {
+        const { label: suggestion, prompt } = typeof item === "string" ? { label: item, prompt: item } : item;
+        const isSelected = hasSelection && selectedSuggestion === prompt;
         const isDimmed = hasSelection && !isSelected;
         return (
           <button
@@ -124,7 +135,7 @@ export function AgentSuggestionList({
             disabled={disabled}
             title={disabled && disabledReason ? disabledReason : undefined}
             data-selected={isSelected ? "true" : undefined}
-            onClick={() => onSelect(suggestion)}
+            onClick={() => onSelect(prompt)}
             className={`agent-suggestion-item group relative inline-flex !h-auto max-w-full overflow-hidden text-left text-sm font-medium !shadow-none transition-[color,background-color,opacity,transform] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 active:!scale-100 active:enabled:opacity-85 disabled:pointer-events-none disabled:opacity-60 ${layout === "starter-grid"
               ? "!min-h-11 w-full !justify-start !rounded-lg !border-0 !bg-transparent items-start gap-3 !px-0 !py-1 sm:!py-1.5 text-foreground"
               : isSelected

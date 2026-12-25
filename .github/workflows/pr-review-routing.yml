@@ -1,0 +1,43 @@
+name: PR Review Routing
+
+on:
+  pull_request_target:
+    branches: [dev, uat, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: review-routing-${{ github.event.number }}
+  cancel-in-progress: false
+
+jobs:
+  route:
+    if: github.repository == 'hushh-labs/hushh-research' && !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      # No checkout, PR artifacts, caches or membership credentials. The Main
+      # security broker's App reads membership only. Routing uses the job token.
+      - name: Request review from the team selected by protected base policy
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          router=.agents/skills/repo-operations/scripts/pr_review_routing.py
+          pids=()
+          for file in "$router" config/ci-governance.json scripts/ci/{github_security_authority,github_team_authority,process_group,repo_governance_plan,verify-protected-pipeline-edits}.py; do
+            mkdir -p "$(dirname "$file")"
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/hushh-labs/hushh-research/contents/$file?ref=$BASE_SHA" > "$file" &
+            pids+=("$!")
+          done
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          (( failed == 0 ))
+          python3 -I "$router" --pull-request-target --apply

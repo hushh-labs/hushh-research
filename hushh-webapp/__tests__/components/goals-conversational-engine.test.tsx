@@ -201,11 +201,12 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
     expect(screen.queryByText(/Tap Done on a step, or tell me in chat/i)).toBeNull();
     expect(screen.getByRole("button", { name: "Compare prices now" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Watch for deals" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit", exact: true })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
-    expect(screen.getByRole("button", { name: "Budget" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Budget" }));
-    expect(onAnswer).toHaveBeenCalledWith("Edit the budget for Buy an iPhone 16 Pro.");
+    fireEvent.click(screen.getByRole("button", { name: "Edit details" }));
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Compare prices now" }));
+    expect(onAnswer).toHaveBeenCalledWith("Compare current prices now for Buy an iPhone 16 Pro.");
   });
 
   it("keeps GoalEditor free of forced General category and allows saving without a required success textarea (BUG-011)", () => {
@@ -422,7 +423,7 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
         unwindBackLayer(ROUTES.ONE_GOALS);
       });
     }
-    expect(screen.getByText("Start a guided goal")).toBeInTheDocument();
+    expect(screen.getByText("New goal")).toBeInTheDocument();
 
     // start -> closed
     act(() => {

@@ -1264,6 +1264,8 @@ async def test_cors_static_allowlist_and_max_age_86400_on_pod_and_edge() -> None
     assert "X-Request-Id" in allow_hdr
 
 
-def test_sse_stream_worker_capacity_prevents_six_slot_dev_starvation() -> None:
-    assert feed_stream.MAX_STREAMS_PER_WORKER >= 32
-    assert 20 * 0.20 < feed_stream.MAX_STREAMS_PER_WORKER
+@pytest.mark.parametrize("workers", [1, 2])
+def test_sse_stream_worker_capacity_prevents_six_slot_dev_starvation(workers: int) -> None:
+    capacity = feed_stream.streams_per_worker(str(workers))
+    assert 6 < capacity
+    assert workers * capacity <= feed_stream.MAX_STREAMS_PER_INSTANCE <= 20 - 4
