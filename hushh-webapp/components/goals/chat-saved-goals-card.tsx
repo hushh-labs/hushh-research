@@ -31,7 +31,17 @@ function itemDetail(item: SavedItem): string | null {
   return [status, isGoal(item) ? item.targetDate : item.date].filter(Boolean).join(" · ") || null;
 }
 
-function GoalProgress({ goal, tasks }: { goal: Goal; tasks: TodoItem[] }) {
+function GoalProgress({
+  goal,
+  tasks,
+  busy,
+  onCompleteStep,
+}: {
+  goal: Goal;
+  tasks: TodoItem[];
+  busy?: boolean;
+  onCompleteStep?: (task: TodoItem) => void;
+}) {
   // Keep plan order even when the task store sorts by the last edit.
   const byId = new Map(tasks.filter(task => task.status !== "deleted").map(task => [task.id, task]));
   const linked = goal.taskIds.map(id => byId.get(id)).filter((task): task is TodoItem => !!task);
@@ -42,17 +52,20 @@ function GoalProgress({ goal, tasks }: { goal: Goal; tasks: TodoItem[] }) {
   const today = new Date();
   const target = goal.status === "active" ? goal.targetDate : null;
   const days = target ? differenceInCalendarDays(parseISO(target), today) : null;
+  const overdueTasks = pending.filter(
+    (task) => task.date && differenceInCalendarDays(parseISO(task.date), today) < 0,
+  );
   // A deadline alone cannot establish whether undated steps are on track.
   let pace: string | undefined;
   if (complete && linked.length && target && days !== null) {
-    if (days < 0 || pending.some(task => task.date && differenceInCalendarDays(parseISO(task.date), today) < 0)) {
+    if (days < 0 || overdueTasks.length > 0) {
       pace = "Behind";
     } else if (pending.every(task => task.date && task.date <= target)) {
       pace = "On track";
     }
   }
   return (
-    <div className="space-y-1 text-sm">
+    <div className="space-y-1.5 text-sm">
       <p>{!complete ? "Some linked tasks are unavailable. Progress is unconfirmed." :
         linked.length ? `${done} of ${linked.length} steps complete` : "No steps yet"}
         {days !== null && Number.isFinite(days) && (
@@ -60,11 +73,36 @@ function GoalProgress({ goal, tasks }: { goal: Goal; tasks: TodoItem[] }) {
             `${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"} ${days > 0 ? "left" : "overdue"}`}</span>
         )}
       </p>
-      {next && <p className="text-muted-foreground">Tell me when you finish a step.</p>}
+      {overdueTasks.length > 0 ? (
+        <p role="note" className="text-xs font-medium text-amber-600 dark:text-amber-400">
+          {overdueTasks.length === 1 ? "1 step is overdue." : `${overdueTasks.length} steps are overdue.`} Mark it done or update the goal date.
+        </p>
+      ) : null}
+      {next && <p className="text-muted-foreground">Tap Done on a step, or tell me in chat. I keep the count.</p>}
       {linked.length > 0 && (
-        <ol aria-label="Linked tasks" className="list-decimal space-y-1 pl-5">
-          {linked.map(task => <li key={task.id}>{task === next && <strong>Next · </strong>}
-            {task.title}{task.status === "done" ? " · Done" : ""}</li>)}
+        <ol aria-label="Linked tasks" className="list-decimal space-y-1.5 pl-5">
+          {linked.map(task => (
+            <li key={task.id} className="leading-snug">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {task === next && <strong>Next · </strong>}
+                  {task.title}{task.status === "done" ? " · Done" : ""}
+                </span>
+                {task.status === "pending" && goal.status === "active" && onCompleteStep ? (
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="plain"
+                    disabled={busy}
+                    aria-label={`Done: ${task.title}`}
+                    onClick={() => onCompleteStep(task)}
+                  >
+                    Done
+                  </Button>
+                ) : null}
+              </div>
+            </li>
+          ))}
         </ol>
       )}
     </div>
@@ -93,6 +131,8 @@ export function ChatSavedGoalsCard({
     isValidatedAuthSessionOwnerCurrent(scope.owner) && isVaultSessionEpochCurrent(scope.epoch),
   [credentials.userId, scope]);
 
+  const offerKey = `${offer.target}:${offer.intent}:${offer.query}:${receiptGoalId ?? ""}:${JSON.stringify(offer.updates ?? null)}`;
+  const [prevOfferKey, setPrevOfferKey] = useState(offerKey);
   const [query, setQuery] = useState(offer.query);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [searching, setSearching] = useState(!offer.query);
@@ -104,6 +144,19 @@ export function ChatSavedGoalsCard({
   const [confirmGoalId, setConfirmGoalId] = useState<string | null>(null);
   const [updatesApplied, setUpdatesApplied] = useState(false);
   const inFlight = useRef(false);
+
+  // BUG-011: Reset stale selection/query/editor whenever a new goal offer arrives
+  // so editing one goal (e.g. Fremont) can never highlight a previously edited goal.
+  if (prevOfferKey !== offerKey) {
+    setPrevOfferKey(offerKey);
+    setQuery(offer.query);
+    setSearching(!offer.query);
+    setSelectedId("");
+    setEditor(null);
+    setConfirmGoalId(null);
+    setUpdatesApplied(false);
+    setMessage("");
+  }
 
   const reload = useCallback(async () => {
     if (!isCurrent()) return;
@@ -178,10 +231,11 @@ export function ChatSavedGoalsCard({
 
   function saveEdit(plan: GoalPlanInput) {
     if (!editor) return;
+    const savedTitle = plan.title.trim();
     void confirm(() => GoalsPkmService.savePlan({
       ...credentials, isCurrent, confirmedByUser: true, goalId: editor.goal.id,
       expectedRevision: editor.goal.revision, plan: { ...plan, category: plan.category?.trim() || null },
-    }), "Goal updated.", editor.goal.id, plan.title.trim());
+    }), "Goal updated.", editor.goal.id, savedTitle);
   }
 
   function complete(item: SavedItem) {
@@ -194,6 +248,21 @@ export function ChatSavedGoalsCard({
           ...credentials, isCurrent, task: item, expectedRevision: item.revision, status: "done",
         }),
     isGoal(item) ? "Goal marked complete." : "Task marked complete.", item.id);
+  }
+
+  function completeLinkedStep(goalId: string, task: TodoItem) {
+    void confirm(
+      () =>
+        TodoListPkmService.setStatus({
+          ...credentials,
+          isCurrent,
+          task,
+          expectedRevision: task.revision,
+          status: "done",
+        }),
+      `Step completed: ${task.title}.`,
+      goalId,
+    );
   }
 
   const items = offer.target === "goal" ? workspace?.goals : workspace?.tasks;
@@ -216,7 +285,9 @@ export function ChatSavedGoalsCard({
 
   return (
     <section aria-label={heading} className="my-3 max-w-xl space-y-3">
-      <h3 className="break-words text-base font-semibold">{selected && status === "ready" && !editor ? selected.title : heading}</h3>
+      <h3 className="break-words text-base font-semibold">
+        {editor ? editor.goal.title : selected && status === "ready" ? selected.title : heading}
+      </h3>
       {message && <p role="status" className="text-sm">{message}</p>}
       {status === "loading" && <p role="status" className="text-sm text-muted-foreground">Loading saved items…</p>}
       {status === "reload" && (
@@ -226,7 +297,7 @@ export function ChatSavedGoalsCard({
         }}>Refresh saved items</Button>
       )}
       {status === "ready" && (editor ? (
-        <GoalEditor editing initial={{
+        <GoalEditor key={editor.goal.id} editing initial={{
           ...editor.goal,
           ...(editor.goal.status === "active" && !editor.goal.taskIds.length ? { steps: [""] } : {}),
           ...(!updatesApplied && offer.updates),
@@ -251,7 +322,12 @@ export function ChatSavedGoalsCard({
               {isGoal(selected) && (
                 <>
                   <p className="text-sm">{selected.outcome}</p>
-                  <GoalProgress goal={selected} tasks={workspace?.tasks ?? []} />
+                  <GoalProgress
+                    goal={selected}
+                    tasks={workspace?.tasks ?? []}
+                    busy={controlsDisabled}
+                    onCompleteStep={(task) => completeLinkedStep(selected.id, task)}
+                  />
                 </>
               )}
               {linkedGoal && (

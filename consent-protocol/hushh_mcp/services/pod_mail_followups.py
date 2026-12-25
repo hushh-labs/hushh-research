@@ -489,11 +489,13 @@ async def verify_document(reader, identity, filename, request, owner, consent_to
     )
 
 
-# The replies to one promise that were already judged, with what that judgement was (nothing
-# settled, or a file that arrived and could not be read). The same replies are not sent to the model
-# again every time a watch looks. Memory only: a restart judges them once more, and a new reply, a
-# changed attachment or a different model choice is a different set.
-_CHECKED: OrderedDict[tuple[str, str], tuple[str, dict | None]] = OrderedDict()
+# The replies to one promise that were already judged, with what that judgement was: nothing settled,
+# a file that arrived and could not be read, or the next step and requests found in them. The same
+# replies are not sent to the model again every time a watch looks, and what was found is reported
+# again word for word, so the app can save it later and never sees it as something new. Memory only:
+# a restart judges them once more, and a new reply, a changed attachment or a different model choice
+# is a different set.
+_CHECKED: OrderedDict[tuple[str, str], tuple[str, dict | None, dict]] = OrderedDict()
 _CHECKED_MAX = 1024
 
 
@@ -512,13 +514,21 @@ def _replies_digest(selection, eligible) -> str:
     return hashlib.sha256(json.dumps([shape, replies]).encode("utf-8")).hexdigest()
 
 
-def _judged(connection: str, key: str, digest: str) -> tuple[bool, dict | None]:
+def _judged(connection: str, key: str, digest: str) -> tuple[bool, dict | None, dict]:
     held = _CHECKED.get((connection, key))
-    return (True, held[1]) if held is not None and held[0] == digest else (False, None)
+    if held is None or held[0] != digest:
+        return False, None, {}
+    return True, held[1], held[2]
 
 
-def _remember_judged(connection: str, key: str, digest: str, arrived: dict | None = None) -> None:
-    _CHECKED[(connection, key)] = (digest, arrived)
+def _remember_judged(
+    connection: str,
+    key: str,
+    digest: str,
+    arrived: dict | None = None,
+    changes: dict | None = None,
+) -> None:
+    _CHECKED[(connection, key)] = (digest, arrived, dict(changes or {}))
     _CHECKED.move_to_end((connection, key))
     while len(_CHECKED) > _CHECKED_MAX:
         _CHECKED.popitem(last=False)
@@ -1515,6 +1525,12 @@ async def assess_mail(
         # With the single request chosen, a check the owner did not ask for never asks the model.
         batched = followups_wait_for_group_read() and not selection.now and held is not None
 
+        def remember(scope, digest, arrived=None):
+            # What the promise's own conversation said is kept with that conversation only, so a
+            # look at other conversations never brings back an older answer.
+            own = changes if scope == judged else None
+            _remember_judged(credential_id, scope, digest, arrived, own)
+
         async def judge(scope, candidates):
             """One model question over some candidate replies, remembered by what they are.
 
@@ -1523,9 +1539,10 @@ async def assess_mail(
             """
             nonlocal arrived
             digest = _replies_digest(selection, candidates)
-            already, held_arrival = _judged(credential_id, scope, digest)
+            already, held_arrival, held_changes = _judged(credential_id, scope, digest)
             if already:
                 arrived = arrived or held_arrival
+                changes.update(held_changes)
                 return None, None, (scope, digest)
             if batched:
                 stored = await mail_group_read.followup_answer(
@@ -1593,10 +1610,10 @@ async def assess_mail(
             answered = assessment.match
             verified = verified_match(answered, candidates, selection.document)
             # A group read's silence is not remembered: Check now still asks.
-            if not verified and not changes and not answered and not batched:
+            if not verified and not answered and not batched:
                 # These replies were read and do not settle the promise. They are not read again
                 # until another reply arrives.
-                _remember_judged(credential_id, scope, digest)
+                remember(scope, digest)
             if answered and not verified and not batched:
                 raise _refuse(422, "MAIL_MATCH_UNVERIFIED")
             return verified, answered, (scope, digest)
@@ -1637,13 +1654,13 @@ async def assess_mail(
             )
             if verdict == "mismatch":
                 found = None
-                _remember_judged(credential_id, *scope)
+                remember(*scope)
             elif verdict == "unreadable":
                 # A file this agent cannot read is not the promised document until the owner says
                 # it is. The promise is not settled: it is reported as arrived, to be reviewed.
                 arrived = {"source": source_ref(found), "filename": match.filename}
                 found = None
-                _remember_judged(credential_id, *scope, arrived)
+                remember(*scope, arrived)
         if found and elsewhere_found:
             # The mail that looks like the answer is in a different conversation (a thread fork, a new
             # subject). A promise is settled by the exact expected mail in its own conversation, or by a
@@ -1651,7 +1668,7 @@ async def assess_mail(
             # to confirm, never closed on its own.
             arrived = {"source": source_ref(found), "filename": match.filename}
             found = None
-            _remember_judged(credential_id, *scope, arrived)
+            remember(*scope, arrived)
         await reader.require_current()
         if not found and not arrived and settlement is not None:
             # No reply settled it. A later email in another conversation may have: the request was

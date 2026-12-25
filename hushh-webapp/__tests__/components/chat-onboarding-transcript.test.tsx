@@ -229,10 +229,10 @@ describe("2-beat A2UI onboarding conversation", () => {
     await screen.findByText("All set. I remember as we go, and you can edit anything in Memory.");
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "What can you help me with today?",
+        name: "Where can you help me?",
       }),
     );
-    expect(onStarter).toHaveBeenCalledWith("What can you help me with today?");
+    expect(onStarter).toHaveBeenCalledWith("Where can you help me?");
     expect(onCompletionShown).toHaveBeenCalledOnce();
   });
 

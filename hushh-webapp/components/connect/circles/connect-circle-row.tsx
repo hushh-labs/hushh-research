@@ -181,7 +181,7 @@ export function ConnectCircleHeading({
         {create ? (
           <Plus aria-hidden="true" className="mr-1.5 size-4" />
         ) : (
-          <KeyRound aria-hidden="true" className="mr-1.5 size-4" />
+          <KeyRound inheritColor aria-hidden="true" className="mr-1.5 size-4 text-current" />
         )}
         <span>{create ? "Create circle" : "Join with code"}</span>
       </Button>

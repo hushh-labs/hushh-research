@@ -242,6 +242,7 @@ export function sanitizeHistoricalLocationText(text: string): string {
     .replace(/\s*Tap [^.]+ to continue,\s*or Cancel\.?/gi, "")
     .replace(/\s*Confirm below,\s*or Cancel\.?/gi, "")
     .replace(/\s*Reply yes to ask or no to cancel\.?/gi, "")
+    .replace(/\s*Reply\s+[“"']?yes[”"']?\s+or\s+tap\s+[^.]+?\./gi, "")
     .replace(/\s*Reply yes or tap Try again[^.]*\.?/gi, "")
     .replace(/\s*Reply yes to [^.]+?\./gi, "")
     .replace(/\s*Tap Try again[^.]*\.?/gi, "")
@@ -263,6 +264,7 @@ export type LiveLocationMessageLike = {
   locationChatProposals?: readonly { id: string }[];
   locationChatText?: string;
   locationTextScope?: LocationConversationScope;
+  locationSettlement?: { title?: string; status: string };
   locationComposerProposal?: boolean;
   locationReplyFor?: string;
   nativeSurfaces?: ReadonlyMap<string, unknown>;
@@ -303,6 +305,7 @@ export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
         !existing.restoredFromHistory,
     );
     const keepText = !incoming.locationChatText && Boolean(existing.locationChatText);
+    const keepSettlement = !incoming.locationSettlement && Boolean(existing.locationSettlement);
     const keepProposals =
       !incoming.locationChatProposals?.length && Boolean(existing.locationChatProposals?.length);
     const keepNativeSurfaces = !incoming.nativeSurfaces?.size && Boolean(existing.nativeSurfaces?.size);
@@ -313,6 +316,7 @@ export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
     if (
       !isActiveLiveProposal &&
       !keepText &&
+      !keepSettlement &&
       !keepProposals &&
       !keepNativeSurfaces &&
       !keepFollowUps &&
@@ -327,6 +331,12 @@ export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
       ...(keepText
         ? {
             locationChatText: existing.locationChatText,
+            locationTextScope: incoming.locationTextScope ?? existing.locationTextScope,
+          }
+        : {}),
+      ...(keepSettlement
+        ? {
+            locationSettlement: existing.locationSettlement,
             locationTextScope: incoming.locationTextScope ?? existing.locationTextScope,
           }
         : {}),

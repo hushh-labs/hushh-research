@@ -784,7 +784,7 @@ function OwnerTodoListPage({
               <MediumRowLabel as="h2" data-profile-role="name">
                 {query.trim() ? "No tasks match your search" : goalScoped ? "No steps to show" : effectiveTasks.every(task => task.status === "deleted") ? "No tasks yet" : "No pending tasks"}
               </MediumRowLabel>
-              <HelperText as="p" data-profile-role="description" className="mt-1">
+              <p data-one-type-role="body" className="mt-1 text-one-body text-muted-foreground">
                 {writeReady && liveTasks.sourceLoading
                   ? "Checking your tasks…"
                   : effectiveTasks.every(task => task.status === "deleted")
@@ -792,7 +792,7 @@ function OwnerTodoListPage({
                     ? "Add an item to get started."
                     : "Unlock your vault to add an item."
                   : "New tasks will appear here."}
-              </HelperText>
+              </p>
             </div>
           </div>
         )}

@@ -1295,7 +1295,7 @@ export function ConnectCirclesTab({
                     ? "No circles created yet."
                     : "Make a circle"}
               </h3>
-              <p className="mt-1 text-[12px] leading-[18px] text-muted-foreground">
+              <p className="mt-1 text-one-body text-muted-foreground">
                 {circleQuery
                   ? "Try a different name."
                   : "Bring together people you choose."}
@@ -1376,7 +1376,7 @@ export function ConnectCirclesTab({
             onClick={() => go({ action: "join-circle" })}
             data-testid="connect-circle-join"
           >
-            <KeyRound aria-hidden="true" className="mr-1.5 size-4" />
+            <KeyRound inheritColor aria-hidden="true" className="mr-1.5 size-4 text-current" />
             <span>Join with code</span>
           </Button>
         </div>
