@@ -71,11 +71,12 @@ export function CartoonAvatarArt({ traits }: { traits: CartoonTraits }) {
 }
 
 /**
- * One person avatar for Calendar and Mail. In order: their real photo when one is already available, a cartoon
- * generated from their address (else their name), and only if that cannot be made, their initials. The same
- * person is the same face everywhere. Geometry comes from the caller's `className`, exactly as before.
+ * One person avatar for Calendar and Mail: their real photo when one is already available. Without one, Mail
+ * draws a cartoon generated from their address (else their name), and only if that cannot be made, initials.
+ * Calendar asks for `fallback="initials"`, so a person looks as their HUSSH profile does and never gets an
+ * invented face. Geometry comes from the caller's `className`, exactly as before.
  */
-export function PersonAvatar({ name, email, seed: given, initials, photoUrl, decorative = false, className, ...rest }: {
+export function PersonAvatar({ name, email, seed: given, initials, photoUrl, fallback = "cartoon", decorative = false, className, ...rest }: {
   name: string;
   email?: string | null;
   /** The stable seed when the caller already has one (Mail does), so both surfaces draw one face. */
@@ -83,10 +84,12 @@ export function PersonAvatar({ name, email, seed: given, initials, photoUrl, dec
   /** The initials to show if no face can be drawn; defaults to the name's. */
   initials?: string;
   photoUrl?: string | null;
+  /** What stands in when there is no photo. */
+  fallback?: "cartoon" | "initials";
   /** True where a labelled control already names the person. */
   decorative?: boolean;
 } & Omit<ComponentProps<typeof Avatar>, "children">) {
-  const seed = given ?? avatarSeed(email, name);
+  const seed = fallback === "initials" ? "" : given ?? avatarSeed(email, name);
   const traits = useMemo(() => {
     if (!seed) return null;
     try {
@@ -100,7 +103,7 @@ export function PersonAvatar({ name, email, seed: given, initials, photoUrl, dec
   return (
     <Avatar className={className} role={hidden ? undefined : "img"} aria-label={hidden ? undefined : label} aria-hidden={hidden ? true : undefined} {...rest}>
       {photoUrl ? <AvatarImage src={photoUrl} alt="" referrerPolicy="no-referrer" draggable={false} /> : null}
-      <AvatarFallback data-person-avatar={traits ? "cartoon" : "initials"} className="bg-transparent text-inherit">
+      <AvatarFallback data-person-avatar={traits ? "cartoon" : "initials"} className={fallback === "initials" ? "font-semibold" : "bg-transparent text-inherit"}>
         {traits ? <CartoonAvatarArt traits={traits} /> : <span aria-hidden="true">{initials ?? avatarInitials(name, email)}</span>}
       </AvatarFallback>
     </Avatar>

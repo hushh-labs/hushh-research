@@ -120,7 +120,6 @@
 .occasionCopy strong { color: var(--app-label); font-size: var(--app-side-pane-row-title-size, 14px); font-weight: var(--app-side-pane-row-title-weight, 550); line-height: var(--app-side-pane-row-title-line, 21px); }
 .occasionCopy span { color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 13px); line-height: var(--profile-type-description-line, 19px); white-space: pre-line; }
 .detail { max-width: min(500px, calc(100vw - 2rem)); max-height: 86dvh; overflow: hidden; gap: 0; padding: 0; border-radius: 24px; border: 0; font-family: var(--font-app-body); }
-.detailSheet { max-height: 88dvh; gap: 0; padding: 0 0 env(safe-area-inset-bottom, 0px); overflow: hidden; border-top-left-radius: 24px; border-top-right-radius: 24px; font-family: var(--font-app-body); }
 .detailHeader { gap: .3rem; text-align: left; padding-right: 2.5rem; }
 .detailTitleRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: .5rem .75rem; min-width: 0; }
 .detailTitle { min-width: 0; overflow-wrap: anywhere; }

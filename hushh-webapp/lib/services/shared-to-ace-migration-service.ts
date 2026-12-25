@@ -14,6 +14,7 @@ import { SharedWikiLibrary } from "@/lib/files/wiki/library";
 import { emitSandboxCutoverReadyToast } from "@/lib/one/sandbox-cutover-toast";
 import { ApiService } from "@/lib/services/api-service";
 import { AuthService } from "@/lib/services/auth-service";
+import { shouldSkipReviewerBackgroundWritesForAutomation } from "@/lib/testing/native-test";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { base64ToBytes } from "@/lib/vault/base64";
 
@@ -991,6 +992,16 @@ export async function runSharedToAceMigration(
 export async function ensureSharedToAceMigration(
   input: SharedToAceMigrationInput,
 ): Promise<SharedToAceMigrationResult> {
+  // A read-only review must not copy the person's history. Not marked done, so a normal visit still does.
+  if (shouldSkipReviewerBackgroundWritesForAutomation()) {
+    return {
+      status: "skipped",
+      reason: "read_only_review",
+      migratedSessions: 0,
+      migratedFiles: 0,
+      migratedWikiPages: 0,
+    };
+  }
   if (!input.force && hasCompletedSharedToAceMigration(input.userId)) {
     return {
       status: "skipped",

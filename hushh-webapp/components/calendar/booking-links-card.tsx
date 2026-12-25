@@ -272,7 +272,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
             <DropdownMenuContent align="end" data-one-type-scale="16-14-12">
               {shareable ? <DropdownMenuItem asChild><a href={linkAddress(link)} target="_blank" rel="noopener noreferrer">Open guest page</a></DropdownMenuItem> : null}
               {shareable ? <DropdownMenuItem onSelect={() => void singleUse(link)}>Copy single-use link</DropdownMenuItem> : null}
-              <DropdownMenuItem className="text-[#C81E3A] focus:text-[#C81E3A] dark:text-[#ff7a8c] dark:focus:text-[#ff7a8c]" onSelect={() => setRevoking(link)}>Revoke link</DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onSelect={() => setRevoking(link)}>Revoke link</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu> : null}
         </li>;

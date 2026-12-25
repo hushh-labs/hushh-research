@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.middleware import verify_user_id_match
-from api.middlewares.rate_limit import RateLimits, person_read_budget
+from api.middlewares.rate_limit import RateLimits, person_budget
 from api.routes.one.calendar import CalendarProposal
 from hushh_mcp.services.calendar_account_board_service import account_schedule
 from hushh_mcp.services.calendar_email_followup_account import (
@@ -54,6 +54,20 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/one/calendar/followups", tags=["One Calendar Follow-ups"])
 # One page of the full view; the compact Insights preview shows the first two of it.
 FOLLOWUP_PAGE_SIZE = 15
+
+# Per signed-in person, counted on each route's own sign-in (see ``person_budget``).
+_CHANGE = [
+    Depends(person_budget("calendar:write", RateLimits.CALENDAR_WRITE, hub_content_firebase))
+]
+_SOURCE = [
+    Depends(
+        person_budget(
+            "calendar-followups-source", RateLimits.CALENDAR_DETAIL_READ, hub_content_firebase
+        )
+    )
+]
+# A scan is one bounded step, and catching up asks for up to twenty in a row.
+_SCAN = [Depends(person_budget("calendar:scan", RateLimits.CALENDAR_CHECK, hub_content_firebase))]
 
 
 class _Selection(BaseModel):
@@ -193,7 +207,7 @@ async def _require_current(store, monitor, grant) -> None:
     "/status",
     dependencies=[
         Depends(
-            person_read_budget(
+            person_budget(
                 "calendar-followups-status", RateLimits.CALENDAR_READ, hub_content_firebase
             )
         )
@@ -228,7 +242,7 @@ async def status(payload: _Selection, firebase_uid: str = Depends(hub_content_fi
         raise _http(exc) from None
 
 
-@router.post("/preferences")
+@router.post("/preferences", dependencies=_CHANGE)
 async def preferences(
     payload: PreferenceChange,
     response: Response,
@@ -283,9 +297,7 @@ async def preferences(
     "/list",
     dependencies=[
         Depends(
-            person_read_budget(
-                "calendar-followups-list", RateLimits.CALENDAR_READ, hub_content_firebase
-            )
+            person_budget("calendar-followups-list", RateLimits.CALENDAR_READ, hub_content_firebase)
         )
     ],
 )
@@ -316,7 +328,7 @@ async def list_followups(
     "/detail",
     dependencies=[
         Depends(
-            person_read_budget(
+            person_budget(
                 "calendar-followups-detail", RateLimits.CALENDAR_DETAIL_READ, hub_content_firebase
             )
         )
@@ -339,7 +351,7 @@ async def detail_followup(
         raise _http(exc) from None
 
 
-@router.post("/resolve")
+@router.post("/resolve", dependencies=_CHANGE)
 async def resolve_followup(
     payload: RequestSelection,
     response: Response,
@@ -357,7 +369,7 @@ async def resolve_followup(
         raise _http(exc) from None
 
 
-@router.post("/source")
+@router.post("/source", dependencies=_SOURCE)
 async def source_message(
     payload: RequestSelection,
     response: Response,
@@ -392,7 +404,7 @@ async def source_message(
         raise _http(exc) from None
 
 
-@router.post("/source/link")
+@router.post("/source/link", dependencies=_SOURCE)
 async def source_link(
     payload: RequestSelection,
     response: Response,
@@ -415,7 +427,7 @@ async def source_link(
         raise _http(exc) from None
 
 
-@router.post("/request")
+@router.post("/request", dependencies=_CHANGE)
 async def change_request(
     payload: RequestChange,
     response: Response,
@@ -440,7 +452,7 @@ async def change_request(
         raise _http(exc) from None
 
 
-@router.post("/booking/confirm")
+@router.post("/booking/confirm", dependencies=_CHANGE)
 async def confirm_booking(
     payload: BookingConfirmed,
     response: Response,
@@ -473,7 +485,7 @@ async def confirm_booking(
         raise _http(exc) from None
 
 
-@router.post("/booking/review")
+@router.post("/booking/review", dependencies=_CHANGE)
 async def review_booking(
     payload: FollowupBookingReview,
     response: Response,
@@ -507,7 +519,7 @@ async def review_booking(
         raise _http(exc) from None
 
 
-@router.post("/booking/execute")
+@router.post("/booking/execute", dependencies=_CHANGE)
 async def execute_booking(
     payload: FollowupBookingExecute,
     response: Response,
@@ -543,7 +555,7 @@ async def execute_booking(
         raise _http(exc) from None
 
 
-@router.post("/scan")
+@router.post("/scan", dependencies=_SCAN)
 async def refresh_followups(
     payload: ScanRequest,
     firebase_uid: str = Depends(hub_content_firebase),
@@ -588,7 +600,7 @@ async def refresh_followups(
         raise _http(exc) from None
 
 
-@router.post("/mail/connect/start")
+@router.post("/mail/connect/start", dependencies=_CHANGE)
 async def start_selected_mail(
     payload: MailConnectStart,
     firebase_uid: str = Depends(hub_content_firebase),
@@ -615,7 +627,7 @@ async def start_selected_mail(
         raise _http(exc) from None
 
 
-@router.post("/mail/connect/complete")
+@router.post("/mail/connect/complete", dependencies=_CHANGE)
 async def complete_selected_mail(
     payload: MailConnectComplete,
     firebase_uid: str = Depends(hub_content_firebase),

@@ -257,6 +257,40 @@ export function sanitizeHistoricalLocationText(text: string): string {
   return cleaned;
 }
 
+const NON_RESUMABLE_HISTORY_LOCATION_ACTIONS = new Set([
+  "stop",
+  "pause_updates",
+  "sos_stop",
+  "sos_test",
+  "emergency_share",
+  "check_in",
+  "nearby_check_in",
+  "checkout_nearby",
+  "view_self",
+  "sharing_history",
+  "forget_location_history",
+  "set_geofence",
+  "manage_geofences",
+  "block_location_peer",
+  "refer_location_share",
+  "stop_viewing",
+]);
+
+/**
+ * Whether a restored historical Location proposal may re-open as an active
+ * review card after reload. An action that ran by itself never comes back, or
+ * it would run again. A review still waiting for a tap does. A new end time
+ * (`set_duration`) carries `autoExecute` either way: the card asks unless
+ * every share ends sooner.
+ */
+export function isResumableWaitingLocationProposal(
+  proposal: { action?: string; autoExecute?: boolean } | null | undefined,
+): boolean {
+  if (!proposal?.action) return false;
+  if (proposal.autoExecute === true && proposal.action !== "set_duration") return false;
+  return !NON_RESUMABLE_HISTORY_LOCATION_ACTIONS.has(proposal.action);
+}
+
 export type LiveLocationMessageLike = {
   id: string;
   role?: string;
