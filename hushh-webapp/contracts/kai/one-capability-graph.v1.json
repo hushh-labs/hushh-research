@@ -65746,11 +65746,14 @@
     "added": [],
     "breaking": [],
     "changed": [
+      "actions:analysis.confirm_preview",
       "screens:screen:/one/pkm/recent"
     ],
-    "compatible": [],
+    "compatible": [
+      "actions:analysis.confirm_preview"
+    ],
     "deprecated": [],
-    "from_revision": "1542286309328991",
+    "from_revision": "ef451047fe1e9dc5",
     "migrated": [],
     "removed": []
   },
