@@ -4,7 +4,8 @@ import { TopShellTabs } from '@/components/app-ui/top-shell-tabs';
 import { TOP_SHELL_TAB_REGISTRY } from '@/lib/navigation/top-shell-tabs';
 import { resolveAppRouteLayout } from '@/lib/navigation/app-route-layout';
 import { LocationPrimaryShareCard } from '@/components/one-location/redesign/location-hub-summary';
-import React from 'react';
+import React, { useState } from 'react';
+import { FeedPushPromptView } from '@/components/feed/feed-push-prompt';
 import { createRoot } from 'react-dom/client';
 import { Navbar } from '@/components/navbar';
 import { AppBottomShell } from '@/components/app-ui/app-bottom-shell';
@@ -139,7 +140,9 @@ const syntheticReceipts = stressMode === 'receipts-ref'
 })).map((receipt, i) => stressMode === 'long' && i === 0 ? { ...receipt, merchant_name: 'The Very Long International Merchant and Services Group Limited' } : receipt);
 publishValidatedAuthSessionPrincipal({ firebaseUid: 'synthetic-owner', ownerId: 'synthetic-owner', accountGeneration: 0 });
 primeCachedGmailReceipts({ userId: 'synthetic-owner', accountKey: 'synthetic-account', response: { items: syntheticReceipts, page: 1, total: syntheticReceipts.length, has_more: false } });
+// data-push-notice="1": the shell's notifications notice sits above the page, as providers.tsx mounts it.
 function Fixture() {
+ const [notice, setNotice] = useState(document.documentElement.dataset.pushNotice === '1');
  const workspace = (document.documentElement.dataset.workspace || 'overview') as 'overview'|'inbox'|'followups'|'kyc'|'receipts'|'setup'|'intro'|'skeleton'|'skeleton-hidden'|'callback'|'callback-loading'|'callback-cloud-loading';
  const reference = document.documentElement.dataset.reference === 'location';
  const route = reference ? '/one/location' : workspace === 'setup' || workspace === 'intro' ? '/one/setup/gmail' : workspace.startsWith('callback') ? '/one/profile/gmail/oauth/return' : workspace === 'kyc' ? '/one/kyc' : '/one/gmail';
@@ -150,7 +153,9 @@ function Fixture() {
  return <div data-app-shell-root="true" data-app-inline-measure={inlineMeasure} style={style}>
   <div data-app-scroll-root="true" data-app-scroll-mode="standard" style={{position:'fixed',inset:0,overflowY:'auto',paddingBottom:'120px'}}>
    <div data-app-shell-top-spacer="true" aria-hidden="true" />
-   <div data-app-shell-content="true">{reference ? <AppPageShell width="reading" fitContent data-location-page headerContentSpacing="compact">
+   <div data-app-shell-content="true">{notice ? <div data-testid="one-app-notification-banner" className="one-app-notification-banner mx-auto w-full px-[var(--page-inline-gutter-standard)] pt-1 pb-0.5 max-w-[var(--app-shell-agent)]">
+     <FeedPushPromptView variant="banner" onDismiss={() => setNotice(false)} model={{ permission: 'denied', quietNative: false, enable: async () => {}, isRetryingPushRegistration: false, isRequestingPermission: false, context: 'app', message: 'Notifications are blocked in your browser settings.', actionLabel: 'Turn on' } as never} />
+    </div> : null}{reference ? <AppPageShell width="reading" fitContent data-location-page headerContentSpacing="compact">
      <AppPageContentRegion className="min-w-0 space-y-4 overflow-x-hidden"><TopShellTabs tabSet={{...TOP_SHELL_TAB_REGISTRY.location, activeValue: 'now'}}/><LocationPrimaryShareCard onClick={() => {}}/></AppPageContentRegion>
     </AppPageShell> : workspace === 'skeleton' || workspace === 'skeleton-hidden' ? <GmailWorkspaceSkeleton titleVisuallyHidden={workspace === 'skeleton-hidden'} /> : workspace.startsWith('callback')
     ? <ProfileGmailOAuthReturnPageClient initialCode="" initialState={workspace === 'callback-cloud-loading' ? 'byoc.synthetic' : ''} initialError={workspace === 'callback' ? 'access_denied' : ''} initialErrorDescription={workspace === 'callback' ? 'Google sign-in was cancelled.' : ''} />
