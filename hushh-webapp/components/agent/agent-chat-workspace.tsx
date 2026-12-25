@@ -2357,6 +2357,13 @@ export function AgentChatWorkspace({
   // A typed turn is running that Stop can end at its next step.
   const [stoppableTurn, setStoppableTurn] = useState(() => Boolean(initialActiveSession?.stoppableTurn));
   const [sendingImmediately, setSendingImmediately] = useState(false);
+  // Clearing the field and beginning a turn are separated by asynchronous
+  // checks. Concurrent sends may settle out of order, so count each one.
+  const [pendingComposerOperations, setPendingComposerOperations] = useState(0);
+  const trackComposerOperation = useCallback(<T,>(operation: Promise<T>) => {
+    setPendingComposerOperations(count => count + 1);
+    return operation.finally(() => setPendingComposerOperations(count => count - 1));
+  }, []);
   const sendingImmediatelyRef = useRef<symbol | null>(null);
   useEffect(() => {
     if (queuedPrompts.length === 0 && sendingImmediatelyRef.current) {
@@ -14340,7 +14347,7 @@ export function AgentChatWorkspace({
         runningPromptIdRef.current = operation.prompt?.id ?? null;
         try {
           syncQueuedPrompts();
-          await operation.run(operation);
+          await trackComposerOperation(operation.run(operation));
         } finally {
           runningPromptIdRef.current = null;
           syncQueuedPrompts();
@@ -15506,7 +15513,7 @@ export function AgentChatWorkspace({
       if (renamed && isVaultUnlocked && applicationOwnerId && !isChatLoading && !isStreaming) {
         setInput("");
         dismissVirtualKeyboardOnSubmit(composerTextareaRef.current);
-        void renamePrivateAgentFromChat(renamed);
+        void trackComposerOperation(renamePrivateAgentFromChat(renamed));
         submitOptions?.onSettled?.(true);
         return;
       }
@@ -15539,7 +15546,7 @@ export function AgentChatWorkspace({
     clearMediaAttachments(false);
     setComposerExpanded(false);
     const clearedGeneration = composerEditGeneration.current;
-    const guard = enqueueGuardedTurn({
+    const guard = trackComposerOperation(enqueueGuardedTurn({
       typedText: composedTypedText,
       // A quoted message is not the owner's own words, so a reply to one never answers a card.
       ownWords: !activeReply && !attachment && !driveSearchSelection && mediaToSend.length === 0,
@@ -15569,7 +15576,7 @@ export function AgentChatWorkspace({
           restoreMediaAttachments(mediaToSend);
         }
       },
-    });
+    }));
     if (nativeText !== undefined || submitOptions?.awaitGuard) {
       const accepted = Boolean(await guard); // Keep the native replica or immediate-send barrier held until refusal/queue settlement.
       submitOptions?.onSettled?.(accepted);
@@ -18327,6 +18334,14 @@ export function AgentChatWorkspace({
     input.length > 0 ||
     longPromptAttachment !== null ||
     pendingMediaAttachments.length > 0;
+  // WebKit can expose the placeholder as the value of an empty textarea.
+  // Publish only a boolean on the owning group. A recovering or busy editor
+  // is never safe to retire, even when its visible text is already empty.
+  const composerDraftEmpty = composerDraft.ready && !isLoadingHistory &&
+    !composerHasDraft && !activeDriveSearchSelection && !pendingSlot && !replyTarget &&
+    !suggestionsDisabled && !showVoiceBar && !isRemovingMemory && activeToolCalls.length === 0 &&
+    !sendingImmediately && !queuedDeliveryChecking && !queuedDeliveryUnconfirmed &&
+    pendingComposerOperations === 0;
   const composerShowsStop = Boolean(stoppableTurn && (isStreaming || isChatLoading) && !canSend);
   const voiceUnavailable = Boolean(activeVoiceUnavailableReason);
   const micDisabled = !canToggleVoice;
@@ -21570,6 +21585,7 @@ export function AgentChatWorkspace({
                       vaultKey={vaultKey}
                       vaultOwnerToken={vaultOwnerToken}
                       attachmentCount={pendingMediaAttachments.length}
+                      trackOperation={trackComposerOperation}
                       onSelectLocalFiles={handleSelectLocalFiles}
                       onSelectOneFile={handleSelectOneFile}
                       onRequireVault={() => setVaultDialogOpen(true)}
@@ -21639,6 +21655,9 @@ export function AgentChatWorkspace({
                       </div>
                     ) : null}
                     <div
+                      role="group"
+                      aria-label={composerDraftEmpty ? "Message composer, empty" : "Message composer, in use"}
+                      data-composer-draft-empty={composerDraftEmpty}
                       className={
                         composerExpanded
                           ? "relative"
@@ -21717,6 +21736,7 @@ export function AgentChatWorkspace({
                                 vaultKey={vaultKey}
                                 vaultOwnerToken={vaultOwnerToken}
                                 attachmentCount={pendingMediaAttachments.length}
+                                trackOperation={trackComposerOperation}
                                 onSelectLocalFiles={handleSelectLocalFiles}
                                 onSelectOneFile={handleSelectOneFile}
                                 onRequireVault={() => setVaultDialogOpen(true)}
