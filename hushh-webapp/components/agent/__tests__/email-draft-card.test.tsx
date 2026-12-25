@@ -1465,6 +1465,23 @@ describe("EmailDraftCard", () => {
     expect(EmailDeliveryService.scheduleSend).toHaveBeenCalledTimes(1);
   });
 
+  it("finds the schedule another device made first, however late, and cancels that one", async () => {
+    vi.mocked(EmailDeliveryService.scheduleSend).mockReset().mockRejectedValueOnce(new TypeError("network"));
+    vi.mocked(EmailDeliveryService.sendStatus).mockRejectedValueOnce(new TypeError("network"));
+    await scheduleOne();
+    const check = await screen.findByRole("button", { name: "Check again" });
+    vi.mocked(EmailDeliveryService.sendStatus).mockResolvedValue({ actionId: "first-device", state: "scheduled" });
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 121_000);
+    await act(async () => { fireEvent.click(check); });
+    later.mockRestore();
+    expect(await screen.findByTestId("one-email-draft-scheduled-card")).toBeInTheDocument();
+    expect(screen.queryByTestId("one-email-draft-schedule-confirm")).toBeNull();
+    expect(EmailDeliveryService.scheduleSend).toHaveBeenCalledTimes(1);
+    vi.mocked(EmailDeliveryService.cancelScheduledSend).mockReset().mockRejectedValue(new Error("stop here"));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /cancel/i })); });
+    expect(vi.mocked(EmailDeliveryService.cancelScheduledSend).mock.calls[0]![0].actionId).toBe("first-device");
+  });
+
   it("lets the person try again at once when the server refused the schedule", async () => {
     const finish = vi.fn();
     vi.mocked(EmailDeliveryService.scheduleSend).mockReset().mockRejectedValueOnce(new EmailDeliveryError("Choose a valid time.", 422));

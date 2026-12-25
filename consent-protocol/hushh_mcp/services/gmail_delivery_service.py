@@ -98,12 +98,19 @@ _SCHEDULED_LIST_MAX = 25
 _SCHEDULE_CANCELLED_KEY_MARK = ":cancelled:"
 _IMMEDIATE_SEND_SETTLEMENT_GRACE = timedelta(minutes=5)
 
-_OWNER_SEND_ACTION_SELECT = """
+# On the row of a request that asked for a schedule already stored: that schedule's id.
+_SAME_SCHEDULE_PREFIX = "same_schedule:"
+
+_OWNER_SEND_ACTION_SELECT = f"""
     SELECT action_id, state, created_at, sent_at, gmail_message_id,
            gmail_thread_id, safe_error_code
     FROM gmail_owner_send_actions
-    WHERE action_id = $1 AND user_id = $2
-"""
+    WHERE user_id = $2 AND action_id = COALESCE((
+        SELECT split_part(safe_error_code, ':', 2) FROM gmail_owner_send_actions
+        WHERE action_id = $1 AND user_id = $2
+          AND starts_with(safe_error_code, '{_SAME_SCHEDULE_PREFIX}')
+    ), $1)
+"""  # noqa: S608 - a constant, never input
 
 
 def _utcnow() -> datetime:
@@ -1823,6 +1830,7 @@ class GmailDeliveryService:
                 )
             )
         )
+        asked_id = action_id
         action_id = action_id or str(uuid.uuid4())
         try:
             payload_sealed = self.seal_schedule_payload(
@@ -1916,8 +1924,26 @@ class GmailDeliveryService:
                         "This confirmation key belongs to a different draft.",
                         status_code=409,
                     )
+                stored_id = _text(row.get("action_id"))
+                if asked_id and asked_id != stored_id:
+                    # Its answer may be lost too. This lets its own id find the stored schedule.
+                    await conn.execute(
+                        """
+                        INSERT INTO gmail_owner_send_actions (
+                            action_id, user_id, envelope_hmac, idempotency_hmac,
+                            recipient_count, state, expires_at, safe_error_code
+                        ) VALUES ($1, $2, $3, $4, $5, 'cancelled', NOW(), $6)
+                        ON CONFLICT DO NOTHING
+                        """,
+                        asked_id,
+                        user_id,
+                        envelope_hmac,
+                        f"{_SAME_SCHEDULE_PREFIX}{asked_id}",
+                        draft.recipient_count,
+                        f"{_SAME_SCHEDULE_PREFIX}{stored_id}",
+                    )
                 return {
-                    "action_id": _text(row.get("action_id")),
+                    "action_id": stored_id,
                     "state": _text(row.get("state")),
                     "send_at": row.get("send_at"),
                     "created": False,

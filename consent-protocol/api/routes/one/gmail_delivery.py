@@ -740,10 +740,13 @@ def _send_action_status_payload(
         raise HTTPException(status_code=503, detail={"code": "GMAIL_DELIVERY_UNAVAILABLE"})
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Pragma"] = "no-cache"
+    stored_id = str(row.get("action_id") or action_id)
     return {
         "action_id": action_id,
         "state": state,
         "outcome_unknown": state == "outcome_unknown",
+        # Another device had already scheduled the same email.
+        **({"stored_action_id": stored_id} if stored_id != action_id else {}),
     }
 
 

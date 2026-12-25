@@ -700,10 +700,11 @@ function EmailDraftCardView({
   /** Asks the server whether an unanswered schedule request was stored. Null when that is not known either. */
   const findSchedule = async (auth: DeliveryAuth, asked: AskedSchedule): Promise<boolean | null> => {
     try {
-      const { state } = await EmailDeliveryService.sendStatus({ ...auth, actionId: asked.actionId });
+      // The ID can be another one, when the same email was already scheduled on another device.
+      const { state, actionId } = await EmailDeliveryService.sendStatus({ ...auth, actionId: asked.actionId });
       if (["failed", "expired", "cancelled"].includes(state)) return false;
       if (!["scheduled", "sending", "sent"].includes(state)) return null;
-      setScheduledSummary(asked);
+      setScheduledSummary({ ...asked, actionId });
       setScheduledStatus(state === "sent" ? "sent" : "scheduled");
       return true;
     } catch (cause) {

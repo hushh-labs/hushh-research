@@ -612,7 +612,7 @@ export class EmailDeliveryService {
         "EMAIL_ACTION_OUTCOME_UNKNOWN",
       );
     }
-    return { actionId: input.actionId, state: state as EmailSendStatus["state"] };
+    return { actionId: stringValue(record, "stored_action_id") || input.actionId, state: state as EmailSendStatus["state"] };
   }
 
   static async saveGmailDraft(input: EmailDeliveryAuth & {
