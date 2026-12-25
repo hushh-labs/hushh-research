@@ -24,6 +24,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
@@ -439,7 +440,7 @@ class BackendDecision(unittest.TestCase):
         self.assertEqual(api.call_count, 4)
         self.assertEqual(stats, cb.QueueStats(0, 0, 3))
 
-    def plan(self, get, **overrides):
+    def plan(self, get, *, inventory=None, **overrides):
         # Select real frontend, backend (without DB) and Android lanes including the matrix.
         outputs = preflight(frontend="true", backend="true", database="false", android="true")
         with tempfile.TemporaryDirectory() as tmp:
@@ -462,12 +463,42 @@ class BackendDecision(unittest.TestCase):
             with (
                 patch.dict(os.environ, env, clear=True),
                 patch.object(cb, "gcloud_token", return_value=""),
-                patch.object(cb.CloudBuildApi, "ongoing", return_value=0),
+                patch.object(cb.CloudBuildApi, "_call", return_value=inventory or {}) as cloud,
                 patch.object(cb, "github_get", side_effect=get),
                 redirect_stdout(io.StringIO()) as log,
             ):
                 self.assertEqual(cb.cmd_plan(None), 0)
+            if inventory is not None:
+                query = urllib.parse.urlsplit(cloud.call_args.args[1]).query
+                filters = urllib.parse.parse_qs(query)["filter"][0].split(" OR ")
+                self.assertCountEqual(
+                    filters, ['status="PENDING"', 'status="QUEUED"', 'status="WORKING"']
+                )
             return output.read_text().strip(), log.getvalue().strip()
+
+    def test_primary_admits_the_whole_matrix_or_keeps_it_on_github(self):
+        for cap in (24, 30, 96):
+            policy = replace(POLICY, max_ongoing_builds=cap)
+            for extra, expected in ((0, "cloudbuild"), (1, "github")):
+                with (
+                    self.subTest(cap=cap, extra=extra),
+                    patch.object(cb, "load_policy", return_value=policy),
+                ):
+                    # The fixture selects 11 lanes after expanding shards.
+                    builds = [{"status": "WORKING"}] * (cap - 11)
+                    if extra:
+                        builds.append({"status": "PENDING"})
+                    output, _ = self.plan(
+                        None, inventory={"builds": builds}, CI_COMPUTE_BACKEND="cloudbuild"
+                    )
+                    self.assertEqual(output, f"compute={expected}")
+
+    def test_primary_rejects_incomplete_active_inventory(self):
+        for page in ({"builds": [], "nextPageToken": "more"}, {"builds": {}}):
+            with self.subTest(page=page):
+                output, log = self.plan(None, inventory=page, CI_COMPUTE_BACKEND="cloudbuild")
+                self.assertEqual(output, "compute=github")
+                self.assertIn("inventory unavailable", log)
 
     def test_auto_predicts_saturation_before_any_job_queues(self):
         def get(path, token):
