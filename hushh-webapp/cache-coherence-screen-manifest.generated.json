@@ -16,8 +16,8 @@
     "surface_map_count": 183,
     "class_counts": {
       "public/auth-split": 1,
-      "redirect/alias": 59,
-      "vault-backed": 70,
+      "redirect/alias": 60,
+      "vault-backed": 69,
       "hidden flow": 25,
       "auth/pre-vault": 7,
       "RIA/provider": 8,
@@ -4191,26 +4191,23 @@
     {
       "route": "/one/pkm/recent",
       "page_file": "app/one/pkm/recent/page.tsx",
-      "route_contract_mode": "standard",
-      "screen_class": "vault-backed",
-      "cache_policy": "memory-only",
+      "route_contract_mode": "redirect",
+      "screen_class": "redirect/alias",
+      "cache_policy": "none",
       "cache_keys": [],
       "resource_classes": [
         "unknown"
       ],
       "sensitivity_class": "app-metadata",
-      "ttl_class": "CACHE_TTL.MEDIUM",
-      "warm_source": "Route-local resource loader",
-      "refresh_trigger": "pkm-domain-changed subscription seeded by the PKM invalidation epoch (forces a fresh read after a write on another route); explicit user refresh may force",
-      "mutation_invalidator": "CacheSyncService PKM/portfolio/write-through hooks",
+      "ttl_class": "none",
+      "warm_source": "none",
+      "refresh_trigger": "none",
+      "mutation_invalidator": "none",
       "best_available_ux_path": [
-        "fresh memory",
-        "cold loader"
+        "static render"
       ],
       "readiness_kpis": [
-        "route_readiness_completed",
-        "cache_resource_resolved",
-        "route_refresh_completed"
+        "route_readiness_completed"
       ],
       "realtime_policy": "not realtime",
       "reviewer_fixture": "/login?redirect=%2Fone%2Fpkm%2Frecent",
@@ -4229,9 +4226,7 @@
         "sse_or_streaming": false,
         "native_beacon": false
       },
-      "findings": [
-        "no local cache primitive detected in page/contract source"
-      ]
+      "findings": []
     },
     {
       "route": "/one/profile",
@@ -8244,5 +8239,5 @@
       ]
     }
   ],
-  "content_sha256": "5656401d7acacf816614f7dd32b3c43e2305cbac95b7a9c0822cb91afb469180"
+  "content_sha256": "186b6ecc2ceb232879745e1fa9e9f0307dbb205a6e8d82d6655b044a2aec142f"
 }

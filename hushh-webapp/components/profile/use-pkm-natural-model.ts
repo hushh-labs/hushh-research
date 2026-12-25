@@ -101,9 +101,6 @@ const EMPTY_DOMAIN_DETAIL: DomainDetailState = {
   error: false,
 };
 
-/** The Recently learned route lists this many; the home shows one row into it. */
-const RECENT_MEMORIES_LIMIT = 50;
-
 // Capture operations are intentionally process-local. They retain only an
 // owner/operation identity, never source text, keys, or decrypted values. A
 // module-level registry prevents a route remount from dispatching the same
@@ -146,7 +143,7 @@ function describeUnresolvedCapture(
 
 export type PkmNaturalModelOptions = {
   refreshToken?: number;
-  view?: "home" | "recent" | "location" | "location-detail";
+  view?: "home" | "location" | "location-detail";
   locationMemoryId?: string | null;
 };
 
@@ -472,7 +469,7 @@ export function usePkmNaturalModel({
     setSelectedDomainKey,
   ]);
   useBackLayer(
-    view === "recent" ? ROUTES.PKM_RECENT : ROUTES.PKM,
+    ROUTES.PKM,
     locationView || !isVaultUnlocked || !applicationOwnerId
       ? 0
       : (localDomainKey ? 1 : 0) +
@@ -962,7 +959,7 @@ export function usePkmNaturalModel({
   // Only ever browse cards whose domain a consumer is allowed to see. This is a
   // second guard behind buildPkmMemorySnapshot: reserved domains (runtime
   // secrets, KYC) and domains a backend marks not consumer-visible must never
-  // reach Recently learned, categories, search, or a detail view.
+  // reach categories, search, or a detail view.
   const browsableCards = useMemo(() => {
     const allowed = new Set(visibleMetadataDomains.map((domain) => domain.key));
     return memoryCards.filter((card) => allowed.has(card.domain));
@@ -1320,7 +1317,7 @@ export function usePkmNaturalModel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCard?.id, memoryReadSession]);
 
-  // A memory opened straight from search or "Recently learned" has no selected
+  // A memory opened straight from search has no selected
   // category, so its domain manifest — the source of the per-scope share bundle
   // and the manifest version the backend checks — is loaded here on demand.
   useEffect(() => {
@@ -2079,7 +2076,6 @@ export function usePkmNaturalModel({
           .includes(trimmedQuery.toLowerCase()),
       )
     : categories;
-  const recentMemories = browsableCards.slice(0, RECENT_MEMORIES_LIMIT);
 
   function openMemory(card: PkmMemoryCard) {
     if (card.domain === "location") {
@@ -2237,7 +2233,6 @@ export function usePkmNaturalModel({
     trimmedQuery,
     searchResults,
     matchedCategories,
-    recentMemories,
     openMemory,
     canOpen,
     signedIn,
