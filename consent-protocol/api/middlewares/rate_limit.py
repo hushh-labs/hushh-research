@@ -350,13 +350,16 @@ class RateLimits:
     PWM_WRITE = "30/minute"  # noqa: S105 - owner PUT/DELETE own PWM
     PWM_READ = "60/minute"  # noqa: S105 - owner GET own PWM
 
-    # Calendar display reads (Insights, meeting files, follow-ups). One person opening
-    # pages and meetings stays far below these; a client stuck in a loop does not, and
-    # would otherwise spend that person's Google quota. A meeting can read a dozen
-    # details, so those two buckets are the widest.
+    # Calendar, per signed-in person. Display reads (pages, meeting files, follow-ups) and
+    # time checks are generous: one screen asks several things at once, and a meeting can
+    # read a dozen details, so those are widest. Changes are tighter: each is a person
+    # pressing a button. A client stuck in a loop is stopped before it spends that
+    # person's Google quota.
     CALENDAR_READ = "120/minute"  # noqa: S105
+    CALENDAR_CHECK = "120/minute"  # noqa: S105
     CALENDAR_DETAIL_READ = "240/minute"  # noqa: S105
     CALENDAR_BRIEF = "30/minute"  # noqa: S105
+    CALENDAR_WRITE = "30/minute"  # noqa: S105
 
     # Global fallback per IP
     GLOBAL_PER_IP = "100/minute"  # noqa: S105
@@ -381,17 +384,17 @@ CALENDAR_RATE_LIMITED = {
 }
 
 
-def person_read_budget(
-    scope: str, limit_value: str, identify: Callable[..., Any]
-) -> Callable[..., Any]:
-    """A per-person ceiling on a display read, as a route dependency.
+def person_budget(scope: str, limit_value: str, identify: Callable[..., Any]) -> Callable[..., Any]:
+    """A per-person ceiling on a Calendar route, as a route dependency.
 
-    ``identify`` is the route's own sign-in dependency, so the count is kept against
-    the verified person (never an unverified token or a shared proxy address) and the
+    ``identify`` is the route's own sign-in dependency (FastAPI resolves it once per
+    request), so the count is kept against the verified person (never an unverified
+    token or a shared proxy address), a refused sign-in spends nothing, and the
     handler's signature stays as it is.
     """
 
-    async def spend(user_id: str = Depends(identify)) -> None:
+    async def spend(person: Any = Depends(identify)) -> None:
+        user_id = person.get("user_id") if isinstance(person, dict) else person
         if not consume_shared_rate_limit_budget(
             limit_value=limit_value, scope=scope, key=f"user:{user_id}"
         ):

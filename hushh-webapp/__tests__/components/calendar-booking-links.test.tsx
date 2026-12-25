@@ -254,7 +254,7 @@ it("creates without copying, then shares the centered link with desktop apps and
   expect((within(dialog).getByRole("radio", { name: "30 min" }) as HTMLInputElement).checked).toBe(true);
   expect((within(dialog).getByRole("radio", { name: "Google Meet" }) as HTMLInputElement).checked).toBe(true);
   expect(within(dialog).getAllByRole("radio").map((radio) => radio.getAttribute("value"))).toEqual(
-    ["15", "30", "45", "60", "google_meet", "phone", "in_person"],
+    ["15", "30", "45", "60", "90", "120", "150", "180", "google_meet", "phone", "in_person"],
   );
   expect(within(dialog).queryByText(/Destination Account|Check conflicts on|Advanced Settings/)).toBeNull();
   // The title follows the duration until the owner types one of their own.

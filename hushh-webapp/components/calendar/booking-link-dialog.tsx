@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
-  LINK_DURATIONS, LINK_PLACES, copyWhenReady, defaultLinkTitle, linkAddress, linkSummary,
+  LINK_DURATIONS, LINK_PLACES, copyWhenReady, defaultLinkTitle, durationLabel, linkAddress, linkSummary,
   type LinkDuration, type LinkFields, type LinkPlaceKind,
 } from "@/lib/calendar/calendar-booking-link-model";
 import type { Link } from "@/lib/services/calendar-booking-links";
@@ -112,8 +112,8 @@ function LinkReady({ link, startSharing, onClose, manage, manageCount }: {
       </button>}
     </div>}
     {sharing && shareFailed && <p className={styles.error} role="alert">Choose a share app above or copy the link.</p>}
-    {manage ? <Manage count={manageCount}>{manage}</Manage> : null}
     <div className={styles.actions}><Button type="button" variant="ghost" onClick={onClose}>Done</Button></div>
+    {manage ? <Manage count={manageCount}>{manage}</Manage> : null}
   </div>;
 }
 
@@ -148,9 +148,9 @@ export function BookingLinkDialog({
           <Input id={`${ids}-title`} autoFocus maxLength={120} value={title} disabled={busy} onChange={event => setTyped(event.target.value)} />
         </label>
         <fieldset className={styles.field} disabled={busy}><legend>Duration</legend>
-          <div className={styles.choices} data-count={LINK_DURATIONS.length}>
+          <div className={`${styles.choices} ${styles.scrolling}`} data-swipe-views-horizontal-scroll>
             {LINK_DURATIONS.map(minutes => <label key={minutes} className={styles.choice}>
-              <input type="radio" name={`${ids}-duration`} value={minutes} checked={duration === minutes} onChange={() => setDuration(minutes)} /><span>{minutes} min</span>
+              <input type="radio" name={`${ids}-duration`} value={minutes} checked={duration === minutes} onChange={() => setDuration(minutes)} /><span>{durationLabel(minutes)}</span>
             </label>)}
           </div>
         </fieldset>
