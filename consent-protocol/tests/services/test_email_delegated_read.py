@@ -84,7 +84,7 @@ async def _run(
     reader, gene, require_access=None, timezone_name="UTC", message="find my invoices", **kwargs
 ):
     return await run_delegated_mail_read(
-        gmail=SimpleNamespace(assert_read_ready=AsyncMock()),
+        gmail=kwargs.pop("gmail", None) or SimpleNamespace(assert_read_ready=AsyncMock()),
         user_id="owner",
         consent_token="synthetic",  # noqa: S106 - synthetic test authority
         conversation_id="original-one-thread",
@@ -1621,6 +1621,42 @@ async def test_a_brief_with_nothing_saved_reads_the_window_live(asked, since):
 
     await _run(reader, gene, receipt_reads=True, message="What needs my attention?")
     assert reader.calls[0][1]["query"] == f"-category:promotions -category:social after:{since}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("plan", "saved"),
+    [
+        ({"operation": "mail_brief"}, True),
+        ({"operation": "mail_brief", "query": "after:2026/09/25"}, True),
+        ({"operation": "mail_brief", "query": "from:dana after:2026/09/25"}, False),
+        ({"operation": "mail_brief", "query": "after:2026/09/25 before:2026/09/26"}, False),
+        ({"operation": "list_needs_reply"}, True),
+        ({"operation": "list_needs_reply", "query": "from:dana"}, False),
+        ({"operation": "list_needs_reply", "ordinal": 2}, False),
+        ({"operation": "list_needs_reply", "target_origin": "offered"}, False),
+        ({"operation": "list_followups", "query": "from:dana"}, False),
+        ({"operation": "mail_brief", "mailbox": "sent"}, False),
+    ],
+)
+async def test_saved_findings_never_answer_a_narrower_question(plan, saved):
+    reader, asked = _analysis_reader(), []
+
+    async def gene(**kwargs):
+        return plan if kwargs["gene_id"] == "agent_email_read_planner" else {"findings": []}
+
+    async def saved_mailboxes(**kwargs):
+        asked.append(kwargs)
+
+    gmail = SimpleNamespace(assert_read_ready=AsyncMock(), saved_mailboxes=saved_mailboxes)
+    result = await _run(reader, gene, receipt_reads=True, message="Anything?", gmail=gmail)
+    assert bool(asked) is saved
+    if plan["operation"] == "list_needs_reply" and not saved:
+        assert result["structured"]["status"] == "invalid_argument" and not reader.calls
+    if plan["operation"] == "mail_brief" and not saved:
+        query = reader.calls[0][1]["query"]
+        assert ("from:dana" in query) == ("from:dana" in plan.get("query", ""))
+        assert ("before:" in query) == ("before:" in plan.get("query", ""))
 
 
 @pytest.mark.asyncio

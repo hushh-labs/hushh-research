@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -73,12 +74,19 @@ def tracked(message, quote, settled=False):
     return {"connection": "login-1", "source": sid(message), "quote": quote, "settled": settled}
 
 
-def brief(boxes, choices=NONE, scope="brief", since=None):
+def brief(boxes, choices=NONE, scope="brief", since=None, now=NOW, limit=None):
     sent = owner_choices(json.dumps(choices)) if choices is not None else None
     if choices is not None:
         assert sent is not None
     return saved_brief(
-        boxes, scope=scope, choices=sent, since=since, owner_user_id=OWNER, key=KEY, now=NOW
+        boxes,
+        scope=scope,
+        choices=sent,
+        since=since,
+        limit=limit,
+        owner_user_id=OWNER,
+        key=KEY,
+        now=now,
     )
 
 
@@ -128,6 +136,50 @@ def test_followups_show_who_acts():
     answer = brief([box()], choices, scope="followups")
     needs, waiting = answer.text.split("**Waiting on others**")
     assert "Reply" in needs and "File" in waiting and "Draft reply" not in waiting
+
+
+def test_a_brief_for_today_leaves_out_what_came_before():
+    today = NOW.date()
+    old, new = card("m1", "Pick a date"), card("m2", "Sign it")
+    new["evidence"][0]["on"] = "2026-12-24"
+    answer = brief([box([old, new])], since=today)
+    assert answer.text.startswith("1 thing needs you.")
+    assert "Sign it" in answer.text and "Pick a date" not in answer.text
+    assert "1 other thing still needs you in [Mail]" in answer.text
+    none = brief([box([old])], since=today)
+    assert none.text.startswith("Nothing in your mail from today needs you.")
+    assert "Pick a date" not in none.text and none.message_ids == []
+
+
+@pytest.mark.parametrize(
+    ("zone", "at", "today"),
+    [
+        ("Asia/Kolkata", "2026-12-23T22:30:00+00:00", True),
+        ("America/Los_Angeles", "2026-12-24T04:00:00+00:00", False),
+    ],
+)
+def test_today_is_the_owners_day(zone, at, today):
+    now = datetime(2026, 12, 24, 9, tzinfo=ZoneInfo(zone))
+    item = card("m1", "Sign it")
+    item["evidence"][0].update(on=at[:10], at=at)
+    assert ("Sign it" in brief([box([item])], since=now.date(), now=now).text) is today
+
+
+def test_a_brief_lists_as_many_as_asked():
+    text = brief([box([card(f"m{n}", f"Thing {n}") for n in range(5)])], limit=3).text
+    assert text.count("#one-mail-read-") == 3 and "2 more in [Mail]" in text
+
+
+def test_a_follow_up_does_not_bring_an_older_card_into_the_brief_for_today():
+    old = card("m1", "Sign it", quote="sign it")
+    choices = {
+        **NONE,
+        "tracked": [tracked("m1", "sign it")],
+        "followups": [followup("m1", "Sign it", quote="sign it"), followup("m9", "Undated")],
+    }
+    text = brief([box([old])], choices, since=NOW.date()).text
+    assert "Sign it" not in text and "Undated" not in text
+    assert "2 other things still need you" in text
 
 
 def test_missing_choices_are_said_and_never_read_as_none():

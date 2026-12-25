@@ -913,13 +913,28 @@ def _partial_read_result(
     )
 
 
+_WINDOW = re.compile(r"\b(?:after|before|newer|older|newer_than|older_than):", re.I)
+
+
 def _brief_start(plan: MailReadPlan) -> date | None:
-    """The first day a brief was asked for, when the person named one."""
-    found = re.search(r"\bafter:(\d{4})[/-](\d{1,2})[/-](\d{1,2})", plan.query)
+    """The first day a brief was asked for, when that is all the person named."""
+    found = re.fullmatch(r"after:(\d{4})[/-](\d{1,2})[/-](\d{1,2})", plan.query.strip())
     try:
         return date(*map(int, found.groups())) if found else None
     except ValueError:
         return None
+
+
+def _saved_covers(plan: MailReadPlan) -> bool:
+    """Saved findings know one thing to filter by: the day a brief starts. They must not answer a
+    narrower question with the whole list."""
+    if plan.ordinal or plan.target_origin == "offered" or plan.categories or plan.also_find:
+        return False
+    if plan.mailbox == "sent":
+        return False
+    if plan.operation == "mail_brief" and _brief_start(plan):
+        return True
+    return not plan.query.strip()
 
 
 async def _saved_answer(
@@ -943,7 +958,7 @@ async def _saved_answer(
         "list_needs_reply": "needs_you",
         "list_followups": "followups",
     }
-    if plan.operation not in scopes or not callable(read_saved):
+    if plan.operation not in scopes or not callable(read_saved) or not _saved_covers(plan):
         return None
     since = _brief_start(plan)
     asked = (
@@ -969,6 +984,7 @@ async def _saved_answer(
         scope=scopes[plan.operation],
         choices=owner_choices(mail_choices),
         since=since,
+        limit=plan.limit,
         owner_user_id=user_id,
         key=key,
         now=now,
@@ -1133,13 +1149,17 @@ async def run_delegated_mail_read(
                     "ok",
                 )
             if plan.operation == "mail_brief":
+                asked = "" if _brief_start(plan) else plan.query.strip()
                 since = _brief_start(plan) or now.date() - timedelta(days=7)
+                terms = ["-category:promotions -category:social", asked]
+                if not _WINDOW.search(asked):
+                    terms.append(f"after:{since:%Y/%m/%d}")
                 plan = plan.model_copy(
                     update={
                         "operation": "analyze_mail",
                         "categories": list(ANALYSIS_CATEGORIES),
                         "limit": 25,
-                        "query": f"-category:promotions -category:social after:{since:%Y/%m/%d}",
+                        "query": " ".join(filter(None, terms)),
                     }
                 )
             operation: str = plan.operation

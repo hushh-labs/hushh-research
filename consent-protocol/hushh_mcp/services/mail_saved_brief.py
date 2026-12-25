@@ -93,6 +93,8 @@ class _Row:
     person: Any
     detail: Any
     due: date | None
+    # The day its newest email came. A follow-up knows it only from a card or an update.
+    on: date
     reply: bool = False
 
 
@@ -106,6 +108,17 @@ def _day(value: Any) -> date | None:
         return date.fromisoformat(str(value or "")[:10])
     except ValueError:
         return None
+
+
+def _came(card: dict[str, Any], now: datetime) -> date | None:
+    """The owner's day its newest email came. A saved `on` is a UTC day, so the time wins."""
+    days: list[date | None] = []
+    for proof in card.get("evidence") or ():
+        try:
+            days.append(datetime.fromisoformat(str(proof["at"])).astimezone(now.tzinfo).date())
+        except (KeyError, ValueError):
+            days.append(_day(proof.get("on")))
+    return max(filter(None, days), default=_day(card.get("on")))
 
 
 def _day_label(day: date, today: date) -> str:
@@ -132,18 +145,28 @@ def _followup_asks(item: OpenFollowup) -> set[tuple[str, str, str]]:
 
 
 def _rows(
-    boxes: dict[str, SavedMailbox], choices: OwnerChoices, today: date, since: date | None
+    boxes: dict[str, SavedMailbox], choices: OwnerChoices, now: datetime
 ) -> tuple[list[_Row], list[_Row], list[_Row]]:
     """What needs the owner, what waits on somebody else, and what is only news."""
+    today = now.date()
+    came: dict[tuple[str, str], date] = {}
+    for box in boxes.values():
+        for card in (*box.picture["attention"], *box.picture["updates"]):
+            if day := _came(card, now):
+                for proof in ({"source_id": _source(card)}, *(card.get("evidence") or ())):
+                    mail = (box.connection, str(proof.get("source_id")))
+                    came[mail] = max(day, came.get(mail, day))
 
     def row(box: SavedMailbox, card: dict[str, Any], detail: str, reply: bool = False) -> _Row:
+        on = _came(card, now) or today
         due = _day((card.get("due") or {}).get("date"))
         person, title = card.get("person"), card.get("title")
-        return _Row(box, _source(card), title, person, card.get(detail), due, reply)
+        return _Row(box, _source(card), title, person, card.get(detail), due, on, reply)
 
     def followup(item: OpenFollowup) -> _Row:
         box = boxes[item.connection]
-        return _Row(box, item.source, item.title, item.person, "", _day(item.due), item.owed)
+        on = came.get((item.connection, item.source), date.min)
+        return _Row(box, item.source, item.title, item.person, "", _day(item.due), on, item.owed)
 
     hidden = {(item.connection, item.item, item.stamp) for item in choices.hidden}
     followed = {(item.connection, item.source) for item in choices.followed}
@@ -188,11 +211,7 @@ def _rows(
         for box, card, asks in cards
         if not owner_acts(card) and not (asks and asks <= tracked)
     ]
-    news = [
-        row(box, card, "line")
-        for box, card in shown("updates")
-        if since is None or (_day(card.get("on")) or today) >= since
-    ]
+    news = [row(box, card, "line") for box, card in shown("updates")]
     return needs, waiting, news
 
 
@@ -235,6 +254,7 @@ def saved_brief(
     scope: Scope,
     choices: OwnerChoices | None,
     since: date | None,
+    limit: int | None = None,
     owner_user_id: str,
     key: bytes,
     now: datetime,
@@ -246,23 +266,30 @@ def saved_brief(
     needs, waiting, news = _rows(
         {box.connection: box for box in boxes if box.picture},
         choices or OwnerChoices(hidden=[], followed=[], tracked=[], followups=[]),
-        today,
-        since,
+        now,
     )
+    owed = len(needs)
+    if since:
+        needs, waiting, news = (
+            [row for row in rows if row.on >= since] for rows in (needs, waiting, news)
+        )
     notes, complete = _notes(boxes, choices, now)
     if needs:
         lead = f"{_count(len(needs), 'thing needs', 'things need')} you."
+    elif owed and complete:
+        when = f"since {_day_label(since, today)}" if since and since != today else "from today"
+        lead = f"Nothing in your mail {when} needs you."
     elif complete:
         lead = "Nothing in your mail needs you right now."
     else:
         lead = "Nothing needs you in the mail checked so far."
     sections = {
         "brief": [
-            ("Needs your attention", needs, 10),
+            ("Needs your attention", needs, min(limit or 10, 10)),
             ("Waiting on others", waiting, 3),
             ("Recent updates", news, 3),
         ],
-        "needs_you": [("Needs your attention", needs, 25)],
+        "needs_you": [("Needs your attention", needs, min(limit or 25, 25))],
         "followups": [("Needs your attention", needs, 25), ("Waiting on others", waiting, 25)],
     }[scope]
     parts = [lead]
@@ -292,6 +319,11 @@ def saved_brief(
             if more:
                 listed.append(f"\n{more} more in [Mail](/one/gmail).")
             parts.append("\n".join([f"**{title}**", *listed]))
+    if other := owed - len(needs):
+        parts.append(
+            f"{_count(other, 'other thing still needs', 'other things still need')} you"
+            " in [Mail](/one/gmail)."
+        )
     if notes:
         parts.append(" ".join(notes))
     return SavedAnswer("\n\n".join(parts), list(numbers), slots, complete)
