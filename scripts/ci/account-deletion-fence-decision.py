@@ -244,14 +244,17 @@ def eligible_for_dark_stage_503(
         "scope": "all",
         "drive_live_mode": "preserve",
         "promote_dark_train": "false",
-        "restoration_validation_run": "",
-        "restoration_activation_run_id": "",
-        "restoration_activation_attempt": "",
-        "emergency_source_ref": "",
     }
+    must_be_empty = (
+        "restoration_validation_run",
+        "restoration_activation_run_id",
+        "restoration_activation_attempt",
+        "emergency_source_ref",
+    )
     return (
         isinstance(inputs, dict)
         and required.items() <= inputs.items()
+        and all(inputs.get(key, "") == "" for key in must_be_empty)
         and dark_stage_503_digest(base_sha, target_sha)
         == REVIEWED_DARK_STAGE_503_SHA256
     )
