@@ -1174,3 +1174,111 @@ def test_uat_pass_ab_fixes_reload_cards_persona_jargon_and_multi_ticker_watch_pr
     )
     assert multi_chips[0] == "Set a price alert for META at $707.49"
     assert "$709.74" not in " ".join(multi_chips)
+
+
+def test_bug13_reload_deduplicates_same_ticker_stock_preview_keeping_verdict_card() -> None:
+    """When one turn calls both get_cached_stock_verdict and single-ticker get_market_quotes,
+    reloading history must restore exactly one stock_preview card per ticker (preferring the
+    richer verdict + watch-price card regardless of tool order)."""
+    from google.adk.events import Event
+    from google.adk.sessions import Session
+    from google.genai import types
+
+    from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+    from hushh_mcp.one_adk.history_descriptors import _safe_agent_history_metadata
+    from hushh_mcp.one_adk.history_projection import project_conversation_history
+
+    verdict_resp = {
+        "status": "ok",
+        "ticker": "AAPL",
+        "quote": {
+            "ticker": "AAPL",
+            "name": "Apple Inc.",
+            "price": 345.15,
+            "change_percent_today": 0.79,
+            "as_of": "2026-12-24 17:51",
+            "currency": "USD",
+        },
+        "screening": {"recommendation_bias": "BUY", "is_investable": True},
+        "preliminary_decision": {"stance": "BUY", "pullback_entry_price": 331.34},
+    }
+    single_quote_resp = {
+        "status": "ok",
+        "quotes": [
+            {
+                "ticker": "AAPL",
+                "name": "Apple Inc.",
+                "price": 345.15,
+                "change_percent_today": 0.79,
+                "as_of": "2026-12-24 17:51",
+                "currency": "USD",
+                "source": "Market Data",
+            }
+        ],
+    }
+
+    for order_idx, tool_pair in enumerate(
+        [
+            [
+                ("get_cached_stock_verdict", verdict_resp),
+                ("get_market_quotes", single_quote_resp),
+            ],
+            [
+                ("get_market_quotes", single_quote_resp),
+                ("get_cached_stock_verdict", verdict_resp),
+            ],
+        ]
+    ):
+        ev_user = Event(
+            id=f"u-{order_idx}",
+            invocation_id=f"inv-{order_idx}",
+            author="user",
+            content=types.Content(
+                role="user", parts=[types.Part(text="Should I buy or hold AAPL right now?")]
+            ),
+        )
+        ev_tools = Event(
+            id=f"t-{order_idx}",
+            invocation_id=f"inv-{order_idx}",
+            author="one",
+            content=types.Content(
+                role="model",
+                parts=[
+                    types.Part.from_function_response(name=name, response=resp)
+                    for name, resp in tool_pair
+                ],
+            ),
+        )
+        ev_answer = Event(
+            id=f"a-{order_idx}",
+            invocation_id=f"inv-{order_idx}",
+            author="one",
+            content=types.Content(
+                role="model", parts=[types.Part(text="My view: Buy AAPL near $331.34.")]
+            ),
+        )
+        sess = Session(
+            id=f"sess-dedupe-{order_idx}",
+            app_name="one",
+            user_id="u1",
+            events=[ev_user, ev_tools, ev_answer],
+        )
+        projected_sess = durable_external_read_projection(sess)
+        history = project_conversation_history(
+            projected_sess.events,
+            conversation_id=sess.id,
+            limit=20,
+            project_event=lambda ev: (
+                "".join(p.text for p in (ev.content.parts or []) if p.text) if ev.content else "",
+                _safe_agent_history_metadata(ev),
+            ),
+        )
+        assistant_msgs = [m for m in history["messages"] if m["role"] == "assistant"]
+        assert len(assistant_msgs) == 1
+        cards = assistant_msgs[0]["metadata"]["structuredExperiences"]
+        assert len(cards) == 1
+        create = cards[0]["content"]["message"]["createSurface"]
+        assert create["dataModel"]["ticker"] == "AAPL"
+        assert create["dataModel"]["stock"]["watchPrice"] == 331.34
+        card_comp = next(c for c in create["components"] if c.get("component") == "SurfaceCard")
+        assert "Buy" in card_comp["subtitle"]
