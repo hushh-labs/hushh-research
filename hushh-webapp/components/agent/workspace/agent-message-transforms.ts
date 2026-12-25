@@ -3,6 +3,7 @@ import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import type { AlwaysAllowCategory } from "@/lib/agent/approval-policy";
 import type { ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import type { ChatActionCard } from "@/lib/agent/chat-action-cards";
+import type { NextAction } from "@/lib/agent/follow-up-suggestions";
 import { legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import type { MeetingSelection } from "@/lib/services/calendar-insights-service";
 import type { AgentPkmCaptureStatus } from "@/lib/agent/agent-pkm-capture-runtime";
@@ -166,7 +167,7 @@ export type AgentMessage = {
   /** The server may still be executing this request. Never offer a blind replay. */
   stopUnconfirmed?: boolean;
   /** One's 2-3 next questions for this answer; in memory only, shown while it is latest. */
-  followUps?: string[];
+  followUps?: NextAction[];
   reaction?: AgentMessageReaction | null;
   /**
    * The information request this outcome chip or continuation answer belongs
@@ -1758,6 +1759,7 @@ export function storedMessageToAgentMessage(
       : {}),
     ...(message.metadata?.actionCards?.length ? { actionCards: message.metadata.actionCards } : {}),
     ...(message.metadata?.fileOffered ? { fileOffered: true as const } : {}),
+    ...(message.metadata?.nextActions?.length ? { followUps: message.metadata.nextActions } : {}),
     ...(message.metadata?.locationReplyFor ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
     ...(message.metadata?.locationConversationText ? { locationChatText: displayText } : {}),
     ...(message.metadata?.locationSettlement?.status
@@ -1980,6 +1982,7 @@ export function agentMessagesToStoredMessages(
       Boolean(message.locationChatProposal) ||
       Boolean(message.actionCards?.length) ||
       Boolean(message.fileOffered) ||
+      Boolean(message.followUps?.length) ||
       Boolean(message.locationChatText || message.locationReplyFor || message.locationSettlement) ||
       Boolean(message.attachments?.length) ||
       message.kind === "selection" ||
@@ -2007,6 +2010,7 @@ export function agentMessagesToStoredMessages(
             : {}),
           ...(message.actionCards?.length ? { actionCards: message.actionCards } : {}),
           ...(message.fileOffered ? { fileOffered: true as const } : {}),
+          ...(message.followUps?.length ? { nextActions: message.followUps } : {}),
           ...(message.locationChatText ? { locationConversationText: true } : {}),
           ...(message.locationReplyFor ? { locationReplyFor: message.locationReplyFor } : {}),
           ...(message.locationSettlement?.status ? { locationSettlement: message.locationSettlement } : {}),

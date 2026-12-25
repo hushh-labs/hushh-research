@@ -58,6 +58,7 @@ class _Trace:
     phase: str = "admission"
     attempts: int = 0
     outcome: str = "ok"
+    reason: str = "-"
     times: dict[str, int] = field(default_factory=dict)
 
     def elapsed(self) -> int:
@@ -75,6 +76,13 @@ def edge_phase(phase: str) -> None:
         if phase == "lease":
             trace.attempts += 1
             trace.outcome = "ok"
+
+
+def edge_refused(reason: str) -> None:
+    """Name the gateway's own refusal. "-" means the agent's own answer was relayed."""
+    trace = _current.get()
+    if trace is not None:
+        trace.reason = reason
 
 
 def edge_failure(exc: BaseException) -> None:
@@ -201,7 +209,7 @@ class EdgeRequestTiming:
                 else logger.info
             )
             log(
-                "sandbox_edge.request request_id=edge_%032x route=%s phase=%s outcome=%s status=%d attempts=%d elapsed_ms=%d milestones_ms=%s",
+                "sandbox_edge.request request_id=edge_%032x route=%s phase=%s outcome=%s status=%d attempts=%d elapsed_ms=%d milestones_ms=%s reason=%s",
                 request_id,
                 route,
                 trace.phase,
@@ -210,4 +218,5 @@ class EdgeRequestTiming:
                 trace.attempts,
                 trace.elapsed(),
                 trace.times,
+                trace.reason,
             )

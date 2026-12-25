@@ -16,7 +16,13 @@ vi.mock("next/navigation", () => ({ usePathname: () => state.pathname }));
 vi.mock("@/lib/agent/agent-runtime-context", () => ({
   useAgentRuntimeState: () => ({ hasVaultAccess: state.ready, onboardingActive: false }),
 }));
-vi.mock("@/lib/services/api-service", () => ({ ApiService: { getPersonalAgentStatus: state.status } }));
+vi.mock("@/lib/services/api-service", () => ({
+  ApiService: { getPersonalAgentStatus: state.status, prewarmOwnerPodChatAccess: async () => undefined },
+}));
+vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ isVaultUnlocked: state.ready }) }));
+vi.mock("@/components/agent/agent-chat-turn-notifier", () => ({ AgentChatTurnNotifier: () => null }));
+vi.mock("@/components/agent/agent-consent-continuation-notifier", () => ({ AgentConsentContinuationNotifier: () => null }));
+vi.mock("@/components/agent/agent-feed-attention-notifier", () => ({ AgentFeedAttentionNotifier: () => null }));
 vi.mock("@/lib/services/pre-vault-user-state-service", () => ({
   PreVaultUserStateService: { bootstrapState: state.bootstrap, isSetupResolved: (s: { setupCompleted: boolean }) => s.setupCompleted },
 }));
@@ -35,6 +41,7 @@ vi.mock("@/components/app-ui/release-notice-dialog", () => ({
   },
 }));
 
+import { AgentAppNotifiers } from "@/components/agent/agent-app-notifiers";
 import { AgentReleaseNotifier } from "@/components/agent/agent-release-notifier";
 import { completedPodNotice, publishPodUpdateObservation } from "@/lib/agent/pod-update-notice";
 import { currentManagedAppRelease } from "@/lib/agent/managed-app-release";
@@ -93,6 +100,37 @@ describe("Release notices", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Agent One is updated" }));
     await waitFor(() => expect(state.seen).toContain(`owner-a:${completedPodNotice(receipt)!.id}`));
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("keeps one announcement per visit when the person opens Chat and comes back", async () => {
+    state.status.mockResolvedValue(receipt);
+    state.pathname = "/one";
+    const view = render(<AgentAppNotifiers />);
+    fireEvent.click(await screen.findByRole("button", { name: "What’s new in One" }));
+    for (const pathname of ["/", "/one/calendar", "/", "/one"]) {
+      state.pathname = pathname;
+      view.rerender(<AgentAppNotifiers />);
+      publishPodUpdateObservation("owner-a", receipt);
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+      expect(screen.queryByRole("button")).toBeNull();
+    }
+    // The second announcement stays unread for the next visit.
+    expect(state.seen).toEqual(new Set([`owner-a:${currentManagedAppRelease()!.id}`]));
+  });
+
+  it("holds announcements while Chat is open and shows one after the person leaves", async () => {
+    state.status.mockResolvedValue(receipt);
+    const view = render(<AgentAppNotifiers />);
+    publishPodUpdateObservation("owner-a", receipt);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(state.seen.size).toBe(0);
+    expect(state.status).not.toHaveBeenCalled();
+
+    state.pathname = "/one";
+    view.rerender(<AgentAppNotifiers />);
+    await screen.findByRole("button", { name: "What’s new in One" });
+    expect(screen.getAllByRole("button")).toHaveLength(1);
   });
 
   it("shows existing owners once across sibling instances and refresh", async () => {

@@ -226,6 +226,8 @@ tests/services/test_connector_feature_admission.py
 tests/test_external_connector_oauth_routes.py
 tests/services/test_gmail_metadata_reader.py
 tests/services/test_mail_found_answer.py
+tests/services/test_mail_hard_intelligence.py
+tests/services/test_mail_saved_brief.py
 tests/services/test_gmail_chat_tools.py
 tests/test_gmail_skill_follow_up.py
 tests/services/test_email_delegated_read.py
@@ -234,6 +236,8 @@ tests/test_email_agent_a2a.py
 tests/test_adk_specialist_chat_services.py
 tests/test_one_external_read_boundary.py
 tests/test_one_external_read_projection.py
+tests/test_action_card_history.py
+tests/test_finance_uat_23_bug_sweep.py
 tests/test_one_guidance_parity_gate.py
 # Mail routing has one owner per request kind; named recipients resolve only from active connections.
 tests/test_one_mail_instruction.py
@@ -1187,6 +1191,8 @@ tests/test_pod_capability_wiring_is_closed_loop.py
 tests/test_pod_cold_resume_state.py
 tests/test_pod_commit_log.py
 tests/test_pod_history_checkpoint.py
+tests/test_pod_shared_log.py
+tests/test_mail_meeting_settlement.py
 tests/test_pod_completion_judge.py
 tests/test_pod_config.py
 tests/test_pod_connector_keypair_service.py
@@ -2003,3 +2009,21 @@ tests/services/test_omnichannel_notification_engine.py
 tests/services/test_one_inactivity_winback_service.py
 tests/services/test_omnichannel_push_e2e_local.py
 tests/services/test_omnichannel_push_postgres.py
+
+# Added or changed since the 26.12.10 cut and missing here, so CI never ran them.
+tests/agents/test_calendar_open_times.py
+tests/one_adk/test_tool_families_on_use.py
+tests/services/test_all_mail_reader.py
+tests/services/test_calendar_milestone2_regressions.py
+tests/services/test_calendar_spaced_openings.py
+tests/services/test_gmail_request_monitor_grant_postgres.py
+tests/test_calendar_people_portraits.py
+tests/test_calendar_read_budgets.py
+tests/test_first_principles_architecture_ratchets.py
+tests/test_message_save_beside_model.py
+tests/test_one_account_status.py
+tests/test_one_closing_line.py
+tests/test_one_prompt_budget.py
+tests/test_one_tool_next_steps.py
+tests/test_people_fuzzy_match_and_attendee_freebusy.py
+tests/test_wave6_nse_quotes_and_compound_location.py

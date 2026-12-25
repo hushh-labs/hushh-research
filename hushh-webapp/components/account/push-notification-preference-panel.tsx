@@ -6,14 +6,6 @@ import { SettingsRow } from "@/components/app-ui/settings-ui";
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
 import { IosPwaPushInstallSheet } from "@/components/feed/ios-pwa-push-install-sheet";
 import { PROFILE_ICONS } from "@/components/icons/profile-icons";
-import {
-  Combobox,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxList,
-} from "@/components/ui/combobox";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/hooks/use-auth";
 import {
@@ -27,6 +19,10 @@ import {
 } from "@/lib/services/push-notification-preference-service";
 import { Button } from "@hushh/morphy/ui/button";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
+import {
+  MorphyCombobox,
+  type MorphyComboboxOption,
+} from "@hushh/morphy/ui/searchable-combobox";
 
 const DEFAULT_LOCAL_PREF: PushNotificationPreference = {
   messagesAndRequestsEnabled: true,
@@ -58,13 +54,70 @@ function formatPlatformList(platforms: string[]): string {
   return labels.join(", ");
 }
 
-export function PushNotificationPreferencePanel() {
+const EXTRA_TIME_ZONE_KEYWORDS: Record<string, string> = {
+  "America/Los_Angeles": "US Pacific PST PDT San Francisco Seattle",
+  "America/Denver": "US Mountain MST MDT",
+  "America/Chicago": "US Central CST CDT Austin Dallas",
+  "America/New_York": "US Eastern EST EDT Boston Miami",
+  "Europe/London": "UK GMT BST Britain",
+  "Europe/Berlin": "CET CEST Germany Paris",
+  "Asia/Dubai": "UAE GST Gulf",
+  "Asia/Kolkata": "IST Mumbai Delhi Bengaluru Bangalore Hyderabad Chennai",
+  "Asia/Singapore": "SGT",
+  "Asia/Tokyo": "JST Japan",
+  "Australia/Sydney": "AEST AEDT",
+};
+
+function timeZoneKeywords(value: string, label: string): string {
+  const spaced = `${value} ${label}`.replace(/[_/\-()]+/g, " ");
+  const extra = EXTRA_TIME_ZONE_KEYWORDS[value] ?? "";
+  return `${spaced} ${extra}`.trim();
+}
+
+function buildSearchableTimeZoneOptions(
+  currentTimeZone: string | null,
+): MorphyComboboxOption[] {
+  const base: MorphyComboboxOption[] = buildTimeZoneOptions(currentTimeZone).map(
+    (item) => ({
+      value: item.value,
+      label: item.label,
+      keywords: timeZoneKeywords(item.value, item.label),
+    }),
+  );
+  const seen = new Set(base.map((item) => item.value));
+  try {
+    const supported =
+      typeof Intl !== "undefined" && typeof Intl.supportedValuesOf === "function"
+        ? Intl.supportedValuesOf("timeZone")
+        : [];
+    for (const zone of supported) {
+      if (!zone || seen.has(zone)) continue;
+      seen.add(zone);
+      const label = zone.replace(/_/g, " ");
+      base.push({
+        value: zone,
+        label,
+        keywords: timeZoneKeywords(zone, label),
+      });
+    }
+  } catch {
+    // Fall back to curated IANA options when Intl.supportedValuesOf is unavailable.
+  }
+  return base;
+}
+
+export interface PushNotificationPreferencePanelProps {
+  showDeviceStatusRow?: boolean;
+}
+
+export function PushNotificationPreferencePanel({
+  showDeviceStatusRow = true,
+}: PushNotificationPreferencePanelProps = {}) {
   const { userId } = useAuth();
   const { deliveryMode, retryPushRegistration, isRetryingPushRegistration } =
     useConsentNotificationState();
   const [pref, setPref] = useState<PushNotificationPreference | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [tzQuery, setTzQuery] = useState("");
   const mountedRef = useRef(true);
   const prefRef = useRef<PushNotificationPreference | null>(null);
   prefRef.current = pref;
@@ -149,17 +202,9 @@ export function PushNotificationPreferencePanel() {
 
   const activePref = pref ?? DEFAULT_LOCAL_PREF;
   const tzOptions = useMemo(
-    () => buildTimeZoneOptions(activePref.timeZone),
+    () => buildSearchableTimeZoneOptions(activePref.timeZone),
     [activePref.timeZone],
   );
-  const filteredTzOptions = useMemo(() => {
-    const q = tzQuery.trim().toLowerCase();
-    if (!q) return tzOptions;
-    return tzOptions.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) || item.value.toLowerCase().includes(q),
-    );
-  }, [tzOptions, tzQuery]);
   const selectedTzLabel = useMemo(
     () =>
       tzOptions.find((item) => item.value === activePref.timeZone)?.label ??
@@ -180,31 +225,33 @@ export function PushNotificationPreferencePanel() {
     <div data-testid="push-notification-preference-panel">
       <IosPwaPushInstallSheet userId={userId} className="mb-2" />
 
-      <SettingsRow
-        icon={isPushActive ? PROFILE_ICONS.bell : PROFILE_ICONS.bellOff}
-        iconTone="capability"
-        title="Device alerts"
-        description={statusSummary}
-        trailing={
-          <Button
-            type="button"
-            variant="none"
-            effect="fade"
-            size="sm"
-            className="h-9 min-h-9 rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 text-[12px] font-medium text-[color:var(--app-accent)]"
-            disabled={isRetryingPushRegistration}
-            onClick={() => void openNativeSettings()}
-          >
-            {isPushActive
-              ? Capacitor.isNativePlatform()
-                ? "OS settings"
-                : "Refresh"
-              : deliveryMode === "push_blocked"
-                ? "Open settings"
-                : "Turn on"}
-          </Button>
-        }
-      />
+      {showDeviceStatusRow ? (
+        <SettingsRow
+          icon={isPushActive ? PROFILE_ICONS.bell : PROFILE_ICONS.bellOff}
+          iconTone="capability"
+          title="Device alerts"
+          description={statusSummary}
+          trailing={
+            <Button
+              type="button"
+              variant="none"
+              effect="fade"
+              size="sm"
+              className="h-9 min-h-9 rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 text-[12px] font-medium text-[color:var(--app-accent)]"
+              disabled={isRetryingPushRegistration}
+              onClick={() => void openNativeSettings()}
+            >
+              {isPushActive
+                ? Capacitor.isNativePlatform()
+                  ? "OS settings"
+                  : "Refresh"
+                : deliveryMode === "push_blocked"
+                  ? "Open settings"
+                  : "Turn on"}
+            </Button>
+          }
+        />
+      ) : null}
 
       {loadFailed ? (
         <SettingsRow
@@ -319,33 +366,23 @@ export function PushNotificationPreferencePanel() {
             description={`Currently using ${selectedTzLabel}`}
             trailing={
               <div className="w-[210px] max-w-full">
-                <Combobox
+                <MorphyCombobox
+                  aria-label="Search notification time zone"
                   value={activePref.timeZone}
+                  options={tzOptions}
+                  placeholder={selectedTzLabel}
+                  searchPlaceholder="Search city or time zone..."
+                  emptyMessage="No matching time zone."
+                  size="sm"
+                  align="end"
+                  className="w-full text-xs"
                   onValueChange={(nextValue) => {
-                    if (typeof nextValue === "string" && nextValue.trim()) {
-                      setTzQuery("");
-                      void applyOptimisticPatch({ timeZone: nextValue.trim() });
+                    const trimmed = nextValue.trim();
+                    if (trimmed && trimmed !== activePref.timeZone) {
+                      void applyOptimisticPatch({ timeZone: trimmed });
                     }
                   }}
-                >
-                  <ComboboxInput
-                    aria-label="Search notification time zone"
-                    placeholder={selectedTzLabel}
-                    value={tzQuery}
-                    onChange={(event) => setTzQuery(event.target.value)}
-                    className="h-9 w-full text-xs"
-                  />
-                  <ComboboxContent align="end">
-                    <ComboboxEmpty>No matching time zone.</ComboboxEmpty>
-                    <ComboboxList>
-                      {filteredTzOptions.map((item) => (
-                        <ComboboxItem key={item.value} value={item.value}>
-                          {item.label}
-                        </ComboboxItem>
-                      ))}
-                    </ComboboxList>
-                  </ComboboxContent>
-                </Combobox>
+                />
               </div>
             }
           />

@@ -24,6 +24,10 @@ const source = { occurrence_ref: "occ-weekly", artifact_ref: "doc-weekly", revis
 /** Everything the Insights page and its sheets read, answered from the fixture. */
 export async function routeInsights(page: Page) {
   await page.route("https://drive.google.com/**", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Synthetic recording preview</title>" }));
+  // One guest is known to Hussh by their own name; the other keeps the calendar's.
+  await page.route("**/api/one/calendar/people/lookup", route => route.fulfill({ json: {
+    people: { "manish@example.test": { userId: "manish", displayName: "Manish Rao", photoUrl: null } },
+  } }));
   await page.route("**/api/one/calendar/meetings/open", route => route.fulfill({ json: { url: "https://drive.google.com/file/d/qa-video/preview" } }));
   await page.route("**/api/one/calendar/meetings/workspace", route => route.fulfill({ json: {
     event: { title: "Weekly review" }, availability: null, discovery: "checked", complete: true, has_notes: true, occurrence_ref: "occ-weekly", earlier_dates: [],

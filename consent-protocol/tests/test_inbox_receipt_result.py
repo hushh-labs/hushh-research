@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from hushh_mcp.one_adk.inbox_receipt_result import validate_inbox_receipt_result
+from hushh_mcp.one_adk.inbox_receipt_result import left_out, validate_inbox_receipt_result
 
 REQUEST = {
     "from_date": "2026-12-01",
@@ -71,6 +71,16 @@ def test_refund_totals_and_ambiguous_dollars_are_admitted():
 def test_bad_result_is_refused(patch):
     with pytest.raises(ValueError):
         validate_inbox_receipt_result("receipt_spending", REQUEST, {**RESULT, **patch})
+
+
+def test_a_shortened_list_names_what_it_leaves_out():
+    top = {**TOTAL, "paid_amount": "100.10", "refund_amount": "0.00", "net_amount": "100.10"}
+    short = {**RESULT, "truncated": True}
+    short["results"] = [{"merchant": "Shop", **top, "transaction_count": 1}]
+    assert validate_inbox_receipt_result("receipt_spending", REQUEST, short) == short
+    said = left_out([{"operation": "receipt_spending", "result": short}])
+    assert "Everything else, USD 14.90 paid, 10.00 refunded, 2 receipts." in said
+    assert left_out([{"operation": "receipt_spending", "result": RESULT}]) == ""
 
 
 def test_declines_unsupported_scope_without_fabricating_totals():

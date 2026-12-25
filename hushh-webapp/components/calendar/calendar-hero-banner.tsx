@@ -22,6 +22,11 @@ export function CalendarBannerLink({ children, ...rest }: Omit<ButtonHTMLAttribu
   return <button type="button" className={styles.link} {...rest}>{children}</button>;
 }
 
+/** The count in the headline, as a button: it brings those meetings into view. */
+export function CalendarBannerCount({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+  return <button type="button" className={styles.count} onClick={onClick}>{children}</button>;
+}
+
 export function CalendarBannerSummary({ headline, detail, busy = false }: { headline: ReactNode; detail: ReactNode; busy?: boolean }) {
   return <div className={styles.summary} data-calendar-summary aria-busy={busy || undefined}>
     <h2>{headline}</h2>

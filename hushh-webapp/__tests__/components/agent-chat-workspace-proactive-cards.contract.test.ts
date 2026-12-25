@@ -87,7 +87,7 @@ describe("Agent One chat workspace wiring contract", () => {
     expect(list).toContain("disabled={disabled}");
     expect(list).toContain("!min-h-11");
     expect(suggestions).toContain("onSelect={onPromptSelect}");
-    expect(list).toContain("onClick={() => onSelect(suggestion)}");
+    expect(list).toContain("onClick={() => onSelect(prompt)}");
     expect(source).toContain("setInput(prompt)");
   });
 

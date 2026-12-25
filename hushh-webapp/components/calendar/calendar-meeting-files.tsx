@@ -8,6 +8,7 @@ import { coalescedInsightsRead, insightsResourceKey, mergeLibrary } from "@/lib/
 import { markCalendarMeetingOAuthReturn, type CalendarMeetingReturnContext } from "@/lib/calendar/calendar-oauth-journey";
 import { eventInterval, occurrenceKey } from "@/lib/calendar/calendar-schedule-model";
 import { privateMeetingFileLink, readPrivateMeetingFiles } from "@/lib/calendar/calendar-schedule-reads";
+import { CacheService } from "@/lib/services/cache-service";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
 import {
   CalendarInsightsRequestError, CalendarInsightsService, type Meeting, type MeetingArtifact, type MeetingDetail, type MeetingLibrary, type MeetingRequestState, type VerifiedMeetingSelection,
@@ -54,6 +55,15 @@ export function readLibrary(userId: string, accountId: string, date: string, zon
   });
 }
 
+/** One occurrence's checked files. `complete` says the answer is whole, so it may be remembered. */
+type MeetingRead = {
+  meeting: Meeting | null; detail: MeetingDetail | null; error: string; complete: boolean;
+  sources: [MeetingArtifact, VerifiedMeetingSelection][];
+};
+const REMEMBER_MS = 60_000;
+const stillPreparing = (read: MeetingRead) => Object.values(read.detail?.availability ?? {}).includes("processing")
+  || Boolean(read.detail?.artifacts.some(item => item.state === "processing"));
+
 /**
  * Recordings and notes for one exact occurrence, never matched by title. The shared hub resolves
  * them through its Insights library and detail; a private agent resolves the same files on its own
@@ -61,12 +71,14 @@ export function readLibrary(userId: string, accountId: string, date: string, zon
  * generated, available and readable by the selected account, and every other state says why.
  * Choosing which occurrence of a recurring meeting to show belongs to the workspace around this.
  */
-export function CalendarMeetingFiles({ userId, account, event, date, zone, kind, onFiles, getIdToken, getVaultOwnerToken, onAllowMeetingFiles }: {
+export function CalendarMeetingFiles({ userId, account, event, date, zone, kind, onFiles, getIdToken, getVaultOwnerToken, onAllowMeetingFiles, remember = false }: {
   userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email">; event: CalendarEventSummary; date: string; zone: string; kind: "notes" | "recording" | "brief";
   /** The states this occurrence's files are in, once known, so the workspace can word them. */
   onFiles?: (files: { notes: string; recording: string; done: boolean }) => void;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null;
   onAllowMeetingFiles?: (accountId: string, context: CalendarMeetingReturnContext) => void;
+  /** Keep a whole answer for a minute and share one read between the views of the same meeting. */
+  remember?: boolean;
 }) {
   const privateOwner = knownConnectorCustody(userId) === true;
   const current = { event, date };
@@ -83,52 +95,68 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
     const controller = new AbortController();
     const owner = snapshotValidatedAuthSessionOwner();
     const valid = () => !controller.signal.aborted && live.current === key && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
+    const load = async (signal: AbortSignal): Promise<MeetingRead> => {
+      const nothing: MeetingRead = { meeting: null, detail: null, error: "", complete: true, sources: [] };
+      if (privateOwner) {
+        if (!current.event.id) return { ...nothing, error: "Meeting files could not be checked.", complete: false };
+        const files = await readPrivateMeetingFiles({ accountId: account.account_id, firebaseIdToken: await tokenGetter.current(), id: current.event.id, date: current.date, timeZone: zone, signal, isEffectCurrent: () => !signal.aborted });
+        signal.throwIfAborted();
+        const detail = { event: current.event as Meeting, calendar_id: current.event.calendar_id ?? "", discovery: files.discovery ?? "unverified", complete: files.complete, availability: files.availability,
+          artifacts: files.artifacts.map(item => ({ file_id: item.artifact_ref, kind: item.kind, state: item.state, title: item.title, url: item.url ?? undefined, mime_type: item.mime_type,
+            can_download: item.can_download, download_reason: item.download_reason as MeetingArtifact["download_reason"], provenance: "calendar_linked" as const })) } satisfies MeetingDetail;
+        return { ...nothing, detail, complete: files.complete };
+      }
+      const library = await readLibrary(userId, account.account_id, current.date, zone, () => tokenGetter.current(), signal);
+      signal.throwIfAborted();
+      const meeting = meetingFor(library, current.event);
+      if (!meeting) return { ...nothing, complete: library.complete };
+      const idToken = await tokenGetter.current();
+      const artifacts = new Map<string, MeetingArtifact>();
+      const sources = new Map<MeetingArtifact, VerifiedMeetingSelection>();
+      let first: MeetingDetail | null = null, complete = true;
+      for (const source of (meeting.sources.length ? meeting.sources : [{ calendar_id: meeting.calendar_id, event_id: meeting.id }]).slice(0, 12)) {
+        const selection: VerifiedMeetingSelection = { ...selectionOf(meeting, account.account_id, current.date, zone), ...source };
+        const vaultToken = vaultGetter.current?.() ?? null;
+        try {
+          const detail = vaultToken ? await CalendarInsightsService.approvedDetail(selection, idToken, vaultToken, signal)
+            : await CalendarInsightsService.read<MeetingDetail>("meetings/detail", selection, idToken, signal);
+          signal.throwIfAborted();
+          first ??= detail; complete &&= detail.complete;
+          for (const artifact of detail.artifacts) {
+            const id = `${artifact.kind}:${artifact.file_id}`;
+            if (!artifacts.has(id) || artifact.state === "available") {
+              artifacts.set(id, artifact);
+              sources.set(artifact, selection);
+            }
+          }
+        } catch (failure) {
+          if (signal.aborted || (failure instanceof CalendarInsightsRequestError && [401, 403, 409, 429].includes(failure.status))) throw failure;
+          complete = false;
+        }
+      }
+      return { meeting, detail: first ? { ...first, artifacts: [...artifacts.values()], complete } : null, complete: Boolean(first) && complete,
+        error: first ? "" : "Meeting files could not be checked. Try again.", sources: [...sources] };
+    };
+    const show = (read: MeetingRead) => {
+      for (const [artifact, selection] of read.sources) fileSources.current.set(artifact, selection);
+      setState({ key, meeting: read.meeting, detail: read.detail, error: read.error, done: true });
+    };
+    // Metadata only, dropped with the vault or sign-in session. Opening a file always checks access again.
+    const memory = remember ? insightsResourceKey(userId, ["meeting-files", account.account_id, account.google_email, occurrenceKey(current.event), current.date, zone, privateOwner, owner?.generation]) : "";
+    const kept = memory ? CacheService.getInstance().peek<MeetingRead>(memory) : null;
+    if (kept?.isFresh) { show(kept.data); return () => controller.abort(); }
     void (async () => {
       try {
-        if (privateOwner) {
-          if (!current.event.id) { setState({ key, meeting: null, detail: null, error: "Meeting files could not be checked.", done: true }); return; }
-          const files = await readPrivateMeetingFiles({ accountId: account.account_id, firebaseIdToken: await tokenGetter.current(), id: current.event.id, date: current.date, timeZone: zone, signal: controller.signal, isEffectCurrent: valid });
-          if (!valid()) return;
-          const detail = { event: current.event as Meeting, calendar_id: current.event.calendar_id ?? "", discovery: files.discovery ?? "unverified", complete: files.complete, availability: files.availability,
-            artifacts: files.artifacts.map(item => ({ file_id: item.artifact_ref, kind: item.kind, state: item.state, title: item.title, url: item.url ?? undefined, mime_type: item.mime_type,
-              can_download: item.can_download, download_reason: item.download_reason as MeetingArtifact["download_reason"], provenance: "calendar_linked" as const })) } satisfies MeetingDetail;
-          setState({ key, meeting: null, detail, error: "", done: true });
-          return;
-        }
-        const library = await readLibrary(userId, account.account_id, current.date, zone, () => tokenGetter.current(), controller.signal);
+        const read = memory ? await coalescedInsightsRead(memory, controller.signal, load) : await load(controller.signal);
         if (!valid()) return;
-        const meeting = meetingFor(library, current.event);
-        if (!meeting) { setState({ key, meeting: null, detail: null, error: "", done: true }); return; }
-        const idToken = await tokenGetter.current();
-        const artifacts = new Map<string, MeetingArtifact>();
-        let first: MeetingDetail | null = null, complete = true;
-        for (const source of (meeting.sources.length ? meeting.sources : [{ calendar_id: meeting.calendar_id, event_id: meeting.id }]).slice(0, 12)) {
-          const selection: VerifiedMeetingSelection = { ...selectionOf(meeting, account.account_id, current.date, zone), ...source };
-          const vaultToken = vaultGetter.current?.() ?? null;
-          try {
-            const detail = vaultToken ? await CalendarInsightsService.approvedDetail(selection, idToken, vaultToken, controller.signal)
-              : await CalendarInsightsService.read<MeetingDetail>("meetings/detail", selection, idToken, controller.signal);
-            if (!valid()) return;
-            first ??= detail; complete &&= detail.complete;
-            for (const artifact of detail.artifacts) {
-              const id = `${artifact.kind}:${artifact.file_id}`;
-              if (!artifacts.has(id) || artifact.state === "available") {
-                artifacts.set(id, artifact);
-                fileSources.current.set(artifact, selection);
-              }
-            }
-          } catch (failure) {
-            if (failure instanceof CalendarInsightsRequestError && [401, 403, 409].includes(failure.status)) throw failure;
-            complete = false;
-          }
-        }
-        if (valid()) setState({ key, meeting, detail: first ? { ...first, artifacts: [...artifacts.values()], complete } : null, error: first ? "" : "Meeting files could not be checked. Try again.", done: true });
+        if (memory && read.complete && !read.error && !stillPreparing(read)) CacheService.getInstance().set(memory, read, REMEMBER_MS);
+        show(read);
       } catch (failure) {
         if (valid()) setState({ key, meeting: null, detail: null, done: true, error: failure instanceof Error ? failure.message : "Meeting files could not be checked." });
       }
     })();
     return () => controller.abort();
-  }, [key, userId, account.account_id, current.date, current.event, zone, privateOwner, recheck]);
+  }, [key, userId, account.account_id, account.google_email, current.date, current.event, zone, privateOwner, recheck, remember]);
 
   const here = state.key === key ? state : null;
   const meeting = here?.meeting ?? null, detail = here?.detail ?? null;

@@ -107,9 +107,11 @@ export function useFocusBlockEvents(params: Parameters<typeof useFocusBlockState
 }
 
 /** The same read, and whether it has answered (or has nothing to read). */
-export function useFocusBlockState({ enabled, tasks, today, zone, getIdToken, revision, existingRange }: {
+export function useFocusBlockState({ enabled, tasks, today, zone, getIdToken, revision, existingRange, rangePending = false }: {
   enabled: boolean; tasks: { id: string; focusBlock?: { start: string; end: string; account: string } }[]; today: string; zone: string; getIdToken: () => Promise<string>; revision: number;
   existingRange?: { start_date: string; end_date: string; time_zone: string; complete: boolean; accounts: { account_id: string; status: string; events: CalendarEventSummary[] }[] } | null;
+  /** The Schedule is still reading its own range, which usually covers these blocks, so nothing is read twice. */
+  rangePending?: boolean;
 }): { events: ReadonlyMap<string, CalendarEventSummary[]>; settled: boolean } {
   const blocks = tasks.filter(task => task.focusBlock && Date.parse(task.focusBlock.end) > Date.now() - 86_400_000);
   const days = blocks.map(task => bookingLocalFields(task.focusBlock!.start, zone).date).filter(day => day >= today && day <= shiftDate(today, 40));
@@ -120,7 +122,8 @@ export function useFocusBlockState({ enabled, tasks, today, zone, getIdToken, re
     existingRange.time_zone === zone &&
     existingRange.start_date <= start && existingRange.end_date >= end,
   );
-  const key = enabled && days.length && !coveredByExistingRange ? `${zone}:${today}:${revision}:${blocks.map(task => `${task.id}@${task.focusBlock!.start}`).join("|")}` : "";
+  const waiting = Boolean(enabled && days.length && rangePending && !coveredByExistingRange);
+  const key = enabled && days.length && !coveredByExistingRange && !waiting ? `${zone}:${today}:${revision}:${blocks.map(task => `${task.id}@${task.focusBlock!.start}`).join("|")}` : "";
   const [read, setRead] = useState<{ key: string; events: CalendarEventSummary[]; complete: string[]; start: string; end: string } | null>(null);
   const token = useRef(getIdToken);
   useEffect(() => { token.current = getIdToken; });
@@ -157,12 +160,12 @@ export function useFocusBlockState({ enabled, tasks, today, zone, getIdToken, re
       return { events: map, settled: true };
     }
     const events = read && read.key === key ? read : null;
-    if (!events) return { events: map, settled: !key };
+    if (!events) return { events: map, settled: !key && !waiting };
     for (const task of blocks) {
       const day = bookingLocalFields(task.focusBlock!.start, zone).date;
       if (day >= events.start && day <= events.end && events.complete.includes(task.focusBlock!.account)) map.set(task.id, events.events);
     }
     return { events: map, settled: true };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [read, key, zone, coveredByExistingRange, existingRange]);
+  }, [read, key, zone, waiting, coveredByExistingRange, existingRange]);
 }

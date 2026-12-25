@@ -363,7 +363,7 @@ async def test_stuck_owner_is_bounded_and_cannot_block_another_owner(monkeypatch
             for _ in range(limit)
         ]
         await _wait_for(lambda: manager._leases["alice"].active_http_count == limit)
-        # The stuck owner's next request is refused at once, honestly, instead of hanging.
+        # The stuck owner's next request is refused soon, honestly, instead of hanging.
         refused = await asyncio.wait_for(
             client.post(f"/u/alice/{_CHAT}", headers=_auth("alice"), content=b"{}"), 2
         )
@@ -406,6 +406,91 @@ async def test_background_reads_cannot_take_the_slots_reserved_for_chat(monkeypa
         assert (await chat).status_code == 200
         await asyncio.gather(*reads)
     assert manager.owner_inflight("alice") == 0
+
+
+async def test_a_burst_of_reads_waits_for_a_slot_instead_of_failing(monkeypatch):
+    manager = _manager()
+    manager._leases["alice"] = _lease("alice")
+    hang = asyncio.Event()
+    monkeypatch.setattr(manager._get_proxy_http_client(), "send", _proxied(manager, hang))
+    app = edge.create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    cap = edge.OWNER_INFLIGHT_LIMIT - edge.OWNER_RESERVED_INTERACTIVE_SLOTS
+    async with _client(app) as client:
+        burst = [
+            asyncio.create_task(client.get(f"/u/alice/{_READINESS}", headers=_auth("alice")))
+            for _ in range(cap + 2)
+        ]
+        await _wait_for(lambda: len(manager._owner_slot_waiters.get("alice", [])) == 2)
+        assert manager.owner_inflight("alice") == cap
+        hang.set()
+        assert {r.status_code for r in await asyncio.gather(*burst)} == {200}
+    assert manager.owner_inflight("alice") == 0
+    assert manager._owner_slot_waiters == {}
+
+
+async def test_waiting_for_a_slot_is_bounded_in_number_and_time(monkeypatch):
+    monkeypatch.setattr(edge, "OWNER_SLOT_WAIT_S", 0.2)
+    manager = _manager()
+    held = [
+        manager.try_acquire_owner_slot("alice", background=False)
+        for _ in range(edge.OWNER_INFLIGHT_LIMIT)
+    ]
+    waiting = [
+        asyncio.create_task(manager.acquire_owner_slot("alice", background=False))
+        for _ in range(edge.OWNER_SLOT_WAITERS_LIMIT)
+    ]
+    await _wait_for(
+        lambda: len(manager._owner_slot_waiters.get("alice", [])) == edge.OWNER_SLOT_WAITERS_LIMIT
+    )
+    # One more than may wait is refused without waiting, and nobody waits past the deadline.
+    monkeypatch.setattr(edge, "OWNER_SLOT_WAIT_S", 60)
+    async with asyncio.timeout(1):
+        assert await manager.acquire_owner_slot("alice", background=False) is None
+        assert await asyncio.gather(*waiting) == [None] * edge.OWNER_SLOT_WAITERS_LIMIT
+    assert manager._owner_slot_waiters == {}
+    for slot in held:
+        slot.release()
+    assert manager.owner_inflight("alice") == 0
+
+
+async def test_a_freed_slot_goes_to_the_person_before_a_background_read():
+    manager = _manager()
+    held = [
+        manager.try_acquire_owner_slot("alice", background=False)
+        for _ in range(edge.OWNER_INFLIGHT_LIMIT)
+    ]
+    read = asyncio.create_task(manager.acquire_owner_slot("alice", background=True))
+    await _wait_for(lambda: len(manager._owner_slot_waiters.get("alice", [])) == 1)
+    chat = asyncio.create_task(manager.acquire_owner_slot("alice", background=False))
+    await _wait_for(lambda: len(manager._owner_slot_waiters["alice"]) == 2)
+    held.pop().release()
+    assert await chat is not None
+    # The reserve holds while waiting too: the read gets a slot only below the background cap.
+    held.pop().release()
+    held.pop().release()
+    await asyncio.sleep(0)
+    assert not read.done()
+    held.pop().release()
+    assert await read is not None
+    assert manager.owner_inflight("alice") == 6
+
+
+async def test_a_slot_handed_to_someone_who_left_is_given_back():
+    manager = _manager()
+    held = [
+        manager.try_acquire_owner_slot("alice", background=False)
+        for _ in range(edge.OWNER_INFLIGHT_LIMIT)
+    ]
+    gone = asyncio.create_task(manager.acquire_owner_slot("alice", background=False))
+    await _wait_for(lambda: len(manager._owner_slot_waiters.get("alice", [])) == 1)
+    held.pop().release()
+    gone.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await gone
+    for slot in held:
+        slot.release()
+    assert manager.owner_inflight("alice") == 0
+    assert manager._owner_slot_waiters == {}
 
 
 @pytest.mark.parametrize("failure", ["read_timeout", "unexpected"])

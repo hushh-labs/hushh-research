@@ -1821,13 +1821,11 @@ async def open_gmail_email_draft(
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
-    Always write a complete, ready-to-review subject and body directly in every
-    call rather than leaving them blank for a second pass. When revising an open
-    draft shown in PENDING MAIL DRAFT, always re-call open_gmail_email_draft
-    with the complete revised fields (carrying unchanged to, cc, bcc, subject,
-    body, and drive_file_id forward); never claim in chat that a draft was
-    updated without calling this tool. To remove Cc, Bcc or the attached file,
-    pass cc, bcc or drive_file_id as an empty string; one left out stays.
+    Write a complete, ready-to-review subject and body in every call, never blank for a
+    second pass. To revise the open draft in PENDING MAIL DRAFT, always call this again with
+    the complete fields (unchanged to, cc, bcc, subject, body and drive_file_id carried
+    forward); never claim in chat that a draft was updated without calling this tool. An
+    empty string removes Cc, Bcc or the attached file; one left out stays.
     Before drafting, even with an address, verify any requested attachment by
     owner selection or authorized lookup. If unresolved, ask the owner to choose
     and wait. Put the exact verified Drive file ID in drive_file_id for review.
@@ -1836,18 +1834,15 @@ async def open_gmail_email_draft(
     saved facts or leave gaps for the owner.
     Put real addresses in to, cc or bcc. For someone named without an address,
     pass the name exactly as said in recipient_names (cc_names for cc), unless
-    EMAIL ADDRESSING says this app needs addresses: the app matches the owner's
-    active connections, never guesses an address, and reports an ambiguous or
-    unknown name instead of opening the draft. When that question offers
-    choices, put the numbers (or refs) of the ones the owner picks in
-    recipient_choices, comma-separated. Set to_self=True when the owner asks to email
-    themselves (resolves their connected Gmail address server-side). Pass
-    primary_action="save_draft" when they ask to save as a Gmail draft without
-    sending, or pass scheduled_send_at (owner-local ISO-8601, e.g.
-    "2026-11-28T09:00:00") when they ask to schedule the send for later.
-    The result says whether Gmail can send. This client-only draft never
-    contacts Gmail or sends; its recipients, subject and body never enter
-    persisted state, and only the owner's explicit tap sends, saves, or schedules.
+    EMAIL ADDRESSING says this app needs addresses: the app matches active connections,
+    never guesses an address, and reports an ambiguous or unknown name instead of
+    opening the draft. If it offers choices, put the numbers (or refs) the owner picks in
+    recipient_choices, comma-separated. to_self=True addresses the owner's own connected
+    Gmail. Pass primary_action="save_draft" to save a Gmail draft without sending, or
+    scheduled_send_at (owner-local ISO-8601, e.g. "2026-11-28T09:00:00") to schedule it.
+    The result says whether Gmail can send. This never contacts Gmail or sends; the
+    recipients, subject and body never enter persisted state, and only the owner's
+    explicit tap sends, saves, or schedules.
     """
 
     removable = {"cc": cc, "bcc": bcc, "drive_file_id": drive_file_id}
@@ -2132,6 +2127,7 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
     security notices and meetings. Search receipts, invoices and bills live with
     their requested dates; read supported attachments when needed. Sending and
     destructive changes require existing review authority. Never syncs receipts.
+    Put at most four questions in one request.
     """
     from hushh_mcp.adk_bridge.contract import SpecialistReadResult
     from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
@@ -3203,6 +3199,7 @@ def build_one_text_agent(
     from hushh_mcp.agents.calendar.tools import withdraw_rejected_review
     from hushh_mcp.one_adk.chat_memory import chat_memory_after_model, chat_memory_before_model
     from hushh_mcp.one_adk.chat_task_state import log_turn_trace
+    from hushh_mcp.one_adk.closing_line import closing_line_after_model
     from hushh_mcp.one_adk.finance_share_context import finance_model_callbacks
     from hushh_mcp.one_adk.plaid_connector_tools import plaid_after_model, plaid_before_model
     from hushh_mcp.one_adk.receipt_client_tools import receipt_after_model, receipt_before_model
@@ -3287,6 +3284,8 @@ def build_one_text_agent(
             chat_memory_before_model,
         ],
         after_model_callback=[
+            # First, so every later step sees the answer without its closing line.
+            closing_line_after_model,
             finance_after_model,
             timed_one_after_model,
             receipt_after_model,

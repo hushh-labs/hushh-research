@@ -438,22 +438,30 @@ endpoint; not every scope-gated specialist is registered in the in-process dispa
 
 ### Smart follow-ups
 
-In typed chat One may end a substantive answer with `suggest_follow_ups`: two or
-three next questions it wrote in the same model response. The tool validates them
-and sets ADK `skip_summarization`, so the turn ends on that call and costs no second
-model call. It ends the turn only when it is the sole function call in a response
-that already carries answer text; otherwise it returns `ignored` and the model
-continues as usual. The browser renders the result as chips under the latest answer
-only; a tap fills the composer, like the welcome chips. Suggestions are sealed turn
-content: never logged, and not restored as chips from history.
+In typed chat One ends an answer that leaves a real choice with one last line,
+`[[next: first choice | second choice]]`. `closing_line.py` takes the line out of the
+words before they stream or save, and makes the `suggest_follow_ups` call from it. The
+model may also make that call itself. `[[connect: gmail]]` works the same way for an account
+this turn found missing: it opens that account's Connect card, and no other account's. The tool validates two or three steps and sets ADK
+`skip_summarization`, so the turn costs no second model call. It ends the turn only beside
+other presentation calls in a response that already carries answer text; otherwise it
+returns `ignored` and the model continues as usual.
+
+`calendar_free_slots` builds its own steps from the times it found. One's own choice wins,
+and a later card that needs the owner's tap clears them.
+
+The browser shows the steps as buttons under the latest answer only, live and in a
+reopened chat. A tap sends the step's words as a normal typed turn, so the approval policy
+decides what happens next. Steps never press a card's own button, and a step that names an
+email address is dropped.
 
 | Declaration | Value |
 | --- | --- |
 | Owning agent | `agent_one` (typed-chat instruction added at runtime by `follow_up_instruction`) |
 | Manifest | `consent-protocol/hushh_mcp/agents/one/agent.yaml` (tool `suggest_follow_ups`) |
-| Output contract | `{"status": "shown", "suggestions": [2-3 strings]}`, or `ignored` / `unavailable` with no chips |
-| Validator rules | Single-line, at most 80 characters, distinct, first three kept; fewer than two valid is `ignored`. Nothing is rewritten. |
-| Live eval before promotion | How often and how well One suggests on `gemini-3.6-flash` is model behaviour; it needs a live sample before it is described as tuned. The one-call contract is proven offline in `consent-protocol/tests/test_one_follow_up_suggestions.py`. |
+| Output contract | `{"status": "shown", "suggestions": [labels], "nextActions": [{label, prompt, kind}]}`, or `ignored` / `unavailable` with no buttons |
+| Validator rules | Single-line labels of at most 80 characters, distinct, first three kept; fewer than two valid is `ignored`. Nothing is rewritten. |
+| Live eval before promotion | How often and how well One suggests on `gemini-3.6-flash` is model behaviour; it needs a live sample before it is described as tuned. The one-call contract is proven offline in `consent-protocol/tests/test_one_follow_up_suggestions.py` and `consent-protocol/tests/test_one_closing_line.py`. |
 
 ### Hermes-local bounded product leaf
 

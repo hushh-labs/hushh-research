@@ -87,7 +87,7 @@ async def test_isolated_native_requests_have_fixed_clock_and_no_executable_tools
         names = {d.name for tool in request.config.tools for d in tool.function_declarations or []}
         # A fresh replayed conversation declares the core set; families load on use.
         assert {"ask_email_agent", "get_current_time", "load_tools"} <= names
-        assert "calendar_free_slots" not in names
+        assert "calendar_availability" not in names
         assert not names.intersection(RECEIPT_TOOL_NAMES)
         texts = [p.text for c in request.contents for p in c.parts if p.text]
         assert case.prompt in texts

@@ -129,6 +129,18 @@ class CalendarAttendanceReview(CalendarDay):
     compose_message: StrictBool = False
     # Reserve the exactly proposed time with a private busy hold until the organizer answers.
     hold: StrictBool = False
+    # The owner's first name, closing the message they are about to review.
+    signature: str = Field(default="", max_length=80)
+
+
+class CalendarPeopleLookup(BaseModel):
+    """One meeting on the owner's calendar, whose guests are shown with their Hussh photo."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(default="default", min_length=1, max_length=128)
+    calendar_id: str = Field(min_length=1, max_length=1024)
+    event_id: str = Field(min_length=1, max_length=2048)
 
 
 class CalendarInvitationsWindow(BaseModel):

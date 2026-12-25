@@ -409,7 +409,7 @@ describe("Wave 3 Muse-grade Finance follow-ups, RIA review, consent, vault isola
 
     const settled = consumeNativeAdkFrames(afterSurface.output, sseFollow, afterSurface.remainder);
     expect(settled.output.status).toBe("complete");
-    expect(settled.output.followUps).toEqual(["Compare NVDA vs AMD", "Check my NVDA weight"]);
+    expect(settled.output.followUps?.map(({ prompt }) => prompt)).toEqual(["Compare NVDA vs AMD", "Check my NVDA weight"]);
   });
 
   it("keeps AgentFollowUpSuggestions borderless/transparent for layout spec while supporting selected state", () => {

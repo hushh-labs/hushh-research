@@ -116,6 +116,9 @@ async def test_exact_request_and_received_attachment(
     if model_match and model_match not in files:
         with pytest.raises(HTTPException):
             await check()
+        asked = gene.await_count
+        assert (await check())["source"] is None
+        assert gene.await_count == asked  # The same refused claim is not paid for twice.
     else:
         result = await check()
         assert bool(result["source"]) == completed

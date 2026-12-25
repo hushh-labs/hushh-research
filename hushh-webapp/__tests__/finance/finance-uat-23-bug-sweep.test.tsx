@@ -314,4 +314,19 @@ describe("UAT 23-bug Finance & One Chat regression sweep", () => {
     // 44.2% equities + 55.8% cash & fixed income -> matches Portfolio UI's Careful (conservative) persona
     expect(inferRiskProfileFromPortfolioContext(cautiousPlaidContext!)).toBe("conservative");
   });
+
+  it("Live UAT Pass A/B polish (BUG-01): 96.41% equity portfolio infers Growth-oriented even with stale schema-default balanced profile", () => {
+    const growthStatementContext = extractDebatePortfolioContext("owner-uat-growth", {
+      total_value: 513_443.84,
+      cash_balance: 18_450.25,
+      holdings: [
+        { symbol: "VOO", name: "Vanguard S&P 500 ETF", market_value: 103_000, asset_type: "etf" },
+        { symbol: "AAPL", name: "Apple Inc.", market_value: 63_860.15, asset_type: "equity" },
+        { symbol: "MSFT", name: "Microsoft Corp", market_value: 328_133.44, asset_type: "equity" },
+        { symbol: "CASH", name: "Cash & Money Market Sweep", market_value: 18_450.25, asset_type: "cash", is_cash_equivalent: true },
+      ],
+    });
+    expect(growthStatementContext).not.toBeNull();
+    expect(inferRiskProfileFromPortfolioContext(growthStatementContext!)).toBe("aggressive");
+  });
 });

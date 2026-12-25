@@ -72,7 +72,7 @@ import { resolveRouteId } from "@/lib/observability/route-map";
 import { resolveAppEnvironment } from "@/lib/app-env";
 import { EnterpriseSsoRequestError } from "@/lib/auth/enterprise-sso";
 import { resolveRuntimeBackendUrl } from "@/lib/runtime/settings";
-import { shouldSkipFirstWelcomeForAutomation } from "@/lib/testing/native-test";
+import { shouldSkipFirstWelcomeForAutomation, shouldSkipReviewerBackgroundWritesForAutomation } from "@/lib/testing/native-test";
 import { sanitizeErrorMessage } from "@/lib/services/error-sanitizer";
 import {
   AUTH_ACCOUNT_NOT_FOUND_BACKEND_CODE,
@@ -5082,6 +5082,8 @@ export class ApiService {
     onAgentAnswered?.(); // awake: any further wait is the machine sharing its list
     const catalog = await first.json() as Awaited<ReturnType<typeof ApiService.getPuppyDirectModels>>;
     if (catalog.status === "available") return catalog;
+    // Asking the device to wake is saved with the owner's agent, so a read-only review shows what is known.
+    if (shouldSkipReviewerBackgroundWritesForAutomation()) return catalog;
     await this.activatePuppyWhenIdle(deviceId, vaultOwnerToken, signal, hushhId);
     const deadline = Date.now() + 20_000;
     let last = catalog;
