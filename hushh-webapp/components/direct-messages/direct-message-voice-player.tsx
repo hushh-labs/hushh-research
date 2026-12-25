@@ -98,7 +98,7 @@ export function DirectMessageVoicePlayer({ durationMs, loadAudio }: {
       <svg viewBox="0 0 128 32" aria-hidden="true">
         {path ? <><defs><clipPath id={clipId}><rect ref={progress} width="128" height="32" transform="scale(0 1)" /></clipPath></defs>
           <path d={path} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          <path d={path} fill="none" stroke="var(--chat-accent)" strokeWidth="2" strokeLinecap="round" clipPath={`url(#${clipId})`} /></>
+          <path d={path} fill="none" stroke="var(--voice-progress-stroke, var(--chat-accent))" strokeWidth="2" strokeLinecap="round" clipPath={`url(#${clipId})`} /></>
           : <path d="M2 16H126" fill="none" stroke="currentColor" strokeWidth="2" />}
       </svg>
       <span>{formatVoiceDuration(durationMs)}</span>
