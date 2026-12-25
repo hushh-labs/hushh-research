@@ -45,7 +45,16 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
     )
     assert not errors
     assert selected == [f for f in manifest["ordered_migrations"] if f != DARK.STRICT]
-    assert [f[:3] for f in selected[-7:]] == ["495", "496", "498", "500", "501", "502", "503"]
+    assert [f[:3] for f in selected[-8:]] == [
+        "495",
+        "496",
+        "498",
+        "500",
+        "501",
+        "502",
+        "503",
+        "504",
+    ]
     assert not any(f.startswith(("491_", "499_")) for f in selected)
     assert GUARD._load_contract(contract_path) == (schema, [])
     assert (
@@ -55,7 +64,7 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
 
 def test_dark_view_rejects_an_unexpected_base_or_incomplete_contract():
     m, c = inputs()
-    for index in (0, -7, -2, -1):
+    for index in (0, -8, -2, -1):
         broken = copy.deepcopy(m)
         broken["ordered_migrations"].pop(index)
         with pytest.raises(ValueError):

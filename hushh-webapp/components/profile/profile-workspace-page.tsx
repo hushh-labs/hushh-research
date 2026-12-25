@@ -13,6 +13,7 @@ import {
   QUIET_HOURS_DESCRIPTION,
   QUIET_HOURS_TITLE,
 } from "@/components/account/lifecycle-email-preference-panel";
+import { PushNotificationPreferencePanel } from "@/components/account/push-notification-preference-panel";
 import { useLifecycleEmailPreference } from "@/components/account/use-lifecycle-email-preference";
 import { buildTimeZoneOptions } from "@/lib/services/lifecycle-email-preference-service";
 
@@ -3975,14 +3976,14 @@ function ProfilePageContent({
               id="support-success-heading"
               ref={supportSuccessHeadingRef}
               tabIndex={-1}
-              className="text-[20px] font-semibold leading-[25px] text-foreground outline-none"
+              className="text-one-title font-semibold text-foreground outline-none"
             >
               {
                 SUPPORT_INTENT_PRESENTATION[supportComposerState.kind]
                   .successTitle
               }
             </h2>
-            <p className="text-[15px] leading-5 text-muted-foreground">
+            <p className="text-one-caption text-muted-foreground">
               {supportComposerState.kind === "support_request" &&
               effectiveReplyEmail
                 ? supportReplyLine
@@ -3995,7 +3996,7 @@ function ProfilePageContent({
             variant="none"
             effect="fill"
             showRipple={false}
-            className="h-[52px] w-full rounded-[16px] bg-[color:var(--app-accent)] text-[17px] font-semibold leading-[22px] text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+            className="min-h-[52px] h-auto w-full whitespace-normal rounded-[16px] bg-[color:var(--app-accent)] py-3 text-one-label font-semibold text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
             onClick={() => {
               setSupportComposerState({ status: "editing" });
               updateProfileView({ panel: null, detail: null }, "replace");
@@ -4015,7 +4016,7 @@ function ProfilePageContent({
           <div className="space-y-2">
             <p
               id="support-intent-label"
-              className="text-[15px] font-semibold leading-5 text-foreground"
+              className="text-one-label font-semibold text-foreground"
             >
               What do you need?
             </p>
@@ -4047,7 +4048,7 @@ function ProfilePageContent({
           <div className="mt-5 space-y-1.5">
             <label
               htmlFor="support-message"
-              className="text-[15px] font-semibold leading-5 text-foreground"
+              className="text-one-label font-semibold text-foreground"
             >
               Message
             </label>
@@ -4068,23 +4069,23 @@ function ProfilePageContent({
                   ? supportSendStatusId
                   : null,
               )}
-              className="min-h-[176px] resize-y rounded-[12px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard)] px-4 py-3 text-[16px] leading-[22px] shadow-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
+              className="min-h-[176px] resize-y rounded-[12px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-standard)] px-4 py-3 text-one-body shadow-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
             />
             {supportMessageError ? (
               <p
                 id={supportMessageErrorId}
                 role="alert"
-                className="px-1 text-[13px] leading-[18px] text-destructive"
+                className="px-1 text-one-caption text-destructive"
               >
                 {supportMessageError}
               </p>
             ) : null}
           </div>
 
-          <p className="mt-3 text-[13px] leading-[18px] text-muted-foreground">
+          <p className="mt-3 text-one-caption text-muted-foreground">
             {supportReplyLine}
           </p>
-          <p className="mt-1 text-[13px] leading-[18px] text-muted-foreground">
+          <p className="mt-1 text-one-caption text-muted-foreground">
             Your message goes to One support, with an internal copy to our
             support lead. No automatic receipt is sent.
           </p>
@@ -4093,7 +4094,7 @@ function ProfilePageContent({
             <p
               id={supportSendStatusId}
               role="alert"
-              className="mt-3 text-[13px] leading-[18px] text-destructive"
+              className="mt-3 text-one-caption text-destructive"
             >
               {supportComposerState.message}
             </p>
@@ -4106,7 +4107,7 @@ function ProfilePageContent({
             effect="fill"
             showRipple={false}
             loading={sendingSupportMessage}
-            className="mt-5 h-[52px] w-full rounded-[16px] bg-[color:var(--app-accent)] text-[17px] font-semibold leading-[22px] text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
+            className="mt-5 min-h-[52px] h-auto w-full whitespace-normal rounded-[16px] bg-[color:var(--app-accent)] py-3 text-one-label font-semibold text-white shadow-none hover:bg-[color:var(--app-accent)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-70"
             aria-describedby={
               supportComposerState.status === "error"
                 ? supportSendStatusId
@@ -5599,16 +5600,8 @@ function NotificationsPreferenceGroup() {
   const pushPrompt = useFeedPushPrompt("settings");
   return (
     <SettingsGroup title="Notifications">
-      {pushPrompt ? (
-        <FeedPushPromptView model={pushPrompt} />
-      ) : (
-        <SettingsRow
-          icon={PROFILE_ICONS.bell}
-          iconTone="capability"
-          title="Device alerts"
-          description="Messages, shares, and requests"
-        />
-      )}
+      {pushPrompt ? <FeedPushPromptView model={pushPrompt} /> : null}
+      <PushNotificationPreferencePanel />
     </SettingsGroup>
   );
 }

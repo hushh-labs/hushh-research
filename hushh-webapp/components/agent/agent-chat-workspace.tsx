@@ -10342,6 +10342,9 @@ export function AgentChatWorkspace({
           const result = await FirebaseMessaging.requestPermissions();
           const granted = result.receive === "granted";
           if (granted) {
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(new CustomEvent("hushh:retry_push_registration"));
+            }
             toast.success("Notifications enabled on this device.");
           } else {
             toast.info("Notifications are off. You can enable them anytime in device Settings.");
@@ -10360,6 +10363,9 @@ export function AgentChatWorkspace({
           const result = await Notification.requestPermission();
           const granted = result === "granted";
           if (granted) {
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(new CustomEvent("hushh:retry_push_registration"));
+            }
             toast.success("Notifications enabled.");
           }
           return {
@@ -15077,6 +15083,70 @@ export function AgentChatWorkspace({
     return true;
   };
 
+  // Grounded landing handlers for Morning Brief (`/?brief=morning`) and
+  // 7-Day Win-Back (`/?brief=weekly_return`) push taps on `/`.
+  const consumedBriefParamRef = useRef<string | null>(null);
+  const proactiveBriefHandlersRef = useRef({
+    enqueueWorkspaceOperation,
+    getVaultOwnerToken,
+    handleCreateNewChat,
+    sendFollowUpTurn,
+  });
+  proactiveBriefHandlersRef.current = {
+    enqueueWorkspaceOperation,
+    getVaultOwnerToken,
+    handleCreateNewChat,
+    sendFollowUpTurn,
+  };
+  useEffect(() => {
+    if (!hasChatAccess || !vaultKey || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const briefKind = params.get("brief");
+    if (briefKind !== "morning" && briefKind !== "weekly_return") return;
+    if (consumedBriefParamRef.current === briefKind) return;
+    consumedBriefParamRef.current = briefKind;
+
+    params.delete("brief");
+    const nextSearch = params.toString();
+    const cleanedUrl = nextSearch ? `${window.location.pathname}?${nextSearch}` : window.location.pathname;
+    window.history.replaceState(window.history.state, "", cleanedUrl);
+
+    const briefPrompt =
+      briefKind === "morning"
+        ? "Give me my grounded Morning Brief across my calendar, priority mail, and any open requests in One."
+        : "Welcome me back with a quick summary of what is new across my subagents and anything waiting for me in One.";
+
+    setAgentSurface("one");
+    const shouldSkipInitialHistoryLoad = historyLoadKeyRef.current === null;
+    proactiveBriefHandlersRef.current.handleCreateNewChat();
+    skipInitialHistoryLoadRef.current = shouldSkipInitialHistoryLoad;
+    proactiveBriefHandlersRef.current.enqueueWorkspaceOperation({
+      id: `proactive-brief-${briefKind}`,
+      run: async () => {
+        const chatEpoch = chatSessionRef.current.value;
+        const userId = applicationOwnerId;
+        const token = proactiveBriefHandlersRef.current.getVaultOwnerToken();
+        const key = vaultKeyRef.current;
+        const memory = userId && token && key
+          ? await loadAgentPkmContext({
+              userId,
+              vaultOwnerToken: token,
+              vaultKey: key,
+              message: briefPrompt,
+              markdownOnly: true,
+            }).catch(() => EMPTY_PKM_CONTEXT)
+          : EMPTY_PKM_CONTEXT;
+        if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
+        await proactiveBriefHandlersRef.current.sendFollowUpTurn(briefPrompt, {
+          pkmContext: memory.text || undefined,
+          communicationPreferences: memory.communicationPreferences,
+        });
+      },
+    });
+  }, [hasChatAccess, vaultKey, applicationOwnerId]);
+
+  // "One has something for you": a fresh chat, the fixed status chip, then One
+  // writes its message about that one update, grounded in it and in memory.
   // Keep the update scoped to this unlocked owner while Main opens.
   useFeedAttentionTurn({
     ownerId: applicationOwnerId ?? null,

@@ -1168,7 +1168,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                       />
                       <span
                         aria-hidden
-                        className="whitespace-nowrap text-[16px] font-semibold leading-none tracking-[-0.035em] text-current"
+                        className="whitespace-nowrap text-one-title font-semibold leading-none tracking-[-0.035em] text-current"
                       >
                         One
                         <span

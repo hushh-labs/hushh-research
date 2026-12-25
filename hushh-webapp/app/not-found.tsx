@@ -24,16 +24,21 @@ export default function AppNotFoundPage() {
 
   return (
     <main className="flex min-h-[100dvh] flex-col items-center justify-center px-6 pb-[var(--app-screen-footer-pad)]">
-      <div className="flex w-full max-w-[560px] flex-col items-center gap-6 text-center">
-        <BrandMark size="sm" unframed markClassName="h-[54px] w-[54px]" />
+      <div className="flex w-full max-w-[420px] flex-col items-center gap-4 text-center">
+        <BrandMark
+          size="sm"
+          unframed
+          className="h-9 w-9"
+          markClassName="h-8 w-8"
+        />
         <Card preset="default" effect="glass" glassAccent="soft" className="w-full">
-          <div className="flex flex-col items-center gap-4">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[color:var(--app-card-surface-compact)] text-muted-foreground">
-              <SearchX className="h-7 w-7" aria-hidden="true" />
+          <div className="flex flex-col items-center gap-3.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[color:var(--app-card-surface-compact)] text-muted-foreground">
+              <SearchX className="h-5 w-5" aria-hidden="true" />
             </div>
             <div className="space-y-1.5">
-              <PageTitle className="[--foundation-title1-size:var(--type-page-title-size)] [--foundation-title1-line:var(--type-page-title-line)]">Page not found</PageTitle>
-              <p className="text-sm leading-relaxed text-muted-foreground">
+              <PageTitle className="text-one-title">Page not found</PageTitle>
+              <p className="text-one-body text-muted-foreground">
                 The page you&apos;re looking for doesn&apos;t exist or may have
                 been moved.
               </p>

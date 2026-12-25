@@ -22,7 +22,10 @@ from hushh_mcp.services.advisor_payment_checkout import (
     restart_checkout,
     retire_checkout,
 )
-from hushh_mcp.services.advisor_review_notifications import notify_counterpart
+from hushh_mcp.services.advisor_review_notifications import (
+    dispatch_advisor_review_push,
+    notify_counterpart,
+)
 from hushh_mcp.services.advisor_review_store import (
     AdvisorReviewError,
     load,
@@ -143,10 +146,11 @@ class AdvisorBillingService:
                     ),
                     {"id": request_id},
                 )
-            notify_counterpart(
+            pending_push = notify_counterpart(
                 conn, row, advisor, source_id=f"{request_id}:plan:{row['plan_revision'] + 1}"
             )
-            return {"offered": True}
+        dispatch_advisor_review_push(pending_push)
+        return {"offered": True}
 
     def checkout(self, owner, request_id, body):
         key, _ = test_config()

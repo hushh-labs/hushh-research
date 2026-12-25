@@ -10,6 +10,7 @@ import {
   oneTypeClass,
   oneTypeRoleProps,
 } from "@hushh/morphy/tokens/one-typography";
+import { cn } from "@hushh/morphy/ui/cn";
 
 /**
  * Single-source One Agent typography scale contract (Apple Design §15).
@@ -132,5 +133,44 @@ describe("One Agent single-source typography scale", () => {
     for (const [file, marker] of optInFiles) {
       expect(read(file)).toContain(marker);
     }
+  });
+
+  it("registers all text-one-* utilities as font-size classes in cn() so adjacent text colors survive", () => {
+    expect(cn("text-destructive", "text-one-action")).toBe(
+      "text-destructive text-one-action",
+    );
+    expect(cn("text-one-label", "text-muted-foreground")).toBe(
+      "text-one-label text-muted-foreground",
+    );
+    expect(cn("text-sm", "text-one-label")).toBe("text-one-label");
+    for (const role of ONE_TYPE_ROLES) {
+      const merged = cn("text-destructive", `text-one-${role}`);
+      expect(merged).toContain("text-destructive");
+      expect(merged).toContain(`text-one-${role}`);
+    }
+  });
+
+  it("enforces the literal 16px mobile and any-pointer coarse input floor (including contenteditable and portals) across One, Connect, PKM, Consent, and Feed", () => {
+    const mobileFloorQuery = "@media (max-width: 767px), (any-pointer: coarse)";
+    expect(globals).toContain(mobileFloorQuery);
+    expect(globals).toContain("font-size: max(16px, 1rem) !important;");
+    expect(globals).toContain('[contenteditable="true"]');
+    expect(globals).toContain('[contenteditable="plaintext-only"]');
+
+    const oneScaleStart = globals.indexOf("/* Shared 16 / 14 / 12 agent typography hierarchy opt-in.");
+    expect(oneScaleStart).toBeGreaterThan(-1);
+    const oneScaleSection = globals.slice(oneScaleStart);
+
+    const floorIdx = oneScaleSection.indexOf(mobileFloorQuery);
+    expect(floorIdx).toBeGreaterThan(-1);
+    const floorBlock = oneScaleSection.slice(floorIdx, floorIdx + 1800);
+    expect(floorBlock).toContain("max(16px, var(--one-type-input-mobile-floor)) !important");
+    expect(floorBlock).toContain('[contenteditable="true"]');
+    expect(floorBlock).toContain('html:has([data-one-type-scale="16-14-12"])');
+    expect(floorBlock).toContain('[data-slot="dialog-content"]');
+    expect(oneScaleSection).toContain("@media (min-width: 768px) and (pointer: fine)");
+    expect(oneScaleSection).not.toContain("@media (max-width: 620px)");
+
+    expect(globals).not.toMatch(/@media\s*\(max-width:\s*620px\)/);
   });
 });
