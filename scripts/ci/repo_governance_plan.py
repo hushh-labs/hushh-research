@@ -161,6 +161,8 @@ RiskSnapshot.load(str(manifest))
     _check("release-controller-contracts", "uv", "run", "--frozen", "--project", "consent-protocol",
            "python", "-m", "pytest", "-q", *RELEASE_CONTROLLER_TESTS, groups=("controller",)),
     _check("skill-lint", "python3", ".agents/skills/skill-authoring/scripts/skill_lint.py", diagnostic=True),
+    # Vendor discovery and new package instructions can appear under any product path.
+    _check("agent-map-integrity", "python3", "scripts/ci/test_agent_map_integrity.py"),
     _check("agent-orchestration", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py", groups=("agent",)),
     _check("agent-orchestration-selftest", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py", "--self-test", groups=("agent",)),
     _check("memory-judge-contracts", "uv", "run", "--frozen", "--project", "consent-protocol",
