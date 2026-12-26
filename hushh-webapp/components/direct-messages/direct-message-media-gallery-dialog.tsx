@@ -66,9 +66,10 @@ export function DirectMessageMediaGalleryDialog({
   const [activeTab, setActiveTab] = useState<DirectMessageGalleryTab>(initialTab);
   const [lastOpen, setLastOpen] = useState(open);
   const [viewing, setViewing] = useState<string | null>(open ? initialViewingMessageId : null);
-  const selected = open ? messages.find(message => message.id === viewing && message.attachment && !message.deletedForEveryoneAt) : undefined;
-  useBackLayer(ROUTES.ONE_MESSAGES, selected ? 3 : 0, () => {
-    if (directViewerMode) {
+  const [directMode, setDirectMode] = useState<boolean>(open ? directViewerMode : false);
+  const selected = messages.find(message => message.id === viewing && message.attachment && !message.deletedForEveryoneAt);
+  useBackLayer(ROUTES.ONE_MESSAGES, open && selected ? 3 : 0, () => {
+    if (directMode) {
       onOpenChange(false);
     } else {
       setViewing(null);
@@ -82,8 +83,7 @@ export function DirectMessageMediaGalleryDialog({
     if (open) {
       setActiveTab(initialTab);
       setViewing(initialViewingMessageId);
-    } else {
-      setViewing(null);
+      setDirectMode(directViewerMode);
     }
   }
 
@@ -146,9 +146,12 @@ export function DirectMessageMediaGalleryDialog({
       <DialogContent
         data-one-type-scale="16-14-12"
         data-messages-type-scale
-        className="flex max-h-[82dvh] max-w-lg flex-col gap-4 rounded-[18px] p-5"
+        className={cn(
+          "flex flex-col gap-4 rounded-[18px] p-5",
+          selected ? "max-h-[90dvh] w-full max-w-3xl" : "max-h-[82dvh] max-w-lg",
+        )}
         onEscapeKeyDown={event => {
-          if (selected && !directViewerMode) {
+          if (selected && !directMode) {
             event.preventDefault();
             setViewing(null);
           }
@@ -173,8 +176,8 @@ export function DirectMessageMediaGalleryDialog({
           key={`${selected.conversationId}:${selected.id}`} message={selected} peerLabel={peerLabel}
           loadAttachment={loadAttachment} isCurrentVisit={isCurrentVisit}
           initialPhotoUrl={selected.id === initialViewingMessageId ? initialPhotoUrl : null}
-          imageAlt={directViewerMode && selected.id === initialViewingMessageId ? "Shared photo" : undefined}
-          onBack={() => setViewing(null)} onJump={() => jump(selected.id)}
+          imageAlt={directMode && selected.id === initialViewingMessageId ? "Shared photo" : undefined}
+          onBack={() => { setDirectMode(false); setViewing(null); }} onJump={() => jump(selected.id)}
           onForward={onForward ? () => { jumpingRef.current = true; onOpenChange(false); onForward(selected); } : undefined}
         /> : <>
         {/* Canonical Connect segmented tab strip: 36px rounded-[10px] track + rounded-[7px] elevated active pill */}

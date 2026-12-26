@@ -54,26 +54,27 @@ export function DirectMessageMediaViewer({ message, peerLabel, loadAttachment, i
     finally { if (current()) setBusy(false); }
   };
   const photoSrc = loaded?.url ?? (attachment.kind === "photo" ? initialPhotoUrl ?? null : null);
+  const actionTouchClass = "max-md:min-h-11 [@media(pointer:coarse)]:min-h-11";
   return <section className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto" aria-label="Attachment viewer">
-    <Button type="button" variant="plain" size="compact" onClick={onBack}>Back to shared items</Button>
+    <Button type="button" variant="plain" size="compact" className={actionTouchClass} onClick={onBack}>Back to shared items</Button>
     <h3 className="break-words text-sm font-semibold">{attachment.name}</h3>
     <p className="text-xs text-muted-foreground">{message.senderIsViewer ? "You" : peerLabel}{" \u00b7 "}<time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString()}</time></p>
-    {current() && (loaded || photoSrc) ? <div className="flex min-h-20 items-center justify-center">
+    {isCurrentVisit() && (loaded || photoSrc) ? <div className="flex min-h-20 items-center justify-center">
       {attachment.kind === "photo" && photoSrc ?
         // Blob URLs contain authorized bytes and cannot use the image optimizer.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={photoSrc} alt={imageAlt ?? (attachment.name || "Shared photo")} className="max-h-[45dvh] max-w-full object-contain" />
-        : loaded && attachment.kind === "video" ? <video src={loaded.url} controls playsInline className="max-h-[45dvh] max-w-full" aria-label={attachment.name} />
+        <img src={photoSrc} alt={imageAlt ?? (attachment.name || "Shared photo")} className="max-h-[65dvh] max-w-full object-contain md:max-h-[70dvh]" />
+        : loaded && attachment.kind === "video" ? <video src={loaded.url} controls playsInline className="max-h-[65dvh] max-w-full md:max-h-[70dvh]" aria-label={attachment.name} />
         : loaded && attachment.kind === "audio" ? <audio src={loaded.url} controls className="w-full" aria-label={attachment.name} />
         : <p className="text-sm text-muted-foreground">Document ready to download or share.</p>}
     </div> : !error ? <p role="status" className="text-sm text-muted-foreground">Loading attachment</p> : null}
     {caption ? <p className="whitespace-pre-wrap break-words text-sm">{caption}</p> : null}
-    {error ? <div role="alert" className="space-y-2 text-sm"><p>{error}</p><Button type="button" variant="plain" size="compact" onClick={() => setAttempt(n => n + 1)}>Retry attachment</Button></div> : null}
+    {error ? <div role="alert" className="space-y-2 text-sm"><p>{error}</p><Button type="button" variant="plain" size="compact" className={actionTouchClass} onClick={() => setAttempt(n => n + 1)}>Retry attachment</Button></div> : null}
     <div className="flex flex-wrap gap-2">
-      <Button type="button" variant="plain" disabled={!loaded || busy} onClick={() => void handoff(false)}>Download</Button>
-      <Button type="button" variant="plain" disabled={!loaded || busy} onClick={() => void handoff(true)}>Share</Button>
-      {onForward ? <Button type="button" variant="plain" onClick={() => { if (current()) onForward(); }}>Forward</Button> : null}
-      <Button type="button" variant="plain" onClick={onJump}>Go to message</Button>
+      <Button type="button" variant="plain" className={actionTouchClass} disabled={!loaded || busy} onClick={() => void handoff(false)}>Download</Button>
+      <Button type="button" variant="plain" className={actionTouchClass} disabled={!loaded || busy} onClick={() => void handoff(true)}>Share</Button>
+      {onForward ? <Button type="button" variant="plain" className={actionTouchClass} onClick={() => { if (current()) onForward(); }}>Forward</Button> : null}
+      <Button type="button" variant="plain" className={actionTouchClass} onClick={onJump}>Go to message</Button>
     </div>
   </section>;
 }
