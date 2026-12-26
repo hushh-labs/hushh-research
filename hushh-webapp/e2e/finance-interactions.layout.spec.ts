@@ -7,6 +7,7 @@ import { registerFinanceSharingChecks } from "./fixtures/finance-sharing-checks"
 import { registerFinanceOnboardingChecks } from "./fixtures/finance-onboarding-checks";
 import path from "node:path";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
+import { ROUTES } from "../lib/navigation/routes";
 
 let css: string;
 let script: string;
@@ -36,6 +37,14 @@ test.beforeAll(async () => {
 
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-markdown-"));
   fixtureOutDir = outDir;
+  const fixtureDefine = {
+    "process.env.NODE_ENV": JSON.stringify("production"),
+    "process.env.NEXT_PUBLIC_FIREBASE_API_KEY": JSON.stringify("test-api-key"),
+    "process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN": JSON.stringify("fixture.firebaseapp.com"),
+    "process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID": JSON.stringify("fixture"),
+    "process.env.NEXT_PUBLIC_FIREBASE_APP_ID": JSON.stringify("1:123:web:fixture"),
+    "process.env": "{}",
+  };
   await build({
     configFile: false,
     logLevel: "error",
@@ -62,14 +71,7 @@ test.beforeAll(async () => {
         { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
-    define: {
-      "process.env.NODE_ENV": JSON.stringify("production"),
-      "process.env.NEXT_PUBLIC_FIREBASE_API_KEY": JSON.stringify("test-api-key"),
-      "process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN": JSON.stringify("fixture.firebaseapp.com"),
-      "process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID": JSON.stringify("fixture"),
-      "process.env.NEXT_PUBLIC_FIREBASE_APP_ID": JSON.stringify("1:123:web:fixture"),
-      "process.env": "{}",
-    },
+    define: fixtureDefine,
     build: {
       outDir,
       emptyOutDir: false,
@@ -112,7 +114,7 @@ test.beforeAll(async () => {
         { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
-    define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
+    define: fixtureDefine,
     build: {
       outDir,
       emptyOutDir: false,
@@ -324,7 +326,7 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
       }
       await movers.screenshot({ path: test.info().outputPath(`finance-movers-${width}-${theme}.png`) });
       await action.click();
-      await expect(page.locator("body")).toHaveAttribute("data-navigation-href", "/one/kai/news");
+      await expect(page.locator("body")).toHaveAttribute("data-navigation-href", ROUTES.KAI_NEWS);
       await card.scrollIntoViewIfNeeded();
       await page.screenshot({ path: test.info().outputPath(`finance-${width}-${theme}.png`) });
     });
@@ -469,6 +471,7 @@ for (const width of [375, 393, 430]) {
     await expect(sectors.locator("ul li")).toHaveCount(6);
     expect((await sectors.boundingBox())!.height).toBeLessThan(400);
     expect(await sectors.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await sectors.locator("summary").click();
     await sectors.getByRole("button", { name: "All 11 sectors" }).click();
     await expect(sectors.locator("ul li")).toHaveCount(11);
     await sectors.getByRole("button", { name: "Show highlights" }).click();

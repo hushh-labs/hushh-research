@@ -113,6 +113,9 @@ describe("PortfolioImportView", () => {
     expect(skip).not.toHaveBeenCalled();
     rerender(<PortfolioImportView presentation="onboarding" onFileSelect={file}
       onSkip={skip} plaidConfigured={false} />);
+    expect(screen.queryByTestId("finance-source-plaid")).toBeNull();
+    expect(screen.queryByTestId("finance-source-sample")).toBeNull();
+    expect(screen.queryByText("Or start another way")).toBeNull();
     expect(screen.getByRole("button", { name: /Upload a statement/ })).toBeEnabled();
     fireEvent.change(screen.getByLabelText("Choose a PDF, CSV, or XLSX brokerage statement"), {
       target: { files: [new File(["bad"], "not-a-statement.txt", { type: "text/plain" })] },

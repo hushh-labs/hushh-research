@@ -257,6 +257,7 @@ export function registerFinanceOnboardingChecks(
           .getByRole("button", { name: "Continue", exact: true })
           .click();
         await answerPersona(page);
+        const plaidCard = page.getByTestId("finance-source-plaid-card");
         const bank = page.getByTestId("finance-source-plaid");
         const statement = page.getByRole("button", {
           name: /Upload a statement/,
@@ -276,10 +277,80 @@ export function registerFinanceOnboardingChecks(
           expect(b.y + b.height).toBeLessThan(c.y);
         }
         await expect(bank).toHaveAccessibleName(/Connect brokerage with Plaid/);
+        const recommendedBadge = plaidCard.getByText("Recommended", { exact: true });
+        await expect(recommendedBadge).toBeVisible();
         await expect(page.getByText("Recommended", { exact: true })).toHaveCount(1);
-        await expect(page.getByText("Read-only", { exact: true })).toBeVisible();
-        await expect(page.getByText("Encrypted in your vault", { exact: true })).toBeVisible();
+        await expect(plaidCard.getByText("Read-only", { exact: true })).toBeVisible();
+        await expect(plaidCard.getByText("Encrypted in your vault", { exact: true })).toBeVisible();
         await expect(page.getByRole("button", { name: "Connect account", exact: true })).toHaveCount(0);
+        const contrastRatios = await page.evaluate(() => {
+          const parseColor = (raw: string): [number, number, number, number] => {
+            const canvas = document.createElement("canvas");
+            canvas.width = 1;
+            canvas.height = 1;
+            const ctx = canvas.getContext("2d")!;
+            ctx.clearRect(0, 0, 1, 1);
+            ctx.fillStyle = raw;
+            ctx.fillRect(0, 0, 1, 1);
+            const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+            return [r, g, b, a / 255];
+          };
+          const blend = (
+            fg: [number, number, number, number],
+            bg: [number, number, number],
+          ): [number, number, number] => [
+            fg[0] * fg[3] + bg[0] * (1 - fg[3]),
+            fg[1] * fg[3] + bg[1] * (1 - fg[3]),
+            fg[2] * fg[3] + bg[2] * (1 - fg[3]),
+          ];
+          const luminance = ([r, g, b]: [number, number, number]) => {
+            const c = [r, g, b].map((v) => {
+              const s = v / 255;
+              return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+          };
+          const effectiveBg = (el: Element): [number, number, number] => {
+            const chain: Element[] = [];
+            for (let cur: Element | null = el; cur; cur = cur.parentElement) chain.push(cur);
+            const isDark = document.documentElement.classList.contains("dark");
+            let rgb: [number, number, number] = isDark ? [14, 14, 16] : [255, 255, 255];
+            for (let i = chain.length - 1; i >= 0; i -= 1) {
+              const bg = parseColor(getComputedStyle(chain[i]).backgroundColor);
+              if (bg[3] > 0) rgb = blend(bg, rgb);
+            }
+            return rgb;
+          };
+          const ratioFor = (el: Element) => {
+            const bg = effectiveBg(el);
+            const fg = blend(parseColor(getComputedStyle(el).color), bg);
+            const l1 = luminance(fg);
+            const l2 = luminance(bg);
+            return Number(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)).toFixed(2));
+          };
+          const plaidBtn = document.querySelector('[data-testid="finance-source-plaid"]')!;
+          const rec = Array.from(document.querySelectorAll('[data-testid="finance-source-plaid-card"] span')).find(
+            (n) => n.textContent?.trim() === "Recommended",
+          )!;
+          const readOnly = Array.from(document.querySelectorAll('[data-testid="finance-source-plaid-card"] span')).find(
+            (n) => n.textContent?.trim() === "Read-only",
+          )!;
+          const skipHint = Array.from(document.querySelectorAll("p")).find((p) =>
+            p.textContent?.includes("You can still browse markets"),
+          )!;
+          return {
+            plaidButton: ratioFor(plaidBtn),
+            recommended: ratioFor(rec),
+            readOnly: ratioFor(readOnly),
+            skipHint: ratioFor(skipHint),
+            plaidOpacity: getComputedStyle(plaidBtn).opacity,
+          };
+        });
+        expect(contrastRatios.plaidButton).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatios.recommended).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatios.readOnly).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatios.skipHint).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatios.plaidOpacity).toBe("1");
         expect(
           await page.evaluate(
             () => document.documentElement.scrollWidth <= innerWidth,

@@ -102,8 +102,9 @@ describe("Finance introduction", () => {
     };
     const { rerender } = render(<FinanceSourcePicker {...props} />);
     expect(screen.getByRole("heading", { level: 1, name: "Add your portfolio" })).toBeTruthy();
-    expect(screen.getByText("Recommended")).toBeTruthy();
+    expect(screen.getByTestId("finance-source-plaid-card")).toHaveTextContent("Recommended");
     expect(screen.getByText("Read-only")).toBeTruthy();
+    expect(screen.getByText(/Connect with Plaid to import and refresh your holdings\./)).toBeTruthy();
     expect(screen.getByText("Encrypted in your vault")).toBeTruthy();
     expect(screen.getByText(/PDF, CSV, or XLSX/)).toBeTruthy();
     expect(screen.getByText(/Demo holdings/)).toBeTruthy();
@@ -115,10 +116,19 @@ describe("Finance introduction", () => {
     fireEvent.click(screen.getByRole("button", { name: /Try a sample/ }));
     expect(onSample).toHaveBeenCalledOnce();
 
-    rerender(<FinanceSourcePicker {...props} plaidAvailable={false} embedded />);
+    rerender(
+      <FinanceSourcePicker
+        {...props}
+        plaidAvailable={false}
+        sampleAvailable={false}
+        embedded
+      />,
+    );
     expect(screen.getByRole("heading", { level: 2, name: "Add your portfolio" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Bank connection unavailable" })).toBeDisabled();
-    expect(screen.getByText(/temporarily unavailable/i)).toBeTruthy();
+    expect(screen.queryByTestId("finance-source-plaid")).toBeNull();
+    expect(screen.queryByTestId("finance-source-sample")).toBeNull();
+    expect(screen.queryByText("Or start another way")).toBeNull();
+    expect(screen.getByRole("button", { name: /Upload a statement/ })).toBeEnabled();
   });
 
   it("keeps root setup completion distinct from opening Finance", () => {

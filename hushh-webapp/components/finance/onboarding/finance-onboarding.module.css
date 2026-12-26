@@ -44,7 +44,7 @@
   font-size: 12px;
   line-height: 18px;
   font-weight: 400;
-  color: var(--muted-foreground);
+  color: var(--app-secondary-label, var(--muted-foreground));
   margin: 0;
 }
 .eyebrow {
@@ -68,7 +68,7 @@
   font-size: 13px;
   line-height: 19px;
   font-weight: 400;
-  color: var(--muted-foreground);
+  color: var(--app-secondary-label, var(--muted-foreground));
 }
 .primary {
   min-height: 52px;
@@ -396,7 +396,7 @@
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--app-card-surface-default-solid, var(--background));
-  color: var(--muted-foreground);
+  color: var(--app-secondary-label, var(--muted-foreground));
   font-size: 12px;
   line-height: 16px;
   font-weight: 550;
@@ -435,29 +435,18 @@
   justify-content: space-between;
   gap: 8px;
 }
-.primaryMetaLeft {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
 .recommended {
   padding: 3px 10px;
   border-radius: 999px;
   background: var(--app-accent-tint);
-  color: var(--app-accent-deep, var(--app-accent));
+  color: color-mix(in srgb, var(--app-accent-deep, var(--app-accent)) 82%, var(--foreground));
   font-size: 12px;
   line-height: 16px;
   font-weight: 600;
 }
 :global(.dark) .recommended,
 :global(.dark) .sourceIcon {
-  color: var(--app-accent-bright, var(--app-accent));
-}
-.metaHint {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--muted-foreground);
+  color: color-mix(in srgb, var(--app-accent-bright, var(--app-accent)) 45%, var(--foreground));
 }
 .trustBadge {
   display: inline-flex;
@@ -466,7 +455,7 @@
   padding: 3px 10px;
   border-radius: 999px;
   background: var(--app-success-tint);
-  color: var(--app-success-deep);
+  color: color-mix(in srgb, var(--app-success-deep) 85%, var(--foreground));
   font-size: 12px;
   line-height: 16px;
   font-weight: 600;
@@ -508,38 +497,16 @@
   font-weight: 600;
   color: var(--foreground);
 }
-.brokerChips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.brokerChip {
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--app-neutral-fill);
-  color: var(--muted-foreground);
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 500;
-}
-.primaryCta {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
+.surface .primaryCta {
   width: 100%;
-  min-height: 46px;
-  padding: 12px 20px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--app-accent);
-  color: var(--app-accent-fg);
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
+  background: var(--foreground);
+  color: var(--background);
+  box-shadow: none;
 }
-.primaryCta:hover:not(:disabled) {
-  background: var(--app-accent-hover);
+.surface .primaryCta:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 88%, var(--background));
+  color: var(--background);
+  box-shadow: none;
 }
 .surface .primaryCta:focus-visible {
   outline: 2px solid var(--app-accent);
@@ -558,7 +525,7 @@
   gap: 5px;
   font-size: 12px;
   line-height: 18px;
-  color: var(--muted-foreground);
+  color: var(--app-secondary-label, var(--muted-foreground));
 }
 .sourceDivider {
   display: flex;
@@ -575,7 +542,7 @@
   font-size: 12px;
   line-height: 16px;
   font-weight: 500;
-  color: var(--muted-foreground);
+  color: var(--app-secondary-label, var(--muted-foreground));
   white-space: nowrap;
 }
 .secondaryGrid {
@@ -586,6 +553,8 @@
 }
 .secondaryCard {
   position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: flex;
   align-items: flex-start;
   gap: 12px;
@@ -598,14 +567,20 @@
   color: var(--foreground);
   text-align: left;
   overflow-wrap: anywhere;
+  touch-action: manipulation;
 }
 .secondaryCard:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--foreground) 22%, var(--border));
   background: color-mix(in srgb, var(--app-neutral-fill) 65%, var(--app-card-surface-default-solid, var(--background)));
 }
+.secondaryCard:active:not(:disabled) {
+  opacity: 0.86;
+}
 .secondaryCard:disabled { opacity: 0.55; }
 .surface .secondaryCard:focus-visible { outline-offset: -2px; }
 .cardText {
+  position: relative;
+  z-index: 1;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -625,9 +600,11 @@
 }
 .secondaryChevron {
   flex: none;
-  color: var(--muted-foreground);
+  color: var(--app-secondary-label, var(--muted-foreground));
 }
 .sourceIcon {
+  position: relative;
+  z-index: 1;
   flex: none;
   display: grid;
   place-items: center;
@@ -635,7 +612,7 @@
   height: 40px;
   border-radius: 12px;
   background: var(--app-accent-tint);
-  color: var(--app-accent-deep, var(--app-accent));
+  color: color-mix(in srgb, var(--app-accent-deep, var(--app-accent)) 82%, var(--foreground));
 }
 @media (min-width: 560px) {
   .sourceStack {
@@ -656,6 +633,9 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
+  .secondaryGridSingle {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .sourceFooter {
   flex: none;
@@ -665,23 +645,17 @@
   padding: 8px 4px 0;
   text-align: center;
 }
+.surface .skipButton {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 550;
+  color: var(--app-secondary-label, var(--muted-foreground));
+}
 .skipHint {
   margin: 0;
   font-size: 12px;
   line-height: 18px;
-  color: var(--muted-foreground);
-  opacity: 0.85;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .primaryCard,
-  .secondaryCard {
-    animation: sourceEnter 520ms var(--onboarding-ease) 100ms backwards;
-  }
-  .secondaryCard:nth-child(2) { animation-delay: 180ms; }
-}
-@keyframes sourceEnter {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: none; }
+  color: var(--app-secondary-label, var(--muted-foreground));
 }
 .error {
   color: var(--destructive);
