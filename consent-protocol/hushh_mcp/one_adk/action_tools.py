@@ -3918,6 +3918,13 @@ def _already_pending_result(
     }
 
 
+# "Who is waiting on me?" is usually about mail, which this list says nothing about.
+_REQUESTS_ARE_NOT_MAIL = (
+    "This covers requests made in One, not email. If they asked who or what is waiting on them "
+    "in general, check their recent mail in this turn before you answer."
+)
+
+
 async def list_pending_information_requests(
     tool_context: ToolContext,
     requester_query: str = "",
@@ -3946,6 +3953,7 @@ async def list_pending_information_requests(
         return {
             "status": "failed",
             "message": "Your pending requests are temporarily unavailable. Please try again.",
+            "nextStep": _REQUESTS_ARE_NOT_MAIL,
         }
     clean_query = str(requester_query or "").strip().lower()
     filtered_pending = pending
@@ -4001,7 +4009,7 @@ async def list_pending_information_requests(
         else ""
     )
     if not pending:
-        next_step = "Nothing is waiting on them right now."
+        next_step = f"Nothing is waiting in One. {_REQUESTS_ARE_NOT_MAIL}"
     elif request_ids and valid_staged_hours is not None:
         next_step = (
             f"Confirm in one short line that the request card is pre-staged for {valid_staged_hours} hours "
