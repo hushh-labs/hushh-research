@@ -193,6 +193,20 @@ async def test_dark_preparation_requires_applied_source_and_actual_erasure_repai
             await lineage.start()
             await conn.execute(earlier.format(prior))
             await verify(conn, db, target)
+            # 26.12.10 prepared 504. Its record stands for that row only.
+            push = dark_stage_schema.PRIOR_PUSH_SHA
+            assert push == "41dc3d8a223ae3f1caf65098923f5c39922f91ff"
+            carried = conn.transaction()
+            await carried.start()
+            await conn.execute(
+                "UPDATE schema_migrations SET deploy_sha=$1 WHERE migration_id='504'", push
+            )
+            await verify(conn, db, target)
+            await verify(conn, db, "b" * 40)
+            await conn.execute(earlier.format(push))
+            with pytest.raises(ValueError, match="ledger"):
+                await verify(conn, db, target)
+            await carried.rollback()
             for change in (
                 "UPDATE schema_migrations SET deploy_sha='{prior}' WHERE migration_id='504'",
                 "UPDATE schema_migrations SET deploy_sha=repeat('c',40) WHERE migration_id='504'",
