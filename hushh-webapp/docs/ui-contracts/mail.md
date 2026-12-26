@@ -9,7 +9,7 @@ account or physical device.
 ## Current Mail workspace
 
 This section supersedes earlier descriptions of the connected Mail tabs and their
-controls. The shared top bar holds nothing of Mail but its tabs. Each panel immediately
+controls. The shared top bar holds the tabs and the account on screen. Each panel immediately
 mounts its illustrated banner using the current unlocked mailbox. Headings use
 16px, secondary titles 14px and metadata 12px. Touch controls reserve at least
 44px of height. Larger onboarding and standalone KYC page titles keep their own
@@ -41,9 +41,9 @@ shows above Mail, the page starts below it instead; `mail-notice.layout.spec.ts`
 - The menu counts unread mail and saved drafts. The open list
   has a check, so color is not the only sign, and a screen reader says each count in full.
   Under the lists it has a switch for each mailbox, with several, and **Compact view**. Switches leave it open.
-- With several mailboxes, Overview and Follow-ups name the one on screen in a small line under
-  their heading (**All mailboxes**, **2 mailboxes** or an address). It opens the same switches. Any mix can be
-  on and one always is. Mail follows each switch at once and the menu stays open. What was already read
+- In private Mail the top bar names the account beside the profile picture on every tab, with one mailbox too
+  (an address, **All mailboxes** or **2 mailboxes**). With several, it opens the same switches. Any mix can be
+  on and one always is. **Add account** is under them while fewer than three are connected. Mail follows each switch at once and the menu stays open. What was already read
   is not asked for again. A long address is shortened before the @. The Inbox's menu button is blue while one is off.
 - The month's total in **Receipts** has **View recurring costs** above **See the math**. Each opens a
   window, so the emails stay right under the total. The total says **Some receipts weren’t read.** when
@@ -1817,7 +1817,7 @@ Owners: [header and list](../../components/gmail/receipts), [All receipts](../..
 
 An owner whose agent runs privately reads mail only through that runtime; the hub never serves their mail. The tabs are the same three, with the same sections, filled from the one selected mailbox.
 
-- **Header.** One header: the app bar's **Mail** and the owner's avatar. With several mailboxes, **All mailboxes** or the selected address is a small line with a chevron under the heading of Overview and Follow-ups. There is no **Sync receipts** or **Check connection**. Tapping it opens the mailbox menu, a liquid-glass panel like the Talk to One bar: one switch per mailbox, each with what needs the owner in it (a mailbox One has not read yet shows no count rather than a guess), and **Add account** at the bottom only while fewer than three mailboxes are connected. A mailbox whose Google permission lapsed (or that cannot be read) counts toward the three and shows a quiet amber dot; choosing it opens Google sign-in for that mailbox, and it is never selected. The menu has no **Reconnect** or **Disconnect**: with several mailboxes a menu row cannot say which one it would affect.
+- **Header.** One header: the app bar's **Mail** and the owner's avatar. The account sits between them on every tab, with a chevron: the address, or **All mailboxes** with several. There is no **Sync receipts** or **Check connection**. Tapping it opens the mailbox menu, a liquid-glass panel like the Talk to One bar: one switch per mailbox, each with what needs the owner in it (a mailbox One has not read yet shows no count rather than a guess), and **Add account** at the bottom only while fewer than three mailboxes are connected. A mailbox whose Google permission lapsed (or that cannot be read) counts toward the three and shows a quiet amber dot; choosing it opens Google sign-in for that mailbox, and it is never selected. The menu has no **Reconnect** or **Disconnect**: with several mailboxes a menu row cannot say which one it would affect.
 - **Add account.** Opens Google’s account chooser. If the browser blocks the popup, choosing the same Mail action again within one minute uses the prepared connection. A verified existing Google account selects its current mailbox slot. Reconnect stays bound to the selected mailbox and grant.
 - **Manage mailboxes.** A quiet button at the end of every tab opens **Mailboxes**: each connected mailbox by address with its own **Disconnect**, and **Add account** while fewer than three are connected. Choosing one asks **Disconnect {address}?** naming it again, with **Keep connected**; nothing is deleted until that confirmation, and only that mailbox is disconnected. Disconnecting a mailbox other than the one on screen leaves the screen's receipts and reads alone.
 - **Sync.** Opening Mail with the vault unlocked brings every tab up to date in the background, whichever tab is showing: the last Overview appears at once, and One reads new mail. No receipts are read. Replies to tracked conversations are watched from vault unlock, outside Mail. There is no manual sync button.
