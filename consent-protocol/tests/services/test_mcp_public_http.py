@@ -296,3 +296,43 @@ async def test_owner_key_enforces_public_dns_at_real_sdk_socket(monkeypatch, add
             assert tls_names == []
     finally:
         await transport._client.close()
+
+
+async def test_a_hosted_agent_goes_out_through_its_proxy_and_still_refuses_private_hosts(
+    monkeypatch,
+):
+    asked = []
+
+    async def proxy(reader, writer):
+        asked.append((await reader.readuntil(b"\r\n\r\n")).decode())
+        writer.write(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(proxy, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.delenv("HUSSH_SENTINEL_PROXY_URL", raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("HUSSH_LEASE_ID", "lease-1")
+    # A laptop's own proxy setting is still ignored.
+    monkeypatch.delenv("ACE_SANDBOX_ID", raising=False)
+    monkeypatch.delenv("GOOGLE_ACE_SANDBOX_ID", raising=False)
+    monkeypatch.delenv("POD_HOST_KIND", raising=False)
+    assert not isinstance(PublicMcpTransport()._pool, httpcore.AsyncHTTPProxy)
+
+    monkeypatch.setenv("POD_HOST_KIND", "gcp_ace")
+    transport = PublicMcpTransport(allow_query=True)
+    try:
+        with pytest.raises(UnsafeMcpEndpoint):
+            await transport.handle_async_request(httpx.Request("GET", "https://169.254.169.254/a"))
+        assert not asked
+        with pytest.raises(httpx.HTTPError, match="403"):
+            await transport.handle_async_request(
+                httpx.Request("GET", "https://img.example.com/a.png?secret=1")
+            )
+    finally:
+        await transport.aclose()
+        server.close()
+    [connect] = asked
+    assert connect.startswith("CONNECT img.example.com:443 ")
+    assert "X-Hussh-Lease-Id: lease-1" in connect and "secret" not in connect
