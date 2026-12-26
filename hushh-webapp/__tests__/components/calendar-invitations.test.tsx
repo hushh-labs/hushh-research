@@ -6,6 +6,7 @@ vi.mock("@/lib/services/api-service", () => ({ ApiService: { apiFetch: mock.apiF
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultOwnerToken: mock.token }) }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/", useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 import { CalendarInvitationActions } from "@/components/calendar/calendar-invitation-actions";
+import { invitationDescription } from "@/components/calendar/calendar-invitation-detail";
 import { CalendarInvitations } from "@/components/calendar/calendar-invitations";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { CacheService } from "@/lib/services/cache-service";
@@ -568,6 +569,11 @@ it("rejects a decline email if the organizer changed since the form opened", asy
   fireEvent.click(screen.getByRole("button", { name: "Decline", exact: true }));
   await screen.findByText(/This invitation changed while the email was prepared/);
   expect(mutations()).toHaveLength(0);
+});
+
+it("keeps provider note boundaries while removing inline guest addresses", () => {
+  const text = invitationDescription("Agenda\nPlanning<br>Contact <b>guest@example.test</b>\nNext steps");
+  expect(text.split("\n").map(line => line.trim())).toEqual(["Agenda", "Planning", "Contact", "Next steps"]);
 });
 
 it("keeps pending meeting links private and displays the review facts", async () => {

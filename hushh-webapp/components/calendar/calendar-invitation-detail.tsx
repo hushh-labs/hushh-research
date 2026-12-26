@@ -12,7 +12,9 @@ import styles from "./calendar-invitations.module.css";
 
 export function invitationDescription(value?: string | null) {
   // Provider HTML is untrusted. Render text only; never mount its DOM or links.
-  return (value || "").split(/\s+/).filter(word => !word.includes("@")).join(" ").replace(/<br\s*\/?\s*>/gi, "\n").replace(/<\/p\s*>/gi, "\n").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').trim();
+  const text = (value || "").replace(/<br\s*\/?\s*>/gi, "\n").replace(/<\/p\s*>/gi, "\n").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"');
+  // Calendar also uses paragraph boundaries to separate provider notes.
+  return text.replace(/\S+/g, word => word.includes("@") ? "" : word).trim();
 }
 
 export function invitationDateParts(event: CalendarInvitation, zone: string) {
