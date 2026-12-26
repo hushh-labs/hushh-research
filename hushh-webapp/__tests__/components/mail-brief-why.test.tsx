@@ -89,11 +89,11 @@ describe("the evidence", () => {
   it("sets out what is owed, when and why it matters as labelled rows above the emails", () => {
     const at = "2026-11-19T07:57:00";
     mount(target({
-      lines: [{ label: "Owed", text: "Send the figures" }, { label: "Due", text: "20 November. That is tomorrow." }, { label: "Important", text: "The review waits on them." }],
+      lines: [{ label: "What to do", text: "Send the figures" }, { label: "Due", text: "20 November. That is tomorrow." }, { label: "Important", text: "The review waits on them." }],
       evidence: [{ ...target().evidence[0]!, at: new Date(at).toISOString() }],
     }));
     const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getAllByRole("term").map((row) => row.textContent)).toEqual(["Owed", "Due", "Important"]);
+    expect(dialog.getAllByRole("term").map((row) => row.textContent)).toEqual(["What to do", "Due", "Important"]);
     expect(dialog.getAllByRole("definition").map((row) => row.textContent)).toEqual([
       "Send the figures", "20 November. That is tomorrow.", "The review waits on them.",
     ]);

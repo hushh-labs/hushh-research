@@ -218,7 +218,7 @@ export function MailFollowupsBoard({
               {column === "Done" && sentSource && (
                 <DropdownMenuItem onSelect={() => onEvidence({ ...item, source: sentSource })}>View sent email</DropdownMenuItem>
               )}
-              <DropdownMenuItem onSelect={() => onEvidence(item, true)}>Why this?</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onEvidence(item, true)}>Why am I seeing this?</DropdownMenuItem>
               {action?.kind === "draft" && <DropdownMenuItem onSelect={() => onAction(task)}>Plan follow-up</DropdownMenuItem>}
               <DropdownMenuSeparator />
               {/* One that is scheduled moves when its email goes out, not by hand. */}
