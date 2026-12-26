@@ -199,6 +199,21 @@ async def test_mailbox_numbers_say_which_mailbox_they_leave_out(mail: Any, mode:
     assert "reconnected" in result["account_auth_note"]
 
 
+async def test_a_mailbox_without_a_known_address_is_never_blank_or_an_id(
+    mail: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chat_tools, "_primary_gmail_account_info", lambda _uid: (None, "connected"))
+    for code, key in (
+        ("retryable", "accounts_not_checked"),
+        ("reconnect_required", "accounts_needing_reconnect"),
+    ):
+        mail.outcomes[MAIN] = GmailMetadataError(code)
+        result = await _mail_read("counts", mail.ctx)
+        assert [row["account_email"] for row in result[key]] == ["your main mailbox"]
+        assert "your main mailbox" in result["account_auth_note"]
+        assert "default" not in result["account_auth_note"]
+
+
 @pytest.mark.parametrize("tool", ["search", "receipts", "needs_reply", "counts"])
 async def test_a_complete_mail_read_carries_no_warning(mail: Any, tool: str) -> None:
     result = await _mail_read(tool, mail.ctx)

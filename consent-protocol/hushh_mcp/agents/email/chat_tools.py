@@ -682,6 +682,13 @@ async def _known_reauth_gmail_accounts(user_id: str) -> list[dict[str, Any]]:
     return reauth
 
 
+def _mailbox_name(email: Any, account_id: Any) -> str:
+    """A mailbox in words the owner knows, also when its address is not known yet."""
+    return str(email or "").strip() or (
+        "your main mailbox" if account_id == "default" else "another mailbox"
+    )
+
+
 def _merge_account_auth_metadata(
     payload: dict[str, Any],
     *,
@@ -728,12 +735,11 @@ def _merge_account_auth_metadata(
     if not filtered_reauth and not unread:
         return payload
 
-    named_reauth = [entry["account_email"] or entry["account_id"] for entry in filtered_reauth]
-    named_unread = [
-        entry["account_email"]
-        or ("your main mailbox" if entry["account_id"] == "default" else "another mailbox")
-        for entry in unread
-    ]
+    # The answer copies these, so a mailbox whose address is not known is never blank or an id.
+    for entry in (*filtered_reauth, *unread):
+        entry["account_email"] = _mailbox_name(entry["account_email"], entry["account_id"])
+    named_reauth = [entry["account_email"] for entry in filtered_reauth]
+    named_unread = [entry["account_email"] for entry in unread]
     notes: list[str] = []
     if named_reauth:
         verb = "account needs" if len(named_reauth) == 1 else "accounts need"
@@ -851,7 +857,7 @@ async def _resolve_gmail_account_scope(
     public_candidates = [
         {
             "account_id": str(c.get("account_id") or ""),
-            "account_email": str(c.get("google_email") or ""),
+            "account_email": _mailbox_name(c.get("google_email"), c.get("account_id")),
         }
         for c in (resolved.candidates or inventory)
         if c.get("account_id")
