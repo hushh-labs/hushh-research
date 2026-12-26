@@ -1013,8 +1013,17 @@ export function createChatMemoryRuntime(deps: {
     if (registrations.size && !(await waitBounded(Promise.all(registrations), deadline - Date.now()))) return false;
     if (!(await waitBounded(serial, deadline - Date.now()))) return false;
     if (disposed || !current()) return true;
-    // A reader must not bypass a failed writer's retry delay or reopen review.
-    if (Date.now() < retryAt && !running) return false;
+    const hasExplicitOwnerRequest = pending.messages.some(
+      (message) =>
+        message.role === "user" &&
+        !message.consentDerived &&
+        !isHeld(message) &&
+        !(running && pickedUp?.has(key(message))) &&
+        hasExplicitMemoryOrDeleteAsk(message.content),
+    );
+    // A reader must not bypass a failed writer's retry delay or reopen review,
+    // while explicit owner remember/forget requests still get their promised retry.
+    if (Date.now() < retryAt && !running && !hasExplicitOwnerRequest) return false;
     if (timer && pending.messages.length > 0) {
       const hasImmediateMutation = pending.messages.some(
         (message) =>
