@@ -68,6 +68,8 @@ ENV VIRTUAL_ENV=/opt/venv \
 
 # Copy application code
 COPY . .
+RUN test -s hushh_mcp/services/push_serving.py
+LABEL ai.hussh.push-serving-gate="v1"
 
 # Circle chat loads this catalogue while FastAPI imports its routes. Fail the
 # build if the Cloud Build upload filter omitted it, before deploying a revision.

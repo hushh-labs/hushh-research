@@ -357,14 +357,19 @@ def capability_health():
 
 
 def _app_review_mode_advertised() -> bool:
-    """Whether the app may learn that review mode exists.
+    """Only a local reviewer overlay advertises a button before authentication.
 
-    Production never advertises it, even with APP_REVIEW_MODE set: the App
-    Store reviewer signs in through the ordinary sign-in flow with a dedicated
-    account, and the client must not be able to tell a reviewer apart from
-    anyone else. Non-production lanes advertise it exactly as before.
+    Hosted smoke clients supply their own credential and use the session
+    endpoint directly. A public config request cannot establish a reviewer UID.
     """
-    return _is_app_review_mode_enabled() and not _is_production_runtime()
+    return (
+        _is_app_review_mode_enabled()
+        and not _is_production_runtime()
+        and not os.getenv("K_SERVICE")
+        and not os.getenv("HUSHH_DEPLOY_ENV")
+        and os.getenv("ENVIRONMENT", "").strip().lower() in {"development", "local", "test"}
+        and bool(_resolve_reviewer_uid())
+    )
 
 
 @router.get("/api/app-config/review-mode")

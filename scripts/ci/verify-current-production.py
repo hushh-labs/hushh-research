@@ -108,7 +108,7 @@ def validate_dispatch(
             isolated_hotfix = bool(inputs.get("emergency_source_ref", "").strip()) and bool(
                 inputs.get("emergency_reason", "").strip()
             )
-            if not isolated_hotfix and promote_dark != "true":
+            if not isolated_hotfix or promote_dark == "true":
                 guidance = str(hold.get("guidance") or "").strip()
                 if guidance:
                     print(guidance, file=sys.stderr)

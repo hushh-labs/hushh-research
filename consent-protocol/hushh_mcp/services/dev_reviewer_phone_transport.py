@@ -109,6 +109,7 @@ def configured_dev_reviewer_phone_transport() -> DevReviewerPhoneTransport | Non
         or sandbox.platform_account_id != account
         or re.fullmatch(r"acct_[A-Za-z0-9]+", account) is None
         or config["primary_user_id"] != reviewers[0]
+        or config["primary_user_id"] != os.getenv("REVIEWER_UID", "").strip()
         or re.fullmatch(r"\+1[2-9]\d{9}", config["phone_number"]) is None
         or re.fullmatch(r"\d{6}", config["verification_code"]) is None
         or len(config["challenge_secret"]) < 32
