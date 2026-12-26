@@ -5,9 +5,9 @@ import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vau
 import { SecureDurableResourceService, type DurableVersion } from "@/lib/services/secure-durable-resource-service";
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { loadMarkdownMemory, replaceChatMarkdownMemory, type ChatMemoryCheckpoint } from "@/lib/pkm/markdown-memory";
-import { omitCredentialsFromMemory } from "@/lib/pkm/secret-span-guard";
 import { AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT } from "./agent-pkm-auto-save-policy";
-import { hasExplicitMemoryAsk } from "@/lib/files/wiki/canonical-autowriter";
+import { measureMemoryOperation } from "./memory-autowriter-telemetry";
+import { hasExplicitMemoryAsk, hasWikiCredential, wikiChatSource } from "@/lib/files/wiki/canonical-autowriter";
 import { forgetRequest } from "@/lib/pkm/forget-request";
 import { removesFromDraft } from "./action-lifecycle";
 import { emptyMemoryV2, isMemoryV2Markdown, validateMemoryV2Rewrite, type MemoryV2OwnerRequest, type MemoryV2UpdateMode } from "@/lib/pkm/memory-v2";
@@ -46,7 +46,7 @@ const MAX_BATCH_MESSAGES = 2048;
 const MAX_PENDING_CHARS = 1_000_000;
 const MAX_REJECTED_RUNS = 3;
 const MAX_RETRY_MS = 60 * 60_000;
-/** Default post-turn idle debounce for ordinary non-mutation turns; explicit/declarative mutations flush immediately (0ms). */
+/** Fallback for partial snapshots and retries. Completed chat turns dispatch immediately. */
 export const DEFAULT_CHAT_MEMORY_IDLE_MS = 60_000;
 /** Base backoff after a failed v2 rewrite so provider outages do not spin rapidly. */
 const DEFAULT_CHAT_MEMORY_RETRY_BACKOFF_MS = 60_000;
@@ -95,8 +95,14 @@ const ABOUT_THE_TASK_RE =
 const sentences = (text: string) =>
   text.replace(/([.!?।])\s+/g, "$1\n").split(/\n+/).map(part => part.trim()).filter(Boolean);
 
+// Scheduling only. A standing instruction does not authorize external actions,
+// bypass ask-first, or grant permission to project a new fact.
+const STANDING_DIRECTIVE = /^(?:please\s+)?(?:always\s+\S|(?:edit|change|update|set|revise)\s+(?:my\s+)?style\.md\b|style\.md\s*:)/i;
+const standingDirective = (sentence: string) =>
+  !sentence.endsWith("?") && STANDING_DIRECTIVE.test(sentence);
+
 const asks = (sentence: string) =>
-  sentence.endsWith("?") || QUESTION_LEAD_RE.test(sentence) || ASKS_RE.test(sentence);
+  sentence.endsWith("?") || QUESTION_LEAD_RE.test(sentence) || (ASKS_RE.test(sentence) && !standingDirective(sentence));
 
 const FORGETS_RE = new RegExp(
   `^${LEAD}(?:forget|drop|remove|delete|erase|clear|purge|wipe|get rid of|take|stop|quit|never|do not|don['’]?t)\\b|\\b(?:hata|mita)\\s+do\\b`, "i");
@@ -114,7 +120,7 @@ export function asksForSomething(text: string): boolean {
 export function ownerFacts(text: string): string {
   return sentences(text).flatMap(sentence => {
     const fact = sentence.replace(THEN_ASKS_RE, "");
-    if (asksToRemember(sentence)) return [fact];
+    if (asksToRemember(sentence) || standingDirective(sentence)) return [fact];
     return !asks(sentence) && ABOUT_OWNER_RE.test(fact) && !ABOUT_THE_TASK_RE.test(fact) ? [fact] : [];
   }).join(" ");
 }
@@ -245,11 +251,35 @@ export function createChatMemoryRuntime(deps: {
   tokenThreshold?: number; idleMs?: number; maxTokens?: number;
 }) {
   let pending = emptyPending();
+  function compileMemory(request: ChatMemoryRewriteInput) {
+    return measureMemoryOperation("compile", request.mode ?? "chat", request.messages.length, async () => {
+      if (request.messages.some(message => hasWikiCredential(message.content))) throw new Error("MEMORY_SECRET_REFUSED");
+      const proposal = await deps.rewrite(request);
+      if (!proposal?.markdown?.trim()) throw new Error("Memory preparation returned no document.");
+      if (hasWikiCredential(proposal.markdown)) throw new Error("MEMORY_SECRET_REFUSED");
+      return proposal;
+    }, () => "prepared");
+  }
+
+  function commitMemory(source: MemoryV2UpdateMode, count: number, write: Parameters<typeof replaceChatMarkdownMemory>[0]) {
+    return measureMemoryOperation("commit", source, count, () => replaceChatMarkdownMemory(write),
+      result => result.conflict ? "conflict" : !result.success ? "failed"
+        : write.markdown.trim() === write.expectedMarkdown.trim() ? "unchanged" : "saved");
+  }
+
   let bound: { session: ChatMemorySession; epoch: number; generation: number } | null = null;
   let generation = 0;
   let loaded = false;
   let version: DurableVersion = { generation: 0, revision: 0 };
   let serial: Promise<unknown> = Promise.resolve();
+  // The screen hashes source identities before enqueueing the encrypted snapshot.
+  // Readers in another chat must see that work even before it reaches serial.
+  const registrations = new Set<Promise<unknown>>();
+  function trackRegistration(work: Promise<unknown>) {
+    registrations.add(work);
+    const done = () => { registrations.delete(work); };
+    void work.then(done, done);
+  }
   let running: Promise<boolean> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let rerun = false;
@@ -272,6 +302,8 @@ export function createChatMemoryRuntime(deps: {
   /** What the current run has picked up. Null until it has, so it will still see everything waiting. */
   let pickedUp: Set<string> | null = null;
   const withdrawnConversations = new Set<string>();
+  /** Deletion invalidates the current attempt even if the same words are registered again. */
+  const deletedSources = new Set<string>();
   /** The change on screen waiting for the owner. Its messages stay in the encrypted queue. */
   let held: { ids: Set<string>; base: string; markdown: string; changedPages: readonly string[]; approved: boolean; dismiss: () => void } | null = null;
   const isHeld = (message: ChatMemoryMessage) => held !== null && !held.approved && held.ids.has(key(message));
@@ -389,12 +421,10 @@ export function createChatMemoryRuntime(deps: {
   const scheduleIdle = (delayMs = deps.idleMs ?? DEFAULT_CHAT_MEMORY_IDLE_MS) => {
     if (disposed) return;
     if (timer) clearTimeout(timer);
-    // Low-latency post-turn cadence: 4s default idle so durable facts commit
-    // quickly while keeping custom deps.idleMs honored for tests.
     timer = setTimeout(() => { timer = undefined; void trigger("idle").catch(() => undefined); }, delayMs);
   };
 
-  async function registerSnapshot(input: { conversationId: string; messages: readonly ChatMemoryMessage[] }): Promise<void> {
+  async function registerSnapshot(input: { conversationId: string; messages: readonly ChatMemoryMessage[]; turnComplete?: boolean }): Promise<void> {
     if (!input.conversationId || withdrawnConversations.has(input.conversationId)) return;
     const added = await enqueue(async () => {
       await initialize();
@@ -410,7 +440,7 @@ export function createChatMemoryRuntime(deps: {
           !message.id || message.consentDerived ||
           (message.role !== "user" && message.role !== "assistant") ||
           checkpoint.conversations[message.conversationId]?.includes(message.id) || seen.has(key(message))) continue;
-        const content = omitCredentialsFromMemory(message.content).trim();
+        const content = wikiChatSource(message.content);
         if (!content) continue;
         for (const part of sourceParts(message, content)) {
           if (seen.has(key(part)) || checkpoint.conversations[part.conversationId]?.includes(part.id)) continue;
@@ -436,11 +466,11 @@ export function createChatMemoryRuntime(deps: {
         (message) => message.role === "user" && hasImmediateMemoryMutationCue(message.content),
       );
       if (immediateMutation) {
-        if (timer) {
-          clearTimeout(timer);
-          timer = undefined;
-        }
         void trigger("remember").catch(() => undefined);
+      } else if (input.turnComplete && !isEphemeralZeroFactBatch(added)) {
+        // Automatic scheduling preserves backoff and the owner's review policy.
+        // The reply never joins the writer. A subsequent reader can join it.
+        void trigger("idle").catch(() => undefined);
       } else {
         scheduleIdle();
         if (tokenCount(await resolveFormat()) >= (deps.tokenThreshold ?? CHAT_MEMORY_TOKEN_THRESHOLD)) void trigger("tokens").catch(() => undefined);
@@ -486,6 +516,32 @@ export function createChatMemoryRuntime(deps: {
     });
   }
 
+  /**
+   * Messages the owner deleted before memory read them are never read. Saved memory is not touched,
+   * and typing the same words again later is a new message, so nothing is barred for good.
+   */
+  async function withdrawSources(conversationId: string, ids: readonly string[]): Promise<void> {
+    if (!conversationId || !ids.length || disposed) return;
+    const isDeleted = (message: ChatMemoryMessage) => message.conversationId === conversationId &&
+      ids.some(id => message.id === id || message.id.startsWith(`${id}:part:`));
+    const drop = () => {
+      const deleted = pending.messages.filter(isDeleted);
+      if (deleted.some(message => held?.ids.has(key(message)))) dropHeld();
+      deleted.forEach(message => deletedSources.add(key(message)));
+      pending.messages = pending.messages.filter(message => !isDeleted(message));
+      return deleted.length > 0;
+    };
+    if (drop() && inFlightConversations.has(conversationId)) {
+      rerun = pending.messages.length > 0;
+      rewriteAbort?.abort();
+    }
+    await enqueue(async () => {
+      await initialize();
+      drop();
+      await writePending();
+    });
+  }
+
   function peekPendingMessages(excludeConversationId?: string): readonly ChatMemoryMessage[] {
     if (!current()) return [];
     return pending.messages.filter(message =>
@@ -523,7 +579,9 @@ export function createChatMemoryRuntime(deps: {
   async function applyOwnerInstruction(input: { mode: "edit" | "import"; text: string; fileName?: string; signal?: AbortSignal }):
     Promise<{ ok: true; changedPages: string[]; restoredPages: string[] } | { ok: false; reason: string }> {
     if ((await resolveFormat()) !== "v2") return { ok: false, reason: "unsupported_memory_format" };
-    const text = omitCredentialsFromMemory(input.text).trim();
+    if (hasWikiCredential(input.text) || (input.fileName && hasWikiCredential(input.fileName)))
+      return { ok: false, reason: "MEMORY_SECRET_REFUSED" };
+    const text = input.text.trim();
     if (!text) return { ok: false, reason: "empty_instruction" };
     if (text.length > MAX_BATCH_CHARS) return { ok: false, reason: "instruction_too_long" };
     const message: ChatMemoryMessage = { id: `owner-${input.mode}-${crypto.randomUUID()}`,
@@ -532,7 +590,7 @@ export function createChatMemoryRuntime(deps: {
       await enqueue(initialize);
       const memory = await enqueue(() => loadMemory(true));
       const currentMarkdown = isMemoryV2Markdown(memory.markdown) ? memory.markdown : emptyMemoryV2();
-      const proposed = await deps.rewrite({ currentMarkdown, messages: [message], maxTokens: deps.maxTokens ?? 24_000,
+      const proposed = await compileMemory({ currentMarkdown, messages: [message], maxTokens: deps.maxTokens ?? 24_000,
         signal: input.signal, format: "v2", mode: input.mode });
       await assertCurrent();
       const verdict = validateMemoryV2Rewrite({ previous: currentMarkdown, proposed: proposed?.markdown ?? "",
@@ -543,12 +601,12 @@ export function createChatMemoryRuntime(deps: {
       }
       const { restoredPages } = verdict;
       if (!verdict.changedPages.length) return { ok: true, changedPages: [], restoredPages };
-      const { markdown, changedPages } = shortIndex(verdict);
+      const { markdown, changedPages } = shortIndex(verdict, input.mode === "import" ? currentMarkdown : undefined);
       const session = activeSession();
       if (!session) throw new DOMException("Memory session changed.", "AbortError");
       const checkpoint = memory.chatMemoryCheckpoint ?? emptyCheckpoint();
-      const result = await replaceChatMarkdownMemory({ ...session, markdown,
-        ...(input.mode === "import" && input.fileName ? { upload: { name: input.fileName, text } } : {}),
+      const result = await commitMemory(input.mode, 1, { ...session, markdown,
+        ...(input.mode === "import" ? { upload: { name: input.fileName?.trim() || "Uploaded file", text } } : {}),
         expectedMarkdown: memory.markdown, expectedPersisted: memory.persisted,
         expectedCheckpoint: checkpoint, checkpoint, revisionReason: `owner_${input.mode}`,
         confirmation: { confirmedByUser: true, surface: "web", source: "pkm_memory_edited_button" },
@@ -563,9 +621,9 @@ export function createChatMemoryRuntime(deps: {
   }
 
   /** A change that is being saved anyway also keeps memory.md short. */
-  function shortIndex(change: { markdown: string; changedPages: string[] }): { markdown: string; changedPages: string[] } {
+  function shortIndex(change: { markdown: string; changedPages: string[] }, previous?: string): { markdown: string; changedPages: string[] } {
     if (!change.changedPages.length) return change;
-    const fitted = fitMemoryIndex(change.markdown);
+    const fitted = fitMemoryIndex(change.markdown, undefined, previous);
     return { markdown: fitted.markdown, changedPages: [...new Set([...change.changedPages, ...fitted.changedPages])] };
   }
 
@@ -654,12 +712,15 @@ export function createChatMemoryRuntime(deps: {
           if (messages.length >= MAX_BATCH_MESSAGES || chars + message.content.length > MAX_BATCH_CHARS) break;
           messages.push({ ...message }); chars += message.content.length;
         }
+        deletedSources.clear();
         pickedUp = new Set(messages.map(key));
         if (approved) held = null;
         return { memory, approved, shown: held, checkpoint: structuredClone(checkpoint), messages,
           requests: structuredClone(pending.requests), coversWindow: messages.length === pending.messages.length };
       });
       if (!snapshot.messages.length) return false;
+      const withdrawn = () => snapshot.messages.some(message =>
+        withdrawnConversations.has(message.conversationId) || deletedSources.has(key(message)));
       // Fast zero-token short-circuit: skip 24k-token LLM rewrite and wiki round-trips
       // when every pending user turn is a pure greeting, ack, or transient status/read command.
       if (reason !== "remember" && isEphemeralZeroFactBatch(snapshot.messages)) {
@@ -698,7 +759,7 @@ export function createChatMemoryRuntime(deps: {
         if (handledDirect === "pending") return false;
         if (handledDirect) {
           await assertCurrent();
-          if (snapshot.messages.some(message => withdrawnConversations.has(message.conversationId))) {
+          if (withdrawn()) {
             continue;
           }
           await enqueue(async () => {
@@ -721,7 +782,7 @@ export function createChatMemoryRuntime(deps: {
       const agreed = format === "v2" && snapshot.approved?.base === currentMarkdown ? snapshot.approved : null;
       let proposed: ChatMemoryRewrite;
       try {
-        proposed = agreed ? { markdown: agreed.markdown } : await deps.rewrite({ currentMarkdown,
+        proposed = agreed ? { markdown: agreed.markdown } : await compileMemory({ currentMarkdown,
           messages: snapshot.messages, maxTokens: deps.maxTokens ?? 24_000, signal: currentAbort.signal,
           ...(format === "v2" ? { format: "v2" as const, mode: "chat" as const } : {}) });
       } finally {
@@ -729,11 +790,9 @@ export function createChatMemoryRuntime(deps: {
         inFlightConversations = new Set();
       }
       await assertCurrent();
-      if (snapshot.messages.some(message => withdrawnConversations.has(message.conversationId))) {
+      if (withdrawn()) {
         continue;
       }
-      if (!proposed || typeof proposed.markdown !== "string" || !proposed.markdown.trim())
-        throw new Error("Memory preparation returned no document.");
       let nextMarkdown = proposed.markdown;
       let changedPages: readonly string[] = [];
       let removalPages: readonly string[] = [];
@@ -754,7 +813,7 @@ export function createChatMemoryRuntime(deps: {
           nextMarkdown = currentMarkdown;
           dropped = verdict.reason;
         } else {
-          ({ markdown: nextMarkdown, changedPages } = shortIndex(verdict));
+          ({ markdown: nextMarkdown, changedPages } = shortIndex(verdict, currentMarkdown));
           removalPages = verdict.removalPages;
           if (deps.onV2Held && deps.askBeforeSaving?.() && nextMarkdown.trim() !== currentMarkdown.trim() &&
             !snapshot.messages.every(asksExplicitly)) {
@@ -773,15 +832,24 @@ export function createChatMemoryRuntime(deps: {
       if (snapshot.coversWindow) checkpoint.requests = [...new Set([...checkpoint.requests, ...snapshot.requests.map(request => request.requestId)])];
       const session = activeSession();
       if (!session) throw new DOMException("Memory session changed.", "AbortError");
-      const result = await replaceChatMarkdownMemory({ ...session, markdown: nextMarkdown,
+      // Domain writes can wait behind another save. Recheck the sources at each effect.
+      const cancelled = new DOMException("Memory source withdrawn.", "AbortError");
+      const result = await commitMemory("chat", snapshot.messages.length, { ...session, markdown: nextMarkdown,
         expectedMarkdown: snapshot.memory.markdown, expectedPersisted: snapshot.memory.persisted,
         expectedCheckpoint: snapshot.checkpoint, checkpoint, revisionReason: `chat_${reason}`,
         confirmation: { authorizationMode: "product_default_auto_save_policy", surface: "chat",
           source: "agent_chat_product_default_auto_save", autoSavePolicyVersion: 1,
           productDefaultEffectiveAt: AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT },
-        beforeEffect: assertCurrent });
+        beforeEffect: async () => {
+          await assertCurrent();
+          if (withdrawn()) throw cancelled;
+        } }).catch(error => {
+          if (error === cancelled) return null;
+          throw error;
+        });
       await assertCurrent();
-      if (result.conflict) continue;
+      // The coordinator can also return a failed result for an aborted effect.
+      if (!result || withdrawn() || result.conflict) continue;
       if (!result.success) { reportFailedRemoval(pending.messages, "MEMORY_NOT_SAVED"); return false; }
       rejectedRuns = 0;
       if (dropped) {
@@ -922,9 +990,8 @@ export function createChatMemoryRuntime(deps: {
   }
 
   /**
-   * Read-Your-Own-Writes (RYOW) barrier: promotes any pending idle batch to an
-   * immediate commit and waits up to `maxWaitMs` for any in-flight memory rewrite
-   * to settle so Turn N+1 reads freshly committed `memory.md`.
+   * Join registration and the automatic writer under one reader deadline.
+   * Partial turns and pending owner review never require a new rewrite here.
    */
   async function awaitSettled(maxWaitMs = 12_000): Promise<boolean> {
     if (disposed) return true;
@@ -933,7 +1000,7 @@ export function createChatMemoryRuntime(deps: {
       let timeoutId: ReturnType<typeof setTimeout> | undefined;
       try {
         return await Promise.race([
-          work.then(() => true, () => true),
+          work.then(() => true, () => false),
           new Promise<boolean>((resolve) => {
             timeoutId = setTimeout(() => resolve(false), remainingMs);
           }),
@@ -943,13 +1010,26 @@ export function createChatMemoryRuntime(deps: {
       }
     };
     const deadline = Date.now() + Math.max(0, maxWaitMs);
+    if (registrations.size && !(await waitBounded(Promise.all(registrations), deadline - Date.now()))) return false;
     if (!(await waitBounded(serial, deadline - Date.now()))) return false;
     if (disposed || !current()) return true;
+    const hasExplicitOwnerRequest = pending.messages.some(
+      (message) =>
+        message.role === "user" &&
+        !message.consentDerived &&
+        !isHeld(message) &&
+        !(running && pickedUp?.has(key(message))) &&
+        hasExplicitMemoryOrDeleteAsk(message.content),
+    );
+    // A reader must not bypass a failed writer's retry delay or reopen review,
+    // while explicit owner remember/forget requests still get their promised retry.
+    if (Date.now() < retryAt && !running && !hasExplicitOwnerRequest) return false;
     if (timer && pending.messages.length > 0) {
       const hasImmediateMutation = pending.messages.some(
         (message) =>
           message.role === "user" &&
           !message.consentDerived &&
+          !isHeld(message) &&
           !(running && pickedUp?.has(key(message))) &&
           hasImmediateMemoryMutationCue(message.content),
       );
@@ -974,11 +1054,12 @@ export function createChatMemoryRuntime(deps: {
     endShownRemovals();
     rewriteAbort?.abort(); rewriteAbort = null;
     inFlightConversations = new Set();
+    registrations.clear();
     withdrawnConversations.clear();
     generation += 1;
     if (timer) clearTimeout(timer);
     timer = undefined; bound = null; loaded = false; pending = emptyPending(); rerun = false; pendingReason = "idle";
   }
-  return { registerSnapshot, withdrawConversation, peekPendingMessages, recordUsage, trigger, activity: () => scheduleIdle(), clear,
+  return { registerSnapshot, trackRegistration, withdrawConversation, withdrawSources, peekPendingMessages, recordUsage, trigger, activity: () => scheduleIdle(), clear,
     applyOwnerInstruction, hydrateAndFlush, flush, waitForCommit, awaitSettled };
 }

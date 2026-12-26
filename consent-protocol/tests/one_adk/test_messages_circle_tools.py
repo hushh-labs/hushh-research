@@ -125,3 +125,62 @@ def test_owner_time_is_exact_or_left_alone(zone: str, stored: str, shown: str) -
     ctx = _ctx()
     ctx.state["hussh:timezone"] = zone
     assert mct._in_owner_time({"createdAt": stored}, ctx) == {"createdAt": shown}
+
+
+@pytest.mark.asyncio
+async def test_circle_chat_tools_exclude_system_circles_while_roster_keeps_them() -> None:
+    """Messages UI hides Trusted/SMS system circles; chat tools must match that count."""
+    circle_state = {
+        "circles": [
+            {
+                "circleId": "c-friends",
+                "name": "Friends",
+                "isSystem": False,
+                "systemKind": None,
+                "memberCount": 2,
+                "unreadCount": 2,
+                "members": [
+                    {"isSelf": True, "displayName": "Owner", "personRef": "self-ref"},
+                    {"isSelf": False, "displayName": "Priya Nair", "personRef": "priya-ref"},
+                ],
+                "recentMessages": [],
+            },
+            {
+                "circleId": "c-trusted",
+                "name": "Trusted Circle",
+                "isSystem": True,
+                "systemKind": "trusted",
+                "memberCount": 2,
+                "unreadCount": 5,
+                "members": [
+                    {"isSelf": True, "displayName": "Owner", "personRef": "self-ref"},
+                    {"isSelf": False, "displayName": "Priya Nair", "personRef": "priya-ref"},
+                ],
+                "recentMessages": [],
+            },
+            {
+                "circleId": "c-sms",
+                "name": "SMS Circle",
+                "isSystem": False,
+                "systemKind": "sms",
+                "memberCount": 1,
+                "unreadCount": 1,
+                "members": [{"isSelf": True, "displayName": "Owner", "personRef": "self-ref"}],
+                "recentMessages": [],
+            },
+        ]
+    }
+    with mct.pod_messages_circle_scope(circle_chat_port=_FakeCirclePort(circle_state)):
+        overview = await mct.list_circle_messages(_ctx())
+        trusted_chat = await mct.list_circle_messages(_ctx(), "Trusted Circle")
+        trusted_send = await mct.propose_send_circle_message("Trusted Circle", "Hi", _ctx())
+        trusted_roster = await mct.list_circle_members(_ctx(), "Trusted Circle")
+
+    assert overview["status"] == "ok"
+    assert overview["count"] == 1
+    assert overview["unread_count"] == 2
+    assert [c["circle_name"] for c in overview["circles"]] == ["Friends"]
+    assert trusted_chat["status"] == "not_found"
+    assert trusted_send["status"] == "not_found"
+    assert trusted_roster["status"] == "ok"
+    assert trusted_roster["circle_name"] == "Trusted Circle"

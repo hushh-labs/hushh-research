@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const runtimeMocks = vi.hoisted(() => ({
   registerSnapshot: vi.fn(async () => undefined),
+  withdrawSources: vi.fn(async () => undefined),
   withdrawConversation: vi.fn(async () => undefined),
   peekPendingMessages: vi.fn(() => []),
   recordUsage: vi.fn(async () => undefined),
@@ -31,6 +32,19 @@ describe("useChatMemory chat-switching and vault-lock boundaries", () => {
   afterEach(() => {
     cleanup();
     CacheService.getInstance().clear();
+  });
+
+  it("withdraws the matching restored occurrence without replaying it", async () => {
+    const messages = ["old", "next"].map(id =>
+      ({ id, role: "user" as const, restoredFromHistory: true, text: "Yes" }));
+    const { result } = renderHook(() => useChatMemory({
+      userId: "owner", vaultKey: "key", vaultEpoch: 1, vaultOwnerToken: "token",
+      getToken: () => "token", conversationId: "chat", messages,
+    }));
+    await result.current.withdrawMessages("chat", ["next"], messages);
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("user\n#2\nYes"));
+    expect(runtimeMocks.withdrawSources).toHaveBeenCalledWith("chat", [Buffer.from(bytes).toString("hex")]);
+    expect(runtimeMocks.registerSnapshot).not.toHaveBeenCalled();
   });
 
   it("ignores restored historical turns when switching chats while capturing live turns in that reopened chat", async () => {
@@ -357,6 +371,29 @@ describe("useChatMemory chat-switching and vault-lock boundaries", () => {
     ]);
     expect(saved()).toEqual(atOnce ? [text] : []);
     expect(runtimeMocks.trigger).toHaveBeenCalledTimes(atOnce ? 1 : 0);
+  });
+
+  it.each(["Always answer with bullet points.", "Change style.md to use short answers.", "Remember my writing style."])(
+    "starts the standing instruction %j while the reply is still streaming", async text => {
+      const { saved } = await memoryOf([
+        { id: "u", role: "user", text },
+        { id: "a", role: "assistant", text: "Still writing", status: "streaming" },
+      ]);
+      expect(saved()).toEqual([text]);
+      expect(runtimeMocks.trigger).toHaveBeenCalledWith("remember");
+    },
+  );
+
+  it("dispatches a settled ordinary fact after streaming without requesting explicit authority", async () => {
+    const user = { id: "u", role: "user", text: "Morning flights work better for team offsites." };
+    const { hook, saved } = await memoryOf([user, { id: "a", role: "assistant", status: "streaming", text: "" }]);
+    expect(saved()).toEqual([]);
+    hook.rerender({ list: [user, { id: "a", role: "assistant", text: "Understood." }] });
+    await vi.waitFor(() => expect(runtimeMocks.registerSnapshot).toHaveBeenCalledWith(
+      expect.objectContaining({ turnComplete: true }),
+    ));
+    expect(saved()).toEqual([user.text, "Understood."]);
+    expect(runtimeMocks.trigger).not.toHaveBeenCalled();
   });
 
   it("triggers remember immediately for natural wiki and scope save instructions in chat", async () => {

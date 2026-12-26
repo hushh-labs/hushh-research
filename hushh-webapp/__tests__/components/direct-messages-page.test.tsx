@@ -3352,4 +3352,59 @@ describe("DirectMessagesPage", () => {
     expect(screen.queryByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeNull();
   });
 
+  it.each([
+    ["revoked", "Revoked"],
+    ["not_found", "Not found"],
+    ["approved", "Approved"],
+    ["answering", "Preparing"],
+  ] as const)("renders exact inbox preview status for %s PDF and Question requests without matching Pending", async (status, expectedLabel) => {
+    mocks.search = "";
+    const makeConv = (id: string, peerDisplayName: string, formatPreference: "pdf" | "text") => ({
+      ...mocks.conversation,
+      id,
+      peerPersonRef: `person-${id}`,
+      peerDisplayName,
+      latestMessage: {
+        id: `msg-${id}`,
+        conversationId: id,
+        senderIsViewer: true,
+        content: `[answer-request:11111111-2222-4333-8444-555555555555]`,
+        createdAt: "2026-12-26T10:00:00.000Z",
+        readAt: null,
+        requestPresentation: {
+          kind: "answer" as const,
+          requestId: "11111111-2222-4333-8444-555555555555",
+          role: "requester" as const,
+          requestStatus: status,
+          question: "Share latest statement",
+          formatPreference,
+        },
+      },
+    });
+    mocks.listConversations.mockReset().mockResolvedValue({
+      items: [
+        makeConv("conv-pdf", "PDF Peer", "pdf"),
+        makeConv("conv-q", "Question Peer", "text"),
+      ],
+      unreadCount: 0,
+      nextCursor: null,
+    });
+
+    renderConnectionThread();
+    const list = screen.getByRole("navigation", { name: "Conversation list" });
+    expect(await within(list).findByText(`You: Document request · ${expectedLabel}`)).toBeVisible();
+    expect(within(list).getByText(`You: Question request · ${expectedLabel}`)).toBeVisible();
+    expect(within(list).queryByText(/Pending/)).toBeNull();
+
+    if (status === "revoked") {
+      fireEvent.change(screen.getByRole("searchbox", { name: "Search conversations" }), {
+        target: { value: "Pending" },
+      });
+      await waitFor(() => {
+        expect(within(list).queryByRole("button", { name: "PDF Peer", exact: true })).toBeNull();
+        expect(within(list).queryByRole("button", { name: "Question Peer", exact: true })).toBeNull();
+      });
+    }
+  });
+
 });

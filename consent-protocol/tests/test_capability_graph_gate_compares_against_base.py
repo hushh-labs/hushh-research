@@ -552,8 +552,10 @@ def test_zero_transition_is_canonical_across_ancestral_bases_and_still_checks_ev
         monkeypatch.setattr(
             "sys.argv", ["generate_capability_graph.py", "--check", "--base-ref", base]
         )
-        with pytest.raises(SystemExit, match="artifacts are stale"):
+        with pytest.raises(SystemExit, match="artifacts are stale") as failure:
             generator.main()
+        assert f"Comparison base: {base}" in str(failure.value)
+        assert "CAPABILITY_GRAPH_BASE_REF" in str(failure.value)
 
 
 @pytest.mark.parametrize("branch", ["uat", "dev"])

@@ -1491,6 +1491,9 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
                 or "Circle",
                 "kind": _bounded_str(circle.get("kind") or "other", limit=32, field="circle.kind")
                 or "other",
+                "isSystem": _bounded_bool(
+                    circle.get("isSystem"), field="circle.isSystem", default=False
+                ),
                 "systemKind": _bounded_str(
                     circle.get("systemKind"), limit=32, field="circle.systemKind"
                 ),
@@ -2467,58 +2470,66 @@ async def _read_circle_chat(owner_id: str) -> dict[str, Any]:
             latest_sequence = 0
             muted = False
             recent_messages: list[dict[str, Any]] = []
-            try:
-                chat_state = chat_svc.state(owner_id, cid, include_messages=True)
-                unread_count = int(chat_state.get("unreadCount") or 0)
-                latest_sequence = int(chat_state.get("latestSequence") or 0)
-                muted = bool(chat_state.get("muted"))
-                latest = chat_state.get("latest")
-                if isinstance(latest, dict):
-                    senders_raw = latest.get("senders") or {}
-                    sender_names: dict[str, str] = {}
-                    if isinstance(senders_raw, dict):
-                        for uid, info in senders_raw.items():
-                            if isinstance(info, dict):
-                                sender_names[str(uid)] = str(info.get("name") or "Circle member")
-                    elif isinstance(senders_raw, list):
-                        for info in senders_raw:
-                            if isinstance(info, dict) and info.get("userId"):
-                                sender_names[str(info["userId"])] = str(
-                                    info.get("name") or "Circle member"
-                                )
-                    for msg in (latest.get("items") or latest.get("messages") or [])[-25:]:
-                        if not isinstance(msg, dict):
-                            continue
-                        sender_uid = str(msg.get("senderUserId") or msg.get("sender_user_id") or "")
-                        sender_name = str(
-                            msg.get("senderName")
-                            or sender_names.get(sender_uid)
-                            or ("You" if sender_uid == owner_id else "Circle member")
-                        )
-                        recent_messages.append(
-                            {
-                                "id": str(msg.get("id") or ""),
-                                "sequence": int(msg.get("sequence") or 0),
-                                "senderName": sender_name,
-                                "createdAt": msg.get("createdAt") or msg.get("created_at"),
-                                "editedAt": msg.get("editedAt") or msg.get("edited_at"),
-                                "deleted": bool(
-                                    msg.get("deletedForEveryoneAt")
-                                    or msg.get("deleted_for_everyone_at")
-                                    or msg.get("deleted")
-                                ),
-                                "encrypted": True,
-                                "content": None,
-                            }
-                        )
-            except Exception:  # noqa: BLE001
-                pass
+            # Trusted/SMS system circles exclude group chat; skip chat state reads for them.
+            is_system_circle = bool(circle.get("isSystem") or circle.get("systemKind"))
+            if not is_system_circle:
+                try:
+                    chat_state = chat_svc.state(owner_id, cid, include_messages=True)
+                    unread_count = int(chat_state.get("unreadCount") or 0)
+                    latest_sequence = int(chat_state.get("latestSequence") or 0)
+                    muted = bool(chat_state.get("muted"))
+                    latest = chat_state.get("latest")
+                    if isinstance(latest, dict):
+                        senders_raw = latest.get("senders") or {}
+                        sender_names: dict[str, str] = {}
+                        if isinstance(senders_raw, dict):
+                            for uid, info in senders_raw.items():
+                                if isinstance(info, dict):
+                                    sender_names[str(uid)] = str(
+                                        info.get("name") or "Circle member"
+                                    )
+                        elif isinstance(senders_raw, list):
+                            for info in senders_raw:
+                                if isinstance(info, dict) and info.get("userId"):
+                                    sender_names[str(info["userId"])] = str(
+                                        info.get("name") or "Circle member"
+                                    )
+                        for msg in (latest.get("items") or latest.get("messages") or [])[-25:]:
+                            if not isinstance(msg, dict):
+                                continue
+                            sender_uid = str(
+                                msg.get("senderUserId") or msg.get("sender_user_id") or ""
+                            )
+                            sender_name = str(
+                                msg.get("senderName")
+                                or sender_names.get(sender_uid)
+                                or ("You" if sender_uid == owner_id else "Circle member")
+                            )
+                            recent_messages.append(
+                                {
+                                    "id": str(msg.get("id") or ""),
+                                    "sequence": int(msg.get("sequence") or 0),
+                                    "senderName": sender_name,
+                                    "createdAt": msg.get("createdAt") or msg.get("created_at"),
+                                    "editedAt": msg.get("editedAt") or msg.get("edited_at"),
+                                    "deleted": bool(
+                                        msg.get("deletedForEveryoneAt")
+                                        or msg.get("deleted_for_everyone_at")
+                                        or msg.get("deleted")
+                                    ),
+                                    "encrypted": True,
+                                    "content": None,
+                                }
+                            )
+                except Exception:  # noqa: BLE001
+                    pass
 
             projected_circles.append(
                 {
                     "circleId": cid,
                     "name": str(circle.get("name") or "Circle"),
                     "kind": str(circle.get("kind") or "other"),
+                    "isSystem": bool(circle.get("isSystem")),
                     "systemKind": circle.get("systemKind"),
                     "role": str(circle.get("role") or "member"),
                     "memberCount": max(int(circle.get("memberCount") or 0), len(members)),

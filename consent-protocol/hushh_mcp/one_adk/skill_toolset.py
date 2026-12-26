@@ -99,6 +99,16 @@ def load_voice_gateway_skill_instructions() -> str:
     return ""
 
 
+@lru_cache(maxsize=1)
+def load_goal_planning_playbook() -> str:
+    """The typed Chat planning guide, for the load_tools path that skips the skill."""
+    for skill in load_one_domain_skills():
+        if skill.name == "goals-and-schedules":
+            text = skill.resources.get_reference("planning-in-chat.md")
+            return _sanitize_punctuation(text).strip() if isinstance(text, str) else ""
+    return ""
+
+
 class OneSkillToolset(SkillToolset):
     """Progressive domain-playbook toolset for One with immutable per-turn prompts."""
 
@@ -166,6 +176,7 @@ __all__ = [
     "SkillRegistry",
     "SkillToolset",
     "is_one_skill_tool",
+    "load_goal_planning_playbook",
     "load_one_domain_skills",
     "load_voice_gateway_skill_instructions",
 ]

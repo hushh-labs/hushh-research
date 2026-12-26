@@ -72,7 +72,9 @@ for (const width of [390, 1280]) {
           expect(frame.x + frame.width).toBeCloseTo(trigger.x + trigger.width, 0);
           expect(frame.y).toBeGreaterThanOrEqual(trigger.y + trigger.height);
         }
-        await menu.getByRole("option", { name: model }).click();
+        const choice = menu.getByRole("option", { name: model });
+        await expect(choice).toBeEnabled();
+        await choice.click();
         await expect(menu).toBeHidden();
         await expect(picker).toHaveAccessibleName(`Model and runtime, ${model === "Connect your Puppy" ? "Puppy One" : model}`);
       }

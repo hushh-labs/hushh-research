@@ -2334,9 +2334,7 @@ it("meeting context continues the current conversation with source attachments a
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   await waitFor(() => expect(stream).toHaveBeenCalledTimes(1));
   await screen.findByText("Here is an earlier answer.");
-  await waitFor(() => expect(memory.pendingMessages()).toEqual(expect.arrayContaining([
-    expect.objectContaining({ content: earlier }),
-  ])));
+  await waitFor(() => expect(memory.rewrite).toHaveBeenCalledOnce());
   const earlierThread = JSON.parse(String(stream.mock.calls[0][1]?.body)).threadId;
   act(() => { useOneConversationSession.getState().createHandoff({ reason: "user_requested", calendarRequest: { ownerId: "owner", request: "Summarize this meeting.", meeting: { calendar_id: "primary", event_id: "verified-event", expected_account_email: "owner@example.com" } } }); });
   await waitFor(() => expect(stream).toHaveBeenCalledTimes(2));
@@ -2347,7 +2345,7 @@ it("meeting context continues the current conversation with source attachments a
   const source = Buffer.from(wire.messages.at(-1).content.find((part: { type: string }) => part.type === "document").source.value, "base64").toString("utf8");
   expect(source).toContain("Private meeting source");
   expect(source).toContain("https://docs.google.com/document/d/verified");
-  expect(memory.rewrite).not.toHaveBeenCalled();
+  expect(memory.rewrite).toHaveBeenCalledOnce();
   expect(useOneConversationSession.getState().pendingHandoff).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /Meeting sources.txt/ }));
   await screen.findByTestId("text-attachment-viewer");
@@ -2355,7 +2353,8 @@ it("meeting context continues the current conversation with source attachments a
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   fireEvent.click(screen.getByRole("button", { name: "Open chat history" }));
   fireEvent.click(await screen.findByRole("button", { name: "Create new chat" }));
-  await waitFor(() => expect(memory.rewrite).toHaveBeenCalledOnce());
+  expect(memory.pendingMessages()).toEqual([]);
+  expect(memory.rewrite).toHaveBeenCalledOnce();
   const remembered = memory.rewrite.mock.calls[0][1].messages.map(message => message.content).join("\n");
   expect(remembered).toContain(earlier);
   expect(remembered).not.toContain("Private meeting source");

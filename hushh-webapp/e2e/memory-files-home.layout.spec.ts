@@ -81,6 +81,23 @@ async function expectInsideViewport(page: Page, locator: Locator) {
   }).toPass({ timeout: 3000 });
 }
 
+async function measureReceipt(page: Page, note: Locator, tabs: Locator) {
+  const bar = page.getByTestId("fixture-top-bar");
+  const rect = (locator: Locator) => locator.evaluate((node) => {
+    const { top, right, bottom, left } = node.getBoundingClientRect();
+    return { top, right, bottom, left };
+  });
+  const [toast, title, avatar, strip] = await Promise.all([
+    rect(note), rect(bar.getByText("Memory", { exact: true })), rect(bar.locator('[aria-hidden="true"]')), rect(tabs),
+  ]);
+  const overlapPx = (box: typeof toast) => Math.max(0, Math.min(toast.bottom, box.bottom) - Math.max(toast.top, box.top));
+  expect(toast.bottom).toBeLessThanOrEqual(page.viewportSize()!.height);
+  expect(toast.top).toBeGreaterThan(strip.bottom);
+  const intersection = { title: overlapPx(title), avatar: overlapPx(avatar), tabs: overlapPx(strip) };
+  expect(intersection).toEqual({ title: 0, avatar: 0, tabs: 0 });
+  return { toast, title, avatar, tabs: strip, verticalIntersectionPx: intersection };
+}
+
 async function expectNoSidewaysScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 }
@@ -180,16 +197,19 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       expect(await notes.locator("[data-title]").evaluate((node) =>
         node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight + 1)).toBe(true);
       for (const name of ["Save", "Don't save"]) await expectInsideViewport(page, notes.getByRole("button", { name, exact: true }));
+      await measureReceipt(page, notes, strip);
       await page.screenshot({ path: testInfo.outputPath(`3-question-${device}-${theme}.png`) });
       await notes.getByRole("button", { name: "Don't save" }).click();
       await expect(page.locator("body")).toHaveAttribute("data-last-answer", "false");
       await expect(notes).toHaveCount(0);
       await page.evaluate(() => (window as unknown as { showSavedNote: () => void }).showSavedNote());
       await expectInsideViewport(page, notes.getByRole("button", { name: "Undo" }));
-      await expect(notes.getByText("Saved to memory: Likes masala chai with no sugar (+2 more)")).toBeVisible();
+      await expect(notes.getByText("Saved to Wiki")).toBeVisible();
       await expect(notes.locator("[data-description]")).toHaveCount(0);
       expect(await notes.locator("[data-title]").evaluate((node) =>
         node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight + 1)).toBe(true);
+      const measurement = await measureReceipt(page, notes, strip);
+      fs.writeFileSync(testInfo.outputPath(`3-saved-${device}-${theme}.json`), JSON.stringify(measurement, null, 2));
       await page.screenshot({ path: testInfo.outputPath(`3-saved-${device}-${theme}.png`) });
 
       const sharing = strip.getByRole("tab", { name: "Sharing" });
@@ -217,6 +237,11 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expect(vaultList.getByText(/•••• 0000 ·/)).toBeVisible();
       const filters = vaultList.getByRole("group", { name: "Filter Vault" });
       await expect(filters.getByRole("button")).toHaveCount(4);
+      // Phones and touch screens get 44px targets. Wider mouse screens keep the small 32px controls.
+      const touchSized = device === "iphone" || await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+      const targetHeight = touchSized ? 44 : 32;
+      for (const control of [...await filters.getByRole("button").all(), vaultList.getByRole("button", { name: "More website login options" })])
+        expect((await control.boundingBox())!.height).toBe(targetHeight);
       const search = page.getByTestId("vault-search-input");
       const [stripBox, searchBox, addBox] = await Promise.all([
         strip.boundingBox(), search.boundingBox(), page.getByTestId("vault-add-secret-button").boundingBox(),
@@ -233,6 +258,8 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expect(vaultList.getByText("Synthetic card")).toHaveCount(0);
       await page.getByTestId("vault-add-secret-button").click();
       await expect(page.getByRole("menuitem")).toHaveCount(4);
+      if (touchSized) await expect.poll(async () => Math.min(...await page.getByRole("menuitem")
+        .evaluateAll((items) => items.map((item) => (item as HTMLElement).offsetHeight)))).toBeGreaterThanOrEqual(44);
       const picker = page.waitForEvent("filechooser");
       await page.getByTestId("website-login-import-csv").click();
       await (await picker).setFiles([]);

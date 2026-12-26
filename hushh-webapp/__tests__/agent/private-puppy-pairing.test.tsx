@@ -310,10 +310,19 @@ describe("PrivatePuppyInferencePanel pairing flow", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("keeps a quiet link out of pairing and hides prompts and attachments", () => {
+    mocks.link = { state: "quiet", device: { id: "device-1", name: "MacBook Pro" } };
+    render(<PrivatePuppyInferencePanel leadingControls={<button>Attach</button>} />);
+    expect(screen.queryByTestId("puppy-pairing-card")).toBeNull();
+    expect(screen.queryByTestId("puppy-greeting")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Attach" })).toBeNull();
+    expect(screen.getByPlaceholderText("Puppy One is offline — viewing saved chats")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send to Puppy One" })).toBeDisabled();
+  });
+
   it.each([
     ["null (initial poll)", null],
     ["live", { state: "live", device: { id: "device-1", name: "MacBook Pro" } }],
-    ["quiet", { state: "quiet", device: { id: "device-1", name: "MacBook Pro" } }],
     ["unavailable", { state: "unavailable", device: null }],
   ])("leaves greeting and composer unlocked for %s state", (_label, state) => {
     mocks.link = state;
