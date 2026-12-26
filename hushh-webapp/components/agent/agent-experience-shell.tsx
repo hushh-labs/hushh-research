@@ -21,7 +21,7 @@ export function ExperienceShell({
     <section
       data-experience-type={experienceType}
       data-one-type-scale="16-14-12"
-      className={`${isConsentReview ? "consent-presentation-surface " : ""}one-card-swap-enter max-w-[32rem] overflow-hidden rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))]`}
+      className={`${isConsentReview ? "consent-presentation-surface " : ""}one-card-swap-enter max-w-[32rem] overflow-hidden rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)]`}
     >
       <header className="flex items-start gap-3 px-4 pb-3 pt-3.5">
         {/* /one iconography: a bare duotone glyph on a transparent well. A
