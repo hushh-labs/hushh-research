@@ -148,3 +148,19 @@ async def test_a_write_google_does_not_confirm_is_reported_unknown_never_as_done
         time_zone="UTC",
     )
     assert result["calendar"] == "unknown" and "did not confirm" in result["calendar_error"]
+
+
+@pytest.mark.parametrize(("before", "after"), [("declined", "accepted"), ("accepted", "tentative")])
+async def test_the_owner_can_change_their_answer_on_a_meeting_they_opened(before, after):
+    log: list = []
+    result = await _replier(log, own=before).respond_direct(
+        user_id="owner",
+        event_id="inv",
+        calendar_id="primary",
+        response_status=after,
+        time_zone="UTC",
+        accept_conflicts=True,
+        allow_change=True,
+    )
+    assert result["calendar"] == after
+    assert [name for name, _ in log] == ["request"]

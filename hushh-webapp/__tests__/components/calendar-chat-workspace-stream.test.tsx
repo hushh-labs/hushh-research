@@ -1792,7 +1792,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     expect(execute).toHaveBeenCalledOnce();
     expect(stream).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: /Find newly available times/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Find a new time" }));
     await waitFor(() => expect(stream).toHaveBeenCalledTimes(2));
     expect(execute).toHaveBeenCalledOnce();
   });

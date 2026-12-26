@@ -14,6 +14,8 @@ async function apiJson<T>(...args: Parameters<typeof sharedApiJson>): Promise<T>
 export type GmailInformationRequestPreference = {
   user_id: string;
   monitoring_enabled: boolean;
+  /** Monitoring was turned off for the owner, not by them. */
+  needs_restart?: boolean;
   retention: "metadata_only";
   disclosure: string;
   monitoring_enabled_at?: string | null;

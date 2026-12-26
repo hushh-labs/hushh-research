@@ -52,6 +52,15 @@ function pick(title: string, name: string) {
 const OWED = "Choose the payment term", WAITING = "Get the signed lease copy", DONE = "Send the pricing sheet";
 
 describe("Follow-ups as one list", () => {
+  it("marks a row done when it is dragged onto Done, even when nothing was done before", () => {
+    const { onMarkDone } = mount(tasks.slice(0, 2));
+    expect(screen.queryByRole("region", { name: "Done" })).toBeNull();
+    fireEvent.dragStart(screen.getByText(WAITING).closest("article")!, { dataTransfer: { setData: vi.fn() } });
+    fireEvent.drop(group("Done"));
+    expect(onMarkDone).toHaveBeenCalledExactlyOnceWith(tasks[1]);
+    expect(screen.queryByRole("region", { name: "Done" })).toBeNull();
+  });
+
   it("shows what needs the owner, then what is in progress, with Done folded away and counted", () => {
     mount();
     expect(screen.queryByRole("tab")).toBeNull();

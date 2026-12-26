@@ -139,6 +139,8 @@ def test_explicit_ci_control_scripts_are_controller_owned() -> None:
         "scripts/ci/assert-governed-actor.py",
         "scripts/ci/promotion_approval.py",
         "scripts/ci/github_team_authority.py",
+        "scripts/ci/review_dismissal_authority.py",
+        "scripts/ci/test_review_dismissal_authority.py",
         "scripts/ci/main-post-merge-smoke.sh",
         "scripts/ci/integration-check.sh",
         "scripts/ci/orchestrate.sh",

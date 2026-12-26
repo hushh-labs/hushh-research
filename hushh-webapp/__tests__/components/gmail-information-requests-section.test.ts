@@ -240,6 +240,34 @@ describe("personal Gmail information-request scope boundary", () => {
     ).toBeVisible();
   });
 
+  it.each([
+    [true, /We turned KYC monitoring off because we couldn’t confirm it was for this Gmail account/],
+    [false, /One checks emails for KYC requests/],
+  ])("explains monitoring that was turned off for the owner: %s", async (needsRestart, copy) => {
+    gmailServiceMocks.getPreference.mockResolvedValue({
+      user_id: "owner",
+      monitoring_enabled: false,
+      needs_restart: needsRestart,
+    });
+    render(
+      createElement(GmailInformationRequestsSection, {
+        userId: "owner",
+        vaultKey: "vault-key",
+        vaultOwnerToken: "vault-owner-token",
+        isConnected: true,
+        idTokenProvider: () => Promise.resolve("firebase-token"),
+        onRequestVaultUnlock: vi.fn(),
+      }),
+    );
+    expect(await screen.findByText(copy)).toBeVisible();
+    const start = screen.getByRole("button", { name: "Start monitoring" });
+    await waitFor(() => expect(start).not.toBeDisabled());
+    // Turning it back on is still a choice the owner confirms.
+    fireEvent.click(start);
+    expect(await screen.findByText("Start monitoring?")).toBeVisible();
+    expect(gmailServiceMocks.setPreference).not.toHaveBeenCalled();
+  });
+
   it("keeps the server's safe monitoring error visible after an enable attempt fails", async () => {
     gmailServiceMocks.setPreference.mockRejectedValue(
       new Error(

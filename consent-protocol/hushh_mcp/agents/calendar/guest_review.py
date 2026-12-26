@@ -45,6 +45,7 @@ from pydantic import (
 from hushh_mcp.agents.calendar import owner_answer
 from hushh_mcp.agents.calendar.guest_resolution import guest_question
 from hushh_mcp.agents.calendar.last_question import Purpose, asked_about
+from hushh_mcp.agents.calendar.offered_times import release
 from hushh_mcp.agents.calendar.participant_intake import (
     Chosen,
     Participant,
@@ -353,6 +354,7 @@ def close_review(context: Any, proposal_id: str, *, timed_out: bool = False) -> 
     roster = _reviewed_by(context, proposal_id)
     if roster is not None:
         _close(context, roster)
+    release(context, proposal_id)
     if timed_out:
         write_private(context.state, _LAST_REVIEW, None)
 
@@ -414,6 +416,7 @@ def open_review_by_id(context: Any, proposal_id: str) -> dict[str, Any] | None:
 def forget_open_review(context: Any, proposal_id: str) -> None:
     kept = {k: v for k, v in _open_reviews(context).items() if v["proposal_id"] != proposal_id}
     write_private(context.state, _OPEN_REVIEWS, kept or None)
+    release(context, proposal_id)
 
 
 def confirmation_block(context: Any, proposal_id: str) -> dict[str, Any] | None:
@@ -666,6 +669,29 @@ def _place(phrases: list[str], guests: list[Guest]) -> tuple[list[str], dict[int
 
 def _unplaced(phrases: list[str], guests: list[Guest]) -> list[str]:
     return _place(phrases, guests)[0]
+
+
+def _asks_again(context: Any, action: Action, target: str, items: list[str]) -> bool:
+    """Whether this call repeats one that was just sent back, for exactly the same people.
+
+    One may add new_meeting to that second try. It is still the meeting the owner's
+    message was read for, and nothing has been prepared for it, so it does not start over.
+    """
+    roster = load_roster(context, action, target)
+    turn = str(getattr(context, "invocation_id", "") or "")
+    if roster is None or not (turn and roster.read == turn and roster.guests):
+        return False
+    if roster.proposal_id or roster.unplaced:
+        return False
+    found: list[Guest | None] = []
+    for item in items:
+        address = both["address"] if (both := _NAMED_ADDRESS.match(item)) else item
+        if "@" in address:
+            here = (g for g in roster.guests if g.email.casefold() == address.casefold())
+            found.append(next(here, None))
+        else:
+            found.extend(_find(roster.guests, name) for name in split_spoken_names(item))
+    return all(found) and {id(one) for one in found} == {id(one) for one in roster.guests}
 
 
 def _this_event(people: list[Participant], values: list[str]) -> list[Participant]:
@@ -1102,8 +1128,10 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     named: list[tuple[str, str]] = []
     bare: list[str] = []
     names: list[str] = []
-    waiting_on = None if new_meeting else load_roster(context, action, target)
     items = [str(raw or "").strip() for raw in [*(attendees or ()), *(attendee_names or ())]]
+    if new_meeting and _asks_again(context, action, target, [item for item in items if item]):
+        new_meeting = False
+    waiting_on = None if new_meeting else load_roster(context, action, target)
     if taken := _took_asked_address(waiting_on, _Words(context)):
         # Asked about without showing One the address, so the server puts it back in the call.
         whose, _, address = taken.removesuffix(">").rpartition("<")
@@ -1222,6 +1250,21 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     ]
     mine = {one.meeting for one in _this_event(people, values)}
     separate = tuple(one.phrase for one in people if one.meeting not in mine)
+    if len(mine) > 1 and not (given or held or capture_only or evidence.only_owner):
+        # Two meetings in one message, and this call does not say which. Guessing would put
+        # both groups in one invite, so nothing is recorded until One names this one's people.
+        groups = [[one.phrase for one in people if one.meeting == n] for n in sorted(mine)]
+        listed = "; ".join(", ".join(group) for group in groups)
+        return Review(
+            [],
+            _correction(
+                "calendar_meeting_not_named",
+                f"The owner asked for more than one meeting: {listed}.",
+                "Call again now for one of them, with only its people in attendee_names, exactly "
+                "as the owner said each name. Prepare the other one after it.",
+                meetings=groups,
+            ),
+        )
 
     asked_for = _unplaced(
         [*(basis.unplaced if basis else ()), *(one.phrase for one in wanted)], held

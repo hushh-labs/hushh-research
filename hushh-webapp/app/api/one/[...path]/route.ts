@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
 
 import { getPythonApiUrl } from "@/app/api/_utils/backend";
+import { fetchRepeatableRead } from "@/app/api/_utils/repeatable-read";
 import { ONE_CHAT_KEY_HEADER } from "@/lib/vault/one-chat-key";
 import {
   createUpstreamHeaders,
@@ -47,6 +48,15 @@ const ONE_STREAM_TIMEOUT_MS = resolveSlowRequestTimeoutMs(285_000, {
   developmentFloorMs: 285_000,
   overrideEnvKey: "HUSHH_ONE_STREAM_TIMEOUT_MS",
 });
+
+// Page-load reads checked to be safe to run twice at once. Location state also
+// retires expired rows, but each row is locked and changes only while active.
+const REPEATABLE_READS = new Set([
+  "location/state",
+  "location/circles",
+  "connections/requests",
+  "feed/unread-count",
+]);
 
 const CIRCLE_CHAT_MAX_REQUEST_BYTES = 9_000_000;
 const DIRECT_MESSAGE_MAX_REQUEST_BYTES = 7_054_508;
@@ -349,7 +359,8 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
       }
     }
 
-    const response = await fetch(url, {
+    const send = request.method === "GET" && REPEATABLE_READS.has(path) ? fetchRepeatableRead : fetch;
+    const response = await send(url, {
       method: request.method,
       ...(/^people\/[^/]+\/financial-packets$/.test(path) ? { cache: "no-store" as const } : {}),
       headers,

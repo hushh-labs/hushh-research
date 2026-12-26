@@ -7,6 +7,7 @@ Everything is synthetic: no model, network or real address book.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -1102,6 +1103,89 @@ async def test_each_source_reads_only_whole_names(monkeypatch):
     assert context.state == {}
 
 
+async def test_the_recent_weeks_are_read_first_and_say_who_took_part(monkeypatch):
+    """Google lists events oldest first, so one long read used to stop before this month."""
+    from hushh_mcp.one_adk import person_history as past
+
+    now = datetime.now(UTC)
+
+    def event(days, email, reply):
+        guest = {"email": email, "display_name": "Ian", "response_status": reply}
+        start = {"dateTime": (now + timedelta(days=days)).isoformat()}
+        return {"start": start, "attendees": [guest]}
+
+    held = [
+        event(-120, "ian@gone.example", "accepted"),
+        event(-9, "ian@now.example", "declined"),
+        event(1, "ian@now.example", "needsAction"),
+        event(2, "ian@unused.example", "needsAction"),
+    ]
+
+    async def list_events(*, start_at, end_at, **_query):
+        rows = [e for e in held if start_at <= e["start"]["dateTime"] < end_at]
+        return {"events": rows}
+
+    service = SimpleNamespace(list_events=AsyncMock(side_effect=list_events))
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: service)
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.pod_connector_tools.calendar_turn_refusal", AsyncMock(return_value=None)
+    )
+    context = SimpleNamespace(state={}, user_id="owner", invocation_id="turn-1")
+    rows = (await past.past_addresses(context, "owner", ["Ian"]))["Ian"]
+    # The one that answers comes before the one that is only ever invited.
+    assert [row["email"] for row in rows] == ["ian@now.example", "ian@unused.example"]
+    assert rows[0]["last_used"] == now.date().isoformat() and rows[0]["took_part"] is True
+    assert service.list_events.await_count == 1
+    assert past.likely_address(rows)["email"] == "ian@now.example"
+    # Months ago is read only when the recent weeks hold nobody, and is never assumed current.
+    del held[1:]
+    rows = (await past.past_addresses(context, "owner", ["Ian"]))["Ian"]
+    assert [row["email"] for row in rows] == ["ian@gone.example"]
+    assert past.likely_address(rows) is None
+
+
+def test_two_people_who_share_a_first_name_are_never_taken_for_one():
+    from hushh_mcp.one_adk.person_history import likely_address
+
+    today = datetime.now(UTC).date().isoformat()
+
+    def row(name, email):
+        return {"name": name, "email": email, "source": "past_meeting", "last_used": today}
+
+    vale, work = row("Ian Vale", "ian.vale@work.example"), row("Ian", "ian@work.example")
+    assert likely_address([vale, work]) == vale
+    assert likely_address([vale, row("Ian Cole", "ian@home.example")]) is None
+    assert likely_address([vale, row("Ian", "ian.cole@home.example")]) is None
+    assert likely_address([]) is None
+
+
+async def test_every_connected_mailbox_is_searched_and_one_failure_hides_nothing(monkeypatch):
+    from hushh_mcp.agents.email import chat_tools
+    from hushh_mcp.one_adk import person_history as past
+
+    def reader(*, gmail, **_):
+        found = {"sender": "Jhumma Roy", "sender_email": f"jhumma@{gmail}.example"}
+        search = AsyncMock(return_value={"untrusted_external_content": [found]})
+        if gmail == "lost":
+            search.side_effect = PermissionError("sign in again")
+        return SimpleNamespace(search_hybrid=search)
+
+    monkeypatch.setattr(chat_tools, "_admitted_owner", AsyncMock(return_value=("owner", None)))
+    monkeypatch.setattr(chat_tools, "_ensure_pod_mail_credentials_loaded", AsyncMock())
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: "main")
+    extras = AsyncMock(return_value=["lost", "work", "third"])
+    monkeypatch.setattr(chat_tools, "_additional_gmail_accounts", extras)
+    monkeypatch.setattr(chat_tools, "_make_additional_gmail_service", lambda _owner, name: name)
+    monkeypatch.setattr(chat_tools, "GmailMetadataReader", reader)
+    context = SimpleNamespace(state={}, user_id="owner", invocation_id="turn-1")
+    found = await past._mail(context, "owner", ["Jhumma"])
+    assert [row["email"] for row in found["Jhumma"]] == [
+        "jhumma@main.example",
+        "jhumma@work.example",
+        "jhumma@third.example",
+    ]
+
+
 @pytest.mark.parametrize(
     ("written", "shown"),
     [
@@ -1135,6 +1219,7 @@ async def test_a_name_someone_else_wrote_is_only_ever_a_name(monkeypatch, writte
     monkeypatch.setattr(chat_tools, "_admitted_owner", AsyncMock(return_value=("owner", None)))
     monkeypatch.setattr(chat_tools, "_ensure_pod_mail_credentials_loaded", AsyncMock())
     monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", Mock())
+    monkeypatch.setattr(chat_tools, "_additional_gmail_accounts", AsyncMock(return_value=[]))
     monkeypatch.setattr(chat_tools, "GmailMetadataReader", lambda **_: reader)
     context = SimpleNamespace(state={}, user_id="owner", invocation_id="turn-1")
     found = await past.past_addresses(context, "owner", ["Jhumma"])

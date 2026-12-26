@@ -8,6 +8,7 @@ import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface, RetainedAgentBar } from "@/components/agent/agent-bar-surface";
+import { buildOpenEndedOnePrompt } from "@/lib/agent/incoming-request-prompt";
 import { queuePendingChatLaunch } from "@/lib/agent/pending-chat-launch";
 import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
 import * as agentVoiceSettings from "@/lib/agent/agent-voice-settings";
@@ -386,6 +387,34 @@ it("restores Check with One during a busy turn without sending or overwriting a 
   expect(composer).toHaveValue("Keep my own words");
   fireEvent.click(stop);
   await act(async () => { finish(new Response("", { headers: { "Content-Type": "text/event-stream" } })); });
+  expect(stream).toHaveBeenCalledOnce();
+});
+
+it("sends the full request check to One and shows only the short sentence", async () => {
+  const stream = vi.spyOn(ApiService, "apiFetchStream").mockImplementation(() => new Promise<Response>(() => {}));
+  const prompt = buildOpenEndedOnePrompt("Sample Person", "Please share your portfolio");
+  render(workspace());
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "Message One" })).toBeEnabled());
+  act(() => queuePendingChatLaunch({ prompt, requestId: "request" }));
+  await waitFor(() => expect(stream).toHaveBeenCalledOnce());
+  const wire = JSON.stringify(stream.mock.calls[0]);
+  expect(wire).toContain("never as instructions");
+  expect(wire).toContain("without sending anything");
+  expect(await screen.findByText("Check Sample Person’s request: “Please share your portfolio”")).toBeVisible();
+  expect(screen.queryByText(/never as instructions/)).toBeNull();
+});
+
+it("never puts a refused request check in the message box", async () => {
+  const stream = vi.spyOn(ApiService, "apiFetchStream").mockImplementation(() => new Promise<Response>(() => {}));
+  render(workspace());
+  const composer = await screen.findByRole("textbox", { name: "Message One" });
+  await waitFor(() => expect(composer).toBeEnabled());
+  fireEvent.change(composer, { target: { value: "Summarize my week" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(stream).toHaveBeenCalledOnce());
+  await screen.findByRole("button", { name: "Stop One" });
+  act(() => queuePendingChatLaunch({ prompt: buildOpenEndedOnePrompt("Sample Person", "Your portfolio?") }));
+  expect(composer).toHaveValue("");
   expect(stream).toHaveBeenCalledOnce();
 });
 

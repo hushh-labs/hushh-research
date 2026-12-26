@@ -14,6 +14,8 @@ import {
   CHECK_IN_CATEGORY_CHIP_CLASSNAME,
   CHECK_IN_CATEGORY_ROW_CLASSNAME,
   CHECK_IN_DRAWER_TITLE_CLASSNAME,
+  CHECK_IN_LEGEND_CLASSNAME,
+  CHECK_IN_LEGEND_FALLBACK_TOP,
   CHECK_IN_NOTE_TEXTAREA_CLASSNAME,
   CHECK_IN_PANEL_DESKTOP_WIDTH_REM,
   CHECK_IN_PLACE_DISTANCE_CLASSNAME,
@@ -24,6 +26,7 @@ import {
   CHECK_IN_PLACE_ROW_ON_CLASSNAME,
   CHECK_IN_RATING_COMPOSER_CLASSNAME,
   CHECK_IN_SECTION_TITLE_CLASSNAME,
+  CHECK_IN_SHEET_MOBILE_MAX_HEIGHT_CLASSNAME,
   CHECK_IN_STAR_GLYPH_OFF_CLASSNAME,
   CHECK_IN_STAR_GLYPH_ON_CLASSNAME,
   CHECK_IN_STAR_ROW_CLASSNAME,
@@ -184,14 +187,19 @@ async function buildStylesheet(candidates: string[]): Promise<string> {
   return css;
 }
 
-async function buildFixture(name: string, body: string, candidates: string[]) {
+async function buildFixture(
+  name: string,
+  body: string,
+  candidates: string[],
+  theme: "light" | "dark" = "light",
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
   const css = await buildStylesheet(candidates);
 
   fs.writeFileSync(path.join(dir, "fixture.css"), css);
   fs.writeFileSync(
     path.join(dir, "fixture.html"),
-    `<!doctype html><html><head><meta charset="utf-8">
+    `<!doctype html><html class="${theme === "dark" ? "dark" : ""}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${productFontStyle()}</style>
 <link rel="stylesheet" href="fixture.css"></head>
@@ -337,6 +345,11 @@ const CANDIDATES = [
   CHECK_IN_RATING_COMPOSER_CLASSNAME,
   CHECK_IN_NOTE_TEXTAREA_CLASSNAME,
   buttonClass("default", "sm", CHECK_IN_CATEGORY_CHIP_CLASSNAME),
+  CHECK_IN_LEGEND_CLASSNAME,
+  CHECK_IN_SHEET_MOBILE_MAX_HEIGHT_CLASSNAME,
+  "fixed inset-x-0 bottom-0 h-dvh w-full md:inset-y-0 md:left-auto md:right-0 md:h-full md:max-h-none md:w-[var(--check-in-rail-width)]",
+  "pointer-events-none absolute inset-x-0 top-0 z-30 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 p-4 pt-[max(1rem,env(safe-area-inset-top))] sm:grid-cols-[1fr_auto_1fr]",
+  "h-14 w-14 min-h-11 list-none pl-[1.125rem] font-normal text-foreground h-2.5 w-2.5 size-4 size-5 rounded-md",
   buttonClass("secondary", "sm", CHECK_IN_CATEGORY_CHIP_CLASSNAME),
   buttonClass("default", "default", "h-12 min-h-12 w-full"),
   buttonClass("secondary", "default", "w-full"),
@@ -805,4 +818,113 @@ test.describe("the rating step does not move the map", () => {
     // One row, never wrapped: five 44px targets fit inside 320px.
     expect(tops.size).toBe(1);
   });
+});
+
+// ---------------------------------------------------------------------------
+// 7. Header, nearby legend, and Check-in sheet never collide (390x844 & 1280x800, Light & Dark)
+// ---------------------------------------------------------------------------
+
+test.describe("Header, nearby legend, and check-in sheet clearance", () => {
+  type LegendVariant = "two-line" | "three-line-focus" | "checked-in";
+
+  function legendHtml(variant: LegendVariant) {
+    if (variant === "checked-in") {
+      return `
+        <details class="min-w-0">
+          <summary class="flex min-h-11 list-none items-center gap-2 rounded-md text-foreground">
+            <span class="size-5 shrink-0 rounded-full"></span>
+            <span class="min-w-0 flex-1">You’re checked in</span>
+            <span class="size-4 shrink-0"></span>
+          </summary>
+        </details>
+        <span class="pl-[1.125rem] font-normal text-muted-foreground">500 m around your place</span>`;
+    }
+    if (variant === "three-line-focus") {
+      return `
+        <span class="flex items-center gap-2">
+          <span class="size-5 shrink-0 rounded-full"></span>
+          <span class="truncate text-foreground">You are here</span>
+        </span>
+        <span class="flex items-center gap-2">
+          <span class="h-2.5 w-2.5 shrink-0 rounded-full"></span>
+          <span class="truncate text-foreground">Checking in at Aetherius Highstreet Clubhouse</span>
+        </span>
+        <span class="pl-[1.125rem] font-normal text-muted-foreground">500 m around you</span>`;
+    }
+    return `
+      <span class="flex items-center gap-2">
+        <span class="size-5 shrink-0 rounded-full"></span>
+        <span class="truncate text-foreground">You are here</span>
+      </span>
+      <span class="pl-[1.125rem] font-normal text-muted-foreground">500 m around you</span>`;
+  }
+
+  function surfaceHtml(variant: LegendVariant) {
+    return `
+      <main class="relative h-dvh w-full" style="height:100dvh;width:100vw;position:relative;overflow:hidden;">
+        <header data-testid="header" class="pointer-events-none absolute inset-x-0 top-0 z-30 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 p-4 pt-[max(1rem,env(safe-area-inset-top))] sm:grid-cols-[1fr_auto_1fr]">
+          <div class="h-14 w-14 rounded-full"></div>
+          <div class="h-14 w-14 justify-self-end rounded-full"></div>
+        </header>
+        <div data-testid="legend" class="${CHECK_IN_LEGEND_CLASSNAME}" style="top:${CHECK_IN_LEGEND_FALLBACK_TOP}">
+          ${legendHtml(variant)}
+        </div>
+        <aside data-testid="sheet" style="--check-in-rail-width:${CHECK_IN_PANEL_DESKTOP_WIDTH_REM}rem" class="fixed inset-x-0 bottom-0 h-dvh ${CHECK_IN_SHEET_MOBILE_MAX_HEIGHT_CLASSNAME} md:inset-y-0 md:left-auto md:right-0 md:h-full md:max-h-none md:w-[var(--check-in-rail-width)]">
+          ${setupBody}
+        </aside>
+      </main>`;
+  }
+
+  for (const theme of ["light", "dark"] as const) {
+    for (const variant of ["two-line", "three-line-focus", "checked-in"] as const) {
+      test(`keeps >= 12px vertical clearance at 390x844 (${theme}, ${variant})`, async ({ page }, testInfo) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(
+          await buildFixture(`check-in-clearance-390-${theme}-${variant}`, surfaceHtml(variant), CANDIDATES, theme),
+        );
+        await awaitProductFont(page);
+        await fontsReady(page);
+
+        const rects = await page.evaluate(() => {
+          const h = document.querySelector("[data-testid='header']")!.getBoundingClientRect();
+          const l = document.querySelector("[data-testid='legend']")!.getBoundingClientRect();
+          const s = document.querySelector("[data-testid='sheet']")!.getBoundingClientRect();
+          return {
+            headerBottom: Math.round(h.bottom * 100) / 100,
+            legendTop: Math.round(l.top * 100) / 100,
+            legendBottom: Math.round(l.bottom * 100) / 100,
+            legendHeight: Math.round(l.height * 100) / 100,
+            sheetTop: Math.round(s.top * 100) / 100,
+          };
+        });
+        testInfo.annotations.push({ type: "geometry", description: JSON.stringify(rects) });
+        expect(rects.legendTop).toBeGreaterThanOrEqual(rects.headerBottom);
+        expect(rects.sheetTop - rects.legendBottom).toBeGreaterThanOrEqual(12);
+      });
+    }
+
+    test(`keeps legend clear of header and desktop side rail at 1280x800 (${theme})`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(
+        await buildFixture(`check-in-clearance-1280-${theme}`, surfaceHtml("checked-in"), CANDIDATES, theme),
+      );
+      await awaitProductFont(page);
+      await fontsReady(page);
+
+      const rects = await page.evaluate(() => {
+        const h = document.querySelector("[data-testid='header']")!.getBoundingClientRect();
+        const l = document.querySelector("[data-testid='legend']")!.getBoundingClientRect();
+        const s = document.querySelector("[data-testid='sheet']")!.getBoundingClientRect();
+        return {
+          headerBottom: Math.round(h.bottom * 100) / 100,
+          legendTop: Math.round(l.top * 100) / 100,
+          legendRight: Math.round(l.right * 100) / 100,
+          sheetLeft: Math.round(s.left * 100) / 100,
+        };
+      });
+      testInfo.annotations.push({ type: "geometry", description: JSON.stringify(rects) });
+      expect(rects.legendTop).toBeGreaterThanOrEqual(rects.headerBottom);
+      expect(rects.sheetLeft - rects.legendRight).toBeGreaterThan(100);
+    });
+  }
 });

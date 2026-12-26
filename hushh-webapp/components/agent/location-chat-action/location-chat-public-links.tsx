@@ -6,7 +6,7 @@ import { locationReviewDecision } from "@/lib/agent/main-chat-location-conversat
 import { Button } from "@/components/ui/button";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
-import { publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
+import { formatPublicInviteDisplayUrl, publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
 import { OneLocationService } from "@/lib/one-location/service";
 import type { OneLocationPublicInvite, OneLocationState } from "@/lib/one-location/types";
 import { LocationChatActionCard } from "./location-chat-action-card";
@@ -226,16 +226,18 @@ export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, o
     }
     if (target) {
       const targetUrl = target.publicUrl ? publicInviteUrlLabel(target.publicUrl) : "";
+      const displayTargetUrl = targetUrl ? formatPublicInviteDisplayUrl(targetUrl) : "";
       const urlStrip = targetUrl ? (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-xs">
           <a
             aria-label="Open your location link"
-            className="min-w-0 flex-1 break-all font-mono text-primary underline"
+            className="min-w-0 flex-1 truncate font-mono text-primary underline"
             href={targetUrl}
+            title={displayTargetUrl}
             target="_blank"
             rel="noreferrer"
           >
-            {targetUrl}
+            {displayTargetUrl}
           </a>
           <button
             type="button"
@@ -281,11 +283,12 @@ export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, o
     {owned.map((invite) => {
       const active = isActive(invite, now);
       const url = active && invite.publicUrl ? publicInviteUrlLabel(invite.publicUrl) : "";
+      const displayUrl = url ? formatPublicInviteDisplayUrl(url) : "";
       const canShare = Boolean(url);
       const cardFacts = [
         ...(invite.linkLabel?.trim() ? [{ label: "Name", value: invite.linkLabel.trim() }] : []),
         ...(invite.intendedAudience?.trim() ? [{ label: "Intended for", value: invite.intendedAudience.trim() }] : []),
-        ...(url ? [{ label: "Link URL", value: url }] : []),
+        ...(displayUrl ? [{ label: "Link URL", value: displayUrl }] : []),
       ];
       return <LocationChatActionCard key={invite.id} model={{
         phase: active ? "active" : "result",

@@ -6,6 +6,8 @@ import { ROUTES } from "@/lib/navigation/routes";
 
 import { SpinnerGapIcon as Loader2 } from "@/components/icons";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
+import { PkmDomainSharing } from "./pkm-domain-sharing";
+import { buildPkmShareBundles } from "@/lib/profile/pkm-memory-tree";
 import type { DomainManifest } from "@/lib/personal-knowledge-model/manifest";
 
 type Props = {
@@ -15,6 +17,7 @@ type Props = {
   owner?: PkmSharingExpansion;
   domains: ReadonlyArray<{ key: string; displayName: string }>;
   sharingManifests: Record<string, DomainManifest | null>;
+  onOpenSection?: (domain: string, section: string) => void;
   sharingManifestsLoading: boolean;
   retrySharing: () => void;
   sharingActionKey: string | null;
@@ -57,7 +60,19 @@ function LocalPkmSavedSharing(props: Props) {
   return <PkmSavedSharingBody {...props} owner={owner} />;
 }
 
-function PkmSavedSharingBody({ sharingManifests, sharingManifestsLoading, retrySharing, domains, isVaultUnlocked, exportBusy, exportStatus, exportError, handleExportMemory }: Props & { owner: PkmSharingExpansion }) {
+function PkmSavedSharingBody({
+  userId, active, sharingManifests, sharingManifestsLoading, retrySharing, domains,
+  isVaultUnlocked, exportBusy, exportStatus, exportError, handleExportMemory,
+  sharingActionKey, updateSharingBundles, onOpenSection,
+}: Props & { owner: PkmSharingExpansion }) {
+  const shareable = active && isVaultUnlocked && !sharingManifestsLoading
+    ? domains.flatMap(({ key, displayName }) => {
+        const manifest = sharingManifests[key];
+        if (!manifest || manifest.domain !== key || (manifest.user_id && manifest.user_id !== userId)
+          || !buildPkmShareBundles(manifest).length) return [];
+        return [{ key, displayName, manifest }];
+      })
+    : [];
   const sharingUnavailable = domains.some(domain => !sharingManifests[domain.key]);
   return (
           <div className="space-y-4 pb-1 pr-px" data-pkm-memory-sharing="true">
@@ -67,6 +82,24 @@ function PkmSavedSharingBody({ sharingManifests, sharingManifestsLoading, retryS
                 Checking sharing settings…
               </p>
             ) : null}
+
+            {shareable.length ? (
+              <p data-pkm-body="true" className="px-1 text-sm text-muted-foreground">
+                Choose what people can request. Every recipient still needs your approval.
+              </p>
+            ) : null}
+            {shareable.map(({ key, displayName, manifest }) => (
+              <PkmDomainSharing
+                key={`${userId}:${key}`}
+                userId={userId}
+                title={displayName}
+                heading={displayName}
+                manifest={manifest}
+                pendingKey={sharingActionKey}
+                onChange={updateSharingBundles}
+                onOpenSection={onOpenSection ? section => onOpenSection(key, section) : undefined}
+              />
+            ))}
 
             <SettingsGroup separatorInset testId="memory-export-group">
               <SettingsRow

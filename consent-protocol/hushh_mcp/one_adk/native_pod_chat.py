@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import AbstractContextManager, aclosing, nullcontext
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import AbstractContextManager, aclosing, asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -92,6 +92,26 @@ def native_turn_reads(
     if turn.decision is not None or not isinstance(sessions, EncryptedAdkSessionService):
         return nullcontext()
     return sessions.turn_reads(app_name=app.name, user_id=owner.owner, session_id=turn.thread_id)
+
+
+@asynccontextmanager
+async def owner_message_save(
+    owner: PodChatContext, turn: AdmittedNativePodTurn
+) -> AsyncIterator[Callable[[Event], Awaitable[None]]]:
+    """Save this turn's message beside the first model call; yields the wait for it.
+
+    A connector decision is saved first, as before: it resumes a paused action.
+    """
+    sessions = owner.sessions
+    if turn.decision is not None or not isinstance(sessions, EncryptedAdkSessionService):
+
+        async def saved_already(_event: Event) -> None:
+            return None
+
+        yield saved_already
+        return
+    async with sessions.saving_beside_model():
+        yield sessions.owner_message_saved
 
 
 async def run_native_pod_chat(
@@ -197,6 +217,7 @@ async def run_native_pod_chat(
                 artifact_service = PodEncryptedArtifactService(owner_id=owner.owner)
                 closing: float | None = None
                 async with (
+                    owner_message_save(owner, turn) as message_saved,
                     pending_resume_scope(approval),
                     queued_input.run_scope(
                         owner.owner,
@@ -234,6 +255,8 @@ async def run_native_pod_chat(
                                 )
                             ) as events:
                                 async for event in events:
+                                    # Nothing is shown for a message that is not stored.
+                                    await message_saved(event)
                                     timing.observe_native(event)
                                     yield event
                                 # Duration of normal iterator and runner scope teardown.

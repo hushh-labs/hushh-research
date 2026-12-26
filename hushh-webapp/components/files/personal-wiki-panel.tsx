@@ -763,7 +763,7 @@ export function PersonalWikiPanel({
           );
         })}
 
-        {/* Root Core Agent Markdown Files (memory.md, identity.md, soul.md) */}
+        {/* Root Core Agent Markdown Files (memory.md, identity.md, soul.md, style.md) */}
         {visibleCoreDocs.map((docId) => {
           const meta = CORE_AGENT_MARKDOWN_META[docId];
           const warm = ownerId ? peekCoreAgentMarkdownFile(ownerId, docId) : null;

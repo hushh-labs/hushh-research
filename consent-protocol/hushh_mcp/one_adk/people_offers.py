@@ -9,6 +9,8 @@ an information request all show the same card in the same way:
   owner says which one.
 - Someone the owner said No thanks to is not offered again while that chat's task goes on.
   Asking about them directly shows the card again.
+- Someone found whose card could not be made: One is told there is no card, and the app
+  offers to show it again. Nothing ever points at a card that is not there.
 
 The card is the existing ``connect.send_request`` action. Nothing here sends anything: the
 owner's tap or own words do, or their "Always allow" when they asked to connect. The hub
@@ -19,6 +21,7 @@ sealed reference goes only to the card.
 from __future__ import annotations
 
 import hashlib
+import logging
 import time
 from dataclasses import replace
 from typing import Any
@@ -31,6 +34,8 @@ from hushh_mcp.one_adk.private_chat_state import read_private, write_private
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.services.connect_person_ref import TTL_SECONDS, is_connect_ref
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
+
+logger = logging.getLogger(__name__)
 
 _OFFERED = "people_offered"
 ACTION_ID = "connect.send_request"
@@ -231,7 +236,7 @@ def offer_cards(
         for view in views
         for key in ("choices", "directory_matches", "past_addresses")
     )
-    cards = []
+    cards, missing = [], []
     for view in views:
         matches = view.get("directory_matches") or []
         known = held["found"].get(normalize_spoken_name(view["name"]), {})
@@ -258,9 +263,35 @@ def offer_cards(
         elif row["card"].get("ref") and row["relationship"] in _CARD_STATES:
             row["shown_ref"] = row["card"]["ref"]
             cards.append(_shown(row))
+        elif row["relationship"] in _CARD_STATES:
+            missing.append(row["name"])
+        if any(
+            option.get("number")
+            for key in ("choices", "suggestions", "past_addresses")
+            for option in view.get(key) or ()
+        ):
+            # Beside other numbered options this one needs a number too, or One counts its own.
+            if not row.get("number") or row["number"] in used:
+                row["number"], row["turn"] = max(used) + 1, turn
+            used.add(row["number"])
+            view["directory_matches"] = [
+                {**match, "number": row["number"]} for match in view["directory_matches"]
+            ]
     write_private(context.state, _OFFERED, held)
     result = {**result, "people": views}
+    if missing:
+        logger.warning("one.connect_card outcome=not_shown count=%d", len(missing))
+        result["no_card_for"] = {
+            "names": missing,
+            "note": "Their card could not be made, so there is none under your reply. Say so by "
+            "name in one line, and that no request was sent. Never say you opened or showed it.",
+        }
     if not cards:
+        if missing:
+            context.state[CONNECT_DIRECTIVE] = {
+                "kind": "action",
+                "payload": {"actionId": ACTION_ID, "needsConfirmation": True},
+            }
         return result
     cards = cards[:_MAX_CARDS]
     # Something else is being asked too, so a typed yes may not be about the card.

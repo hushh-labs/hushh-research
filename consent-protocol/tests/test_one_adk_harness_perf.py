@@ -1056,7 +1056,11 @@ def test_native_location_review_only_emits_a_valid_proposal_for_an_admitted_turn
             ]
         ),
     )
-    assert encode_native_chat_output(malformed, location_chat_review=True) == b""
+    # A proposal that fails the check never reaches the app; it only learns there is no card.
+    refused = json.loads(encode_native_chat_output(malformed, location_chat_review=True)[6:])
+    [part] = refused["content"]["parts"]
+    assert part["functionResponse"]["response"]["status"] == "card_unavailable"
+    assert "latitude" not in json.dumps(refused)
 
 
 @pytest.mark.parametrize(

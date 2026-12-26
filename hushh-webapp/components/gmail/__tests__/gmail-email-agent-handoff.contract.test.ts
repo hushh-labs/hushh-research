@@ -45,7 +45,7 @@ describe("Gmail Email Agent handoff contract", () => {
     expect(workspace).toContain("Leave this reply?");
     expect(workspace).toContain("Keep writing");
     // Leaving without text is one tap; with text, only the explicit Leave goes.
-    expect(workspace).toContain("<AlertDialogAction onClick={() => router.push(ROUTES.GMAIL)}>Leave</AlertDialogAction>");
+    expect(workspace).toContain("<AlertDialogAction onClick={() => { closeEmailDraft(); router.push(ROUTES.GMAIL); }}>Leave</AlertDialogAction>");
   });
 
   it("no longer promises a sample email before opening chat", () => {

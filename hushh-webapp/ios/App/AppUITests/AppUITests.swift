@@ -762,6 +762,21 @@ final class AppUITests: XCTestCase {
         appearanceRestored = true
     }
 
+    // WebKit can project the placeholder as the field value. Only the active
+    // composer's own accessibility group can attest an empty web draft.
+    private func webOneDraftIsEmpty(_ app: XCUIApplication) -> Bool {
+        let hosts = app.webViews.matching(identifier: "native-webview")
+        guard hosts.count == 1 else { return false }
+        let elements = hosts.firstMatch.descendants(matching: .any)
+        let markers = elements.matching(NSPredicate(format: "label IN %@",
+            ["Message composer, empty", "Message composer, in use"]))
+        guard markers.count == 1, markers.firstMatch.label == "Message composer, empty" else { return false }
+        let label = NSPredicate(format: "label == %@", "Message One")
+        let editors = markers.firstMatch.descendants(matching: .any).matching(label)
+        return elements.matching(label).count == 1 && editors.count == 1 &&
+            editors.firstMatch.isHittable && editors.firstMatch.isEnabled
+    }
+
     func testLocalSessionAutomationAdmissionOnly() throws {
         guard ProcessInfo.processInfo.environment["HUSHH_RUN_LOCAL_SESSION_SMOKE"] == "true" else {
             throw XCTSkip("Opt-in credential-free attach-only runner admission")
@@ -866,7 +881,9 @@ final class AppUITests: XCTestCase {
                 // than treating an owner's matching text as an empty draft.
                 return value.isEmpty
             }
-            let oneEmpty = empty(oneEditor)
+            func oneEmpty() -> Bool {
+                native ? empty(oneEditor) : webOneDraftIsEmpty(app)
+            }
             func attachmentPresent() -> Bool {
                 ["Remove text attachment", "Remove selected Drive file", "Remove attachment"].contains {
                     app.buttons[$0].firstMatch.exists
@@ -879,7 +896,7 @@ final class AppUITests: XCTestCase {
                     return control.exists && control.isHittable
                 }
             }
-            guard oneEmpty && !attachmentPresent() && !actionPending() else {
+            guard oneEmpty() && !attachmentPresent() && !actionPending() else {
                 XCTFail("NATIVE_PREPARATION_HAS_PENDING_ONE_DRAFT"); return
             }
             var originalModel: String?
@@ -906,7 +923,8 @@ final class AppUITests: XCTestCase {
                 XCTAssertTrue(restoreOne(), "NATIVE_PREPARATION_ONE_RETURN_NOT_APPLIED")
                 XCTFail("NATIVE_PREPARATION_PUPPY_DRAFT_NOT_EMPTY_OR_UNAVAILABLE"); return
             }
-            guard restoreOne(), waitForAdmittedControl(oneEditor), empty(oneEditor) else {
+            guard restoreOne(), waitForAdmittedControl(oneEditor), oneEmpty(),
+                  !attachmentPresent(), !actionPending() else {
                 XCTFail("NATIVE_PREPARATION_HAS_PENDING_ONE_DRAFT"); return
             }
             print("NATIVE_PREPARATION_GATE empty_drafts=true attachments=false submitted=false")
@@ -1147,22 +1165,12 @@ final class AppUITests: XCTestCase {
             XCTFail("Vault gate remained visible; this app session cannot retry private entry")
             return
         }
-        let nativeTabs = app.descendants(matching: .any)
-            .matching(identifier: "one-native-navigation").firstMatch
-        let nativeChatTabById = app.buttons["one-native-tab-chat"].firstMatch
-        let nativeChatTabByLabel = nativeTabs.buttons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
-        let webChatTabRadio = web.radioButtons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
-        let webChatTabButton = web.buttons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
-        let navigationReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            nativeChatTabById.exists || nativeChatTabByLabel.exists || webChatTabRadio.exists || webChatTabButton.exists
+        let navigationReady = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+            admittedPrimaryTab(app, label: "One") != nil
         }, object: app)
         XCTAssertEqual(XCTWaiter.wait(for: [navigationReady], timeout: 15), .completed, "SESSION_NAVIGATION_NOT_SETTLED")
-        let initialChatTab: XCUIElement = nativeChatTabById.exists
-            ? nativeChatTabById
-            : (nativeChatTabByLabel.exists
-                ? nativeChatTabByLabel
-                : (webChatTabRadio.exists ? webChatTabRadio : webChatTabButton))
-        guard waitForAdmittedControl(initialChatTab) else {
+        guard let initialChatTab = admittedPrimaryTab(app, label: "One"),
+              waitForAdmittedControl(initialChatTab) else {
             XCTFail("WALLET_WARM_CHAT_TAB_NOT_ADMITTED"); return
         }
         initialChatTab.tap()
@@ -2012,11 +2020,11 @@ final class AppUITests: XCTestCase {
             XCTFail("SHARED_DOCK_REQUIRES_UNLOCKED_CHAT"); return
         }
         let initialFrame = web.frame
-        let initialValue = editor.value as? String
-        let initialDraft = initialValue == "Message One..." || initialValue == "Message One…" ? "" : initialValue ?? ""
+        let initialDraft = editor.value as? String
         // Long enough to wrap, without Return (the web editor owns Enter-to-send).
         let synthetic = String(repeating: "Unsent synthetic layout check. ", count: 4)
-        let writesSynthetic = initialDraft.isEmpty
+        let writesSynthetic = app.textViews["native-dock-editor"].firstMatch.exists
+            ? initialDraft?.isEmpty == true : webOneDraftIsEmpty(app)
         editor.tap()
         guard app.keyboards.firstMatch.waitForExistence(timeout: 10) else {
             XCTFail("SHARED_DOCK_SOFTWARE_KEYBOARD_MISSING"); return
@@ -2123,9 +2131,10 @@ final class AppUITests: XCTestCase {
             if submitted, !open.waitForExistence(timeout: 2) {
                 // Unlock is asynchronous. Do not look for navigation before
                 // the admitted shell exists and silently skip the route change.
-                let nativeChat = app.buttons["one-native-tab-chat"].firstMatch
-                let webChat = webView.buttons["One"].firstMatch
-                if nativeChat.waitForExistence(timeout: 30) || webChat.exists {
+                let ready = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+                    admittedPrimaryTab(app, label: "One") != nil
+                }, object: app)
+                if XCTWaiter.wait(for: [ready], timeout: 30) == .completed {
                     perfTapNav(app, label: "One")
                 }
             }
@@ -2254,7 +2263,7 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(composer.waitForExistence(timeout: 15) && composer.isHittable)
         let previousDraft = composer.value as? String ?? ""
         let syntheticDraft = "Voice cancellation check. This unsent draft must remain available after stopping."
-        let insertedDraft = previousDraft.isEmpty || previousDraft == "Message One..."
+        let insertedDraft = webOneDraftIsEmpty(app)
         let expectedDraft = insertedDraft ? syntheticDraft : previousDraft
         if insertedDraft {
             composer.tap()
@@ -2267,7 +2276,7 @@ final class AppUITests: XCTestCase {
         )).firstMatch
         addTeardownBlock {
             if cancel.exists && cancel.isHittable { cancel.tap() }
-            if insertedDraft && composer.exists && composer.isHittable {
+            if insertedDraft, composer.exists, composer.isHittable, (composer.value as? String) == syntheticDraft {
                 composer.tap()
                 composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: syntheticDraft.count))
             }
@@ -8694,9 +8703,7 @@ final class AppUITests: XCTestCase {
             // full-screen page such as Advisor's setup has none).
             func returnToTab(_ label: String) {
                 for _ in 0..<3 {
-                    let bar = app.webViews.descendants(matching: .any)
-                        .matching(NSPredicate(format: "label == %@", label))
-                    if bar.count > 0 && bar.allElementsBoundByIndex.contains(where: { $0.frame.midY > 700 }) { break }
+                    if admittedPrimaryTab(app, label: label) != nil { break }
                     if !tapHeaderBack() { break }
                     perfSettle(1.2)
                 }
@@ -9435,9 +9442,8 @@ final class AppUITests: XCTestCase {
             )).firstMatch
             let mismatch = host.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "did not match")).firstMatch.exists
             if mismatch { throw PerfUnsafeVaultEntry(reason: "vault unlock was rejected") }
-            let navigation = app.descendants(matching: .any).matching(identifier: "one-native-navigation").firstMatch
-            let oneTab = navigation.buttons["One"]
-            if hosts.count == 1 && navigation.exists && oneTab.exists && oneTab.isHittable && !vaultField.exists && !privacyCover.exists {
+            if hosts.count == 1 && !vaultField.exists && !privacyCover.exists &&
+                admittedPrimaryTab(app, label: "One") != nil {
                 return
             }
             // Fresh installs can present post-unlock onboarding prompts
@@ -9776,69 +9782,44 @@ final class AppUITests: XCTestCase {
         return true
     }
 
-    private func perfTapNav(_ app: XCUIApplication, label: String) {
-        // UITabBarItem labels are system-owned and need not be bare titles.
-        // Prefer the authored item identifier already used for admission;
-        // finding an item must not then tap a different DOM/label match.
+    // A native presentation owns admission even while hidden. For the default
+    // web shell, WebKit can expose ARIA radios as Other on a physical iPhone.
+    // Match only controls inside the authored navigation group, never a title.
+    private func admittedPrimaryTab(_ app: XCUIApplication, label: String) -> XCUIElement? {
+        func ready(_ item: XCUIElement) -> Bool {
+            item.exists && item.isEnabled && item.isHittable
+        }
         let tabKey = label == "One" ? "chat" : label.lowercased()
-        let authoredTab = app.buttons["one-native-tab-\(tabKey)"].firstMatch
-        let nativeTab = app.descendants(matching: .any)
-            .matching(identifier: "one-native-navigation").firstMatch.buttons[label]
-        func admittedNativeTarget() -> XCUIElement? {
-            if authoredTab.exists && authoredTab.isHittable && authoredTab.isEnabled { return authoredTab }
-            // UIKit can omit a UITabBarItem identifier while exposing its
-            // title. The owned native bar bounds this fallback, never the DOM.
-            if nativeTab.exists && nativeTab.isHittable && nativeTab.isEnabled { return nativeTab }
-            return nil
+        let authored = app.buttons["one-native-tab-\(tabKey)"].firstMatch
+        if ready(authored) { return authored }
+        let bar = app.descendants(matching: .any).matching(identifier: "one-native-navigation").firstMatch
+        if bar.exists {
+            let item = bar.buttons[label].firstMatch
+            return ready(item) ? item : nil
         }
-        // Keyboard and drawer dismissal complete independently. A hidden
-        // keyboard is not proof that the navigation owner has re-admitted taps.
-        // Never route through an inactive DOM duplicate during that handoff.
-        let admission = app.buttons["native-navigation-presentation"].firstMatch
-        if admission.exists {
-            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                admittedNativeTarget() != nil
-            }, object: authoredTab)
-            guard XCTWaiter.wait(for: [ready], timeout: 10) == .completed,
-                  let target = admittedNativeTarget() else {
-                reportNativeDockAdmission(app)
-                XCTFail("NATIVE_NAVIGATION_TAP_NOT_ADMITTED"); return
-            }
-            target.tap()
-            return
-        }
-        if authoredTab.exists && authoredTab.isHittable {
-            authoredTab.tap()
-            return
-        }
-        if nativeTab.exists && nativeTab.isHittable {
-            nativeTab.tap()
-            return
-        }
-        let candidates = app.webViews.descendants(matching: .any)
+        guard !app.buttons["native-navigation-presentation"].firstMatch.exists,
+              !authored.exists else { return nil }
+        let hosts = app.webViews.matching(identifier: "native-webview")
+        guard hosts.count == 1 else { return nil }
+        let groups = hosts.firstMatch.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Route navigation"))
+        guard groups.count == 1 else { return nil }
+        let items = groups.firstMatch.descendants(matching: .any)
             .matching(NSPredicate(format: "label == %@", label))
-        let count = candidates.count
-        guard count > 0 else {
-            NSLog("PERF_SKIPPED name=nav-tap reason=label_not_found label=\(label)")
-            return
+        guard items.count == 1 && ready(items.firstMatch) else { return nil }
+        return items.firstMatch
+    }
+
+    private func perfTapNav(_ app: XCUIApplication, label: String) {
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+            admittedPrimaryTab(app, label: label) != nil
+        }, object: app)
+        guard XCTWaiter.wait(for: [ready], timeout: 10) == .completed,
+              let target = admittedPrimaryTab(app, label: label) else {
+            reportNativeDockAdmission(app)
+            XCTFail("NATIVE_NAVIGATION_TAP_NOT_ADMITTED"); return
         }
-        // The bottom bar is the lowest match on screen. "Last in the tree"
-        // can pick a header title on Chat instead of the One tab.
-        var element = candidates.element(boundBy: count - 1)
-        var lowest = -CGFloat.greatestFiniteMagnitude
-        for index in 0..<count {
-            let candidate = candidates.element(boundBy: index)
-            let frame = candidate.frame
-            if !frame.isEmpty && frame.midY > lowest {
-                lowest = frame.midY
-                element = candidate
-            }
-        }
-        if element.isHittable {
-            element.tap()
-        } else {
-            element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        }
+        target.tap()
     }
 
     private func returnToRehearsalChat(_ app: XCUIApplication) {
@@ -9885,10 +9866,8 @@ final class AppUITests: XCTestCase {
                 if waitForAdmittedControl(profileClose) { profileClose.tap() }
                 continue
             }
-            let chat = app.buttons["one-native-tab-chat"].firstMatch
-            let webChat = app.webViews.buttons["One"].firstMatch
-            if chat.exists && chat.isHittable || webChat.exists && webChat.isHittable {
-                perfTapNav(app, label: "One")
+            if let chat = admittedPrimaryTab(app, label: "One") {
+                chat.tap()
                 return
             }
             let back = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "top-shell-back", "Go back")).firstMatch

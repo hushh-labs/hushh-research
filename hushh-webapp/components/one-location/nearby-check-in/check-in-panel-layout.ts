@@ -39,6 +39,26 @@ export const CHECK_OUT_BUTTON_VARIANT: ButtonProps["variant"] = "secondary";
 export const CHECK_IN_PANEL_DESKTOP_WIDTH_REM = 26;
 
 /**
+ * Shared floating legend pill container classes on the Check-in / Your Map
+ * surface, exported so `e2e/one-location-check-in-panel.layout.spec.ts`
+ * measures the exact production Tailwind tokens rather than a hand-copied
+ * replica.
+ */
+export const CHECK_IN_LEGEND_CLASSNAME =
+  "pointer-events-none absolute left-4 right-4 z-20 flex max-w-[18rem] flex-col gap-1 rounded-2xl border border-[var(--app-accent-border)] bg-background/90 px-3 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md md:right-auto md:gap-1.5 md:py-2";
+
+export const CHECK_IN_LEGEND_FALLBACK_TOP =
+  "calc(max(1rem, env(safe-area-inset-top)) + 4.5rem)";
+
+/**
+ * Mobile bottom-sheet max-height token shared with `nearby-check-in-sheet.tsx`
+ * and verified in Chromium across 2-line, 3-line venue-focus, and checked-in
+ * legend states.
+ */
+export const CHECK_IN_SHEET_MOBILE_MAX_HEIGHT_CLASSNAME =
+  "max-h-[calc(100dvh-max(1rem,env(safe-area-inset-top))-11rem-var(--kb-height,0px))]";
+
+/**
  * The drawer uses a 24/20/17 hierarchy. Location overlays apply important
  * title and section-heading rules, while standalone check-in headings use
  * the major-section and row-label roles. Set their inputs on the headings

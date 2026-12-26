@@ -70,17 +70,15 @@ function cadence(signal: AbortSignal, earliest: number): Promise<void> {
   });
 }
 
-export function CircleChat({ session, circleName, initialOpen = false, onOpenIntentConsumed, onAccessLost, active: paneActive = true, collapsible = true, readingBlocked = false, chatLane = false, chatLaneTheme = "light", circleDetailsHref, onBackToCircles, headerActionsHost, onOpenCircleDetails }: {
+export function CircleChat({ session, circleName, initialOpen = false, onOpenIntentConsumed, onAccessLost, active: paneActive = true, collapsible = true, readingBlocked = false, chatLane = false, chatLaneTheme = "light", onBackToCircles, headerActionsHost }: {
   session: CircleChatSession; circleName: string; initialOpen?: boolean; onOpenIntentConsumed?: () => void;
   onAccessLost?: () => void;
   active?: boolean; collapsible?: boolean;
   readingBlocked?: boolean;
   chatLane?: boolean;
   chatLaneTheme?: "light" | "dark";
-  circleDetailsHref?: string;
   onBackToCircles?: () => void;
   headerActionsHost?: HTMLElement | null;
-  onOpenCircleDetails?: () => void;
 }) {
   const [open, setOpen] = useState(initialOpen);
   const [started, setStarted] = useState(initialOpen);
@@ -307,7 +305,6 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
       </>
     ) : null}
     {started && state && !revoked ? <div hidden={!open || !paneActive} className={chatLane ? "min-h-0 flex-1" : inlineStyles.thread}><CircleChatThread key={`${threadScope.current.revision}:${state.membershipJoinedAt ?? "legacy"}`} circleName={circleName} session={session} membershipJoinedAt={state.membershipJoinedAt} initialPage={state.latest} visible={open && paneActive} readingBlocked={readingBlocked} chatLane={chatLane} chatLaneTheme={chatLaneTheme}
-      circleDetailsHref={circleDetailsHref} onOpenCircleDetails={onOpenCircleDetails}
       galleryOpen={galleryOpen} onGalleryOpenChange={setGalleryOpen}
       onRead={(sequence) => { acknowledgedRead.current = Math.max(acknowledgedRead.current, sequence); setState((old) => old && old.latestSequence <= sequence ? { ...old, unreadCount: 0 } : old); }}
       onRevoked={() => { accessLost.current?.(); setRevoked(true); setState(null); setOpen(false); }} /></div> : null}
@@ -315,13 +312,11 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
   </>;
 }
 
-function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage, visible, onRead, onRevoked, readingBlocked, chatLane, chatLaneTheme, circleDetailsHref, onOpenCircleDetails, galleryOpen, onGalleryOpenChange }: {
+function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage, visible, onRead, onRevoked, readingBlocked, chatLane, chatLaneTheme, galleryOpen, onGalleryOpenChange }: {
   session: CircleChatSession; visible: boolean; onRead: (sequence: number) => void; onRevoked: () => void;
   membershipJoinedAt?: string;
   initialPage?: CircleChatPage;
   circleName: string; readingBlocked: boolean; chatLane: boolean; chatLaneTheme: "light" | "dark";
-  circleDetailsHref?: string;
-  onOpenCircleDetails?: () => void;
   galleryOpen: boolean;
   onGalleryOpenChange: (open: boolean) => void;
 }) {
@@ -1054,23 +1049,8 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           onJump={jump}
           onViewerChange={viewerChanged} onMediaError={handleMediaError} />;
         })}</ol></div>
-      {!loading && !error && !messages.length && !outgoing ? (
-        <div className={`flex flex-col items-center gap-3 text-center ${membershipEvents.length ? "py-4" : "py-8"}`}>
-          {!membershipEvents.length ? (
-            <p className="text-[12px] text-muted-foreground">Start the conversation. Say hello or share a file.</p>
-          ) : null}
-          {!sending && !pending ? (
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <button type="button" className={quietStyles.action} onClick={() => composerEditor.current?.focus()}>Write a message</button>
-              <button type="button" className={quietStyles.action} onClick={() => fileInput.current?.click()}>Share photo</button>
-              <button type="button" className={quietStyles.action} onClick={() => documentInput.current?.click()}>Share document</button>
-              {chatLane && (circleDetailsHref || onOpenCircleDetails) ? (
-                onOpenCircleDetails ? <button type="button" className={quietStyles.action} onClick={onOpenCircleDetails}>Circle details</button>
-                  : <Link href={circleDetailsHref!} className={quietStyles.action}>Circle details</Link>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
+      {!loading && !error && !messages.length && !outgoing && !membershipEvents.length ? (
+        <p className="py-8 text-center text-one-caption text-muted-foreground">Say hello to start</p>
       ) : null}
       <div ref={bottom} className="h-1" />
     </div>

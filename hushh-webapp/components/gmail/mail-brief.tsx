@@ -542,6 +542,7 @@ function AttentionSection({ rows, reserve, loading, away, covered, failure: brie
       {!briefLoading && shown.length ? (
         <ConversationRows shown={shown} limit={OVERVIEW_ATTENTION_LIMIT} reserved={reserved} testId="attention-list" left={loading ? "Still looking" : covered ? "Nothing else needs you." : null} />
       ) : null}
+      {props.followups?.drop}
       {/* A conversation One could not settle is looked at again on its own. The owner is never shown a
           failure for it: only what was verified is drawn, and an empty section never claims "nothing". */}
       {brief.data && covered && !rows.length ? (
@@ -717,7 +718,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
         updates={updates}
         {...filling}
         away={!brief.data}
-        ended={Boolean(brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("updates"))}
+        ended={Boolean(brief.data && !brief.data.scanInProgress && !brief.data.coverage.mayBePartial && !brief.data.incomplete?.includes("updates"))}
         now={now}
         state={briefFailure && !brief.data ? (
           <SectionState failure={briefFailure} {...state} />

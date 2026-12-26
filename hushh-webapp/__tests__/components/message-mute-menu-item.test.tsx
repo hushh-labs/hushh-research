@@ -21,14 +21,16 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); publishValidatedAuthSessionOwner(null); });
 
-it("confirms a saved mute, coalesces taps and reloads it on reopening", async () => {
+it("optimistically updates mute without a saving state, coalesces taps and reloads it on reopening", async () => {
   let finish!: (value: { conversationId: string; muted: boolean }) => void;
   api.setMuted.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   const first = render(view());
   const mute = await screen.findByRole("menuitem", { name: "Mute chat" });
   fireEvent.click(mute); fireEvent.click(mute);
   await waitFor(() => expect(api.setMuted).toHaveBeenCalledTimes(1));
-  expect(screen.getByRole("menuitem", { name: "Saving chat settings…" })).toHaveAttribute("data-disabled");
+  expect(screen.queryByRole("menuitem", { name: "Saving chat settings…" })).toBeNull();
+  const unmute = screen.getByRole("menuitem", { name: "Unmute chat" });
+  expect(unmute).not.toHaveAttribute("data-disabled");
   await act(async () => finish({ conversationId: "chat", muted: true }));
   expect(await screen.findByRole("menuitem", { name: "Unmute chat" })).toBeVisible();
   first.unmount(); api.get.mockResolvedValueOnce({ conversationId: "chat", muted: true });

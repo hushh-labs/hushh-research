@@ -697,6 +697,85 @@ def test_owner_can_stop_the_selected_grant_when_peer_is_unavailable(
     ]
 
 
+@pytest.fixture
+def two_sos_shares(location_plans, monkeypatch):
+    service_type, db = location_plans
+    service = service_type()
+    grants = db.execute_raw(
+        """INSERT INTO one_location_share_grants(
+               owner_user_id, recipient_user_id, recipient_key_id, status,
+               duration_hours, expires_at, metadata)
+           VALUES ('owner', 'other', 'key', 'active', 8, NOW() + INTERVAL '8 hours',
+                   '{"share_kind": "sos"}'),
+                  ('owner', 'third', 'key-3', 'active', 8, NOW() + INTERVAL '8 hours',
+                   '{"share_kind": "sos"}')
+           RETURNING id"""
+    ).data
+    notified = []
+    monkeypatch.setattr(
+        service, "_send_metadata_notification", lambda **sent: notified.append(sent) or True
+    )
+
+    def saved():
+        statuses = db.execute_raw("SELECT status FROM one_location_share_grants").data
+        events = db.execute_raw(
+            """SELECT recipient_user_id FROM one_location_events
+               WHERE event_type = 'location_share_revoked' ORDER BY recipient_user_id"""
+        ).data
+        return [row["status"] for row in statuses], [row["recipient_user_id"] for row in events]
+
+    return service, db, {str(grant["id"]) for grant in grants}, notified, saved
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_sos_stop_revokes_every_share_when_one_recipient_is_deleted(two_sos_shares, scoped):
+    service, db, grant_ids, notified, saved = two_sos_shares
+    for table, columns in (
+        ("one_location_share_grants", "'owner_user_id', 'recipient_user_id'"),
+        ("one_location_events", "'owner_user_id', 'actor_user_id', 'recipient_user_id'"),
+    ):
+        db.execute_raw(
+            f"""CREATE TRIGGER account_deletion_guard BEFORE INSERT OR UPDATE ON {table}
+                FOR EACH ROW EXECUTE FUNCTION
+                public.reject_deleted_account_identity_write({columns})"""
+        )
+    db.execute_raw("INSERT INTO public.actor_profiles VALUES ('other')")
+    db.execute_raw("DELETE FROM public.actor_profiles WHERE user_id = 'other'")
+
+    scope = grant_ids if scoped else None
+    stopped = service.stop_emergency_sos(owner_user_id="owner", grant_ids=scope)
+
+    assert set(stopped["revokedGrantIds"]) == grant_ids
+    assert saved() == (["revoked", "revoked"], ["third"])
+    assert [(sent["user_id"], sent["notification_type"]) for sent in notified] == [
+        ("third", "location_share_revoked"),
+        ("third", "location_sos_safe_stopped"),
+    ]
+
+    retry = service.stop_emergency_sos(owner_user_id="owner", grant_ids=scope)
+    assert retry["revokedGrantIds"] == []
+    assert saved() == (["revoked", "revoked"], ["third"])
+    assert len(notified) == 2
+
+
+def test_sos_stop_still_alerts_a_recipient_whose_event_fails(two_sos_shares, monkeypatch):
+    service, _db, grant_ids, notified, saved = two_sos_shares
+    insert_event = service._insert_event
+
+    def fail_other(**event):
+        if event.get("recipient_user_id") == "other":
+            service._execute_one("SELECT 1 / 0")
+        insert_event(**event)
+
+    monkeypatch.setattr(service, "_insert_event", fail_other)
+
+    stopped = service.stop_emergency_sos(owner_user_id="owner")
+
+    assert set(stopped["revokedGrantIds"]) == grant_ids
+    assert saved() == (["revoked", "revoked"], ["third"])
+    assert {sent["user_id"] for sent in notified} == {"other", "third"}
+
+
 def test_chat_extension_requests_settle_in_place_in_either_surface(location_plans):
     service, db = location_plans
     initial = offer(service)

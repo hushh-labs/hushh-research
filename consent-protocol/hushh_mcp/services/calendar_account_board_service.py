@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -220,6 +221,9 @@ def _conflicts(accounts: list[dict[str, Any]], zone: str) -> list[dict[str, Any]
             )
         active.append((start, end, event))
     return pairs
+
+
+PeopleBusy = Callable[[datetime, datetime], Awaitable[list[tuple[datetime, datetime]]]]
 
 
 def _union_busy(groups: list[list[tuple[datetime, datetime]]]) -> list[tuple[datetime, datetime]]:
@@ -527,8 +531,13 @@ class CalendarAccountBoardService:
         days: int = 7,
         limit: int = 3,
         prefer_buffer: bool = False,
+        people_busy: PeopleBusy | None = None,
     ) -> list[dict[str, str]]:
-        """Earliest full-duration openings free on every connected account, else none."""
+        """Earliest full-duration openings free on every connected account, else none.
+
+        ``people_busy`` reads when the other people asked about are busy across the same days, so an
+        opening suits them too. Only people who could be read count; no one else is called free.
+        """
         from hushh_mcp.services.calendar_opening_selection import opening_options
 
         start, end = event_bounds(focus, time_zone)
@@ -573,6 +582,8 @@ class CalendarAccountBoardService:
             )
         except GoogleConnectionError:
             return []
+        if people_busy is not None:
+            union = _union_busy([union, await people_busy(windows[0][0], windows[-1][1])])
         gaps = [
             gap
             for day_start, day_end in windows

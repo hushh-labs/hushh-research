@@ -6,9 +6,12 @@ import { agentChatRequest, ownerPodRequest } from "@/lib/services/pod-app-access
 import { requestPkmMemoryPreparation } from "@/lib/agent/agent-pkm-memory-preparation";
 import { canonical, openAsAgent } from "../lib/one/open-ai-selection";
 import { RECEIPT_TOOL_DECLARATIONS } from "@/lib/mail/receipt-analysis";
+// @ts-expect-error The canonical Node reviewer guard has no TypeScript declaration.
+import { admitPrivateReviewerRequest } from "../../../.agents/skills/reviewer-app-testing/scripts/reviewer-private-request-admission.mjs";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const pod = vi.hoisted(() => ({
+  reviewerReadConnection: vi.fn(),
   currentPodConnection: vi.fn(),
   pin: vi.fn(async () => ({ hushhId: "ha1_owner", url: "https://owner.a.run.app", endpointVersion: 1 })),
   refreshEndpointFromHub: vi.fn(async () => ({ hushhId: "ha1_owner", url: "https://owner.a.run.app", endpointVersion: 1 })),
@@ -162,6 +165,7 @@ vi.mock("@/lib/services/api-service", () => ({ ApiService: {
 } }));
 vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getCurrentUser: () => ({ uid: "owner" }) } }));
 vi.mock("@/lib/services/owner-pod-endpoint", () => ({
+  reviewerReadConnection: pod.reviewerReadConnection,
   loadPinnedEndpoint: pod.pin,
   currentPodConnection: pod.currentPodConnection,
   refreshEndpointFromHub: pod.refreshEndpointFromHub,
@@ -1045,4 +1049,61 @@ it.each(["calendar", "drive", "contacts", "gmail"])("binds %s account inventory 
   await expect(ownerPodRequest(list, { method: "GET" }, ports)).rejects.toThrow("POD_CONNECTOR_REQUEST_REFUSED");
   await expect(ownerPodRequest(disconnect, { method: "DELETE" }, ports)).rejects.toThrow("POD_CONNECTOR_REQUEST_REFUSED");
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("binds the five reviewer POSTs to one current owner, request and proof without retry", async () => {
+  const previous = window.__HUSHH_NATIVE_TEST__;
+  window.__HUSHH_NATIVE_TEST__ = { enabled: true, autoReviewerLogin: true,
+    reviewerMutationPolicy: "read_only", expectedUserId: "owner", bootstrapUserId: "owner", bootstrapState: "vault_unlocked" };
+  const bridge = window.__HUSHH_NATIVE_TEST__;
+  const endpoint = { hushhId: "ha1_owner", url: "https://pod.invalid/u/ha1_owner" };
+  const session = { session: "pst1.synthetic", expiresAt: Date.now() + 90_000 };
+  pod.reviewerReadConnection.mockResolvedValue({ endpoint, session });
+  const body = JSON.stringify({ query: "synthetic" });
+  const init = { method: "POST", body };
+  const fetch = vi.fn(async (url: string, options: RequestInit) => {
+    expect(options).toMatchObject({ method: "POST", redirect: "error", credentials: "omit", body });
+    const appOrigin = "https://app.invalid";
+    const frame = { url: () => appOrigin, evaluate: (fn: (input: string) => boolean, input: string) => fn(input) };
+    const admit = (data: string) => admitPrivateReviewerRequest({
+      method: () => options.method, url: () => url, frame: () => frame,
+      postData: () => data, allHeaders: async () => Object.fromEntries(new Headers(options.headers)),
+      resourceType: () => "fetch", isNavigationRequest: () => false, redirectedFrom: () => null,
+    }, { appOrigin, currentReviewerPage: () => ({ mainFrame: () => frame }), reviewerUid: "owner" });
+    expect(await admit("changed")).toBe(false);
+    expect(await admit(body)).toBe(true);
+    expect(await admit(body)).toBe(false);
+    return Response.json({}, { status: 401 });
+  });
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  try {
+    const before = [pod.currentPodConnection, pod.openPodSession, pod.refreshEndpointFromHub]
+      .map(fn => fn.mock.calls.length);
+    for (const path of ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability",
+      "gmail/followups/account", "gmail/followups/inbox"]) {
+      const response = await ownerPodRequest(path, init, ports);
+      expect(response.status).toBe(401);
+      expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${endpoint.url}/api/one/pod/read-only/${path}`);
+      expect(bridge.consumeReviewerGoogleRead).toBeUndefined();
+    }
+    await expect(ownerPodRequest("calendar/events?extra", init, ports)).rejects.toThrow("ROUTE_REFUSED");
+    await expect(ownerPodRequest("calendar/events", init, ports, "other")).rejects.toThrow("OWNER_MISMATCH");
+    pod.reviewerReadConnection.mockRejectedValueOnce(new Error("expired"));
+    await expect(ownerPodRequest("calendar/events", init, ports)).rejects.toThrow("expired");
+    pod.reviewerReadConnection.mockImplementationOnce(async () => {
+      advanceVaultSessionEpoch();
+      return { endpoint, session };
+    });
+    await expect(ownerPodRequest("calendar/events", init, ports)).rejects.toThrow("OWNER_CHANGED");
+    bridge.bootstrapState = "authenticated";
+    await expect(ownerPodRequest("calendar/events", init, ports)).rejects.toThrow("REVIEWER_READ_UNAVAILABLE");
+    bridge.bootstrapState = "vault_unlocked";
+    bridge.expectedUserId = "different";
+    await expect(ownerPodRequest("calendar/events", init, ports)).rejects.toThrow("ROUTE_REFUSED");
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect([pod.currentPodConnection, pod.openPodSession, pod.refreshEndpointFromHub]
+      .map(fn => fn.mock.calls.length)).toEqual(before);
+  } finally {
+    window.__HUSHH_NATIVE_TEST__ = previous;
+  }
 });

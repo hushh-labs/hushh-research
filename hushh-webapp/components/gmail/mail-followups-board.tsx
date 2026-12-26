@@ -87,6 +87,8 @@ export type FollowupsBoard = {
   /** Track a conversation. */
   track: ReactNode;
   done: ReactNode;
+  /** Where a dragged row can be dropped, on whichever tab it was picked up. */
+  drop: ReactNode;
   /** What was just done, or what went wrong. */
   note: ReactNode;
 };
@@ -166,6 +168,7 @@ export function MailFollowupsBoard({
 }) {
   const doneId = useId();
   const [showDone, setShowDone] = useState(false);
+  const [dragged, setDragged] = useState<TodoItem | null>(null);
   const [snoozing, setSnoozing] = useState<TodoItem | null>(null);
   const cards = mailboxTasks(tasks, mailboxes, sends);
   const done = cards.filter(card => card.column === "Done");
@@ -186,7 +189,9 @@ export function MailFollowupsBoard({
     const more = meta(task, item, send);
     const sentSource = item.sent?.source, reply = item.received?.source;
     return (
-      <article key={task.id} data-task={task.id} className={styles.card}>
+      <article key={task.id} data-task={task.id} className={styles.card} draggable={column !== "Done"}
+        onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", ""); setDragged(task); }}
+        onDragEnd={() => setDragged(null)}>
         <MailRowFace identity={mailAvatarIdentity(item.participant)} />
         <div className={styles.summary}>
           <small><span>{item.participant}{origin(item)}</span>{!waiting && when}</small>
@@ -230,6 +235,13 @@ export function MailFollowupsBoard({
       </article>
     );
   };
+  const drop = dragged && (
+    <section className={`${styles.board} ${styles.group}`} aria-label="Done" data-drop
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => { event.preventDefault(); onMarkDone(dragged); setDragged(null); }}>
+      <h3 className={styles.title}>Drop here to mark done</h3>
+    </section>
+  );
   return (
     <>
       {draw({
@@ -267,7 +279,8 @@ export function MailFollowupsBoard({
             Track a conversation
           </button>
         ),
-        done: done.length > 0 ? (
+        drop,
+        done: drop ?? (done.length > 0 ? (
           <section className={`${styles.board} ${styles.group}`} aria-label="Done">
             <h3 className={styles.title}>
               <button type="button" className={styles.fold} aria-expanded={showDone} aria-controls={showDone ? doneId : undefined}
@@ -278,7 +291,7 @@ export function MailFollowupsBoard({
             </h3>
             {showDone && <div id={doneId} className={styles.panel}>{done.map(row)}</div>}
           </section>
-        ) : null,
+        ) : null),
       })}
       <BriefDialog open={snoozing !== null} onOpenChange={(open) => { if (!open) setSnoozing(null); }} title="Snooze" description={snoozing?.title}>
         {snoozing && (

@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, MapPinOff } from "@/components/icons";
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 
 import { Button } from "@/components/ui/button";
 import { isNative, getPlatform } from "@/lib/capacitor/platform";
@@ -34,6 +34,7 @@ export function LocationPermissionRecoveryCard({
   busy = false,
   compact = false,
   hideRetryButton = false,
+  retryOnGrant = true,
   onRetry,
   onOpenSettings,
   lastCheckedMessage,
@@ -45,7 +46,9 @@ export function LocationPermissionRecoveryCard({
   compact?: boolean;
   /** Hide the inline "Check again" button when the parent already renders a primary retry CTA. */
   hideRetryButton?: boolean;
-  /** Re-attempt a capture. Also what runs when healing is detected. */
+  /** Onboarding requires a fresh gesture even after a Settings change. */
+  retryOnGrant?: boolean;
+  /** Re-attempt a capture. */
   onRetry: () => void;
   /** Native only. Absent on web, where no settings pane can be opened. */
   onOpenSettings?: () => void;
@@ -63,11 +66,7 @@ export function LocationPermissionRecoveryCard({
     [],
   );
 
-  const handleGranted = useCallback(() => {
-    onRetry();
-  }, [onRetry]);
-
-  useLocationPermissionHealing({ enabled: blocked, onGranted: handleGranted });
+  useLocationPermissionHealing({ enabled: blocked && retryOnGrant, onGranted: onRetry });
 
   if (!blocked) return null;
 

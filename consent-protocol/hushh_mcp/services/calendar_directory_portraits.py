@@ -113,6 +113,35 @@ async def calendar_directory_portraits(
         return {}
 
 
+def _connection_portraits(owner_user_id: str) -> dict[str, dict[str, str | None]]:
+    """The owner's Hussh connections, keyed by the address each one signs in with today."""
+    from hushh_mcp.services.connections_service import ConnectionsService
+
+    rows = ConnectionsService().list_connections(owner_user_id)[:MAX_PORTRAIT_EMAILS]
+    # The list can hold an address that has since changed, so each one is read again.
+    current = verified_directory_emails([str(row["userId"]) for row in rows if row.get("userId")])
+    counts = Counter(current.values())
+    return {
+        email: profile
+        for row in rows
+        if (email := current.get(str(row.get("userId") or "")))
+        and counts[email] == 1
+        and (profile := _profile(row))
+    }
+
+
+async def calendar_connection_portraits(owner_user_id: str) -> dict[str, dict[str, str | None]]:
+    """For a private agent: no calendar address is sent here, the browser does the matching."""
+    if not owner_user_id:
+        return {}
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(_connection_portraits, owner_user_id), timeout=4.0
+        )
+    except Exception:
+        return {}
+
+
 async def invitation_response_with_portraits(
     owner_user_id: str, schedule: InvitationReader, window: InvitationWindow
 ) -> dict[str, Any]:

@@ -59,6 +59,8 @@ type Props = {
   busy: boolean;
   onConnect: (access: "read" | "manage", includeCalendarList?: boolean) => void;
   onAddAccount?: () => void;
+  /** The signed-in owner's profile name, which signs the emails drafted for them. */
+  ownerName?: string | null;
   onReconnectAccount?: (accountId: string) => void;
   onAllowMeetingFiles?: (accountId: string, context: CalendarMeetingReturnContext) => void;
   onDisconnectAccount?: (accountId: string) => void;
@@ -127,7 +129,7 @@ export function CalendarConnectedWorkspace(props: Props) {
   return <ConnectedSchedule key={props.userId} {...props} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} />;
 }
 
-function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFiles, onChat, onDisconnect, onMailConnect, connectionNotice, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, connectionRevision }: Props) {
+function ConnectedSchedule({ userId, status, busy, onConnect, onAddAccount, ownerName, onAllowMeetingFiles, onChat, onDisconnect, onMailConnect, connectionNotice, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, connectionRevision }: Props) {
   const getIdTokenRef = useRef(getIdToken);
   getIdTokenRef.current = getIdToken;
   const [tab, setTab] = useState("schedule");
@@ -506,7 +508,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
       </div> : null}</>
       <>{tab === "invitations" ? <>
         <BookingWorkspace key={userId + String(connectionRevision)} getIdToken={getIdToken} status={status} />
-        <CalendarInvitationsBoard userId={userId} accountEmail={status.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={onConnect} onSchedule={value => { setDate(value); setTab("schedule"); }} onBusyChange={setSubmitting} />
+        <CalendarInvitationsBoard userId={userId} accountEmail={status.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={onConnect} onAddAccount={onAddAccount} ownerName={ownerName} onSchedule={value => { setDate(value); setTab("schedule"); }} onBusyChange={setSubmitting} />
       </> : null}</>
       <>{tab === "insights" ? (
         <CalendarInsights key={`${userId}:${calendarAccountKey}:${epoch}:${today}:${zone}`} userId={userId} account={status.accounts?.find(account => account.account_id === "default") || { account_id: "default", google_email: status.google_email || null, connected: status.connected, status: status.status, access_level: status.access_level ?? null, calendar_list_access: status.calendar_list_access ?? false, scope_csv: status.scope_csv }} today={today} zone={zone} connectionRevision={connectionRevision} getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAllowMeetingFiles={onAllowMeetingFiles} />

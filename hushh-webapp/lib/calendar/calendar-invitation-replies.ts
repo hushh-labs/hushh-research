@@ -30,12 +30,33 @@ import { invitationAccountField } from "./calendar-invitation-reads";
 export type ReplyContext = {
   event: CalendarInvitation; custody: "private" | "shared"; zone: string; startAt: string; endAt: string;
   accountId: string; expectedAccountEmail?: string | null; getIdToken: () => Promise<string>; isEffectCurrent?: () => boolean;
+  /** The owner's profile name, which signs the emails drafted for them. */
+  ownerName?: string | null;
 };
 
 export const MAX_REASON = MAX_CALENDAR_DECLINE_REASON_LENGTH;
 
 const FINAL = ["accepted", "declined", "tentative"] as const;
 const PROPOSED = "\n\nProposed time:";
+/** A closing the writer added on its own, with an optional name line, at the end of a passage. */
+const CLOSING = /\n+(?:best regards|kind regards|warm regards|best|regards|thank you|thanks|many thanks|sincerely)[ \t]*[,.!]?(?:\n[^\n]{0,80})?\s*$/i;
+const SIGNED = /\nBest regards,\n([^\n]{1,80})\s*$/;
+
+export function ownerFirstName(name?: string | null): string {
+  const first = (name ?? "").trim().split(/\s+/)[0] ?? "";
+  if (!first || first.includes("@")) return "";
+  return first === first.toUpperCase() ? first.charAt(0) + first.slice(1).toLowerCase() : first;
+}
+
+/** The drafted email closed with "Best regards" and the owner's first name, exactly once. */
+export function signedBody(body: string, ownerName?: string | null): string {
+  const text = body.trim(), first = ownerFirstName(ownerName);
+  if (!first) return text;
+  const at = text.indexOf(PROPOSED);
+  const prose = (at < 0 ? text : text.slice(0, at)).replace(CLOSING, "").trimEnd();
+  const facts = at < 0 ? "" : text.slice(at).replace(CLOSING, "").trimEnd();
+  return `${prose}${facts}\n\nBest regards,\n${first}`;
+}
 
 function validated(result: CalendarAttendanceResult): CalendarAttendanceResult {
   if (!result || ![...FINAL, "failed", "unknown"].includes(result.calendar) || !["sent", "not_sent", "failed", "unknown"].includes(result.email)
@@ -164,15 +185,17 @@ export async function draftEmail(ctx: ReplyContext, input: { reason: string; ope
       ...(opening ? { offer_start: opening.start_at, offer_end: opening.end_at } : {}),
     }, ctx);
     if (!result?.recipient || !result.subject || !result.body) throw new GoogleCalendarError("The email could not be drafted. Nothing was changed or sent.", "calendar_invalid_response", 502);
-    return { draft: { recipient: result.recipient, subject: result.subject, body: result.body, senderLabel }, reason: result.reason || reason, opening, review: null };
+    return { draft: { recipient: result.recipient, subject: result.subject, body: signedBody(result.body, ctx.ownerName), senderLabel }, reason: result.reason || reason, opening, review: null };
   }
   const terms = eventTerms(ctx);
   const slot = opening ? intervalOf({ dateTime: opening.start_at }, { dateTime: opening.end_at }) : null;
   if (opening && !slot) throw new GoogleCalendarError("Choose a valid time.", "calendar_invalid_time", 422);
   const offered = slot ? offeredTerms(slot, ctx.zone) : null;
+  const signature = ownerFirstName(ctx.ownerName);
   const review = await GoogleCalendarService.reviewWorkspaceAttendance({
     ...base(ctx, await ctx.getIdToken()), ...(offered ?? terms), responseStatus: "declined", offerTimes: Boolean(offered), exactTime: Boolean(offered),
     ...(offered ? { hold: true } : {}), sendMessage: true, composeMessage: true, message: reason, declineReason: reason,
+    ...(signature ? { signature } : {}),
   });
   if (!review.recipient || !review.message) throw new GoogleCalendarError("The organizer email could not be prepared. Nothing was sent.", "calendar_mail_review_required", 409);
   if (offered && (review.conflicts?.length || review.unchecked_calendars?.length)) throw new GoogleCalendarError("That time is no longer free on every calendar. Choose another time. Nothing was sent.", "calendar_hold_conflict", 409);
@@ -233,18 +256,26 @@ async function offerPrivately(ctx: ReplyContext, plan: EmailPlan, body: string):
   return { ...result, ...await sendMail(ctx, mail) };
 }
 
+const sameWords = (text: string) => text.trim().replace(/\s+/g, " ");
+
 /** Shared: an edited offer is reviewed again so exactly that text goes out; the hub adds the proposed time itself. */
 async function sendOfferShared(ctx: ReplyContext, plan: EmailPlan, body: string): Promise<CalendarAttendanceResult> {
   let review = plan.review!;
   if (body.trim() !== plan.draft.body.trim()) {
     const opening = plan.opening!, slot = intervalOf({ dateTime: opening.start_at }, { dateTime: opening.end_at })!;
     const own = body.includes(PROPOSED) ? body.slice(0, body.indexOf(PROPOSED)) : body;
+    // The hub writes everything from the proposed time on, so the owner's closing name is passed back as they left it.
+    const signature = body.includes(PROPOSED) ? SIGNED.exec(body)?.[1]?.trim() : undefined;
     review = await GoogleCalendarService.reviewWorkspaceAttendance({
       ...base(ctx, await ctx.getIdToken()), ...offeredTerms(slot, ctx.zone),
       responseStatus: "declined", offerTimes: true, exactTime: true, hold: true, sendMessage: true, composeMessage: false, message: own.trim(), declineReason: plan.reason,
+      ...(signature ? { signature } : {}),
     });
     if (review.recipient?.toLowerCase() !== plan.draft.recipient.toLowerCase()) throw new GoogleCalendarError("The organizer changed while the email was edited. Nothing was sent.", "calendar_event_changed", 409);
     if (review.conflicts?.length || review.unchecked_calendars?.length) throw new GoogleCalendarError("That time is no longer free on every calendar. Choose another time. Nothing was sent.", "calendar_hold_conflict", 409);
+    // Only the note above the proposed time and the closing name can be carried to the hub. An edit anywhere else
+    // would be dropped from the email, so it is refused: what goes out is what the owner approved, or nothing.
+    if (body.includes(PROPOSED) && sameWords(review.message ?? "") !== sameWords(body)) throw new GoogleCalendarError("Change only the words above the proposed time, or the name under Best regards. Nothing was sent.", "calendar_message_changed", 409);
   }
   return confirmReview(ctx, review, "workspace");
 }

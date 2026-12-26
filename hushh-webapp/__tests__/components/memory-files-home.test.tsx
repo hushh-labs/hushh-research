@@ -4,17 +4,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MemoryFilesHome,
   memoryFileEntries,
-  rememberMemoryMoreView,
 } from "@/components/profile/memory-files-home";
+import { TopBarRouteExtensionHost } from "@/components/app-ui/top-bar-route-extension";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import type { MemoryV2Page } from "@/lib/pkm/memory-v2";
 
 const push = vi.fn();
+const replace = vi.fn();
+let search = "";
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push, replace: vi.fn(), back: vi.fn(), prefetch: vi.fn() }),
+  useRouter: () => ({ push, replace, back: vi.fn(), prefetch: vi.fn() }),
   usePathname: () => "/one/pkm",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(search),
 }));
 
 vi.mock("@/lib/vault/vault-context", () => ({
@@ -62,7 +64,7 @@ let ownerSeq = 0;
 function renderHome() {
   ownerSeq += 1;
   const ownerId = `owner-${ownerSeq}`;
-  render(<MemoryFilesHome ownerId={ownerId} more={<div data-testid="more-content">Wiki, categories, earnings</div>} />);
+  render(<><TopBarRouteExtensionHost /><MemoryFilesHome ownerId={ownerId} sharing={<div data-testid="sharing-content">Wiki, categories, earnings</div>} /></>);
   return ownerId;
 }
 
@@ -84,6 +86,8 @@ beforeEach(() => {
   memoryState.loading = false;
   memoryState.failed = false;
   push.mockReset();
+  replace.mockReset();
+  search = "";
   asking.on = false;
   asking.save.mockReset();
 });
@@ -131,6 +135,9 @@ describe("MemoryFilesHome", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Vault & Secrets" }));
     expect(screen.getByTestId("mock-secrets-list")).toBeTruthy();
     expect(secretsProps.singleList).toBe(true);
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+    expect(screen.getAllByTestId("mock-secrets-list")).toHaveLength(1);
+    expect(screen.queryByRole("tab", { name: "Logins" })).toBeNull();
     expect(screen.queryByTestId("memory-files-tab")).toBeNull();
     expect(screen.getByRole("tabpanel", { name: "Vault & Secrets" })).toContainElement(
       screen.getByTestId("mock-secrets-list"),
@@ -156,7 +163,7 @@ describe("MemoryFilesHome", () => {
     openFolder("career");
     cleanup();
     memoryState.pages = PAGES.filter((entry) => entry.folder !== "career");
-    render(<MemoryFilesHome ownerId={ownerId} more={<div />} />);
+    render(<MemoryFilesHome ownerId={ownerId} sharing={<div />} />);
     expect(screen.getByTestId("memory-folder-empty").textContent).toBe("This folder is empty");
   });
 
@@ -211,31 +218,51 @@ describe("MemoryFilesHome", () => {
     expect(toggle).toHaveAttribute("aria-checked", "true");
   });
 
-  it("opens Memory sharing from a named action, and Back leaves it", () => {
+  it("selects Sharing in the layout before the URL update and unmounts private rows", () => {
     renderHome();
-    expect(screen.queryByRole("button", { name: "Memory options" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Memory sharing" }));
-    // The action would only point at the screen already open.
-    expect(screen.queryByTestId("memory-sharing-action")).toBeNull();
-    expect(screen.getByTestId("more-content")).toBeTruthy();
+    const host = within(screen.getByTestId("top-bar-route-extension"));
+    expect(host.getAllByRole("tab")).toHaveLength(3);
+    expect(within(screen.getByTestId("memory-files-home")).queryByRole("tablist")).toBeNull();
+    fireEvent.keyDown(host.getByRole("tab", { name: "Files" }), { key: "End" });
+    expect(host.getByRole("tab", { name: "Sharing" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "Sharing" })).toContainElement(screen.getByTestId("sharing-content"));
     expect(screen.queryByTestId("memory-files-tab")).toBeNull();
-    expect(topBarBack()).toBe(true);
-    expect(screen.getByTestId("memory-files-tab")).toBeTruthy();
+    expect(replace).toHaveBeenLastCalledWith("/one/pkm?tab=sharing", { scroll: false });
+    fireEvent.click(host.getByRole("tab", { name: "Vault & Secrets" }));
+    expect(screen.queryByTestId("sharing-content")).toBeNull();
+    expect(replace).toHaveBeenLastCalledWith("/one/pkm?tab=vault", { scroll: false });
   });
 
-  it("returns to More after a category was opened from it", () => {
-    ownerSeq += 1;
-    const ownerId = `owner-${ownerSeq}`;
-    rememberMemoryMoreView(ownerId);
-    render(<MemoryFilesHome ownerId={ownerId} more={<div data-testid="more-content" />} />);
-    expect(screen.getByTestId("more-content")).toBeTruthy();
+  it.each(["tab=sharing", "detail=sharing", "panel=my-data&detail=sharing"])("opens %s directly in Sharing", (query) => {
+    search = query;
+    renderHome();
+    expect(screen.getByTestId("sharing-content")).toBeTruthy();
+    if (query.includes("detail=")) {
+      expect(replace).toHaveBeenCalledWith("/one/pkm?tab=sharing", { scroll: false });
+    } else {
+      expect(replace).not.toHaveBeenCalled();
+    }
+  });
+
+  it("tracks URL changes while mounted and defaults unknown tabs to Files", () => {
+    search = "tab=vault";
+    const home = () => <MemoryFilesHome ownerId="deep-link" sharing={<div />} />;
+    const { rerender } = render(home());
+    expect(screen.getByTestId("mock-secrets-list")).toBeTruthy();
+    search = "tab=sharing";
+    rerender(home());
+    expect(screen.getByTestId("memory-sharing-tab")).toBeTruthy();
+    expect(screen.queryByTestId("mock-secrets-list")).toBeNull();
+    search = "tab=unknown";
+    rerender(home());
+    expect(screen.getByTestId("memory-files-tab")).toBeTruthy();
   });
 
   it("remembers the open folder when the owner comes back", () => {
     const ownerId = renderHome();
     openFolder("career");
     cleanup();
-    render(<MemoryFilesHome ownerId={ownerId} more={<div />} />);
+    render(<MemoryFilesHome ownerId={ownerId} sharing={<div />} />);
     expect(screen.getByTestId("memory-entry-file-career.md")).toBeTruthy();
   });
 });

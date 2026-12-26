@@ -86,6 +86,32 @@ describe("private native feedback lifecycle", () => {
       expect(onDismiss).toHaveBeenCalledOnce();
     } finally { setNativeShellFeedbackAvailable(false); if (id !== undefined) toast.dismiss(id); release(); view.unmount(); }
   });
+  it("keeps an adopted notice on its native handle when another notice ends before Sonner replays the adoption", async () => {
+    const state = { documentId: "shell-race-document", ownerEpoch: "shell-race-owner", ownerGeneration: 1,
+      revision: 1, family: "shell" as const, updateSequence: 1, privacyGeneration: 0, appearance: "light" as const,
+      accentHex: "#007aff", foregroundHex: "#111111", title: "", sections: [], open: true, enabled: true, backEnabled: false };
+    const applyFeedback = vi.fn(async (_state: NativeFeedbackProjection) => ({ applied: true }));
+    const retireFeedback = vi.fn(async () => ({ retired: true }));
+    const onDismiss = vi.fn();
+    const release = retainTestFeedbackOwner({ state: () => state, current: () => true,
+      plugin: { applyFeedback, retireFeedback, addListener: async () => ({ remove: async () => undefined }) } });
+    const view = render(<><NativeFeedbackToaster /><Sonner /></>);
+    const frame = vi.spyOn(globalThis, "requestAnimationFrame");
+    try {
+      setNativeShellFeedbackAvailable(true);
+      toast.success("Saved during another dismissal", { id: "adopted-race", onDismiss });
+      // Publish an unrelated dismissal now. Sonner delivers it after the notice
+      // is adopted but before it replays the adopted record to this consumer.
+      frame.mockImplementationOnce(callback => { callback(0); return 0; });
+      toast.dismiss("unrelated-ended-notice");
+      await waitFor(() => expect(applyFeedback).toHaveBeenCalledOnce());
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(retireFeedback).not.toHaveBeenCalled();
+      expect(applyFeedback).toHaveBeenCalledOnce();
+      receiveNativeFeedbackEnd(feedbackEnd(applyFeedback.mock.calls[0][0], "user"));
+      expect(onDismiss).toHaveBeenCalledOnce();
+    } finally { frame.mockRestore(); setNativeShellFeedbackAvailable(false); toast.dismiss("adopted-race"); release(); view.unmount(); }
+  });
   it("keeps the actual Sonner promise on one native handle without a DOM duplicate", async () => {
     const initialPrivacy = { ...privacy.state };
     privacy.state = { ...privacy.state, generation: 0, shielded: false, appIsActive: true };

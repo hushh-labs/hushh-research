@@ -94,16 +94,20 @@ def test_propose_goal_plan_supports_stages_and_rejects_invalid_inputs(monkeypatc
     assert len(proposal["steps"]) == 2
     assert goal_plan_proposal_from_result(proposal) == proposal
 
-    assert (
-        propose_goal_plan(
-            title="Invalid zone",
-            outcome="Should reject",
-            steps=[],
-            tool_context=typed,
-            zone_id="not_a_zone",
-        )["status"]
-        == "invalid_proposal"
+    # Live model, 2026-12-25: a time zone came as the zone, and the owner lost the draft.
+    unknown = propose_goal_plan(
+        title="Finish my project",
+        outcome="The project is done",
+        steps=["List what is left"],
+        tool_context=typed,
+        zone_id="Asia/Kolkata",
+        mode="fast",
+        goal_kind="work",
+        stages=[],
     )
+    assert unknown["status"] == "proposal_ready"
+    assert not {"zone_id", "mode", "goal_kind", "stages"} & unknown.keys()
+    assert goal_plan_proposal_from_result(unknown) == unknown
     assert (
         propose_goal_plan(
             title="Invalid stages",

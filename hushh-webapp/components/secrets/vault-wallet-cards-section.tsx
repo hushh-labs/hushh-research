@@ -22,9 +22,11 @@ import { WalletService, type WalletCardSummary } from "@/lib/services/wallet-ser
 import { useVault } from "@/lib/vault/vault-context";
 
 export function VaultWalletCardsSection({
+  compact = false,
   searchQuery = "",
   onCountChange,
 }: {
+  compact?: boolean;
   searchQuery?: string;
   onCountChange?: (count: number) => void;
 }) {
@@ -33,6 +35,7 @@ export function VaultWalletCardsSection({
   const { vaultKey, vaultOwnerToken } = useVault();
   const [cards, setCards] = useState<WalletCardSummary[]>([]);
   const [loading, setLoading] = useState(false);
+  const [viewingCardId, setViewingCardId] = useState<string | null>(null);
   const [busyCardId, setBusyCardId] = useState<string | null>(null);
 
   const loadCards = useCallback(async () => {
@@ -97,10 +100,11 @@ export function VaultWalletCardsSection({
 
   return (
     <SettingsGroup
-      title="Wallet cards"
+      title={compact ? "Cards" : "Wallet cards"}
+      density={compact ? "compact" : undefined}
       separatorInset
       testId="vault-wallet-cards-group"
-      titleAction={
+      titleAction={compact ? undefined : (
         <Button
           type="button"
           size="compact"
@@ -111,11 +115,15 @@ export function VaultWalletCardsSection({
           <Plus className="size-3.5" aria-hidden="true" />
           Manage Wallet
         </Button>
-      }
+      )}
     >
       {loading && !cards.length ? (
         <div className="px-4 py-4 text-xs text-muted-foreground" role="status">
           Loading saved cards…
+        </div>
+      ) : compact && !filtered.length ? (
+        <div className="px-4 py-3 text-sm text-muted-foreground">
+          {trimmed ? "No matching payment cards" : "No Wallet cards yet"}
         </div>
       ) : filtered.length === 0 ? (
         <div className="px-4 py-5 text-sm text-muted-foreground">
@@ -132,60 +140,86 @@ export function VaultWalletCardsSection({
         filtered.map((card) => {
           const gov = normalizeVaultGovernance(card.governance, "card");
           const exp = `${String(card.expiryMonth).padStart(2, "0")}/${card.expiryYear}`;
-          const accessLabel =
-            gov.agentAccess === "blind_broker_only" ? "Protected checkout" : "Vault-only";
+          const protectedFill = gov.agentAccess === "blind_broker_only";
+          const fillLabel = compact ? "Protected fill" : "Protected checkout";
+          const accessLabel = protectedFill ? fillLabel : "Vault-only";
           const sharingLabel = gov.shareable ? "Sharing opt-in" : "Private";
+          const label = card.nickname || card.brand.toUpperCase();
+          const viewing = compact && viewingCardId === card.cardId;
+          const menu = (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  className="px-2"
+                  disabled={busyCardId === card.cardId}
+                  aria-label={`Governance for ${card.nickname || card.brand} ending ${card.last4}`}
+                >
+                  <MoreHorizontal className="size-4" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  onSelect={() => {
+                    void updateGovernance(card, {
+                      agentAccess: protectedFill ? "never" : "blind_broker_only",
+                    });
+                  }}
+                >
+                  {protectedFill
+                    ? "Set to Vault-only (disable agent fill)"
+                    : "Allow protected checkout fill"}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    void updateGovernance(card, { shareable: !gov.shareable });
+                  }}
+                >
+                  {gov.shareable
+                    ? "Turn off Consent sharing"
+                    : "Allow revocable Consent sharing"}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => router.push(ROUTES.ONE_WALLET)}>
+                  Open in Wallet
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          );
           return (
             <SettingsRow
               key={card.cardId}
               icon={() => <WalletAgentIcon size={18} aria-hidden="true" />}
-              title={`${card.nickname || card.brand.toUpperCase()} ····${card.last4}`}
-              description={`Exp ${exp} · ${accessLabel} · ${sharingLabel}`}
+              title={compact ? <span className="block truncate">{label}</span> : `${label} ····${card.last4}`}
+              description={compact ? (
+                <>
+                  <span className="block truncate">
+                    •••• {card.last4} · {accessLabel}{gov.shareable ? " · Consent opt-in" : ""}
+                  </span>
+                  {viewing ? (
+                    <span className="block">
+                      {card.brand.toUpperCase()} · Exp {exp} · {sharingLabel}
+                    </span>
+                  ) : null}
+                </>
+              ) : `Exp ${exp} · ${accessLabel} · ${sharingLabel}`}
               testId={`vault-wallet-card-${card.cardId}`}
-              trailing={
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="compact"
-                      className="px-2"
-                      disabled={busyCardId === card.cardId}
-                      aria-label={`Governance for ${card.nickname || card.brand} ending ${card.last4}`}
-                    >
-                      <MoreHorizontal className="size-4" aria-hidden="true" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        void updateGovernance(card, {
-                          agentAccess:
-                            gov.agentAccess === "blind_broker_only"
-                              ? "never"
-                              : "blind_broker_only",
-                        });
-                      }}
-                    >
-                      {gov.agentAccess === "blind_broker_only"
-                        ? "Set to Vault-only (disable agent fill)"
-                        : "Allow protected checkout fill"}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        void updateGovernance(card, { shareable: !gov.shareable });
-                      }}
-                    >
-                      {gov.shareable
-                        ? "Turn off Consent sharing"
-                        : "Allow revocable Consent sharing"}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => router.push(ROUTES.ONE_WALLET)}>
-                      Open in Wallet
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              }
+              trailing={compact ? (
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="compact"
+                    aria-label={`${viewing ? "Hide" : "View"} ${label} ending ${card.last4}`}
+                    aria-expanded={viewing}
+                    onClick={() => setViewingCardId(viewing ? null : card.cardId)}
+                  >
+                    {viewing ? "Hide" : "View"}
+                  </Button>
+                  {menu}
+                </div>
+              ) : menu}
             />
           );
         })

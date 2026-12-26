@@ -423,13 +423,22 @@ async def _resolve_offer_gmail_service(
 ) -> tuple[GmailReceiptsService, str | None] | None:
     acct_key = offer.account_id_at(ordinal) or "default"
     if acct_key == "default":
-        expect_acct: str | None = None if offer.ordinal_accounts else offer.account
-        return get_gmail_receipts_service(), expect_acct
+        gmail = get_gmail_receipts_service()
+        return gmail, _held_account(gmail) if offer.ordinal_accounts else offer.account
     extra_by_id = {str(a["account_id"]): a for a in await _additional_gmail_accounts(user_id)}
     meta = extra_by_id.get(acct_key)
     if meta is None:
         return None
-    return _make_additional_gmail_service(user_id, meta), None
+    gmail = _make_additional_gmail_service(user_id, meta)
+    return gmail, _held_account(gmail)
+
+
+def _held_account(gmail: Any) -> str | None:
+    """The Google account behind a private agent's mailbox. A reply is refused without one."""
+    from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+
+    held = gmail._credential() if isinstance(gmail, PodGmailConnection) else None
+    return held.account_subject if held else None
 
 
 def _make_additional_gmail_service(user_id: str, acct: dict[str, Any]) -> GmailReceiptsService:
@@ -1328,7 +1337,7 @@ async def gmail_read_thread(
     clean_ordinals: list[int] = []
     if isinstance(ordinals, list):
         for value in ordinals[:MAX_BODY_MESSAGES]:
-            if type(value) is int and 1 <= value <= 25 and value not in clean_ordinals:
+            if type(value) is int and value >= 1 and value not in clean_ordinals:
                 clean_ordinals.append(value)
 
     if clean_ordinals:
@@ -2038,10 +2047,10 @@ async def gmail_read_attachment(
     if owner is None:
         return {"status": "unavailable", "message": "Mail attachment reads are not available here."}
     user_id, conversation_id = owner
-    if type(ordinal) is not int or not 1 <= ordinal <= 25:
+    if type(ordinal) is not int or ordinal < 1:
         return {
             "status": "invalid_argument",
-            "message": "Choose the email position (1..25) from the latest list shown in this chat.",
+            "message": "Choose the email position from the latest list shown in this chat.",
         }
     offer = current_mail_read_offer(
         tool_context.state.get(_STATE_MAIL_READ_OFFER),
@@ -3176,6 +3185,8 @@ async def open_gmail_reply_draft(
 ) -> dict[str, Any]:
     """Open a source-bound editable reply, reply-all, or Sent follow-up draft to an email shown in chat.
 
+    Write the complete reply in ``body``.
+
     Security boundary: accepts ONLY ``ordinal`` (1-based position from the
     latest Mail list/read in this conversation), ``body``, ``reply_all``,
     ``follow_up``, ``primary_action`` (``"send"`` | ``"save_draft"`` |
@@ -3192,7 +3203,7 @@ async def open_gmail_reply_draft(
         return {"status": "unavailable", "message": "Mail replies are available in chat only."}
     user_id, conversation_id = owner
     tz_name = str(tool_context.state.get(_STATE_TIMEZONE) or "UTC").strip() or "UTC"
-    if type(ordinal) is not int or not 1 <= ordinal <= 25:
+    if type(ordinal) is not int or ordinal < 1:
         return {
             "status": "invalid_argument",
             "message": "Choose the email's position from the list shown in this chat.",
@@ -3367,7 +3378,7 @@ async def open_gmail_forward_draft(
         return {"status": "unavailable", "message": "Mail forwarding is available in chat only."}
     user_id, conversation_id = owner
     tz_name = str(tool_context.state.get(_STATE_TIMEZONE) or "UTC").strip() or "UTC"
-    if type(ordinal) is not int or not 1 <= ordinal <= 25:
+    if type(ordinal) is not int or ordinal < 1:
         return {
             "status": "invalid_argument",
             "message": "Choose the email's position from the latest list shown in this chat.",

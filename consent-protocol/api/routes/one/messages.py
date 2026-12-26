@@ -6,12 +6,12 @@ import json
 import logging
 import time
 from contextlib import aclosing
-from typing import Any, AsyncGenerator, Literal
+from typing import Annotated, Any, AsyncGenerator, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from api.middleware import require_firebase_auth, require_firebase_auth_read_only
@@ -23,10 +23,12 @@ from hushh_mcp.services.chat_notification_state import unread_message_count
 from hushh_mcp.services.direct_message_route_cipher import DirectMessageRouteCipher
 from hushh_mcp.services.direct_messages_service import (
     DEFAULT_MESSAGE_PAGE_SIZE,
+    FORWARDED_MESSAGE_PREFIX,
     MAX_DIRECT_ATTACHMENT_BASE64_LENGTH,
     MAX_DIRECT_MESSAGE_LENGTH,
     DirectMessagesError,
     DirectMessagesService,
+    message_body_too_long,
 )
 from hushh_mcp.services.message_safety import MessageSafetyAction, ReportDeliveryError
 
@@ -49,6 +51,19 @@ class DirectMessageAttachmentBody(_CamelModel):
     data: str = Field(..., min_length=1, max_length=MAX_DIRECT_ATTACHMENT_BASE64_LENGTH)
 
 
+def _validate_message_body(value: str) -> str:
+    if message_body_too_long(value):
+        raise ValueError(f"Message content must be at most {MAX_DIRECT_MESSAGE_LENGTH} characters.")
+    return value
+
+
+_MessageContent = Annotated[
+    str,
+    Field(max_length=MAX_DIRECT_MESSAGE_LENGTH + len(FORWARDED_MESSAGE_PREFIX)),
+    AfterValidator(_validate_message_body),
+]
+
+
 class SendDirectMessageBody(_CamelModel):
     """Either public person ref or internal id, never both (service enforced)."""
 
@@ -64,7 +79,7 @@ class SendDirectMessageBody(_CamelModel):
         min_length=1,
         max_length=64,
     )
-    content: str = Field(default="", max_length=MAX_DIRECT_MESSAGE_LENGTH)
+    content: _MessageContent = ""
     attachment: DirectMessageAttachmentBody | None = None
     client_message_id: UUID | None = Field(default=None, alias="clientMessageId")
     reply_to_message_id: str | None = Field(
@@ -76,7 +91,7 @@ class SendDirectMessageBody(_CamelModel):
 
 
 class EditDirectMessageBody(_CamelModel):
-    content: str = Field(..., min_length=1, max_length=MAX_DIRECT_MESSAGE_LENGTH)
+    content: _MessageContent = Field(..., min_length=1)
 
 
 class DirectMessageReactionBody(_CamelModel):

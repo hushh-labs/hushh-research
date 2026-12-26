@@ -433,17 +433,26 @@ class BackendDecision(unittest.TestCase):
             (cb.QueueStats(1, seconds), "cloudbuild"),
             (cb.QueueStats(1, seconds + 1), "cloudbuild"),
             (cb.QueueStats(0, 0, 6), "github"),
-            (cb.QueueStats(1, 0, 6), "cloudbuild"),
-            (cb.QueueStats(0, 0, 7), "cloudbuild"),
+            (cb.QueueStats(1, 0, 6), "github"),
+            (cb.QueueStats(0, 0, 7), "github"),
             (cb.QueueStats(0, 0), "github"),
             (None, "github"),
         ]
         for queue, expected in table:
             self.assertEqual(self.decide("auto", queue=queue), expected, queue)
 
-    def test_auto_leaves_github_slots_for_ios_and_deploys(self):
-        # GitHub runs 20 jobs at once for the whole organization.
-        self.assertGreaterEqual(20 - POLICY.running_plus_planned_threshold, 8)
+    def test_auto_requires_real_ubuntu_pressure_with_separate_xcode_thresholds(self):
+        for ios, jobs, age in [(False, 6, 90), (True, 24, 720)]:
+            for n, seconds, expected in [
+                (jobs - 1, age - 1, "github"),
+                (jobs, 0, "cloudbuild"),
+                (1, age, "cloudbuild"),
+            ]:
+                with self.subTest(ios=ios, jobs=n, seconds=seconds):
+                    self.assertEqual(
+                        self.decide("auto", xcode_active=ios, queue=cb.QueueStats(n, seconds, 100)),
+                        expected,
+                    )
 
     def test_several_full_runs_fit_on_cloud_build_together(self):
         # 24 December 2026: 21 ongoing builds sent this 14 lane run back to a full GitHub queue.
@@ -496,9 +505,11 @@ class BackendDecision(unittest.TestCase):
         self.assertEqual(api.call_count, 4)
         self.assertEqual(stats, cb.QueueStats(0, 0, 3))
 
-    def plan(self, get, *, inventory=None, **overrides):
+    def plan(self, get, *, inventory=None, cost=0, ios="false", **overrides):
         # Select real frontend, backend (without DB) and Android lanes including the matrix.
-        outputs = preflight(frontend="true", backend="true", database="false", android="true")
+        outputs = preflight(
+            frontend="true", backend="true", database="false", android="true", ios=ios
+        )
         with tempfile.TemporaryDirectory() as tmp:
             event = Path(tmp) / "event"
             event.write_text("{}")
@@ -520,6 +531,7 @@ class BackendDecision(unittest.TestCase):
                 patch.dict(os.environ, env, clear=True),
                 patch.object(cb, "gcloud_token", return_value=""),
                 patch.object(cb.CloudBuildApi, "_call", return_value=inventory or {}) as cloud,
+                patch.object(cb.cloudbuild_spend, "snapshot", return_value={"estimated_usd": cost}),
                 patch.object(cb, "github_get", side_effect=get),
                 redirect_stdout(io.StringIO()) as log,
             ):
@@ -556,15 +568,40 @@ class BackendDecision(unittest.TestCase):
                 self.assertEqual(output, "compute=github")
                 self.assertIn("inventory unavailable", log)
 
-    def test_auto_predicts_saturation_before_any_job_queues(self):
+    def test_auto_keeps_github_until_jobs_actually_queue(self):
         def get(path, token):
             if "status=" in path:
                 return {"workflow_runs": [] if "status=queued" in path else [{"id": 1}]}
             return {"jobs": [{"status": "in_progress", "labels": ["ubuntu-24.04"]}] * 14}
 
         output, log = self.plan(get)
-        self.assertEqual(output, "compute=cloudbuild")
-        self.assertEqual(log, "in_progress=14 queued=0 planned=11 oldest=0s -> compute=cloudbuild")
+        self.assertEqual(output, "compute=github")
+        self.assertEqual(log, "in_progress=14 queued=0 planned=11 oldest=0s -> compute=github")
+
+    def test_preflight_xcode_and_cost_controls(self):
+        with patch.object(cb, "read_queue", return_value=cb.QueueStats(6, 91)):
+            self.assertEqual(self.plan(None, ios="true")[0], "compute=github")
+            self.assertEqual(self.plan(None, ios="false", cost=749.99)[0], "compute=cloudbuild")
+            for mode in ("cloudbuild", "shadow", "auto"):
+                for cost, reason in [
+                    (750.0, "daily_spend_cap_exceeded"),
+                    (751, "daily_spend_cap_exceeded"),
+                    (None, "daily_spend_unavailable"),
+                ]:
+                    with self.subTest(mode=mode, cost=cost), tempfile.TemporaryDirectory() as tmp:
+                        path = Path(tmp) / "cloudbuild-telemetry.json"
+                        summary = Path(tmp) / "summary"
+                        output, _ = self.plan(
+                            None,
+                            cost=cost,
+                            CI_COMPUTE_BACKEND=mode,
+                            CI_COMPUTE_TELEMETRY_FILE=str(path),
+                            GITHUB_STEP_SUMMARY=str(summary),
+                        )
+                        self.assertIn("compute=github", output.splitlines())
+                        self.assertIn("admission_report=true", output.splitlines())
+                        self.assertEqual(json.loads(path.read_text())["fallback_reason"], reason)
+                        self.assertIn("fallback_reason: " + reason, summary.read_text())
 
     def test_auto_does_not_probe_queue_when_offload_is_forbidden(self):
         for override in (
@@ -701,6 +738,113 @@ class BaseImage(unittest.TestCase):
                 self.assertEqual("INSTALL" in log, installs)
                 self.assertEqual(cache.is_dir(), not installs)
                 self.assertEqual(cache.with_suffix(".rejected").is_dir(), installs)
+
+
+class CheckoutRetry(unittest.TestCase):
+    """The real checkout step, run with real git against a local origin."""
+
+    # Stands in for coreutils `timeout`. It logs each try, and for a stalled one leaves
+    # the half-written files a killed git can leave, then reports a timeout.
+    TIMEOUT = """#!/bin/bash
+echo "$1 $2 $3" >> "$LOG"
+for last; do :; done
+if [[ $(wc -l < "$LOG") -le $STALLS ]]; then
+  mkdir -p "$last/.git/objects/pack"
+  touch "$last/.git/index.lock" "$last/.git/objects/pack/tmp_pack_x"
+  exit 137
+fi
+shift 3
+exec "$@"
+"""
+    FILES = (
+        "scripts/ci/cloudbuild_lane_runner.py",
+        "scripts/ci/gha_workflow.py",
+        "scripts/ci/cloudbuild_cache.py",
+        "scripts/ci/cloudbuild-lane-bootstrap.sh",
+        "config/ci-governance.json",
+    )
+
+    def checkout(self, stalls, *, sha=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        origin, work, bin_dir = root / "origin", root / "workspace", root / "bin"
+        for path in (origin / "scripts/ci", origin / "config", work, bin_dir):
+            path.mkdir(parents=True)
+        config = {
+            f"url.{origin}.insteadOf": "https://github.com/hushh-labs/hushh-research.git",
+            "user.name": "ci",
+            "user.email": "ci@example.invalid",
+        }
+        env = {
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "HOME": str(root),
+            "LOG": str(root / "log"),
+            "STALLS": str(stalls),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_COUNT": str(len(config)),
+        }
+        for index, (key, value) in enumerate(config.items()):
+            env |= {f"GIT_CONFIG_KEY_{index}": key, f"GIT_CONFIG_VALUE_{index}": value}
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=origin, env=env, text=True).strip()
+
+        for name in self.FILES:
+            (origin / name).write_text(name)
+        git("init", "--quiet", "--initial-branch=main")
+        git("add", ".")
+        git("commit", "--quiet", "-m", "base")
+        base = git("rev-parse", "HEAD")
+        # The tested commit is reachable only through the pull request refs, as on GitHub.
+        # A candidate change must never replace the trusted cache helper.
+        (origin / "scripts/ci/cloudbuild_cache.py").write_text("candidate")
+        git("add", "scripts/ci/cloudbuild_cache.py")
+        head = git("commit-tree", git("write-tree"), "-p", "HEAD", "-m", "merge")
+        git("update-ref", "refs/pull/7/merge", head)
+        git("update-ref", "refs/pull/7/head", head)
+
+        for name, text in (("timeout", self.TIMEOUT), ("sleep", "#!/bin/bash\n")):
+            (bin_dir / name).write_text(text)
+            (bin_dir / name).chmod(0o755)
+        step = next(
+            s for s in gha.load_yaml(cb.CLOUDBUILD_CONFIG)["steps"] if s["id"] == "checkout"
+        )
+        script = step["args"][1]
+        for key, value in {"_PR": "7", "_SHA": sha or head, "_BASE_SHA": base}.items():
+            script = script.replace("${" + key + "}", value)
+        script = script.replace("$$", "$").replace("/workspace", str(work))
+        done = subprocess.run(
+            ["bash", "-c", script], cwd=work, env=env, capture_output=True, text=True
+        )
+        return done, (root / "log").read_text().splitlines(), work, head
+
+    def test_checkout_recovers_from_stalled_downloads(self):
+        for stalls in (0, 1, 2):
+            with self.subTest(stalls=stalls):
+                done, tries, work, head = self.checkout(stalls)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn(f"Checked out {head}", done.stdout)
+                self.assertEqual(len(tries), stalls + 1)
+                for name in self.FILES:
+                    self.assertEqual((work / "trusted" / name).read_text(), name)
+                leftovers = {p.name for p in (work / "repo/.git").rglob("*")}
+                self.assertFalse(leftovers & {"index.lock", "tmp_pack_x"})
+
+    def test_checkout_fails_after_three_stalls_or_an_unknown_commit(self):
+        for case in ({"stalls": 3}, {"stalls": 0, "sha": "f" * 40}):
+            with self.subTest(case=case):
+                done, tries, work, _head = self.checkout(**case)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(len(tries), 3)
+                self.assertNotIn("Checked out", done.stdout)
+                self.assertFalse((work / "repo").exists())
+
+    def test_every_try_fits_inside_the_bootstrap_slack(self):
+        _done, tries, _work, _head = self.checkout(3)
+        self.assertEqual({line.rsplit(" ", 1)[0] for line in tries}, {"-s KILL"})
+        longest = sum(int(line.rsplit(" ", 1)[1]) + 5 for line in tries)
+        self.assertLess(longest, POLICY.bootstrap_slack_minutes * 60)
 
 
 class AdoptionDecision(unittest.TestCase):
