@@ -235,8 +235,11 @@ describe("the connection card for someone on Hussh", () => {
   it("records a receipt only for a sent request and resumes only a waiting task", () => {
     const receipt = between("const showConnectReceipt = (", "const answerConnectCard = (");
     expect(receipt.indexOf("if (!sent.length) return")).toBeLessThan(receipt.indexOf('actionReceipt: "completed"'));
-    const settle = between("const settleConnectCard = (", "const sendFromConnectCard");
-    expect(settle.indexOf("if (!settled) return")).toBeLessThan(settle.indexOf("showConnectReceipt(sent, id.proposalId)"));
+    const settle = between("const settleConnectCard = (", "const answerPendingRequest");
+    // A mixed card acknowledges completed sends once but keeps pending decisions open.
+    expect(settle).toMatch(/if \(sendsSettled && !connectCardProgress\(previous, id, open\.card\.people\)\.sendsSettled\) \{\s*showConnectReceipt\(sent, id\.proposalId\)/);
+    expect(settle).toMatch(/if \(!settled\) return;\s*closeConnectCard\(open\.pending\)/);
+    expect(settle.indexOf("closeConnectCard(open.pending)")).toBeLessThan(settle.indexOf("open.card.resume"));
     expect(settle.indexOf("open.card.resume")).toBeLessThan(settle.indexOf("enqueuePromptRef.current"));
   });
 });

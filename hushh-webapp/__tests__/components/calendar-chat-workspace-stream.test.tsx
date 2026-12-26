@@ -854,6 +854,23 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
       else await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
     });
 
+    it("reports a send once and resumes only after the pending row is answered", async () => {
+      vi.spyOn(ConnectionsService, "pendingCard").mockResolvedValue({ id: "pending", incoming: true, scopes: false });
+      const decline = vi.spyOn(ConnectionsService, "reject").mockResolvedValue(undefined);
+      const { sent, turns } = await plan({ people: [person, { ...other, relationship: "pending_incoming" }] });
+      await tapSend(person.name);
+      const receipt = "Connection request sent to Menasri Vale.";
+      await screen.findByText(receipt);
+      expect(turns).toHaveLength(1);
+      expect(screen.queryByTestId("connect-person-send")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+      await waitFor(() => expect(turns).toHaveLength(2));
+      expect(decline).toHaveBeenCalledOnce();
+      expect(screen.queryByTestId("connect-person-card")).toBeNull();
+      expect(screen.getAllByText(receipt)).toHaveLength(1);
+      expect(refs(sent())).toEqual([ref]);
+    });
+
     it("leaves out someone skipped and someone already asked", async () => {
       const { sent, send } = await plan({ people: [person, other, { ...third, relationship: "pending_outgoing" }] }, undefined, { reads: { approve: [1] } });
       expect(screen.getByTestId("connect-person-send").textContent).toBe("Send all 2");
