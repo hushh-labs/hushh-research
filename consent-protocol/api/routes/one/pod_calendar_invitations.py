@@ -103,7 +103,7 @@ async def run_invitation_batch(batch: InvitationBatch, **door: Any) -> dict[str,
             log = await asyncio.to_thread(_resolve_log)
             result = await execute(log, owner, batch, schedule, current)
             await current()
-            return result
+            return {"results": result["results"]}
     except HTTPException:
         raise
     except ReviewRefused as exc:

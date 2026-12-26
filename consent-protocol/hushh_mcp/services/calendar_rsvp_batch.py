@@ -303,7 +303,9 @@ async def write_one(schedule, owner, binding, email, event, item, before_write):
     return item.response
 
 
-async def execute(log, owner, batch, schedule, before_write):
+async def execute(
+    log, owner: str, batch: InvitationBatch, schedule, before_write
+) -> dict[str, list[dict[str, object]]]:
     binding = await schedule._read_binding(owner)
     status = await schedule.calendar.connections.status(user_id=owner, service="calendar")
     email = status.get("google_email")
