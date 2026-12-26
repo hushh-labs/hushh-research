@@ -14,9 +14,9 @@ export type GalleryAttachmentAccess = {
 };
 
 /** Readable bytes live only for this viewer visit and never outlive its authority. */
-export function DirectMessageMediaViewer({ message, peerLabel, loadAttachment, isCurrentVisit, onBack, onJump, onForward }: GalleryAttachmentAccess & {
+export function DirectMessageMediaViewer({ message, peerLabel, loadAttachment, isCurrentVisit, onBack, onJump, onForward, initialPhotoUrl, imageAlt }: GalleryAttachmentAccess & {
   message: DirectMessage; peerLabel: string; onBack: () => void;
-  onJump: () => void; onForward?: () => void;
+  onJump: () => void; onForward?: () => void; initialPhotoUrl?: string | null; imageAlt?: string;
 }) {
   const access = useRef({ loadAttachment, isCurrentVisit, message });
   const active = useRef(false);
@@ -53,17 +53,18 @@ export function DirectMessageMediaViewer({ message, peerLabel, loadAttachment, i
     } catch (reason) { if (current() && !isShareCancellationError(reason)) setError("Could not save or share this attachment. Try again."); }
     finally { if (current()) setBusy(false); }
   };
+  const photoSrc = loaded?.url ?? (attachment.kind === "photo" ? initialPhotoUrl ?? null : null);
   return <section className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto" aria-label="Attachment viewer">
     <Button type="button" variant="plain" size="compact" onClick={onBack}>Back to shared items</Button>
     <h3 className="break-words text-sm font-semibold">{attachment.name}</h3>
     <p className="text-xs text-muted-foreground">{message.senderIsViewer ? "You" : peerLabel}{" \u00b7 "}<time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString()}</time></p>
-    {loaded && current() ? <div className="flex min-h-20 items-center justify-center">
-      {attachment.kind === "photo" ?
+    {current() && (loaded || photoSrc) ? <div className="flex min-h-20 items-center justify-center">
+      {attachment.kind === "photo" && photoSrc ?
         // Blob URLs contain authorized bytes and cannot use the image optimizer.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={loaded.url} alt={attachment.name || "Shared photo"} className="max-h-[45dvh] max-w-full object-contain" />
-        : attachment.kind === "video" ? <video src={loaded.url} controls playsInline className="max-h-[45dvh] max-w-full" aria-label={attachment.name} />
-        : attachment.kind === "audio" ? <audio src={loaded.url} controls className="w-full" aria-label={attachment.name} />
+        <img src={photoSrc} alt={imageAlt ?? (attachment.name || "Shared photo")} className="max-h-[45dvh] max-w-full object-contain" />
+        : loaded && attachment.kind === "video" ? <video src={loaded.url} controls playsInline className="max-h-[45dvh] max-w-full" aria-label={attachment.name} />
+        : loaded && attachment.kind === "audio" ? <audio src={loaded.url} controls className="w-full" aria-label={attachment.name} />
         : <p className="text-sm text-muted-foreground">Document ready to download or share.</p>}
     </div> : !error ? <p role="status" className="text-sm text-muted-foreground">Loading attachment</p> : null}
     {caption ? <p className="whitespace-pre-wrap break-words text-sm">{caption}</p> : null}

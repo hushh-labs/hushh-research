@@ -28,6 +28,9 @@ export type DirectMessageGalleryTab = "media" | "links" | "docs" | "starred";
 type Props = Partial<GalleryAttachmentAccess> & {
   open: boolean;
   initialTab?: DirectMessageGalleryTab;
+  initialViewingMessageId?: string | null;
+  initialPhotoUrl?: string | null;
+  directViewerMode?: boolean;
   onOpenChange: (open: boolean) => void;
   peerLabel: string;
   messages: readonly DirectMessage[];
@@ -47,6 +50,9 @@ const TABS: ReadonlyArray<{ id: DirectMessageGalleryTab; label: string }> = [
 export function DirectMessageMediaGalleryDialog({
   open,
   initialTab = "media",
+  initialViewingMessageId = null,
+  initialPhotoUrl = null,
+  directViewerMode = false,
   onOpenChange,
   peerLabel,
   messages,
@@ -59,15 +65,26 @@ export function DirectMessageMediaGalleryDialog({
 }: Props) {
   const [activeTab, setActiveTab] = useState<DirectMessageGalleryTab>(initialTab);
   const [lastOpen, setLastOpen] = useState(open);
-  const [viewing, setViewing] = useState<string | null>(null);
+  const [viewing, setViewing] = useState<string | null>(open ? initialViewingMessageId : null);
   const selected = open ? messages.find(message => message.id === viewing && message.attachment && !message.deletedForEveryoneAt) : undefined;
-  useBackLayer(ROUTES.ONE_MESSAGES, selected ? 3 : 0, () => { setViewing(null); return true; });
+  useBackLayer(ROUTES.ONE_MESSAGES, selected ? 3 : 0, () => {
+    if (directViewerMode) {
+      onOpenChange(false);
+    } else {
+      setViewing(null);
+    }
+    return true;
+  });
   const jumpingRef = useRef(false);
 
   if (open !== lastOpen) {
     setLastOpen(open);
-    if (open) setActiveTab(initialTab);
-    setViewing(null);
+    if (open) {
+      setActiveTab(initialTab);
+      setViewing(initialViewingMessageId);
+    } else {
+      setViewing(null);
+    }
   }
 
   useEffect(() => {
@@ -130,7 +147,12 @@ export function DirectMessageMediaGalleryDialog({
         data-one-type-scale="16-14-12"
         data-messages-type-scale
         className="flex max-h-[82dvh] max-w-lg flex-col gap-4 rounded-[18px] p-5"
-        onEscapeKeyDown={event => { if (selected) { event.preventDefault(); setViewing(null); } }}
+        onEscapeKeyDown={event => {
+          if (selected && !directViewerMode) {
+            event.preventDefault();
+            setViewing(null);
+          }
+        }}
         onCloseAutoFocus={(event) => {
           if (jumpingRef.current) {
             event.preventDefault();
@@ -150,6 +172,8 @@ export function DirectMessageMediaGalleryDialog({
         {selected && loadAttachment && isCurrentVisit ? <DirectMessageMediaViewer
           key={`${selected.conversationId}:${selected.id}`} message={selected} peerLabel={peerLabel}
           loadAttachment={loadAttachment} isCurrentVisit={isCurrentVisit}
+          initialPhotoUrl={selected.id === initialViewingMessageId ? initialPhotoUrl : null}
+          imageAlt={directViewerMode && selected.id === initialViewingMessageId ? "Shared photo" : undefined}
           onBack={() => setViewing(null)} onJump={() => jump(selected.id)}
           onForward={onForward ? () => { jumpingRef.current = true; onOpenChange(false); onForward(selected); } : undefined}
         /> : <>
