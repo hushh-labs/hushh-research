@@ -513,7 +513,7 @@ export function A2uiConnectorSurfaceCard({
       data-a2ui-connector-card={provider}
       data-a2ui-connector-status={effectiveStatus}
       className={cn(
-        "relative min-w-0 max-w-[32rem] overflow-hidden !rounded-[6px_18px_18px_18px] !border-0 !bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] !shadow-none",
+        "relative min-w-0 max-w-[32rem] overflow-hidden !rounded-[6px_18px_18px_18px] !border-0 !bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)] !shadow-none",
         resolveSurfaceToneClass(node.surfaceTone),
       )}
     >
@@ -565,7 +565,7 @@ export function A2uiConnectorSurfaceCard({
         {accounts.length > 0 ? (
           <div
             data-slot="a2ui-connector-accounts"
-            className="divide-y divide-[color:var(--app-separator)]/45 overflow-hidden rounded-[12px] border border-foreground/[0.06] bg-background/80 dark:bg-background/40"
+            className="divide-y divide-[color:var(--app-separator)]/45 overflow-hidden rounded-[6px] border border-foreground/[0.06] bg-background/80 dark:bg-background/40"
           >
             {accounts.map((acct) => {
               const initial = (acct.identifier[0] ?? "•").toUpperCase();
