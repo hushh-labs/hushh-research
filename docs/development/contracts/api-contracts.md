@@ -379,6 +379,31 @@ profile values enter the initial prompt, saved memory or directory search.
 Only the requesting device receives the handoff and subsequent answer. Other
 observers receive the terminal event. Older clients and pods leave the capability disabled.
 
+### Delete a whole exchange in private Chat
+
+`DELETE /api/one/pod/agent-chat/conversations/{conversation_id}/messages/{message_id}`
+
+Use the current owner's Pod app session with `pkm.read`. Send no request
+body. Either message identifies the exchange in that owner's conversation.
+The Pod removes the user message, One's reply and the work between them from
+chat context. This operation leaves the conversation and separately saved
+Memory intact. It cannot undo an action already performed.
+
+A successful `200` receipt contains `conversation_id`, `message_id`,
+`deleted: true`, `deleted_message_ids` and `deleted_invocation_ids`. The Pod
+records opaque IDs in a format 2 deletion mark. With the chat key and no
+active turn, it attempts the session rewrite before recording the mark.
+Without the key, while a turn runs or when a concurrent save prevents the
+rewrite, the mark can contain only the requested message ID and an empty
+invocation list. The next eligible session read or turn completes removal.
+A short receipt still covers the whole exchange.
+
+Clients must reconcile local and server IDs, remove the exchange and its
+pending cards from display, recovery and subsequent turns, and preserve
+unrelated cards. On an unconfirmed failure, reconcile with owner history
+before retrying. A missing or deleted conversation returns `404`. Invalid
+IDs rejected during marking return `400` with `POD_CHAT_MESSAGE_ID_INVALID`.
+
 ### Portfolio Import Stream Terminal Diagnostics (V2)
 
 Terminal payload from `POST /api/kai/portfolio/import/stream` now includes:

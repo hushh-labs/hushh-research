@@ -318,17 +318,18 @@ describe("Places in Mail", () => {
       mail.receiptsSince.mockImplementation(async (_box, _since, _signal, before) => ({ net: before ? [] : [{ currency: "USD", amount: "412.60" }], counted: before ? 0 : 14, not_counted: 0, partial: false, rows: [] }));
       render(<Sections start="receipts" />);
       await waitFor(() => expect(total()).toHaveTextContent("$412.60"));
-      const go = (name: string) => screen.getByRole("button", { name });
-      expect(go("Next month")).toBeDisabled();
+      // Found once: a role lookup reads the whole page, and 22 of them take seconds on a busy runner.
+      const previous = screen.getByRole("button", { name: "Previous month" }), next = screen.getByRole("button", { name: "Next month" });
+      expect(next).toBeDisabled();
       const now = new Date();
       for (let back = 1; back <= 11; back++) {
-        fireEvent.click(go("Previous month"));
+        fireEvent.click(previous);
         await waitFor(() => expect(total()).toHaveTextContent(/spendingNothing$/));
         const [, since, , before] = mail.receiptsSince.mock.lastCall!;
         expect([since, before]).toEqual([new Date(now.getFullYear(), now.getMonth() - back, 1), new Date(now.getFullYear(), now.getMonth() - back + 1, 1)]);
       }
-      expect(go("Previous month")).toBeDisabled();
-      for (let back = 0; back < 11; back++) fireEvent.click(go("Next month"));
+      expect(previous).toBeDisabled();
+      for (let back = 0; back < 11; back++) fireEvent.click(next);
       expect(total()).toHaveTextContent(`${month} spending$412.60`);
       expect(reads()).toEqual({ months: 12, years: 1 });
     });
