@@ -379,10 +379,12 @@ _LOCATION_ACTIONS = (
     "and either confirms checking out or tells them they are not checked in anywhere. "
     "For compound multi-step requests with distinct actions in one prompt (for example, 'Share my "
     "location with Ankit and request his location for 1 hour', 'Share my location with Jhumma and "
-    "Vyomesh and request from both', or 3-part prompts like 'Share my location with Neelesh for 30 "
-    "minutes, ask Neelesh for his location for 30 minutes, and check me in nearby'), "
+    "Vyomesh and request from both', or 3-part prompts like 'Share my location with Neelesh for 15 "
+    "minutes, request his location, and check me in nearby'), "
     "call propose_location_action for EACH distinct action TOGETHER in the same parallel tool turn "
-    "(never drop the 2nd or 3rd clause and never wait for a second turn) so every part arrives "
+    "(emit share_live before ask, reuse the same stated duration_hours on ask unless the user gave "
+    "a different ask duration, and never drop the 2nd or 3rd clause even in long threads with "
+    "earlier check-in turns) so every part arrives "
     "together and completes smoothly in order. Never treat a single private check-in request as a "
     "compound nearby_check_in + share_live turn. "
     "Understand typos, casual phrasing, and Hinglish seamlessly (for example 'shar my locaton', "
@@ -907,8 +909,8 @@ def _has_conflicting_private_pin_sibling(
     """Detect a parallel nearby_check_in + private static_pin share_live split in the same turn.
 
     Inspects only the model's structured tool-call arguments in the active ADK invocation
-    (never raw user prose heuristics). Genuine compound prompts that combine live sharing
-    (share_mode != 'static_pin') with nearby_check_in remain unaffected.
+    (never raw user prose heuristics). Explicit private terms apply to the entire batch,
+    even when neither a note nor a venue was supplied.
     """
     invocation = getattr(tool_context, "_invocation_context", None)
     session = getattr(invocation, "session", None)
@@ -918,18 +920,25 @@ def _has_conflicting_private_pin_sibling(
     )
     if not events or not inv_id:
         return False
-    for event in events:
+    for event in reversed(events):
         if getattr(event, "invocation_id", None) != inv_id or getattr(event, "partial", False):
             continue
         get_calls = getattr(event, "get_function_calls", None)
         calls = get_calls() if callable(get_calls) else ()
-        for call in calls or ():
+        if not calls:
+            continue
+        for call in calls:
             if getattr(call, "name", None) != TOOL_NAME:
                 continue
             args = getattr(call, "args", None)
             if not isinstance(args, dict):
                 continue
-            if args.get("action") not in {"share_live", "share_private"}:
+            sibling_action = args.get("action")
+            if not isinstance(sibling_action, str):
+                continue
+            if args.get("terms_check") == "private_check_in":
+                return True
+            if sibling_action not in {"share_live", "share_private"}:
                 continue
             if args.get("share_mode") != "static_pin":
                 continue
@@ -939,7 +948,52 @@ def _has_conflicting_private_pin_sibling(
             )
             if has_private_target and has_note_or_place:
                 return True
+        # Earlier tool batches in this invocation are not siblings.
+        break
     return False
+
+
+def _sibling_share_duration_hours(tool_context: Any) -> float | None:
+    """Inherit a valid duration_hours from a same-batch share_live/share_private sibling.
+
+    Inspects only the model's structured tool-call arguments in the active ADK invocation
+    batch (never raw user prose) so compound share + ask turns reuse the share's stated
+    duration when ask omitted duration_hours.
+    """
+    invocation = getattr(tool_context, "_invocation_context", None)
+    session = getattr(invocation, "session", None)
+    events = getattr(session, "events", None)
+    inv_id = getattr(invocation, "invocation_id", None) or getattr(
+        tool_context, "invocation_id", None
+    )
+    if not events or not inv_id:
+        return None
+    for event in reversed(events):
+        if getattr(event, "invocation_id", None) != inv_id or getattr(event, "partial", False):
+            continue
+        get_calls = getattr(event, "get_function_calls", None)
+        calls = get_calls() if callable(get_calls) else ()
+        if not calls:
+            continue
+        for call in calls:
+            if getattr(call, "name", None) != TOOL_NAME:
+                continue
+            args = getattr(call, "args", None)
+            if not isinstance(args, dict):
+                continue
+            if args.get("action") not in {"share_live", "share_private"}:
+                continue
+            raw_hours = args.get("duration_hours")
+            if (
+                isinstance(raw_hours, (int, float))
+                and not isinstance(raw_hours, bool)
+                and math.isfinite(raw_hours)
+                and MIN_LOCATION_SHARE_HOURS <= raw_hours <= MAX_LOCATION_SHARE_HOURS
+            ):
+                return float(raw_hours)
+        # Earlier tool batches in this invocation are not siblings.
+        break
+    return None
 
 
 def propose_location_action(
@@ -1164,6 +1218,8 @@ def propose_location_action(
         and share_mode != "static_pin"
     ):
         duration_hours, duration_mode = carried_audience_step_duration(tool_context.state, action)
+        if action == "ask" and duration_hours is None and duration_mode is None:
+            duration_hours = _sibling_share_duration_hours(tool_context)
     if action == "emergency_share" and tool_context is not None:
         from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
 

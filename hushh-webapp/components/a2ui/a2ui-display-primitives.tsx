@@ -613,7 +613,13 @@ export function renderA2uiDisplayPrimitive(
         <Alert
           data-slot="a2ui-alert-banner"
           variant={node.semanticRole === "danger" ? "destructive" : "default"}
-          className={cn(node.semanticRole && node.semanticRole !== "danger" && cn(role.tile, role.border))}
+          className={cn(
+            node.semanticRole && node.semanticRole !== "danger"
+              ? cn(role.tile, role.border)
+              : node.semanticRole !== "danger"
+                ? "!border-foreground/[0.08] !bg-foreground/[0.04] dark:!border-white/[0.1] dark:!bg-white/[0.05]"
+                : undefined,
+          )}
         >
           <AlertTitle className={role.glyph}>{title}</AlertTitle>
           {description ? <AlertDescription>{description}</AlertDescription> : null}

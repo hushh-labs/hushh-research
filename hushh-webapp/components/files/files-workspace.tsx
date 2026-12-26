@@ -721,7 +721,7 @@ export function FilesWorkspace({
                   <span>Waking your private library…</span>
                 </div>
               ) : null}
-              {linkNotice && !message ? (
+              {linkNotice && !message && !(inWikiFolder && linkNotice === "upload") ? (
                 <FilesLinkNotice
                   notice={linkNotice}
                   busy={busy}
@@ -812,6 +812,7 @@ export function FilesWorkspace({
               </div>
               </TopBarRouteExtension>
               {!inWikiFolder ? (
+              <>
               <FilesToolbar
                 hideSearch
                 folders={folders}
@@ -852,7 +853,6 @@ export function FilesWorkspace({
                 }}
                 onNewFolder={() => setEdit({ operation: "create", value: "" })}
               />
-              ) : null}
               <input
                 ref={input}
                 type="file"
@@ -948,6 +948,8 @@ export function FilesWorkspace({
                   );
                 }}
               />
+              </>
+              ) : null}
               {uploadDock ? (
                 <div
                   role="status"

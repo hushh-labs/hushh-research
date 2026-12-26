@@ -185,6 +185,36 @@ async def test_dark_preparation_requires_applied_source_and_actual_erasure_repai
             await verify(conn, db, target)
             with pytest.raises(ValueError, match="ledger"):
                 await verify(conn, db, "b" * 40)
+            # 26.12.9 prepared 495-503 while dark. Its record stands for those rows only.
+            prior = dark_stage_schema.PRIOR_DARK_SHA
+            assert prior == "b137804cbe0e682d97392237aa84706e16042e1c"
+            earlier = "UPDATE schema_migrations SET deploy_sha='{}' WHERE migration_id<'504'"
+            lineage = conn.transaction()
+            await lineage.start()
+            await conn.execute(earlier.format(prior))
+            await verify(conn, db, target)
+            for change in (
+                "UPDATE schema_migrations SET deploy_sha='{prior}' WHERE migration_id='504'",
+                "UPDATE schema_migrations SET deploy_sha=repeat('c',40) WHERE migration_id='504'",
+                "UPDATE schema_migrations SET deploy_sha=NULL WHERE migration_id='504'",
+                "DELETE FROM schema_migrations WHERE migration_id='504'",
+                "UPDATE schema_migrations SET checksum_sha256=repeat('0',64) WHERE migration_id='503'",
+                "UPDATE schema_migrations SET checksum_sha256=repeat('0',64) WHERE migration_id='504'",
+                "UPDATE schema_migrations SET deploy_sha=repeat('c',40) WHERE migration_id='503'",
+                "UPDATE schema_migrations SET deploy_sha=NULL WHERE migration_id='503'",
+                "UPDATE schema_migrations SET deploy_sha='{target}' WHERE migration_id='503'",
+                "UPDATE schema_migrations SET status='failed' WHERE migration_id='503'",
+            ):
+                savepoint = conn.transaction()
+                await savepoint.start()
+                await conn.execute(change.format(prior=prior, target=target))
+                with pytest.raises(ValueError, match="ledger"):
+                    await verify(conn, db, target)
+                await savepoint.rollback()
+            await conn.execute(earlier.format("c" * 40))
+            with pytest.raises(ValueError, match="ledger"):
+                await verify(conn, db, target)
+            await lineage.rollback()
             for change in (
                 "UPDATE schema_migrations SET status='failed' WHERE migration_id='501'",
                 "DELETE FROM schema_migrations WHERE migration_id='501'",
@@ -311,6 +341,13 @@ async def test_replacing_mailbox_invalidates_the_entire_monitor(
             service = monitor.PersonalGmailInformationRequestService(gmail_service=gmail)
             assert (await service.get_preference(user_id="legacy"))["monitoring_enabled"]
             assert not (await service.get_preference(user_id="uncertain"))["monitoring_enabled"]
+
+            async def needs_restart(user_id):
+                return (await service.get_preference(user_id=user_id))["needs_restart"]
+
+            assert await needs_restart("uncertain")
+            assert not await needs_restart("legacy")  # Kept, so nothing to explain.
+            assert not await needs_restart("owner")  # Never turned on.
             assert len(terminal) == 2 and await conn.fetch(activity_query) == terminal
             assert (
                 await conn.fetchval("""
@@ -350,6 +387,7 @@ async def test_replacing_mailbox_invalidates_the_entire_monitor(
                 UPDATE kai_gmail_connections SET status='connected', revoked=false,google_sub='B' WHERE user_id='owner';
             """)
             assert not (await service.get_preference(user_id="owner"))["monitoring_enabled"]
+            assert await needs_restart("owner")
             assert (await service.list_workflows(user_id="owner"))["total_count"] == 0
             assert not await conn.fetchval(
                 "SELECT count(*) FROM gmail_personal_information_request_scan_states"
@@ -371,6 +409,7 @@ async def test_replacing_mailbox_invalidates_the_entire_monitor(
                 enabled=True,
                 mailbox_grant_revision=str(await conn.fetchval(epoch)),
             )
+            assert not await needs_restart("owner")
             assert not await service._record_scan_state(
                 user_id="owner",
                 gmail_message_id="msg",
@@ -437,3 +476,12 @@ async def test_replacing_mailbox_invalidates_the_entire_monitor(
             assert (await service.list_workflows(user_id="uncertain", view="activity"))[
                 "total_count"
             ] == 0
+            # Their own choice to turn it off is never described as ours, even if
+            # the mailbox connection changes later.
+            assert await needs_restart("uncertain")
+            await service.set_preference(user_id="uncertain", enabled=False)
+            assert not await needs_restart("uncertain")
+            await conn.execute(
+                "UPDATE kai_gmail_connections SET google_sub='Q' WHERE user_id='uncertain'"
+            )
+            assert not await needs_restart("uncertain")

@@ -139,6 +139,8 @@ def test_explicit_ci_control_scripts_are_controller_owned() -> None:
         "scripts/ci/assert-governed-actor.py",
         "scripts/ci/promotion_approval.py",
         "scripts/ci/github_team_authority.py",
+        "scripts/ci/review_dismissal_authority.py",
+        "scripts/ci/test_review_dismissal_authority.py",
         "scripts/ci/main-post-merge-smoke.sh",
         "scripts/ci/integration-check.sh",
         "scripts/ci/orchestrate.sh",
@@ -147,6 +149,7 @@ def test_explicit_ci_control_scripts_are_controller_owned() -> None:
         "scripts/ci/validation-results.sh",
         "scripts/ci/check-dco-signoff.sh",
         "scripts/ci/verify-pr-base-policy.py",
+        "scripts/ci/test_verify_pr_base_policy.py",
         "scripts/ci/runtime-contract-check.sh",
         "scripts/ci/secret-scan.sh",
         "scripts/ci/test_secret_scan_ranges.py",
@@ -268,6 +271,9 @@ def test_known_product_path_does_not_expand_critical_groups() -> None:
     assert selection.groups == ()
     assert "cloudrun-retention" not in selection.check_ids
     assert "agent-orchestration" not in selection.check_ids
+    for name in ("docs/.cursor/rules/a", "hushh-webapp/app/CLAUDE.md", "packages/new/AGENTS.md"):
+        focused = build_selection({"CI_VALIDATION_LEVEL": "focused", "CI_CHANGED_FILES": name})
+        assert "agent-map-integrity" in focused.check_ids
     assert "web-lane-partition" not in selection.check_ids
     assert "governance-teams" not in selection.check_ids
     # Owning package/fixture changes retain the topology check without turning
@@ -362,6 +368,7 @@ def test_release_always_adds_core_authority_checks_and_only_affected_regressions
     assert {"deployment-environment-governance", "release-cadence", "uat-exact-ci"} <= ids
     assert "cloudrun-retention" not in ids
     assert "agent-orchestration" not in ids
+    assert "agent-map-integrity" in ids
     assert "production-verification" in ids
 
 

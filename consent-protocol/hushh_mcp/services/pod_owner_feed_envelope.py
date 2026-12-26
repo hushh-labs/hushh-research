@@ -65,6 +65,20 @@ _ENVELOPE_KEYS = frozenset({"v", "alg", "epk", "iv", "ct", "aad"})
 _AAD_KEYS = frozenset({"purpose", "hushhId", "podKeyId", "kind", "issuedAtMs"})
 _FEED_KEYS = frozenset({"kind", "ownerId", "hushhId", "version", "issuedAtMs", "projection"})
 _B64URL_RE = re.compile(r"^[A-Za-z0-9_-]*$")
+_COMMAND_ITEM_FIELDS = (
+    "reference",
+    "name",
+    "kind",
+    "memberCount",
+    "canManageMembers",
+    "relationship",
+    "role",
+    "direction",
+    "status",
+    "expiresAt",
+    "durationHours",
+    "mutualConnections",
+)
 
 
 class OwnerFeedRefused(ValueError):
@@ -112,6 +126,28 @@ def _metadata_fields(raw: Any, fields: tuple[str, ...]) -> dict[str, Any]:
     ):
         raise OwnerFeedRefused("BAD_PROJECTION")
     return result
+
+
+def _command_item(raw: Any) -> dict[str, Any]:
+    """One found circle, person, share or request. ``connect`` is what a profile card shows."""
+    result = _metadata_fields(raw, _COMMAND_ITEM_FIELDS)
+    if "connect" not in raw:
+        return result
+    from hushh_mcp.services.connect_person_ref import is_connect_ref
+
+    card = _metadata_fields(raw["connect"], ("ref", "photo_url", "role"))
+    photo, role = card.get("photo_url", "https://"), card.get("role", "")
+    if (
+        not is_connect_ref(card.get("ref"))
+        or not isinstance(photo, str)
+        or not photo.startswith("https://")
+        or len(photo) >= 1024
+        or not isinstance(role, str)
+        or len(role) > 80
+        or "@" in role
+    ):
+        raise OwnerFeedRefused("BAD_PROJECTION")
+    return {**result, "connect": card}
 
 
 def _location_metadata_record(raw: dict[str, Any]) -> dict[str, Any]:
@@ -239,25 +275,7 @@ def project_feed_projection(kind: str, raw: Any) -> dict[str, Any]:
     if "items" in source:
         if not isinstance(source["items"], list) or len(source["items"]) > 20:
             raise OwnerFeedRefused("BAD_PROJECTION")
-        result["items"] = [
-            _metadata_fields(
-                item,
-                (
-                    "reference",
-                    "name",
-                    "kind",
-                    "memberCount",
-                    "canManageMembers",
-                    "relationship",
-                    "role",
-                    "direction",
-                    "status",
-                    "expiresAt",
-                    "durationHours",
-                ),
-            )
-            for item in source["items"]
-        ]
+        result["items"] = [_command_item(item) for item in source["items"]]
     if "autoApproval" in source:
         approval = source["autoApproval"]
         result["autoApproval"] = _metadata_fields(

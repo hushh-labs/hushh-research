@@ -3,8 +3,8 @@ import { borrowedPage } from "./fixtures/borrowed-reviewer-page.mjs";
 import test from "node:test";
 import vm from "node:vm";
 
-import { createReviewerSessionHarness, installReadOnlyMutationGuard, installReviewerBridge } from "../scripts/reviewer-session-harness.mjs";
-import { randomUUID } from "node:crypto";
+import { createReviewerSessionHarness, installReadOnlyMutationGuard, installReviewerBridge, shouldRetryReviewerBootstrap } from "../scripts/reviewer-session-harness.mjs";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -207,6 +207,50 @@ test("optional first-connection insight does not mutate the shared reviewer", as
   assert.equal(result.response?.status, 200);
   assert.deepEqual(JSON.parse(result.response.body), { status: "unavailable" });
   assert.doesNotThrow(() => guard.assertNoBlockedMutation());
+});
+
+test("the sign-in presence heartbeat is answered without reaching the shared reviewer", async () => {
+  const { guard, handler } = await guardedContext();
+  const result = await requestFor(handler, "POST", `${APP_ORIGIN}/api/one/presence/heartbeat`);
+  assert.equal(result.forwarded, false);
+  assert.equal(result.response?.status, 200);
+  assert.doesNotThrow(() => guard.assertNoBlockedMutation());
+
+  const foreign = await requestFor(handler, "POST", "https://other.example/api/one/presence/heartbeat");
+  const otherMethod = await requestFor(handler, "DELETE", `${APP_ORIGIN}/api/one/presence/heartbeat`);
+  assert.equal(foreign.response?.status, 409);
+  assert.equal(otherMethod.response?.status, 409);
+});
+
+test("the saved card design check is forwarded, but no other wallet write is", async () => {
+  const { guard, handler } = await guardedContext();
+  const wallet = "/api/one/wallet/card-access";
+  const result = await requestFor(handler, "POST", `${APP_ORIGIN}${wallet}/artwork/validate`);
+  assert.equal(result.forwarded, true);
+  assert.doesNotThrow(() => guard.assertNoBlockedMutation());
+
+  for (const [method, url] of [
+    ["POST", `https://other.example${wallet}/artwork/validate`],
+    ["DELETE", `${APP_ORIGIN}${wallet}/artwork/validate`],
+    ["POST", `${APP_ORIGIN}${wallet}/artwork/banks`],
+    ["POST", `${APP_ORIGIN}${wallet}/artwork/validate/extra`],
+    ["POST", `${APP_ORIGIN}${wallet}/requests`],
+    ["POST", `${APP_ORIGIN}${wallet}/cards/card-1/grants`],
+  ]) {
+    const refused = await requestFor(handler, method, url);
+    assert.equal(refused.forwarded, false, `${method} ${url}`);
+    assert.equal(refused.response?.status, 409, `${method} ${url}`);
+  }
+});
+
+test("a blocked write ends the run at once and names the request", async () => {
+  const { guard, handler } = await guardedContext();
+  await requestFor(handler, "POST", `${APP_ORIGIN}/api/one/other-write`);
+  assert.throws(() => guard.assertNoBlockedMutation(), (error) => {
+    assert.match(error.message, /POST \/api\/one\/other-write/);
+    assert.equal(shouldRetryReviewerBootstrap(error), false);
+    return true;
+  });
 });
 
 test("the exception does not admit a foreign origin or another POST", async () => {
@@ -416,11 +460,11 @@ test("human authentication admits exact provider exchanges but never custom-toke
   let handler;
   const guard = await installReadOnlyMutationGuard({ route: async (_pattern, callback) => { handler = callback; } },
     { appOrigin: APP_ORIGIN, reviewerAuthMode: "human_authenticated" });
-  for (const url of ["https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=public-synthetic", "https://identitytoolkit.googleapis.com/v1/accounts:lookup", "https://securetoken.googleapis.com/v1/token"]) {
+  for (const url of ["https://www.googleapis.com/identitytoolkit/v3/relyingparty/createAuthUri?key=public-synthetic", "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=public-synthetic", "https://identitytoolkit.googleapis.com/v1/accounts:lookup", "https://securetoken.googleapis.com/v1/token"]) {
     assert.equal((await requestFor(handler, "POST", url)).forwarded, true);
   }
   assert.doesNotThrow(() => guard.assertNoBlockedMutation());
-  for (const url of ["https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken", "https://identitytoolkit.googleapis.com/v1/accounts:delete", "https://identitytoolkit.googleapis.com.attacker.example/v1/accounts:signInWithIdp", "http://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp", "https://checkout.stripe.com/pay", `${APP_ORIGIN}/api/app-config/review-mode/session`]) {
+  for (const url of ["https://www.googleapis.com/identitytoolkit/v3/relyingparty/deleteAccount", "https://www.googleapis.com/drive/v3/files", "https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken", "https://identitytoolkit.googleapis.com/v1/accounts:delete", "https://identitytoolkit.googleapis.com.attacker.example/v1/accounts:signInWithIdp", "http://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp", "https://checkout.stripe.com/pay", `${APP_ORIGIN}/api/app-config/review-mode/session`]) {
     assert.equal((await requestFor(handler, "POST", url)).forwarded, false);
   }
   assert.throws(() => guard.assertNoBlockedMutation(), /blocked state-changing request/);
@@ -528,4 +572,96 @@ test("human and operator bridges never retain reviewer credentials", () => {
     assert.equal(typeof window.__HUSHH_NATIVE_TEST__.requestOperatorReviewerToken,
       reviewerAuthMode === "operator_issued_token" ? "function" : "undefined");
   }
+});
+
+test("the pooled Calendar and Files walk distinguishes Google queries without admitting them", async () => {
+  const { guard, handler } = await guardedContext();
+  const pod = "https://edge.example/u/private-owner/api/one/pod/";
+  const queries = ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability",
+    "gmail/followups/account", "gmail/followups/inbox"];
+  for (const operation of queries) {
+    const result = await requestFor(handler, "POST", pod + operation);
+    assert.equal(result.forwarded, false);
+    assert.equal(result.response?.status, 409);
+  }
+  for (const [method, url, body] of [
+    ["POST", pod + "gmail/followups/brief", { summary_only: true }],
+    ["POST", pod + "gmail/followups/brief", { summary_only: false }],
+    ["POST", pod + "agent-chat/migration/import"],
+    ["POST", APP_ORIGIN + "/api/one/pod/wake"],
+    ["POST", pod + "calendar/events/private-id"],
+    ["PATCH", pod + "calendar/events"],
+    ["POST", APP_ORIGIN + "/api/account/trusted-devices/private-device/puppy-activation"],
+    ["PATCH", APP_ORIGIN + "/api/one/location/account-settings"],
+  ]) {
+    const result = await requestFor(handler, method, url, body);
+    assert.equal(result.forwarded, false);
+    assert.equal(result.response?.status, 409);
+  }
+  assert.throws(() => guard.assertNoBlockedMutation(), error => {
+    for (const operation of queries)
+      assert.ok(error.message.includes("POST /u/[owner]/api/one/pod/" + operation + " (Google query"));
+    assert.equal(error.message.match(/Google query/g)?.length, queries.length);
+    assert.match(error.message, /full scan can save findings/);
+    assert.match(error.message, /agent-chat\/migration\/import/);
+    assert.match(error.message, /POST \/api\/one\/pod\/wake/);
+    assert.match(error.message, /\[device\]\/puppy-activation/);
+    assert.match(error.message, /PATCH \/api\/one\/location\/account-settings/);
+    assert.doesNotMatch(error.message, /private-|summary_only/);
+    assert.equal(shouldRetryReviewerBootstrap(error), false);
+    return true;
+  });
+});
+
+test("only an exact in-flight signed-in Google read may leave the selected app page", async () => {
+  const owner = "test-owner";
+  const body = '{"window":"synthetic"}';
+  const authorization = "Bearer pst1.synthetic";
+  const origin = "https://edge.invalid/u/ha1_test";
+  const base = origin + "/api/one/pod/read-only/";
+  const proof = url => createHash("sha256").update(JSON.stringify([owner, url, authorization, body])).digest("hex");
+  async function attempt(url, variation = {}) {
+    let handler, forwarded = false, evaluations = 0;
+    const frame = {
+      url: () => variation.origin ?? APP_ORIGIN,
+      evaluate: async (fn, value) => {
+        evaluations++;
+        assert.match(value, /^[a-f0-9]{64}$/);
+        const window = { __HUSHH_NATIVE_TEST__: { consumeReviewerGoogleRead: hash => hash === proof(variation.expected ?? url) } };
+        const result = vm.runInNewContext('(' + fn.toString() + ')(value)', { window, value });
+        if (variation.retire) active = null;
+        return result;
+      },
+    };
+    let active = { mainFrame: () => frame };
+    await installReadOnlyMutationGuard({ route: async (_, callback) => { handler = callback; } }, {
+      appOrigin: APP_ORIGIN, currentReviewerPage: () => active, reviewerUid: variation.owner ?? owner,
+    });
+    await handler({
+      request: () => ({
+        method: () => variation.method ?? "POST", url: () => url, isNavigationRequest: () => !!variation.navigation,
+        frame: () => variation.otherFrame ? {} : frame, redirectedFrom: () => variation.redirect,
+        resourceType: () => "fetch", postData: () => variation.body ?? body,
+        allHeaders: async () => ({ "content-type": "application/json", authorization: variation.auth ?? authorization }),
+      }),
+      continue: async () => { forwarded = true; },
+      fulfill: async response => assert.equal(response.status, 409),
+    });
+    return { forwarded, evaluations };
+  }
+  for (const path of ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability",
+    "gmail/followups/account", "gmail/followups/inbox"]) {
+    for (const prefix of [base, base.replace("/u/ha1_test", "")])
+      assert.deepEqual(await attempt(prefix + path), { forwarded: true, evaluations: 1 });
+    assert.equal((await attempt(base.replace("read-only/", "") + path)).forwarded, false);
+  }
+  const url = base + "calendar/events";
+  for (const candidate of [url + "?x", url + "#x", url + "/", url.replace("https:", "http:"),
+    base + "gmail/followups/brief", base + "wake", base + "agent-chat/migration/import",
+    base + "calendar/sync", base + "calendar/schedule/brief", url.replace("edge.invalid", "edge.invalid:8080")])
+    assert.deepEqual(await attempt(candidate), { forwarded: false, evaluations: 0 });
+  for (const variation of [{ owner: "different" }, { navigation: true }, { method: "PATCH" }, { redirect: true },
+    { otherFrame: true }, { origin: "https://other.invalid" }, { retire: true }, { auth: "Bearer pst1.changed" },
+    { body: "{}" }, { expected: url.replace("ha1_test", "another") }])
+    assert.equal((await attempt(url, variation)).forwarded, false);
 });

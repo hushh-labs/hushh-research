@@ -101,7 +101,7 @@ function historyCallbacks() {
     pkmCaptureReadinessRef: { current: { authLoading: false, sessionVerificationRequired: false, isVaultUnlocked: true } },
     titleRevision, updateAgentChatConversation: vi.fn(),
     warmAgentChatHistoryCache: vi.fn(), renameAgentChatConversation: vi.fn(), deleteAgentChatConversation: vi.fn(),
-    clearAgentChatHistoryCache: vi.fn(),
+    clearAgentChatHistoryCache: vi.fn(), dropKeptEmailDraft: vi.fn(),
     setRefreshingHistoryList: vi.fn(),
     setConversations: vi.fn(), setTotalFocusedConversationsCount: vi.fn(), setIsLoadingHistory: vi.fn(), setHistoryActionPendingId: vi.fn(),
     toast: { success: vi.fn(), error: vi.fn(), promise: vi.fn() },
@@ -243,6 +243,7 @@ describe("History caller authority", () => {
     warn.mockRestore();
     expect(deps.currentDraftRef.current).toEqual(draft);
     expect(session.forgetComposerDraft).not.toHaveBeenCalled();
+    expect(deps.dropKeptEmailDraft).not.toHaveBeenCalled();
     expect(deps.handleCreateNewChat).not.toHaveBeenCalled();
     expect(deps.setConversations).not.toHaveBeenCalled();
     deps.deleteAgentChatConversation.mockResolvedValueOnce(undefined);
@@ -250,6 +251,7 @@ describe("History caller authority", () => {
     await callbacks.handleDeleteConversation("selected-chat");
     expect(deps.chatMemory.withdrawConversation).toHaveBeenCalledExactlyOnceWith("selected-chat");
     expect(session.forgetComposerDraft).toHaveBeenCalledExactlyOnceWith("history-owner", "selected-chat");
+    expect(deps.dropKeptEmailDraft).toHaveBeenCalledExactlyOnceWith("history-owner", "selected-chat");
     expect(session.forgetComposerDraft.mock.invocationCallOrder[0]).toBeLessThan(deps.handleCreateNewChat.mock.invocationCallOrder[0]);
     expect(deps.handleCreateNewChat).toHaveBeenCalledWith({
       triggerMemory: false,
@@ -512,9 +514,11 @@ describe("Agent Chat email draft layout contract", () => {
     );
   });
 
-  it("reserves the expanded editor's full action rail on phones", () => {
-    expect(source).toContain("pb-14 pt-4");
-    expect(source).toContain('canInterruptAndSend && canSend ? "pr-44 sm:pr-48" : "pr-32 sm:pr-36"');
+  it("reserves the expanded editor's full action rail on phones without overlapping text", () => {
+    expect(source).toContain(
+      '"agent-chat-composer-actions flex shrink-0 items-center justify-end gap-1.5"',
+    );
+    expect(source).not.toContain("absolute bottom-3 right-3");
   });
 });
 
@@ -541,6 +545,7 @@ describe("Mail status owner-session boundary", () => {
     const forgetPendingEmailSendAction = vi.fn();
     const sendStatus = vi.fn();
     const deps = { emailScopeRef, workspaceOwnerIdRef, emailStatusOperationRef,
+      emailDeliveryAuthRef: { current: null }, conversationIdRef: { current: "chat" }, reopenKeptEmailDraft: vi.fn(),
       isVaultSessionEpochCurrent: (value: number) => value === epoch,
       applicationOwnerId: "owner-a", user: { uid: "owner-a", getIdToken: vi.fn(() => token.promise) },
       isVaultUnlocked: true, tokenIsFresh: true, checkingEmailActionId: null,

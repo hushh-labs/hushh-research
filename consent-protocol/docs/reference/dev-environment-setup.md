@@ -92,10 +92,10 @@ hosted runtime must use Vertex ADC and must carry `GOOGLE_CLOUD_PROJECT`. `dev` 
 guards; `development` is absent from the set and would quietly relax them.
 
 **What changed behaviourally:** dev no longer resolves `HUSHH_UAT_PHONE_TEST_NUMBERS` /
-`_CODE` as its own. It had been doing so silently — the dev revision mounts UAT's
+`_CODE` as its own. It had been doing so silently — the old dev revision mounted UAT's
 phone-test secrets and, while it reported `uat`, treated them as its allowlist. Dev now
 has its own simulation lane (`HUSHH_DEV_PHONE_TEST_NUMBERS`, reserved fictitious numbers,
-OTP optional) which the deploy configures.
+OTP required). Shared Dev no longer binds UAT phone test credentials.
 
 The deploy workflow definition runs from `main`; application scripts ship from
 the selected SHA. The workflow now passes `_RUNTIME_ENVIRONMENT=dev`, while the
@@ -215,22 +215,11 @@ OAuth client id changed — nothing to re-fetch on the server side.
 
 ## Intentional divergences from UAT
 
-1. **One Email KYC runs in dev through topic fanout (founder-approved 2026-07).**
-   `one@hushh.ai` is a single real Workspace mailbox, and two environments must never
-   independently renew Gmail watches for it. The approved pattern:
-   - **One watch, owned by UAT.** The existing UAT scheduler remains the only caller of
-     `POST /api/one/email/watch/renew`. Never point a scheduler at the dev renewal
-     endpoint.
-   - **One topic, two subscriptions.** The watch keeps publishing to
-     `projects/hushh-pda/topics/one-email-kyc-uat`; dev gets its own push subscription
-     on that topic targeting the dev backend webhook (setup in Phase 6b below).
-   - **Caveat:** both environments see every inbound email, so the same message can
-     open a pending KYC workflow in UAT and dev. Sends stay user-approval-gated per
-     environment, but approvers should expect duplicates and treat dev as the testing
-     lane.
-2. Everything else (voice, Plaid, market information, Gmail receipts OAuth, Maps, reviewer
-   smoke, phone test numbers) replicates UAT, using secret values copied into the dev
-   project.
+1. **One Email KYC uses a dedicated Dev topic.** Phase 6b replaces the historical
+   shared subscription. UAT alone renews the shared mailbox watch. Never schedule
+   watch renewal on Dev. Only a separately approved Dev publisher may supply Dev events.
+2. Use dedicated sandbox Plaid credentials and Dev simulation phone configuration.
+   Neither the production Plaid credential nor UAT phone test secrets belong in Dev.
 3. **Dev managed Vertex uses the approved personal bridge.** At source revision
    `52b83d8a2`, the dev build defaults `GENAI_GOOGLE_CLOUD_PROJECT` to
    `hushh-vertex-personal54`. `GOOGLE_CLOUD_PROJECT` remains `hushh-pda-dev`
@@ -315,17 +304,9 @@ Dev may run AHEAD of UAT (train migrations land in dev first under the
 
 ## Phase 3 — Secret Manager population
 
-Copy the UAT secret values into the dev project, then override the environment-specific
-ones. From an operator machine with access to both projects:
-
-```bash
-# Copy every UAT secret name/value into hushh-pda-dev
-for secret in $(gcloud secrets list --project=hushh-pda-uat --format='value(name)'); do
-  value="$(gcloud secrets versions access latest --secret="$secret" --project=hushh-pda-uat)"
-  gcloud secrets create "$secret" --replication-policy=automatic --project=hushh-pda-dev 2>/dev/null || true
-  printf '%s' "$value" | gcloud secrets versions add "$secret" --data-file=- --project=hushh-pda-dev
-done
-```
+Provision reviewed Dev secrets individually. Do not copy UAT wholesale. Both Dev
+and UAT require their own `PLAID_SANDBOX_SECRET` before deployment. Verify the
+sandbox client ID and access token key in each project.
 
 Then override the values that must differ in dev:
 
@@ -463,22 +444,25 @@ domain lands.
    `hushh-pda-dev` to the backend Cloud Run URL so frontend builds and contributor
    profile bootstrap resolve it.
 
-### Phase 6b — One Email fanout subscription (after first backend deploy)
+### Phase 6b. Dedicated Dev push subscription
 
 With the dev backend Cloud Run URL in hand:
 
 1. Update `DEV_ONE_EMAIL_WEBHOOK_AUDIENCE` in `.github/workflows/deploy-dev.yml` to
    `https://<dev-backend-run-url>/api/one/email/webhook` and redeploy the backend so
    the runtime audience matches.
-2. Create the dev push subscription on the shared UAT topic (topic lives in the
-   `hushh-pda` project):
+2. Before cutover, provision `one-email-kyc-dev`, the Dev push identity and
+   publisher permissions in `hushh-pda-dev`. Retire the old push subscription in
+   `hushh-pda` under separate approval. Validate delivery with a Dev fixture and
+   check that the old push identity is refused. A topic change alone does not
+   migrate traffic. The dedicated subscription should use the following settings.
 
 ```bash
 gcloud pubsub subscriptions create one-email-kyc-dev-push \
-  --project=hushh-pda \
-  --topic=one-email-kyc-uat \
+  --project=hushh-pda-dev \
+  --topic=one-email-kyc-dev \
   --push-endpoint="https://<dev-backend-run-url>/api/one/email/webhook" \
-  --push-auth-service-account=one-email-pubsub-push@hushh-pda.iam.gserviceaccount.com \
+  --push-auth-service-account=one-email-pubsub-push@hushh-pda-dev.iam.gserviceaccount.com \
   --push-auth-token-audience="https://<dev-backend-run-url>/api/one/email/webhook"
 ```
 

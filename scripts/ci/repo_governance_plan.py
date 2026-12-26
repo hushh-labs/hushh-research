@@ -161,6 +161,8 @@ RiskSnapshot.load(str(manifest))
     _check("release-controller-contracts", "uv", "run", "--frozen", "--project", "consent-protocol",
            "python", "-m", "pytest", "-q", *RELEASE_CONTROLLER_TESTS, groups=("controller",)),
     _check("skill-lint", "python3", ".agents/skills/skill-authoring/scripts/skill_lint.py", diagnostic=True),
+    # Vendor discovery and new package instructions can appear under any product path.
+    _check("agent-map-integrity", "python3", "scripts/ci/test_agent_map_integrity.py"),
     _check("agent-orchestration", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py", groups=("agent",)),
     _check("agent-orchestration-selftest", "python3", ".agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py", "--self-test", groups=("agent",)),
     _check("memory-judge-contracts", "uv", "run", "--frozen", "--project", "consent-protocol",
@@ -168,8 +170,12 @@ RiskSnapshot.load(str(manifest))
     _check("architecture-fitness-selftest", "python3", ".agents/skills/repo-context/scripts/architecture_fitness.py", "--self-test", diagnostic=True),
     _check("architecture-fitness-baseline", "python3", ".agents/skills/repo-context/scripts/architecture_fitness.py", "--baseline", "docs/development/quality/architecture-fitness-baseline.json", "--limit", "20", diagnostic=True),
     _check("pr-governance-sections", "python3", "scripts/ci/verify-pr-governance-sections.py", groups=("operations",)),
+    _check("worktree-hygiene", "python3", "scripts/ci/test_worktree_hygiene.py", groups=("operations",)),
     _check("pr-inbox", "python3", "scripts/ci/test_pr_inbox.py", groups=("operations",)),
-    _check("ci-compute-mirror", "python3", "scripts/ci/test_ci_compute_backend.py", groups=("operations",)),
+    _check("ci-compute-mirror", "python3", "-m", "unittest",
+           "scripts.ci.test_ci_compute_backend", "scripts.ci.test_cloudbuild_cache",
+           "scripts.ci.test_cloudbuild_telemetry", "scripts.ci.test_cloudbuild_spend",
+           "scripts.ci.test_cloudbuild_reaper", groups=("operations",)),
     _check("governance-plan-selection", "python3", "scripts/ci/test_repo_governance_plan.py", groups=("operations",)),
     _check("protected-pipeline-edits", "python3", "scripts/ci/verify-protected-pipeline-edits.py", groups=("operations",)),
     _check("protected-pipeline-selftest", "python3", "scripts/ci/verify-protected-pipeline-edits.py", "--self-test", groups=("operations",)),
@@ -180,9 +186,13 @@ RiskSnapshot.load(str(manifest))
     _check("live-memory-pr-context", "python3", "scripts/ci/test_live_memory_pr_context.py", groups=("operations",)),
     _check("github-security-authority", "python3", "scripts/ci/test_github_security_authority.py", groups=("operations",)),
     _check("github-security-receipt", "python3", "scripts/ci/test_github_security_receipt.py", groups=("operations",)),
-    _check("comment-secret-guard", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_comment_secret_guard.py", groups=("controller", "operations")),
+    _check("comment-secret-guard", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_comment_secret_guard.py",
+           "scripts/ci/test_pr_review_routing_workflow.py", "scripts/ci/test_auto_deploy_rings.py", groups=("controller", "operations")),
+    _check("arc-spot-runner-config", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_arc_spot_runner_config.py", groups=("controller", "operations")),
+    _check("agui-client-pins", "python3", "scripts/ops/test_verify_agui_agent_chat_contract.py", groups=("agent",)),
     _check("pr-base-policy", "python3", "scripts/ci/verify-pr-base-policy.py", "--self-test", groups=("operations",)),
-    _check("queue-combined-authority", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_queue_combined_result.py", "scripts/ci/test_qualify_akshat_sandbox_deploy_source.py", groups=("controller",)),
+    _check("pr-base-policy-tests", "python3", "scripts/ci/test_verify_pr_base_policy.py", groups=("controller", "operations")),
+    _check("queue-combined-authority", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_queue_combined_result.py", "scripts/ci/test_review_dismissal_authority.py", "scripts/ci/test_qualify_akshat_sandbox_deploy_source.py", groups=("controller",)),
     _check("queue-entry-reuse", "python3", "scripts/ci/verify-queue-entry-reuses-pr-validation.py", "--self-test", groups=("operations",)),
     _check("branch-governance-docs", "python3", "scripts/ci/verify-branch-governance-doc-consistency.py", diagnostic=True),
     _check("branch-governance-docs-selftest", "python3", "scripts/ci/verify-branch-governance-doc-consistency.py", "--self-test", diagnostic=True),
@@ -450,6 +460,10 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
         return frozenset({"controller"}), None
     if path == "consent-protocol/tests/test_memory_judge.py":
         return frozenset({"agent"}), None
+    if path == ".agents/skills/repo-operations/scripts/pr_review_routing.py":
+        return frozenset({"agent", "controller"}), None
+    if path == "scripts/ci/test_pr_review_routing_workflow.py":
+        return frozenset({"controller"}), None
     if root == ".agents":
         return frozenset({"agent"}), None
     if root in {".github", "config", "deploy", "bin"}:
@@ -473,6 +487,8 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ci/assert-governed-actor.py",
             "scripts/ci/promotion_approval.py",
             "scripts/ci/github_team_authority.py",
+            "scripts/ci/review_dismissal_authority.py",
+            "scripts/ci/test_review_dismissal_authority.py",
             "scripts/ci/verify-predecessor-acceptance.py",
             "scripts/ci/resolve-ui-contract-base.py",
             "scripts/ci/main-post-merge-smoke.sh",
@@ -490,6 +506,7 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ci/validation-results.sh",
             "scripts/ci/check-dco-signoff.sh",
             "scripts/ci/verify-pr-base-policy.py",
+            "scripts/ci/test_verify_pr_base_policy.py",
             "scripts/ci/resolve-android-build-number.py",
             "scripts/ci/test_resolve_android_build_number.py",
             "scripts/ci/submit-appstore-version.py",
@@ -514,6 +531,7 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ops/reconcile_oauth_and_mail_posture.py",
             "scripts/ops/hushh_az_cli.py",
             "scripts/ci/test_pr_inbox.py",
+            "scripts/ci/test_worktree_hygiene.py",
             "scripts/ci/watch_ci_window.py",
             "scripts/ci/test_watch_ci_window.py",
             "scripts/git/sync_base_regenerate.py",
@@ -526,9 +544,24 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ci/test_backend_test_selection.py",
             "scripts/ci/ci_compute_backend.py",
             "scripts/ci/cloudbuild_lane_runner.py",
+            "scripts/ci/cloudbuild_cache.py",
+            "scripts/ci/cloudbuild_reaper.py",
+            "scripts/ci/cloudbuild_spend.py",
+            "scripts/ci/test_cloudbuild_reaper.py",
+            "scripts/ci/test_cloudbuild_spend.py",
+            "scripts/ci/cloudbuild_telemetry.py",
+            "scripts/ci/test_cloudbuild_cache.py",
+            "scripts/ci/test_cloudbuild_telemetry.py",
             "scripts/ci/cloudbuild-lane-bootstrap.sh",
             "scripts/ci/gha_workflow.py",
             "scripts/ci/test_ci_compute_backend.py",
+            "scripts/ci/test_arc_spot_runner_config.py",
+            "scripts/ci/test_dark_live_push.py",
+            "scripts/ci/test_dev_dm_key_binding.py",
+            "scripts/ci/test_production_answer_rollout.py",
+            "scripts/ci/test_ring_stripe_modes.py",
+            "scripts/ci/test_shared_hub_environment.py",
+            "scripts/ops/test_managed_ai_config.py",
         }:
             return frozenset({"controller"}), None
         if path in {

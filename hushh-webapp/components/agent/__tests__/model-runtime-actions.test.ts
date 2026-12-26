@@ -50,8 +50,11 @@ it("refuses Puppy when disabled on this build", () => {
   expect(view.onSurfaceChange).not.toHaveBeenCalled();
 });
 
-it.each(["deployment-B", "gemini 4 hydrogen"])("requests the served ID for %s without claiming success", model => {
-  const view = controls();
+it.each([
+  { model: "deployment-B", verification: "previously_verified" },
+  { model: "gemini 4 hydrogen", verification: "unverified" },
+] as const)("requests the served ID for $model without claiming success", ({ model, verification }) => {
+  const view = controls({ preference: { ...preference, verification } });
   expect(runModelRuntimeAction("chat.switch_model", { model }, view).status).toBe("started");
   expect(view.onSurfaceChange).toHaveBeenCalledExactlyOnceWith("one");
   expect(view.onModelChange).toHaveBeenCalledExactlyOnceWith("deployment-B");
@@ -69,7 +72,7 @@ it.each<{ reason: string; model: unknown } & Partial<Controls>>([
   { reason: "partial name", model: "Hydrogen" },
   { reason: "wrong ID case", model: "deployment-b" },
   { reason: "missing catalog", model: "helium", preference: null },
-  { reason: "unverified connection", model: "helium", preference: { ...preference, verification: "unverified" } },
+  { reason: "unoffered model", model: "deployment-B", preference: { ...preference, verification: "unverified", choices: [] } },
   { reason: "pending write", model: "deployment-B", saving: true },
   { reason: "ambiguous label", model: "Duplicate", preference: {
     ...preference, choices: preference.choices.map(choice => ({ ...choice, label: "Duplicate" })),

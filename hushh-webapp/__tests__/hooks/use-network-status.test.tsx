@@ -108,6 +108,54 @@ describe("network status", () => {
     expect(heardOnline).toHaveBeenCalledTimes(1);
   });
 
+  it("discards a failed probe if the platform recovered without an online event", async () => {
+    let fail!: () => void;
+    probe.mockImplementationOnce(() => new Promise<Response>((_, reject) => {
+      fail = () => reject(new TypeError("Failed to fetch"));
+    }));
+    render(<NetworkStatusBanner />);
+    goOffline();
+    await wait(1_500);
+    setOnLine(true);
+    await act(async () => { fail(); });
+    expect(banner()).toBeNull();
+    await wait(30_000);
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears stale offline state on a reply after a missed online event and detects a later drop", async () => {
+    unreachable();
+    render(<NetworkStatusBanner />);
+    goOffline();
+    await wait(1_500);
+    expect(banner()).not.toBeNull();
+    setOnLine(true);
+    act(() => { reportNetworkReachable(); });
+    expect(banner()).toBeNull();
+    await wait(5_000);
+    expect(probe).toHaveBeenCalledTimes(1);
+    goOffline();
+    await wait(1_500);
+    expect(banner()).not.toBeNull();
+  });
+
+  it("supersedes a pending probe with a real reply but checks again if the signal stays offline", async () => {
+    unreachable();
+    probe.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    }));
+    render(<NetworkStatusBanner />);
+    goOffline();
+    await wait(1_500);
+    act(() => { reportNetworkReachable(); });
+    expect(probe.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    await wait(1_499);
+    expect(banner()).toBeNull();
+    await wait(1);
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(banner()).not.toBeNull();
+  });
+
   it("is not fooled by a reply that lands just as the connection drops", async () => {
     unreachable();
     render(<NetworkStatusBanner />);

@@ -151,10 +151,10 @@ the existing worker startup, trigger-completion and rollback gates.
 
 UAT keeps the backend's maximum concurrency at 20 and sets
 `_CLOUD_RUN_SCALING_CONCURRENCY_TARGET=0.20`. The default 60% target seeks about
-12 concurrent requests per instance, while one Feed worker admits only six
-streams. A 20% target requests earlier scaling at about four average concurrent
+12 concurrent requests per instance, while one instance admits at most 16 live
+streams across its workers. A 20% target requests earlier scaling at about four average concurrent
 requests, preserving shared ingress headroom for Profile, auth and Voice.
-The six-stream worker cap, three-stream owner cap, five-instance limit and DB
+The 16-stream instance cap, three-stream owner cap, five-instance limit and DB
 pool budgets remain enforced. This utilization target cannot eliminate burst
 or maximum-capacity refusals; genuine saturation still returns 503 with its
 retry delay. The optional Cloud Build substitution defaults empty for other
@@ -520,7 +520,12 @@ not restore a parallel `DATABASE_URL` deployment path.
 
 Dev, UAT, and production each select their own home Vertex project (`hushh-pda-dev`,
 `hushh-pda-uat`, `hushh-pda`). The [managed profiles](../consent-protocol/config/managed-ai-runtime.json)
-select `gemini-helium` for Dev and UAT and `gemini-4-hydrogen` for production.
+select `gemini-helium` for Dev, UAT and both dark and live production.
+Before promoting this profile, verify the production allowlist, a successful
+[`probe_gemini_generation_contract.py`](../consent-protocol/scripts/probe_gemini_generation_contract.py)
+baseline for `gemini-helium` on `hushh-pda` at `global`, and an active in-place
+Provisioned Throughput order for that model and endpoint. Keep
+`gemini-4-hydrogen` admitted for rollback.
 All three use `global` for text, `us-central1` for Live Voice and `gemini-embedding-001` for embeddings.
 
 GitHub deployment environments expose only the environment-specific WIF

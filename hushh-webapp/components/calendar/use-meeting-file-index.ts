@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { fileKey, type FileKind } from "@/lib/calendar/calendar-insights-library-model";
-import { insightsResourceKey } from "@/lib/calendar/calendar-insights-resource";
+import { coalescedInsightsRead, insightsResourceKey, insightsSnapshot, storeInsightsSnapshot } from "@/lib/calendar/calendar-insights-resource";
 import type { MeetingLibrary } from "@/lib/services/calendar-insights-service";
 import { readPrivateMeetingLibrary, type PrivateMeetingLibrary } from "@/lib/calendar/calendar-schedule-reads";
 import { CacheService } from "@/lib/services/cache-service";
@@ -12,7 +12,6 @@ import { readLibrary } from "./calendar-meeting-files";
 
 /** How many days back the bounded summary index looks in one cached request. */
 export const FILE_INDEX_DAYS = 14;
-const FILE_INDEX_TTL_MS = 60_000;
 
 export type FileIndex = {
   /** Notes and recordings found for recent meetings, by meeting. */
@@ -35,8 +34,9 @@ function hydrateCached(cached: CachedFileIndex): FileIndex {
 
 /**
  * Which recent meetings have notes or a recording, read in one bounded cached summary request
- * per connected account (instead of 14 sequential per-day POSTs). Never asks for a new permission
- * and never retries disabled doors in a loop.
+ * per connected account (instead of 14 sequential per-day POSTs). A remembered answer paints at
+ * once and is re-checked after a minute; a failed read is never remembered. Never asks for a new
+ * permission and never retries disabled doors in a loop.
  */
 export function useMeetingFileIndex({ enabled, userId, accountIds, today, zone, getIdToken, privateOwner = false, generation }: {
   enabled: boolean; privateOwner?: boolean; generation?: string; userId: string; accountIds: readonly string[]; today: string; zone: string;
@@ -56,16 +56,15 @@ export function useMeetingFileIndex({ enabled, userId, accountIds, today, zone, 
     const cacheKey = insightsResourceKey(userId, [
       "meeting-file-index", ids, today, zone, privateOwner, owner?.generation, epoch,
     ]);
-    const cached = CacheService.getInstance().peek<CachedFileIndex>(cacheKey);
-    if (cached?.isFresh) {
-      setRead({ identity, value: hydrateCached(cached.data) });
-      return;
-    }
+    const fresh = Boolean(CacheService.getInstance().peek(cacheKey)?.isFresh);
+    const kept = insightsSnapshot<CachedFileIndex>(cacheKey);
+    if (kept) setRead({ identity, value: { ...hydrateCached(kept), state: fresh ? kept.state : "loading" } });
+    if (fresh) return;
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && isVaultSessionEpochCurrent(epoch) && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
     const files = new Map<string, FileKind[]>();
     const missing = new Set<string>();
-    let allowed = 0;
+    let allowed = 0, failed = 0;
     const add = (accountId: string, calendarId: string, id: string, kinds: readonly FileKind[]) => {
       const key = fileKey({ account_id: accountId, calendar_id: calendarId, id });
       if (kinds.length) files.set(key, [...new Set([...(files.get(key) ?? []), ...kinds])]);
@@ -77,11 +76,14 @@ export function useMeetingFileIndex({ enabled, userId, accountIds, today, zone, 
       await Promise.all(ids.map(async accountId => {
         if (!current()) return;
         try {
+          // Both shapes share one read per account while it is in flight.
           const library: PrivateMeetingLibrary | MeetingLibrary = privateOwner
-            ? await readPrivateMeetingLibrary({
-                date: today, timeZone: zone, accountId, days: FILE_INDEX_DAYS,
-                firebaseIdToken: await token.current(), signal: controller.signal, isEffectCurrent: current,
-              })
+            ? await coalescedInsightsRead(
+                insightsResourceKey(userId, ["private-library", accountId, today, zone, FILE_INDEX_DAYS]), controller.signal,
+                async signal => readPrivateMeetingLibrary({
+                  date: today, timeZone: zone, accountId, days: FILE_INDEX_DAYS,
+                  firebaseIdToken: await token.current(), signal,
+                }))
             : await readLibrary(userId, accountId, today, zone, () => token.current(), controller.signal, FILE_INDEX_DAYS);
           if (!current()) return;
           if (library.meeting_file_access === "missing") {
@@ -101,15 +103,16 @@ export function useMeetingFileIndex({ enabled, userId, accountIds, today, zone, 
           }
         } catch {
           // Stop cleanly on disabled/unavailable doors rather than looping.
+          failed += 1;
         }
       }));
       if (!current()) return;
       const finalState: FileIndex["state"] = allowed ? "ready" : "off";
-      CacheService.getInstance().set<CachedFileIndex>(cacheKey, {
+      if (!failed) storeInsightsSnapshot<CachedFileIndex>(cacheKey, {
         files: Array.from(files.entries()),
         missing: Array.from(missing),
         state: finalState,
-      }, FILE_INDEX_TTL_MS);
+      });
       publish(finalState);
     })();
     return () => controller.abort();

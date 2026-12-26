@@ -10,10 +10,12 @@ import {
   type AgentMessage,
 } from "@/components/agent/workspace/agent-message-transforms";
 import {
+  isResumableWaitingLocationProposal,
   preserveLiveLocationMessages,
   sanitizeHistoricalLocationText,
 } from "@/lib/agent/main-chat-location-conversation";
 import {
+  discardAllLocationChatDirectories,
   discardLocationChatDirectory,
   markLocationProposalDismissed,
   markLocationProposalSettled,
@@ -483,5 +485,186 @@ describe("Location check-in reload persistence", () => {
       ),
     ).toBe("Selected 30 minutes at Praveen Shiksha Niketan.");
     expect(sanitizeHistoricalLocationText("Tap Check in here to confirm.")).toBe("");
+  });
+
+  it("strips a whole compound confirmation without clipping ordinary prose", () => {
+    expect(
+      sanitizeHistoricalLocationText(
+        "Next up: your nearby check-in. Tap Share & request to confirm both, or Cancel.",
+      ),
+    ).toBe("Next up: your nearby check-in.");
+    expect(sanitizeHistoricalLocationText("Tap Share & request to confirm both, or Cancel.")).toBe("");
+    const prose = "Tap the map to confirm your current position.";
+    expect(sanitizeHistoricalLocationText(prose)).toBe(prose);
+  });
+
+  it("keeps venue details in memory and hydrates only a completion marker", () => {
+    const owner = "settled-marker";
+    const key = `hussh:loc-settled:v1:${owner}`;
+    markLocationProposalSettled(owner, PROPOSAL_ID, {
+      title: "Fixture venue",
+      status: "Checked in for 37 minutes.",
+    });
+    const receipt = readLocationProposalSettlement(owner, PROPOSAL_ID);
+    expect(receipt?.title).toBe("Fixture venue");
+    const saved = sessionStorage.getItem(key);
+    expect(JSON.parse(saved!)).toEqual({ [PROPOSAL_ID]: { settledAt: receipt?.settledAt } });
+    discardLocationChatDirectory(owner);
+    sessionStorage.setItem(key, saved!);
+    expect(readLocationProposalSettlement(owner, PROPOSAL_ID)).toEqual({
+      status: "Location action completed.",
+      settledAt: receipt?.settledAt,
+    });
+    discardLocationChatDirectory(owner);
+  });
+
+  it("scrubs legacy detail on hydration and clears only the affected owner on lock or logout", () => {
+    const owner = "legacy-location";
+    const other = "other-location";
+    const key = `hussh:loc-settled:v1:${owner}`;
+    const otherKey = `hussh:loc-dismissed:v1:${other}`;
+    sessionStorage.setItem(key, JSON.stringify({ [PROPOSAL_ID]: { status: "Venue", settledAt: 42 } }));
+    sessionStorage.setItem(otherKey, JSON.stringify([PROPOSAL_ID]));
+    expect(readLocationProposalSettlement(owner, PROPOSAL_ID)?.status).toBe("Location action completed.");
+    expect(sessionStorage.getItem(key)).not.toContain("Venue");
+    CacheSyncService.onVaultStateChanged(owner);
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(readLocationProposalSettlement(owner, PROPOSAL_ID)).toBeNull();
+    expect(sessionStorage.getItem(otherKey)).not.toBeNull();
+    CacheSyncService.onAuthSignedOut(other);
+    expect(sessionStorage.getItem(otherKey)).toBeNull();
+    expect(isLocationProposalDismissed(other, PROPOSAL_ID)).toBe(false);
+  });
+
+  it("sweeps unhydrated receipts across owners on global discard without clearing unrelated keys", () => {
+    const keys = ["hussh:loc-settled:v1:cold-a", "hussh:loc-dismissed:v1:cold-b"];
+    for (const key of keys) sessionStorage.setItem(key, "[]");
+    sessionStorage.setItem("unrelated-location", "keep");
+    discardAllLocationChatDirectories();
+    for (const key of keys) expect(sessionStorage.getItem(key)).toBeNull();
+    expect(sessionStorage.getItem("unrelated-location")).toBe("keep");
+    sessionStorage.removeItem("unrelated-location");
+  });
+
+  it("never resumes proposals that ran by themselves while keeping waiting reviews resumable", async () => {
+    expect(
+      isResumableWaitingLocationProposal({ action: "manage_links", autoExecute: true }),
+    ).toBe(false);
+    expect(
+      isResumableWaitingLocationProposal({ action: "withdraw_request", autoExecute: true }),
+    ).toBe(false);
+    expect(
+      isResumableWaitingLocationProposal({ action: "manage_settings", autoExecute: true }),
+    ).toBe(false);
+    expect(
+      isResumableWaitingLocationProposal({ action: "share_live", autoExecute: true }),
+    ).toBe(false);
+    for (const action of [
+      "manage_links",
+      "withdraw_request",
+      "manage_settings",
+      "sms_contacts",
+      "manage_circles",
+      "invite_to_one",
+      "share_live",
+      "ask",
+      "share_public",
+    ]) {
+      expect(isResumableWaitingLocationProposal({ action })).toBe(true);
+      expect(isResumableWaitingLocationProposal({ action, autoExecute: false })).toBe(true);
+    }
+    expect(
+      isResumableWaitingLocationProposal({ action: "set_duration", autoExecute: true }),
+    ).toBe(true);
+    expect(
+      isResumableWaitingLocationProposal({ action: "set_duration" }),
+    ).toBe(true);
+
+    // Round-trip a settled manage_links revoke turn through encrypted history cache & reload.
+    const revokeProposalId = "22222222-3333-4444-8555-666666666666";
+    const scope = { ownerId: OWNER_ID, vaultEpoch: 1, conversationId: CONV_ID };
+    const revokeMessages: AgentMessage[] = [
+      {
+        id: "srv-user-revoke",
+        role: "user",
+        text: "Revoke my public location link",
+        timestamp: "5:45 PM",
+        sentAtMs: 1_700_000_010_000,
+        status: "done",
+      },
+      {
+        id: "srv-asst-revoke",
+        serverMessageId: "srv-asst-revoke",
+        role: "assistant",
+        text: "Revoked 1 public location link. Your private shares remain active.",
+        locationChatText: "Revoked 1 public location link. Your private shares remain active.",
+        locationTextScope: scope,
+        locationChatProposal: {
+          id: revokeProposalId,
+          action: "manage_links",
+          autoExecute: true,
+          stopAll: true,
+        },
+        locationSettlement: {
+          title: "Public link revoked",
+          status: "Revoked 1 public location link. Your private shares remain active.",
+        },
+        timestamp: "5:45 PM",
+        sentAtMs: 1_700_000_011_000,
+        status: "done",
+      },
+    ];
+    const stored = agentMessagesToStoredMessages(revokeMessages, CONV_ID);
+    upsertAgentChatHistoryConversation({
+      userId: OWNER_ID,
+      conversationId: CONV_ID,
+      vaultKey: VAULT_KEY,
+      messages: stored,
+    });
+    await vi.waitFor(() => {
+      expect(mockEncryptedStore.records.size).toBeGreaterThan(0);
+    });
+    const serverRevokeHistory: AgentChatMessage[] = [
+      {
+        id: "srv-user-revoke",
+        conversation_id: CONV_ID,
+        role: "user",
+        content: "Revoke my public location link",
+        status: "complete",
+        created_at: "2026-12-25T12:00:00Z",
+      },
+      {
+        id: "srv-asst-revoke",
+        conversation_id: CONV_ID,
+        role: "assistant",
+        content: "Checking your active public links…",
+        status: "complete",
+        created_at: "2026-12-25T12:00:01Z",
+        metadata: {
+          locationChatProposal: {
+            id: revokeProposalId,
+            action: "manage_links",
+            autoExecute: true,
+            stopAll: true,
+          },
+        },
+      },
+    ];
+    mockChatClient.getAgentChatHistory.mockResolvedValueOnce(serverRevokeHistory);
+    clearAgentChatHistoryCache(OWNER_ID, { includeDevice: false });
+    const reloaded = await loadAgentChatConversationHistory({
+      userId: OWNER_ID,
+      conversationId: CONV_ID,
+      vaultOwnerToken: "tok-reload",
+      vaultKey: VAULT_KEY,
+      force: true,
+    });
+    const hydrated = storedMessagesToAgentMessages(reloaded);
+    const asst = hydrated.find((m) => m.id === "srv-asst-revoke");
+    expect(asst?.text).toBe("Revoked 1 public location link. Your private shares remain active.");
+    expect(asst?.locationSettlement?.status).toBe(
+      "Revoked 1 public location link. Your private shares remain active.",
+    );
+    expect(isResumableWaitingLocationProposal(asst?.locationChatProposal)).toBe(false);
   });
 });

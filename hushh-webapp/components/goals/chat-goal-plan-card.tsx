@@ -42,15 +42,15 @@ export function ChatGoalDraft({ plan, controls }: {
   const hasStages = Boolean(stages?.length);
   const isBuying = goalKind === "buying";
   return (
-    <section aria-label={controls ? "Draft goal" : "Earlier goal draft"} className="my-3 max-w-xl space-y-3">
+    <section aria-label={controls ? "Draft goal" : "Earlier goal draft"} data-one-type-scale="16-14-12" className="my-3 max-w-xl space-y-3">
       <div className="min-w-0 space-y-1 break-words">
-        <p className="text-xs font-medium text-muted-foreground">
+        <p data-one-type-role="caption" className="text-one-caption font-medium text-muted-foreground">
           {controls ? "Review goal before saving" : "Earlier draft"}
         </p>
-        <h3 className="text-base font-semibold">{plan.title}</h3>
-        <p className="whitespace-pre-wrap text-sm">{plan.outcome}</p>
+        <h3 data-one-type-role="title" className="text-one-title font-semibold">{plan.title}</h3>
+        <p className="whitespace-pre-wrap text-one-body">{plan.outcome}</p>
         {plan.targetDate && (
-          <p className="text-sm text-muted-foreground">Target <time dateTime={plan.targetDate}>{plan.targetDate}</time></p>
+          <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">Target <time dateTime={plan.targetDate}>{plan.targetDate}</time></p>
         )}
       </div>
       {approaches && (
@@ -63,8 +63,8 @@ export function ChatGoalDraft({ plan, controls }: {
               className="h-auto min-h-11 w-full min-w-0 justify-start rounded-xl border border-border px-3 py-2.5 text-left aria-pressed:bg-muted [&>span]:min-w-0 [&>span]:w-full"
               onClick={controls && (() => controls.choose(index))}>
               <span className="min-w-0 w-full space-y-0.5 whitespace-normal text-left [overflow-wrap:anywhere]">
-                <span id={`${approachPickerId}-choice-${index}`} className="block text-sm font-medium">{approach.label}</span>
-                <span id={`${approachPickerId}-effect-${index}`} className="block text-sm font-normal text-muted-foreground">{approach.tradeoff}</span>
+                <span id={`${approachPickerId}-choice-${index}`} data-one-type-role="label" className="block text-one-label font-medium">{approach.label}</span>
+                <span id={`${approachPickerId}-effect-${index}`} data-one-type-role="caption" className="block text-one-caption font-normal text-muted-foreground">{approach.tradeoff}</span>
               </span>
             </Button>
           ))}
@@ -74,14 +74,14 @@ export function ChatGoalDraft({ plan, controls }: {
         <div aria-label="Goal stages" className="space-y-2.5">
           {stages.map((stage, stageIndex) => (
             <div key={`${stage.name}-${stageIndex}`} className="rounded-xl border border-border/70 bg-foreground/[0.02] px-3 py-2.5">
-              <p className="text-xs font-semibold text-foreground/90">
+              <p data-one-type-role="caption" className="text-one-caption font-semibold text-foreground/90">
                 {`Stage ${stageIndex + 1} - ${stage.name}${stage.timing ? ` (${stage.timing})` : ""}`}
               </p>
-              <ul className="mt-1.5 space-y-1 text-sm">
+              <ul className="mt-1.5 space-y-1 text-one-body">
                 {stage.steps.map((step, stepIndex) => (
                   <li key={`${step.title}-${stepIndex}`} className="flex items-start justify-between gap-2 break-words">
                     <span>{step.title}</span>
-                    <span className="shrink-0 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    <span data-one-type-role="caption" className="shrink-0 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-one-caption font-medium text-muted-foreground">
                       {step.owner === "one" ? "One" : "You"}
                     </span>
                   </li>
@@ -89,23 +89,23 @@ export function ChatGoalDraft({ plan, controls }: {
               </ul>
             </div>
           ))}
-          <p className="text-xs text-muted-foreground">
-            Tap Done on a step, or tell me in chat. I keep the count.
-          </p>
         </div>
       ) : (!approaches || controls?.selection) && Boolean(plan.steps?.length) ? (
-        <div className="space-y-1.5">
-          <ul aria-label="Proposed tasks" className="list-disc space-y-1 break-words pl-5 text-sm">
-            {plan.steps?.map(step => <li key={step}>{step}</li>)}
+        <div className="rounded-xl border border-border/70 bg-foreground/[0.02] px-3 py-2.5">
+          <p data-one-type-role="caption" className="text-one-caption font-semibold text-foreground/90">Plan steps</p>
+          <ul aria-label="Proposed tasks" className="mt-1.5 space-y-1.5 text-one-body">
+            {plan.steps?.map(step => (
+              <li key={step} className="flex items-start gap-2 break-words">
+                <span className="mt-2 size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)]" aria-hidden="true" />
+                <span>{step}</span>
+              </li>
+            ))}
           </ul>
-          <p className="text-xs text-muted-foreground">
-            Tap Done on a step, or tell me in chat. I keep the count.
-          </p>
         </div>
       ) : null}
       {clarification && (
         <div className="space-y-2">
-          <p className="break-words text-sm font-medium">{clarification.question}</p>
+          <p data-one-type-role="label" className="break-words text-one-label font-medium">{clarification.question}</p>
           <div role="group" aria-label="Answers" className="flex flex-wrap gap-2">
             {clarification.answers.map(answer => (
               <Button key={answer} type="button" variant="plain" disabled={disabled || !onAnswer}
@@ -121,7 +121,7 @@ export function ChatGoalDraft({ plan, controls }: {
           </div>
         </div>
       )}
-      {controls?.error && <p role="alert" className="text-sm text-muted-foreground">{controls.error}</p>}
+      {controls?.error && <p role="alert" data-one-type-role="caption" className="text-one-caption text-muted-foreground">{controls.error}</p>}
       {controls?.recovery ?? (showActions && (
         <div className="space-y-2">
           <div className="flex flex-wrap gap-2">
@@ -392,7 +392,7 @@ export function ChatGoalPlanCard({
   if ((earlierTurn || removed) && !submitted && !outcome) return <ChatGoalDraft plan={proposal} />;
   // A different review can temporarily own the controls. Keep the agent's question in the transcript.
   if (conversational && hidden && clarification && !submitted && !outcome) {
-    return <p className="my-2 break-words text-sm">{clarification.question}</p>;
+    return <p className="my-2 break-words text-one-body">{clarification.question}</p>;
   }
   const visible = !hidden || (conversational && Boolean(submitted));
   return (

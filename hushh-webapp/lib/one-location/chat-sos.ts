@@ -5,12 +5,12 @@ import { LocationAccountSettingsResource, updateLocationAccountSettings } from "
 import { DEFAULT_MAX_FIX_AGE_MS, publishPointToGrants } from "@/lib/location/publisher";
 import { activeOwnerGrants } from "@/lib/location/sharing-state";
 import { isLocationPermissionDeniedError } from "@/lib/one-location/location-readiness";
-import { OwnerOperationGate, stopSosShares } from "./command-sos";
+import { OwnerOperationGate, stopSosOnServer } from "./command-sos";
 import { encryptLocationForRecipient } from "./encryption";
 import { LocationBus } from "./location-bus";
 import { isSmsTriggeredGrant } from "./notifications";
 import { OneLocationService } from "./service";
-import { clearSosIncident, loadSosIncident, mergeSosGrantIds, reconcileSosIncident, saveSosIncident, type SosIncident } from "./sos-incident";
+import { loadSosIncident, mergeSosGrantIds, reconcileSosIncident, settleSosStop, type SosIncident } from "./sos-incident";
 import { createSosSendIntent, isSosShareReadyRecipient, runSosPanic, SosPanicError, type SosDeliveryOutcome } from "./sos-trigger";
 import type { OneLocationGrant, OneLocationRecipient, PlainLocationPoint } from "./types";
 
@@ -195,7 +195,7 @@ export async function sendChatSos(session: OwnerSession & {
     assertMeasuredPoint(point, pointMaxAgeMs);
 
     let failure: string | undefined;
-    const { delivery, ...incident } = await runSosPanic({
+    const { delivery, createdGrantIds, ...incident } = await runSosPanic({
       vaultOwnerToken: token, ownerUserId: ownerId, recipients, point, note,
       isStale: () => !isCurrent(), sendIntent,
       prepareEnvelope: async (recipient, measuredPoint) => {
@@ -222,7 +222,7 @@ export async function sendChatSos(session: OwnerSession & {
     }).catch((error: unknown) => {
       if (!(error instanceof SosPanicError) || !error.partialIncident) throw error;
       failure = error.message;
-      return { ...error.partialIncident, delivery: error.delivery };
+      return { ...error.partialIncident, createdGrantIds: error.createdGrantIds, delivery: error.delivery };
     });
 
     const publication = {
@@ -245,7 +245,7 @@ export async function sendChatSos(session: OwnerSession & {
       if (!mayEmail()) return noEmail;
       try {
         const mail = await OneLocationService.sendSosEmails({
-          vaultOwnerToken: token, grantIds: incident.grantIds, note,
+          vaultOwnerToken: token, grantIds: createdGrantIds, note,
           latitude: point.latitude, longitude: point.longitude, accuracyM: point.accuracyM,
           capturedAt: point.capturedAt, isEffectCurrent: mayEmail,
         });
@@ -285,20 +285,11 @@ export async function stopChatSos(session: OwnerSession & {
     if (signal?.aborted) return { revoked: [], unresolved: grantIds };
     pendingEmails.delete(ownerId);
 
-    const result = await stopSosShares({ grantIds, signal, revoke: (grantId) => {
-      requireCurrent(isCurrent);
-      return OneLocationService.revokeGrant({ vaultOwnerToken: token, grantId });
-    } });
-    const stored = loadSosIncident(ownerId);
-    if (isCurrent() && (!stored || stored.grantIds.every((id) => reviewed.has(id)))) {
-      if (result.unresolved.length) {
-        saveSosIncident({ ownerUserId: ownerId, startedAt: stored?.startedAt ?? new Date().toISOString(), grantIds: result.unresolved });
-      } else if (stored) {
-        clearSosIncident();
-      }
-    }
-    if (grantIds.length) CacheSyncService.onOneLocationStateMutated(ownerId);
-    return result;
+    if (!grantIds.length) return { revoked: [], unresolved: [] };
+    const { revoked, ended, unresolved } = await stopSosOnServer(token, grantIds, true);
+    if (isCurrent()) settleSosStop(ownerId, ended, unresolved);
+    CacheSyncService.onOneLocationStateMutated(ownerId);
+    return { revoked, unresolved };
   } finally {
     operations.finish(ownerId, operation);
   }

@@ -24,9 +24,26 @@ function scriptIn(tree: unknown, id: string): Record<string, unknown> | undefine
 
 describe("root layout metadata", () => {
   afterEach(() => { vi.unstubAllEnvs(); });
-  it("keeps the canonical Hussh One title and base URL", () => {
-    expect(metadata.title).toBe("hussh One");
-    expect(metadata.metadataBase?.toString()).toBe("https://one.hussh.si/");
+  it.each([
+    ["local", "development", "[LOCAL]"],
+    ["dev", "uat", "[DEV]"],
+    ["", "development", "[DEV]"],
+    ["uat", "uat", "[UAT]"],
+    ["prod", "production", ""],
+    ["", "production", ""],
+  ])("sets the tab title for profile %j and app %j", async (profile, app, prefix) => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("APP_RUNTIME_PROFILE", profile);
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", app);
+    vi.resetModules();
+    const { metadata: root } = await import("@/app/layout");
+    expect(root.title).toEqual(prefix
+      ? { default: `${prefix} hussh One`, template: `${prefix} %s` }
+      : "hussh One");
+    expect(root.metadataBase?.toString()).toBe("https://one.hussh.si/");
+    expect(root.openGraph?.title).toBe("hussh One");
+    expect(root.twitter?.title).toBe("hussh One");
+    expect(root.robots).toBeUndefined();
   });
 
   it("publishes OpenGraph and Twitter image metadata", () => {
@@ -40,7 +57,7 @@ describe("root layout metadata", () => {
     ["You're invited to hussh One", inviteMetadata],
   ] as const)("shares one brand and an aspect-correct card for %s", async (title, page) => {
     const image = { url: "/brand/share-card.png", width: 1200, height: 630, alt: "hussh One" };
-    expect(page.title).toBe(title);
+
     expect(page.description).toContain("private personal agent");
     const copy = { title, description: page.description, images: [image] };
     expect(page.openGraph).toMatchObject({ ...copy, siteName: "hussh One" });
@@ -50,6 +67,7 @@ describe("root layout metadata", () => {
   });
 
   it("keeps invite metadata independent of the sender and referral URL", () => {
+    expect(inviteMetadata.title).toBe("You're invited to hussh One");
     expect(inviteMetadata.openGraph?.url).toBeUndefined();
     expect(inviteMetadata.description).not.toBe(metadata.description);
   });

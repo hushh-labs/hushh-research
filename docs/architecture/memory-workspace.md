@@ -104,8 +104,12 @@ An owner whose memory is paged has one original text: the pages in the private
 
 ## V1 conversational STM and memory.md
 
+This section describes the classic document, which own-cloud owners and Puppy keep. Private
+Sandbox owners use the paged document in
+[One memory.md in the Confidential Sandbox](#one-memorymd-in-the-confidential-sandbox).
+
 Canonical typed chat uses the complete encrypted ADK transcript until compaction.
-In shipped UAT/production and for `v1_markdown_only` / `dual_read_shadow_compile` owners on `dev`, the model receives the current full `one_memory.markdown` document, the last
+For `v1_markdown_only` / `dual_read_shadow_compile` owners, the model receives the current full `one_memory.markdown` document, the last
 validated STM summary, and the unsummarized conversation without vector search or
 Wiki lookup; once an owner switches `migration_state` to `wiki_primary_with_v1_rollback` or `wiki_primary` on `dev`, turns replace the 96,000-character `one_memory.markdown` attachment with `STATE_WIKI_HOT_DIGEST` (`hot.md <= 8,000` characters) plus bounded Personal Wiki recall tools (`search_wiki`, `read_wiki_page`, `trace_claim`), and `wiki_primary` retires classic `one_memory.markdown` rewrites and Pod Schema-2 `_apply_sink` fact writes. The LTM transport permits 128,000 characters so the
 96,000-character V1 document budget and the existing bounded app context fit without
@@ -300,7 +304,7 @@ on this page.
 
 ## Personal Wiki Memory and live ADK boundary (dev pilot)
 
-Shipped UAT and production chat memory remains `one_memory.markdown` (`one.memory.md.v1`, 96,000-character limit) inside encrypted PKM. On `dev`, the encrypted Personal Wiki (`one_wiki` over `<prefix>/wiki/v1/`) operates alongside `one_memory.markdown` as the private agent's cited working store while preserving PKM as the sole external sharing authority:
+Outside the Private Sandbox, chat memory remains `one_memory.markdown` (`one.memory.md.v1`, 96,000-character limit) inside encrypted PKM. Private Sandbox owners use the paged `memory.md` instead of this wiki. On `dev`, the encrypted Personal Wiki (`one_wiki` over `<prefix>/wiki/v1/`) operates alongside `one_memory.markdown` as the private agent's cited working store while preserving PKM as the sole external sharing authority:
 
 - **Authority, PKM write-through, and export wall:** Both `one_wiki` and `source_library` carry `shareable: "never"` across server (`domain_contracts.py`) and client (`pkm-scope-policy.ts`) policy registries and are refused on `attr.*` and `pkm.read` exports. Claims synthesized in the Personal Wiki classify through the unified `wiki_claim_projection_v1` preparation contract (`requestPkmMemoryPreparation`), check nested `financial` and `identity` specialist snapshots plus pre-existing non-wiki PKM leaves so existing structured records are never clobbered (`state: "conflicted"`), and stay in `private_candidate` whenever active external grants cover the target scope (`activeRecipientCount > 0`) or the source is an imported archive. Confirmed or conflict-free first-party projections write through `PkmWriteCoordinator.saveMergedDomain` into encrypted PKM domain blobs (recording private `_wiki_projections` provenance) and emit non-broadening `pkm_scope_registry` posture so `DynamicScopeGenerator` never widens `attr.<domain>.*` across unconfirmed sibling branches.
 - **Root personal documents and per-owner cutover:** When wiki mode is active on `dev`, `hot.md` (`<= 8,000` characters) provides a compact orientation index rendered via `STATE_WIKI_HOT_DIGEST` (`wiki_recall_instruction`) strictly outside `STATE_MEMORY_DIGEST`'s `4,000`-character curated cap and delimited as untrusted owner reference context (`instruction_authority="none"`), `identity.md` reflects structured `identity` PKM records without silent overwrite, and `soul.md` stays bound to the closed `identity.communication_preferences` schema (`hushh_mcp/one_adk/owner_style.py`). Owners progress through `v1_markdown_only` -> `dual_read_shadow_compile` -> `wiki_primary_with_v1_rollback` -> `wiki_primary` via `/wiki/migrate`; `wiki_primary_with_v1_rollback` and `wiki_primary` suppress duplicate classic `STATE_MEMORY_DIGEST` and 96,000-character `one_memory.markdown` turn dumps whenever `hot.md` is active, `wiki_primary` retires classic `one_memory.markdown` consolidation/staging and Pod Schema-2 `_apply_sink` writes in favor of direct `WikiKnowledgeWriter` synthesis, and `/wiki/rollback` restores tombstone-scrubbed V1 Markdown losslessly into `one_memory.markdown`.

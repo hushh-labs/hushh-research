@@ -1,6 +1,7 @@
 "use client";
 
 import { ApiService } from "@/lib/services/api-service";
+import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
 import type { OneChatReplyMessageDetail } from "@/components/agent/workspace/message-action-bar";
 
 const MAX_REPLY_EXCERPT_CHARS = 220;
@@ -24,10 +25,74 @@ export function formatReplyDraftText(
   return body ? `${quoteLine}\n\n${draftText}` : quoteLine;
 }
 
+type ExchangeMessage = {
+  id: string;
+  serverMessageId?: string;
+  turnRunIds?: string[];
+  role: "user" | "assistant";
+  ephemeral?: boolean;
+  restoredFromHistory?: boolean;
+};
+
+/**
+ * The message, its paired side, and any passing notice between them. Only neighbours pair up:
+ * another reply in between may be its own turn, and the agent's receipt settles that.
+ */
+export function pairedExchange<T extends ExchangeMessage>(messages: readonly T[], messageId: string): T[] {
+  const at = messages.findIndex((item) => item.id === messageId || item.serverMessageId === messageId);
+  const target = messages[at];
+  if (!target) return [];
+  const step = target.role === "user" ? 1 : -1;
+  const sentWith = (one?: ExchangeMessage, two?: ExchangeMessage) =>
+    one?.role === "user" && Boolean(one.turnRunIds?.some((run) => two?.turnRunIds?.includes(run)));
+  let other = at + step;
+  // Messages sent together share one reply.
+  while (messages[other]?.ephemeral || (step > 0 && sentWith(messages[other], target))) other += step;
+  const pair = messages[other];
+  if (!pair || pair.role === target.role) return [target];
+  // Legacy single-message deletes can put unrelated saved rows next to each other.
+  // Only the server can pair those rows. Its receipt removes the other side.
+  const sharedRun = target.turnRunIds?.some(run => pair.turnRunIds?.includes(run));
+  if (!sharedRun && (target.restoredFromHistory || pair.restoredFromHistory ||
+    (target.serverMessageId && pair.serverMessageId) ||
+    (target.turnRunIds?.length && pair.turnRunIds?.length))) return [target];
+  const last = Math.max(at, other);
+  let first = Math.min(at, other);
+  while (sentWith(messages[first - 1], messages[first])) first -= 1;
+  return messages.slice(first, last + 1);
+}
+
+/**
+ * Every id the agent may know this exchange by. A message just sent has no saved id on screen, and
+ * a retried one has a run for each attempt, so its request ids go too.
+ */
+export function exchangeIds(exchange: readonly ExchangeMessage[]): string[] {
+  const saved = exchange.flatMap((item) => item.serverMessageId ?? []);
+  const runs = exchange.flatMap((item) => item.turnRunIds ?? []);
+  const ids = [...new Set([...saved, ...runs])];
+  return ids.length ? ids : exchange.slice(0, 1).map((item) => item.id);
+}
+
+/** Put messages back where they were, leaving anything that arrived meanwhile in place. */
+export function restoreMessages<T extends { id: string }>(
+  current: readonly T[], before: readonly T[], removed: readonly T[],
+): T[] {
+  const next = [...current];
+  for (const item of removed) {
+    if (next.some((other) => other.id === item.id)) continue;
+    const previous = before[before.findIndex((other) => other.id === item.id) - 1];
+    const after = previous ? next.findIndex((other) => other.id === previous.id) : -1;
+    next.splice(previous && after < 0 ? next.length : after + 1, 0, item);
+  }
+  return next;
+}
+
+/** Delete one whole exchange. Returns the ids the agent removed. */
 export async function deleteAgentChatMessage(
   conversationId: string,
   messageId: string,
-): Promise<{ deleted: boolean }> {
+  options: { vaultKey?: string | null; mayBeUnsaved?: boolean } = {},
+): Promise<{ deleted: boolean; messageIds: string[] }> {
   const cleanConversationId = conversationId.trim();
   const cleanMessageId = messageId.trim();
   if (!cleanConversationId || !cleanMessageId) {
@@ -36,9 +101,11 @@ export async function deleteAgentChatMessage(
 
   const response = await ApiService.ownerPodRequest(
     `agent-chat/conversations/${encodeURIComponent(cleanConversationId)}/messages/${encodeURIComponent(cleanMessageId)}`,
-    { method: "DELETE" },
+    { method: "DELETE", ...(options.vaultKey ? { headers: await oneChatKeyHeaders(options.vaultKey) } : {}) },
   );
 
+  // A reply that failed before the agent saved anything has nothing to remove there.
+  if (response.status === 404 && options.mayBeUnsaved) return { deleted: true, messageIds: [] };
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as
       | { detail?: string | { message?: string }; message?: string }
@@ -55,12 +122,13 @@ export async function deleteAgentChatMessage(
   }
 
   const body = (await response.json().catch(() => null)) as
-    | { deleted?: unknown }
+    | { deleted?: unknown; deleted_message_ids?: unknown }
     | null;
   if (!body || body.deleted !== true) {
     throw new Error("Message deletion could not be verified.");
   }
-  return { deleted: true };
+  const ids = Array.isArray(body.deleted_message_ids) ? body.deleted_message_ids : [];
+  return { deleted: true, messageIds: ids.filter((id): id is string => typeof id === "string") };
 }
 
 const CARD_ID = /^[A-Za-z0-9_.:-]{1,200}$/;

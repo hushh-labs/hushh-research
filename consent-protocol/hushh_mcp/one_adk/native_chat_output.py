@@ -17,7 +17,9 @@ from pydantic import ValidationError
 from hushh_mcp.adk_bridge.contract import SpecialistReadResult
 from hushh_mcp.one_adk.action_card_history import (
     ACTION_CARD_TOOLS,
+    APP_ACTION_CARD,
     CARD_UNAVAILABLE,
+    MAIL_DRAFT_CARD,
     action_card,
 )
 from hushh_mcp.one_adk.approval_policy import CHAT_CONNECTION_ACTIONS
@@ -26,9 +28,9 @@ from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
 from hushh_mcp.one_adk.file_offer import FILE_OFFER_TOOL_NAME, offers_file
 from hushh_mcp.one_adk.follow_up_suggestions import (
     FOLLOW_UP_TOOL_NAME,
-    MIN_SUGGESTIONS,
-    normalize_follow_ups,
+    shown_next_steps,
 )
+from hushh_mcp.one_adk.location_chat_proposal import PROPOSAL_READY as LOCATION_PROPOSAL_READY
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, location_chat_proposal_from_result
 from hushh_mcp.one_adk.morphy_a2ui import (
     build_advisor_review_brief_surface,
@@ -58,6 +60,7 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     validate_surface_message,
 )
 from hushh_mcp.one_adk.state_keys import STATE_GMAIL_TODO_REVIEW, STATE_PENDING_DIRECTIVE
+from hushh_mcp.services.calendar_event_facts import clashes
 from hushh_mcp.services.chat_key import current_chat_key_markers
 from hushh_mcp.services.email_mail_brief import MailBrief
 
@@ -291,8 +294,55 @@ def _validate_client_directive(
 
 def client_directives(event: Event) -> list[dict[str, Any]]:
     """The reviewed actions this event asks the app to show, live or read back from history."""
+    return _read_directives(event)[0]
+
+
+def unshown_card(event: Event) -> str | None:
+    """Which card this event offered the owner that the app cannot show, if any.
+
+    The reply may already point at it, so the app is told and offers it again.
+    """
     if event.partial is True:
-        return []
+        return None
+    for part in getattr(event.content, "parts", None) or []:
+        response = None if part.thought else part.function_response
+        if response is None:
+            continue
+        status = (_unwrap_tool_dict(response.response) or {}).get("status")
+        if response.name in _MAIL_DRAFT_TOOLS:
+            if (
+                status == "draft_opened"
+                and _mail_draft_tool_response(response.name, response.response) is None
+            ):
+                return MAIL_DRAFT_CARD
+        elif response.name == TOOL_NAME:
+            if (
+                status == LOCATION_PROPOSAL_READY
+                and location_chat_proposal_from_result(response.response) is None
+            ):
+                return APP_ACTION_CARD
+        elif response.name in _STRUCTURED_REVIEW_TOOLS and status in _STRUCTURED_REVIEW_STATUSES:
+            if _structured_review_response(response.name, response.response) is None:
+                return APP_ACTION_CARD
+    shown, lost = _read_directives(event)
+    return APP_ACTION_CARD if lost and not shown else None
+
+
+def _asks_owner(state_key: str | None, raw: Any) -> bool:
+    """Whether the server prepared this review for the owner's tap. Only its own state can."""
+    payload = raw.get("payload") if isinstance(raw, dict) else None
+    return (
+        state_key is not None
+        and isinstance(payload, dict)
+        and payload.get("needsConfirmation") is True
+        and _extract_directive_action_key(payload) is not None
+    )
+
+
+def _read_directives(event: Event) -> tuple[list[dict[str, Any]], bool]:
+    """The reviews this event can show, and whether one it prepared cannot be shown."""
+    if event.partial is True:
+        return [], False
     candidates: list[tuple[str | None, Any]] = []
     actions = getattr(event, "actions", None)
     state_delta = getattr(actions, "state_delta", None)
@@ -318,7 +368,7 @@ def client_directives(event: Event) -> list[dict[str, Any]]:
                 if unwrapped is not None and unwrapped is not raw_resp and "directive" in unwrapped:
                     candidates.append((None, unwrapped["directive"]))
     if not candidates:
-        return []
+        return [], False
 
     raw_event_id = getattr(event, "id", None)
     event_prefix = (
@@ -331,9 +381,11 @@ def client_directives(event: Event) -> list[dict[str, Any]]:
     markers = current_chat_key_markers()
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
+    lost = False
     for state_key, raw_candidate in candidates:
         validated = _validate_client_directive(raw_candidate, state_key=state_key)
         if validated is None:
+            lost = lost or _asks_owner(state_key, raw_candidate)
             continue
         kind, sanitized_payload = validated
         canonical = json.dumps(
@@ -348,15 +400,16 @@ def client_directives(event: Event) -> list[dict[str, Any]]:
         directive_id = f"{event_prefix}:{digest[:16]}" if event_prefix else f"dir_{digest[:24]}"
         directive = {"id": directive_id, "kind": kind, "payload": sanitized_payload}
         encoded = json.dumps(directive, allow_nan=False, separators=(",", ":"))
-        if len(encoded.encode("utf-8")) > _MAX_CLIENT_DIRECTIVE_BYTES:
-            continue
-        if any(marker in encoded for marker in markers):
+        if len(encoded.encode("utf-8")) > _MAX_CLIENT_DIRECTIVE_BYTES or any(
+            marker in encoded for marker in markers
+        ):
+            lost = lost or _asks_owner(state_key, raw_candidate)
             continue
         seen.add(canonical)
         out.append(directive)
         if len(out) >= _MAX_CLIENT_DIRECTIVES_PER_EVENT:
             break
-    return out
+    return out, lost
 
 
 def _client_directive_frames(event: Event) -> list[str]:
@@ -654,6 +707,10 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             ]
 
         if tool_name in _CONNECTOR_STATUS_TOOLS:
+            if tool_name == "inspect_private_connectors" and status == "curated_setup":
+                return []  # Curated OAuth lives in Connectors, never on a custom MCP card.
+            if status in {"not_supported", "blocked"}:
+                return []  # Nothing to connect, so no card may ask the owner to.
             provider = _infer_provider_for_tool(tool_name, payload) or (
                 "custom"
                 if tool_name in {"inspect_private_connectors", "probe_private_connector"}
@@ -954,10 +1011,18 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 else []
             )
             if valid_events:
+                # Multi-account listings discard identity after counting participating pairs.
+                count = (
+                    payload.get("schedule_conflict_count")
+                    if tool_name == "calendar_events"
+                    else None
+                )
+                if type(count) is not int or count < 0:
+                    count = len(clashes(valid_events))
                 return [
                     build_calendar_schedule_surface(
                         events=valid_events,
-                        conflict_count=int(payload.get("conflict_count") or 0),
+                        conflict_count=count,
                         free_window_summary=str(payload.get("next_free_slot") or "") or None,
                     )
                 ]
@@ -1628,9 +1693,62 @@ _DURABLE_HISTORY_POST_TOOLS = frozenset(
         "read_portfolio_context",
         "read_portfolio_snapshot",
         "run_portfolio_optimizer",
+        "get_cached_stock_verdict",
+        "get_stock_verdict",
+        "run_stock_debate",
+        "get_market_quotes",
+        "get_market_movers",
+        "search_verified_advisors",
+        "list_verified_advisors",
         "record_compact_activity_receipt",
     }
 )
+
+
+def _public_quote_row_for_history(row: Any) -> dict[str, Any] | None:
+    if not isinstance(row, dict):
+        return None
+    ticker = str(row.get("ticker") or "").strip().upper()[:16]
+    if not ticker:
+        return None
+    return {
+        "ticker": ticker,
+        "name": row.get("name"),
+        "price": row.get("price"),
+        "change_percent_today": row.get("change_percent_today"),
+        "as_of": row.get("as_of"),
+        "currency": row.get("currency"),
+        "source": row.get("source"),
+        "is_stale": bool(row.get("is_stale")),
+    }
+
+
+def _public_advisor_row_for_history(adv: Any) -> dict[str, Any] | None:
+    if not isinstance(adv, dict):
+        return None
+    name = str(adv.get("name") or adv.get("displayName") or "").strip()
+    if not name:
+        return None
+    raw_specs = adv.get("specialties") or adv.get("services_offered")
+    specs = (
+        [str(s).strip()[:48] for s in raw_specs if str(s or "").strip()][:4]
+        if isinstance(raw_specs, list)
+        else []
+    )
+    raw_fee = adv.get("fee_structure") or adv.get("feeStructure")
+    if isinstance(raw_fee, list):
+        fee_val: Any = [str(x).strip()[:48] for x in raw_fee if str(x or "").strip()][:4]
+    else:
+        fee_val = str(raw_fee or "").strip()[:80]
+    return {
+        "name": name[:80],
+        "firm": str(adv.get("firm") or "").strip()[:80],
+        "specialties": specs,
+        "crd": str(adv.get("crd") or adv.get("crdNumber") or adv.get("crd_number") or "").strip()[
+            :24
+        ],
+        "fee_structure": fee_val,
+    }
 
 
 def _mail_surfaces(result: Any) -> list[dict[str, Any]]:
@@ -1681,6 +1799,8 @@ def project_durable_post_tool_a2ui_surfaces(
 
     Never retains email subjects, calendar titles, browser URLs, account emails, or draft bodies;
     those travel over the live encrypted SSE turn and hydrate from the client's unlocked vault.
+    Public market quotes, public stock research previews (with vault holding stripped for local
+    hydration), and public SEC/FINRA advisor directory rows are preserved so reload matches live UI.
     """
     if tool_name not in _DURABLE_HISTORY_POST_TOOLS:
         return []
@@ -1750,6 +1870,119 @@ def project_durable_post_tool_a2ui_surfaces(
                 "observation_date": str(raw_opt_meta.get("observation_date") or "") or None,
             }
         return _enriched_tool_a2ui_surfaces(tool_name, redacted_portfolio)
+    if tool_name == "get_market_quotes":
+        if payload.get("content_redacted") is True:
+            return []
+        raw_quotes = payload.get("quotes")
+        public_quotes = (
+            [
+                row
+                for item in raw_quotes[:10]
+                if (row := _public_quote_row_for_history(item)) is not None
+            ]
+            if isinstance(raw_quotes, list)
+            else []
+        )
+        raw_unavail = payload.get("unavailable")
+        public_unavail = (
+            [str(sym).strip().upper()[:16] for sym in raw_unavail[:6] if str(sym or "").strip()]
+            if isinstance(raw_unavail, list)
+            else None
+        )
+        return _enriched_tool_a2ui_surfaces(
+            tool_name,
+            {
+                "status": payload.get("status"),
+                "quotes": public_quotes,
+                **({"unavailable": public_unavail} if public_unavail else {}),
+            },
+        )
+    if tool_name == "get_market_movers":
+        if payload.get("content_redacted") is True:
+            return []
+        public_movers: dict[str, Any] = {
+            "status": payload.get("status"),
+            "view": payload.get("view"),
+            "session_label": payload.get("session_label"),
+        }
+        for bucket in ("gainers", "losers", "active"):
+            raw_bucket = payload.get(bucket)
+            if isinstance(raw_bucket, list):
+                public_movers[bucket] = [
+                    row
+                    for item in raw_bucket[:10]
+                    if (row := _public_quote_row_for_history(item)) is not None
+                ]
+        return _enriched_tool_a2ui_surfaces(tool_name, public_movers)
+    if tool_name in {"get_cached_stock_verdict", "get_stock_verdict", "run_stock_debate"}:
+        if payload.get("content_redacted") is True:
+            return []
+        raw_quote = payload.get("quote")
+        raw_screening = payload.get("screening")
+        raw_prelim = payload.get("preliminary_decision")
+        public_verdict: dict[str, Any] = {
+            "status": payload.get("status"),
+            "ticker": payload.get("ticker"),
+            "company_name": payload.get("company_name"),
+            "decision": payload.get("decision"),
+            "verdict": payload.get("verdict"),
+            "conviction": payload.get("conviction"),
+            "price": payload.get("price"),
+            "change_percent_today": payload.get("change_percent_today"),
+            "as_of": payload.get("as_of"),
+            "currency": payload.get("currency"),
+            "artifact_version": payload.get("artifact_version"),
+            "artifact_id": payload.get("artifact_id"),
+            "summary": payload.get("summary"),
+            "pillars": payload.get("pillars"),
+        }
+        if isinstance(raw_quote, dict):
+            public_verdict["quote"] = {
+                "name": raw_quote.get("name"),
+                "price": raw_quote.get("price"),
+                "change_percent_today": raw_quote.get("change_percent_today"),
+                "as_of": raw_quote.get("as_of"),
+                "currency": raw_quote.get("currency"),
+                "is_stale": bool(raw_quote.get("is_stale")),
+            }
+        if isinstance(raw_screening, dict):
+            public_verdict["screening"] = {
+                "tier": raw_screening.get("tier"),
+                "recommendation_bias": raw_screening.get("recommendation_bias"),
+                "quality_verdict": raw_screening.get("quality_verdict"),
+                "company_name": raw_screening.get("company_name"),
+                "is_investable": bool(raw_screening.get("is_investable")),
+                "is_avoid": bool(raw_screening.get("is_avoid")),
+            }
+        if isinstance(raw_prelim, dict):
+            public_verdict["preliminary_decision"] = {
+                "stance": raw_prelim.get("stance"),
+                "pullback_entry_price": raw_prelim.get("pullback_entry_price"),
+            }
+        return _enriched_tool_a2ui_surfaces(tool_name, public_verdict)
+    if tool_name in {"search_verified_advisors", "list_verified_advisors"}:
+        if payload.get("content_redacted") is True:
+            return []
+        raw_advisors = payload.get("advisors")
+        public_advisors = (
+            [
+                row
+                for item in raw_advisors[:12]
+                if (row := _public_advisor_row_for_history(item)) is not None
+            ]
+            if isinstance(raw_advisors, list)
+            else []
+        )
+        return _enriched_tool_a2ui_surfaces(
+            tool_name,
+            {
+                "status": payload.get("status"),
+                "count": int(payload.get("count") or len(public_advisors)),
+                "share_ready": bool(payload.get("share_ready")),
+                "query": "",
+                "advisors": public_advisors,
+            },
+        )
     if tool_name == "get_my_location":
         return _enriched_tool_a2ui_surfaces(tool_name, {"status": payload.get("status")})
     if tool_name == "record_compact_activity_receipt":
@@ -1991,21 +2224,8 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
         if event.partial or response is None:
             continue
         if response.name == FOLLOW_UP_TOOL_NAME:
-            raw_follow = response.response if isinstance(response.response, dict) else {}
-            if raw_follow.get("status") == "shown":
-                clean_items = normalize_follow_ups(raw_follow.get("suggestions"))
-                if len(clean_items) >= MIN_SUGGESTIONS:
-                    parts.append(
-                        {
-                            "functionResponse": {
-                                "name": FOLLOW_UP_TOOL_NAME,
-                                "response": {
-                                    "status": "shown",
-                                    "suggestions": clean_items,
-                                },
-                            }
-                        }
-                    )
+            if shown := shown_next_steps(response.response):
+                parts.append({"functionResponse": {"name": FOLLOW_UP_TOOL_NAME, "response": shown}})
             continue
         if response.name == FILE_OFFER_TOOL_NAME:
             if offers_file(response):
@@ -2115,6 +2335,11 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 }
             )
 
+    if unshown := unshown_card(event):
+        logger.warning("one_adk.card_unavailable kind=%s", unshown)
+        parts.append(
+            {"functionResponse": {"name": unshown, "response": {"status": CARD_UNAVAILABLE}}}
+        )
     if parts:
         frames.append(
             "data: "

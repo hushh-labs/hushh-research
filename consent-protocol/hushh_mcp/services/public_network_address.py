@@ -12,10 +12,12 @@ def is_public_address(address: str) -> bool:
         return False
     if isinstance(ip, ipaddress.IPv6Address):
         return (
-            ip.ipv4_mapped is None
+            not ip.is_site_local
+            and ip.ipv4_mapped is None
             and ip.sixtofour is None
             and ip.teredo is None
             and ip not in ipaddress.ip_network("64:ff9b::/96")
             and ip not in ipaddress.ip_network("64:ff9b:1::/48")
         )
-    return True
+    # Azure's own host address, public in form only.
+    return str(ip) != "168.63.129.16"

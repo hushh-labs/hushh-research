@@ -67,3 +67,6 @@
 /consent-protocol/db/firebase_erasure_adoption.py @hushh-labs/pipeline-editors
 /consent-protocol/db/legacy_cloud_removal_adoption.py @hushh-labs/pipeline-editors
 /.agents/skills/ @hushh-labs/pipeline-editors
+/.agents/ @hushh-labs/pipeline-editors
+/hushh-webapp/AGENTS.md @hushh-labs/pipeline-editors
+/llms.txt @hushh-labs/pipeline-editors

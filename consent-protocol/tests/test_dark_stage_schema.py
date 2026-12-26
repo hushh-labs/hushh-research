@@ -12,8 +12,8 @@ import pytest
 from tests.test_dev_migration_lane import DB_DIR, _load_ops_module
 
 ROOT = DB_DIR.parents[1]
-DARK = _load_ops_module("schema_503", "scripts/ops/dark_stage_schema.py")
-GUARD = _load_ops_module("guard_503", "scripts/ops/db_migration_release_guard.py")
+DARK = _load_ops_module("schema_504", "scripts/ops/dark_stage_schema.py")
+GUARD = _load_ops_module("guard_504", "scripts/ops/db_migration_release_guard.py")
 
 
 def inputs():
@@ -57,9 +57,19 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
     ]
     assert not any(f.startswith(("491_", "499_")) for f in selected)
     assert GUARD._load_contract(contract_path) == (schema, [])
-    assert (
-        json.loads((ROOT / "deploy/production-dark-stage-hold.json").read_bytes())["active"] is True
-    )
+
+
+def test_production_hold_for_26_12_12():
+    hold = json.loads((ROOT / "deploy/production-dark-stage-hold.json").read_bytes())
+    assert hold["train"] == "26.12.12"
+    assert hold["active"] is True
+    assert hold["live_baseline_sha"] == "8ad5c7d4e86d38f8876633a4213a88c0e4abba63"
+    assert hold["dark_stage_tag"] == "stage"
+    assert {
+        "https://stage.one.hussh.ai",
+        "https://stage.one.hussh.si",
+        "https://stage.api.hussh.ai",
+    } <= set(hold["dark_stage_urls"])
 
 
 def test_dark_view_rejects_an_unexpected_base_or_incomplete_contract():
@@ -76,6 +86,15 @@ def test_dark_view_rejects_an_unexpected_base_or_incomplete_contract():
     c["required_tables"]["gmail_personal_information_requests"].remove("monitor_retired")
     with pytest.raises(ValueError):
         DARK.dark_view(m, c)
+
+
+@pytest.mark.parametrize("table", ("user_push_installations", *DARK.PUSH_TABLES))
+def test_projection_requires_push_columns(table):
+    manifest, contract = inputs()
+    column = "time_zone" if table == "user_push_installations" else "user_id"
+    contract["required_tables"][table].remove(column)
+    with pytest.raises(ValueError):
+        DARK.dark_view(manifest, contract)
 
 
 def test_strict_grant_sql_is_frozen():
@@ -96,7 +115,9 @@ def test_posture_does_not_follow_the_rollback_reader():
     assert '"HUSHH_TRAFFIC_POSTURE=live"' in source[:start]
     script = (
         """
-env_vars=(HUSHH_TRAFFIC_POSTURE=live KEEP=unchanged)
+env_vars=(HUSHH_TRAFFIC_POSTURE=live KEEP=unchanged DRIVE_WORK_DRAIN_ENABLED=true
+          ANSWER_WORK_DRAIN_ENABLED=true CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED=true
+          PKM_ANSWER_PAYMENTS_ENABLED=true PKM_ANSWER_COMPOSER_ENABLED=true)
 if true; then
 """
         + source[start:end]
@@ -106,8 +127,13 @@ printf '%s\\n' "$env_var_string" "$dark_candidate_env"
     )
     lines = subprocess.check_output(["/bin/bash", "-euc", script], text=True).splitlines()  # noqa: S603
     assert lines == [
-        "HUSHH_TRAFFIC_POSTURE=live|KEEP=unchanged",
-        "HUSHH_TRAFFIC_POSTURE=stage_dark|KEEP=unchanged",
+        "HUSHH_TRAFFIC_POSTURE=live|KEEP=unchanged|DRIVE_WORK_DRAIN_ENABLED=true|"
+        "ANSWER_WORK_DRAIN_ENABLED=true|CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED=true|"
+        "PKM_ANSWER_PAYMENTS_ENABLED=true|PKM_ANSWER_COMPOSER_ENABLED=true",
+        "REFERRAL_SCORING_DRAIN_ENABLED=false|MAIL_SCHEDULED_DRAIN_ENABLED=false|"
+        "HUSHH_TRAFFIC_POSTURE=stage_dark|KEEP=unchanged|DRIVE_WORK_DRAIN_ENABLED=false|"
+        "ANSWER_WORK_DRAIN_ENABLED=false|CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED=false|"
+        "PKM_ANSWER_PAYMENTS_ENABLED=false|PKM_ANSWER_COMPOSER_ENABLED=true",
     ]
 
 
@@ -137,3 +163,49 @@ def test_legacy_writer_prevents_live_replay(posture, phase, promote, allowed):
         },
     )
     assert (result.returncode == 0) is allowed
+
+
+async def test_push_expansion_rejects_live_catalog_drift():
+    """Replay real DDL only on a fresh local cluster, never on a configured database."""
+    import asyncpg
+
+    from tests.pkm_conformance import postgres_harness
+
+    if postgres_harness.find_pg_bin() is None:
+        pytest.skip("requires disposable PostgreSQL")
+    server = postgres_harness.TempPostgres()
+    try:
+        server.start_with_recipe("dark-504-empty")
+        conn = await asyncpg.connect(
+            host=server.dir, port=server.port, user="hushh", database="postgres"
+        )
+        try:
+            await conn.execute("""
+                CREATE TABLE actor_profiles(user_id text PRIMARY KEY);
+                CREATE TABLE vault_keys(user_id text PRIMARY KEY);
+                CREATE TABLE user_push_installations(user_id text);
+                INSERT INTO user_push_installations VALUES ('legacy');
+            """)
+            for name in ("201_account_deletion_tombstones.sql", DARK.TAIL[-1]):
+                await conn.execute((DB_DIR / "migrations" / name).read_text())
+            await DARK.verify_push_expansion(conn)
+            assert await conn.fetchval("SELECT time_zone IS NULL FROM user_push_installations")
+            for drift in (
+                "ALTER TABLE user_push_installations ALTER time_zone SET DEFAULT 'UTC'",
+                "ALTER TABLE one_user_engagement_state DISABLE ROW LEVEL SECURITY",
+                "CREATE POLICY exposed ON one_push_engagement_ledger USING (true)",
+                "ALTER TABLE one_proactive_push_outbox DROP CONSTRAINT one_proactive_push_outbox_user_id_fkey",
+                "ALTER TABLE one_push_notification_preferences DISABLE TRIGGER one_push_notification_preference_fence",
+            ):
+                tx = conn.transaction()
+                await tx.start()
+                try:
+                    await conn.execute(drift)
+                    with pytest.raises(ValueError, match="504"):
+                        await DARK.verify_push_expansion(conn)
+                finally:
+                    await tx.rollback()
+        finally:
+            await conn.close()
+    finally:
+        server.stop()

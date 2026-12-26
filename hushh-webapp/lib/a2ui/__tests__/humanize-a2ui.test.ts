@@ -140,7 +140,7 @@ describe("humanizeA2uiCopy and everyday persona vocabulary", () => {
 });
 
 describe("compactRedundantA2uiProse", () => {
-  it("strips duplicate itemized bullet dumps and tables when a calendar_schedule A2UI card is present while keeping lead takeaway and Action items", () => {
+  it("keeps every list beside a schedule card and drops only a table that repeats its rows", () => {
     const surfaces = reduceA2ui([
       {
         version: "1.0",
@@ -178,24 +178,31 @@ describe("compactRedundantA2uiProse", () => {
       },
     ]);
 
-    const verboseReply = [
-      "You have 3 meetings on Friday, with a tight transition after Design Review:",
+    const ranked = [
+      "Here are three things we can move forward:",
       "",
-      "- **Design Review** — 10:00 AM to 11:00 AM (Confirmed)",
-      "- **Investor Update** — 1:00 PM to 2:00 PM (Confirmed)",
-      "- **Architecture Sync** — 3:30 PM to 4:00 PM (Google Meet)",
-      "",
-      "**Action items**",
-      "- Confirm whether Investor Update needs the Q4 deck attached.",
+      "1. **Approve the renewal** before midnight. I can draft the reply.",
+      "2. **Pay the electricity bill**, due on Wednesday. I can find the invoice.",
+      "3. **Design Review** needs the deck. I can look for it in your mail.",
     ].join("\n");
+    expect(compactRedundantA2uiProse(ranked, surfaces)).toBe(ranked);
 
-    const compacted = compactRedundantA2uiProse(verboseReply, surfaces);
-    expect(compacted).toContain(
-      "You have 3 meetings on Friday, with a tight transition after Design Review.",
-    );
-    expect(compacted).not.toContain("Architecture Sync");
-    expect(compacted).toContain("**Action items**");
-    expect(compacted).toContain("Confirm whether Investor Update needs the Q4 deck attached.");
+    const repeated = [
+      "| Event | When |",
+      "| --- | --- |",
+      "| **Design Review** | 10:00 AM |",
+      "| Investor Update | 1:00 PM |",
+      "| Architecture Sync | 3:30 PM |",
+    ].join("\n");
+    expect(compactRedundantA2uiProse(`Friday is busy:\n\n${repeated}\n\n${ranked}`, surfaces))
+      .toBe(`Friday is busy.\n\n${ranked}`);
+
+    // A row or a column the card does not have is information, not a copy.
+    for (const table of [
+      `${repeated}\n| Dentist | 5:00 PM |`,
+      "| Event | When | Where | What I need |\n| --- | --- | --- | --- |\n| Design Review | 10:00 AM | Room 4 | The deck |",
+      "| Guest | Status |\n| --- | --- |\n| Giri | Confirmed |\n| Roop | Confirmed |",
+    ]) expect(compactRedundantA2uiProse(table, surfaces)).toBe(table);
   });
 
   it("keeps already-concise 1-2 sentence lead synthesis untouched", () => {

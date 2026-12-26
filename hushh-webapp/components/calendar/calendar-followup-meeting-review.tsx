@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { bookingInstant, bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
 import { dueText } from "@/lib/calendar/calendar-followup-presentation";
-import { CalendarSelect } from "./calendar-select";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import presentation from "./calendar-presentation.module.css";
 import type { FollowupRequest } from "@/lib/services/calendar-followups-service";
 
@@ -18,34 +18,65 @@ export function MeetingReview({ request, zone, busy, onReview }: {
     onReview={(start, end, tz) => onReview(request, start, end, tz)} />;
 }
 
-export function MeetingTimeFields({ request, zone, busy, onReview }: {
+/** The small label type stays on the label; the controls inside keep the app's own 16px field type. */
+const FIELD = "grid min-w-0 gap-1 text-[12px] font-medium leading-[17px] [&_button]:font-normal [&_button]:leading-6 [&_input]:font-normal [&_input]:leading-6";
+/** The whole field opens the picker, not only the small icon at its end. */
+const openPicker = (event: { currentTarget: HTMLInputElement }) => {
+  try { event.currentTarget.showPicker?.(); } catch { /* A browser without a picker keeps typing. */ }
+};
+const toMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+/** A later time the same day, never past midnight. */
+const after = (time: string, minutes: number) => {
+  const total = Math.min(toMinutes(time) + minutes, 23 * 60 + 59);
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+};
+
+export function MeetingTimeFields({ request, zone, busy, onReview, suggestedDate = "", buttonClassName = "justify-self-start rounded-[9px]", trailing }: {
   request?: FollowupRequest; zone: string; busy: boolean;
   onReview: (startAt: string, endAt: string, timeZone: string) => void;
+  /** A day the request itself named, so the owner only has to pick the time. */
+  suggestedDate?: string;
+  buttonClassName?: string;
+  /** The other answers to the same request, on Schedule's own row. */
+  trailing?: ReactNode;
 }) {
   const missing = request?.ambiguities ?? [];
   const local = request?.proposed_at && !missing.includes("time_zone")
     ? bookingLocalFields(request.proposed_at, request.time_zone || zone) : null;
-  const [date, setDate] = useState(missing.includes("date") ? "" : local?.date || request?.proposed_date || "");
-  const [time, setTime] = useState(missing.includes("time") ? "" : local?.time || "");
-  const [duration, setDuration] = useState<"" | "15" | "30" | "60">(!request || missing.includes("duration") ? "" : "30");
+  const [date, setDate] = useState(missing.includes("date") ? "" : local?.date || request?.proposed_date || suggestedDate);
+  const [start, setStart] = useState(missing.includes("time") ? "" : local?.time || "");
+  const [end, setEnd] = useState(start && request && !missing.includes("duration") ? after(start, 30) : "");
   const [timeZone, setTimeZone] = useState(missing.includes("time_zone") ? "" : request?.time_zone || zone);
   const [error, setError] = useState("");
+  // Moving the start keeps the meeting as long as it was, half an hour when it had no length yet.
+  const changeStart = (value: string) => {
+    const length = start && end && toMinutes(end) > toMinutes(start) ? toMinutes(end) - toMinutes(start) : 30;
+    setStart(value);
+    setEnd(value ? after(value, length) : "");
+    setError("");
+  };
+  const zones = [...new Set([zone, request?.time_zone, "UTC"].filter((value): value is string => Boolean(value)))];
   return <>
-    <div className="grid grid-cols-2 gap-2 text-[12px] sm:grid-cols-4">
-      <label>Date<Input type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
-      <label>Time<Input type="time" value={time} onChange={event => setTime(event.target.value)} /></label>
-      <label>Duration<CalendarSelect value={duration} onChange={event => setDuration(event.target.value as typeof duration)}><option value="">Choose</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></CalendarSelect></label>
-      <label>Time zone<CalendarSelect value={timeZone} onChange={event => setTimeZone(event.target.value)}><option value="">Choose</option><option value={zone}>{zone}</option>{request?.time_zone && request.time_zone !== zone ? <option value={request.time_zone}>{request.time_zone}</option> : null}{zone !== "UTC" && request?.time_zone !== "UTC" ? <option value="UTC">UTC</option> : null}</CalendarSelect></label>
+    <div className="grid grid-cols-2 gap-2">
+      <label className={`${FIELD} col-span-2`}>Date<Input type="date" value={date} onClick={openPicker} onChange={event => { setDate(event.target.value); setError(""); }} /></label>
+      <label className={FIELD}>Start<Input type="time" value={start} onClick={openPicker} onChange={event => changeStart(event.target.value)} /></label>
+      <label className={FIELD}>End<Input type="time" value={end} onClick={openPicker} onChange={event => { setEnd(event.target.value); setError(""); }} /></label>
+      <div className={`${FIELD} col-span-2`}><span>Time zone</span>
+        <MorphyCombobox aria-label="Time zone" placeholder="Choose a time zone" value={timeZone} options={zones.map(value => ({ value, label: value }))}
+          onValueChange={value => { setTimeZone(value); setError(""); }} />
+      </div>
     </div>
     {error ? <p role="alert" className={`${presentation.support} text-destructive`}>{error}</p> : null}
-    <Button size="compact" className="rounded-[9px]" disabled={busy} onClick={() => {
-      if (!date || !time || !duration || !timeZone) { setError("Choose the meeting date, time, duration and time zone first."); return; }
+    <div className="flex flex-wrap items-center gap-2"><Button size="compact" className={buttonClassName} disabled={busy} onClick={() => {
+      if (!date || !start || !end || !timeZone) { setError("Choose the date, start, end and time zone first."); return; }
       try {
-        const startAt = bookingInstant(date, time, timeZone);
+        const startAt = bookingInstant(date, start, timeZone);
+        const endAt = bookingInstant(date, end, timeZone);
         if (Date.parse(startAt) <= Date.now()) { setError("Choose a future meeting time."); return; }
-        onReview(startAt, new Date(Date.parse(startAt) + Number(duration) * 60_000).toISOString(), timeZone);
+        if (Date.parse(endAt) <= Date.parse(startAt)) { setError("The end has to be after the start."); return; }
+        onReview(startAt, endAt, timeZone);
       } catch { setError("Choose a valid meeting time."); }
-    }}>Schedule</Button>
+    }}>Schedule</Button>{trailing}</div>
   </>;
 }
 

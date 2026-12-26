@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""Tests for deterministic Goals follow-up chip synthesis and stream gating."""
+"""Stream-level tests for Goals follow-up selection inside the Backend Semantic Boundary."""
 
 from unittest.mock import AsyncMock
 
@@ -8,41 +8,9 @@ import pytest
 from google.adk.events import Event
 from google.genai import types as genai_types
 
-from hushh_mcp.one_adk.follow_up_suggestions import (
-    FOLLOW_UP_TOOL_NAME,
-    GOAL_FOLLOW_UP_TOOL_NAMES,
-    synthesize_goals_follow_ups,
-)
+from hushh_mcp.one_adk.follow_up_suggestions import FOLLOW_UP_TOOL_NAME
 from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
 from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
-
-
-def test_synthesize_goals_follow_ups_for_plan_and_workspace() -> None:
-    plan_chips = synthesize_goals_follow_ups(
-        ["propose_goal_plan"],
-        answer_text="I put together a 3-stage plan for your watch savings goal.",
-    )
-    assert plan_chips == ["Adjust the timeline", "Add another step"]
-
-    workspace_chips = synthesize_goals_follow_ups(
-        ["review_saved_goal_workspace"],
-        answer_text="Here is your active watch savings goal.",
-    )
-    assert workspace_chips == ["Add a step to this goal", "Show my active goals"]
-
-
-def test_synthesize_goals_follow_ups_skips_errors_and_empty_answers() -> None:
-    assert GOAL_FOLLOW_UP_TOOL_NAMES == frozenset(
-        {"propose_goal_plan", "review_saved_goal_workspace"}
-    )
-    assert synthesize_goals_follow_ups(["propose_goal_plan"], answer_text="") == []
-    assert (
-        synthesize_goals_follow_ups(
-            ["propose_goal_plan"],
-            answer_text="Goals are temporarily unavailable right now.",
-        )
-        == []
-    )
 
 
 async def _collect_frames(source_fn) -> bytes:
@@ -51,11 +19,11 @@ async def _collect_frames(source_fn) -> bytes:
         async for frame in native_chat_frames(
             source_fn,
             owner_id="owner-1",
-            conversation_id="conv-goals-test",
+            conversation_id="conv-goals-boundary-test",
             require_access=AsyncMock(),
             settle=AsyncMock(),
             admission=PodUpgradeAdmission(log_resolver=lambda: None),
-            incarnation="goals-followup-test",
+            incarnation="goals-followup-boundary-test",
             announce_start=True,
         )
     ]
@@ -63,61 +31,166 @@ async def _collect_frames(source_fn) -> bytes:
 
 
 @pytest.mark.asyncio
-async def test_native_chat_frames_respects_explicit_suppressed_follow_up_call() -> None:
+async def test_goals_clarification_workspace_and_direct_save_omit_synthetic_chips() -> None:
+    cases = [
+        (
+            "propose_goal_plan",
+            {
+                "status": "proposal_ready",
+                "title": "Save for a watch",
+                "clarification": {
+                    "question": "What is your monthly budget?",
+                    "answers": ["5k", "10k"],
+                },
+            },
+            "What budget works best for this watch?",
+        ),
+        (
+            "review_saved_goal_workspace",
+            {
+                "status": "workspace_requested",
+                "type": "goals.workspace",
+                "workspace": {"target": "task", "intent": "view", "query": ""},
+            },
+            "Here are your saved tasks.",
+        ),
+        (
+            "propose_goal_plan",
+            {
+                "status": "save_requested",
+                "type": "goals.direct_save",
+                "title": "Run a 5K",
+            },
+            "Saving your 5K goal now.",
+        ),
+    ]
+    for idx, (tool_name, response_payload, reply_text) in enumerate(cases):
+
+        async def source(tn=tool_name, payload=response_payload, text=reply_text, i=idx):
+            yield Event(
+                id=f"r-{i}",
+                invocation_id=f"inv-{i}",
+                author="one",
+                content=genai_types.Content(
+                    role="user",
+                    parts=[
+                        genai_types.Part(
+                            function_response=genai_types.FunctionResponse(
+                                id=f"c-{i}",
+                                name=tn,
+                                response=payload,
+                            )
+                        )
+                    ],
+                ),
+            )
+            yield Event(
+                id=f"a-{i}",
+                invocation_id=f"inv-{i}",
+                author="one",
+                content=genai_types.Content(
+                    role="model",
+                    parts=[genai_types.Part(text=text)],
+                ),
+            )
+
+        joined = await _collect_frames(source)
+        assert b"suggest_follow_ups" not in joined
+
+
+@pytest.mark.asyncio
+async def test_multilingual_intentional_omission_emits_zero_english_chips() -> None:
     async def source():
         yield Event(
-            id="r1",
-            invocation_id="inv-1",
+            id="r-es",
+            invocation_id="inv-es",
             author="one",
             content=genai_types.Content(
                 role="user",
                 parts=[
                     genai_types.Part(
                         function_response=genai_types.FunctionResponse(
-                            id="c1",
+                            id="c-es",
                             name="propose_goal_plan",
-                            response={"status": "proposal_ready", "title": "Buy a watch"},
+                            response={"status": "proposal_ready", "title": "Ahorrar para un reloj"},
+                        )
+                    )
+                ],
+            ),
+        )
+        yield Event(
+            id="a-es",
+            invocation_id="inv-es",
+            author="one",
+            content=genai_types.Content(
+                role="model",
+                parts=[genai_types.Part(text="Intentelo de nuevo con tu fecha objetivo.")],
+            ),
+        )
+
+    joined = await _collect_frames(source)
+    assert b"suggest_follow_ups" not in joined
+    assert b"Adjust the timeline" not in joined
+
+
+@pytest.mark.asyncio
+async def test_explicit_model_authored_localized_goal_follow_ups_are_preserved() -> None:
+    async def source():
+        yield Event(
+            id="r-loc",
+            invocation_id="inv-loc",
+            author="one",
+            content=genai_types.Content(
+                role="user",
+                parts=[
+                    genai_types.Part(
+                        function_response=genai_types.FunctionResponse(
+                            id="c-loc-1",
+                            name="propose_goal_plan",
+                            response={"status": "proposal_ready", "title": "Ahorrar para un reloj"},
                         )
                     ),
                     genai_types.Part(
                         function_response=genai_types.FunctionResponse(
-                            id="c2",
+                            id="c-loc-2",
                             name=FOLLOW_UP_TOOL_NAME,
-                            response={"status": "ignored", "suggestions": []},
+                            response={
+                                "status": "shown",
+                                "suggestions": ["Ajustar la fecha", "Agregar otro paso"],
+                            },
                         )
                     ),
                 ],
             ),
         )
         yield Event(
-            id="a1",
-            invocation_id="inv-1",
+            id="a-loc",
+            invocation_id="inv-loc",
             author="one",
             content=genai_types.Content(
                 role="model",
-                parts=[genai_types.Part(text="I drafted your watch savings goal.")],
+                parts=[genai_types.Part(text="Aqui tienes tu plan de ahorro.")],
             ),
         )
 
     joined = await _collect_frames(source)
-    assert b"Adjust the timeline" not in joined
+    assert b"Ajustar la fecha" in joined
+    assert b"Agregar otro paso" in joined
 
 
 @pytest.mark.asyncio
-async def test_native_chat_frames_suppresses_location_chips_on_mixed_location_and_goals_turn() -> (
-    None
-):
+async def test_mixed_location_and_goals_turn_suppresses_single_domain_location_chips() -> None:
     async def source():
         yield Event(
-            id="r1",
-            invocation_id="inv-2",
+            id="r-mix",
+            invocation_id="inv-mix",
             author="one",
             content=genai_types.Content(
                 role="user",
                 parts=[
                     genai_types.Part(
                         function_response=genai_types.FunctionResponse(
-                            id="c1",
+                            id="c-mix-1",
                             name="get_my_location_live_summary",
                             response={
                                 "status": "ok",
@@ -134,100 +207,74 @@ async def test_native_chat_frames_suppresses_location_chips_on_mixed_location_an
                     ),
                     genai_types.Part(
                         function_response=genai_types.FunctionResponse(
-                            id="c2",
+                            id="c-mix-2",
                             name="propose_goal_plan",
-                            response={"status": "invalid_proposal"},
+                            response={"status": "proposal_ready", "title": "Evening walk"},
                         )
                     ),
                 ],
             ),
         )
         yield Event(
-            id="a1",
-            invocation_id="inv-2",
+            id="a-mix",
+            invocation_id="inv-mix",
             author="one",
             content=genai_types.Content(
                 role="model",
-                parts=[
-                    genai_types.Part(text="Location is all clear and goal draft needs a title.")
-                ],
+                parts=[genai_types.Part(text="Location is all clear and your walk plan is ready.")],
             ),
         )
 
     joined = await _collect_frames(source)
     assert b"Share my location" not in joined
-    assert b"Adjust the timeline" not in joined
 
 
 @pytest.mark.asyncio
-async def test_native_chat_frames_gates_goal_follow_ups_on_positive_status() -> None:
-    async def non_goal_app_source():
+async def test_ignored_follow_up_call_preserves_shared_dev_fallback_gate() -> None:
+    async def source():
         yield Event(
-            id="r1",
-            invocation_id="inv-3",
+            id="r-ign",
+            invocation_id="inv-ign",
             author="one",
             content=genai_types.Content(
                 role="user",
                 parts=[
                     genai_types.Part(
                         function_response=genai_types.FunctionResponse(
-                            id="c1",
-                            name="continue_app_goal",
-                            response={"status": "no_active_goal"},
+                            id="c-ign-1",
+                            name="get_my_location_live_summary",
+                            response={
+                                "status": "ok",
+                                "allClear": True,
+                                "activePrivateShares": [],
+                                "activeCheckInShares": [],
+                                "activeSaveMySoulAlerts": [],
+                                "activePublicLinks": {"activeCount": 0, "links": []},
+                                "activeNearbyCheckIn": None,
+                                "pendingIncomingRequests": [],
+                                "pendingOutgoingRequests": [],
+                            },
                         )
                     ),
                     genai_types.Part(
                         function_response=genai_types.FunctionResponse(
-                            id="c2",
-                            name="start_app_goal",
-                            response={"status": "ok", "action": "stock_analysis"},
+                            id="c-ign-2",
+                            name=FOLLOW_UP_TOOL_NAME,
+                            response={"status": "ignored", "suggestions": []},
                         )
                     ),
                 ],
             ),
         )
         yield Event(
-            id="a1",
-            invocation_id="inv-3",
+            id="a-ign",
+            invocation_id="inv-ign",
             author="one",
             content=genai_types.Content(
                 role="model",
-                parts=[genai_types.Part(text="No active app navigation goal.")],
+                parts=[genai_types.Part(text="No one currently has your live location.")],
             ),
         )
 
-    non_goal_joined = await _collect_frames(non_goal_app_source)
-    assert b"Show my active goals" not in non_goal_joined
-    assert b"Adjust the timeline" not in non_goal_joined
-
-    async def positive_goal_source():
-        yield Event(
-            id="r1",
-            invocation_id="inv-4",
-            author="one",
-            content=genai_types.Content(
-                role="user",
-                parts=[
-                    genai_types.Part(
-                        function_response=genai_types.FunctionResponse(
-                            id="c1",
-                            name="propose_goal_plan",
-                            response={"status": "proposal_ready", "title": "Buy a watch"},
-                        )
-                    ),
-                ],
-            ),
-        )
-        yield Event(
-            id="a1",
-            invocation_id="inv-4",
-            author="one",
-            content=genai_types.Content(
-                role="model",
-                parts=[genai_types.Part(text="Here is your watch savings plan.")],
-            ),
-        )
-
-    positive_joined = await _collect_frames(positive_goal_source)
-    assert b"Adjust the timeline" in positive_joined
-    assert b"Add another step" in positive_joined
+    joined = await _collect_frames(source)
+    assert b"Share my location" in joined

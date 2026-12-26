@@ -111,6 +111,8 @@ UAT_PRIVILEGED_PATHS = (
     ":(exclude)deploy/drive/deploy_worker_service_prod.sh",
     ":(exclude)deploy/drive/setup_work_drain_scheduler_prod.sh",
     "deploy/email-auth", "deploy/sso", "deploy/plg/bind_secrets.sh",
+    "deploy/notifications/read_proactive_push_gates.py",
+    "deploy/notifications/proactive-push-gates.json",
     "scripts/deploy", "consent-protocol/db/migrate.py", "consent-protocol/db/migration_authority.py",
     "consent-protocol/db/dev_migration_manifest.py", "consent-protocol/db/connection.py",
     "consent-protocol/hushh_mcp/services/hushh_tech_uat_database_attestation.py",
@@ -171,6 +173,11 @@ REQUIRED_JOBS = (
 IOS_WEB_EXPORT_JOB = "iOS Web Export (Linux)"
 OPTIONAL_NATIVE = {IOS_WEB_EXPORT_JOB, "iOS Native (Xcode)", "Android Native (Gradle)"}
 AGGREGATE_JOBS = {"Preflight Gate", "Branch Validation Gate"}
+# One job replaced these four. A step skipped inside a job does not fail it, so
+# the replacement must also prove the steps that require every check by name.
+SPLIT_PREFLIGHT_JOBS = {"Secret Scan", "DCO", "Path filters", "UI Contracts"}
+PREFLIGHT_CHECKS_JOB = "Preflight Checks"
+PREFLIGHT_CHECKS_STEPS = ("Require every authority check", "Require every UI contract step")
 
 
 
@@ -516,6 +523,10 @@ def _verify_run_jobs(api, run, candidate, base, run_id, attempt, *, current=True
     # iOS Native. GitHub lists skipped jobs too, so a run that has the job shows it.
     if any(job.get("name") == IOS_WEB_EXPORT_JOB for job in jobs):
         required_jobs = required_jobs | {IOS_WEB_EXPORT_JOB}
+    present = {job.get("name") for job in jobs}
+    if not legacy and PREFLIGHT_CHECKS_JOB in present:
+        # Any split job that still ran must also have passed.
+        required_jobs = (required_jobs - (SPLIT_PREFLIGHT_JOBS - present)) | {PREFLIGHT_CHECKS_JOB}
     for name in required_jobs:
         if name == UNIT_JOB:
             unit_jobs = [job for job in jobs if job.get("name") == UNIT_JOB
@@ -539,16 +550,18 @@ def _verify_run_jobs(api, run, candidate, base, run_id, attempt, *, current=True
                         for step in matches[0].get("steps", []))
                     or matches[0].get("conclusion") == "skipped",
                     "A required CI lane did not prepare the isolated application")
-        required_step = None
+        required_steps: tuple[str, ...] = ()
         if name.startswith("Web Targeted Contracts ("):
-            required_step = "Run targeted web contract checks"
+            required_steps = ("Run targeted web contract checks",)
         elif name == "Protocol (Python)" or name.startswith("Protocol (Python) ("):
-            required_step = "Run protocol check script (single source of truth)"
+            required_steps = ("Run protocol check script (single source of truth)",)
         elif name.startswith("Protocol Database ("):
-            required_step = "Run serial database contracts"
+            required_steps = ("Run serial database contracts",)
         elif name == "Integration":
-            required_step = "Resolve change-aware verification plan"
-        if required_step:
+            required_steps = ("Resolve change-aware verification plan",)
+        elif name == PREFLIGHT_CHECKS_JOB:
+            required_steps = PREFLIGHT_CHECKS_STEPS
+        for required_step in required_steps:
             steps = matches[0].get("steps", [])
             verified = [step for step in steps if step.get("name") == required_step]
             require(

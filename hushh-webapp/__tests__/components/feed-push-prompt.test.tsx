@@ -298,9 +298,21 @@ describe("OneAppNotificationBanner", () => {
     expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
   });
 
-  it("stays hidden on Chat, /one home, Location, and Connect routes", () => {
+  it("stays hidden on Chat, /one home, Consent Center, Location, and Connect routes", () => {
     setPermission("default");
-    for (const suppressedPath of ["/", "/agent", "/one", "/one/location", "/one/location/map", "/one/connect", "/one/connect/settings", "/connect"]) {
+    for (const suppressedPath of [
+      "/",
+      "/agent",
+      "/one",
+      "/one/consent",
+      "/one/consents",
+      "/consents",
+      "/one/location",
+      "/one/location/map",
+      "/one/connect",
+      "/one/connect/settings",
+      "/connect",
+    ]) {
       expect(isOneNotificationBannerSuppressedRoute(suppressedPath)).toBe(true);
       const { unmount } = render(<OneAppNotificationBanner pathname={suppressedPath} />);
       expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();

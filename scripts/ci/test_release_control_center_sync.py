@@ -151,39 +151,219 @@ def _sandbox(
     return lambda *_: get
 
 
-class CollectTests(unittest.TestCase):
-    def test_collect_reads_live_and_stage_revisions_without_mutation(self) -> None:
-        calls: list[tuple[str, str, str]] = []
+DARK_TAG = "dark-51808477834-1"
+DARK_URL = f"https://{DARK_TAG}---sandbox-edge-gateway-abc-uc.a.run.app"
 
-        def describe(project: str, region: str, service: str) -> dict[str, Any]:
-            calls.append((project, region, service))
-            return {
-                "status": {
-                    "servingRevisionName": f"{service}-00001-abc",
-                    "stage": {
-                        "revision": f"{service}-00002-stg",
-                        "commit_sha": SHA_STAGE,
-                        "percent": 0,
-                    },
+
+def _dark_revision(*, url: str = DARK_URL, sha: str = SHA_STAGE) -> dict[str, Any]:
+    return {
+        "metadata": {
+            "name": "consent-protocol-00002-stg",
+            "labels": {"deploy-sha": sha, "github-run-id": "51808477834"},
+        },
+        "spec": {
+            "containers": [
+                {
+                    "env": [
+                        {"name": "HUSSH_SANDBOX_EDGE_PUBLIC_URL", "value": url},
+                        {"name": "HUSSH_GEMINI_TEXT_MODEL", "value": "gemini-helium"},
+                        {"name": "STRIPE_MODE", "value": "test"},
+                        {"name": "STRIPE_CONNECT_MODE", "value": "live"},
+                        {"name": "INTERNAL", "value": "private-value"},
+                    ]
+                }
+            ]
+        },
+    }
+
+
+def _production(
+    revision: Any,
+    *,
+    template: str = f"pod-{DARK_TAG}",
+    replicas: Any = 0,
+    fail_live: bool = False,
+) -> dict[str, Any]:
+    def describe(project: str, region: str, service: str) -> dict[str, Any]:
+        return {
+            "status": {
+                "servingRevisionName": f"{service}-00001-abc",
+                "stage": {
+                    "revision": f"{service}-00002-stg",
+                    "commit_sha": SHA_STAGE,
+                    "percent": 0,
                 },
+            },
+            "spec": {
+                "template": {
+                    "metadata": {"labels": {"deploy-sha": SHA_WEB_PROD}},
+                    "spec": {
+                        "containers": [
+                            {
+                                "env": [
+                                    {
+                                        "name": "HUSSH_GEMINI_TEXT_MODEL",
+                                        "value": "gemini-live",
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                }
+            },
+        }
+
+    def get(path: str) -> dict[str, Any]:
+        name = path.rsplit("/", 1)[1]
+        meta = {"name": name, "namespace": sync.SANDBOX_NAMESPACE}
+        if path.endswith(f"/sandboxwarmpools/one-{DARK_TAG}"):
+            return {
+                "metadata": meta,
                 "spec": {
-                    "template": {"metadata": {"labels": {"deploy-sha": SHA_WEB_PROD}}}
+                    "replicas": replicas,
+                    "sandboxTemplateRef": {"name": template},
                 },
             }
+        if path.endswith(f"/sandboxtemplates/pod-{DARK_TAG}"):
+            containers = [{"image": "private-registry/agent@sha256:" + "8" * 64}]
+            return {
+                "metadata": meta,
+                "spec": {"podTemplate": {"spec": {"containers": containers}}},
+            }
+        if fail_live:
+            raise OSError("private-error")
+        assert name in (sync.SANDBOX_POOL, "agent-v1")
+        return _sandbox(replicas=2)()(path)
 
-        state = sync.collect_lane(
-            "production",
-            describe=describe,
-            read_sandbox=_sandbox(replicas=2),
-            now="2026-12-18T00:00:00Z",
-        )
-        self.assertEqual(state["errors"], [])
-        self.assertEqual(state["services"]["web"]["sha"], SHA_WEB_PROD)
-        self.assertEqual(
-            state["services"]["backend"]["stage"]["revision"],
+    def cluster(project: str, region: str, name: str) -> Any:
+        assert name == "hussh-one-sandbox-prod"
+        return get
+
+    def frozen(project: str, region: str, name: str) -> Any:
+        assert (project, region, name) == (
+            "hushh-pda",
+            "us-central1",
             "consent-protocol-00002-stg",
         )
-        self.assertEqual({c[0] for c in calls}, {"hushh-pda"})
+        return revision
+
+    return sync.collect_lane(
+        "production", describe=describe, describe_revision=frozen, read_sandbox=cluster
+    )
+
+
+class CollectTests(unittest.TestCase):
+    def test_stage_settings_follow_tagged_backend_and_pool_through_publish(
+        self,
+    ) -> None:
+        state = _production(_dark_revision())
+        self.assertEqual(state["errors"], [])
+        self.assertEqual(state["services"]["web"]["sha"], SHA_WEB_PROD)
+        plan = sync.plan_publish(
+            _body(), {"production": state}, FakeGit(), now="2026-12-18T12:00:00Z"
+        )
+        assert plan.body is not None
+        for forbidden in ("private-", DARK_URL, DARK_TAG):
+            self.assertNotIn(forbidden, str(state))
+            self.assertNotIn(forbidden, plan.body)
+        rings = _rings(plan.body)
+        live, dark = rings["production"], rings["stage_dark"]
+        self.assertEqual(live["text_model"], "gemini-live")
+        self.assertEqual(live["warm_pods"], 2)
+        self.assertEqual(live["pod_image"], "sha256:" + "9" * 12)
+        self.assertEqual(dark["backend_revision"], "consent-protocol-00002-stg")
+        self.assertEqual(dark["warm_pods"], 0)
+        self.assertEqual(dark["pod_image"], "sha256:" + "8" * 12)
+        self.assertEqual(dark["text_model"], "gemini-helium")
+        self.assertEqual(
+            dark["payment_modes"],
+            {
+                "STRIPE_MODE": "test",
+                "STRIPE_CONNECT_MODE": "live",
+                "PKM_ANSWER_STRIPE_MODE": "unset",
+            },
+        )
+        self.assertEqual(dark["status"], "DARK_STAGE_COLD_READY")
+        self.assertIn("`gemini-helium`", plan.body)
+        self.assertIn("`sha256:888888888888`", plan.body)
+        self.assertIn("PKM_ANSWER_STRIPE_MODE=unset", plan.body)
+
+    def test_dark_reads_are_independent_and_fail_closed(self) -> None:
+        wrong = _dark_revision()
+        wrong["metadata"]["name"] = "other-revision"
+        for revision in (None, wrong, _dark_revision(sha=SHA_DEV)):
+            state = _production(revision)
+            stage = state["services"]["backend"]["stage"]
+            self.assertNotIn("settings", stage)
+            self.assertNotIn("private_agents", stage)
+            self.assertTrue(state["errors"])
+        for state in (
+            _production(_dark_revision(url=DARK_URL + ".invalid")),
+            _production(_dark_revision(url=DARK_URL.replace("51808477834", "42"))),
+            _production(_dark_revision(), template="agent-v1"),
+            _production(_dark_revision(), replicas=False),
+        ):
+            stage = state["services"]["backend"]["stage"]
+            self.assertEqual(stage["settings"]["text_model"], "gemini-helium")
+            self.assertNotIn("private_agents", stage)
+            self.assertEqual(state["private_agents"]["warm_pods"], 2)
+            self.assertTrue(state["errors"])
+        state = _production(_dark_revision(), replicas=3, fail_live=True)
+        self.assertIsNone(state["private_agents"])
+        self.assertNotIn("private-error", str(state))
+        self.assertEqual(
+            state["services"]["backend"]["stage"]["private_agents"]["warm_pods"], 3
+        )
+
+    def test_unreadable_stage_cannot_reuse_cold_ready_or_settings(self) -> None:
+        state = _production(_dark_revision())
+        snapshot, _ = sync.merge_live_state(
+            {"rings": [_ring("stage_dark", "Dark stage")]},
+            {"production": state},
+            FakeGit(),
+        )
+        malformed = _production(_dark_revision())
+        malformed["services"]["backend"]["stage"]["percent"] = False
+        alias = _production(_dark_revision())
+        service = alias["services"]["backend"]
+        service["stage"]["revision"] = service["revision"]
+        for lanes in (
+            {},
+            _lanes(),
+            {"production": malformed},
+            {"production": alias},
+            {"production": _production(None)},
+        ):
+            merged, _ = sync.merge_live_state(snapshot, lanes, FakeGit())
+            dark = merged["rings"][0]
+            self.assertEqual(dark["status"], "DARK_STAGE_UNVERIFIED")
+            for field in ("warm_pods", "pod_image", "text_model", "payment_modes"):
+                self.assertNotIn(field, dark)
+
+    def test_partial_stage_keeps_verified_backend_but_never_claims_pair_readiness(self) -> None:
+        for case in ("absent", "alias", "split", "missing_sha"):
+            with self.subTest(case=case):
+                state = _production(_dark_revision())
+                web = state["services"]["web"]
+                if case == "absent":
+                    del web["stage"]
+                elif case == "alias":
+                    web["stage"]["revision"] = web["revision"]
+                elif case == "split":
+                    web["stage"]["percent"] = 100
+                else:
+                    web["stage"]["sha"] = ""
+                plan = sync.plan_publish(
+                    _body(), {"production": state}, FakeGit(), now="2026-12-18T12:00:00Z"
+                )
+                assert plan.body is not None
+                row = _rings(plan.body)["stage_dark"]
+                self.assertEqual(row["backend_revision"], "consent-protocol-00002-stg")
+                self.assertEqual(row["text_model"], "gemini-helium")
+                self.assertEqual(row["warm_pods"], 0)
+                self.assertNotIn("public_traffic_percent", row)
+                self.assertEqual(row["status"], "DARK_STAGE_UNVERIFIED")
+                self.assertTrue(any("stage traffic unverified" in n for n in plan.notes))
 
     def test_collect_records_split_traffic_as_an_error_not_a_guess(self) -> None:
         def describe(project: str, region: str, service: str) -> dict[str, Any] | None:
@@ -294,7 +474,7 @@ class PublishTests(unittest.TestCase):
 
     def test_operator_status_survives_only_while_revisions_are_unchanged(self) -> None:
         first = sync.plan_publish(
-            _body(), _lanes(), FakeGit(), now="2026-12-18T12:00:00Z"
+            _body(), {"production": _production(_dark_revision())}, FakeGit(), now="2026-12-18T12:00:00Z"
         )
         assert first.body is not None
         # The stage revisions changed, so the manual status was recomputed.
@@ -358,7 +538,7 @@ class PublishTests(unittest.TestCase):
             ("26.12.6", "190", "UPLOADED"),
         )
 
-    def test_runtime_facts_update_live_rings_only_and_zero_is_shown(self) -> None:
+    def test_live_runtime_facts_do_not_fill_missing_dark_fields_and_zero_is_shown(self) -> None:
         lanes = _lanes()
         lanes["production"]["private_agents"] = {"warm_pods": 0, "image": "sha256:new"}
         lanes["production"]["services"]["backend"]["settings"] = {

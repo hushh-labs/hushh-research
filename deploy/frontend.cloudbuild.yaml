@@ -417,7 +417,7 @@ steps:
         fi
 
         stage_backend_env=""
-        if [[ "${_DEPLOY_ENV}" == "production" && -z "${_SECRET_PREFIX}" ]]; then
+        if [[ "${_TRAFFIC_POSTURE}" == stage_dark && "${_DEPLOY_ENV}" == "production" && -z "${_SECRET_PREFIX}" ]]; then
           backend_run_url="$(gcloud run services describe "consent-protocol" \
             --project="$PROJECT_ID" --region="${_REGION}" \
             --format='value(status.url)' 2>/dev/null || true)"

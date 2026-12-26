@@ -31,7 +31,10 @@ import {
   asksBeforeSavingMemory, loadOlderNotesSource, peekMarkdownMemory, peekMemoryProvenance, replaceMarkdownMemoryDocument, setAskBeforeSavingMemory, stageMarkdownMemoryFacts,
 } from "@/lib/pkm/markdown-memory";
 import { emptyMemoryV2, parseMemoryV2, readMemoryV2Page, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
+import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { memoryClaimId, readMemoryV3 } from "@/lib/pkm/memory-v3";
+import { loadAgentPkmContext } from "@/lib/agent/agent-pkm-memory";
+import { saveMemoryPage } from "@/lib/pkm/agent-core-markdown-files";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
 const session = { userId: "owner", vaultKey: "key", vaultOwnerToken: "token" };
@@ -51,6 +54,22 @@ describe("the index and settings beside the pages", () => {
   const index = () => readMemoryV3(store.data?._memory_v3)!;
   const save = async (markdown: string, revisionReason?: "undo" | "older_notes") => replaceMarkdownMemoryDocument({ ...session, markdown,
     expectedMarkdown: (await reload()).markdown, expectedPersisted: true, beforeEffect: async () => undefined, revisionReason });
+
+  it("refreshes after a concurrent cold load and coalesces forced readers", async () => {
+    const read = vi.mocked(PkmDomainResourceService.getStaleFirst);
+    store.data = paged(spliceMemoryV2Page(emptyMemoryV2(), "memory", "- Current"));
+    const cold = loadMarkdownMemory(session);
+    const refresh = () => loadMarkdownMemory({ ...session, forceRefresh: true });
+    const first = refresh();
+    const second = refresh();
+    expect(read).toHaveBeenCalledTimes(1);
+    await cold;
+    const [a, b] = await Promise.all([first, second]);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls[1]?.[0].forceRefresh).toBe(true);
+    expect(a?.markdown).toContain("- Current");
+    expect(b).toBe(a);
+  });
 
   it("follows every save without touching any older copy", async () => {
     const classic = { markdown: "# memory.md\n\n- Classic fact\n", identity_markdown: "- Name: Asha" };
@@ -110,6 +129,22 @@ describe("the index and settings beside the pages", () => {
 });
 
 describe("Confidential Sandbox paged memory store", () => {
+  it.each(["soul", "identity", "memory", "style"])("uses the edited %s.md on the next turn without a reload", async (slug) => {
+    const before = `# ${slug}.md\n\n- Previous detail`;
+    store.data = paged(spliceMemoryV2Page(emptyMemoryV2(), slug, before));
+    const turn = () => loadAgentPkmContext({ ...session, markdownOnly: true, requireDecrypted: true });
+    expect((await turn()).text).toContain("Previous detail");
+
+    const result = await saveMemoryPage({
+      ...session, slug, expectedStoredMarkdown: before, markdown: `# ${slug}.md\n\n- Updated detail`,
+      beforeEffect: async () => undefined,
+    });
+    expect(result.success).toBe(true);
+    const next = await turn();
+    expect(next.text).toContain("Updated detail");
+    expect(next.text).not.toContain("Previous detail");
+  });
+
   it("puts each kind of fact on the right page and never past a page marker", async () => {
     await append(["Likes tea", { text: "Prefers short replies", section: "Preferences" },
       { text: "Call the bank on Monday", section: "Commitments" }, "Legal name: Asha Rao"]);

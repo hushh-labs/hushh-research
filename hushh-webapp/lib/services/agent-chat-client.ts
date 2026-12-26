@@ -42,7 +42,7 @@ import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary"
 import { alwaysAllowCategory, approvalTier } from "@/lib/agent/approval-policy";
 import { parseMcpCallReview, type McpCallApproval, type McpCallReviewReference } from "@/lib/agent/mcp-call-review";
 import { REACTION_TOOL_NAME, parseMessageReaction, type MessageReactionResult } from "@/lib/agent/agent-message-reaction";
-import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "@/lib/agent/follow-up-suggestions";
+import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions, readNextActions, type NextAction } from "@/lib/agent/follow-up-suggestions";
 
 const A2UI_TOOL_NAME = "send_a2ui_json_to_client" as const;
 import { snapshotAuthSessionGeneration, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
@@ -146,7 +146,7 @@ import { RECEIPT_FUNCTIONS, RECEIPT_TOOL_DECLARATIONS, type ReceiptAnalysisReque
 import { receiptCallRequest, receiptCallRunner, settleReceiptCalls, type ReceiptSetupState } from "./agent-chat-receipt-calls";
 
 import { parseCardAnswer, type CardAnswer } from "@/lib/agent/waiting-card";
-import { readActionCards, type ChatActionCard } from "@/lib/agent/chat-action-cards";
+import { readActionCards, type ChatActionCard, type ChatActionCardGroup } from "@/lib/agent/chat-action-cards";
 import { parseMainLocationProposal, type MainLocationContinuation, type MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 
 export type AgentChatMessage = {
@@ -168,6 +168,8 @@ export type AgentChatMessage = {
     actionCards?: ChatActionCard[];
     /** The person asked for a file with this answer. */
     fileOffered?: true;
+    /** Next steps the newest answer still offers. */
+    nextActions?: NextAction[];
     locationReplyFor?: string;
     locationConversationText?: boolean;
     locationSettlement?: { title?: string; status: string };
@@ -333,7 +335,7 @@ export type AgentChatStreamHandlers = {
   onFileScheduleProposal?: (proposal: FileScheduleProposal, cardId?: string) => void;
   onPodScheduleProposal?: (proposal: PodScheduleReview, cardId?: string) => void;
   /** One offered a card this app could not read. */
-  onCardUnreadable?: (group: "goal" | "schedule") => void;
+  onCardUnreadable?: (group: ChatActionCardGroup) => void;
   /** Invocation metadata triggers owner-pod rediscovery, never private browser content. */
   onBrowserTaskCreated?: (taskId?: string) => void;
   /** Receipt detail/answer is current-turn only, excluded from replay and PKM. */
@@ -385,7 +387,7 @@ export type AgentChatStreamHandlers = {
   onStructuredExperience?: (experience: AgentStructuredExperience, eventId?: string) => void;
   /** 2-3 next questions One wrote with this answer; only for the latest answer, never stored. */
   onMessageReaction?: (result: MessageReactionResult) => void;
-  onFollowUpSuggestions?: (suggestions: string[]) => void;
+  onFollowUpSuggestions?: (suggestions: NextAction[]) => void;
   /** Owner-only count progress from a server AG-UI activity; never inferred from time. */
   onDriveBatchProgress?: (progress: DriveBatchProgress, eventId?: string) => void;
   onSpecialistDirective?: (directive: SpecialistDirectiveEvent) => void;
@@ -396,6 +398,8 @@ export type AgentChatStreamHandlers = {
    * be joined to the turn, or matched after a reload (history uses event ids).
    */
   onServerMessageId?: (serverMessageId: string) => void;
+  /** The request id sent with this turn. The agent saves it, so the turn can be named before it has a saved id. */
+  onRunId?: (runId: string) => void;
   /** Where messages queued during this turn landed, by client id only. */
   onQueuedInput?: (notice: QueuedInputNotice) => void;
   /**
@@ -1185,6 +1189,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Google Calendar",
     message: "Preparing your invitation review.",
     activity: "Reviewing an invitation",
+  },
+  read_my_day: {
+    label: "Your day",
+    message: "Looking at your calendars, mail and tasks together.",
+    activity: "Checking your day",
   },
   calendar_summary: {
     label: "Google Calendar",
@@ -2749,6 +2758,7 @@ async function streamAgentChatAttempt(input: {
     let admitted: boolean;
     let agentSupportsSingleMemory = false;
     let agentSupportsPendingEmailDraft = false;
+    let agentTakesMailChoices = false;
     let agentReadsReceipts = false;
     let agentReadsAccount = false;
     let agentMessageMaxChars = 8_000;
@@ -2759,6 +2769,7 @@ async function streamAgentChatAttempt(input: {
         (capabilities) => {
           agentSupportsSingleMemory = capabilities.singleMemory;
           agentSupportsPendingEmailDraft = capabilities.pendingEmailDraft;
+          agentTakesMailChoices = capabilities.mailChoices;
           agentReadsReceipts = capabilities.receiptReads;
           agentReadsAccount = capabilities.accountReads;
           agentMessageMaxChars = capabilities.messageMaxChars;
@@ -2794,14 +2805,19 @@ async function streamAgentChatAttempt(input: {
               investorPersona: null,
             }))
           : Promise.resolve({ nwsReport: null, plaidPosture: "", investorPersona: null });
-      const [connectors, turnLocation, nativeFin] = await Promise.all([
+      const { userId, vaultKey, vaultOwnerToken } = input;
+      const [connectors, turnLocation, nativeFin, mailChoices] = await Promise.all([
         connectorProjection(),
         resolveTurnLocation(),
         nativeFinancialPromise,
+        agentTakesMailChoices && !nativeResume && vaultKey && vaultOwnerToken
+          ? import("@/lib/chat/mail-choices").then(({ loadMailChoices }) => loadMailChoices({ userId, vaultKey, vaultOwnerToken })).catch(() => null)
+          : null,
       ]);
       assertTurnSessionCurrent();
       const approval = recovered?.approval;
       const runId = crypto.randomUUID();
+      if (!recovered) handlers.onRunId?.(runId);
       const portfolio = (Boolean(visualMode) || Boolean(handlers.onNativeOutput)) &&
         !recovered && input.vaultKey && input.vaultOwnerToken
         ? { userId: input.userId, vaultKey: input.vaultKey, vaultOwnerToken: input.vaultOwnerToken, runId }
@@ -2863,6 +2879,7 @@ async function streamAgentChatAttempt(input: {
           ...(mergedNativePkmContext ? { pkmContext: mergedNativePkmContext } : {}),
           ...(sendSingleMemory ? { singleMemory: true } : {}),
           ...(sendPendingEmailDraft && input.pendingEmailDraft ? { pendingEmailDraft: input.pendingEmailDraft } : {}),
+          ...(mailChoices ? { mailChoices } : {}),
           ...(nativeFin.nwsReport ? { nwsReport: nativeFin.nwsReport } : {}),
           ...(nativeFin.plaidPosture ? { plaidPosture: nativeFin.plaidPosture } : {}),
           ...(input.personSelectionHandle ? { personSelectionHandle: input.personSelectionHandle } : {}),
@@ -5141,6 +5158,8 @@ export async function getAgentChatHistory(input: {
         locationChatProposals?: unknown[];
         actionCards?: unknown;
         fileOffered?: unknown;
+        nextActions?: unknown;
+        moreActions?: unknown;
         locationConversationText?: boolean;
         locationReplyFor?: string;
         locationSettlement?: unknown;
@@ -5225,6 +5244,7 @@ export async function getAgentChatHistory(input: {
         ? parseStoredTextAttachments(message.metadata?.attachments)
         : [];
       const actionCards = message.role === "assistant" ? readActionCards(message.metadata?.actionCards) : [];
+      const nextActions = message.role === "assistant" ? readNextActions(message.metadata?.nextActions, message.metadata?.moreActions) : null;
       const consentAccess = message.role === "assistant"
         ? parseConsentAccess(message.metadata?.consentAccess, endedByBundle)
         : undefined;
@@ -5248,6 +5268,7 @@ export async function getAgentChatHistory(input: {
               ...(actionCards.length ? { actionCards } : {}),
               ...(message.role === "assistant" && message.metadata.fileOffered === true
                 ? { fileOffered: true as const } : {}),
+              ...(nextActions ? { nextActions } : {}),
               ...(message.metadata.locationConversationText === true
                 ? { locationConversationText: true } : {}),
               ...(typeof message.metadata.locationReplyFor === "string" && message.metadata.locationReplyFor

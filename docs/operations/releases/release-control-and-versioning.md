@@ -91,7 +91,7 @@ stateDiagram-v2
   DevNightly --> BundleFrozen: Cut train/26.M.N (Switches verified OFF)
   BundleFrozen --> UATServing: Promote exact digests to UAT
   UATServing --> ColdDarkStage: Stage at 0% traffic and 0 warm pods
-  ColdDarkStage --> LiveProduction: Explicit promotion (disable hold or promote_dark_train)
+  ColdDarkStage --> LiveProduction: Authorized cutover after separate hold clearance
   LiveProduction --> HotfixBranch: Urgent live fix branches from serving v26.M.N tag
   HotfixBranch --> LiveProduction: Promote v26.M.(N+1) without sweeping held trunk work
 ```
@@ -122,11 +122,11 @@ The Control Center keeps itself current. `.github/workflows/release-control-cent
 ### Binding Invariants
 
 1. **Single Version Authority (`config/release-version.json`):** Never edit version fields by hand in `hushh-webapp/package.json`, `consent-protocol/pyproject.toml`, `deploy/pod-release.json`, `project.pbxproj`, or `build.gradle`. `release-version-parity` in `scripts/ci/repo_governance_plan.py` fails closed on any surface mismatch or non-`UTC` timezone.
-2. **Strict `uat` PR Funnel (`scripts/ci/verify-pr-base-policy.py`):** Direct feature/fix PRs targeting `uat` fail closed locally (`./bin/hushh agents pre-pr`) and in CI (`PR Base Policy`). Ordinary changes target `dev`; only `train/*`, `release/*`, `ops/promote-dev-to-uat*`, `ops/sync-main-to-uat*`, `ops/backsync-*`, and urgent `hotfix/uat-*` branches may target `uat`.
+2. **Strict `uat` PR Funnel (`scripts/ci/verify-pr-base-policy.py`):** Direct feature/fix PRs targeting `uat` fail closed locally (`./bin/hushh agents pre-pr`) and in CI (`PR Base Policy`). Ordinary changes target `dev`; only `train/*`, `release/*`, `ops/promote-dev-to-uat*`, `ops/sync-main-to-uat*`, `ops/backsync-*`, and urgent `hotfix/uat-*` branches may target `uat`. A promotion branch (`train/*`, `release/*`, `ops/promote-dev-to-uat*`) also proves its commits: each one must already be on `dev`, `uat` or `main`, be an unchanged copy of a `dev` commit, or only move the release number or rebuild generated contracts. A merge conflict settled with new content is refused, so settle it on `dev` first.
 3. **Standardized `UTC` Release Clock:** All month rollovers (`YY.M.1`), release cutovers, deploy tags, and Control Center timestamps use `UTC` (`YYYY-MM-DDTHH:MM:SSZ`), never local workstation timezones.
 4. **Active Board Default:** Route all new issue intake and triage to **Hussh Action Items (Project 79)** via `.github/ISSUE_TEMPLATE/01-product-plan.yml`, `02-engineering-task.yml`, `03-bug-regression.yml`, and `python3 .agents/skills/planning-board/scripts/board_ops.py` (which defaults to `--board action-items`). Closed Project 73 (`--board engineering-core`) is read-only historical archive.
 5. **Strict `YY.M.N` SemVer & Android `YYMMNNNNR`:** Never emit four-digit years (`2026.12.1`) or zero-padded months/sequences (`26.01.1`, `26.12.01`) on new tags. Android `versionCode` follows `YY * 10_000_000 + M * 100_000 + N * 10 + R` (`R` in `0..9`), enforced by `scripts/ci/release_version_control.py` and `scripts/ci/resolve-android-build-number.py`.
-6. **Dark-Stage Hold Contract:** Respect `deploy/production-dark-stage-hold.json` in `.github/workflows/deploy-production.yml`. While `active: true`, live `100%` Production deploys require either an explicit `stage_dark` zero-traffic posture, a verified live hotfix branch off the serving `vYY.M.N` tag, or explicit `promote_dark_train=true` authorization.
+6. **Dark-Stage Hold Contract:** Respect `deploy/production-dark-stage-hold.json` in `.github/workflows/deploy-production.yml`. While `active: true`, use `stage_dark` at 0% public traffic. Only a verified isolated hotfix off the serving `vYY.M.N` tag can deploy live. The hold blocks `promote_dark_train=true` even for hotfixes. Clear the hold separately after explicit founder authorization for the verified train. All migration and release gates still apply.
 
 ### Track a change from a worktree to production
 

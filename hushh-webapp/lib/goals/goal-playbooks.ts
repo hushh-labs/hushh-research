@@ -1,4 +1,4 @@
-import type { Goal, GoalMode, GoalStage, GoalZoneId } from "./goal-model";
+import { sameGoalTitle, type Goal, type GoalMode, type GoalStage, type GoalZoneId } from "./goal-model";
 
 export type ClientPlaybookQuestion = {
   slot: string;
@@ -457,11 +457,98 @@ export function getGoalZone(zoneId: GoalZoneId | null | undefined): ClientGoalZo
 }
 
 export function detectDuplicateActiveGoal(title: string, goals: readonly Goal[]): Goal | null {
-  const normalized = title.trim().toLowerCase();
-  if (!normalized) return null;
+  if (!title.trim()) return null;
   for (const goal of goals) {
     if (goal.status !== "active") continue;
-    if (goal.title.trim().toLowerCase() === normalized) return goal;
+    if (sameGoalTitle(goal.title, title)) return goal;
   }
   return null;
+}
+
+function toIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function extractPersonalizedConstraints(
+  text: string,
+  now: Date = new Date(),
+): { amountLabel: string | null; suggestedTargetDate: string | null } {
+  const clean = text.trim();
+  if (!clean) return { amountLabel: null, suggestedTargetDate: null };
+
+  let amountLabel: string | null = null;
+  const currencyMatch =
+    clean.match(/(?:₹|\brs\.?|\binr)\s*\d+(?:,\d+)*(?:\.\d+)?k?/i) ??
+    clean.match(/\d+(?:,\d+)*(?:\.\d+)?k?\s*(?:rupees|rs|inr)\b/i) ??
+    clean.match(/\$\s*\d+(?:,\d+)*(?:\.\d+)?k?/i) ??
+    clean.match(/\d+(?:,\d+)*(?:\.\d+)?k?\s*(?:dollars|usd)\b/i);
+  if (currencyMatch?.[0]) {
+    amountLabel = currencyMatch[0].replace(/\s+/g, " ").trim();
+  }
+
+  let suggestedTargetDate: string | null = null;
+  const lower = clean.toLowerCase();
+  if (/\bnext\s+month\b/.test(lower)) {
+    const endOfNextMonth = new Date(now.getFullYear(), now.getMonth() + 2, 0);
+    suggestedTargetDate = toIsoDate(endOfNextMonth);
+  } else if (/\bthis\s+month\b/.test(lower)) {
+    const endOfThisMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    suggestedTargetDate = toIsoDate(endOfThisMonth);
+  } else {
+    const daysMatch = lower.match(/\b(?:in|for|next)\s+(\d{1,3})\s+days?\b/);
+    const weeksMatch = lower.match(/\b(?:in|for|next)\s+(\d{1,2})\s+weeks?\b/);
+    const monthsMatch = lower.match(/\b(?:in|for|next)\s+(\d{1,2})\s+months?\b/);
+    if (daysMatch?.[1]) {
+      const target = new Date(now);
+      target.setDate(target.getDate() + Number(daysMatch[1]));
+      suggestedTargetDate = toIsoDate(target);
+    } else if (weeksMatch?.[1]) {
+      const target = new Date(now);
+      target.setDate(target.getDate() + Number(weeksMatch[1]) * 7);
+      suggestedTargetDate = toIsoDate(target);
+    } else if (monthsMatch?.[1]) {
+      const target = new Date(now.getFullYear(), now.getMonth() + Number(monthsMatch[1]) + 1, 0);
+      suggestedTargetDate = toIsoDate(target);
+    }
+  }
+
+  return { amountLabel, suggestedTargetDate };
+}
+
+export function personalizeGoalStages(params: {
+  title: string;
+  baseStages: readonly GoalStage[];
+  extraNotes?: string;
+  targetDate?: string | null;
+}): GoalStage[] {
+  const combined = `${params.title} ${params.extraNotes ?? ""}`.trim();
+  const { amountLabel } = extractPersonalizedConstraints(combined);
+  // The caller owns the date, so one the person cleared does not come back from the title.
+  const effectiveDate = params.targetDate;
+  const cloned: GoalStage[] = params.baseStages.map((stage) => ({
+    ...stage,
+    steps: stage.steps.map((step) => ({ ...step })),
+  }));
+  if (!cloned.length || (!amountLabel && !effectiveDate)) return cloned;
+
+  const firstStage = cloned[0]!;
+  const customSteps = [...firstStage.steps];
+  if (amountLabel && customSteps[0]) {
+    customSteps[0] = {
+      ...customSteps[0],
+      title: effectiveDate
+        ? `Set ${amountLabel} target and pace through ${effectiveDate}`
+        : `Set ${amountLabel} target for ${params.title.trim() || "this goal"}`,
+    };
+  } else if (effectiveDate && customSteps[0]) {
+    customSteps[0] = {
+      ...customSteps[0],
+      title: `${customSteps[0].title} (by ${effectiveDate})`.slice(0, 240),
+    };
+  }
+  cloned[0] = { ...firstStage, steps: customSteps };
+  return cloned;
 }

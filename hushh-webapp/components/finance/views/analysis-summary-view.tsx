@@ -325,21 +325,21 @@ function resolveKeyMetrics(
   if (peRatio !== null && peRatio >= 0.01 && peRatio < 500) {
     const peBand =
       peRatio >= 45
-        ? "Price vs earnings · Very high"
+        ? "Very high vs. earnings"
         : peRatio >= 25
-          ? "Price vs earnings · Above avg"
+          ? "Above average vs. earnings"
           : peRatio >= 10
-            ? "Price vs earnings · Reasonable"
-            : "Price vs earnings · Low";
-    items.push({ label: "P/E Ratio", value: `${peRatio.toFixed(1)}x`, helper: peBand });
+            ? "Reasonable vs. earnings"
+            : "Low vs. earnings";
+    items.push({ label: "Price vs. Earnings", value: `${peRatio.toFixed(1)}x`, helper: peBand });
   }
 
   const pbRatio = readNumber(snapshot.pb_ratio ?? valMetrics.pb_ratio ?? valMetrics.pb);
   if (pbRatio !== null && pbRatio >= 0.01 && pbRatio < 200) {
     items.push({
-      label: "P/B Ratio",
+      label: "Price vs. Book Value",
       value: `${pbRatio.toFixed(1)}x`,
-      helper: "Price vs net assets",
+      helper: "Price vs. net assets",
     });
   }
 

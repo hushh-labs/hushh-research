@@ -16,10 +16,10 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from google.adk.events import Event
 from google.adk.sessions import BaseSessionService, Session
@@ -62,6 +62,9 @@ from hushh_mcp.services.chat_key import (
     ChatCipher,
     ChatKeyMismatchError,
 )
+
+if TYPE_CHECKING:
+    from hushh_mcp.one_adk.chat_exchange_removal import RemovedMessages
 
 logger = logging.getLogger(__name__)
 _SERIALIZER_BUILD_LOCK = threading.Lock()
@@ -156,6 +159,12 @@ def _carries_nothing_durable(event: Event) -> bool:
         # Live Dev 2026-12-21: this stamp alone kept the empty save in place.
         return True
     return not extra
+
+
+def _without_state(event: Event) -> Event:
+    """``event`` as ADK leaves it once its state delta is trimmed."""
+    actions = event.actions.model_copy(update={"state_delta": {}})
+    return event.model_copy(update={"actions": actions})
 
 
 def _only_run_id_stamp(metadata: dict[str, Any] | None) -> bool:
@@ -376,6 +385,9 @@ class EncryptedAdkSessionService(BaseSessionService):
         self._main_chat_request: tuple[str, str] | None = None
         self._main_chat_aliases: dict[tuple[str, str, str], str] = {}
         self._turn_read: _TurnRead | None = None
+        # One message turn saves its owner message while the model starts (``saving_beside_model``).
+        self._save_beside_model = False
+        self._saving: asyncio.Task[None] | None = None
         # An explicit runtime may supply its repository. Shared defaults retain the
         # existing SQL adapter and value-free database error boundary.
         self._shared_reply_replace: Callable[..., Awaitable[SessionRecordResult]] | None = None
@@ -783,6 +795,7 @@ class EncryptedAdkSessionService(BaseSessionService):
 
     async def commit_complete_snapshot(self, session: Session, *, create: bool) -> bool:
         """Commit a whole completed turn without rebasing it onto concurrent work."""
+        await self.owner_message_saved()
         self._end_turn_reuse(session.app_name, session.user_id, session.id)
         if getattr(session, "_hushh_partial_history", False):
             raise ValueError("A complete session is required.")
@@ -825,6 +838,45 @@ class EncryptedAdkSessionService(BaseSessionService):
             yield
         finally:
             self._turn_read = None
+
+    @asynccontextmanager
+    async def saving_beside_model(self) -> AsyncIterator[None]:
+        """Let this turn's model call start while its owner message is still being saved.
+
+        Live UAT 2026-12-23: the save held every first model call for about 0.5 s. It is
+        sealed and sent exactly when it was before; only the waiting moves. Every other
+        read or write here waits for it first, so storage order is unchanged and no tool
+        can run before it lands (ADK stores the call before running the tool). The caller
+        waits with ``owner_message_saved`` before it shows anything. A turn that stops or
+        fails still lets the save finish. A new chat's first message is saved first: that
+        write also decides whether the chat may exist, and a refused one asks no model.
+        """
+        self._save_beside_model = True
+        try:
+            yield
+        except BaseException:
+            if self._saving is not None:
+                await asyncio.wait({self._saving})
+                _ = self._saving.cancelled() or self._saving.exception()
+            raise
+        else:
+            await self.owner_message_saved()
+        finally:
+            self._save_beside_model = False
+
+    async def owner_message_saved(self, showing: Event | None = None) -> None:
+        """Wait for the owner message this turn is saving. A failed save fails the turn.
+
+        Showing an event that stores and says nothing need not wait: ADK pauses on each
+        event, so waiting on the turn-start account check would hold the model again.
+        """
+        saving = self._saving
+        if saving is None or saving is asyncio.current_task():
+            return
+        if showing is not None and _carries_nothing_durable(showing):
+            return
+        await asyncio.shield(saving)
+        self._saving = None
 
     def _reusable_turn_read(
         self, key: tuple[str, str, str], config: GetSessionConfig | None
@@ -1256,6 +1308,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         session_id: str,
         config: GetSessionConfig | None,
     ) -> Session | None:
+        await self.owner_message_saved()
         read_started_at = time.perf_counter()
         try:
             result = await self._repository.get(
@@ -1492,6 +1545,54 @@ class EncryptedAdkSessionService(BaseSessionService):
         self._set_revision(cleared, int(result.data[0]["revision"]))
         return cleared
 
+    async def remove_deleted_messages(
+        self,
+        *,
+        app_name: str,
+        user_id: str,
+        session_id: str,
+        exchanges: Collection[str] = (),
+        single_messages: Collection[str] = (),
+    ) -> RemovedMessages:
+        """Rewrite one conversation without what its owner deleted.
+
+        Compare-and-swap like every other write: a turn that saved first is kept
+        and this retries on it, and a turn that saves later rebases onto the
+        rewritten conversation, so it cannot bring the exchange back. The
+        conversation keeps its place in the list.
+        """
+        from hushh_mcp.one_adk.chat_exchange_removal import RemovedMessages, without_deleted
+
+        self._end_turn_reuse(app_name, user_id, session_id)
+        for _attempt in range(4):
+            session = await self.get_session(
+                app_name=app_name, user_id=user_id, session_id=session_id
+            )
+            if session is None:
+                return RemovedMessages()
+            changed = without_deleted(session, exchanges=exchanges, single_messages=single_messages)
+            if changed is None:
+                return RemovedMessages()
+            remaining, removed = changed
+            persistence_started_at = time.perf_counter()
+            try:
+                result = await self._repository.replace(
+                    **{
+                        "app": app_name,
+                        "user": user_id,
+                        "session": session.id,
+                        "revision": self._revision(session),
+                        "generated": True,
+                        "chat_marker": CHAT_CIPHERTEXT_LIKE,
+                        **self._encode(remaining),
+                    }
+                )
+            finally:
+                self._record_phase("persistence", persistence_started_at)
+            if result.data:
+                return removed
+        raise RuntimeError("Conversation changed while a message was being deleted.")
+
     async def is_legacy_session(self, *, app_name: str, user_id: str, session_id: str) -> bool:
         """True when the id is held by a conversation sealed with the platform key."""
         result = await self._repository.legacy(
@@ -1648,6 +1749,16 @@ class EncryptedAdkSessionService(BaseSessionService):
         self._end_turn_reuse(session.app_name, session.user_id, session.id)
         # Read before ADK trims ``temp:`` keys from the event in place below.
         invocation_state_only = _only_invocation_state(event)
+        # An event that stores nothing need not wait for the owner message beside it.
+        # Losing it from memory if that save is rebased loses nothing: it has no content,
+        # and its ``temp:`` values are carried over.
+        if not (invocation_state_only and _carries_nothing_durable(_without_state(event))):
+            await self.owner_message_saved()
+        beside_model = (
+            self._save_beside_model
+            and event.author == "user"
+            and getattr(session, "_hushh_unsaved", False) is not True
+        )
         # Only creation sets a role. Manual titles and their receipts belong
         # to the encrypted metadata writer, including on event CAS retries.
         if session.app_name == "hussh_one":
@@ -1694,6 +1805,18 @@ class EncryptedAdkSessionService(BaseSessionService):
             # Live Dev 2026-12-21: this save held every first model call 0.3 to 0.5 s.
             self._record_phase("write_skipped", time.perf_counter())
             return persisted_event
+        if beside_model:
+            self._save_beside_model = False
+            # Started eagerly, so the conversation is sealed before anything else can change it.
+            self._saving = asyncio.Task(
+                self._save_event(session, event), loop=asyncio.get_running_loop(), eager_start=True
+            )
+            return persisted_event
+        await self._save_event(session, event)
+        return persisted_event
+
+    async def _save_event(self, session: Session, event: Event) -> None:
+        """Store ``session`` with ``event`` in it, rebasing onto any concurrent save."""
         from hushh_mcp.one_adk.pod_adk_session_repository import (
             PodAdkMainChatExists,
             PodAdkSessionCapacityReached,
@@ -1736,7 +1859,7 @@ class EncryptedAdkSessionService(BaseSessionService):
             if result is not None and result.data:
                 object.__setattr__(session, "_hushh_unsaved", False)
                 self._set_revision(session, int(result.data[0]["revision"]))
-                return persisted_event
+                return
             latest = routed_main or await self.get_session(
                 app_name=session.app_name,
                 user_id=session.user_id,
@@ -1764,7 +1887,9 @@ class EncryptedAdkSessionService(BaseSessionService):
                 self._record_phase("append", append_started_at)
             latest.state.update(running)
             session.id = latest.id
-            session.state = latest.state
+            # In place: the turn beside this save may already hold this mapping.
+            session.state.clear()
+            session.state.update(latest.state)
             session.events = latest.events
             session.last_update_time = time.time()
             self._set_revision(session, self._revision(latest))

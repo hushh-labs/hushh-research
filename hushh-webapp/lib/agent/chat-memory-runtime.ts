@@ -231,6 +231,7 @@ export function createChatMemoryRuntime(deps: {
   onV2Dropped?: (reason: string) => void;
   /** After a validated v2 document is saved (style sync, cache refresh). */
   onV2Saved?: (input: { previousMarkdown: string; markdown: string; changedPages: readonly string[];
+    explicitChatSave?: boolean; surface?: "web" | "chat";
     /** Saved from chat without being asked about, and not a request to forget. */
     quietly?: boolean }) => Promise<void>;
   /** v2: the owner wants to see a change before it is saved. "Remember" and "forget" are already an answer. */
@@ -271,6 +272,8 @@ export function createChatMemoryRuntime(deps: {
   /** What the current run has picked up. Null until it has, so it will still see everything waiting. */
   let pickedUp: Set<string> | null = null;
   const withdrawnConversations = new Set<string>();
+  /** Single messages deleted while a rewrite holding them may still be running. */
+  const deletedSources = new Set<string>();
   /** The change on screen waiting for the owner. Its messages stay in the encrypted queue. */
   let held: { ids: Set<string>; base: string; markdown: string; changedPages: readonly string[]; approved: boolean; dismiss: () => void } | null = null;
   const isHeld = (message: ChatMemoryMessage) => held !== null && !held.approved && held.ids.has(key(message));
@@ -413,7 +416,7 @@ export function createChatMemoryRuntime(deps: {
         if (!content) continue;
         for (const part of sourceParts(message, content)) {
           if (seen.has(key(part)) || checkpoint.conversations[part.conversationId]?.includes(part.id)) continue;
-          messages.push(part); seen.add(key(part));
+          messages.push(part); seen.add(key(part)); deletedSources.delete(key(part));
         }
       }
       if (held && !held.approved && messages.reduce((sum, message) => sum + message.content.length, 0) > MAX_PENDING_CHARS) {
@@ -482,6 +485,32 @@ export function createChatMemoryRuntime(deps: {
       if (deps.onWithdrawn && current()) {
         await deps.onWithdrawn({ conversationId }).catch(() => undefined);
       }
+    });
+  }
+
+  /**
+   * Messages the owner deleted before memory read them are never read. Saved memory is not touched,
+   * and typing the same words again later is a new message, so nothing is barred for good.
+   */
+  async function withdrawSources(conversationId: string, ids: readonly string[]): Promise<void> {
+    if (!conversationId || !ids.length || disposed) return;
+    const isDeleted = (message: ChatMemoryMessage) => message.conversationId === conversationId &&
+      ids.some(id => message.id === id || message.id.startsWith(`${id}:part:`));
+    const drop = () => {
+      const deleted = pending.messages.filter(isDeleted);
+      if (deleted.some(message => held?.ids.has(key(message)))) dropHeld();
+      deleted.forEach(message => deletedSources.add(key(message)));
+      pending.messages = pending.messages.filter(message => !isDeleted(message));
+      return deleted.length > 0;
+    };
+    if (drop() && inFlightConversations.has(conversationId)) {
+      rerun = pending.messages.length > 0;
+      rewriteAbort?.abort();
+    }
+    await enqueue(async () => {
+      await initialize();
+      drop();
+      await writePending();
     });
   }
 
@@ -555,7 +584,7 @@ export function createChatMemoryRuntime(deps: {
       await assertCurrent();
       if (result.conflict) continue;
       if (!result.success) return { ok: false, reason: result.message ?? "save_failed" };
-      await deps.onV2Saved?.({ previousMarkdown: currentMarkdown, markdown, changedPages }).catch(() => undefined);
+      await deps.onV2Saved?.({ previousMarkdown: currentMarkdown, markdown, changedPages, surface: "web" }).catch(() => undefined);
       return { ok: true, changedPages, restoredPages };
     }
     return { ok: false, reason: "conflict" };
@@ -643,8 +672,12 @@ export function createChatMemoryRuntime(deps: {
         // "Remember this" must not also save the change the owner has not answered yet.
         const waiting = pending.messages.filter(message => !isHeld(message));
         const approved = held?.approved ? held : null;
+        // Under ask-first, a direct request authorizes only its own message.
+        // The next pass prepares the remaining captures for separate review.
+        const explicit = waiting.filter(asksExplicitly);
         const candidates = approved ? pending.messages.filter(message => approved.ids.has(key(message)))
-          : waiting.some(asksExplicitly) || isEphemeralZeroFactBatch(waiting) ? waiting : pending.messages;
+          : explicit.length && format === "v2" && deps.askBeforeSaving?.() ? explicit
+          : explicit.length || isEphemeralZeroFactBatch(waiting) ? waiting : pending.messages;
         for (const message of candidates) {
           if (messages.length >= MAX_BATCH_MESSAGES || chars + message.content.length > MAX_BATCH_CHARS) break;
           messages.push({ ...message }); chars += message.content.length;
@@ -693,7 +726,7 @@ export function createChatMemoryRuntime(deps: {
         if (handledDirect === "pending") return false;
         if (handledDirect) {
           await assertCurrent();
-          if (snapshot.messages.some(message => withdrawnConversations.has(message.conversationId))) {
+          if (snapshot.messages.some(message => withdrawnConversations.has(message.conversationId) || deletedSources.has(key(message)))) {
             continue;
           }
           await enqueue(async () => {
@@ -724,7 +757,7 @@ export function createChatMemoryRuntime(deps: {
         inFlightConversations = new Set();
       }
       await assertCurrent();
-      if (snapshot.messages.some(message => withdrawnConversations.has(message.conversationId))) {
+      if (snapshot.messages.some(message => withdrawnConversations.has(message.conversationId) || deletedSources.has(key(message)))) {
         continue;
       }
       if (!proposed || typeof proposed.markdown !== "string" || !proposed.markdown.trim())
@@ -752,7 +785,7 @@ export function createChatMemoryRuntime(deps: {
           ({ markdown: nextMarkdown, changedPages } = shortIndex(verdict));
           removalPages = verdict.removalPages;
           if (deps.onV2Held && deps.askBeforeSaving?.() && nextMarkdown.trim() !== currentMarkdown.trim() &&
-            !snapshot.messages.some(asksExplicitly)) {
+            !snapshot.messages.every(asksExplicitly)) {
             // The owner answered the earlier question while this was being prepared; act on that first.
             if (snapshot.shown && (held !== snapshot.shown || snapshot.shown.approved)) continue;
             hold(snapshot.messages, currentMarkdown, nextMarkdown, changedPages);
@@ -790,6 +823,10 @@ export function createChatMemoryRuntime(deps: {
       if (format === "v2") {
         if (markdownChanged && deps.onV2Saved) {
           await deps.onV2Saved({ previousMarkdown: currentMarkdown, markdown: nextMarkdown, changedPages,
+            surface: "chat",
+            // A fast consolidation trigger is not permission to project every fact.
+            explicitChatSave: !snapshot.messages.some(asksToForget) &&
+              (Boolean(agreed) || (snapshot.messages.length > 0 && snapshot.messages.every(asksExplicitly))),
             quietly: !agreed && !snapshot.messages.some(asksToForget) })
             .catch(() => undefined);
         }
@@ -863,7 +900,11 @@ export function createChatMemoryRuntime(deps: {
       if (backsOff) {
         failures += 1;
         const backoffBaseMs = Math.max(deps.idleMs ?? 0, DEFAULT_CHAT_MEMORY_RETRY_BACKOFF_MS);
-        retryAt = Date.now() + Math.min(MAX_RETRY_MS, backoffBaseMs * 2 ** (failures - 1));
+        // Replaying the same incompatible payload cannot fix an old Pod.
+        // Keep the encrypted batch for an upgrade or an explicit owner retry.
+        const unsupported = error instanceof Error && error.message === "POD_MEMORY_FORMAT_UNSUPPORTED";
+        retryAt = Date.now() + (unsupported ? MAX_RETRY_MS
+          : Math.min(MAX_RETRY_MS, backoffBaseMs * 2 ** (failures - 1)));
       }
       if (current()) console.warn("[ChatMemory] rewrite_not_committed");
       reportFailedRemoval(pending.messages, error instanceof Error ? error.message : "");
@@ -966,6 +1007,6 @@ export function createChatMemoryRuntime(deps: {
     if (timer) clearTimeout(timer);
     timer = undefined; bound = null; loaded = false; pending = emptyPending(); rerun = false; pendingReason = "idle";
   }
-  return { registerSnapshot, withdrawConversation, peekPendingMessages, recordUsage, trigger, activity: () => scheduleIdle(), clear,
+  return { registerSnapshot, withdrawConversation, withdrawSources, peekPendingMessages, recordUsage, trigger, activity: () => scheduleIdle(), clear,
     applyOwnerInstruction, hydrateAndFlush, flush, waitForCommit, awaitSettled };
 }

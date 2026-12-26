@@ -84,6 +84,7 @@ POST /api/one/world-model/source-reviews/complete
 POST /api/one/calendar/invitations
 POST /api/one/calendar/invitations/decision
 POST /api/one/calendar/invitations/day-view
+POST /api/one/calendar/people/lookup
 POST /api/one/calendar/schedule/today
 POST /api/one/calendar/schedule/availability
 POST /api/one/calendar/attendance/review

@@ -138,6 +138,8 @@ async def test_a_failure_keeps_what_was_saved_and_is_not_repeated_for_an_hour(mo
     first = (await read(box, store))[-1]
     assert len(group.requests) == 3 and first["scan"]["complete"]
     assert first["pending"]["count"] == 30 and first["pending"]["failed"]
+    # Mail nobody read is not "nothing needs you", while Gmail itself is up to date.
+    assert first["coverage"]["may_be_partial"] and first["coverage"]["sync_complete"]
     assert first["pending"]["next_at"]
 
     box.add("new", "t-new", text="Synthetic question")
@@ -149,6 +151,7 @@ async def test_a_failure_keeps_what_was_saved_and_is_not_repeated_for_an_hour(mo
     after = (await read(box, store, at=NOW + 3700))[-1]
     assert len(group.requests) == 6 and len(after["attention"]) == 12
     assert after["pending"]["count"] == 19 and not after["pending"]["failed"]
+    assert after["coverage"]["may_be_partial"]
 
 
 @pytest.mark.asyncio
@@ -185,7 +188,7 @@ async def test_saved_results_stay_while_a_new_model_reads_the_window_again(monke
     group.failing = False
     done = (await read(box, store, at=NOW + 2010, read_now=True))[-1]
     assert len(group.requests) == 3 and len(done["attention"]) == 5
-    assert done["pending"]["count"] == 0
+    assert done["pending"]["count"] == 0 and not done["coverage"]["may_be_partial"]
 
 
 @pytest.mark.asyncio

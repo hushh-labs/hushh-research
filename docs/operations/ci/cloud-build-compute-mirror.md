@@ -39,6 +39,16 @@ names and pass or fail rules.
    Cloud SQL or KMS.** The lane worker can write CI logs and results.
    Its access to the optional CI image repository is read-only.
 
+## When to use it
+
+1. Run the affected checks on your machine first.
+2. Under normal load, let the free GitHub runners do the work. The organization
+   has 20 Linux slots.
+3. Use Cloud Build when jobs are really waiting: eight queued, or one waiting
+   two minutes. Running jobs and lanes about to start are not a reason.
+4. Do not run `--lane all` as a routine step on an ordinary pull request. Name
+   the one lane you need.
+
 ## The switch
 
 | `CI_COMPUTE_BACKEND` | What happens |
@@ -53,22 +63,30 @@ GitHub runners. Running builds finish or are cancelled with their GitHub run.
 
 Forks, runs without cloud credentials, manual runs and exact-source
 qualifications stay on GitHub. The planner also keeps GitHub if it cannot
-read Cloud Build inventory or if ongoing builds plus selected lanes exceed 24.
+read Cloud Build inventory or if ongoing builds plus selected lanes exceed 96.
 
 ### How auto chooses a backend
 
-Use the policy from the trusted base commit. Once that base includes
-[PR #11837](https://github.com/hushh-labs/hushh-research/pull/11837), any one
-of these conditions sends eligible Linux lanes to Cloud Build.
+Use the trusted base policy. With iOS Native selected, auto requires at
+least 24 queued Ubuntu jobs or an oldest wait of 720 seconds. Otherwise
+eight queued Ubuntu jobs or a 120-second wait qualifies. Running and projected
+jobs alone cannot trigger a burst. Explicit shadow and cloudbuild modes
+retain their queue overrides.
 
-- `queued >= 6` Ubuntu jobs.
-- `oldest >= 120s` for a queued Ubuntu job.
-- `in_progress + queued + planned_lanes > 16`. Each selected Linux shard counts
-  as one lane. Exactly 16 stays on GitHub unless another condition fires.
-
-With 14 Ubuntu jobs running and none queued, 11 incoming lanes bring the
-projected load to 25. Preflight Gate logs the three counts, the oldest wait
-and `compute=cloudbuild` for this example.
+Before paid admission, all three modes check rolling regional execution
+over the preceding 24 hours. At or above the configured USD 750 estimate,
+GitHub retains the lanes. Incomplete inventory also keeps the lanes on
+GitHub. The step summary and admission artifact explain spend fallbacks.
+A manual developer submission refuses further work in either case.
+GitHub and developer submissions record the observed pool SKU in a machine tag.
+A failed lookup records `machine-unresolved`. For untagged or unresolved builds,
+use an explicit machine override first. Otherwise read the exact configured
+pool once per inventory and use its rate only for builds started at or after
+its last update. Older or unverifiable history uses the highest supported
+rate. The artifact counts pool-priced builds separately. Invalid explicit
+tags, contradictory machine evidence and foreign pools deny admission.
+This check cannot reserve budget across concurrent preflights or stop
+already admitted work. The estimate excludes disk and network costs.
 
 The planner samples this repository only, with up to four concurrent requests,
 30 distinct active runs and 100 latest jobs per run. A failed read discards the
@@ -95,17 +113,24 @@ running twice and keep stale work from wasting quota.
   - Succeeded: reuse it.
   - Queued or running: wait for it.
   - Failed its checks: fail the lane. An explicit GitHub re-run submits once more.
-  - Timed out, cancelled or infrastructure error: retry once, then fail.
+  - Cancelled: run it again. A cancellation says nothing about the code.
+  - Timed out or infrastructure error: retry once, then fail. An explicit GitHub
+    re-run submits once more.
 - **Never trust a label alone.** Anyone who can create builds can add labels.
   A build is reused only when it ran as the CI worker identity, its steps equal
-  `deploy/ci.cloudbuild.yaml` from the base branch, it requests no secrets, and
+  `deploy/ci.cloudbuild.yaml` from the base branch with the expected values
+  filled in, it declares no other variables, it requests no secrets, and
   its commit, base, event, pull request, lane, log and result destinations equal
   the request, with no uploaded source and no extra build environment. Anything else is
   ignored, logged, and run fresh.
 - **Pull request results never satisfy the merge queue.** The event is part of
   the key and is checked again before reuse.
+- **Bounded download.** Fetching the code normally takes about a minute. A stalled
+  fetch is stopped after 4 minutes and tried again in an empty folder, three times
+  at most, then the build fails.
 - **Cancellation parity.** A cancelled GitHub run cancels the builds it started.
-  A new head on a pull request cancels that pull request's older builds.
+  A new PR head attempts to cancel verified older GitHub builds for that PR.
+  Only queued or working builds with earlier run IDs and different head and merge SHAs qualify.
 - **Trusted tooling.** The coordinator, the policy, the build config and the lane
   runner come from the base commit. Only the job definition (`ci.yml`) and the
   code under test come from the tested commit, exactly as on GitHub.
@@ -133,10 +158,13 @@ with your own Google sign-in to watch builds and read logs.
 
 - `e2-standard-4` private pool workers bill per build minute. A full pull
   request is about 13 builds.
-- Regional quota: 30 concurrent builds and 128 CPUs per region. On the private
-  pool, 24 builds at 4 CPUs stays under both. On the default pool, 32 CPU
-  machines fit only 4 at once and further builds wait in the Cloud Build queue,
-  so create the private pool before using the mirror at scale.
+- Private pool quota: 2,400 concurrent CPUs in `us-central1`. The ceiling of 96
+  builds at 4 CPUs uses 384. On 24 December 2026 a ceiling of 24 sent 26 of 57
+  runs back to GitHub runners.
+- Default pool quota: 128 CPUs per region. 32 CPU machines fit only 4 at once and
+  further builds wait in the Cloud Build queue, so lower the ceiling before
+  removing the private pool.
+- API quota: 90 build creations and 900 build reads per minute for the project.
 - Logs and results live in `gs://hussh-ci-cloudbuild-logs-ci` for 14 days.
 
 ## One-time setup (provisioned)
@@ -297,6 +325,19 @@ never start, the deploy workflows cannot run, and TestFlight uploads stop.
 
 Until then, if GitHub Actions is down, follow this section; never bypass the
 required check by hand.
+
+## Lowering the cost of a burst
+
+**Now.** Paid machines start only when jobs are queued. The full clone stays. In
+325 successful builds on 25 and 26 December 2026 the download took 58 seconds
+(median) and the lane itself 797 seconds. A partial clone moved 189 MB instead of 497 MB, but the
+43 test files that read git history took 288 seconds instead of 251, because old
+files were fetched one at a time. Measure again before changing it.
+
+**Proposed, not built.** Interruptible (Spot) runners on Google Kubernetes Engine
+that scale to zero, with a fast local disk and a dependency cache in the same
+network. The [disabled blueprint](gke-spot-arc-nvme-runners.md) creates nothing.
+Its cost and speed have not been measured, and it cannot run most lanes yet.
 
 ## Known gaps
 

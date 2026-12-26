@@ -1,6 +1,18 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ComponentType } from "react";
+import {
+  Armchair,
+  BookOpen,
+  Briefcase,
+  Compass,
+  CreditCard,
+  Heart,
+  House,
+  Moon,
+  PencilSimple,
+  Users,
+} from "@/components/icons";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,12 +28,69 @@ import {
   BUYING_QUESTIONS,
   GOAL_ZONES,
   detectDuplicateActiveGoal,
+  extractPersonalizedConstraints,
   getGoalZone,
+  personalizeGoalStages,
 } from "@/lib/goals/goal-playbooks";
 import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
 import { cn } from "@/lib/utils";
 
 type IntakePhase = "start" | "questions" | "preview";
+
+const EXAMPLE_GOAL_CHIPS = [
+  "Buy an iPhone 16",
+  "Lose 5 kg",
+  "Land a staff role",
+] as const;
+
+const ZONE_ICON_MAP: Record<GoalZoneId, ComponentType<{ className?: string; weight?: "regular" }>> = {
+  health: Heart,
+  career: Briefcase,
+  money: CreditCard,
+  learning: BookOpen,
+  relationships: Users,
+  family: House,
+  travel: Compass,
+  home: Armchair,
+  creativity: PencilSimple,
+  mind: Moon,
+};
+
+function inferGoalZoneFromTitle(title: string): GoalZoneId | null {
+  const q = title.trim().toLowerCase();
+  if (!q) return null;
+  if (/\b(buy|purchase|iphone|macbook|laptop|car|budget|save|saving|debt|invest|money|price)\b/.test(q)) {
+    return "money";
+  }
+  if (/\b(kg|weight|run|gym|workout|sleep|fitness|health|marathon|diet)\b/.test(q)) {
+    return "health";
+  }
+  if (/\b(role|job|career|promotion|interview|staff|resume|salary)\b/.test(q)) {
+    return "career";
+  }
+  if (/\b(learn|course|study|language|spanish|cert|certification|read|book|skill)\b/.test(q)) {
+    return "learning";
+  }
+  if (/\b(trip|travel|flight|kyoto|vacation|visit|hotel)\b/.test(q)) {
+    return "travel";
+  }
+  if (/\b(family|parent|parents|kid|kids|baby|wedding)\b/.test(q)) {
+    return "family";
+  }
+  if (/\b(friend|friends|partner|date|mentor|relationship)\b/.test(q)) {
+    return "relationships";
+  }
+  if (/\b(home|house|move|apartment|declutter|clean|repair|room|kitchen)\b/.test(q)) {
+    return "home";
+  }
+  if (/\b(write|writing|design|music|video|paint|draw|blog|podcast|project)\b/.test(q)) {
+    return "creativity";
+  }
+  if (/\b(meditat|calm|focus|journal|mind|stress|tv|screen|habit)\b/.test(q)) {
+    return "mind";
+  }
+  return null;
+}
 
 export function GoalsIntakeSheet({
   open,
@@ -53,13 +122,21 @@ export function GoalsIntakeSheet({
   const [phase, setPhase] = useState<IntakePhase>("start");
   const [goalTitle, setGoalTitle] = useState("");
   const [zoneId, setZoneId] = useState<GoalZoneId | null>(null);
+  // Set only when the owner taps a zone, never from the words of the goal.
+  const [tappedZoneId, setTappedZoneId] = useState<GoalZoneId | null>(null);
+  // "Just save it": the goal as typed plus what the owner chose, with no generated plan.
+  const [titleOnly, setTitleOnly] = useState(false);
   const [isPurchase, setIsPurchase] = useState(false);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [freeText, setFreeText] = useState("");
+  const [personalNotes, setPersonalNotes] = useState("");
   const [targetDate, setTargetDate] = useState("");
+  const [targetDateTouched, setTargetDateTouched] = useState(false);
 
-  const activeZoneId: GoalZoneId = zoneId ?? "career";
+  const inferredZoneId = useMemo(() => inferGoalZoneFromTitle(goalTitle), [goalTitle]);
+  const zoneKnown = Boolean(titleOnly ? tappedZoneId : zoneId ?? inferredZoneId);
+  const activeZoneId: GoalZoneId = zoneId ?? inferredZoneId ?? "career";
   const activeZone = getGoalZone(activeZoneId) ?? GOAL_ZONES[0]!;
   const isBuying = activeZoneId === "money" && isPurchase;
   const duplicateGoal = useMemo(
@@ -69,7 +146,21 @@ export function GoalsIntakeSheet({
   const questions = isBuying ? BUYING_QUESTIONS : activeZone.questions;
   const currentQuestion = questions[questionIndex] ?? null;
 
-  const previewStages: readonly GoalStage[] = isBuying ? BUYING_GOAL_STAGES : activeZone.stages;
+  const { suggestedTargetDate } = useMemo(
+    () => extractPersonalizedConstraints(`${goalTitle} ${personalNotes}`),
+    [goalTitle, personalNotes],
+  );
+  const effectiveTargetDate = targetDateTouched || titleOnly
+    ? targetDate
+    : targetDate || suggestedTargetDate || "";
+  const previewStages: readonly GoalStage[] = zoneKnown && !titleOnly
+    ? personalizeGoalStages({
+        title: goalTitle,
+        baseStages: isBuying ? BUYING_GOAL_STAGES : activeZone.stages,
+        extraNotes: personalNotes,
+        targetDate: effectiveTargetDate || null,
+      })
+    : [];
   const flattenedSteps = previewStages
     .flatMap((stage) => stage.steps.map((step) => step.title))
     .slice(0, 8);
@@ -87,6 +178,11 @@ export function GoalsIntakeSheet({
     onClose();
   }
 
+  function leavePreview(next: "start" | "questions") {
+    setTitleOnly(false);
+    setPhase(next);
+  }
+
   useBackLayer(ROUTES.ONE_GOALS, open ? 3 : 0, () => {
     if (saving) return true;
     if (readbackPending) {
@@ -96,8 +192,7 @@ export function GoalsIntakeSheet({
     }
     if (saveUncertain) return true;
     if (phase === "preview") {
-      setQuestionIndex(Math.max(0, questions.length - 1));
-      setPhase("questions");
+      leavePreview(titleOnly ? "start" : "questions");
       return true;
     }
     if (phase === "questions") {
@@ -130,12 +225,20 @@ export function GoalsIntakeSheet({
     }
   }
 
-  function buildFinalPlan(): GoalPlanInput {
+  /** Without a plan, only what the owner typed or tapped is saved. Nothing read from the words is. */
+  function buildFinalPlan(withoutPlan: boolean): GoalPlanInput {
+    const zone = withoutPlan
+      ? tappedZoneId && getGoalZone(tappedZoneId)
+      : zoneKnown && activeZone;
+    const stages = withoutPlan ? [] : previewStages;
     const cleanTitle = goalTitle.trim() || `${activeZone.label} goal`;
     const labelBySlot = new Map(questions.map((q) => [q.slot, q.label]));
     const summaryBits = Object.entries(answers)
       .filter(([, val]) => val && val !== "Skip - you decide")
       .map(([slot, val]) => `${labelBySlot.get(slot) ?? "Preference"}: ${val}`);
+    if (personalNotes.trim()) {
+      summaryBits.push(`Details: ${personalNotes.trim()}`);
+    }
     const outcome = summaryBits.length
       ? `${cleanTitle} (${summaryBits.join(" · ")})`
       : cleanTitle;
@@ -143,55 +246,95 @@ export function GoalsIntakeSheet({
     return {
       title: cleanTitle,
       outcome,
-      category: activeZone.label,
-      targetDate: targetDate || null,
+      category: zone ? zone.label : null,
+      targetDate: (withoutPlan ? targetDateTouched && targetDate : effectiveTargetDate) || null,
       taskIds: [],
-      steps: flattenedSteps,
-      zoneId: activeZone.id,
+      steps: withoutPlan ? [] : flattenedSteps,
+      zoneId: zone ? zone.id : null,
       kind: "goal",
-      mode: activeZone.defaultMode,
-      goalKind: isBuying ? "buying" : "general",
-      stages: previewStages.map((stage) => ({
-        ...stage,
-        steps: stage.steps.map((step) => ({ ...step })),
-      })),
+      mode: zone ? zone.defaultMode : "achieve",
+      goalKind: zone && isBuying ? "buying" : "general",
+      // A goal without a plan has no stages. An empty list is refused by the goal contract.
+      ...(stages.length
+        ? {
+            stages: stages.map((stage) => ({
+              ...stage,
+              steps: stage.steps.map((step) => ({ ...step })),
+            })),
+          }
+        : {}),
       checkin: null,
     };
   }
 
   function handleSaveGoal() {
     if (saving || readbackPending) return;
-    onSave(buildFinalPlan());
+    onSave(buildFinalPlan(titleOnly));
+  }
+
+  function handleJustSave() {
+    if (saving || readbackPending) return;
+    // The review step owns the saving, failed and "check save status" states.
+    setTitleOnly(true);
+    setPhase("preview");
+    onSave(buildFinalPlan(true));
   }
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) handleClose(); }}>
       <TaskDialogContent
         size="form"
+        data-one-type-scale="16-14-12"
+        overlayClassName="backdrop-blur-xl bg-background/70 dark:bg-black/75"
         srDescription="Guided conversational goal planner across 10 life zones."
         showCloseButton={!saving}
       >
         <DialogHeader>
-          <DialogTitle>
-            {phase === "start"
-              ? "Start a guided goal"
-              : phase === "questions"
-                ? activeZone.label
-                : "Review your goal"}
-          </DialogTitle>
+          {phase === "start" ? (
+            <>
+              <DialogTitle className="text-xs font-medium text-muted-foreground">
+                New goal
+              </DialogTitle>
+              <Label
+                htmlFor="guided-goal-title"
+                className="text-xl font-semibold leading-tight tracking-tight text-foreground"
+              >
+                What do you want to work toward?
+              </Label>
+              <p className="text-sm text-muted-foreground">
+                Say it in your own words. One will build the plan.
+              </p>
+            </>
+          ) : (
+            <DialogTitle>
+              {phase === "questions" ? activeZone.label : "Review your goal"}
+            </DialogTitle>
+          )}
         </DialogHeader>
         <TaskSurfaceBody>
           {phase === "start" ? (
             <div className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="guided-goal-title">What do you want to work toward?</Label>
+              <div className="space-y-2.5">
                 <Input
                   id="guided-goal-title"
-                  placeholder="e.g. Buy an iPhone 16, Lose 5 kg, Land a staff role"
+                  placeholder="Buy an iPhone 16"
+                  className="h-11 rounded-2xl"
                   value={goalTitle}
                   maxLength={240}
                   onChange={(event) => setGoalTitle(event.target.value)}
                 />
+                <div className="flex flex-wrap gap-1.5" aria-label="Example goals">
+                  {EXAMPLE_GOAL_CHIPS.map((example) => (
+                    <button
+                      key={example}
+                      type="button"
+                      onClick={() => setGoalTitle(example)}
+                      className="rounded-full border border-border bg-foreground/[0.025] px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                    >
+                      {example}
+                    </button>
+                  ))}
+                </div>
                 {duplicateGoal ? (
                   <HelperText role="status" className="text-amber-600 dark:text-amber-400">
                     You already have an active goal named “{duplicateGoal.title}”. You can still continue or rename this one.
@@ -199,43 +342,67 @@ export function GoalsIntakeSheet({
                 ) : null}
               </div>
               <div className="space-y-2">
-                <p className="text-xs font-medium text-muted-foreground">Choose a life zone</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-foreground">Life zone</p>
+                  <p className="text-xs text-muted-foreground">One picks it from your words</p>
+                </div>
                 <div role="group" aria-label="Life zones" className="grid grid-cols-2 gap-2">
                   {GOAL_ZONES.map((zone) => {
-                    const selected = activeZoneId === zone.id;
+                    const selected = activeZoneId === zone.id && Boolean(zoneId || inferredZoneId);
+                    const ZoneIcon = ZONE_ICON_MAP[zone.id];
                     return (
                       <button
                         key={zone.id}
                         type="button"
-                        onClick={() => startQuestions(zone.id)}
+                        onClick={() => {
+                          setTappedZoneId(zone.id);
+                          startQuestions(zone.id);
+                        }}
                         className={cn(
-                          "rounded-xl border px-3 py-2.5 text-left transition-colors",
+                          "flex min-h-11 items-center gap-2.5 rounded-2xl border px-3 py-2 text-left transition-colors",
                           selected
-                            ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)]/45"
-                            : "border-border hover:bg-muted/50",
+                            ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)]/45 text-foreground"
+                            : "border-border bg-foreground/[0.015] text-foreground/90 hover:bg-muted/50",
                         )}
                       >
-                        <span className="block text-sm font-medium text-foreground">{zone.label}</span>
-                        <span className="mt-0.5 block line-clamp-1 text-xs text-muted-foreground">
-                          {zone.shortDescription}
-                        </span>
+                        <ZoneIcon className="size-4 shrink-0 text-muted-foreground" weight="regular" />
+                        <span data-one-type-role="label" className="truncate text-one-label font-medium">{zone.label}</span>
                       </button>
                     );
                   })}
                 </div>
               </div>
-              <div className="flex flex-wrap justify-between gap-2 pt-2">
-                <ActionButton type="button" variant="secondary" size="action" onClick={handleClose}>
-                  Cancel
-                </ActionButton>
-                <ActionButton
-                  type="button"
-                  size="flow"
-                  disabled={!goalTitle.trim()}
-                  onClick={() => startQuestions(activeZoneId)}
-                >
-                  Continue
-                </ActionButton>
+              <div className="space-y-2 pt-1">
+                {!goalTitle.trim() ? (
+                  <p className="text-center text-xs text-muted-foreground">
+                    Add your goal to continue
+                  </p>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <ActionButton type="button" variant="secondary" size="action" onClick={handleClose}>
+                    Cancel
+                  </ActionButton>
+                  {goalTitle.trim() ? (
+                    <ActionButton
+                      type="button"
+                      variant="secondary"
+                      size="action"
+                      disabled={saving || readbackPending}
+                      onClick={handleJustSave}
+                    >
+                      Just save it
+                    </ActionButton>
+                  ) : null}
+                  <ActionButton
+                    type="button"
+                    size="flow"
+                    className="min-w-[5.5rem] flex-1"
+                    disabled={!goalTitle.trim()}
+                    onClick={() => startQuestions(activeZoneId)}
+                  >
+                    Continue
+                  </ActionButton>
+                </div>
               </div>
             </div>
           ) : phase === "questions" && currentQuestion ? (
@@ -282,6 +449,10 @@ export function GoalsIntakeSheet({
                     size="compact"
                     variant={isPurchase ? undefined : "plain"}
                     aria-pressed={isPurchase}
+                    className={cn(
+                      "h-auto min-h-9 rounded-full px-3.5 py-1.5 text-xs font-medium",
+                      !isPurchase && "border border-border bg-foreground/[0.03] hover:bg-foreground/[0.06]",
+                    )}
                     onClick={() => {
                       setIsPurchase((prev) => !prev);
                       setQuestionIndex(0);
@@ -327,48 +498,81 @@ export function GoalsIntakeSheet({
           ) : (
             <div className="space-y-4">
               <div className="space-y-1.5 rounded-xl border border-border/70 bg-foreground/[0.02] p-3.5">
-                <p className="text-xs font-medium text-muted-foreground">{activeZone.label}</p>
+                {zoneKnown ? (
+                  <p className="text-xs font-medium text-muted-foreground">{activeZone.label}</p>
+                ) : null}
                 <p className="text-base font-semibold text-foreground">
                   {goalTitle.trim() || `${activeZone.label} goal`}
                 </p>
-                <div className="pt-2">
-                  <Label htmlFor="guided-goal-date" className="text-xs text-muted-foreground">
-                    Target date (optional)
-                  </Label>
-                  <Input
-                    id="guided-goal-date"
-                    type="date"
-                    className="mt-1 h-9 max-w-[200px]"
-                    disabled={saving || readbackPending || saveUncertain}
-                    value={targetDate}
-                    onChange={(event) => setTargetDate(event.target.value)}
-                  />
+                <div className="space-y-2 pt-2">
+                  <div>
+                    <Label htmlFor="guided-goal-notes" className="text-xs text-muted-foreground">
+                      Personalize details (optional)
+                    </Label>
+                    <Input
+                      id="guided-goal-notes"
+                      placeholder="e.g. Save 10,000 rupees for my watch for next month"
+                      className="mt-1 h-9"
+                      disabled={saving || readbackPending || saveUncertain}
+                      value={personalNotes}
+                      maxLength={240}
+                      onChange={(event) => setPersonalNotes(event.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="guided-goal-date" className="text-xs text-muted-foreground">
+                      Target date (optional)
+                    </Label>
+                    <Input
+                      id="guided-goal-date"
+                      type="date"
+                      className="mt-1 h-9 max-w-[200px]"
+                      disabled={saving || readbackPending || saveUncertain}
+                      value={effectiveTargetDate}
+                      onChange={(event) => {
+                        setTargetDateTouched(true);
+                        setTargetDate(event.target.value);
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
-              <div className="space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Plan stages ({previewStages.length})
-                </p>
-                <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
-                  {previewStages.map((stage, stageIdx) => (
-                    <div key={stage.name} className="rounded-xl border border-border/70 px-3 py-2">
-                      <p className="text-xs font-semibold text-foreground">
-                        {`Stage ${stageIdx + 1} - ${stage.name}${stage.timing ? ` (${stage.timing})` : ""}`}
-                      </p>
-                      <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
-                        {stage.steps.map((step) => (
-                          <li key={step.title} className="flex items-start justify-between gap-2">
-                            <span>{step.title}</span>
-                            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground">
-                              {step.owner === "one" ? "One" : "You"}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
+              {previewStages[0]?.steps[0] ? (
+                <div className="rounded-xl border border-[color:var(--app-accent)]/30 bg-[color:var(--app-accent-tint)]/20 px-3 py-2.5">
+                  <p data-one-type-role="caption" className="text-one-caption font-semibold uppercase tracking-wide text-muted-foreground">
+                    First step
+                  </p>
+                  <p className="mt-0.5 text-sm font-medium text-foreground">
+                    {previewStages[0].steps[0].title}
+                  </p>
                 </div>
-              </div>
+              ) : null}
+              {previewStages.length ? (
+                <div className="space-y-2">
+                  <p data-one-type-role="caption" className="text-one-caption font-semibold uppercase tracking-wide text-muted-foreground">
+                    Plan stages ({previewStages.length})
+                  </p>
+                  <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
+                    {previewStages.map((stage, stageIdx) => (
+                      <div key={stage.name} className="rounded-xl border border-border/70 px-3 py-2">
+                        <p className="text-xs font-semibold text-foreground">
+                          {`Stage ${stageIdx + 1} - ${stage.name}${stage.timing ? ` (${stage.timing})` : ""}`}
+                        </p>
+                        <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
+                          {stage.steps.map((step) => (
+                            <li key={step.title} className="flex items-start justify-between gap-2">
+                              <span>{step.title}</span>
+                              <span data-one-type-role="caption" className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-one-caption font-medium text-foreground">
+                                {step.owner === "one" ? "One" : "You"}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               {error ? (
                 <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
                   <HelperText as="p" role="alert" className="text-destructive">
@@ -416,7 +620,7 @@ export function GoalsIntakeSheet({
                   variant="secondary"
                   size="action"
                   disabled={saving || readbackPending || saveUncertain}
-                  onClick={() => setPhase("start")}
+                  onClick={() => leavePreview("start")}
                 >
                   Edit
                 </ActionButton>

@@ -1,16 +1,15 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, Bell, Calendar, CheckCircle2, ChevronDown, ChevronRight,
-  Copy, ExternalLink, MoreVertical, Pencil, Trash2, Users, X,
+  AlertTriangle, CheckCircle2, ChevronDown, ChevronUp,
+  Copy, ExternalLink, MoreVertical, Pencil, Users, X,
 } from "@/components/icons";
 import { DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarDate, calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
@@ -21,30 +20,26 @@ import { upperMeridiem, zoneAbbreviation } from "@/lib/calendar/calendar-insight
 import { friendlyName } from "@/lib/calendar/calendar-invitation-model";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
+import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import {
   eventInterval, isBusyMeeting, isCivilDate, occurrenceKey, rangeLabel, seriesKey, shiftDate, sortByStart, type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
 import { CalendarMeetingBriefContext } from "./calendar-meeting-brief-context";
-import { cadenceLabel } from "./calendar-meeting-workspace";
+import { CalendarMeetingReply } from "./calendar-meeting-reply";
+import { ownsMeeting, type MeetingAnswer } from "@/lib/calendar/calendar-meeting-reply";
+import { REMINDER_CHOICES, reminderChoice, setReminderChoice } from "@/lib/calendar/calendar-reminders";
 import { readScheduleRange, readPrivateEventDetail, type CalendarEventDetail } from "@/lib/calendar/calendar-schedule-reads";
 import { CacheService } from "@/lib/services/cache-service";
-import { ACCOUNT_DOTS, accountSlot, clashesFor } from "@/lib/calendar/calendar-timeline-model";
+import { clashesFor } from "@/lib/calendar/calendar-timeline-model";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-schedule-tasks";
 import type {
   CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary,
 } from "@/lib/services/google-calendar-service";
+import { MeetingBellIcon, MeetingBinIcon, MeetingCalendarIcon, MeetingCopyIcon, MeetingVideoIcon } from "./calendar-meeting-icons";
 import styles from "./calendar-meeting-dialog.module.css";
 
 type Mode = "view" | "move" | "cancel";
-
-const REMINDER_OPTIONS = [
-  { value: "default-10", label: "Default · 10 min before" },
-  { value: "5", label: "5 min before" },
-  { value: "15", label: "15 min before" },
-  { value: "30", label: "30 min before" },
-  { value: "none", label: "No reminder" },
-] as const;
 
 /**
  * Whether the owner may move or cancel this meeting from the dialog: it has a time and an id, is still ahead,
@@ -56,60 +51,50 @@ export function canChangeMeeting(event: CalendarEventSummary, now: number, zone:
   return Boolean(eventInterval(event) && event.id && !dimmed && !isCalendarEventEnded(event, now, zone) && (event.can_manage ?? event.organizer?.self));
 }
 
-function MeetingHeaderIllustration() {
+/** Office things on a sage desk: notebook, pencil, pages, watch, pass and clipboard. */
+export function MeetingHeaderIllustration() {
   return (
-    <svg className={styles.headerArt} viewBox="0 0 460 112" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">
-      <rect width="460" height="112" fill="var(--md-banner-bg)" />
-      {/* Open spiral notebook on left */}
-      <g transform="translate(-8, -6)">
-        <rect x="0" y="6" width="84" height="112" rx="8" fill="#FAFBF8" stroke="#D1DFD4" strokeWidth="1.5" />
-        <line x1="16" y1="30" x2="64" y2="30" stroke="#C5D5C8" strokeWidth="2.5" strokeLinecap="round" />
-        <line x1="16" y1="46" x2="58" y2="46" stroke="#C5D5C8" strokeWidth="2.5" strokeLinecap="round" />
-        <line x1="16" y1="62" x2="62" y2="62" stroke="#C5D5C8" strokeWidth="2.5" strokeLinecap="round" />
-        <line x1="16" y1="78" x2="48" y2="78" stroke="#C5D5C8" strokeWidth="2.5" strokeLinecap="round" />
-        <line x1="16" y1="94" x2="54" y2="94" stroke="#C5D5C8" strokeWidth="2.5" strokeLinecap="round" />
-      </g>
-      {/* Green diagonal pencil */}
-      <g transform="translate(64, -4) rotate(26)">
-        <rect x="0" y="0" width="94" height="10" rx="3" fill="#B5D89B" stroke="#537A5A" strokeWidth="1.5" />
-        <polygon points="94,0 108,5 94,10" fill="#F4DFB0" stroke="#537A5A" strokeWidth="1.5" />
-        <polygon points="103,3.2 108,5 103,6.8" fill="#3B4D42" />
-      </g>
-      {/* Blue sticky notepad top center */}
-      <g transform="translate(152, -10) rotate(32)">
-        <rect x="0" y="0" width="54" height="46" rx="4" fill="#F2F6EE" stroke="#9EB8A5" strokeWidth="1.5" />
-        <rect x="4" y="4" width="46" height="10" rx="2" fill="#8BB9DC" />
-      </g>
-      {/* Purple alarm clock */}
-      <g transform="translate(106, 52)">
-        <path d="M8 22L28 4L50 18L44 48L10 44Z" fill="#5D59B0" />
-        <circle cx="28" cy="40" r="24" fill="#F8FAF8" stroke="#4D489E" strokeWidth="4" />
-        <line x1="28" y1="40" x2="28" y2="26" stroke="#4D489E" strokeWidth="2.4" strokeLinecap="round" />
-        <line x1="28" y1="40" x2="39" y2="44" stroke="#4D489E" strokeWidth="2.4" strokeLinecap="round" />
-        <circle cx="28" cy="40" r="2.5" fill="#4D489E" />
-      </g>
-      {/* Mini card */}
-      <g transform="translate(182, 66) rotate(-14)">
-        <rect x="0" y="0" width="36" height="24" rx="4" fill="#FFFFFF" stroke="#B7CCB9" strokeWidth="1.2" />
-        <rect x="5" y="6" width="10" height="10" rx="2" fill="#7D98B6" />
-        <line x1="19" y1="9" x2="31" y2="9" stroke="#C7D3DC" strokeWidth="2" strokeLinecap="round" />
-        <line x1="19" y1="15" x2="28" y2="15" stroke="#C7D3DC" strokeWidth="2" strokeLinecap="round" />
-      </g>
-      {/* Blue clipboard / folder right */}
-      <g transform="translate(232, 34) rotate(16)">
-        <rect x="0" y="0" width="84" height="96" rx="8" fill="#1D67B5" />
-        <rect x="8" y="24" width="68" height="64" rx="4" fill="#F8FAFC" />
-        <rect x="26" y="-6" width="32" height="14" rx="4" fill="#164E8A" />
-      </g>
-    </svg>
-  );
-}
-
-function VideoCameraIcon() {
-  return (
-    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="2" y="6" width="14" height="12" rx="3" />
-      <path d="m16 10 6-3v10l-6-3" />
+    <svg className={styles.headerArt} viewBox="0 0 1000 312" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">
+      <rect width="1000" height="312" fill="var(--md-banner-bg)" />
+      {/* Open notebook page on the left */}
+      <path d="M0 0H76L187 279 92 312H0Z" fill="#B0CDB5" />
+      <path d="M0 0H65L175 275 75 312H0Z" fill="#FDF9EC" />
+      <path d="M18 30L80 302" stroke="#E2DCAB" strokeWidth="4" />
+      <path d="M0 139l12-3M0 180l15-5M0 193l25-7M0 207l30-10M0 218l30-9M0 230l23-7M0 242l35-12" stroke="#B7CBBD" strokeWidth="5" />
+      <path d="M75 208l26-9" stroke="#5A9BD5" strokeWidth="4" />
+      {/* Stack of pages at the top */}
+      <path d="M318 0L445 119 548 0Z" fill="#BFDAC4" />
+      <path d="M336 0L445 103 540 0Z" fill="#FCF8EA" />
+      <path d="M340 0l107 101M350 0l101 96M360 0l95 91" stroke="#B4AD7A" strokeWidth="2" />
+      <path d="M451 63L483 26" stroke="#74B0E5" strokeWidth="17" />
+      {/* Striped pencil */}
+      <path d="M50 0H112L297 82 333 111 286 103Z" fill="#E3EEC0" />
+      <path d="M94 0H112L297 82 293 89Z" fill="#B7D48C" />
+      <path d="M70 0H94L293 89 289 97Z" fill="#84A462" />
+      <path d="M50 0L286 103M112 0L297 82" stroke="#2B2F5E" strokeWidth="3" />
+      <path d="M297 82L333 111 286 103Z" fill="#FDF6DF" />
+      <path d="M321 101L333 111 317 108Z" fill="#2B2F5E" />
+      {/* Watch */}
+      <circle cx="312" cy="282" r="78" fill="#C0DBC3" />
+      <path d="M205 152L266 140 285 205 222 218Z" fill="#6BADDE" />
+      <path d="M256 141L297 162 282 190Z" fill="#3F3688" />
+      <path d="M297 162C322 176 320 210 292 222L282 190Z" fill="#B6AC62" />
+      <rect x="182" y="262" width="14" height="22" transform="rotate(-10 189 273)" fill="#2E2C6E" />
+      <circle cx="265" cy="265" r="62" fill="#FEFCF0" stroke="#433891" strokeWidth="14" />
+      <path d="M217 275A49 49 0 0 1 254 217" stroke="#5FA8D8" strokeWidth="3" />
+      <path d="M256 219L265 265 233 276" stroke="#A8C8B4" strokeWidth="4" />
+      <circle cx="265" cy="265" r="5" fill="#B5B35C" />
+      {/* Pass card */}
+      <path d="M354 216L437 201 445 254 362 268Z" fill="#FEFBEE" />
+      <path d="M361 220L389 215 394 244 366 249Z" fill="#9FC7B8" />
+      <path d="M366 255l27-5M367 262l15-3" stroke="#4F8FD0" strokeWidth="3" />
+      <path d="M414 212L433 209 435 221 416 224ZM392 203L400 202 402 217 394 218Z" fill="#3F3688" />
+      {/* Clipboard */}
+      <path d="M513 183L645 232 621 312H470Z" fill="#FDF9EC" stroke="#B9B27C" strokeWidth="3" />
+      <path d="M545 194L643 231 636 247Z" fill="#7FB2E8" />
+      <path d="M495 147L679 215 668 247 480 179Z" fill="#3C79C3" />
+      <path d="M538 163L547 150 622 178 620 193Z" fill="#3C79C3" />
+      <path d="M561 169l45 17" stroke="#2C3A7A" strokeWidth="9" strokeLinecap="round" />
     </svg>
   );
 }
@@ -131,14 +116,13 @@ function shortDateFormat(isoDate: string): string {
 }
 
 /**
- * Centered Meeting Detail Dialog (Screenshots 4 & 5) on Tablet/Laptop and bottom Sheet on Mobile.
+ * The meeting window: one centred dialog on every screen size.
  * Preserves live cross-calendar Move clash checks, 1-line Cancel review-first flow, real follow-ups
  * (`Still open` + `Mark done`), recurring series disclosure, and Mail/Drive-safe Meeting Brief preview.
  */
 export function CalendarMeetingInspector({
   event,
   account,
-  accountIds,
   zone,
   now,
   board,
@@ -157,11 +141,13 @@ export function CalendarMeetingInspector({
   onClose,
   onReviewMove,
   onReviewCancel,
+  onEdit,
+  onAnswered,
+  onConnectMail,
   children,
 }: {
   event: CalendarEventSummary;
   account: CalendarBoardAccount | undefined;
-  accountIds: string[];
   zone: string;
   now: number;
   board: CalendarBoardDay | null;
@@ -174,13 +160,16 @@ export function CalendarMeetingInspector({
   getIdToken: () => Promise<string>;
   getVaultOwnerToken?: () => string | null;
   onChat?: (prompt?: string) => void;
-  sheet?: boolean;
   disabled: boolean;
   resolving?: boolean;
   readDay?: (date: string, signal: AbortSignal) => Promise<CalendarBoardDay>;
   onClose: () => void;
   onReviewMove?: (slot: ScheduleInterval, trigger: HTMLButtonElement) => void;
   onReviewCancel?: (reason: string, trigger: HTMLButtonElement) => void;
+  /** Open the full edit form, with the meeting's own words and guests. Organisers only. */
+  onEdit?: (details: { description: string; location: string; attendees: string[] }, trigger: HTMLButtonElement) => void;
+  onAnswered?: (answer: MeetingAnswer) => void;
+  onConnectMail?: () => Promise<void>;
   children?: ReactNode;
 }) {
   const interval = useMemo(() => eventInterval(event), [event]);
@@ -194,6 +183,7 @@ export function CalendarMeetingInspector({
 
   // Enrich lean private-pod events with full attendees/conference/description without triggering OAuth.
   const [podDetail, setPodDetail] = useState<CalendarEventDetail["detail"] | null>(null);
+  const [detailFailed, setDetailFailed] = useState(false);
   const tokenGetter = getIdToken;
   useEffect(() => {
     if (!privateOwner || !tokenGetter || !event.id || !local?.date) return;
@@ -212,16 +202,19 @@ export function CalendarMeetingInspector({
         if (!controller.signal.aborted) setPodDetail(result.detail);
       } catch {
         // Keep base event summary cleanly when single-event detail is unavailable.
+        if (!controller.signal.aborted) setDetailFailed(true);
       }
     })();
     return () => controller.abort();
   }, [privateOwner, tokenGetter, event.id, event.account_id, event.attendees?.length, event.conference_url, event.description, account?.account_id, local?.date, zone]);
 
+  // A private day lists no guests, so Edit waits for them: saving a list never seen would drop everyone.
+  const guestsKnown = !privateOwner || Boolean(event.attendees?.length) || Boolean(podDetail && !podDetail.attendees_omitted);
+  const editOff = disabled || (Boolean(onEdit) && !guestsKnown);
   const conferenceUrl = event.conference_url || podDetail?.conference_url || null;
   const provider = meetingProvider({ ...event, conference_url: conferenceUrl, conference_name: event.conference_name || podDetail?.conference_name || null });
   const description = event.description || podDetail?.description || "";
   const htmlLink = safeMeetingUrl(event.html_link || podDetail?.html_link);
-  const calendarLink = htmlLink && ["calendar.google.com", "www.google.com"].includes(new URL(htmlLink).hostname) ? htmlLink : null;
   const organizer = useMemo(
     () =>
       event.organizer ||
@@ -278,18 +271,16 @@ export function CalendarMeetingInspector({
   }, [organizer, rawAttendees]);
 
   const guestCount = guests.length || (event.attendee_count ?? 0);
-  const isRecurring = Boolean(event.recurring_event_id || podDetail?.is_recurring);
   const series = seriesKey(event);
-  const [seriesOpen, setSeriesOpen] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
   const [instances, setInstances] = useState<CalendarEventSummary[]>([]);
   const token = useRef(getIdToken);
   useEffect(() => { token.current = getIdToken; });
-  // Load surrounding recurring-series dates on demand (when expanding series or opening brief),
-  // cached for 60s so opening the event inspector never triggers a redundant schedule/today refetch.
+  // Load surrounding recurring-series dates only when the brief opens,
+  // cached for 60s so opening a meeting never triggers a redundant schedule/today refetch.
   const accountId = account?.account_id;
   useEffect(() => {
-    if (!series || !local?.date || !accountId || (!seriesOpen && !briefOpen)) return;
+    if (!series || !local?.date || !accountId || !briefOpen) return;
     const day = local.date;
     const cacheKey = `calendar_inspector_series:${userId}:${accountId}:${day}:${zone}`;
     const cached = CacheService.getInstance().peek<CalendarEventSummary[]>(cacheKey);
@@ -311,7 +302,7 @@ export function CalendarMeetingInspector({
       }
     }).catch(() => { /* Keep the dates already on the Schedule. */ });
     return () => controller.abort();
-  }, [series, local?.date, zone, accountId, email, userId, seriesOpen, briefOpen]);
+  }, [series, local?.date, zone, accountId, email, userId, briefOpen]);
   const family = useMemo(() => {
     if (!series) return [event];
     const visible = range?.accounts.find(row => row.account_id === accountId)?.events ?? [];
@@ -319,12 +310,6 @@ export function CalendarMeetingInspector({
       seriesKey(item) === series && item.status !== "cancelled" && eventInterval(item));
     return sortByStart([...new Map(matches.map(item => [occurrenceKey(item), item])).values()]);
   }, [event, series, range, instances, accountId]);
-  const cadence = isRecurring ? cadenceLabel(family, zone) : null;
-  const seriesDates = family.flatMap(item => {
-    const time = eventInterval(item);
-    return time ? [{ key: occurrenceKey(item), day: calendarDate(time.start, zone),
-      time: upperMeridiem(new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(time.start)) }] : [];
-  });
   const briefSource = ended ? event : family.filter(item =>
     isBusyMeeting(item, email) && (eventInterval(item)?.end ?? Infinity) <= now).at(-1);
   const openFollowups = followups.filter(task => {
@@ -338,7 +323,8 @@ export function CalendarMeetingInspector({
   const [time, setTime] = useState(local?.time ?? "");
   const [reason, setReason] = useState("");
   const [other, setOther] = useState<{ date: string; board: CalendarBoardDay | null } | null>(null);
-  const [reminder, setReminder] = useState<string>("default-10");
+  const [reminder, setReminder] = useState<string>(() => reminderChoice(key));
+  const [guestsOpen, setGuestsOpen] = useState(false);
   const briefPanel = useRef<HTMLElement>(null);
   useEffect(() => {
     if (briefOpen) briefPanel.current?.focus();
@@ -382,10 +368,30 @@ export function CalendarMeetingInspector({
 
   const headingText = resolving ? "Resolve overlapping meetings" : (event.title?.trim() || "Untitled meeting");
   const when = interval ? fullDateTimeLine(interval, zone) : "All day";
-  const dotColor = ACCOUNT_DOTS[accountSlot(accountIds, event.account_id)] ?? "var(--app-accent)";
   const calendarOwnerName = organizer ? (friendlyName(organizer.email, organizer.displayName, true) || email) : (email || "Calendar");
   const calendarKind = calendarAccountKind(email);
-  const reminderLabel = REMINDER_OPTIONS.find(opt => opt.value === reminder)?.label ?? REMINDER_OPTIONS[0].label;
+  const reminderLabel = REMINDER_CHOICES.find(option => option.value === reminder)?.label ?? REMINDER_CHOICES[0].label;
+  const chooseReminder = (value: string) => {
+    setReminder(value);
+    if (interval) setReminderChoice(userId, { key, title: headingText, startAt: interval.start, joinUrl: conferenceUrl, accountEmail: email }, value);
+  };
+  const mine = rawAttendees.find(person => (person as { self?: boolean }).self || (email && person.email?.toLowerCase() === email.toLowerCase()));
+  const answered = calendarResponse(event, email) ?? (event as { self_response?: string }).self_response ?? mine?.response_status;
+  const canReply = !resolving && !ended && event.status !== "cancelled" && Boolean(local) && !ownsMeeting(event, email) && !organizer?.self && Boolean(mine || event.can_decline);
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(conferenceUrl ?? "");
+      morphyToast.success("Link copied.");
+    } catch {
+      morphyToast.error("Couldn't copy the link.");
+    }
+  };
+  const edit = (button: HTMLButtonElement) => {
+    if (!onEdit) { setMode("move"); return; }
+    onEdit({ description, location: event.location || podDetail?.location || "", attendees: rawAttendees
+      .filter(person => person.email && !(person as { self?: boolean }).self && person.email.toLowerCase() !== organizer?.email?.toLowerCase())
+      .map(person => person.email!.toLowerCase()) }, button);
+  };
 
   const copyDetails = async () => {
     const lines = [headingText, when, conferenceUrl ? `Link: ${conferenceUrl}` : "", guests.length ? `Guests: ${guests.map(g => g.name).join(", ")}` : ""].filter(Boolean).join("\n");
@@ -426,8 +432,8 @@ export function CalendarMeetingInspector({
               type="button"
               className={styles.circleBtn}
               aria-label={`Edit ${headingText}`}
-              disabled={disabled}
-              onClick={() => setMode(current => current === "move" ? "view" : "move")}
+              disabled={editOff}
+              onClick={click => edit(click.currentTarget)}
             >
               <Pencil aria-hidden size={15} strokeWidth={1.9} />
             </button>
@@ -440,7 +446,7 @@ export function CalendarMeetingInspector({
               disabled={disabled}
               onClick={() => setMode(current => current === "cancel" ? "view" : "cancel")}
             >
-              <Trash2 aria-hidden size={15} strokeWidth={1.9} />
+              <MeetingBinIcon />
             </button>
           ) : null}
           <DropdownMenu>
@@ -475,22 +481,26 @@ export function CalendarMeetingInspector({
       <div className={styles.body}>
         {/* Title & schedule */}
         <div className={styles.row}>
-          <span className={styles.rowIcon} aria-hidden="true">
-            <span className={styles.colorSquare} style={{ "--dot": dotColor } as CSSProperties} />
+          <span className={`${styles.rowIcon} ${styles.titleIcon}`} aria-hidden="true">
+            <MeetingCalendarIcon size={20} />
           </span>
           <div className={styles.titleBlock}>
             <DialogTitle className={styles.title}>{headingText}</DialogTitle>
             <p className={styles.subtitle}>{when}</p>
-            {isRecurring ? <p className={styles.muted}>{cadence ?? "Recurring"}</p> : null}
             {ended ? <p className={styles.muted}>Ended</p> : null}
           </div>
         </div>
 
+        {canReply && local ? <CalendarMeetingReply key={key} organizerEmail={organizer?.email ?? null}
+          current={answered === "accepted" || answered === "declined" || answered === "tentative" ? answered : null} disabled={disabled}
+          target={{ userId, accountId: event.account_id || account?.account_id || "default", accountEmail: email, event, date: local.date, zone, getIdToken, getVaultOwnerToken }}
+          onAnswered={answer => onAnswered?.(answer)} onConnectMail={onConnectMail} /> : null}
+
         {/* Video Conferencing Block */}
         {!resolving && conferenceUrl && !ended ? (
-          <div className={styles.row}>
+          <div className={styles.meetRow}>
             <span className={`${styles.rowIcon} ${styles.meetIcon}`} aria-hidden="true">
-              <VideoCameraIcon />
+              <MeetingVideoIcon />
             </span>
             <div className={styles.meetBlock}>
               <CalendarJoinLink
@@ -501,26 +511,32 @@ export function CalendarMeetingInspector({
               >
                 {provider ? `Join with ${provider}` : "Join meeting"}
               </CalendarJoinLink>
-              <p className={styles.muted}>Meeting room · Preview</p>
+              <p className={styles.muted}>{conferenceUrl.replace(/^https:\/\//, "")}</p>
             </div>
+            <button type="button" className={styles.copyBtn} aria-label="Copy meeting link" onClick={() => void copyLink()}>
+              <MeetingCopyIcon />
+            </button>
           </div>
         ) : null}
 
-        {/* Guests List */}
+        {/* Guests stay folded until asked for. */}
         {!resolving && guestCount > 0 ? (
           <div className={styles.row}>
             <span className={styles.rowIcon} aria-hidden="true">
               <Users size={17} strokeWidth={1.75} />
             </span>
             <div>
-              <p className={styles.guestsHeader}>{guestCount} {guestCount === 1 ? "guest" : "guests"}</p>
-              {guests.length ? (
+              <button type="button" className={styles.guestsToggle} aria-expanded={guestsOpen} disabled={!guests.length} onClick={() => setGuestsOpen(open => !open)}>
+                <span>{guestCount} {guestCount === 1 ? "guest" : "guests"}</span>
+                {guests.length ? (guestsOpen ? <ChevronUp aria-hidden size={16} /> : <ChevronDown aria-hidden size={16} />) : null}
+              </button>
+              {guestsOpen ? (
                 <ul className={styles.guestList}>
                   {guests.map(guest => {
                     const photo = guest.email && people ? calendarHusshPerson(people, guest.email)?.photoUrl ?? null : null;
                     return (
                       <li key={guest.key} className={styles.guestRow}>
-                        <PersonAvatar className={styles.guestAvatar} name={guest.name} email={guest.email} photoUrl={photo} />
+                        <PersonAvatar fallback="initials" className={styles.guestAvatar} name={guest.name} email={guest.email} photoUrl={photo} />
                         <span className={styles.guestCopy}>
                           <span className={styles.guestName}>{guest.name}</span>
                           {guest.isOrganizer ? <span className={styles.guestRole}>Organizer</span> : null}
@@ -534,11 +550,11 @@ export function CalendarMeetingInspector({
           </div>
         ) : null}
 
-        {/* Reminder Row */}
-        {!resolving ? (
+        {/* Reminder: a pop-up in One, no sound. */}
+        {!resolving && !ended && interval ? (
           <div className={styles.row}>
             <span className={styles.rowIcon} aria-hidden="true">
-              <Bell size={17} strokeWidth={1.75} />
+              <MeetingBellIcon />
             </span>
             <div className={styles.reminderRow}>
               <span className={styles.rowLabel}>Reminder</span>
@@ -550,23 +566,16 @@ export function CalendarMeetingInspector({
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" data-one-type-scale="16-14-12">
-                  <DropdownMenuRadioGroup value={reminder} onValueChange={setReminder}>
-                    {REMINDER_OPTIONS.map(opt => (
-                      <DropdownMenuRadioItem key={opt.value} value={opt.value}>
-                        {opt.label}
+                  <DropdownMenuRadioGroup value={reminder} onValueChange={chooseReminder}>
+                    {REMINDER_CHOICES.map(option => (
+                      <DropdownMenuRadioItem key={option.value} value={option.value}>
+                        {option.label}
                       </DropdownMenuRadioItem>
                     ))}
                   </DropdownMenuRadioGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
-            {reminder !== "default-10" ? (
-              <p className={styles.subtitle} role="status">
-                Preview only. {calendarLink
-                  ? <a href={calendarLink} target="_blank" rel="noopener noreferrer">Set this reminder in Google Calendar</a>
-                  : "Set this reminder in Google Calendar."}
-              </p>
-            ) : null}
           </div>
         ) : null}
 
@@ -574,7 +583,7 @@ export function CalendarMeetingInspector({
         {!resolving ? (
           <div className={styles.row}>
             <span className={styles.rowIcon} aria-hidden="true">
-              <Calendar size={17} strokeWidth={1.75} />
+              <MeetingCalendarIcon />
             </span>
             <div className={styles.titleBlock}>
               <span className={styles.rowLabel}>{calendarOwnerName}</span>
@@ -615,28 +624,6 @@ export function CalendarMeetingInspector({
           </section>
         ) : null}
 
-        {/* Recurring series disclosure (Screenshot 5) */}
-        {!resolving && isRecurring ? (
-          <div>
-            <button
-              type="button"
-              className={styles.seriesTrigger}
-              aria-expanded={seriesOpen}
-              onClick={() => setSeriesOpen(open => !open)}
-            >
-              {seriesOpen ? <ChevronDown aria-hidden size={14} strokeWidth={2.2} /> : <ChevronRight aria-hidden size={14} strokeWidth={2.2} />}
-              <span>{cadence ?? "Recurring"} series · {Math.max(seriesDates.length, 1)} {Math.max(seriesDates.length, 1) === 1 ? "date" : "dates"}</span>
-            </button>
-            {seriesOpen ? (
-              <ul className={styles.seriesList}>
-                {seriesDates.map(instance => (
-                  <li key={instance.key} aria-current={instance.key === key ? "date" : undefined}>{shortDateFormat(instance.day)} · {instance.time}</li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        ) : null}
-
         {/* Action pills row (Screenshot 5) */}
         {!resolving && mode === "view" ? (
           <div className={styles.actionPills}>
@@ -645,26 +632,24 @@ export function CalendarMeetingInspector({
             </button>
             {canChange ? (
               <>
-                <button type="button" className={styles.pillSoft} disabled={disabled} onClick={() => setMode("move")}>
-                  Edit this one
-                </button>
-                {isRecurring && calendarLink ? (
-                  <a className={styles.pillSoft} href={calendarLink} target="_blank" rel="noopener noreferrer" aria-label="Edit all in Google Calendar">
-                    Edit all <ExternalLink aria-hidden size={12} />
-                  </a>
-                ) : null}
-                {isRecurring ? (
-                  <button type="button" className={styles.pillSoft} disabled={disabled} onClick={() => setMode("cancel")}>
-                    {cadence === "Weekly" ? "Skip this week" : "Skip this meeting"}
+                {onEdit ? (
+                  <button type="button" className={styles.pillSoft} disabled={editOff} onClick={click => edit(click.currentTarget)}>
+                    Edit
                   </button>
                 ) : null}
                 <button type="button" className={styles.pillSoft} disabled={disabled} aria-label={`Move ${headingText}`} onClick={() => setMode("move")}>
                   Move
                 </button>
+                <button type="button" className={styles.pillSoft} disabled={disabled} onClick={() => setMode("cancel")}>
+                  Skip this meeting
+                </button>
               </>
             ) : null}
           </div>
         ) : null}
+
+        {canChange && onEdit && !guestsKnown && (detailFailed || podDetail) && mode === "view"
+          ? <p className={styles.muted} role="status">Guest list unavailable, so Edit is off.</p> : null}
 
         {/* Calendar-backed Meeting Brief preview (zero OAuth prompts when Mail/Drive not connected) */}
         {!resolving && briefOpen ? (

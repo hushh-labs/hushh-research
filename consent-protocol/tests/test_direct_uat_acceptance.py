@@ -358,7 +358,18 @@ def test_actions_inspection_and_early_validation_cannot_enter_release_jobs():
         i for i, step in enumerate(steps) if "google-github-actions/auth@" in step.get("uses", "")
     )
     assert validate < auth
-    assert not any("upload-artifact" in step.get("uses", "") for step in steps)
+    assert not any("upload-artifact" in step.get("uses", "") for step in steps[:-1])
+    assert steps[-1] == {
+        "name": "Publish exact inspection pins without serving inventory",
+        "if": "inputs.source_branch == 'uat'",
+        "uses": "actions/upload-artifact@v6",
+        "with": {
+            "name": "uat-inspection-${{ github.run_id }}-${{ github.run_attempt }}",
+            "path": "${{ runner.temp }}/uat-inspection.json",
+            "if-no-files-found": "error",
+            "retention-days": 1,
+        },
+    }
     assert jobs["select-target"]["if"] == "inputs.operation == 'deploy'"
     security_condition = jobs["deployment-security"]["if"]
     assert "inputs.operation == 'inspect-routing'" in security_condition

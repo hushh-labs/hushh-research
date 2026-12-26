@@ -298,7 +298,22 @@ def _scrub_user_prose(text: Any, *, max_len: int = 360) -> str:
     )
     cleaned = re.sub(r"\(\s*null\s*\)", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(
-        r"\bare\s+insufficient\s+data\b", "there is not enough data", cleaned, flags=re.IGNORECASE
+        r"\bthere\s+(?:are|is)\s+insufficient\s+data\b",
+        "there is not enough data",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\bare\s+insufficient\s+data\b",
+        "do not have enough data",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\bis\s+insufficient\s+data\b",
+        "does not have enough data",
+        cleaned,
+        flags=re.IGNORECASE,
     )
     cleaned = re.sub(
         r"\binsufficient\s+data\b", "limited available data", cleaned, flags=re.IGNORECASE
@@ -310,6 +325,36 @@ def _scrub_user_prose(text: Any, *, max_len: int = 360) -> str:
         flags=re.IGNORECASE,
     )
     cleaned = re.sub(r"\bdossier\b", "market data", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\bForward\s+P/E(?:\s+ratio)?\b",
+        "projected price-to-earnings",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\bP/E\s+ratio\b|\bP/E\b",
+        "price-to-earnings",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\bP/B\s+ratio\b|\bP/B\b",
+        "price-to-book",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\blook-through\b",
+        "underlying holdings",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\bDrawdown\s+control\b",
+        "downside protection",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     cleaned = re.sub(r"\s+([,.;:!?])", r"\1", cleaned)
     cleaned = " ".join(cleaned.split()).strip()
     if len(cleaned) <= max_len:

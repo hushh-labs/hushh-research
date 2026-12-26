@@ -70,10 +70,9 @@ describe("OneModelConnection", () => {
       screen.getByRole("group", { name: "One's AI: Gemini 4 Hydrogen" }),
     ).toBeVisible();
     expect(screen.queryByText(/Gemini · 4/)).not.toBeInTheDocument();
-    const geminiMark = screen
-      .getByTestId("agent-chat-model-connection")
-      .querySelector('svg[data-brand-mark="gemini"]');
-    expect(geminiMark).toHaveAttribute("data-brand-tone", "brand");
+    const gemini = screen.getByTestId("agent-chat-model-connection");
+    expect(gemini.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
+    expect(gemini.querySelector('svg[data-brand-mark="gemini"], linearGradient')).toBeNull();
 
     rerender(
       <OneModelConnection

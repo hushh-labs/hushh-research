@@ -1520,3 +1520,505 @@ def test_direct_fcm_paths_enforce_messages_and_requests_and_stage_dark(monkeypat
         is False
     )
     assert fcm_calls == []
+
+
+def test_all_proactive_and_winback_copy_fits_iphone_lockscreen_budget():
+    """Guard QA Issue #5: every title fits 1 iPhone line (<=28), every body <=2 lines (<=68)."""
+    from hushh_mcp.services.one_daily_habit_push_service import (
+        _CHECKPOINT_SUBAGENT_COPY,
+        DAYPART_SLOT_ROTATION,
+        select_daypart_candidate,
+    )
+    from hushh_mcp.services.one_inactivity_winback_service import (
+        SUBAGENT_WINBACK_CATALOG,
+        select_winback_pitch,
+    )
+
+    def _assert_budget(label: str, title: str, body: str) -> None:
+        assert 1 <= len(title) <= 28, f"{label} title too long ({len(title)}): {title!r}"
+        assert 1 <= len(body) <= 68, f"{label} body too long ({len(body)}): {body!r}"
+        for dash in ("\u2014", "\u2013"):
+            assert dash not in title, f"{label} title contains disallowed dash: {title!r}"
+            assert dash not in body, f"{label} body contains disallowed dash: {body!r}"
+
+    for slot_name, candidates in DAYPART_SLOT_ROTATION.items():
+        for cand in candidates:
+            _assert_budget(f"daypart:{slot_name}:{cand.trigger_key}", cand.title, cand.body)
+            if cand.subagent_key == "memory":
+                assert cand.deep_link == "/one/pkm"
+
+    for subagent_key, (title, body, deep_link) in _CHECKPOINT_SUBAGENT_COPY.items():
+        _assert_budget(f"checkpoint:{subagent_key}", title, body)
+        if subagent_key == "memory":
+            assert deep_link == "/one/pkm"
+
+    for pitch in SUBAGENT_WINBACK_CATALOG:
+        _assert_budget(f"winback24h:{pitch.subagent_key}", pitch.title_24h, pitch.body_24h)
+        _assert_budget(f"winback7d:{pitch.subagent_key}", pitch.title_7d, pitch.body_7d)
+        if pitch.subagent_key == "memory":
+            assert pitch.deep_link == "/one/pkm"
+
+    for signals in (
+        {"meetings_today": 2, "pending_actions": 3},
+        {"meetings_today": 1, "pending_actions": 0},
+        {"meetings_today": 0, "pending_actions": 4},
+    ):
+        cand = select_daypart_candidate(
+            slot_name="morning_brief",
+            muted_subagents=set(),
+            daily_pitched_subagents=set(),
+            touched_subagents=set(),
+            local_date=date(2026, 12, 26),
+            pending_signals=signals,
+        )
+        assert cand is not None
+        _assert_budget(f"dynamic_morning:{signals}", cand.title, cand.body)
+
+    all_keys = {p.subagent_key for p in SUBAGENT_WINBACK_CATALOG}
+    _, fb_title, fb_body, _ = select_winback_pitch(
+        stage="24h",
+        touched_subagents=set(),
+        muted_subagents=all_keys,
+        last_pitched_subagent=None,
+    )
+    _assert_budget("winback_fallback", fb_title, fb_body)
+
+
+def test_currency_redaction_and_deep_link_prefix_boundary():
+    """Guard QA2 small issues: redact Rs./suffix currencies and reject /oneevil."""
+    from hushh_mcp.services.omnichannel_notification_engine import validate_safe_deep_link
+
+    fallback = "Update from One"
+    for sensitive in ("Paid Rs. 500 today", "Transfer Rs 1,250", "Balance 500 USD", "Sent 250 INR"):
+        assert sanitize_lockscreen_text(sensitive, fallback=fallback, max_length=72) == fallback
+    assert (
+        sanitize_lockscreen_text("Clear your inbox in 30s", fallback=fallback, max_length=72)
+        == "Clear your inbox in 30s"
+    )
+    assert validate_safe_deep_link("/oneevil") == "/"
+    assert validate_safe_deep_link("/one-evil") == "/"
+    assert validate_safe_deep_link("/one") == "/one"
+    assert validate_safe_deep_link("/one/pkm") == "/one/pkm"
+    assert validate_safe_deep_link("/?brief=morning") == "/?brief=morning"
+
+
+def test_ios_circle_chat_push_stays_strictly_under_fcm_4096_byte_limit(monkeypatch):
+    """Guard QA1 Issue #2: iOS Circle Chat wire JSON must stay < 4096 bytes even with avatar."""
+    import json
+    from contextlib import contextmanager
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from firebase_admin import messaging
+    from firebase_admin.messaging import _MessagingService
+
+    from hushh_mcp.services import chat_push_delivery as chat_mod
+
+    monkeypatch.delenv("ONE_BACKGROUND_PUSH_DISABLED", raising=False)
+    monkeypatch.delenv("HUSHH_DARK_STAGE_REVISION", raising=False)
+    monkeypatch.delenv("HUSHH_TRAFFIC_POSTURE", raising=False)
+    monkeypatch.setattr("api.utils.firebase_admin.ensure_firebase_admin", lambda: (True, None))
+    monkeypatch.setattr(
+        "hushh_mcp.services.chat_notification_state.chat_notification_counts",
+        lambda *_a, **_kw: {
+            "chat_owner": "b" * 64,
+            "chat_badge_count": "1",
+            "chat_unread_count": "1",
+            "chat_badge_version": "1798233000000",
+        },
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.omnichannel_notification_engine.check_transactional_push_allowed_conn",
+        lambda *_a, **_kw: True,
+    )
+
+    priv = ec.generate_private_key(ec.SECP256R1())
+    pub = chat_mod.b64(
+        priv.public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+        )
+    )
+    key_id = "33333333-3333-4333-8333-333333333333"
+    circle_id = "11111111-1111-4111-8111-111111111111"
+    ctx = f"circle:{circle_id}:22222222-2222-4222-8222-222222222222"
+    preview = chat_mod.seal_preview(
+        pub, key_id, ctx, {"sender": "", "text": "hello testing circle chat on simulator"}
+    )
+
+    class _FakeConn:
+        def __init__(self):
+            self.delivered = False
+
+        def execute(self, stmt, _params=None):
+            sql = str(stmt)
+            if "FROM (" in sql and "registrations" in sql:
+                return SimpleNamespace(
+                    mappings=lambda: SimpleNamespace(
+                        all=lambda: [{"id": 1, "source": "installation"}]
+                    )
+                )
+            if "account_deletion_tombstones" in sql:
+                return SimpleNamespace(scalar=lambda: None)
+            if "FROM user_push_installations" in sql:
+                return SimpleNamespace(
+                    mappings=lambda: SimpleNamespace(
+                        first=lambda: {
+                            "id": 1,
+                            "device_id": "44444444-4444-4444-8444-444444444444",
+                            "token": "f" * 163,
+                            "platform": "ios",
+                            "preview_key_id": key_id,
+                            "preview_public_key": pub,
+                        }
+                    )
+                )
+            if "INSERT INTO chat_push_device_deliveries" in sql:
+                self.delivered = True
+                return SimpleNamespace(scalar=lambda: None)
+            if "FROM chat_push_device_deliveries" in sql:
+                return SimpleNamespace(scalar=lambda: 1 if self.delivered else None)
+            return SimpleNamespace(scalar=lambda: None)
+
+    conn = _FakeConn()
+
+    class _FakeEngine:
+        @contextmanager
+        def begin(self):
+            yield conn
+
+    fake_db = SimpleNamespace(engine=_FakeEngine())
+    monkeypatch.setattr(
+        "hushh_mcp.services.account_deletion_lifecycle_service.AccountDeletionLifecycleService.lock_user_writes_in_transaction",
+        lambda *_a, **_kw: None,
+    )
+
+    captured_wires: list[dict] = []
+    monkeypatch.setattr(
+        messaging,
+        "send",
+        lambda msg: captured_wires.append(_MessagingService.encode_message(msg)) or "ok",
+    )
+
+    ok = chat_mod.deliver_chat_push(
+        fake_db,
+        "recipient-1",
+        event_id="location_circle_message:55555555-5555-4555-8555-555555555555",
+        kind="location_circle_message",
+        link=f"/one/connect?tab=circles&action=circle-detail&circleId={circle_id}&circleChat=1",
+        tag=f"circle-chat:{circle_id}",
+        context=ctx,
+        data={
+            "circle_id": circle_id,
+            "chat_sequence": "1",
+            "sender_label": "ROOPMANN V",
+            "sender_ref": "a" * 64,
+            "circle_label": "notification testing",
+            "sender_avatar": "data:image/jpeg;base64," + "A" * 980,
+            "chat_expires_at": "1893456000",
+        },
+        preview_for=lambda _dev: preview,
+        eligible=lambda _renew, _conn=None: True,
+    )
+    assert ok is True
+    assert len(captured_wires) == 1
+    wire = captured_wires[0]
+    total_bytes = len(json.dumps(wire, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    assert total_bytes < 4096, f"Encoded iOS circle chat FCM payload too big: {total_bytes} bytes"
+    assert wire["apns"]["payload"]["aps"]["badge"] == 1
+    assert "chat_identity" in wire["apns"]["payload"]
+
+
+def test_alert_badge_count_attaches_to_visible_non_proactive_alerts(monkeypatch):
+    """Guard QA1 Issue #3: non-proactive alerts get iOS badge_count >= 1 without clobbering."""
+    from hushh_mcp.services import chat_notification_state as badge_mod
+    from hushh_mcp.services import push_notifications as push_mod
+
+    fake_db = SimpleNamespace(
+        execute_raw=lambda sql, _params: SimpleNamespace(
+            data=[{"badge_count": 4}] if "feed_events" in sql else [{"badge_count": 2}]
+        )
+    )
+    assert badge_mod.alert_badge_count("user-badge", db=fake_db) == 4
+
+    empty_db = SimpleNamespace(
+        execute_raw=lambda _sql, _params: SimpleNamespace(data=[{"badge_count": 0}])
+    )
+    assert badge_mod.alert_badge_count("user-badge", db=empty_db) == 1
+
+    captured: list[dict] = []
+    monkeypatch.setattr("api.utils.firebase_admin.ensure_firebase_admin", lambda: (True, None))
+    monkeypatch.setattr(
+        "hushh_mcp.services.omnichannel_notification_engine.check_transactional_push_allowed_sync",
+        lambda *_a, **_kw: True,
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.omnichannel_notification_engine.log_push_delivery_ledger_sync",
+        lambda **_kw: None,
+    )
+    monkeypatch.setattr(
+        "db.db_client.get_db",
+        lambda: SimpleNamespace(
+            execute_raw=lambda sql, _params: SimpleNamespace(
+                data=[{"badge_count": 3}]
+                if "feed_events" in sql
+                else [{"token": "tok-ios", "platform": "ios"}]
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "api.utils.fcm_messages.build_push_message",
+        lambda *_a, **kw: captured.append(kw["data"]) or object(),
+    )
+    fake_admin = ModuleType("firebase_admin")
+    fake_admin.messaging = SimpleNamespace(send=MagicMock())
+    monkeypatch.setitem(sys.modules, "firebase_admin", fake_admin)
+
+    push_mod.send_user_data_push(
+        "user-badge",
+        notification_type="consent_granted",
+        title="Access request approved",
+        body="Tap to view.",
+        deep_link="/one/consent",
+        notification_tag="consent:1",
+        notification_category="CONSENT_GRANTED",
+        include_user_id=False,
+    )
+    assert captured[-1]["badge_count"] == "3"
+
+    push_mod.send_user_data_push(
+        "user-badge",
+        notification_type="habit.morning_brief",
+        title="Your Morning Brief is ready",
+        body="Check today's schedule.",
+        deep_link="/?brief=morning",
+        notification_tag="one-daily-pulse",
+        notification_category="ONE_PROACTIVE_ONE",
+        data={"proactive_brief": "true"},
+        include_user_id=False,
+    )
+    assert "badge_count" not in captured[-1]
+
+
+@pytest.mark.asyncio
+async def test_daypart_and_winback_drains_paginate_past_ineligible_rows(monkeypatch):
+    """Guard QA2 Bugs #1 & #2: drains use keyset pagination so >500 quiet/long-away rows never starve."""
+    from hushh_mcp.services import one_daily_habit_push_service as habit_mod
+    from hushh_mcp.services import one_inactivity_winback_service as winback_mod
+
+    monkeypatch.setenv("ONE_PROACTIVE_PUSH_ENABLED", "true")
+    monkeypatch.setenv("ONE_PROACTIVE_DAILY_SLOTS", "6")
+    monkeypatch.delenv("ONE_BACKGROUND_PUSH_DISABLED", raising=False)
+    monkeypatch.delenv("HUSHH_DARK_STAGE_REVISION", raising=False)
+    monkeypatch.delenv("HUSHH_TRAFFIC_POSTURE", raising=False)
+
+    # 1. Daypart sweep: page 1 has 100 sleeping IST users (02:30 IST), page 2 has 1 awake US user (11:05 ET).
+    # 2026-12-26 16:05 UTC = 21:35 IST? Wait: 2026-12-26 16:05 UTC = 11:05 AM EST (slot 1) & 21:35 IST (slot 5)!
+    # Use 2026-12-26 16:05 UTC with quiet hours 21-08 for page-1 users so page 1 is all in quiet hours!
+    now_daypart = datetime(2026, 12, 26, 16, 5, tzinfo=timezone.utc)
+    daypart_pages = [
+        [
+            {
+                "user_id": f"quiet-user-{i:03d}",
+                "daily_brief_enabled": True,
+                "quiet_hours_enabled": True,
+                "quiet_hours_start": 20,
+                "quiet_hours_end": 8,
+                "pref_tz": "Asia/Kolkata",
+                "time_zone_source": "auto_detected",
+                "muted_subagents": [],
+                "email_tz": None,
+                "device_tz": None,
+                "last_active_at": now_daypart - timedelta(hours=2),
+                "touched_subagents": [],
+                "winback_stage": "active",
+                "last_daypart_slot_date": None,
+                "last_daypart_slot_index": None,
+                "daily_pitched_subagents": [],
+                "daily_slots_sent_count": 0,
+                "last_proactive_push_at": None,
+                "sort_push_epoch": -1.0,
+            }
+            for i in range(100)
+        ],
+        [
+            {
+                "user_id": "awake-us-user",
+                "daily_brief_enabled": True,
+                "quiet_hours_enabled": True,
+                "quiet_hours_start": 22,
+                "quiet_hours_end": 8,
+                "pref_tz": "America/New_York",
+                "time_zone_source": "auto_detected",
+                "muted_subagents": [],
+                "email_tz": None,
+                "device_tz": None,
+                "last_active_at": now_daypart - timedelta(hours=2),
+                "touched_subagents": [],
+                "winback_stage": "active",
+                "last_daypart_slot_date": None,
+                "last_daypart_slot_index": None,
+                "daily_pitched_subagents": [],
+                "daily_slots_sent_count": 0,
+                "last_proactive_push_at": None,
+                "sort_push_epoch": -1.0,
+            }
+        ],
+    ]
+    daypart_fetches: list[tuple] = []
+
+    class _DaypartConn:
+        async def fetchval(self, _sql, *_args):
+            return True
+
+        async def fetch(self, sql, *args):
+            if "calendar_event_index" in sql or "one_workflow_resume_checkpoints" in sql:
+                return []
+            daypart_fetches.append(args)
+            idx = len(daypart_fetches) - 1
+            return daypart_pages[idx] if idx < len(daypart_pages) else []
+
+    class _FakePool:
+        def __init__(self, conn):
+            self._conn = conn
+
+        def acquire(self):
+            conn = self._conn
+
+            class _Ctx:
+                async def __aenter__(self):
+                    return conn
+
+                async def __aexit__(self, *_exc):
+                    return False
+
+            return _Ctx()
+
+    claimed_daypart: list[str] = []
+
+    async def _fake_claim(_conn, **kw):
+        claimed_daypart.append(kw["user_id"])
+        return habit_mod.ClaimedProactivePush(
+            outbox_id="00000000-0000-4000-8000-000000000001",
+            user_id=kw["user_id"],
+            subagent_key=kw["subagent_key"],
+            trigger_key=kw["trigger_key"],
+            tier=kw["tier"],
+            dedup_key=kw["dedup_key"],
+            deep_link=kw["deep_link"],
+            title=kw["title"],
+            body=kw["body"],
+            notification_tag="one-daily-pulse",
+            daypart_slot=kw["daypart_slot"],
+            kind=kw["kind"],
+        )
+
+    monkeypatch.setattr(habit_mod, "get_pool", AsyncMock(return_value=_FakePool(_DaypartConn())))
+    monkeypatch.setattr(habit_mod, "_claim_proactive_push_outbox", _fake_claim)
+    monkeypatch.setattr(
+        habit_mod,
+        "_dispatch_claimed_proactive_pushes",
+        AsyncMock(side_effect=lambda jobs: [(j, 1, "sent") for j in jobs]),
+    )
+    monkeypatch.setattr(
+        habit_mod,
+        "_settle_dispatched_proactive_pushes",
+        AsyncMock(return_value={"meeting_prep": 0, "checkpoint": 0, "daypart": 1, "winback": 0}),
+    )
+
+    res_dp = await habit_mod.drain_daily_habit_and_checkpoint_pushes(limit=20, now=now_daypart)
+    assert res_dp["daypart_sent"] == 1
+    assert claimed_daypart == ["awake-us-user"]
+    assert len(daypart_fetches) == 2
+    assert daypart_fetches[1][5] == "quiet-user-099"
+
+    # 2. Win-back sweep: page 1 has 100 quiet-hours rows, page 2 has 1 newly inactive 26h awake user.
+    winback_pages = [
+        [
+            {
+                "user_id": f"wb-quiet-{i:03d}",
+                "last_active_at": now_daypart - timedelta(days=40),
+                "touched_subagents": [],
+                "winback_stage": "active",
+                "last_winback_sent_at": None,
+                "last_pitched_subagent": None,
+                "nudges_and_unfinished_work_enabled": True,
+                "quiet_hours_enabled": True,
+                "quiet_hours_start": 20,
+                "quiet_hours_end": 8,
+                "pref_tz": "Asia/Kolkata",
+                "time_zone_source": "auto_detected",
+                "muted_subagents": [],
+                "email_tz": None,
+                "device_tz": None,
+            }
+            for i in range(100)
+        ],
+        [
+            {
+                "user_id": "wb-new-26h-user",
+                "last_active_at": now_daypart - timedelta(hours=26),
+                "touched_subagents": [],
+                "winback_stage": "active",
+                "last_winback_sent_at": None,
+                "last_pitched_subagent": None,
+                "nudges_and_unfinished_work_enabled": True,
+                "quiet_hours_enabled": True,
+                "quiet_hours_start": 22,
+                "quiet_hours_end": 8,
+                "pref_tz": "America/New_York",
+                "time_zone_source": "auto_detected",
+                "muted_subagents": [],
+                "email_tz": None,
+                "device_tz": None,
+            }
+        ],
+    ]
+    winback_fetches: list[tuple] = []
+
+    class _WinbackConn:
+        async def fetchval(self, _sql, *_args):
+            return True
+
+        async def fetch(self, _sql, *args):
+            winback_fetches.append(args)
+            idx = len(winback_fetches) - 1
+            return winback_pages[idx] if idx < len(winback_pages) else []
+
+    claimed_wb: list[str] = []
+
+    async def _fake_wb_claim(_conn, **kw):
+        claimed_wb.append(kw["user_id"])
+        return habit_mod.ClaimedProactivePush(
+            outbox_id="00000000-0000-4000-8000-000000000002",
+            user_id=kw["user_id"],
+            subagent_key=kw["subagent_key"],
+            trigger_key=kw["trigger_key"],
+            tier=kw["tier"],
+            dedup_key=kw["dedup_key"],
+            deep_link=kw["deep_link"],
+            title=kw["title"],
+            body=kw["body"],
+            notification_tag="one-daily-pulse",
+            daypart_slot=None,
+            kind="winback",
+            winback_stage=kw.get("winback_stage"),
+        )
+
+    monkeypatch.setattr(winback_mod, "get_pool", AsyncMock(return_value=_FakePool(_WinbackConn())))
+    monkeypatch.setattr(winback_mod, "_claim_proactive_push_outbox", _fake_wb_claim)
+    monkeypatch.setattr(
+        winback_mod,
+        "_dispatch_claimed_proactive_pushes",
+        AsyncMock(side_effect=lambda jobs: [(j, 1, "sent") for j in jobs]),
+    )
+    monkeypatch.setattr(
+        winback_mod,
+        "_settle_dispatched_proactive_pushes",
+        AsyncMock(return_value={"meeting_prep": 0, "checkpoint": 0, "daypart": 0, "winback": 1}),
+    )
+
+    res_wb = await winback_mod.drain_inactivity_winback_pushes(limit=20, now=now_daypart)
+    assert res_wb["winback_sent"] == 1
+    assert claimed_wb == ["wb-new-26h-user"]
+    assert len(winback_fetches) == 2
+    assert winback_fetches[1][3] == "wb-quiet-099"

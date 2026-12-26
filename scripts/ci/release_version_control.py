@@ -254,7 +254,13 @@ def classify_ring_status(ring: dict[str, Any]) -> str:
     backend_sha = str(ring.get("backend_sha") or "")
     target_sha = str(ring.get("branch_sha") or "")
     if posture == "stage_dark":
-        if int(ring.get("warm_pods") or 0) == 0 and int(ring.get("public_traffic_percent") or 0) == 0:
+        warm = ring.get("warm_pods")
+        public = ring.get("public_traffic_percent")
+        if type(warm) is not int or warm < 0 or type(public) is not int or public != 0:
+            return "DARK_STAGE_UNVERIFIED"
+        if web_sha and backend_sha and web_sha != backend_sha:
+            return "SPLIT_SERVICE"
+        if warm == 0:
             return "DARK_STAGE_COLD_READY"
         return "DARK_STAGE_WARM"
     if web_sha and backend_sha and web_sha != backend_sha:
@@ -269,15 +275,11 @@ def classify_ring_status(ring: dict[str, Any]) -> str:
 
 
 def _shown(value: Any) -> Any:
-    """Zero is a real reading. Only a missing one shows as n/a."""
-    return "n/a" if value is None else value
+    """A missing measurement must never look like a measured zero."""
+    return "unverified" if value is None else value
 
 
 def _runtime_lines(rings: list[dict[str, Any]]) -> list[str]:
-    """Agent image, model and payment mode per ring. Omitted until a sync records one."""
-    keys = ("pod_image", "text_model", "payment_modes")
-    if not any(ring.get(key) for ring in rings for key in keys):
-        return []
     lines = [
         "",
         "| Ring | Private Agent Image | Text Model | Payment Modes |",
@@ -285,7 +287,7 @@ def _runtime_lines(rings: list[dict[str, Any]]) -> list[str]:
     ]
     for ring in rings:
         modes = ring.get("payment_modes") or {}
-        shown = ", ".join(f"`{name}={mode}`" for name, mode in sorted(modes.items())) or "`n/a`"
+        shown = ", ".join(f"`{name}={mode}`" for name, mode in sorted(modes.items())) or "`unverified`"
         lines.append(
             f"| **{ring.get('name', 'Unknown')}** | `{_shown(ring.get('pod_image'))}` | "
             f"`{_shown(ring.get('text_model'))}` | {shown} |"
@@ -293,65 +295,99 @@ def _runtime_lines(rings: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _staging_lines(rings: list[dict[str, Any]]) -> list[str]:
+    """Summarize observed state, never turn placement into a release approval."""
+    by_env = {ring.get("environment"): ring for ring in rings}
+    stage = by_env.get("stage_dark", {})
+    modes = stage.get("payment_modes") or {}
+    missing = [
+        label for field, label in (
+            ("warm_pods", "pool"), ("pod_image", "image"), ("text_model", "model"),
+            ("payment_modes", "payments"), ("public_traffic_percent", "traffic"),
+        ) if stage.get(field) in (None, "", {})
+    ]
+    if stage.get("public_traffic_percent") not in (0, None):
+        sandbox = "Check public traffic immediately"
+    elif missing:
+        sandbox = "Verify " + ", ".join(missing)
+    elif stage.get("status") == "SPLIT_SERVICE":
+        sandbox = "Reconcile Web and API sources"
+    else:
+        sandbox = "Check isolation, leases and rollback"
+    review = sorted(k for k, v in modes.items() if v not in ("live", "test"))
+    payment = "Review " + ", ".join(review) if review else "Verify intended modes before promotion"
+    return [
+        "",
+        "### Team & EPIC staging readiness",
+        "",
+        "| Owner and EPIC | Last recorded | Evidence needed |",
+        "| :--- | :--- | :--- |",
+        f"| One #10800 | UAT `{_shown(by_env.get('uat', {}).get('version'))}` | Signed-in journeys |",
+        f"| Sandbox #9744 | Stage `{_shown(stage.get('version'))}` | {sandbox} |",
+        f"| Release #10174 | `{_shown(stage.get('status'))}` | {payment} |",
+    ]
+
+
 def render_control_center_markdown(snapshot: dict[str, Any]) -> str:
-    """Render the human-first Pinned GitHub Release Control Center body + embedded JSON snapshot."""
+    """One issue body for operators and one compatible snapshot for dashboard readers."""
     updated_at = snapshot.get("updated_at") or dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     next_version = snapshot.get("next_version", "26.11.50")
-    rings: list[dict[str, Any]] = snapshot.get("rings", [])
+    rings = [{**r, "status": r.get("status") or classify_ring_status(r)} for r in snapshot.get("rings", [])]
     stores: list[dict[str, Any]] = snapshot.get("mobile_stores", [])
     plans: list[dict[str, Any]] = snapshot.get("active_plans", [])
     rehearsal: dict[str, Any] = snapshot.get("production_rehearsal", {})
     operator_notice = str(snapshot.get("operator_notice") or "").strip()
-    notice_lines = (
-        operator_notice.splitlines()
-        if operator_notice
-        else [
-            "> [!IMPORTANT]",
-            "> **Immutable Bundle & Dark-Stage Contract:** Cutting `vYY.M.N` freezes one signed bundle across Web, "
-            "Backend, and Private Pods. Live Production promotes strictly by verified bundle pointer, while Cold Dark "
-            "Stage (`stage.one.hussh.ai`) holds `0%` public traffic and `0` idle warm pods until cutover approval.",
-        ]
-    )
-
     lines = [
         "# Hussh Release Control Center",
         "",
-        f"**Last Updated:** `{updated_at}` (**Release Clock:** `{CANONICAL_RELEASE_TIMEZONE}`) · "
-        f"**Upcoming Bundle Cut:** `v{next_version}` · "
-        f"**Live Metrics View:** [metrics.hussh.si/releases](https://metrics.hussh.si/releases) · "
-        f"**Active Board:** [Hussh Action Items (Project 79)](https://github.com/orgs/hushh-labs/projects/79)",
+        f"**Last Updated:** `{updated_at}` ({CANONICAL_RELEASE_TIMEZONE}) · Next `v{next_version}` · "
+        "[Metrics](https://metrics.hussh.si/releases) · [Project 79](https://github.com/orgs/hushh-labs/projects/79)",
         "",
-        *notice_lines,
+        operator_notice or "> **Immutable Bundle & Dark-Stage Contract** Keep dark traffic at 0% pending approval.",
         "",
         "## 1. Live Environment Ring Matrix",
         "",
-        "| Ring | Serving Version | Status | Web Revision | Backend Revision | Sandbox Warm Pods | DB Schema |",
-        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        "| Ring | Serving version | Status | Traffic | Target warm pods | Source schema |",
+        "| :--- | :--- | :--- | ---: | ---: | ---: |",
     ]
     for ring in rings:
-        status = ring.get("status") or classify_ring_status(ring)
+        percent = ring.get("public_traffic_percent")
+        traffic = f"{percent}%" if percent is not None else "unverified"
         lines.append(
-            f"| **{ring.get('name', 'Unknown')}** | `{ring.get('version', 'n/a')}` | `{status}` | "
-            f"`{ring.get('web_revision', 'n/a')}` | `{ring.get('backend_revision', 'n/a')}` | "
-            f"`{_shown(ring.get('warm_pods'))}` | `v{ring.get('db_schema', 'n/a')}` |"
+            f"| **{ring.get('name', 'Unknown')}** | `{_shown(ring.get('version'))}` | `{ring['status']}` | "
+            f"{traffic} | `{_shown(ring.get('warm_pods'))}` | `{_shown(ring.get('db_schema'))}` |"
         )
     lines.extend(_runtime_lines(rings))
-
-    lines.extend(
-        [
-            "",
-            "## 2. Mobile Store Channels",
-            "",
-            "| Store Channel | Marketing Version | Build / Version Code | Floor Status | Notes |",
-            "| :--- | :--- | :--- | :--- | :--- |",
-        ]
-    )
+    lines.extend(_staging_lines(rings))
+    lines.extend([
+        "",
+        "## 2. Mobile Store Channels",
+        "",
+        "| Channel | Version | Build | Status |",
+        "| :--- | :--- | :--- | :--- |",
+    ])
     for store in stores:
         lines.append(
-            f"| **{store.get('channel', 'Store')}** | `{store.get('version', 'n/a')}` | "
-            f"`{store.get('build_code', 'n/a')}` | `{store.get('status', 'ACTIVE')}` | "
-            f"{store.get('notes', 'Aligned')} |"
+            f"| **{store.get('channel', 'Store')}** | `{_shown(store.get('version'))}` | "
+            f"`{_shown(store.get('build_code'))}` | `{_shown(store.get('status'))}` |"
         )
+    lines.extend([
+        "",
+        "<details><summary>Serving revisions and store notes</summary>",
+        "",
+        "| Ring | Web | API | Target warm pods |",
+        "| :--- | :--- | :--- | ---: |",
+    ])
+    for ring in rings:
+        lines.append(
+            f"| {ring.get('name', 'Unknown')} | `{_shown(ring.get('web_revision'))}` | "
+            f"`{_shown(ring.get('backend_revision'))}` | `{_shown(ring.get('warm_pods'))}` |"
+        )
+    lines.append("")
+    for store in stores:
+        if store.get("notes"):
+            lines.append(f"- **{store.get('channel', 'Store')}** {store['notes']}")
+    lines.extend(["", "</details>"])
 
     lines.extend(
         [
@@ -376,26 +412,26 @@ def render_control_center_markdown(snapshot: dict[str, Any]) -> str:
                 f"`{done}/{total}` | {switch_state} |"
             )
     else:
-        lines.append(f"| Release Control & `v{next_version}` Baseline | `{next_version}` | `Ready` | `N/A` |")
+        lines.append("| No milestone recorded | | | |")
 
+    # Keep a stable section boundary for keep_operator_plans even on a new board.
+    lines.extend(["", "## 4. Production checks", ""])
     if rehearsal:
-        lines.extend(
-            [
-                "",
-                "## 4. Read-Only Production Convergence Rehearsal",
-                "",
-                f"- **Live Production Posture:** `{rehearsal.get('live_posture', 'Untouched on verified baseline')}`",
-                f"- **Database Contract Alignment:** `{rehearsal.get('db_alignment', 'Converged')}`",
-                f"- **Dark-Stage Hold Guardrail:** `{rehearsal.get('dark_stage_hold', 'Active (zero click-gates)')}`",
-                f"- **Cutover Readiness:** {rehearsal.get('summary', 'Ready for explicit bundle promotion.')}",
-            ]
-        )
+        lines.extend([
+            "<details><summary>Operator rehearsal notes</summary>",
+            "",
+            *[f"- **{key.replace('_', ' ').capitalize()}** {value}" for key, value in rehearsal.items()],
+            "",
+            "</details>",
+        ])
+    else:
+        lines.append("No rehearsal recorded.")
 
     normalized = {
         **snapshot,
         "updated_at": updated_at,
         "next_version": next_version,
-        "rings": [{**r, "status": r.get("status") or classify_ring_status(r)} for r in rings],
+        "rings": rings,
     }
     lines.extend(
         [

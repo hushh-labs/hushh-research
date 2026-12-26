@@ -174,7 +174,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
         onKeyDown={onKeyDown} />
       {text || search ? (
         <button type="button" aria-label="Clear search" onMouseDown={(event) => event.preventDefault()}
-          onClick={() => { setText(""); setFilters({}); setActive(-1); if (search && !phone) { onOpenChange(false); onClear(); } else input.current?.focus(); }}>
+          onClick={() => { setText(""); setFilters({}); setActive(-1); if (search && !phone) { onOpenChange(false); onClear(); } else input.current?.focus({ preventScroll: true }); }}>
           <X aria-hidden="true" />
         </button>
       ) : null}
@@ -217,7 +217,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
         }}>
           <DrawerContent respectNativePresentationRegions data-vaul-no-drag=""
             className={cn("h-[100dvh] max-h-[100dvh] rounded-none border-none bg-[color:var(--app-card-surface-default-solid)]", workspace.typography, workspace.portal)}
-            onOpenAutoFocus={(event) => { event.preventDefault(); input.current?.focus(); }}
+            onOpenAutoFocus={(event) => { event.preventDefault(); input.current?.focus({ preventScroll: true }); }}
             onCloseAutoFocus={(event) => { event.preventDefault(); field.current?.focus({ preventScroll: true }); }}>
             <DrawerTitle className="sr-only">Search mail</DrawerTitle>
             <DrawerDescription className="sr-only">Find people and emails</DrawerDescription>
