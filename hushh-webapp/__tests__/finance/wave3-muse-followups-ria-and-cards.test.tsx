@@ -412,7 +412,7 @@ describe("Wave 3 Muse-grade Finance follow-ups, RIA review, consent, vault isola
     expect(settled.output.followUps?.map(({ prompt }) => prompt)).toEqual(["Compare NVDA vs AMD", "Check my NVDA weight"]);
   });
 
-  it("keeps AgentFollowUpSuggestions borderless/transparent for layout spec while supporting selected state", () => {
+  it("renders AgentFollowUpSuggestions in the Muse Suggested actions inset card by default while supporting selected state", () => {
     const onSelect = vi.fn();
     const choices = [
       "Show my true exposure incl. VOO overlap",
@@ -421,12 +421,12 @@ describe("Wave 3 Muse-grade Finance follow-ups, RIA review, consent, vault isola
     const { rerender } = render(
       <AgentFollowUpSuggestions suggestions={choices} onSelect={onSelect} />,
     );
+    expect(screen.getByText("Suggested actions")).toBeInTheDocument();
     const buttons = screen.getAllByRole("button");
     expect(buttons).toHaveLength(2);
     expect(buttons.map((b) => b.textContent)).toEqual(choices);
-    expect(buttons[0]?.className).toContain("!border-0");
     expect(buttons[0]?.className).toContain("!bg-transparent");
-    expect(buttons[0]?.className).not.toContain("border-dashed");
+    expect(buttons[0]?.className).toContain("border-dashed");
 
     fireEvent.click(buttons[0]!);
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(choices[0]);

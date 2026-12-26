@@ -1000,7 +1000,7 @@ echo "Reconciling Cloud Run ${EDGE_SERVICE} in ${PROJECT_ID} (${REGION}) with im
 # Keep --max-instances=1 while _leases and _owner_locks remain process-local in edge_gateway_app.py.
 edge_flags=(--min-instances=1 --allow-unauthenticated)
 if [[ -n "$DARK_EDGE_TAG" ]]; then
-  edge_flags=(--no-traffic --min-instances=0 "--tag=$DARK_EDGE_TAG" "--revision-suffix=$DARK_EDGE_TAG")
+  edge_flags=(--no-traffic --min-instances=1 "--tag=$DARK_EDGE_TAG" "--revision-suffix=$DARK_EDGE_TAG")
 fi
 gcloud run deploy "${EDGE_SERVICE}" \
   --project="${PROJECT_ID}" \

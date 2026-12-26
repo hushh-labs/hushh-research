@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""Read-only 26.12.10 schema checks. Never use the projection for replay or cutover."""
+"""Read-only 26.12.10 and 26.12.12 schema checks. Never use the projection for replay or cutover."""
 
 from __future__ import annotations
 
@@ -33,6 +33,8 @@ PUSH = TAIL[-1]
 # 26.12.9 prepared 495-503 while dark and never served public traffic. Keeping its
 # record avoids re-stamping rows by hand. Checksums still pin the exact SQL.
 PRIOR_DARK_SHA = "b137804cbe0e682d97392237aa84706e16042e1c"
+# 26.12.10 prepared 504 the same way. 26.12.12 has the identical SQL and does not re-apply it.
+PRIOR_PUSH_SHA = "41dc3d8a223ae3f1caf65098923f5c39922f91ff"
 PUSH_TABLES = (
     "one_push_notification_preferences",
     "one_user_engagement_state",
@@ -208,7 +210,7 @@ async def verify_push_expansion(conn: asyncpg.Connection) -> None:
 async def verify_preparation(
     conn: asyncpg.Connection, db: Path, target_sha: str
 ) -> None:
-    """Require eight applied entries: 504 by this release, 495-503 by it or by 26.12.9.
+    """Require eight applied entries: 504 by this release or 26.12.10, 495-503 by this release or 26.12.9.
 
     The seven earlier rows must share one source, so a partial re-run is refused.
     """
@@ -238,7 +240,7 @@ async def verify_preparation(
     if (
         len(rows) != len(expected)
         or {tuple(row)[:5] for row in rows} != expected
-        or push_source != target_sha
+        or push_source not in (target_sha, PRIOR_PUSH_SHA)
         or set(sources.values()) not in ({target_sha}, {PRIOR_DARK_SHA})
     ):
         raise ValueError("missing or incompatible dark preparation ledger")

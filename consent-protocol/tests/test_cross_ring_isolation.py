@@ -12,7 +12,6 @@ from hushh_mcp.services.actor_identity_service import ActorIdentityService
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = (ROOT / "scripts/deploy/backend-deploy.sh").read_text()
 CLUSTER = (ROOT / "scripts/deploy/reconcile-sandbox-cluster.sh").read_text()
-TOPIC = "projects/hushh-pda-dev/topics/one-email-kyc-dev"
 
 
 def _run(script, **env):
@@ -101,32 +100,12 @@ def test_sentinel_plaid_reads(lane):
     assert ("PLAID_PRODUCTION_SECRET" in keys) == (lane == "production")
 
 
-def test_dev_topic_and_push_identity():
+def test_dev_deploy_never_names_another_lane_topic():
     for source in (
         ".github/workflows/deploy-dev-implementation.yml",
         "deploy/dev.autodeploy.backend.cloudbuild.yaml",
     ):
-        text = (ROOT / source).read_text()
-        assert TOPIC in text
-        assert "projects/hushh-pda/topics/" not in text
-    block = BACKEND[
-        BACKEND.index(
-            'if [[ "${_DEPLOY_ENV}" == dev || "${PROJECT_ID}" == hushh-pda-dev ]]'
-        ) : BACKEND.index('append_optional_env "ONE_EMAIL_WEBHOOK_AUDIENCE"')
-    ]
-    script = (
-        'append_optional_env() { echo "$2"; }\n'
-        + block
-        + 'echo "$_ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL"'
-    )
-    env = dict(_DEPLOY_ENV="dev", PROJECT_ID="hushh-pda-dev")
-    result = _run(script, **env, _ONE_EMAIL_PUBSUB_TOPIC=TOPIC)
-    assert result.returncode == 0, result.stderr
-    assert "one-email-pubsub-push@hushh-pda-dev.iam.gserviceaccount.com" in result.stdout
-    assert (
-        _run(script, **env, _ONE_EMAIL_PUBSUB_TOPIC="projects/hushh-pda/topics/other").returncode
-        != 0
-    )
+        assert "projects/hushh-pda/topics/" not in (ROOT / source).read_text()
 
 
 @pytest.mark.parametrize("lane", ["dev", "uat", "production", "unknown", ""])

@@ -341,6 +341,10 @@ export function upsertAgentStructuredExperience(
 
 export type EmailDeliveryTimelineItem = EmailDeliveryHistoryItem & {
   anchorMessageId: string | null;
+  /** Where this chat kept its words, so trying again puts them back there. */
+  slot?: number;
+  /** The answer its words came from, so deleting that answer deletes them here too. */
+  from?: readonly string[];
 };
 
 export type AgentDebugEvent = {
@@ -624,6 +628,8 @@ export function getGmailEmailDraftPayload(
   scheduledSendDisplay?: string | null;
   credentialWarning?: boolean;
   cleared?: ClearedEmailDraftField[];
+  /** One said whether this is one more email (true) or takes the open one's place (false). */
+  another?: boolean;
 } | null {
   if (
     !event ||
@@ -697,6 +703,7 @@ export function getGmailEmailDraftPayload(
         ...(result?.scheduledSendDisplay ? { scheduledSendDisplay: result.scheduledSendDisplay } : {}),
         ...(result?.credentialWarning ? { credentialWarning: true } : {}),
         ...(result?.cleared ? { cleared: result.cleared } : {}),
+        ...(typeof event.slots.another_email === "boolean" ? { another: event.slots.another_email } : {}),
       }
     : null;
 }

@@ -11,6 +11,7 @@ to offer it again instead of leaving words that point at nothing.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
@@ -35,6 +36,7 @@ APP_ACTION_CARD = "app_action"
 MAIL_DRAFT_CARD = "mail_draft"
 CARD_UNAVAILABLE = "card_unavailable"
 _CONNECT_ACTION = "connect.send_request"
+_MESSAGE_ACTION = "messages.send_direct"
 _OFFERED = frozenset({"proposal_ready", "workspace_requested", "review_requested"})
 _CALL_ID = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
 _GOAL_TOOLS = frozenset({GOAL_PLAN_TOOL, SAVED_GOALS_TOOL})
@@ -98,17 +100,26 @@ def _replaces(held: dict[str, Any], card: dict[str, Any]) -> bool:
     )
 
 
-def _app_card(directive: dict[str, Any]) -> dict[str, Any] | None:
+def _app_card(directive: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    """The card, and what makes it the same one: a reply shows each prepared action once."""
     payload = directive["payload"]
     action = payload.get("actionId")
     if not isinstance(action, str) or payload.get("needsConfirmation") is not True:
         return None
-    # Only a connection request is safe to show live again: asking the same person twice
-    # changes nothing. Any other action is prepared afresh when the owner asks for it.
-    return {
+    # One connection card holds everyone the reply found, so a later lookup replaces it.
+    asked = {} if action == _CONNECT_ACTION else {**payload}
+    for prepared in ("proposalId", "clientMessageId"):
+        asked.pop(prepared, None)
+    # Safe to show live again only when doing it twice changes nothing: the same person is asked
+    # once, and a message sent again under its own id returns the one already sent. Any other
+    # action is prepared afresh when the owner asks for it.
+    repeats = action == _CONNECT_ACTION or bool(
+        action == _MESSAGE_ACTION and payload.get("clientMessageId")
+    )
+    return json.dumps([action, asked], sort_keys=True), {
         "id": directive["id"],
         "tool": APP_ACTION_CARD,
-        "payload": directive if action == _CONNECT_ACTION else None,
+        "payload": directive if repeats else None,
     }
 
 
@@ -122,6 +133,8 @@ def turn_action_cards(events: list[Any], *, latest: bool) -> list[dict[str, Any]
     from hushh_mcp.one_adk.native_chat_output import client_directives, unshown_card
 
     held: dict[str, dict[str, Any]] = {}
+    prepared: dict[str, dict[str, Any]] = {}
+    unshown: dict[str, Any] | None = None
     for event in events:
         if getattr(event, "partial", None) is True or getattr(event, "author", None) == "user":
             continue
@@ -134,7 +147,11 @@ def turn_action_cards(events: list[Any], *, latest: bool) -> list[dict[str, Any]
                     # Mail text never leaves the turn that wrote it, so only the fact returns.
                     call_id = response.id if isinstance(response.id, str) else ""
                     if _CALL_ID.fullmatch(call_id):
-                        held["mail"] = {"id": call_id, "tool": MAIL_DRAFT_CARD, "payload": None}
+                        held[f"mail:{call_id}"] = {
+                            "id": call_id,
+                            "tool": MAIL_DRAFT_CARD,
+                            "payload": None,
+                        }
                 continue
             card = action_card(response, getattr(event, "id", None))
             if card is None or (not latest and card["tool"] != GOAL_PLAN_TOOL):
@@ -153,14 +170,15 @@ def turn_action_cards(events: list[Any], *, latest: bool) -> list[dict[str, Any]
         if latest and getattr(event, "actions", None):
             for directive in client_directives(event):
                 if app := _app_card(directive):
-                    held["app"] = app
-            if "app" not in held and unshown_card(event) == APP_ACTION_CARD:
-                held["app"] = {
+                    prepared.pop(app[0], None)
+                    prepared[app[0]] = app[1]
+            if not prepared and unshown_card(event) == APP_ACTION_CARD:
+                unshown = {
                     "id": action_card_id(None, getattr(event, "id", None), APP_ACTION_CARD),
                     "tool": APP_ACTION_CARD,
                     "payload": None,
                 }
-    return list(held.values())
+    return [*held.values(), *(prepared.values() or ([unshown] if unshown else []))]
 
 
 __all__ = [
