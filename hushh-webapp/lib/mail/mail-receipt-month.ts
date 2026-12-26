@@ -48,8 +48,8 @@ export const monthName = (start: Date) => start.toLocaleDateString(undefined, { 
 export type Money = { currency: string; minor: number };
 export type MonthReceipt = Omit<ReceiptMonth["rows"][number], "amount" | "currency" | "not_counted"> & {
   money: Money | null;
-  /** "same": a cost the owner added that may be one of the receipts. */
-  not_counted: ReceiptMonth["rows"][number]["not_counted"] | "same";
+  /** "same": a cost the owner added that may be one of the receipts. "removed": the owner took it out of the sum. */
+  not_counted: ReceiptMonth["rows"][number]["not_counted"] | "same" | "removed";
   /** Not an email: a cost the owner added, and the shop whose receipt may be the same payment. */
   added?: { key: string; maybe?: string };
   box: FollowupMailbox;
@@ -156,6 +156,7 @@ const notCountedCopy: Record<NonNullable<MonthReceipt["not_counted"]>, string> =
   repeat: "May repeat another email",
   cancelled: "Cancelled or not paid",
   same: "May be a receipt you have",
+  removed: "Removed by you",
 };
 
 export const whyNotCounted = ({ not_counted, money }: MonthReceipt) =>

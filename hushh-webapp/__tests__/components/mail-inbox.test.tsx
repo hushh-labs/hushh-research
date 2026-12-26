@@ -372,6 +372,26 @@ describe("Places in Mail", () => {
       await waitFor(() => expect(within(math).getByRole("button", { name: /Lamp/ })).toHaveFocus());
     });
 
+    it("removes a cost from an opened receipt, and puts it back", async () => {
+      const row = (shop: string, amount: string) => ({
+        source: `${shop}-source-reference`, thread_ref: shop, shop, sender: shop, subject: `Mail from ${shop}`, received_at: new Date().toISOString(), unread: false, starred: false,
+        refund: false, amount, currency: "USD", emails: 1, not_counted: null,
+      });
+      mail.receiptsSince.mockResolvedValue({ net: [{ currency: "USD", amount: "15.00" }], counted: 2, not_counted: 0, partial: false, rows: [row("Cafe", "5.00"), row("Lamp", "10.00")] });
+      const answers = { read: vi.fn(async () => ({})), save: vi.fn(async () => undefined) };
+      render(<Sections start="receipts" answers={answers} />);
+      fireEvent.click(await screen.findByRole("button", { name: "See the math" }));
+      const math = await screen.findByRole("dialog", { name: `${month} spending` });
+      fireEvent.click(within(math).getByRole("button", { name: /Lamp/ }));
+      fireEvent.click(within(math).getByRole("button", { name: "Remove this cost" }));
+      expect(within(math).getByLabelText("How it adds up")).toHaveTextContent("1 purchase$5Total$5");
+      expect(within(math).getByRole("list", { name: "Left out by you" })).toHaveTextContent("Lamp");
+      expect(answers.save).toHaveBeenLastCalledWith(work, "Lamp-source-reference", expect.objectContaining({ paid: false }));
+      fireEvent.click(within(math).getByRole("button", { name: "Undo, Lamp" }));
+      expect(within(math).getByLabelText("How it adds up")).toHaveTextContent("2 purchases$15Total$15");
+      expect(answers.save).toHaveBeenLastCalledWith(work, "Lamp-source-reference", null);
+    });
+
     it("counts an unclear receipt when the owner says they paid it, and can take that back", async () => {
       const row = (shop: string, amount: string | null) => ({
         source: `${shop}-source-reference`, thread_ref: shop, shop, sender: shop, subject: `Mail from ${shop}`, received_at: new Date().toISOString(), unread: false, starred: false,
