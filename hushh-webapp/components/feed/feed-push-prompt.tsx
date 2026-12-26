@@ -744,7 +744,7 @@ function OneAppNotificationBannerContent({
           <AlertDialogContent
             size="sm"
             data-testid="one-notification-permission-dialog"
-            className="max-w-[320px] gap-6 rounded-[24px] px-6 pt-7 pb-6 sm:max-w-[320px]"
+            className="w-[calc(100%-2rem)] max-w-[320px] gap-6 rounded-[24px] px-6 pt-7 pb-6 sm:max-w-[320px]"
           >
             <AlertDialogHeader className="gap-2 text-center sm:place-items-center sm:text-center">
               <div
@@ -753,11 +753,11 @@ function OneAppNotificationBannerContent({
               >
                 <Bell className="size-5" />
               </div>
-              <AlertDialogTitle className="text-center text-[22px] font-bold leading-[1.2] tracking-[-0.5px] text-[color:var(--app-primary-label)]">
+              <AlertDialogTitle className="text-center tracking-[-0.5px] text-[color:var(--app-primary-label)]">
                 Allow notifications?
               </AlertDialogTitle>
               <AlertDialogDescription className="text-center text-[14px] leading-[1.35] text-[color:var(--app-secondary-label)]">
-                Stay up to date with notifications.
+                You can change this anytime in Settings.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="grid grid-cols-2 gap-3 sm:grid sm:grid-cols-2">
