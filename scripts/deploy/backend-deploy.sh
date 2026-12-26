@@ -438,7 +438,6 @@ append_optional_secret "${_RIA_IDENTITY_BASE_URL_SECRET}" "RIA_IDENTITY_BASE_URL
 append_optional_secret "${_RIA_IDENTITY_API_KEY_SECRET}" "RIA_IDENTITY_API_KEY"
 append_optional_secret "${_RIA_CLAIM_TEST_NUMBERS_SECRET}" "RIA_CLAIM_TEST_NUMBERS"
 append_optional_secret "${_RIA_CLAIM_TEST_CODE_SECRET}" "RIA_CLAIM_TEST_CODE"
-append_optional_secret "${_ONE_EMAIL_WATCH_RENEW_TOKEN_SECRET}" "ONE_EMAIL_WATCH_RENEW_TOKEN"
 append_optional_secret "${_WALLET_PASS_CERT_PEM_SECRET}" "WALLET_PASS_CERT_PEM"
 append_optional_secret "${_WALLET_PASS_KEY_PEM_SECRET}" "WALLET_PASS_KEY_PEM"
 append_optional_secret "${_WALLET_PASS_WWDR_PEM_SECRET}" "WALLET_PASS_WWDR_PEM"
@@ -583,7 +582,6 @@ append_optional_env() {
 append_optional_env "ACCOUNT_DELETION_CLEANUP_AUDIENCE" "${_ACCOUNT_DELETION_CLEANUP_AUDIENCE}"
 append_optional_env "ACCOUNT_DELETION_CLEANUP_SERVICE_ACCOUNT_EMAIL" "${_ACCOUNT_DELETION_CLEANUP_SERVICE_ACCOUNT_EMAIL}"
 append_optional_env "ONE_EMAIL_ADDRESS" "${_ONE_EMAIL_ADDRESS}"
-append_optional_env "ONE_EMAIL_DELEGATED_USER" "${_ONE_EMAIL_DELEGATED_USER}"
 # Pin intake on this immutable revision; mutable runtime JSON cannot prove OFF.
 append_optional_env "PROTECTED_DOCUMENT_DELIVERY_ENABLED" "${_PROTECTED_DOCUMENT_DELIVERY_ENABLED}"
 append_optional_env "DRIVE_WORK_DRAIN_ENABLED" "${_DRIVE_WORK_DRAIN_ENABLED}"
@@ -605,27 +603,13 @@ append_optional_env "DRIVE_WORK_DRAIN_SCHEDULER_AUDIENCE" "${_DRIVE_WORK_DRAIN_S
 append_optional_env "DRIVE_REQUEST_PAYMENTS_ENABLED" "${_DRIVE_REQUEST_PAYMENTS_ENABLED}"
 if [[ "${_DEPLOY_ENV}" == dev || "${PROJECT_ID}" == hushh-pda-dev ]]; then
   append_optional_env "PLAID_ENV" sandbox
-  if [[ -n "${_ONE_EMAIL_PUBSUB_TOPIC}" ]]; then
-    [[ "${_ONE_EMAIL_PUBSUB_TOPIC}" == projects/hushh-pda-dev/topics/one-email-kyc-dev ]] || {
-      echo "Dev requires the dedicated Dev email topic." >&2
-      exit 1
-    }
-    _ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL="one-email-pubsub-push@hushh-pda-dev.iam.gserviceaccount.com"
-  fi
 elif [[ "${_DEPLOY_ENV}" == uat ]]; then
   append_optional_env "PLAID_ENV" sandbox
 fi
-append_optional_env "ONE_EMAIL_PUBSUB_TOPIC" "${_ONE_EMAIL_PUBSUB_TOPIC}"
-append_optional_env "ONE_EMAIL_WEBHOOK_AUDIENCE" "${_ONE_EMAIL_WEBHOOK_AUDIENCE}"
-append_optional_env "ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL" "${_ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL}"
-append_optional_env "ONE_EMAIL_WEBHOOK_AUTH_ENABLED" "${_ONE_EMAIL_WEBHOOK_AUTH_ENABLED}"
-append_optional_env "ONE_EMAIL_WATCH_RENEW_AUTH_ENABLED" "${_ONE_EMAIL_WATCH_RENEW_AUTH_ENABLED}"
 # Ported from main (2026-09): the Gmail personal-information-request monitor's scheduler identity.
 append_optional_env "GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUTH_ENABLED" "${_GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUTH_ENABLED}"
 append_optional_env "GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUDIENCE" "${_GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUDIENCE}"
 append_optional_env "GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_SERVICE_ACCOUNT_EMAIL" "${_GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_SERVICE_ACCOUNT_EMAIL}"
-append_optional_env "ONE_EMAIL_KYC_DEFAULT_SCOPE" "${_ONE_EMAIL_KYC_DEFAULT_SCOPE}"
-append_optional_env "ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED" "${_ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED}"
 append_optional_env "ONE_WALLET_CARD_ENABLED" "${_ONE_WALLET_CARD_ENABLED}"
 append_optional_env "WALLET_CARD_ACCESS_ENABLED" "${_WALLET_CARD_ACCESS_ENABLED}"
 append_optional_env "WALLET_PASS_PROVIDER" "${_WALLET_PASS_PROVIDER}"
@@ -1587,7 +1571,8 @@ else
   cmd+=("--max=${_CLOUD_RUN_MAX_INSTANCES}" "--min=${_CLOUD_RUN_MIN_INSTANCES}" "--max-instances=${_CLOUD_RUN_MAX_INSTANCES}")
 fi
 
-if [[ -z "$_DARK_EDGE_ROUTE" && "${backend_revision_min_instances:-0}" == "1" ]]; then
+# The dark stage keeps one warm copy until its tag moves to a newer proven stage.
+if [[ -n "$_DARK_EDGE_ROUTE" || "${backend_revision_min_instances:-0}" == "1" ]]; then
   cmd+=("--min-instances=1")
 else
   cmd+=("--min-instances=0")

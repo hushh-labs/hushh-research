@@ -1340,3 +1340,134 @@ def test_retired_v1_metadata_noop_bracketed_by_consecutive_generation_and_audit_
                 comp_417,
             ],
         )
+
+
+def test_manual_update_without_a_name_is_matched_by_the_generation_it_produced(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "deploy/phone"))
+    wr = importlib.import_module("workos_rollout")
+    history = importlib.import_module("workos_history")
+    sha, other_sha = "4" * 40, "5" * 40
+    rev, before_rev = "consent-protocol-00257-kct", "consent-protocol-00470-lec"
+    scope = {"start": "2026-12-25T16:00:00Z", "until": "2026-12-25T18:00:00Z"}
+
+    def event(log: str, payload: dict, at: str, insert_id: str) -> dict:
+        return {
+            "insertId": insert_id,
+            "timestamp": f"2026-12-25T{at}Z",
+            "logName": f"projects/hushh-pda-uat/logs/cloudaudit.googleapis.com%2F{log}",
+            "resource": {
+                "labels": {
+                    "project_id": "hushh-pda-uat",
+                    "service_name": "consent-protocol",
+                    "location": "us-central1",
+                }
+            },
+            "protoPayload": {"serviceName": "run.googleapis.com", **payload},
+        }
+
+    def request(at: str = "16:36:27", generation: object = 471, source: str = sha) -> dict:
+        service = {
+            "metadata": {"name": "consent-protocol", "generation": generation},
+            "spec": {
+                "template": {
+                    "metadata": {"name": "", "labels": {"deploy-sha": source}},
+                    "spec": {"containers": [{}]},
+                }
+            },
+        }
+        return event(
+            "activity",
+            {
+                "methodName": "google.cloud.run.v1.Services.ReplaceService",
+                "request": {
+                    "@type": "type.googleapis.com/google.cloud.run.v1.ReplaceServiceRequest",
+                    "name": "namespaces/hushh-pda-uat/services/consent-protocol",
+                    "service": service,
+                },
+            },
+            at,
+            f"request-{at}",
+        )
+
+    def completion(generation: int, at: str, name: str = rev, flag: str = "false") -> dict:
+        return event(
+            "system_event",
+            {
+                "methodName": "/Services.ReplaceService",
+                "resourceName": "namespaces/hushh-pda-uat/services/consent-protocol",
+                "response": {
+                    "kind": "Service",
+                    "metadata": {
+                        "name": "consent-protocol",
+                        "uid": "service-uid",
+                        "generation": generation,
+                    },
+                    "spec": {
+                        "template": {
+                            "metadata": {"labels": {"deploy-sha": sha}},
+                            "spec": {
+                                "containers": [
+                                    {"env": [{"name": "WORKOS_SSO_ENABLED", "value": flag}]}
+                                ]
+                            },
+                        }
+                    },
+                    "status": {"latestCreatedRevisionName": name},
+                },
+            },
+            at,
+            f"completion-{generation}",
+        )
+
+    live = {
+        rev: {
+            "revision": rev,
+            "source": sha,
+            "created_at": "2026-12-25T16:36:27Z",
+            "capable": True,
+            "direct_sso_false": True,
+        }
+    }
+    previous = completion(471, "16:29:29", before_rev)
+    done, traffic = completion(472, "16:38:00"), completion(473, "16:43:15")
+
+    def review(events: list, completions: list, inventory: dict = live) -> int:
+        return wr.review_history(
+            events,
+            inventory,
+            project="hushh-pda-uat",
+            check=lambda _sha: True,
+            service_completions=completions,
+            **scope,
+        )
+
+    events = [request(), request("16:43:14", 472)]
+    assert history.unnamed_request_generations(events) == [472, 473]
+    assert review(events, [previous, done, traffic]) == 2
+    # The version stays proven after it is retired and deleted.
+    assert review(events, [previous, done, traffic], {}) == 2
+
+    for bad_events, completions, reason in [
+        ([request()], [previous], "revision_unknown"),
+        ([request(generation=None)], [previous, done], "revision_unknown"),
+        ([request(generation="471")], [previous, done], "revision_unknown"),
+        ([request(source=other_sha)], [previous, done], "revision_source_changed"),
+        ([request(), request("16:36:28")], [previous, done], "revision_ambiguous"),
+        ([request("16:39:00")], [previous, done], "revision_ambiguous"),
+        ([request("16:29:00")], [previous, done], "revision_ambiguous"),
+    ]:
+        with pytest.raises(ValueError, match=f"workos_audit_{reason}"):
+            review(bad_events, completions)
+    # A matched version that was not closed is still refused.
+    with pytest.raises(ValueError, match="workos_historical_issuer_not_proven_closed"):
+        review([request()], [previous, completion(472, "16:38:00", flag="true")])
+
+    query = history.service_completion_generation_filter(
+        "hushh-pda", "consent-protocol", scope["start"], scope["until"], [472, 473]
+    )
+    assert "generation=472 OR protoPayload.response.metadata.generation=473" in query
+    for invalid in ([], [0], [True], ["472"]):
+        with pytest.raises(ValueError, match="workos_service_completion_unqualified"):
+            history.service_completion_generation_filter(
+                "hushh-pda", "consent-protocol", scope["start"], scope["until"], invalid
+            )
