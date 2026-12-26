@@ -115,7 +115,7 @@ export function forgetOtherChatCardLedgers(ownerId: string): void {
 }
 
 const states = ["sent", "accepted", "rejected", "cancelled", "expired", "declined"] as const;
-type Outcome = typeof states[number];
+export type SavedOutcome = typeof states[number] | "unknown";
 
 /** The directive fixes recipient order. Never key on a display name or sealed token. */
 export function reviewRow(thread: string, id: string, index: number): string {
@@ -129,7 +129,7 @@ export function saveOutcome(owner: string, row: string, kind: string) {
   remember(owner, keyOf(row));
 }
 
-export function outcome(owner: string, row: string): Outcome | "unknown" | undefined {
+export function outcome(owner: string, row: string): SavedOutcome | undefined {
   if (isChatCardAnswered(owner, `${row}.unknown`)) return "unknown";
   return states.find(state => isChatCardAnswered(owner, `${row}.v1.${state}`)) ??
     (isChatCardAnswered(owner, row) ? "unknown" : undefined);

@@ -234,6 +234,8 @@ def connections_directory(
         raise HTTPException(status_code=400, detail="Start a new review.")
     try:
         kwargs: dict[str, Any] = {"exclude_connected": True} if exclude_connected else {}
+        if review:
+            kwargs["require_unique_identity"] = True
         result = _admitted(firebase_uid, chat, write=False).search_directory(
             firebase_uid,
             query=query,

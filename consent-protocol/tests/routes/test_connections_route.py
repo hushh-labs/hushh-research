@@ -544,3 +544,35 @@ def test_chat_review_uses_only_a_bounded_new_name_lookup():
         assert response.json() == {
             "review": {"name": "Menasri Vale", "relationship": "none", "personRef": "new"}
         }
+
+
+@pytest.mark.parametrize("identities,more", [(1, False), (2, False), (1, True), (1, None)])
+def test_chat_review_checks_identity_before_directory_grouping(identities, more):
+    name = "Menasri Vale"
+    people = [{"userId": f"synthetic-{i}", "displayName": name} for i in range(identities)]
+    service = ConnectionsService(
+        directory_search=lambda *_args, **_kwargs: {"items": people, "hasMore": more}
+    )
+    with (
+        patch("api.routes.one.connections._admitted", return_value=service),
+        patch.object(service, "_execute_many", return_value=[]),
+        patch("hushh_mcp.services.connections_service.ConnectionRowMetadata") as metadata,
+        patch(
+            "hushh_mcp.services.connect_person_ref.seal_connect_person", return_value="new"
+        ) as seal,
+    ):
+        metadata.return_value.settle.return_value = {
+            p["userId"]: {"relationship": "none"} for p in people
+        }
+        params = {"query": name, "name_only": True, "limit": 2, "chat": chat_digest("sample")}
+        url = "/api/one/connections/directory"
+        client = _client()
+        assert len(client.get(url, params=params).json()["items"]) == 1
+        response = client.get(url, params={**params, "review": "1"})
+        assert response.status_code == 200
+        if identities == 2 or more is not False:
+            assert response.json() == {"review": None}
+            seal.assert_not_called()
+        else:
+            assert response.json()["review"]["personRef"] == "new"
+            assert seal.call_args.kwargs["target"] == "synthetic-0"

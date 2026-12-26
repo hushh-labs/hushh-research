@@ -110,7 +110,7 @@ import {
   connectCardStatus,
   connectPersonCard,
   namesConnectRecipients,
-  moveConnectCard, retireRecipient,
+  moveConnectCard, restoreRecipient,
   sendConnectCardRequest,
   NO_CONNECT_STATUSES,
   type CardOrigin,
@@ -9466,7 +9466,7 @@ export function AgentChatWorkspace({
   const pendingConnectCard = () => {
     for (const pending of pendingAppActionsRef.current) {
       const card = connectPersonCard(pending.event.actionId, pending.event.slots);
-      if (card) return { pending, card };
+      if (card) return { pending, card: pending.finishing ? { ...card, people: pending.finishing } : card };
     }
     return null;
   };
@@ -9539,7 +9539,13 @@ export function AgentChatWorkspace({
     // When the same message asked for more, the turn it started picks the task up instead.
     if (open.card.resume && !open.pending.finishing && taskTakenUpRef.current !== id.proposalId) {
       enqueuePromptRef.current(getConnectorAdapter("connections").buildContinuation().prompt, undefined, {
-        connectorContinuation: connectCardContinuation(declined),
+        // A separate Review again may already have completed a dismissed row.
+        connectorContinuation: connectCardContinuation(declined.filter(person => {
+          const { origin, event } = open.pending;
+          const index = open.card.people.indexOf(person);
+          const row = reviewRow(origin.conversationId ?? "", event.directiveId ?? event.callId, index);
+          return outcome(origin.ownerId, row) === "declined";
+        })),
       });
     }
   };
@@ -9665,11 +9671,7 @@ export function AgentChatWorkspace({
       closeConnectCard(pending);
       return;
     }
-    const kept = {
-      ...pending,
-      finishing: true,
-      event: { ...pending.event, slots: { ...pending.event.slots, people: sending } },
-    };
+    const kept = { ...pending, finishing: sending };
     updateAppCards((cards) => cards.map((item) => item === pending ? kept : item));
   };
 
@@ -18906,7 +18908,10 @@ export function AgentChatWorkspace({
       nativeActionReview(pending.event.actionId!, pending.event.slots ?? {})
       ? alwaysAllowCategory(pending.event.actionId) : null;
     return connect ? <ConnectPersonCard
-        people={connect.people.filter(person => connectCardStatus(connectStatuses, connectCardId(pending), person).kind !== "declined")}
+        people={pending.finishing ?? connect.people.filter(person => {
+          const { kind } = connectCardStatus(connectStatuses, connectCardId(pending), person);
+          return kind !== "declined" && kind !== "recorded";
+        })}
         statusOf={(person) => connectCardStatus(connectStatuses, connectCardId(pending), person)}
         onSend={(people) => sendAllFromConnectCard(pending, people)}
         onDecline={(people) => { answerConnectCard(pending, people, { kind: "declined" }); }}
@@ -18994,7 +18999,7 @@ export function AgentChatWorkspace({
         for (const [index, person] of original.people.entries()) {
           const saved = outcome(origin.ownerId, reviewRow(conversationId, id, index));
           if (!saved) continue;
-          statuses = retireRecipient(statuses, card, person);
+          statuses = restoreRecipient(statuses, card, person, saved);
         }
         connectStatusesRef.current = statuses;
         setConnectStatuses(statuses);
