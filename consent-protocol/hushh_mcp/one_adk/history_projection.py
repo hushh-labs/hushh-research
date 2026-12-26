@@ -801,6 +801,13 @@ def project_conversation_history(
             if action_cards:
                 metadata = {**(metadata or {}), "actionCards": action_cards}
             if is_model_text and answer_index == index:
+                for source in reversed(turn_events.get(turn, [])):
+                    locator = (getattr(source, "custom_metadata", None) or {}).get(
+                        "calendarReplyLookup"
+                    )
+                    if isinstance(locator, dict):
+                        metadata = {**(metadata or {}), "calendarReplyLookup": locator}
+                        break
                 results = [
                     part.function_response
                     for turn_event in turn_events.get(turn, [])

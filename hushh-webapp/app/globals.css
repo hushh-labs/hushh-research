@@ -13123,6 +13123,31 @@ html.native-android [data-agent-settled-row="true"] {
   max-width: 100%;
 }
 
+/* A Calendar review can open before the ambient scroll observer attaches.
+ * Keep the measured pill clear and stop the interactive viewport above the dock. */
+[data-one-chat-split-section="true"]:has([data-calendar-invitation-chat]) > .agent-chat-header::before {
+  opacity: 1;
+}
+
+[data-one-transcript-viewport="true"]:has([data-calendar-invitation-chat]) {
+  --invitation-dock-height: max(
+    var(--agent-chat-native-occlusion, 0px),
+    calc(var(--agent-chat-composer-bottom, 5rem) + max(var(--agent-chat-composer-stack-height, var(--invitation-composer-rest, 3.25rem)), 3.25rem))
+  );
+  bottom: min(40%, var(--invitation-dock-height));
+}
+
+@media (min-width: 768px) {
+  [data-one-transcript-viewport="true"]:has([data-calendar-invitation-chat]) {
+    --invitation-composer-rest: 6.5rem;
+  }
+}
+
+[data-one-transcript-viewport="true"]:has([data-calendar-invitation-chat]) > .agent-chat-transcript-scroll {
+  padding-bottom: 1.5rem;
+  scroll-padding-bottom: 1.5rem;
+}
+
 /* Compact Chat keeps the drawer controls aligned with the header and dock. */
 @media (width < 1024px) {
   :where([data-app-inline-measure="bottom-chrome"])

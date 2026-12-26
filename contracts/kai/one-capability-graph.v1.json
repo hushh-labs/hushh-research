@@ -60349,7 +60349,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "f357547da4973e82d8230e2fefee65f178a0e331ce192d814fd4be46965a577c",
+      "projection_digest": "3344d623fdbe7e8cbbadaec811ef3c0dffe4d35cf8030fd31d0f9bb192f65340",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60368,7 +60368,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "fc3303189701bcc5",
+      "source_revision": "f41a96f31cc96b60",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61886,7 +61886,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "fc3303189701bcc5",
+    "source_revision": "f41a96f31cc96b60",
     "web": {
       "actions": [
         {
@@ -61929,7 +61929,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "a53725f803bfaa8aeed8a23dc4b94f8d5678e9cfe88950eafcb23f8d0e0e68fc",
+      "projection_digest": "13459e39def049069f9b48be5991989fb1520ea42da6a66083a665bc0dba962d",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61948,7 +61948,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "fc3303189701bcc5",
+      "source_revision": "f41a96f31cc96b60",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -63505,7 +63505,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "fc3303189701bcc5",
+  "revision": "f41a96f31cc96b60",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -65745,15 +65745,10 @@
   "semantic_diff": {
     "added": [],
     "breaking": [],
-    "changed": [
-      "services:service.connections",
-      "workflows:workflow.setup.connections"
-    ],
-    "compatible": [
-      "workflows:workflow.setup.connections"
-    ],
+    "changed": [],
+    "compatible": [],
     "deprecated": [],
-    "from_revision": "4077b1ed3ea5e376",
+    "from_revision": null,
     "migrated": [],
     "removed": []
   },
@@ -66141,16 +66136,6 @@
         {
           "authorization": "firebase_auth",
           "binding_status": "discovered_unbound",
-          "capability_id": "api.connections.get.resolve_pending_card",
-          "kind": "backend_api_endpoint",
-          "method": "GET",
-          "operation_name": "resolve_pending_card",
-          "path": "/api/one/connections/requests/pending-card",
-          "service_id": "connections"
-        },
-        {
-          "authorization": "firebase_auth",
-          "binding_status": "discovered_unbound",
           "capability_id": "api.connections.post.accept_connection_request",
           "kind": "backend_api_endpoint",
           "method": "POST",
@@ -66239,7 +66224,7 @@
       "executor_hierarchy": [
         {
           "action_ids": [],
-          "discovered_endpoint_count": 22,
+          "discovered_endpoint_count": 21,
           "kind": "backend_api",
           "reason": "Discovered endpoints are intentionally unbound until an audited action adapter registers one.",
           "status": "adapter_required"
@@ -68152,13 +68137,13 @@
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
-    "product_agent_registry": "c30045dcb9fcf498076c4fbe4788a335390bb7923e8c3d16b6b85cd36dc5af5d",
+    "product_agent_registry": "67daeb8428f1076f3115f4ad6a4912ec51b032f62bc2381e830d9544d888cb7a",
     "route_orchestration_index": "98b40647dd7e72d0662e61dae63786e88338ee1af60711d703febd16adb55c49",
     "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
   },
-  "source_revision": "fc3303189701bcc5",
+  "source_revision": "f41a96f31cc96b60",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "fc3303189701bcc5",
+    "current_graph_revision": "f41a96f31cc96b60",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -70351,7 +70336,7 @@
           "fe7124ad349b7300",
           "fed9c40b9bb74ea8"
         ],
-        "workflow_digest": "2a9f764c0e6408d1edbb04d78a6df522bc8f3bcba7faf34600b699485a753efe",
+        "workflow_digest": "476fcbe83d3cf1b43bd8cc6956ba1d9ed7403492882c5a4aa0305c7195c99a73",
         "workflow_id": "workflow.setup.connections",
         "workflow_version": 1
       },
@@ -75052,16 +75037,6 @@
         {
           "authorization": "firebase_auth",
           "binding_status": "discovered_unbound",
-          "capability_id": "api.connections.get.resolve_pending_card",
-          "kind": "backend_api_endpoint",
-          "method": "GET",
-          "operation_name": "resolve_pending_card",
-          "path": "/api/one/connections/requests/pending-card",
-          "service_id": "connections"
-        },
-        {
-          "authorization": "firebase_auth",
-          "binding_status": "discovered_unbound",
           "capability_id": "api.connections.post.accept_connection_request",
           "kind": "backend_api_endpoint",
           "method": "POST",
@@ -75176,7 +75151,7 @@
         "executor_hierarchy": [
           {
             "action_ids": [],
-            "discovered_endpoint_count": 22,
+            "discovered_endpoint_count": 21,
             "kind": "backend_api",
             "reason": "Discovered endpoints are intentionally unbound until an audited action adapter registers one.",
             "status": "adapter_required"

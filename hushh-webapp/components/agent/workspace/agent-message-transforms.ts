@@ -152,6 +152,7 @@ export type AgentMessage = {
   autoAllowed?: AlwaysAllowCategory;
   streamEvents?: AgentVisibleStreamEvent[];
   sources?: AgentSource[];
+  calendarReplyLookup?: unknown;
   structuredExperience?: AgentStructuredExperience | null;
   structuredExperiences?: AgentStructuredExperienceEntry[];
   nativeSurfaces?: A2uiSurfaces;
@@ -1788,6 +1789,7 @@ export function storedMessageToAgentMessage(
       : {}),
     ...(restoredThinkingSummary ? { thinkingSummary: restoredThinkingSummary } : {}),
     ...(attachments.length ? { attachments } : {}),
+    calendarReplyLookup: message.metadata?.calendarReplyLookup,
     structuredExperience: connectorRead,
     timestamp:
       createdAt && !Number.isNaN(createdAt.getTime())

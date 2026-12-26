@@ -398,6 +398,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/actions/gmail/attachments/discard",
         "/api/one/pod/actions/calendar/proposals",
         "/api/one/pod/actions/calendar/invitation-response",
+        "/api/one/pod/actions/calendar/invitation-batch",
         "/api/one/pod/actions/calendar/meeting-response",
         "/api/one/pod/actions/calendar/invitation-offer",
         "/api/one/pod/actions/calendar/holds",
