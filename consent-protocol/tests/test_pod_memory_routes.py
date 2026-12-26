@@ -73,7 +73,7 @@ from hushh_mcp.services.pod_memory_service import (  # noqa: E402
 
 OWNER = "HA1ROUTES0000001"
 KEY = b"\x51" * 32
-ACCOUNT_PIN = "canary-account-pin-4269-secret"
+ACCOUNT_PIN = "canary-account-ref-4269-opaque"
 SCOPE = "cap.memory.provider.process"
 
 

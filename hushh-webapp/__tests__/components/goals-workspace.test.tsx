@@ -13,6 +13,8 @@ import { updateVoicePreferences } from "@/lib/agent/voice-preferences";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { readGoalChatProposal, readGoalPlanProposal, type GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
 import { dismissTopmostOverlay, unwindBackLayer } from "@/lib/navigation/back-layers";
+import { calendarRefreshKey } from "@/lib/calendar/calendar-refresh";
+import { CacheService } from "@/lib/services/cache-service";
 import { ApiService } from "@/lib/services/api-service";
 import * as goalProjection from "@/lib/services/pod-goals-plan-sync";
 import { AuthService } from "@/lib/services/auth-service";
@@ -36,6 +38,17 @@ const mocks = vi.hoisted(() => ({
   setTaskStatus: vi.fn(),
   updateTask: vi.fn(),
   findRelevantGoalTasks: vi.fn(),
+  readRange: vi.fn(),
+  trackEvent: vi.fn(),
+}));
+
+vi.mock("@/lib/calendar/calendar-schedule-reads", async (original) => ({
+  ...await original<typeof import("@/lib/calendar/calendar-schedule-reads")>(),
+  readScheduleRange: mocks.readRange,
+}));
+vi.mock("@/lib/observability/client", async (original) => ({
+  ...await original<typeof import("@/lib/observability/client")>(),
+  trackEvent: mocks.trackEvent,
 }));
 
 vi.mock("next/navigation", async (original) => ({
@@ -150,6 +163,99 @@ describe("Goals workspace", () => {
     if (kind === "delete") expect(screen.queryByText(goal.title)).toBeNull();
     else expect(screen.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
     if (kind === "add") expect(screen.getByRole("button", { name: `Rename ${nextStep.title}` })).toBeVisible();
+  });
+
+  describe("a step whose booked calendar time ended", () => {
+    const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+    const block = () => ({ eventRef: "evt-1", account: "work", start: at(-60), end: at(-30), status: "confirmed" as const, bookedAt: at(-600) });
+    const open = (focusBlock = block()): TodoItem => ({ ...task, status: "pending", completedAt: null, focusBlock });
+    const range = (events: object[], complete = true) => ({
+      complete, accounts: [{ account_id: "work", status: complete ? "complete" : "unavailable", events }],
+    });
+    const show = async (step: TodoItem, read: object) => {
+      mocks.loadWorkspace.mockResolvedValue({ goals: [goal], tasks: [step] });
+      mocks.readRange.mockResolvedValue(read);
+      render(<GoalsWorkspace />);
+      fireEvent.click(await screen.findByRole("button", { name: /Plan launch/ }));
+    };
+    const event = (step: TodoItem, extra: object = {}) => ({ id: "evt-1", account_id: "work", title: "Focus",
+      start: { dateTime: step.focusBlock!.start }, end: { dateTime: step.focusBlock!.end }, ...extra });
+
+    it("observes the end and expiry of a booking while the goal stays open", async () => {
+      const step = open({ ...block(), end: at(1) });
+      mocks.loadWorkspace.mockResolvedValue({ goals: [goal], tasks: [step] });
+      mocks.readRange.mockResolvedValue(range([event(step)]));
+      render(<GoalsWorkspace />);
+      const select = await screen.findByRole("button", { name: /Plan launch/ });
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      try {
+        fireEvent.click(select);
+        expect(mocks.readRange).not.toHaveBeenCalled();
+        await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+        expect(mocks.readRange).toHaveBeenCalledOnce();
+        expect(screen.getByRole("button", { name: "Mark Draft agenda done" })).toBeVisible();
+        await act(async () => { await vi.advanceTimersByTimeAsync(86_400_000); });
+        expect(screen.queryByRole("button", { name: "Mark Draft agenda done" })).toBeNull();
+        expect(mocks.readRange).toHaveBeenCalledOnce();
+        expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("withdraws the prompt on a confirmed calendar change for this owner only", async () => {
+      const step = open();
+      await show(step, range([event(step)]));
+      await screen.findByRole("button", { name: "Mark Draft agenda done" });
+      const signal = (owner: string) => CacheService.getInstance().set(calendarRefreshKey(owner), Date.now(), 60_000);
+      act(() => { signal("other-owner"); });
+      expect(mocks.readRange).toHaveBeenCalledOnce();
+      mocks.readRange.mockResolvedValue(range([]));
+      await act(async () => { signal(mocks.owner); });
+      expect(mocks.readRange).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("button", { name: "Mark Draft agenda done" })).toBeNull();
+      expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+    });
+
+    it("asks, changes nothing by itself, and completes on the owner's tap", async () => {
+      const step = open();
+      mocks.setTaskStatus.mockResolvedValue({ success: true });
+      await show(step, range([event(step)]));
+      const done = await screen.findByRole("button", { name: "Mark Draft agenda done" });
+      expect(screen.getByRole("checkbox", { name: "Complete Draft agenda" })).not.toBeChecked();
+      expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+      expect(mocks.trackEvent.mock.calls.filter(call => call[1].action === "focus_step_prompted")).toHaveLength(1);
+      fireEvent.click(done);
+      await waitFor(() => expect(mocks.trackEvent).toHaveBeenCalledWith("one_calendar_action",
+        { route_id: "one_goals", action: "focus_step_completed", result: "success" }));
+      expect(mocks.setTaskStatus).toHaveBeenCalledWith(expect.objectContaining({ task: step, status: "done" }));
+    });
+
+    it.each([
+      ["was cancelled", (step: TodoItem) => range([event(step, { status: "cancelled" })])],
+      ["is missing", () => range([])],
+      ["was moved", (step: TodoItem) => range([event(step, { end: { dateTime: at(30) } })])],
+      ["belongs to another account", (step: TodoItem) => range([event(step, { account_id: "other" })])],
+      ["could not be read", () => range([], false)],
+    ])("stays quiet when the event %s", async (_label, read) => {
+      const step = open();
+      await show(step, read(step));
+      await waitFor(() => expect(mocks.readRange).toHaveBeenCalledOnce());
+      await act(async () => {});
+      expect(screen.queryByRole("button", { name: "Mark Draft agenda done" })).toBeNull();
+    });
+
+    it.each([
+      ["has not ended", () => open({ ...block(), end: at(30) })],
+      ["ended days ago", () => open({ ...block(), start: at(-4000), end: at(-3970) })],
+      ["is already done", () => ({ ...open(), status: "done" as const })],
+      ["was never booked", () => ({ ...open(), focusBlock: undefined })],
+    ])("never reads the calendar for a step whose time %s", async (_label, step) => {
+      await show(step(), range([]));
+      await act(async () => {});
+      expect(mocks.readRange).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Mark Draft agenda done" })).toBeNull();
+    });
   });
 
   it("shows a refused deletion inside its confirmation and keeps the goal", async () => {

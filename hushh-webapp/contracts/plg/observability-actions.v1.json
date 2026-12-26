@@ -51,7 +51,9 @@
       "connected",
       "disconnected",
       "chat_opened",
-      "booking_create"
+      "booking_create",
+      "focus_step_prompted",
+      "focus_step_completed"
     ],
     "one_career_action": [
       "resume_parse",
@@ -137,6 +139,6 @@
     "recommendation_viewed": [],
     "ria_activation_completed": []
   },
-  "sourceDigest": "5cadba997526074f468421361bda4bf82e65a9b6391f345a3556628b78cbab4c",
+  "sourceDigest": "82f17550dffe324cfaab23be14903c89a5c791f3f6a0ec58442d8e1c19563503",
   "version": 1
 }

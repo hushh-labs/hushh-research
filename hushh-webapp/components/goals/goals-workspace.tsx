@@ -27,7 +27,7 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePkmDomainChangeRevision } from "@/lib/pkm/use-pkm-domain-change-revision";
 import { GoalsPkmService, type GoalPlanInput } from "@/lib/services/goals-pkm-service";
-import { trackRouteReadinessCompleted } from "@/lib/observability/client";
+import { trackEvent, trackRouteReadinessCompleted } from "@/lib/observability/client";
 import { readGoalsPlanFromPodCustody } from "@/lib/services/pod-goals-plan-sync";
 import { TODO_LIST_PKM_DOMAIN, type TodoItem, type TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
@@ -35,6 +35,7 @@ import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vau
 import type { GoalTaskReview } from "@/lib/goals/goal-task-review";
 import { ManualGoalEditor } from "./manual-goal-editor";
 import { GoalSteps, goalProgress } from "./goal-steps";
+import { useEndedFocusSteps } from "./use-ended-focus-steps";
 import { GoalUnlockAction } from "./goal-unlock-action";
 import { Input } from "@/components/ui/input";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
@@ -413,7 +414,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   const goalRuns = useGoalScheduledRuns(credentials.userId,
     selected?.id ?? null);
   const tasks = useMemo(() => (workspace?.tasks ?? []).filter(task => task.status !== "deleted"), [workspace]);
-  const tasksById = new Map(tasks.map(task => [task.id, task]));
+  const tasksById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks]);
 
   function cancelDraft() {
     if (inFlight.current || pendingReadback.current) return;
@@ -687,6 +688,24 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     }, () => undefined);
   }
 
+  const selectedSteps = useMemo(() => selected?.status === "active"
+    ? selected.taskIds.flatMap(id => tasksById.get(id) ?? []) : [], [selected, tasksById]);
+  const endedFocus = useEndedFocusSteps(selectedSteps, !loadError);
+  const prompted = useRef(new Set<string>());
+  useEffect(() => {
+    for (const id of endedFocus) {
+      if (prompted.current.has(id)) continue;
+      prompted.current.add(id);
+      trackEvent("one_calendar_action", { route_id: "one_goals", action: "focus_step_prompted", result: "success" });
+    }
+  }, [endedFocus]);
+
+  async function confirmEndedStep(task: TodoItem) {
+    const saved = await changeStep(task);
+    trackEvent("one_calendar_action", { route_id: "one_goals", action: "focus_step_completed", result: saved ? "success" : "error" });
+    return saved;
+  }
+
   const tasksHref = goalTasksHref(selected?.id);
   const selectGoal = (goal: Goal) => { setError(null); setSelectedId(goal.id); };
   const changeStatusLabel = selected?.status === "active" ? "Mark complete" : "Reopen goal";
@@ -828,6 +847,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             ) : null}
           </SurfaceCard>
           <GoalSteps key={`${selected.id}:${selected.revision}`} goal={selected} tasks={tasksById} showSummary={false} saving={saving || loadError || readbackPending}
+            endedFocus={endedFocus} onConfirmEnded={confirmEndedStep}
             onToggle={task => changeStep(task)} onRename={(task, title) => changeStep(task, title)}
             onAdd={title => saveSteps(selected, selected.taskIds, [title])}
             onRemoveUnavailable={id => saveSteps(selected, selected.taskIds.filter(value => value !== id))} />

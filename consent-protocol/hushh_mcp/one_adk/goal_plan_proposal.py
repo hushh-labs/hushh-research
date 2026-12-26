@@ -211,50 +211,35 @@ def propose_goal_plan(
     mode: str = "",
     goal_kind: str = "",
 ) -> dict:
-    """Draft a goal when the person wants to plan or create one in Chat.
+    """Draft a requested Chat goal. Send only relevant fields.
 
-    Use a concise title, an observable outcome, and up to eight concrete task
-    steps. Supply a short category that reflects the person's goal, preferring
-    their wording when they provide one. Use General if no category fits.
-    Ground useful next actions in the outcome and relevant preferences or
-    constraints confirmed in the current conversation or through admitted
-    owner context. If a material decision is missing, use clarification when
-    enabled, with steps=[] if no tasks are settled. Otherwise ask in Chat.
-    Never turn the question into a generic task. Treat stale or
-    partial records as limited evidence. Include confirmed goal targets, and
-    keep raw balances, pay figures, and account details out of the draft unless
-    explicitly requested there. Never recommend specific lenders, rates,
-    securities, tax positions, or medical or legal actions.
+    Short title, observable outcome, short owner-worded category (fallback General).
+    Use confirmed targets, preferences and constraints from Chat or admitted context.
+    Treat stale or partial evidence cautiously. Omit balances, pay and account data
+    unless explicitly requested here. Never recommend specific lenders, rates,
+    securities, tax positions, medical or legal actions.
 
-    Offer one checklist by default. For distinct viable approaches to the same
-    goal and target date, pass them with an empty steps list. The standard
-    review accepts two approaches. Conversational planning accepts two to five.
-    Give each a short label, a trade-off, and one to eight concrete tasks.
-    Use this result for the choice so the person can choose in Chat.
+    Default: one checklist of up to eight short actions in steps. No stages for simple
+    tasks. For distinct viable paths to the same goal and date use steps=[] and
+    two approaches (two to five in conversational planning), each with short label,
+    trade-off and one to eight tasks. Use this result for in-Chat choice.
+    Missing material decision: ask in Chat or, when enabled, use clarification
+    with one question and two to five short standalone replies, never approaches.
+    Include the current draft, steps=[] if unsettled. Never turn questions into tasks.
 
-    Pass target_date as YYYY-MM-DD, or use target_after_count and
-    target_after_unit (days, weeks, months, or years) for an exact offset from
-    today. Use only one form. Leave a fuzzy or unspecified timeframe undated.
-    A missing trusted local date leaves the proposal undated. For a proposed
-    date earlier than the person's local today, use a future date they gave,
-    ask one focused question if timing materially matters, or leave it undated.
+    Use YYYY-MM-DD or exact target_after_count and target_after_unit from today
+    (days, weeks, months, years), never both. Omit fuzzy or absent dates and dates
+    without trusted local today. For past targets use a supplied future date,
+    ask once if material or omit.
 
-    Only for an explicit request to create or save a private goal now, set
-    direct_save=True and copy the owner's exact request into save_request.
-    Otherwise draft for review. A save request is pending until the unlocked
-    client verifies it. Never say it succeeded or offer Undo yourself. For
-    an explicit private Files scheduling request, offer its separate review
-    through propose_file_schedule.
+    Review unless explicitly asked to save/create a private goal now: then set
+    direct_save=True and copy the exact request into save_request. Pending unlocked
+    client verification. Never claim success or offer Undo. Explicit private Files
+    scheduling requires separate propose_file_schedule review.
 
-    When the runtime enables conversational goal planning, use clarification
-    for one question and two to five brief, self-contained possible replies.
-    Include the current draft even while a question is open. Do not combine
-    clarification and approaches.
-
-    Optional labels, left out when unsure: zone_id is the area of life (health,
-    career, money, learning, relationships, family, travel, home, creativity or
-    mind), never a time zone. mode is achieve, track, habit or project.
-    goal_kind is general, buying, place or project.
+    Omit uncertain labels. zone_id is health, career, money, learning, relationships,
+    family, travel, home, creativity or mind, never timezone. mode: achieve, track,
+    habit or project. goal_kind: general, buying, place or project.
     """
     # A label only sorts the goal. One the app does not know must not cost the owner the draft.
     zone_id = _known_label(zone_id, GOAL_ZONE_IDS)
@@ -552,29 +537,18 @@ def review_saved_goal_workspace(
     updates: SavedGoalEdits | None = None,
     tool_context: ToolContext | None = None,
 ) -> dict:
-    """In typed Chat only, open saved goals or tasks for the owner to review here.
+    """Open saved goals or tasks for owner review in typed Chat only.
 
-    When SAVED GOALS AND TASKS WORKSPACE is already present in this turn's context,
-    answer factual questions about saved goal titles, target_date values, outcomes,
-    and steps directly from that block (including inside compound requests combined
-    with Calendar, Mail, or Finance).
+    Answer titles, dates, outcomes and steps from SAVED GOALS AND TASKS WORKSPACE,
+    including compound Calendar, Mail or Finance questions. Otherwise use intent="view"
+    with title or phrase (empty lists all) and direct the owner to live details
+    on the selection card. workspace_requested requests only that card. No fields,
+    dates, read or change receipt. Never infer progress from drafts or "no target date saved"
+    from memory.md or this result.
 
-    Use intent="view" to find or list saved items and open the interactive review
-    card in Chat. Pass the owner's title or short phrase as query, or leave it
-    empty for the collection. The app loads the live records for the owner to
-    view or select. To complete a task, pass its full saved title when you know
-    it. This tool returns ONLY a client review request
-    (status="workspace_requested") and never returns saved goal fields or target
-    dates to the model. Never interpret workspace_requested or a missing date in
-    memory.md as "no target date saved": if saved goal metadata is not in
-    SAVED GOALS AND TASKS WORKSPACE, open the review card and tell the owner you
-    opened their saved goals workspace so they can check the live target date there.
-    Never infer progress from a draft or claim that a record was read or changed
-    from this result.
-
-    Use edit for goals and complete for goals or tasks. Include only requested
-    edits. To add steps, pass new titles together in updates.steps. Never recreate
-    a saved goal. Use YYYY-MM-DD for a date or an empty string to clear it.
+    Complete goals or tasks by full saved title when known. Edit goals only,
+    never recreate. Send requested fields only, new step titles together in
+    updates.steps and YYYY-MM-DD for dates (empty string clears).
     """
     if tool_context is None or tool_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return {"status": "invalid_proposal"}
