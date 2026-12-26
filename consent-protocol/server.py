@@ -9,6 +9,8 @@ import asyncio
 import logging
 import os
 import time
+from collections.abc import Awaitable, Callable
+from functools import wraps
 
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
@@ -57,6 +59,18 @@ def _environment() -> str:
 
 def _is_production() -> bool:
     return _environment() == "production"
+
+
+def _shared_worker(start: Callable[[], Awaitable[None]]) -> Callable[[], Awaitable[None]]:
+    """Leave shared queues and periodic writes to Live while the stage tag is warm."""
+
+    @wraps(start)
+    async def guarded() -> None:
+        if _is_production() and os.getenv("HUSHH_TRAFFIC_POSTURE") == "stage_dark":
+            return
+        await start()
+
+    return guarded
 
 
 def _require_database_on_startup() -> bool:
@@ -357,6 +371,7 @@ app.include_router(email_auth.router)
 
 
 @app.on_event("startup")
+@_shared_worker
 async def startup_independent_email_delivery():
     from hushh_mcp.services.email_auth.delivery import run_retention
 
@@ -1030,6 +1045,7 @@ async def startup_fabric_tables():
 
 
 @app.on_event("startup")
+@_shared_worker
 async def startup_market_insights_refresh():
     """Schedule market warming without holding the HTTP listener hostage."""
 
@@ -1043,6 +1059,7 @@ async def startup_market_insights_refresh():
 
 
 @app.on_event("startup")
+@_shared_worker
 async def startup_gmail_receipts_sync():
     """Start Gmail catch-up/watch renewal loop for configured runtimes."""
     if pod_mode():
@@ -1087,6 +1104,7 @@ async def shutdown_magic_discovery():
 
 
 @app.on_event("startup")
+@_shared_worker
 async def startup_magic_discovery_retention():
     from hushh_mcp.services.profile_research_jobs import profile_research_jobs
 
@@ -1143,6 +1161,7 @@ async def debug_consent_listener():
 
 
 @app.on_event("startup")
+@_shared_worker
 async def startup_consent_revocation_worker() -> None:
     """Start the background consent-expiry revocation sweep.
 
@@ -1196,6 +1215,7 @@ app.router.on_shutdown.insert(0, fleet_sweep_lock.release_held_turns)
 
 
 @app.on_event("startup")
+@_shared_worker
 async def startup_personal_agent_reconcile_worker() -> None:
     """Retry personal-agent provisions that stalled. Nothing did this before.
 
@@ -1612,6 +1632,7 @@ async def startup_personal_agent_reconcile_worker() -> None:
 
 
 @app.on_event("startup")
+@_shared_worker
 async def startup_pod_liveness_worker() -> None:
     """Observe whether pods are alive. Nothing did this before either.
 
@@ -1708,6 +1729,7 @@ async def startup_source_pod_retirement_worker() -> None:
 
 
 @app.on_event("startup")
+@_shared_worker
 async def startup_account_deletion_cleanup_worker() -> None:
     """Retry durable Firebase identity cleanup intents after account erasure."""
     if pod_mode():
@@ -1730,6 +1752,23 @@ async def startup_account_deletion_cleanup_worker() -> None:
 
 
 @app.on_event("startup")
+async def startup_push_workers() -> None:
+    from hushh_mcp.services.push_serving import requires_traffic, supervise
+
+    async def start() -> None:
+        await startup_feed_attention_push_worker()
+        await startup_circle_chat_push_worker()
+        await startup_direct_message_push_worker()
+        await startup_system_push_worker()
+
+    if not requires_traffic():
+        await start()
+    elif os.getenv("ONE_BACKGROUND_PUSH_DISABLED") == "false":
+        _track_startup_background_task(
+            asyncio.create_task(supervise(start), name="push-serving-observer")
+        )
+
+
 async def startup_feed_attention_push_worker() -> None:
     """Generic, capped pushes for notable feed rows. Off unless explicitly enabled."""
     try:
@@ -1756,7 +1795,6 @@ async def startup_feed_attention_push_worker() -> None:
         )
 
 
-@app.on_event("startup")
 async def startup_circle_chat_push_worker() -> None:
     from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
 
@@ -1770,7 +1808,6 @@ async def startup_circle_chat_push_worker() -> None:
     )
 
 
-@app.on_event("startup")
 async def startup_direct_message_push_worker() -> None:
     from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
 
@@ -1784,7 +1821,6 @@ async def startup_direct_message_push_worker() -> None:
     )
 
 
-@app.on_event("startup")
 async def startup_system_push_worker() -> None:
     from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
 
@@ -1799,6 +1835,7 @@ async def startup_system_push_worker() -> None:
 
 
 @app.on_event("startup")
+@_shared_worker
 async def startup_scheduled_mail_drain_worker() -> None:
     from hushh_mcp.services.gmail_scheduled_drain import start_scheduled_mail_drain_loop
 

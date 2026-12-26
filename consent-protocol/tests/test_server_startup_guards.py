@@ -476,3 +476,57 @@ def test_production_hides_api_docs_and_attaches_owasp_security_headers(
     dev_docs = client.get("/docs")
     assert dev_docs.status_code == 200
     assert dev_docs.headers.get("content-security-policy") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("environment", "posture", "starts"),
+    [
+        ("production", "stage_dark", False),
+        ("production", "live", True),
+        ("uat", "live", True),
+        ("development", "", True),
+    ],
+)
+async def test_shared_cleanup_startup_follows_the_revision(
+    monkeypatch, environment, posture, starts
+):
+    from hushh_mcp.services import account_deletion_lifecycle_service as cleanup
+
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", posture)
+    monkeypatch.setattr(server, "pod_mode", lambda: False)
+    started = []
+    monkeypatch.setattr(cleanup, "start_account_deletion_cleanup_loop", lambda: started.append(1))
+    monkeypatch.setattr(server, "_track_startup_background_task", lambda task: None)
+    assert server.startup_account_deletion_cleanup_worker in server.app.router.on_startup
+    await server.startup_account_deletion_cleanup_worker()
+    assert started == ([1] if starts else [])
+
+
+@pytest.mark.asyncio
+async def test_dark_startup_skips_shared_workers_but_still_checks_schema(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", "stage_dark")
+    monkeypatch.setattr(server, "pod_mode", lambda: False)
+    for worker in (
+        server.startup_independent_email_delivery,
+        server.startup_market_insights_refresh,
+        server.startup_gmail_receipts_sync,
+        server.startup_magic_discovery_retention,
+        server.startup_consent_revocation_worker,
+        server.startup_personal_agent_reconcile_worker,
+        server.startup_pod_liveness_worker,
+        server.startup_scheduled_mail_drain_worker,
+    ):
+        assert worker in server.app.router.on_startup
+        assert hasattr(worker, "__wrapped__")
+        await worker()
+
+    async def offline():
+        raise ConnectionRefusedError("db offline")
+
+    monkeypatch.setattr("db.connection.get_pool", offline)
+    monkeypatch.setenv("REQUIRE_DATABASE_ON_STARTUP", "true")
+    with pytest.raises(ConnectionRefusedError, match="db offline"):
+        await server.startup_required_schema_guard()

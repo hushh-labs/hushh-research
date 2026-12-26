@@ -155,6 +155,7 @@ done
 if [[ "${_DEPLOY_ENV}" == "dev" ]]; then
   _STRIPE_CONNECT_SECRET_KEY_SECRET="${_STRIPE_CONNECT_SECRET_KEY_SECRET:-STRIPE_CONNECT_SECRET_KEY}"
   _STRIPE_CONNECT_TEST_WEBHOOK_SECRET_SECRET="${_STRIPE_CONNECT_TEST_WEBHOOK_SECRET_SECRET:-STRIPE_CONNECT_TEST_WEBHOOK_SECRET}"
+  _STRIPE_MODE="${_STRIPE_MODE:-test}"
   _STRIPE_CONNECT_MODE="${_STRIPE_CONNECT_MODE:-test}"
 fi
 case "${_PKM_ANSWER_REQUESTS_ENABLED:-}" in
@@ -209,13 +210,24 @@ secrets="APP_SIGNING_KEY=$(commerce_secret_name "${_APP_SIGNING_KEY_SECRET}"):la
 if [[ -n "${_PLAID_CLIENT_ID_SECRET}" ]]; then
   secrets="${secrets},PLAID_CLIENT_ID=$(commerce_secret_name "${_PLAID_CLIENT_ID_SECRET}"):latest"
 fi
-if [[ -n "${_PLAID_SECRET_SECRET}" ]]; then
-  secrets="${secrets},PLAID_SECRET=$(commerce_secret_name "${_PLAID_SECRET_SECRET}"):latest"
-fi
-if [[ -z "${commerce_preview_prefix:-}" ]]; then
-  append_optional_secret PLAID_SANDBOX_SECRET PLAID_SANDBOX_SECRET
-  append_optional_secret PLAID_PRODUCTION_SECRET PLAID_PRODUCTION_SECRET
-fi
+# Bind by deploy identity, even when an older submitter requests PLAID_SECRET.
+# The shared Dev/UAT lanes must have their own dedicated sandbox credential.
+case "${_DEPLOY_ENV}:${PROJECT_ID}" in
+  dev:hushh-pda-dev|uat:hushh-pda-uat)
+    if [[ -n "${_PLAID_SECRET_SECRET}" && -z "${commerce_preview_prefix:-}" ]]; then
+      secrets="${secrets},PLAID_SANDBOX_SECRET=PLAID_SANDBOX_SECRET:latest"
+    else
+      append_optional_secret PLAID_SANDBOX_SECRET PLAID_SANDBOX_SECRET
+    fi
+    ;;
+  production:hushh-pda)
+    if [[ -n "${_PLAID_SECRET_SECRET}" ]]; then
+      secrets="${secrets},PLAID_SECRET=$(commerce_secret_name "${_PLAID_SECRET_SECRET}"):latest"
+    fi
+    append_optional_secret PLAID_SANDBOX_SECRET PLAID_SANDBOX_SECRET
+    append_optional_secret PLAID_PRODUCTION_SECRET PLAID_PRODUCTION_SECRET
+    ;;
+esac
 if [[ -n "${_PLAID_ACCESS_TOKEN_KEY_SECRET}" ]]; then
   secrets="${secrets},PLAID_ACCESS_TOKEN_KEY=$(commerce_secret_name "${_PLAID_ACCESS_TOKEN_KEY_SECRET}"):latest"
 fi
@@ -254,7 +266,9 @@ for s in $(echo "${_CURATED_CONNECTOR_SECRETS}" | tr '+' ' '); do
   if [[ ! "$s" =~ ^[A-Z][A-Z0-9_]{1,127}$ ]]; then
     echo "Invalid curated connector secret name." >&2; exit 1
   fi
-  append_optional_secret "$s" "$s"
+  if [[ "${_DEPLOY_ENV}" != uat ]]; then
+    append_optional_secret "$s" "$s"
+  fi
 done
 append_optional_secret "${_GOOGLE_DRIVE_PICKER_API_KEY_SECRET}" "GOOGLE_DRIVE_PICKER_API_KEY"
 append_optional_secret "${_EXTERNAL_CONNECTOR_CREDENTIAL_KEY_SECRET}" "EXTERNAL_CONNECTOR_CREDENTIAL_KEY"
@@ -262,13 +276,17 @@ append_optional_secret "${_DRIVE_DOCUMENT_KEY_V1_SECRET}" "DRIVE_DOCUMENT_KEY_V1
 append_optional_secret "${_DRIVE_SHARING_KEY_V1_SECRET}" "DRIVE_SHARING_KEY_V1"
 # UAT gates ride in the deployed commit (Cloud Build has no spare substitution); enabled needs the sealing key.
 calendar_followups_gate="" calendar_followup_drain_gate=""
-if [[ "${_DEPLOY_ENV}" == "uat" && "$PROJECT_ID" == "hushh-pda-uat" && -f deploy/uat-surface-gates.txt ]]; then
+# Production has no approved follow-up scheduler. Dark and live both stay off.
+if [[ "${_DEPLOY_ENV}" == "production" && "$PROJECT_ID" == "hushh-pda" ]]; then
+  calendar_followups_gate="false"
+  calendar_followup_drain_gate="false"
+elif [[ "${_DEPLOY_ENV}" == "uat" && "$PROJECT_ID" == "hushh-pda-uat" && -f deploy/uat-surface-gates.txt ]]; then
   gates="$(python3 deploy/calendar/verify_followup_release.py read-gates deploy/uat-surface-gates.txt --project "$PROJECT_ID")" || exit 1
   read -r calendar_followups_gate calendar_followup_drain_gate <<< "${gates}"
 fi
 [[ "${calendar_followups_gate}" != "true" ]] || secrets="${secrets},CALENDAR_EMAIL_FOLLOWUP_KEY=CALENDAR_EMAIL_FOLLOWUP_KEY:latest"
 # Omnichannel proactive push gates ride in the deployed commit (Cloud Build has no spare substitution, #11810).
-# Keep proactive and background push strictly Dev-only and hard-blocked on dark-stage revisions.
+# A standard production primary also requires observed serving traffic at runtime.
 one_proactive_push_enabled="" one_proactive_daily_slots="" one_proactive_min_spacing_minutes=""
 one_proactive_collapse_tray="" one_proactive_quiet_hours="" one_feed_attention_push_enabled=""
 hushh_schedule_run_notifications_enabled="" one_background_push_disabled=""
@@ -277,11 +295,20 @@ if [[ "${_DEPLOY_ENV}" =~ ^(dev|uat|production)$ && -z "${commerce_preview_prefi
   proactive_push_gates="$(python3 deploy/notifications/read_proactive_push_gates.py deploy/notifications/proactive-push-gates.json --env "${_DEPLOY_ENV}")" || exit 1
   read -r one_proactive_push_enabled one_proactive_daily_slots one_proactive_min_spacing_minutes one_proactive_collapse_tray one_proactive_quiet_hours one_feed_attention_push_enabled hushh_schedule_run_notifications_enabled <<< "${proactive_push_gates}"
 fi
-if [[ -n "${_DARK_EDGE_ROUTE:-}" || "${_CLOUD_RUN_TAG:-}" == *dark* || ( "${_CLOUD_RUN_NO_TRAFFIC:-false}" == "true" && "${_DEPLOY_ENV}" == "production" ) ]]; then
+# No-traffic is a deployment step, not a durable notification policy.
+# Cloud Build supplies the backend dark route in _IMAGE_SETTINGS. The
+# frontend-only posture substitution is not an input to the Hub deployer.
+if [[ -n "${_DARK_EDGE_ROUTE:-}" || "${_CLOUD_RUN_TAG:-}" == *dark* ||
+      "${_CLOUD_RUN_TAG:-}" == stage || "${HUSHH_TRAFFIC_POSTURE:-live}" != live ||
+      "${_PHONE_DEPLOY_PHASE:-standard}" != standard || "${_CLOUD_RUN_TAG:-}" == *rollback* ||
+      ( "$_DEPLOY_ENV" == production && ( "${_DEPLOY_SOURCE:-}" != deploy-production ||
+        -z "${proactive_push_gates:-}" || "${_CLOUD_RUN_TAG:-}" != "account-deletion-${_GITHUB_RUN_ID:-}" ) ) ]]; then
   one_background_push_disabled="true"
   one_proactive_push_enabled="false"
   one_feed_attention_push_enabled="false"
   hushh_schedule_run_notifications_enabled="false"
+elif [[ "$_DEPLOY_ENV" == production ]]; then
+  one_background_push_disabled="false"
 fi
 # BEGIN DEV OMNICHANNEL PUSH SCHEDULER AUDIENCE
 if [[ "${_DEPLOY_ENV}" == "dev" && -z "${commerce_preview_prefix:-}" && -z "${one_background_push_disabled}" ]]; then
@@ -309,9 +336,9 @@ if [[ "${_DEPLOY_ENV}" == "uat" && "$PROJECT_ID" == "hushh-pda-uat" &&
     echo "One UAT adoption requires three positive Secret Manager version numbers." >&2
     exit 1
   fi
-  secrets="${secrets},ONE_METRICS_UAT_ADOPTION_SECRET=ONE_METRICS_UAT_ADOPTION_SECRET:${BASH_REMATCH[1]}"
-  secrets="${secrets},ONE_METRICS_UAT_ADOPTION_BINDING_JSON=ONE_METRICS_UAT_ADOPTION_BINDING_JSON:${BASH_REMATCH[2]}"
-  secrets="${secrets},ONE_METRICS_UAT_REPORTING_POLICY_JSON=ONE_METRICS_UAT_REPORTING_POLICY_JSON:${BASH_REMATCH[3]}"
+  secrets="${secrets},ONE_METRICS_ADOPTION_SECRET=ONE_METRICS_UAT_ADOPTION_SECRET:${BASH_REMATCH[1]}"
+  secrets="${secrets},ONE_METRICS_ADOPTION_BINDING_JSON=ONE_METRICS_UAT_ADOPTION_BINDING_JSON:${BASH_REMATCH[2]}"
+  secrets="${secrets},ONE_METRICS_REPORTING_POLICY_JSON=ONE_METRICS_UAT_REPORTING_POLICY_JSON:${BASH_REMATCH[3]}"
   metrics_uat_adoption="true"
 fi
 # Production reuses the canonical PLG population policy and pins its own signing and binding.
@@ -368,18 +395,30 @@ append_optional_secret NWS_NEARBY_V4_API_KEY NWS_NEARBY_V4_API_KEY
 append_optional_secret NWS_NEARBY_V4_ACTOR_HMAC_KEY NWS_NEARBY_V4_ACTOR_HMAC_KEY
 append_optional_secret OMNIGATEWAY_CLIENT_ID OMNIGATEWAY_CLIENT_ID
 append_optional_secret OMNIGATEWAY_CLIENT_SECRET OMNIGATEWAY_CLIENT_SECRET
-append_optional_secret OMNIGATEWAY_EXT_CRM_CLIENT_ID OMNIGATEWAY_EXT_CRM_CLIENT_ID
-append_optional_secret OMNIGATEWAY_EXT_CRM_CLIENT_SECRET OMNIGATEWAY_EXT_CRM_CLIENT_SECRET
+if [[ ! "${_DEPLOY_ENV}" =~ ^(dev|uat|production)$ ]]; then
+  append_optional_secret OMNIGATEWAY_EXT_CRM_CLIENT_ID OMNIGATEWAY_EXT_CRM_CLIENT_ID
+  append_optional_secret OMNIGATEWAY_EXT_CRM_CLIENT_SECRET OMNIGATEWAY_EXT_CRM_CLIENT_SECRET
+fi
 append_optional_secret "${_HUSHH_DEVELOPER_TOKEN_SECRET}" "HUSHH_DEVELOPER_TOKEN"
 append_optional_secret "${_DIRECT_MESSAGE_ENCRYPTION_KEY_V1_SECRET}" "DIRECT_MESSAGE_ENCRYPTION_KEY_V1"
 append_optional_secret "${_HUSHH_TECH_LAUNCH_PEPPER_SECRET}" "HUSSH_TECH_LAUNCH_PEPPER"
 append_optional_secret "${_RATE_LIMIT_STORAGE_URI_SECRET}" "RATE_LIMIT_STORAGE_URI"
-append_optional_secret "${_HUSHH_UAT_PHONE_TEST_NUMBERS_SECRET}" "HUSHH_UAT_PHONE_TEST_NUMBERS"
-append_optional_secret "${_HUSHH_UAT_PHONE_TEST_CODE_SECRET}" "HUSHH_UAT_PHONE_TEST_CODE"
-append_optional_secret "${_HUSHH_UAT_PHONE_TEST_CHALLENGE_SECRET_SECRET}" "HUSHH_UAT_PHONE_TEST_CHALLENGE_SECRET"
-append_optional_secret "${_HUSHH_PROD_PHONE_TEST_NUMBERS_SECRET}" "HUSHH_PROD_PHONE_TEST_NUMBERS"
-append_optional_secret "${_HUSHH_PROD_PHONE_TEST_CODE_SECRET}" "HUSHH_PROD_PHONE_TEST_CODE"
-append_optional_secret "${_HUSHH_PROD_PHONE_TEST_CHALLENGE_SECRET_SECRET}" "HUSHH_PROD_PHONE_TEST_CHALLENGE_SECRET"
+# Both production postures and the fallback submitter share the same window.
+if [[ "${_DEPLOY_ENV}:${PROJECT_ID}" == uat:hushh-pda-uat ]]; then
+  append_optional_secret "${_HUSHH_UAT_PHONE_TEST_NUMBERS_SECRET}" "HUSHH_UAT_PHONE_TEST_NUMBERS"
+  append_optional_secret "${_HUSHH_UAT_PHONE_TEST_CODE_SECRET}" "HUSHH_UAT_PHONE_TEST_CODE"
+  append_optional_secret "${_HUSHH_UAT_PHONE_TEST_CHALLENGE_SECRET_SECRET}" "HUSHH_UAT_PHONE_TEST_CHALLENGE_SECRET"
+fi
+if [[ "${_DEPLOY_ENV}:${PROJECT_ID}" == production:hushh-pda &&
+      "${_HUSHH_PROD_PHONE_TEST_ENABLED}" == true &&
+      -f deploy/production-phone-test-window.txt &&
+      "$(<deploy/production-phone-test-window.txt)" == open ]]; then
+  append_optional_secret "${_HUSHH_PROD_PHONE_TEST_NUMBERS_SECRET}" "HUSHH_PROD_PHONE_TEST_NUMBERS"
+  append_optional_secret "${_HUSHH_PROD_PHONE_TEST_CODE_SECRET}" "HUSHH_PROD_PHONE_TEST_CODE"
+  append_optional_secret "${_HUSHH_PROD_PHONE_TEST_CHALLENGE_SECRET_SECRET}" "HUSHH_PROD_PHONE_TEST_CHALLENGE_SECRET"
+else
+  _HUSHH_PROD_PHONE_TEST_ENABLED=false
+fi
 append_optional_secret "HUSHH_REVIEWER_ONBOARDING_ALLOWLIST_JSON" "HUSHH_REVIEWER_ONBOARDING_ALLOWLIST_JSON"
 append_optional_secret "${_REVIEWER_UID_SECRET}" "REVIEWER_UID"
 append_optional_secret "${_REVIEWER_VAULT_PASSPHRASE_SECRET}" "REVIEWER_VAULT_PASSPHRASE"
@@ -528,11 +567,9 @@ env_vars=(
   "RIA_ONBOARDING_PROVIDER_TIMEOUT_SECONDS=${_RIA_ONBOARDING_PROVIDER_TIMEOUT_SECONDS}"
 )
 if [[ "${_DEPLOY_ENV}" == "uat" ]]; then
-  # Validate the packaged config before any deployment mutation. Readiness still
-  # qualifies the candidate; these two values pin the same file-owned default.
+  # Preserve the image default as revision evidence for cross-release recovery.
   python3 scripts/ops/managed_ai_config.py --environment uat --format validate >/dev/null
   managed_provider="$(python3 scripts/ops/managed_ai_config.py --environment uat --format provider)"
-  env_vars+=("HUSHH_UAT_MANAGED_TEXT_PROVIDER=${managed_provider}" "HUSHH_UAT_MANAGED_AI_PROVIDER=${managed_provider}")
 fi
 configure_backend_process_bounds
 env_vars+=("WEB_CONCURRENCY=${worker_count}")
@@ -566,6 +603,18 @@ append_optional_env "DRIVE_WORK_DRAIN_SCHEDULER_PROJECT_ID" "${_DRIVE_WORK_DRAIN
 append_optional_env "DRIVE_WORK_DRAIN_SCHEDULER_SERVICE_ACCOUNT_EMAIL" "${_DRIVE_WORK_DRAIN_SCHEDULER_SERVICE_ACCOUNT_EMAIL}"
 append_optional_env "DRIVE_WORK_DRAIN_SCHEDULER_AUDIENCE" "${_DRIVE_WORK_DRAIN_SCHEDULER_AUDIENCE}"
 append_optional_env "DRIVE_REQUEST_PAYMENTS_ENABLED" "${_DRIVE_REQUEST_PAYMENTS_ENABLED}"
+if [[ "${_DEPLOY_ENV}" == dev || "${PROJECT_ID}" == hushh-pda-dev ]]; then
+  append_optional_env "PLAID_ENV" sandbox
+  if [[ -n "${_ONE_EMAIL_PUBSUB_TOPIC}" ]]; then
+    [[ "${_ONE_EMAIL_PUBSUB_TOPIC}" == projects/hushh-pda-dev/topics/one-email-kyc-dev ]] || {
+      echo "Dev requires the dedicated Dev email topic." >&2
+      exit 1
+    }
+    _ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL="one-email-pubsub-push@hushh-pda-dev.iam.gserviceaccount.com"
+  fi
+elif [[ "${_DEPLOY_ENV}" == uat ]]; then
+  append_optional_env "PLAID_ENV" sandbox
+fi
 append_optional_env "ONE_EMAIL_PUBSUB_TOPIC" "${_ONE_EMAIL_PUBSUB_TOPIC}"
 append_optional_env "ONE_EMAIL_WEBHOOK_AUDIENCE" "${_ONE_EMAIL_WEBHOOK_AUDIENCE}"
 append_optional_env "ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL" "${_ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL}"
@@ -580,10 +629,16 @@ append_optional_env "ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED" "${_ONE_EMAIL_KYC_S
 append_optional_env "ONE_WALLET_CARD_ENABLED" "${_ONE_WALLET_CARD_ENABLED}"
 append_optional_env "WALLET_CARD_ACCESS_ENABLED" "${_WALLET_CARD_ACCESS_ENABLED}"
 append_optional_env "WALLET_PASS_PROVIDER" "${_WALLET_PASS_PROVIDER}"
-append_optional_env "APP_REVIEW_MODE" "${_APP_REVIEW_MODE}"
+# Never propagate the local reviewer overlay to a hosted revision.
 append_optional_env "AUTH_PHONE_RECOVERY_ENABLED" "${_AUTH_PHONE_RECOVERY_ENABLED}"
 append_optional_env "ACCOUNT_GENERATION_ADMISSION_ENABLED" "${_ACCOUNT_GENERATION_ADMISSION_ENABLED}"
 append_optional_env "ONE_MAIN_CHAT_LOCATION_ENABLED" "${_ONE_MAIN_CHAT_LOCATION_ENABLED}"
+# Omit redundant defaults while preserving explicit emergency shutdowns.
+if [[ "$one_mail_enabled" == true ]]; then one_mail_enabled=""; fi
+if [[ "$one_calendar_enabled" == true ]]; then one_calendar_enabled=""; fi
+if [[ "$_DEPLOY_ENV" == production && "$_ONE_LIFECYCLE_REMINDERS_ENABLED" == false ]]; then
+  _ONE_LIFECYCLE_REMINDERS_ENABLED=""
+fi
 append_optional_env "ONE_MAIL_ENABLED" "${one_mail_enabled}"
 append_optional_env "ONE_CALENDAR_ENABLED" "${one_calendar_enabled}"
 append_optional_env "ONE_LIFECYCLE_REMINDERS_ENABLED" "${_ONE_LIFECYCLE_REMINDERS_ENABLED}"
@@ -606,10 +661,9 @@ append_optional_env "ONE_VOICE_LIVE_ENABLED" "${_ONE_VOICE_LIVE_ENABLED:-}"
 append_optional_env "ONE_VOICE_CALENDAR_NARRATION_ENABLED" "${_ONE_VOICE_CALENDAR_NARRATION_ENABLED:-false}"
 append_optional_env "CALENDAR_EMAIL_FOLLOWUPS" "${calendar_followups_gate}"
 append_optional_env "CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED" "${calendar_followup_drain_gate}"
-append_optional_env "ONE_METRICS_UAT_ADOPTION_ENABLED" "${metrics_uat_adoption}"
+append_optional_env "ONE_METRICS_ADOPTION_ENABLED" "${metrics_uat_adoption:-${metrics_prod_adoption}}"
 append_optional_env "ONE_PLG_ACTIVITY_SURFACE_ADVERTISE" "${metrics_uat_adoption}"
 append_optional_env "ONE_METRICS_FEATURE_SURFACE_EXPORT" "${metrics_uat_adoption}"
-append_optional_env "ONE_METRICS_ADOPTION_ENABLED" "${metrics_prod_adoption}"
 append_optional_env "ONE_PLG_ACTIVITY_ENABLED" "${metrics_prod_adoption}"
 append_optional_env "ONE_PLG_ACTIVITY_ALL_REGISTERED" "${metrics_prod_adoption}"
 append_optional_env "VERTEX_LIVE_MODEL_ID" "${_VERTEX_LIVE_MODEL_ID:-}"
@@ -618,11 +672,24 @@ append_optional_env "PUPPY_INFERENCE_RELAY_URL" "${_PUPPY_INFERENCE_RELAY_URL}"
 append_optional_env "PUPPY_INFERENCE_MODEL" "${_PUPPY_INFERENCE_MODEL}"
 append_optional_env "PUPPY_INFERENCE_TIMEOUT_SECONDS" "${_PUPPY_INFERENCE_TIMEOUT_SECONDS}"
 append_optional_env "HUSHH_PROD_PHONE_TEST_ENABLED" "${_HUSHH_PROD_PHONE_TEST_ENABLED}"
+if [[ "$_KAI_ANALYZE_DURABLE_RUN_STORE" == true ]]; then _KAI_ANALYZE_DURABLE_RUN_STORE=""; fi
+# Drop the paired off values only when neither can mask an explicit opt-in.
+if [[ "$_DEPLOY_ENV" != dev && "$_CONSENT_WEB_FALLBACK_ENABLED" == false && "$_CONSENT_SSE_ENABLED" == false ]]; then
+  _CONSENT_WEB_FALLBACK_ENABLED=""
+  _CONSENT_SSE_ENABLED=""
+fi
 append_optional_env "KAI_ANALYZE_DURABLE_RUN_STORE" "${_KAI_ANALYZE_DURABLE_RUN_STORE}"
 append_optional_env "CONSENT_WEB_FALLBACK_ENABLED" "${_CONSENT_WEB_FALLBACK_ENABLED}"
 append_optional_env "CONSENT_SSE_ENABLED" "${_CONSENT_SSE_ENABLED}"
 # Source from the same reviewed application archive; errors remain blocking.
-source deploy/sso/bind_workos.sh
+# Default-off SSO must not mount client credentials. The cold and
+# restoration readers still require an explicit off marker.
+if [[ "${_DEPLOY_ENV}" != uat && "${_WORKOS_CONFIG:-}" == true\|* ]]; then
+  source deploy/sso/bind_workos.sh
+elif [[ "${_DEPLOY_ENV}" == production && ( "${_PHONE_DEPLOY_PHASE:-}" == cold ||
+        "${_AUTH_PHONE_RECOVERY_ENABLED:-}" == false ) ]]; then
+  append_optional_env "WORKOS_SSO_ENABLED" "false"
+fi
 
 # Slim pod image reference, dev only. The pod build step resolves the pushed tag
 # to a digest and writes it to the shared workspace. The deploy step consumes that
@@ -1044,6 +1111,8 @@ fi
 # projects stay byte-identical by construction, and HUSHH_DEV_SIMULATION_ENABLED
 # stays unset.
 if [[ "${_DEPLOY_ENV}" == "uat" && "${PROJECT_ID}" == "hushh-pda-uat" && -z "${commerce_preview_prefix:-}" ]]; then
+  # No signed audit key pair is bound on UAT. Preserve the runtime default explicitly.
+  consent_audit_chain="false"
   _uat_ace_edge_json="$(gcloud run services describe "sandbox-edge-gateway" \
     --project="$PROJECT_ID" --region="${_REGION}" --format=json 2>/dev/null || true)"
   _uat_ace_edge_url="$(printf '%s' "${_uat_ace_edge_json}" | python3 -c 'import json,sys
@@ -1162,15 +1231,17 @@ sys.exit(0 if required.issubset(names) else 1)
     live_hub_url="$(gcloud run services describe "${_BACKEND_SERVICE}" \
       --region="${_REGION}" --format='value(status.url)' 2>/dev/null || true)"
     hub_url="${live_hub_url}"
-    if [[ -n "${live_hub_url}" ]]; then
+    if [[ -n "${live_hub_url}" && ( -n "${_DARK_EDGE_ROUTE:-}" ||
+          ( "${_CLOUD_RUN_NO_TRAFFIC:-false}" == true && "${_CLOUD_RUN_TAG:-}" == stage ) ) ]]; then
       stage_hub_url="https://stage---${live_hub_url#https://}"
       stage_hub_storage_prefix_base_url="${stage_hub_url}/api/one/pod/storage-gateway"
     fi
     if [[ "${_CLOUD_RUN_NO_TRAFFIC:-false}" == "true" && "${_CLOUD_RUN_TAG:-}" == "stage" && -n "${hub_url}" ]]; then
-      hub_url="https://stage---${hub_url#https://}"
+      hub_url="${stage_hub_url}"
+      append_optional_env "HUSSH_STAGE_HUB_BASE_URL" "${stage_hub_url}"
+      append_optional_env "HUSSH_STAGE_HUB_STORAGE_PREFIX_BASE_URL" "${stage_hub_storage_prefix_base_url}"
     fi
     append_optional_env "HUSSH_HUB_BASE_URL" "${hub_url}"
-    append_optional_env "HUSSH_STAGE_HUB_BASE_URL" "${stage_hub_url}"
     append_optional_env "POD_HUB_IDENTITY_AUTH_ENABLED" "true"
     personal_agent_enabled="true"
     personal_agent_backend="gcp"
@@ -1265,52 +1336,36 @@ append_optional_env "HUSSH_POD_FILES_ENABLED" "${pod_files_enabled}"
 append_optional_env "HUSSH_AGENT_SANDBOX_CUTOVER_ENABLED" "${agent_sandbox_cutover_enabled}"
 case "${_DEPLOY_ENV}:${_PUPPY_ONE_ENABLED:-}" in
   dev:0) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "0" ;;
+  dev:1|dev:) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "1" ;;
   uat:1|production:1) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "${_DEPLOY_ENV}" ;;
   uat:*|production:*) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "0" ;;
 esac
 # BEGIN HUB CUSTODY CLOUD KMS
-# Which backend wraps NEW managed-sandbox pod keys. Unwrap always follows each stored
-# envelope's own tag, so flipping this never strands an existing key. Environment-scoped
-# in git (same shape as DEFAULT_SANDBOX_MEMORY in reconcile-sandbox-cluster.sh): every
-# lane stays OFF (hub_aead) until its key exists and the runbook in
-# docs/operations/hosting/hub-custody-cloud-kms.md has granted the hub runtime identity. Flip one
-# lane at a time by changing its default below in a reviewed PR.
-#
-# The key NAME is bound whenever the key exists, independent of the backend, so turning
-# a lane back to hub_aead can never make envelopes already wrapped under Cloud KMS
-# unreadable.
+# All shared Hubs bind the key for reads. The envelope selects its own decoder.
+# Phase 1 (26.12.12): keep production and dark writes readable by 00461-cat.
+# Switch writes only once every eligible rollback also has KMS read access.
 hub_custody_kms_backend=""
 hub_custody_kms_key=""
 if [[ -z "${commerce_preview_prefix:-}" ]]; then
   case "${_DEPLOY_ENV}:${PROJECT_ID}" in
-    dev:hushh-pda-dev) hub_custody_kms_backend="gcp_kms" ;;
-    uat:hushh-pda-uat) hub_custody_kms_backend="" ;;
-    production:hushh-pda) hub_custody_kms_backend="" ;;
-    *) hub_custody_kms_backend="none" ;;
+    dev:hushh-pda-dev|uat:hushh-pda-uat|production:hushh-pda)
+      hub_custody_kms_key="projects/${PROJECT_ID}/locations/us-central1/keyRings/hussh-hub-custody/cryptoKeys/pod-dek-wrap"
+      if ! gcloud kms keys describe "${hub_custody_kms_key}" --project="$PROJECT_ID" >/dev/null 2>&1; then
+        echo "Hub custody KMS: key pod-dek-wrap is missing or unreadable on ${_DEPLOY_ENV}; refusing to deploy." >&2
+        exit 1
+      fi
+      if [[ "${_DEPLOY_ENV}" == production ]]; then
+        hub_custody_kms_backend="hub_aead"
+      else
+        hub_custody_kms_backend="gcp_kms"
+      fi
+      ;;
   esac
-  if [[ "${hub_custody_kms_backend}" != "none" ]]; then
-    _hub_custody_kms_candidate="projects/${PROJECT_ID}/locations/us-central1/keyRings/hussh-hub-custody/cryptoKeys/pod-dek-wrap"
-    if gcloud kms keys describe "${_hub_custody_kms_candidate}" --project="$PROJECT_ID" >/dev/null 2>&1; then
-      hub_custody_kms_key="${_hub_custody_kms_candidate}"
-    fi
-  fi
-  if [[ "${hub_custody_kms_backend}" == "none" ]]; then
-    hub_custody_kms_backend=""
-  fi
-fi
-if [[ "${hub_custody_kms_backend}" == "gcp_kms" && -z "${hub_custody_kms_key}" ]]; then
-  # Fail closed before creating a revision: it would refuse to start anyway.
-  echo "Hub custody KMS: key pod-dek-wrap is missing or unreadable on ${_DEPLOY_ENV}; refusing to deploy with gcp_kms." >&2
-  exit 1
-elif [[ -n "${hub_custody_kms_backend}" && "${hub_custody_kms_backend}" != "gcp_kms" ]]; then
-  echo "Hub custody KMS: unsupported backend '${hub_custody_kms_backend}' on ${_DEPLOY_ENV}." >&2
-  exit 1
 fi
 append_optional_env "HUSSH_HUB_CUSTODY_KMS_BACKEND" "${hub_custody_kms_backend}"
 append_optional_env "HUSSH_HUB_GCP_KMS_KEY" "${hub_custody_kms_key}"
 # END HUB CUSTODY CLOUD KMS
 append_optional_env "HUSSH_HUB_STORAGE_PREFIX_BASE_URL" "${hub_storage_prefix_base_url}"
-append_optional_env "HUSSH_STAGE_HUB_STORAGE_PREFIX_BASE_URL" "${stage_hub_storage_prefix_base_url}"
 append_optional_env "HUSSH_HUB_STORAGE_TOKEN_PROVIDER" "${hub_storage_token_provider}"
 append_optional_env "HUSSH_POD_STORAGE_GATEWAY_GCS_BUCKET" "${pod_storage_gateway_gcs_bucket}"
 append_optional_env "HUSSH_SANDBOX_EDGE_PUBLIC_URL" "${sandbox_edge_public_url}"
@@ -1427,9 +1482,19 @@ if [[ -n "$_DARK_EDGE_ROUTE" ]]; then
   dark_vars=()
   for entry in "${env_vars[@]}"; do
     case "$entry" in
-      HUSHH_TRAFFIC_POSTURE=*) entry="HUSHH_TRAFFIC_POSTURE=stage_dark" ;;
-      HUSSH_HUB_BASE_URL=*) entry="HUSSH_HUB_BASE_URL=$stage_hub_url" ;;
-      HUSSH_HUB_STORAGE_PREFIX_BASE_URL=*) entry="HUSSH_HUB_STORAGE_PREFIX_BASE_URL=$stage_hub_storage_prefix_base_url" ;;
+      HUSHH_TRAFFIC_POSTURE=*)
+        # Override drains otherwise inherited via BACKEND_RUNTIME_CONFIG_JSON.
+        dark_vars+=("REFERRAL_SCORING_DRAIN_ENABLED=false" "MAIL_SCHEDULED_DRAIN_ENABLED=false")
+        entry="HUSHH_TRAFFIC_POSTURE=stage_dark" ;;
+      # Paid Answer workers also admit work via the payments flag alone.
+      DRIVE_WORK_DRAIN_ENABLED=*|ANSWER_WORK_DRAIN_ENABLED=*|CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED=*|PKM_ANSWER_PAYMENTS_ENABLED=*)
+        entry="${entry%%=*}=false" ;;
+      HUSSH_HUB_BASE_URL=*)
+        dark_vars+=("HUSSH_STAGE_HUB_BASE_URL=$stage_hub_url")
+        entry="HUSSH_HUB_BASE_URL=$stage_hub_url" ;;
+      HUSSH_HUB_STORAGE_PREFIX_BASE_URL=*)
+        dark_vars+=("HUSSH_STAGE_HUB_STORAGE_PREFIX_BASE_URL=$stage_hub_storage_prefix_base_url")
+        entry="HUSSH_HUB_STORAGE_PREFIX_BASE_URL=$stage_hub_storage_prefix_base_url" ;;
       HUSSH_SANDBOX_EDGE_PUBLIC_URL=*) entry="HUSSH_SANDBOX_EDGE_PUBLIC_URL=$dark_url" ;;
     esac
     dark_vars+=("$entry")
@@ -1438,6 +1503,9 @@ if [[ -n "$_DARK_EDGE_ROUTE" ]]; then
 fi
 env_var_string="$(IFS='|'; echo "${env_vars[*]}")"
 deploy_labels="managed-by=hushh-github-actions,deploy-env=${_DEPLOY_ENV},deploy-source=${_DEPLOY_SOURCE},deploy-sha=${_DEPLOY_SHA},github-run-id=${_GITHUB_RUN_ID},account-deletion-contract=v201"
+if [[ "${_DEPLOY_ENV}" == uat ]]; then
+  deploy_labels+=",managed-default=${managed_provider}"
+fi
 if [[ -n "${_HUSHH_ONE_VOICE_VERTEX_PROJECT}" ]]; then
   deploy_labels="${deploy_labels},one-voice-vertex-project=${_HUSHH_ONE_VOICE_VERTEX_PROJECT}"
   if [[ -n "${_VERTEX_LIVE_MODEL_ID}" ]]; then
