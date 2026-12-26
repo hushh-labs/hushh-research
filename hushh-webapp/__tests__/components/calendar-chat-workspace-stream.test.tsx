@@ -1,4 +1,5 @@
 import { fixture, resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
+import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { clearAgentChatHistoryCache } from "@/lib/agent/agent-chat-history-cache";
 import * as historyCache from "@/lib/agent/agent-chat-history-cache";
 import { requestOpenAgentConversation } from "@/lib/agent/agent-chat-turn-watch";
@@ -19,8 +20,6 @@ import { OwnerPodEnrollmentError } from "@/lib/services/owner-pod-crypto";
 import { ApiService } from "@/lib/services/api-service";
 import { GoogleCalendarService, GoogleCalendarError } from "@/lib/services/google-calendar-service";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
-import { useChatOnboardingSession } from "@/lib/agent/chat-onboarding/use-chat-onboarding";
-import { reduceChatOnboarding } from "@/lib/agent/chat-onboarding/chat-onboarding-machine";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { OneKycClientZkService } from "@/lib/services/one-kyc-client-zk-service";
 import { PersonProfileService } from "@/lib/services/person-profile-service";
@@ -1183,16 +1182,13 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
 
   it("saves the private agent name without sending a chat request", async () => {
     fixture.nameOnboarding = true;
-    const started = reduceChatOnboarding(null, { type: "start", displayName: "Owner", anchor: null }).state;
-    useChatOnboardingSession.getState().reset("owner");
-    useChatOnboardingSession.getState().patch({ machine: started, durable: null });
     const fetchStream = vi.spyOn(ApiService, "apiFetchStream");
     workspace();
-    fireEvent.click(await screen.findByRole("button", { name: "Custom name" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Custom" }));
     const field = await screen.findByRole("textbox", { name: "Name for your private agent" });
     fireEvent.change(field, { target: { value: "Atlas" } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
-    await screen.findByText("You can call me Atlas. How should I talk with you?");
+    await waitFor(() => expect(screen.queryByText("Custom")).toBeNull());
     expect(fetchStream).not.toHaveBeenCalled();
     expect(PkmWriteCoordinator.saveMergedDomain).toHaveBeenCalledWith(expect.objectContaining({
       confirmation: { confirmedByUser: true, surface: "chat", source: "one_agent_display_name" },
@@ -1202,9 +1198,6 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
   describe("the name question and the main composer", () => {
     const openNameQuestion = () => {
       fixture.nameOnboarding = true;
-      const started = reduceChatOnboarding(null, { type: "start", displayName: "Owner", anchor: null }).state;
-      useChatOnboardingSession.getState().reset("owner");
-      useChatOnboardingSession.getState().patch({ machine: started, durable: null });
     };
     const savedNames = () => vi.mocked(PkmWriteCoordinator.saveMergedDomain).mock.calls
       .filter(([params]) => params.confirmation.source === "one_agent_display_name");
@@ -1213,44 +1206,23 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
       fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     };
 
-    it("takes a name typed in Message One as the answer, saves it, and asks the next question", async () => {
-      openNameQuestion();
-      const fetchStream = vi.spyOn(ApiService, "apiFetchStream");
-      workspace();
-      await screen.findByRole("button", { name: "Custom name" });
-      send("sharuk jr");
-      await screen.findByText("You can call me sharuk jr. How should I talk with you?");
-      expect(fetchStream).not.toHaveBeenCalled();
-      expect(savedNames()).toHaveLength(1);
-      expect(screen.getByRole("textbox", { name: "Message One" })).toHaveValue("");
-      expect(screen.queryByText(/How can I help you with/)).not.toBeInTheDocument();
-    });
-
-    it("still sends an ordinary question to One while the name question is open", async () => {
-      openNameQuestion();
-      const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockResolvedValue(new Response(
-        new ReadableStream<Uint8Array>({ start() {} }), { headers: { "Content-Type": "text/event-stream" } },
-      ));
-      workspace();
-      await screen.findByRole("button", { name: "Custom name" });
-      send("What can you do?");
-      await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
-      expect(savedNames()).toHaveLength(0);
-    });
-
-    it("renames the private agent from chat for \"call yourself\", and leaves \"call me\" to One", async () => {
-      const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockResolvedValue(new Response(
-        new ReadableStream<Uint8Array>({ start() {} }), { headers: { "Content-Type": "text/event-stream" } },
-      ));
-      workspace();
-      await screen.findByRole("textbox", { name: "Message One" });
-      send("call yourself Max");
-      await waitFor(() => expect(savedNames()).toHaveLength(1));
-      expect(fetchStream).not.toHaveBeenCalled();
-      send("call me Max");
-      await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
-      expect(savedNames()).toHaveLength(1);
-    });
+    it.each(["check my mail", "sharuk jr", "call yourself Sam", "What can you do?"])(
+      "dispatches %s once and settles without host interpretation", async (message) => {
+        openNameQuestion();
+        const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockResolvedValue(new Response(
+          new ReadableStream<Uint8Array>({ start() {} }), { headers: { "Content-Type": "text/event-stream" } },
+        ));
+        workspace();
+        await screen.findByRole("button", { name: "Custom" });
+        send(message);
+        await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
+        expect(savedNames()).toHaveLength(0);
+        expect(screen.queryByRole("button", { name: "Custom" })).toBeNull();
+        expect(PreVaultUserStateService.syncOneChatOnboarding).toHaveBeenCalledWith(
+          "owner", expect.objectContaining({ status: "completed", answered: [] }),
+        );
+      },
+    );
   });
 
   it.each([

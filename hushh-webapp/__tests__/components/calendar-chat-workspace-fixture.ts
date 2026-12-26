@@ -4,7 +4,6 @@ import { useOneConversationSession } from "@/lib/agent/one-conversation-session"
 import { clearAgentChatHistoryCache } from "@/lib/agent/agent-chat-history-cache";
 import { forgetChatCardLedger } from "@/lib/agent/chat-card-ledger";
 import { clearInAppChatSelection } from "@/lib/agent/in-app-chat-selection";
-import { useChatOnboardingSession } from "@/lib/agent/chat-onboarding/use-chat-onboarding";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
 import { ApiService } from "@/lib/services/api-service";
@@ -22,7 +21,7 @@ const fixture = vi.hoisted(() => {
     auth: { user, loading: false, sessionVerificationRequired: false },
     vault: { isVaultUnlocked: true, vaultKey: "12".repeat(32), vaultOwnerToken: "test-owner-token", tokenExpiresAt: Date.now() + 3600000, getVaultOwnerToken: (): string | null => tokenAccess.available ? "test-owner-token" : null },
     persona: { activePersona: "investor", primaryNavPersona: "investor", personaTransitionTarget: null, riaSetupAvailable: false, riaSwitchAvailable: false, riaOnboardingStatus: null, switchPersona: vi.fn() },
-    onboarding: { turns: [], shownTurns: new Map(), shownTurnTimes: new Map(), onCustomName: () => undefined, dailyTip: null },
+    onboarding: { pending: false, acceptTask: vi.fn(), capabilities: [], dailyTip: null },
     memory: { text: "", domains: [], totalAttributes: 0, updatedAt: null },
     router: { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() },
     search: new URLSearchParams(),
@@ -42,6 +41,9 @@ vi.mock("@/lib/agent/chat-onboarding/use-chat-onboarding", async importOriginal 
 });
 vi.mock("@/lib/services/pkm-write-coordinator", () => ({ PkmWriteCoordinator: { saveMergedDomain: vi.fn() } }));
 vi.mock("@/lib/services/pre-vault-user-state-service", () => ({ PreVaultUserStateService: {
+  getCachedBootstrapState: () => ({ setupCompleted: true, oneChatOnboarding: {
+    version: 1, firstChat: true, status: "in_progress", skipped: ["focus", "tone"], answered: [],
+  } }),
   syncOneChatOnboarding: vi.fn(async () => ({})),
 } }));
 vi.mock("@/lib/profile/gmail-connector-store", () => ({ useGmailConnectorStatus: () => fixture.gmail }));
@@ -61,7 +63,6 @@ vi.mock("@/lib/agent/use-one-presence-moments", async importOriginal => ({
   useCompletionHold: () => fixture.presenceMoments.done,
   useMilestoneMoment: () => fixture.presenceMoments.milestone,
 }));
-vi.mock("@/lib/agent/use-entry-welcome", () => ({ useEntryWelcome: () => null }));
 vi.mock("@/lib/agent/agent-pkm-capture-runtime", async importOriginal => { const actual = await importOriginal<typeof import("@/lib/agent/agent-pkm-capture-runtime")>(); return { ...actual, isAgentPkmProcessingReady: (...args: Parameters<typeof actual.isAgentPkmProcessingReady>) => fixture.captureReady && actual.isAgentPkmProcessingReady(...args) }; });
 vi.mock("@/lib/agent/agent-pkm-memory", async importOriginal => ({ ...await importOriginal<object>(), loadAgentPkmContext: async () => { if (fixture.memoryReadFails) throw new Error("read failed"); return fixture.memory; }, peekAgentPkmContext: () => fixture.memoryReadFails ? null : fixture.memory, warmAgentPkmContext: async () => fixture.memory }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/", useSearchParams: () => fixture.search, useRouter: () => fixture.router }));
@@ -83,7 +84,6 @@ export function resetCalendarChatFixture() {
   fixture.tokenAccess.available = true;
   fixture.nameOnboarding = false;
   fixture.presenceMoments = { opening: false, done: false, milestone: false };
-  useChatOnboardingSession.getState().reset(null);
   vi.mocked(PkmWriteCoordinator.saveMergedDomain).mockReset().mockResolvedValue({ success: true, saveState: "saved" } as never);
   fixture.vault.isVaultUnlocked = true;
   fixture.auth.user.uid = "owner";

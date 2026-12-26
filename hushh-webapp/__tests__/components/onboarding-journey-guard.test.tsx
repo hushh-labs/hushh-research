@@ -92,6 +92,8 @@ vi.mock("@/lib/navigation/routes", async (importOriginal) => ({
     ONE_WELCOME: "/one/welcome",
     ONE_SETUP: "/one/setup",
     ONE_SETUP_FINANCE: "/one/setup/finance",
+    ONE_SETUP_KAI: "/one/setup/kai",
+    ONE_SETUP_FINANCE_IMPORT: "/one/setup/finance/import",
     ONE_SETUP_CLOUD: "/one/setup/cloud",
     ONE_SETUP_CONNECTIONS: "/one/setup/connections",
     ONE_HOME: "/one",
@@ -185,8 +187,7 @@ describe("OnboardingJourneyGuard", () => {
     clearSetupIntent();
   });
 
-  it.each(["cached", "cold"])("routes %s pending initial welcome before a positive root-setup latch", async (entry) => {
-    // Old deployment profiles cannot disable a pending new-user welcome.
+  it.each(["cached", "cold"])("defers %s optional welcome after root completion", async (entry) => {
     vi.stubEnv("NEXT_PUBLIC_INITIAL_CONTACTS_ONBOARDING_ENABLED", "false");
     pathnameValue = "/finance";
     window.history.replaceState(null, "", "/finance?tab=portfolio");
@@ -196,8 +197,8 @@ describe("OnboardingJourneyGuard", () => {
     getCachedBootstrapStateMock.mockReturnValue(entry === "cached" ? welcomeState : null);
     bootstrapStateMock.mockResolvedValue(welcomeState);
     render(<OnboardingJourneyGuard><div>finance agent</div></OnboardingJourneyGuard>);
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/one/welcome?return_to=%2Ffinance%3Ftab%3Dportfolio"));
-    expect(screen.queryByText("finance agent")).toBeNull();
+    await screen.findByText("finance agent");
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it.each(["/one/welcome", "/one/welcome/", "/one/welcome/index.html"])("admits welcome alias %s without redirecting it back to setup", async (route) => {
@@ -273,7 +274,7 @@ describe("OnboardingJourneyGuard", () => {
     expect(screen.queryByText("Checking setup...")).toBeNull();
   });
 
-  it("checks pending welcome once on cold entry before admitting a returning user", async () => {
+  it("admits a returning user without a cold welcome fetch", async () => {
     pathnameValue = "/one";
     getCachedBootstrapStateMock.mockReturnValue(null);
     isPersistentSetupResolvedMock.mockReturnValue(true);
@@ -287,7 +288,7 @@ describe("OnboardingJourneyGuard", () => {
 
     expect(await screen.findByText("one home")).toBeTruthy();
     expect(screen.queryByText("Checking setup...")).toBeNull();
-    expect(bootstrapStateMock).toHaveBeenCalledTimes(1);
+    expect(bootstrapStateMock).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
   });
 
@@ -354,7 +355,7 @@ describe("OnboardingJourneyGuard", () => {
     expect(mounts).toBe(1);
   });
 
-  it("redirects an explicitly incomplete One journey to the setup hub", async () => {
+  it("redirects an explicitly incomplete One journey to protected chat", async () => {
     pathnameValue = "/one";
     bootstrapStateMock.mockResolvedValue(incompleteSetupState());
     getCachedBootstrapStateMock.mockReturnValue(null);
@@ -366,7 +367,7 @@ describe("OnboardingJourneyGuard", () => {
     );
 
     await waitFor(() => {
-      expect(replace).toHaveBeenCalledWith("/one/setup?return_to=%2Fone");
+      expect(replace).toHaveBeenCalledWith("/?return_to=%2Fone");
     });
     expect(screen.getByText("Returning to setup...")).toBeTruthy();
   });
@@ -380,7 +381,7 @@ describe("OnboardingJourneyGuard", () => {
     render(<OnboardingJourneyGuard><div>model</div></OnboardingJourneyGuard>);
     await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
     const setup = new URL(replace.mock.calls[0][0], "https://one.local");
-    expect(setup.pathname).toBe("/one/setup");
+    expect(setup.pathname).toBe("/");
     const destination = setup.searchParams.get("return_to")!;
     expect(destination).toMatch(/^\/world-model\/invite\?handoff=/);
     expect(decodeURIComponent(setup.href)).not.toContain(token);
@@ -388,7 +389,7 @@ describe("OnboardingJourneyGuard", () => {
     expect(readWorldModelInvitationHandoff(id, "journey-user")).toBe(token);
   });
 
-  it.each(["/one/setup", "/one/setup/connections"])("returns a completed invite journey to its destination from %s", async (setupRoute) => {
+  it.each(["/one/setup/connections"])("returns a completed invite journey to its destination from %s", async (setupRoute) => {
     pathnameValue = setupRoute;
     const destination = "/circle/join?code=23456789ABCD";
     window.history.replaceState(null, "", setupRoute + "?return_to=" + encodeURIComponent(destination));
@@ -398,8 +399,8 @@ describe("OnboardingJourneyGuard", () => {
     expect(replace).not.toHaveBeenCalledWith("/");
   });
 
-  it("prioritizes pending Finance when completion ejects the setup hub", async () => {
-    const setupRoute = "/one/setup";
+  it("prioritizes pending Finance on the connections return", async () => {
+    const setupRoute = "/one/setup/connections";
     pathnameValue = setupRoute;
     const destination = "/circle/join?code=23456789ABCD";
     window.history.replaceState(null, "", setupRoute + "?return_to=" + encodeURIComponent(destination));
@@ -461,8 +462,8 @@ describe("OnboardingJourneyGuard", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it("admits unfinished Finance setup after root onboarding resolves", async () => {
-    pathnameValue = "/one/setup/finance";
+  it.each(["/one/setup/finance", "/one/setup/finance/import", "/one/setup/kai"])("admits %s after root onboarding resolves", async (path) => {
+    pathnameValue = path;
     window.history.replaceState(null, "", pathnameValue);
     isPersistentSetupResolvedMock.mockReturnValue(true);
 
@@ -563,7 +564,7 @@ describe("OnboardingJourneyGuard", () => {
 
     await waitFor(() => {
       expect(replace).toHaveBeenCalledWith(
-        "/one/setup?return_to=%2Fone%2Flocation",
+        "/?return_to=%2Fone%2Flocation",
       );
     });
     expect(screen.queryByText("location workspace")).toBeNull();
@@ -746,7 +747,7 @@ describe("OnboardingJourneyGuard", () => {
 
     await waitFor(() => {
       expect(replace).toHaveBeenCalledWith(
-        "/one/setup?return_to=%2Fone%2Flocation%3Ftab%3Dfamily",
+        "/?return_to=%2Fone%2Flocation%3Ftab%3Dfamily",
       );
     });
     view.rerender(
@@ -757,14 +758,14 @@ describe("OnboardingJourneyGuard", () => {
     expect(replace).toHaveBeenCalledTimes(1);
   });
 
-  it("settles a Capacitor trailing-slash setup navigation without a false error", async () => {
+  it("settles a Capacitor root navigation without a false error", async () => {
     vi.useFakeTimers();
     pathnameValue = "/one";
     window.history.replaceState(null, "", "/one");
     bootstrapStateMock.mockResolvedValue(incompleteSetupState());
     getCachedBootstrapStateMock.mockReturnValue(null);
     replace.mockImplementation(() => {
-      window.history.replaceState(null, "", "/one/setup/");
+      window.history.replaceState(null, "", "/");
     });
 
     const view = render(

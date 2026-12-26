@@ -31,7 +31,7 @@ import {
   type MemoryRemovalSpot,
 } from "@/lib/agent/memory-removal-receipt";
 import { ignoreTapBehindOneHeader, useOneHeaderPillGeometry } from "@/components/agent/one-header-pill-geometry";
-import { AgentPromptSuggestions, AgentWelcomePanel } from "./agent-welcome-panel";
+import { AgentWelcomePanel } from "./agent-welcome-panel";
 import { CalendarInsightsService, type MeetingContext, type MeetingSelection } from "@/lib/services/calendar-insights-service";
 
 import { Capacitor } from "@capacitor/core";
@@ -46,12 +46,12 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useTransition,
   useMemo,
   useReducer,
   useRef,
   useState,
   useSyncExternalStore,
-  useTransition,
   type ClipboardEvent as ReactClipboardEvent,
   type ReactNode,
 } from "react";
@@ -426,9 +426,7 @@ import {
 import { describeSelection } from "@/lib/agent/describe-selection";
 import type { DriveBatchProgress, DriveCompilationUiState } from "@/lib/agent/drive-batch-progress";
 import { driveOwnerCompileKey, type DriveOwnerCompileWindow } from "@/lib/agent/connector-read-receipt";
-import { useEntryWelcome } from "@/lib/agent/use-entry-welcome";
 import { useChatOnboarding } from "@/lib/agent/chat-onboarding/use-chat-onboarding";
-import { parseOneRenameRequest } from "@/lib/agent/one-name-preference";
 import {
   emitOneMilestone,
   oneMilestoneKindForOutcome,
@@ -440,10 +438,7 @@ import { saveOneName } from "@/lib/agent/one-name-preference-writer";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import {
   ChatOnboardingDailyTip,
-  ChatOnboardingNotificationCard,
-  ChatOnboardingTurns,
-  turnsForSlot,
-  type ChatOnboardingBubbleMessage,
+  FirstChatGreeting,
 } from "@/components/agent/chat-onboarding/chat-onboarding-transcript";
 import {
   computeChatTimeSeparators,
@@ -456,9 +451,9 @@ import {
 } from "@/lib/agent/agui-structured-experiences";
 import {
   getWelcomePromptSetIndex,
+  getPostSetupCuratedPrompts,
   getWelcomePrompts,
 } from "@/lib/agent/agent-welcome-prompts";
-import { readPostSetupStarterPrompts } from "@/lib/onboarding/value-first-onboarding-state";
 import type { ClientPrompt } from "@/lib/one-location/types";
 import { AgentBar } from "@/components/agent/agent-bar";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
@@ -2555,10 +2550,6 @@ export function AgentChatWorkspace({
   // constraints local to the active proposal until confirmation or dismissal.
   const { pendingSlot, setPendingSlot } = composerDraft;
   const [calendarSlot, setCalendarSlot] = useState<{ selection: CalendarSlotHandoff; conversationId: string | null } | null>(null);
-  const pendingEntryWelcome = useOneConversationSession((state) => state.pendingEntryWelcome);
-  const postSetupWelcomeContext = useEntryWelcome({
-    userId: applicationOwnerId ?? undefined, isVaultUnlocked, vaultKey, vaultOwnerToken,
-  });
   const consumeHandoff = useOneConversationSession(
     (state) => state.consumeHandoff,
   );
@@ -2732,10 +2723,6 @@ export function AgentChatWorkspace({
   const [emailDraftOpen, setEmailDraftOpen] = useState(false);
   const [emailDraftRevision, setEmailDraftRevision] = useState(0);
   const [openingOnboardingRoute, startOnboardingNavigation] = useTransition();
-  const onboardingRouteLaunching = useRef(false);
-  useLayoutEffect(() => {
-    if (!openingOnboardingRoute) onboardingRouteLaunching.current = false;
-  }, [openingOnboardingRoute]);
   const [settledLocationReview, setSettledLocationReview] = useState<string | null>(null);
   /** Records on the message that showed a draft that its action ran and succeeded. */
   const markActionCompleted = useCallback((shown: (message: AgentMessage) => boolean, area: ActionArea) => {
@@ -4752,35 +4739,26 @@ export function AgentChatWorkspace({
     return () => unsubscribe();
   }, [applicationOwnerId]);
 
+  // Subscribe to the existing owner cache without initiating connector discovery.
+  const onboardingGmail = useGmailConnectorStatus({ userId: applicationOwnerId, enabled: false });
+  const chatOnboarding = useChatOnboarding({
+    userId: applicationOwnerId ?? undefined, vaultKey, vaultOwnerToken, isVaultUnlocked,
+    displayName: oneDisplayName,
+  });
   const welcomePrompts = useMemo(() => {
     if (welcomePromptSetIndex === 0) {
-      const curated = readPostSetupStarterPrompts(applicationOwnerId);
-      if (curated && curated.length > 0) return curated;
+      const ids = new Set(chatOnboarding.capabilities);
+      const gmail = onboardingGmail.status;
+      if (gmail) {
+        if (gmail.connected && !gmail.revoked && !gmail.needs_reauth) ids.add("gmail");
+        else ids.delete("gmail");
+      }
+      if (ids.size) return getPostSetupCuratedPrompts([...ids]);
     }
     const prompts = getWelcomePrompts(welcomePromptSetIndex);
     return prompts.includes("Set a goal") ? prompts : [...prompts, "Set a goal"];
-  }, [applicationOwnerId, welcomePromptSetIndex]);
-  // One's conversational onboarding replaces the old post-setup tile card.
-  const chatOnboarding = useChatOnboarding({
-    userId: applicationOwnerId ?? undefined,
-    displayName: formatAgentDisplayName(user?.displayName, user?.email),
-    vaultKey,
-    vaultOwnerToken,
-    isVaultUnlocked,
-    startSignal: Boolean(applicationOwnerId && pendingEntryWelcome?.userId === applicationOwnerId) || Boolean(postSetupWelcomeContext),
-    messages,
-    conversationId,
-    visiblePrompts: welcomePrompts,
-  });
-  // Until onboarding is finished (or known not to be due) the chat stays onboarding.
-  const chatOnboardingPending = !chatOnboarding.resolved;
-  const onboardingToken = useCallback(() => user?.getIdToken() ?? Promise.resolve(""), [user]);
-  const onboardingGmail = useGmailConnectorStatus({
-    userId: applicationOwnerId,
-    enabled: isVaultUnlocked && chatOnboarding.turns.some((turn) =>
-      turn.action?.kind === "connector" && turn.action.provider === "gmail"),
-    idTokenProvider: user ? onboardingToken : null,
-  });
+  }, [chatOnboarding.capabilities, onboardingGmail.status, welcomePromptSetIndex]);
+  const chatOnboardingPending = chatOnboarding.pending;
 
   useEffect(() => {
     if (welcomePromptSetInitializedRef.current) return;
@@ -5377,7 +5355,7 @@ export function AgentChatWorkspace({
     if (!applicationOwnerId || !thread || !vaultKey || !anchor || anchor.receiptRedacted ||
         !anchor.locationComposerProposal || anchor.restoredFromHistory || origin?.id !== proposal.id || !origin.current() ||
         window.location.pathname !== ROUTES.HOME || document.visibilityState === "hidden") return false;
-    if (openingLocationSetup.current) return true;
+    if (openingOnboardingRoute || openingLocationSetup.current) return true;
     const attempt = Symbol();
     openingLocationSetup.current = attempt;
     try {
@@ -5392,12 +5370,12 @@ export function AgentChatWorkspace({
       shareSubmission.current = null;
       locationReply.current = null;
       locationChatContinuation.current = null;
-      router.push(url);
+      startOnboardingNavigation(() => router.push(url));
       return true;
     } finally {
       if (liveLocationOrigin.current === origin && openingLocationSetup.current === attempt) openingLocationSetup.current = null;
     }
-  }, [applicationOwnerId, router, vaultKey, vaultSessionEpoch, writeLocationConversationText]);
+  }, [applicationOwnerId, openingOnboardingRoute, router, vaultKey, vaultSessionEpoch, writeLocationConversationText]);
   useEffect(() => {
     if (!locationChatReviewEnabled || !isCanonicalChatRoute || !isVaultUnlocked || !applicationOwnerId || !vaultOwnerToken) {
       return;
@@ -5805,9 +5783,6 @@ export function AgentChatWorkspace({
               connectorContinueRef.current("calendar");
             }
           } else {
-            if (typeof onboardingGmail.refreshStatus === "function") {
-              void onboardingGmail.refreshStatus({ force: true }).catch(() => undefined);
-            }
             if ((directiveStillActive || !sourceDirective) && conversationIdRef.current) {
               connectorContinueRef.current("gmail");
             }
@@ -10358,7 +10333,12 @@ export function AgentChatWorkspace({
             typeof undoSlot?.previous_value === "string" && undoSlot.previous_value.trim()
               ? undoSlot.previous_value.trim()
               : "One";
-          await renamePrivateAgentFromChat(nextName);
+          if (!(await renamePrivateAgentFromChat(nextName))) {
+            return {
+              status: "failed", actionId: toolEvent.actionId, label: toolEvent.label,
+              routeBefore: pathname, resultSummary: "The agent name could not be saved.",
+            };
+          }
           toast.success(`Renamed your agent to ${nextName}.`, {
             duration: 6000,
             action: {
@@ -11608,6 +11588,7 @@ export function AgentChatWorkspace({
     }
 
     if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
+    if (appendUserMessage && !options.replaceAssistantMessageId) chatOnboarding.acceptTask();
     const existingConversationId =
       conversationIdRef.current ||
       (isOneStreamDraftRef.current ? pinnedOneConversationIdRef.current : null);
@@ -15400,11 +15381,6 @@ export function AgentChatWorkspace({
     });
   };
 
-  /**
-   * "Call yourself Max": the same saved name the onboarding question writes.
-   * The header shows the result, so it is a toast rather than a transcript
-   * row, which a history load could replace.
-   */
   const renamePrivateAgentFromChat = async (name: string) => {
     const owner = applicationOwnerId;
     if (!owner) return;
@@ -15413,9 +15389,9 @@ export function AgentChatWorkspace({
       userId: owner, vaultKey, vaultOwnerToken: getVaultOwnerToken(), name, surface: "chat",
       isCurrent: () => workspaceOwnerIdRef.current === owner && isVaultSessionEpochCurrent(epoch),
     }).catch(() => false);
-    if (workspaceOwnerIdRef.current !== owner) return;
-    if (saved) toast.success(`You can call me ${name}.`);
-    else toast.error("Could not save that name. Nothing changed.");
+    if (workspaceOwnerIdRef.current !== owner || !isVaultSessionEpochCurrent(epoch)) return false;
+    if (!saved) toast.error("Could not save that name. Nothing changed.");
+    return saved;
   };
 
   const submitComposerText = async (
@@ -15442,31 +15418,6 @@ export function AgentChatWorkspace({
     ) {
       submitOptions?.onSettled?.(false);
       return;
-    }
-    // Plain typed text only: an attachment, photo or Drive selection is a request.
-    if (!attachment && mediaToSend.length === 0 && !pendingDriveSearchSelectionRef.current) {
-      // While the name question is open, the next typed name answers it exactly
-      // like a chip or the name field, and never reaches One as a message.
-      if (responseControls === "onboarding" && !onboardingRouteLaunching.current &&
-          connectorContinueBusyRef.current.size === 0 && !responseActionBusy) {
-        const taken = chatOnboarding.answerNameFromText(typedText);
-        if (taken !== "ignored") {
-          if (taken === "answered") {
-            setInput("");
-            dismissVirtualKeyboardOnSubmit(composerTextareaRef.current);
-          }
-          submitOptions?.onSettled?.(taken === "answered");
-          return;
-        }
-      }
-      const renamed = parseOneRenameRequest(typedText);
-      if (renamed && isVaultUnlocked && applicationOwnerId && !isChatLoading && !isStreaming) {
-        setInput("");
-        dismissVirtualKeyboardOnSubmit(composerTextareaRef.current);
-        void trackComposerOperation(renamePrivateAgentFromChat(renamed));
-        submitOptions?.onSettled?.(true);
-        return;
-      }
     }
     dismissVirtualKeyboardOnSubmit(composerTextareaRef.current);
     const locationShareSubmission = Symbol("location-composer");
@@ -15974,7 +15925,7 @@ export function AgentChatWorkspace({
   const sidebarHistoryLoading = !isPuppySurface &&
     (isLoadingHistory || waitingForHistory || restoringHistoryList || refreshingHistoryList);
   const restoringFirstChat = waitingForHistory && !hasStartedConversation && !voiceActive &&
-    !chatOnboarding.turns.length;
+    !chatOnboarding.pending;
   const calendarConnectDirective =
     pendingSpecialistDirective?.delegateAgentId === "agent_calendar" &&
     pendingSpecialistDirective.directive.payload.type === "calendar.connect"
@@ -16314,7 +16265,7 @@ export function AgentChatWorkspace({
   ]);
   // An answer with its own next step owns the prompt space before generic suggestions.
   const responseControls = hasActiveReview || connectorActionId !== undefined ? "request"
-    : !chatOnboarding.resolved && chatOnboarding.turns.length ? "onboarding"
+    : chatOnboarding.pending ? "onboarding"
     : latestVisibleMessage?.role === "assistant" && latestVisibleMessage.status === "done"
       ? hasChatAccess && latestMailQuickActionId(latestItems) && !latestVisibleMessage.followUps?.length ? "mail" : "follow-ups"
       : !hasStartedConversation ? chatOnboarding.dailyTip ? "tip" : "starters"
@@ -16362,55 +16313,6 @@ export function AgentChatWorkspace({
   useEffect(() => {
     setSelectedFollowUp(null);
   }, [applicationOwnerId, conversationId, vaultSessionEpoch, isVaultUnlocked]);
-  const renderChatOnboarding = (slot: Parameters<typeof ChatOnboardingTurns>[0]["slot"]) => (
-    <ChatOnboardingTurns
-      controller={{
-        ...chatOnboarding,
-        activeControlTurnId: responseControls === "onboarding" ? chatOnboarding.activeControlTurnId : null,
-        busy: chatOnboarding.busy || openingOnboardingRoute || responseActionBusy,
-        isActiveTurn: (turn) => latestResponseScope.current === responseScope &&
-          responseControls === "onboarding" && !onboardingRouteLaunching.current && connectorContinueBusyRef.current.size === 0 &&
-          !responseActionBusy && chatOnboarding.isActiveTurn(turn),
-        onChip: (turn, chipId) => {
-          if (latestResponseScope.current === responseScope && responseControls === "onboarding" &&
-            !onboardingRouteLaunching.current && connectorContinueBusyRef.current.size === 0 && !responseActionBusy)
-            chatOnboarding.onChip(turn, chipId);
-        },
-      }}
-      slot={slot}
-      onCompletionShown={revealOnboardingStarters}
-      completion={responseControls === "starters" && !voiceActive && !isPuppySurface && hasChatAccess && isVaultUnlocked ? (
-        <div className="space-y-3">
-          <ChatOnboardingNotificationCard userId={applicationOwnerId} />
-          <AgentPromptSuggestions
-            prompts={getWelcomePrompts(0)}
-            disabled={suggestionsDisabled}
-            busy={suggestionBusy}
-            disabledReason={suggestionDisabledReason}
-            onPromptSelect={handleWelcomePromptSelect}
-          />
-        </div>
-      ) : undefined}
-      gmailConnected={Boolean(onboardingGmail.status?.connected &&
-        !onboardingGmail.status.revoked && !onboardingGmail.status.needs_reauth)}
-      renderBubble={(message: ChatOnboardingBubbleMessage) => (
-        <>
-          {timeSeparators.has(message.id) ? (
-            <ChatTimeSeparatorRow separator={timeSeparators.get(message.id)!} />
-          ) : null}
-          <AgentBubble message={message} animateEntrance={!initialMessageIds.has(message.id)} showAgentTrace={showAgentTrace} />
-        </>
-      )}
-      onConnect={(action, trigger) => {
-        if (action.kind === "connector") {
-          openConnectorSurface(action.provider, trigger);
-          return;
-        }
-        onboardingRouteLaunching.current = true;
-        startOnboardingNavigation(() => router.push(action.href));
-      }}
-    />
-  );
   const visibleMessageIdSetForTrailing = new Set(visibleMessageIds);
   const trailingSpecialistLoadingMessages = pendingSpecialistDirective
     ? transcriptMessages.filter(
@@ -16490,18 +16392,11 @@ export function AgentChatWorkspace({
     }
     return false;
   };
-  // One timeline in the order the transcript renders it (onboarding turns sit
-  // between real messages by their anchors), so a group spans both kinds.
-  const onboardingTimelineItem = (turn: { id: string }): ChatTimelineItem => ({
-    id: turn.id,
-    atMs: chatOnboarding.shownTurnTimes.get(turn.id) ?? null,
-    label: chatOnboarding.shownTurns.get(turn.id) ?? null,
-  });
   const openEndedTimelineEnabled = Boolean(
     isOneStreamActive &&
       !isPuppySurface &&
       !voiceActive &&
-      !chatOnboarding.turns.length &&
+      !chatOnboarding.pending &&
       hasChatAccess &&
       isVaultUnlocked &&
       !waitingForHistory,
@@ -16534,28 +16429,15 @@ export function AgentChatWorkspace({
     seenTimelineIds.add(item.id);
     timelineItems.push(item);
   };
-  for (const turn of turnsForSlot(chatOnboarding.turns, { kind: "top" })) {
-    pushTimelineItem(onboardingTimelineItem(turn));
-  }
   for (const message of visibleMessages) {
     for (const req of openEndedTimeline.itemsBeforeMessage.get(message.id) ?? []) {
       pushTimelineItem(openEndedTimelineItem(req));
-    }
-    for (const turn of turnsForSlot(chatOnboarding.turns, {
-      kind: "before",
-      messageId: message.id,
-      visibleMessageIds,
-    })) {
-      pushTimelineItem(onboardingTimelineItem(turn));
     }
     if (rendersVisibleTranscriptRow(message)) {
       // No label fallback: a restored row without `created_at` was stamped
       // with the restore time, which is not when it was sent.
       pushTimelineItem({ id: message.id, atMs: message.sentAtMs ?? null });
     }
-  }
-  for (const turn of turnsForSlot(chatOnboarding.turns, { kind: "end", visibleMessageIds })) {
-    pushTimelineItem(onboardingTimelineItem(turn));
   }
   for (const message of trailingSpecialistLoadingMessages) {
     pushTimelineItem({ id: message.id, atMs: message.sentAtMs ?? null });
@@ -17737,7 +17619,7 @@ export function AgentChatWorkspace({
     scheduleMessagesBelowCount();
   }, [
     messages,
-    chatOnboarding.turns.length,
+    chatOnboarding.pending,
     pendingSpecialistDirective,
     specialistAnchorHost,
     countMessagesBelow,
@@ -17823,10 +17705,6 @@ export function AgentChatWorkspace({
     transcript.scrollTo({ top, behavior: prefersReducedMotion ? "auto" : "smooth" });
     snapKaiBottomChromeVisible();
   }, [applicationOwnerId, beginTranscriptProgrammaticScroll, conversationId, releaseTranscriptAnchor, vaultSessionEpoch]);
-  const revealOnboardingStarters = useCallback(() => {
-    if (transcriptUserScrollRef.current && !transcriptStuckToEndRef.current) return;
-    jumpToLatestMessage();
-  }, [jumpToLatestMessage]);
   // The transcript's bottom band tracks the composer's real height, so a
   // draft that grows to several lines never covers the last message.
   useEffect(() => {
@@ -19485,9 +19363,9 @@ export function AgentChatWorkspace({
                   cannot collide on any screen. Nothing is lost: the panel's
                   prompts feed the text composer, which voice has already
                   replaced and disabled. */}
-              {chatOnboarding.turns.length ? (
+              {responseControls === "onboarding" && !voiceActive && !isPuppySurface ? (
                 <ChatAuxiliarySectionErrorBoundary section="chat-onboarding-top" resetKey={conversationId}>
-                  {renderChatOnboarding({ kind: "top" })}
+                  <FirstChatGreeting key={applicationOwnerId} controller={chatOnboarding} />
                 </ChatAuxiliarySectionErrorBoundary>
               ) : !hasStartedConversation && !voiceActive ? (
                 !waitingForHistory && (!slotHistoryFailed || isPuppySurface) ? (
@@ -19595,7 +19473,6 @@ export function AgentChatWorkspace({
                   {renderOpenEndedTimelineGroup(
                     openEndedTimeline.itemsBeforeMessage.get(message.id) ?? [],
                   )}
-                  {renderChatOnboarding({ kind: "before", messageId: message.id, visibleMessageIds })}
                   {timeSeparators.has(message.id) ? (
                     <ChatTimeSeparatorRow separator={timeSeparators.get(message.id)!} />
                   ) : null}
@@ -20296,7 +20173,6 @@ export function AgentChatWorkspace({
                 section="post-transcript-panels"
                 resetKey={`${applicationOwnerId ?? "anon"}:${conversationId ?? "draft"}`}
               >
-              {renderChatOnboarding({ kind: "end", visibleMessageIds })}
               {slotHistoryFailed && !isPuppySurface && (!hasStartedConversation || calendarRestorePending) ? <div role="alert" className="space-y-2 text-sm">
                 <p>{calendarRestorePending
                   ? "Your conversation could not be restored. Your Calendar selection is retained."

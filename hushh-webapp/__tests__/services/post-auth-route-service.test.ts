@@ -44,12 +44,12 @@ vi.mock("@/lib/services/pre-vault-onboarding-service", () => ({
 
 import {
   buildOneSetupRoute,
+  buildOneChatEntry,
   buildPhoneMandateRoute,
   buildProfileVaultRoute,
   normalizeInternalRouteHref,
   ROUTES,
 } from "@/lib/navigation/routes";
-import { OneSetupGateService } from "@/lib/services/one-setup-gate-service";
 import { PostAuthRouteService } from "@/lib/services/post-auth-route-service";
 
 describe("PostAuthRouteService", () => {
@@ -88,7 +88,7 @@ describe("PostAuthRouteService", () => {
     loadPendingOnboardingMock.mockResolvedValue(null);
     refreshIdentityMock.mockResolvedValue({ phone_verified: false });
     await expect(PostAuthRouteService.resolveAfterLogin({ userId: "new-user", idToken: "google-token", hostname: "one.hushh.ai" }))
-      .resolves.toBe(buildPhoneMandateRoute(ROUTES.ONE_SETUP));
+      .resolves.toBe(buildPhoneMandateRoute(ROUTES.HOME));
     expect(refreshIdentityMock).toHaveBeenCalledWith("new-user", "google-token");
   });
 
@@ -97,7 +97,7 @@ describe("PostAuthRouteService", () => {
     loadPendingOnboardingMock.mockResolvedValue(null);
     peekIdentityMock.mockReturnValue({ data: { phone_verified: true } });
     await expect(PostAuthRouteService.resolveAfterLogin({ userId: "user", hostname: "one.hushh.ai" }))
-      .resolves.toBe(ROUTES.ONE_SETUP);
+      .resolves.toBe(ROUTES.HOME);
     expect(refreshIdentityMock).not.toHaveBeenCalled();
   });
   it.each([
@@ -131,7 +131,7 @@ describe("PostAuthRouteService", () => {
           userId: "recipient",
           redirectPath,
         }),
-      ).resolves.toBe(buildOneSetupRoute({ returnTo: destination }));
+      ).resolves.toBe(buildOneChatEntry(destination));
       bootstrapStateMock.mockResolvedValue({
         hasVault: true,
         setupCompleted: true,
@@ -189,7 +189,8 @@ describe("PostAuthRouteService", () => {
           userId: "recipient",
           redirectPath,
         }),
-      ).resolves.toBe(redirectPath);
+      ).resolves.toBe(setupRoute.includes("connections") ? redirectPath :
+        buildOneChatEntry("/circle/join?code=23456789ABCD"));
     },
   );
   it.each([
@@ -213,7 +214,7 @@ describe("PostAuthRouteService", () => {
           redirectPath:
             setupRoute + "?return_to=" + encodeURIComponent(destination),
         }),
-      ).resolves.toBe(buildOneSetupRoute({ returnTo: destination }));
+      ).resolves.toBe(buildOneChatEntry(destination));
     },
   );
   it.each([
@@ -236,7 +237,7 @@ describe("PostAuthRouteService", () => {
           userId: "new-recipient",
           redirectPath: destination,
         }),
-      ).resolves.toBe(buildOneSetupRoute({ returnTo: destination }));
+      ).resolves.toBe(buildOneChatEntry(destination));
     },
   );
 
@@ -327,7 +328,7 @@ describe("PostAuthRouteService", () => {
     expect(normalizeInternalRouteHref(redirect)).toBe(redirect);
   });
 
-  it("routes vault users with unresolved onboarding straight to the hosting-first wizard", async () => {
+  it("routes vault users with unresolved onboarding through protected chat", async () => {
     bootstrapStateMock.mockResolvedValue({
       hasVault: true,
       setupCompleted: false,
@@ -336,7 +337,7 @@ describe("PostAuthRouteService", () => {
 
     await expect(
       PostAuthRouteService.resolveAfterLogin({ userId: "user_123" }),
-    ).resolves.toBe(ROUTES.ONE_SETUP);
+    ).resolves.toBe(ROUTES.HOME);
   });
 
   it("keeps the provider token attached to the authoritative setup bootstrap", async () => {
@@ -405,7 +406,7 @@ describe("PostAuthRouteService", () => {
         userId: "user_123",
         redirectPath: notificationRoute,
       }),
-    ).resolves.toBe(buildOneSetupRoute({ returnTo: notificationRoute }));
+    ).resolves.toBe(buildOneChatEntry(notificationRoute));
   });
 
   it("does not nest an existing setup return target after login", async () => {
@@ -423,7 +424,7 @@ describe("PostAuthRouteService", () => {
         userId: "user_123",
         redirectPath: setupRoute,
       }),
-    ).resolves.toBe(setupRoute);
+    ).resolves.toBe(buildOneChatEntry("/one/location?section=shared&grantId=grant-notification-1"));
   });
 
   it("returns a resolved setup user to the saved notification target", async () => {
@@ -458,6 +459,16 @@ describe("PostAuthRouteService", () => {
     ).resolves.toBe(ROUTES.KAI_PORTFOLIO);
   });
 
+  it.each(["cloud", "cloud/azure/return?code=test&state=nonce", "connections", "connected-systems",
+    "gmail", "calendar", "email", "location", "finance", "finance/import", "kai", "ria", "example"])(
+    "keeps the explicit %s child through sign-in for completed owners",
+    async (child) => {
+      bootstrapStateMock.mockResolvedValue({ hasVault: true, setupCompleted: true });
+      const redirectPath = `/one/setup/${child}`;
+      await expect(PostAuthRouteService.resolveAfterLogin({ userId: "user_123", redirectPath })).resolves.toBe(redirectPath);
+    },
+  );
+
   it("does not send completed vault users back into onboarding from a stale redirect", async () => {
     bootstrapStateMock.mockResolvedValue({
       hasVault: true,
@@ -468,7 +479,7 @@ describe("PostAuthRouteService", () => {
     await expect(
       PostAuthRouteService.resolveAfterLogin({
         userId: "user_123",
-        redirectPath: ROUTES.ONE_SETUP_KAI,
+        redirectPath: ROUTES.ONE_SETUP,
       }),
     ).resolves.toBe(ROUTES.HOME);
   });
@@ -501,7 +512,7 @@ describe("PostAuthRouteService", () => {
     expect(updatePreVaultStateMock).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps interrupted pre-vault onboarding on the AI-choice step after restart", async () => {
+  it("keeps interrupted pre-vault onboarding in protected chat after restart", async () => {
     bootstrapStateMock.mockResolvedValue({
       hasVault: false,
       setupCompleted: null,
@@ -524,7 +535,7 @@ describe("PostAuthRouteService", () => {
         userId: "user_123",
         phoneNumber: "+16505550101",
       }),
-    ).resolves.toBe(ROUTES.ONE_SETUP);
+    ).resolves.toBe(ROUTES.HOME);
     expect(updatePreVaultStateMock).not.toHaveBeenCalled();
   });
 
@@ -551,7 +562,7 @@ describe("PostAuthRouteService", () => {
         userId: "user_123",
         phoneNumber: "+16505550101",
       }),
-    ).resolves.toBe(ROUTES.ONE_SETUP);
+    ).resolves.toBe(ROUTES.HOME);
     expect(updatePreVaultStateMock).not.toHaveBeenCalled();
   });
 
@@ -598,7 +609,7 @@ describe("PostAuthRouteService", () => {
         userId: "user_123",
         phoneNumber: null,
       }),
-    ).resolves.toBe(buildPhoneMandateRoute(ROUTES.ONE_SETUP));
+    ).resolves.toBe(buildPhoneMandateRoute(ROUTES.HOME));
   });
 
   it("keeps completed no-vault accounts home without repeating phone onboarding", async () => {
@@ -811,22 +822,10 @@ describe("PostAuthRouteService", () => {
         phoneNumber: null,
         hostname: "dev.one.hushh.ai",
       })
-    ).resolves.toBe(buildPhoneMandateRoute(ROUTES.ONE_SETUP));
+    ).resolves.toBe(buildPhoneMandateRoute(ROUTES.HOME));
   });
 
-  describe("first-run One Setup gate", () => {
-    beforeEach(() => {
-      OneSetupGateService.reset("user_gate");
-    });
-
-    // These two used to assert ROUTES.ONE_SETUP for an unseen first-run vault
-    // user. That was correct while the default home route was ROUTES.ONE_HOME
-    // (the dashboard) -- a setup surface a resolved user could safely visit
-    // and leave. Once the canonical home route became ROUTES.HOME (chat),
-    // the same redirect walked straight into OnboardingJourneyGuard's
-    // unconditional "eject a resolved account from any setup surface" rule,
-    // so the person never reached the nudge OR chat -- they landed back on
-    // the dashboard instead. See `applyFirstRunSetupGate`'s comment.
+  describe("protected chat entry", () => {
     it("does not nudge a first-run vault user into setup when the destination is chat", async () => {
       bootstrapStateMock.mockResolvedValue({
         hasVault: true,
@@ -838,7 +837,6 @@ describe("PostAuthRouteService", () => {
         PostAuthRouteService.resolveAfterLogin({
           userId: "user_gate",
           phoneVerified: true,
-          enableFirstRunSetupGate: true,
         }),
       ).resolves.toBe(ROUTES.HOME);
     });
@@ -851,39 +849,6 @@ describe("PostAuthRouteService", () => {
         setupSkipped: false,
       });
       loadPendingOnboardingMock.mockResolvedValue(null);
-
-      await expect(
-        PostAuthRouteService.resolveAfterLogin({
-          userId: "user_gate",
-          phoneVerified: true,
-          enableFirstRunSetupGate: true,
-        }),
-      ).resolves.toBe(ROUTES.HOME);
-    });
-
-    it("does not gate when the setup nudge has already been seen", async () => {
-      OneSetupGateService.markSeen("user_gate");
-      bootstrapStateMock.mockResolvedValue({
-        hasVault: true,
-        setupCompleted: true,
-        setupCompletedAt: 1,
-      });
-
-      await expect(
-        PostAuthRouteService.resolveAfterLogin({
-          userId: "user_gate",
-          phoneVerified: true,
-          enableFirstRunSetupGate: true,
-        }),
-      ).resolves.toBe(ROUTES.HOME);
-    });
-
-    it("does not gate when the caller has not opted in", async () => {
-      bootstrapStateMock.mockResolvedValue({
-        hasVault: true,
-        setupCompleted: true,
-        setupCompletedAt: 1,
-      });
 
       await expect(
         PostAuthRouteService.resolveAfterLogin({
@@ -905,12 +870,11 @@ describe("PostAuthRouteService", () => {
           userId: "user_gate",
           redirectPath: ROUTES.KAI_PORTFOLIO,
           phoneVerified: true,
-          enableFirstRunSetupGate: true,
         }),
       ).resolves.toBe(ROUTES.KAI_PORTFOLIO);
     });
 
-    it("routes a user with unresolved onboarding straight to the hosting-first wizard", async () => {
+    it("routes a user with unresolved onboarding through protected chat", async () => {
       bootstrapStateMock.mockResolvedValue({
         hasVault: true,
         setupCompleted: false,
@@ -921,9 +885,8 @@ describe("PostAuthRouteService", () => {
         PostAuthRouteService.resolveAfterLogin({
           userId: "user_gate",
           phoneVerified: true,
-          enableFirstRunSetupGate: true,
         }),
-      ).resolves.toBe(ROUTES.ONE_SETUP);
+      ).resolves.toBe(ROUTES.HOME);
     });
   });
   it.each([null, undefined])("does not interpret unknown phone status (%s) as a fresh-account challenge", async (phoneVerified) => {

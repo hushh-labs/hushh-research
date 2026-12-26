@@ -20,7 +20,7 @@ const settlement = vi.hoisted(() => {
     contacts: vi.fn().mockResolvedValue(undefined),
     legal: vi.fn().mockResolvedValue(undefined),
     notify: vi.fn().mockResolvedValue(undefined),
-    route: vi.fn().mockResolvedValue("/one/setup"),
+    route: vi.fn().mockResolvedValue("/"),
     journey: vi.fn().mockResolvedValue(undefined),
     requiredCookie: vi.fn(), flowCookie: vi.fn(),
     router: { push: vi.fn(), replace: vi.fn() },
@@ -138,7 +138,7 @@ describe("AuthStep committed provider settlement", () => {
     publishValidatedAuthSessionPrincipal({ firebaseUid: user.uid, ownerId: user.uid, accountGeneration: 0 });
     await act(async () => { view.rerender(createElement(AuthStep, { redirectPath: "/one" })); });
     expect(settlement.route).toHaveBeenCalledTimes(1);
-    expect(settlement.router.replace).toHaveBeenCalledExactlyOnceWith("/one/setup");
+    expect(settlement.router.replace).toHaveBeenCalledExactlyOnceWith("/");
     expect(settlement.mint).not.toHaveBeenCalled();
   });
 
@@ -183,7 +183,7 @@ describe("AuthStep committed provider settlement", () => {
       else settlement.currentUser = { uid: "different-owner" };
       await act(async () => {
         if (scenario.endsWith("reject")) failRoute(new Error("route unavailable"));
-        else finishRoute("/one/setup");
+        else finishRoute("/");
       });
       expect(settlement.journey).not.toHaveBeenCalled();
       expect(settlement.requiredCookie).not.toHaveBeenCalled();
@@ -194,7 +194,7 @@ describe("AuthStep committed provider settlement", () => {
     },
   );
 
-  it.each(["same", "changed", "signed-out"] as const)("settles an unmounted signup only for its current Firebase owner (%s)", async (owner) => {
+  it.each(["same", "opt-in", "changed", "signed-out"] as const)("settles an unmounted signup only for its current Firebase owner (%s)", async (owner) => {
     let finish!: (result: unknown) => void;
     let signal: AbortSignal | undefined;
     let startExchange!: () => void;
@@ -204,6 +204,9 @@ describe("AuthStep committed provider settlement", () => {
       return new Promise((resolve) => { finish = resolve; });
     });
     const { unmount } = render(createElement(AuthStep, { redirectPath: "/one" }));
+    const contacts = await screen.findByRole("checkbox", { name: "Find people I know" });
+    expect(contacts).not.toBeChecked();
+    if (owner === "opt-in") fireEvent.click(contacts);
     fireEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
     act(() => startExchange());
     const user = { uid: "committed-owner", getIdToken: vi.fn().mockResolvedValue("firebase-token") };
@@ -211,12 +214,17 @@ describe("AuthStep committed provider settlement", () => {
       contactsGrant: { accessToken: "ephemeral-token", authority: "firebase-signup" } };
     unmount();
     expect(signal?.aborted).toBe(true);
-    settlement.currentUser = owner === "same" ? user : owner === "changed" ? { uid: "other-owner" } : null;
+    settlement.currentUser = owner === "same" || owner === "opt-in" ? user : owner === "changed" ? { uid: "other-owner" } : null;
     await act(async () => { finish(result); await Promise.resolve(); });
-    if (owner === "same") {
+    if (owner === "same" || owner === "opt-in") {
       expect(settlement.begin).toHaveBeenCalledExactlyOnceWith(user);
       expect(settlement.legal).toHaveBeenCalledExactlyOnceWith(user, true);
-      expect(settlement.contacts).toHaveBeenCalledExactlyOnceWith(result, "google", expect.any(String), true);
+      if (owner === "opt-in") {
+        expect(settlement.contacts).toHaveBeenCalledExactlyOnceWith(result, "google", expect.any(String), true);
+      } else {
+        expect(settlement.contacts).not.toHaveBeenCalled();
+        expect(result.contactsGrant).toBeUndefined();
+      }
       expect(settlement.complete).toHaveBeenCalledExactlyOnceWith(7);
     } else {
       expect(settlement.begin).not.toHaveBeenCalled();

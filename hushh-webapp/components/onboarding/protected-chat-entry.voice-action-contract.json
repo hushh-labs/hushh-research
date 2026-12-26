@@ -1,7 +1,7 @@
 {
   "schema_version": "kai.local_action_contract.v1",
-  "surface_id": "one_setup_hub",
-  "surface_title": "One Setup Hub",
+  "surface_id": "one_setup_navigation",
+  "surface_title": "One setup destinations",
   "docs_references": [
     "docs/architecture/finance/kai-action-gateway-vnext.md",
     "docs/development/quality/one-onboarding-architecture.md"
@@ -38,13 +38,12 @@
       ],
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
+        "hidden_navigable": true,
         "navigation_prerequisites": []
       },
       "guard_ids": [
@@ -57,9 +56,7 @@
         "path": "route",
         "target": "/one/setup/cloud"
       },
-      "control_ids": [
-        "one_setup_tile_cloud"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": []
     },
@@ -84,11 +81,10 @@
       ],
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
         "hidden_navigable": true,
         "navigation_prerequisites": [
@@ -126,13 +122,12 @@
       ],
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
+        "hidden_navigable": true,
         "navigation_prerequisites": []
       },
       "guard_ids": [
@@ -145,9 +140,7 @@
         "path": "route",
         "target": "/one/setup/gmail"
       },
-      "control_ids": [
-        "one_setup_tile_gmail"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": []
     },
@@ -169,13 +162,12 @@
       ],
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
+        "hidden_navigable": true,
         "navigation_prerequisites": []
       },
       "guard_ids": [
@@ -188,9 +180,7 @@
         "path": "route",
         "target": "/one/setup/calendar"
       },
-      "control_ids": [
-        "one_setup_tile_calendar"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": []
     },
@@ -210,13 +200,12 @@
       ],
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
+        "hidden_navigable": true,
         "navigation_prerequisites": []
       },
       "guard_ids": [
@@ -229,9 +218,7 @@
         "path": "route",
         "target": "/one/setup/location"
       },
-      "control_ids": [
-        "one_setup_tile_location"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": [],
       "command": {
@@ -260,13 +247,12 @@
       ],
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
+        "hidden_navigable": true,
         "navigation_prerequisites": []
       },
       "guard_ids": [
@@ -279,9 +265,7 @@
         "path": "route",
         "target": "/one/setup/email"
       },
-      "control_ids": [
-        "one_setup_tile_email"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": []
     },
@@ -303,13 +287,12 @@
       ],
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
+        "hidden_navigable": true,
         "navigation_prerequisites": []
       },
       "guard_ids": [
@@ -322,9 +305,7 @@
         "path": "route",
         "target": "/one/setup/finance"
       },
-      "control_ids": [
-        "one_setup_tile_finance"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": []
     },
@@ -346,13 +327,12 @@
       ],
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
+        "hidden_navigable": true,
         "navigation_prerequisites": []
       },
       "guard_ids": [
@@ -365,9 +345,7 @@
         "path": "route",
         "target": "/one/setup/ria"
       },
-      "control_ids": [
-        "one_setup_tile_ria"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": []
     },
@@ -393,13 +371,12 @@
       ],
       "reachability": {
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ],
-        "hidden_navigable": false,
+        "hidden_navigable": true,
         "navigation_prerequisites": []
       },
       "guard_ids": [
@@ -412,143 +389,9 @@
         "path": "route",
         "target": "/one/setup/connected-systems"
       },
-      "control_ids": [
-        "one_setup_tile_connected-systems"
-      ],
+      "control_ids": [],
       "state_exposure": [],
       "docs_references": []
-    },
-    {
-      "action_id": "setup.hub_master_ack",
-      "label": "Finish setup",
-      "meaning": "Validates the AI access choice, then requires the private vault to be created or unlocked before One opens home.",
-      "aliases": [
-        "i'm done setting up",
-        "finish setup"
-      ],
-      "search_keywords": [
-        "finish",
-        "done",
-        "vault",
-        "protect",
-        "setup"
-      ],
-      "reachability": {
-        "routes": [
-          "/one/setup"
-        ],
-        "screens": [
-          "one_setup_hub",
-          "one_setup"
-        ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": []
-      },
-      "guard_ids": [
-        "auth_signed_in"
-      ],
-      "risk_level": "low",
-      "execution_policy": "allow_direct",
-      "execution_target": {
-        "status": "wired",
-        "path": "local_handler",
-        "target": "setup.hub_master_ack"
-      },
-      "control_ids": [
-        "one-setup-master-ack"
-      ],
-      "state_exposure": [
-        "capabilities completed count"
-      ],
-      "docs_references": [
-        "hushh-webapp/components/onboarding/setup/one-setup-hub.tsx"
-      ]
-    },
-    {
-      "action_id": "setup.memory_import_skip",
-      "label": "Skip",
-      "meaning": "Discards the unsubmitted draft and completes required setup without importing it.",
-      "aliases": [
-        "skip memory import"
-      ],
-      "search_keywords": [
-        "memory",
-        "import",
-        "skip"
-      ],
-      "reachability": {
-        "routes": [
-          "/one/setup"
-        ],
-        "screens": [
-          "one_setup_hub",
-          "one_setup"
-        ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [
-          "Open the import step after phone, hosting and AI setup."
-        ]
-      },
-      "guard_ids": [
-        "auth_signed_in"
-      ],
-      "risk_level": "low",
-      "execution_policy": "allow_direct",
-      "execution_target": {
-        "status": "wired",
-        "path": "local_handler",
-        "target": "setup.memory_import_skip"
-      },
-      "control_ids": [
-        "one-memory-import-skip"
-      ],
-      "state_exposure": [],
-      "docs_references": [
-        "hushh-webapp/components/onboarding/setup/memory-import-step.tsx"
-      ]
-    },
-    {
-      "action_id": "setup.hub_continue",
-      "label": "Continue",
-      "meaning": "Validates phone, hosting and AI setup, then opens the optional memory import step. It does not acknowledge setup completion.",
-      "aliases": [
-        "continue setup",
-        "import my memory"
-      ],
-      "search_keywords": [
-        "continue",
-        "memory",
-        "import",
-        "setup"
-      ],
-      "reachability": {
-        "routes": [
-          "/one/setup"
-        ],
-        "screens": [
-          "one_setup_hub",
-          "one_setup"
-        ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": []
-      },
-      "guard_ids": [
-        "auth_signed_in"
-      ],
-      "risk_level": "low",
-      "execution_policy": "allow_direct",
-      "execution_target": {
-        "status": "wired",
-        "path": "local_handler",
-        "target": "setup.hub_continue"
-      },
-      "control_ids": [
-        "one-setup-continue"
-      ],
-      "state_exposure": [],
-      "docs_references": [
-        "hushh-webapp/components/onboarding/setup/one-setup-hub.tsx"
-      ]
     }
   ],
   "search": {}

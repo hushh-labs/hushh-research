@@ -51722,11 +51722,10 @@
       "navigation": {
         "fallback": "/one/setup/cloud",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -51876,11 +51875,10 @@
       "navigation": {
         "fallback": "/one/setup/connections",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -52027,11 +52025,10 @@
       "navigation": {
         "fallback": "/one/setup/gmail",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -52177,11 +52174,10 @@
       "navigation": {
         "fallback": "/one/setup/calendar",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -52328,11 +52324,10 @@
       "navigation": {
         "fallback": "/one/setup/location",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -52481,11 +52476,10 @@
       "navigation": {
         "fallback": "/one/setup/email",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -52632,11 +52626,10 @@
       "navigation": {
         "fallback": "/one/setup/finance",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -52782,11 +52775,10 @@
       "navigation": {
         "fallback": "/one/setup/ria",
         "routes": [
-          "/one/setup"
+          "/"
         ],
         "screens": [
-          "one_setup_hub",
-          "one_setup"
+          "chat"
         ]
       },
       "outputSchema": {
@@ -52845,452 +52837,6 @@
       "settlement_proof": "validated_route_settlement",
       "side_effect": {
         "classification": "navigation"
-      },
-      "supported_entrypoints": [
-        "voice",
-        "chat",
-        "typed_search",
-        "command_bar",
-        "ui"
-      ],
-      "technical_interaction": {
-        "allowed_types": [
-          "oauth",
-          "native_permission"
-        ],
-        "policy": "platform_required_only",
-        "requires_user_interaction": false
-      },
-      "telemetry_event": "app_intelligence.action",
-      "version": 1
-    },
-    {
-      "aliases": [
-        "Finish setup",
-        "i'm done setting up",
-        "finish setup"
-      ],
-      "authorization": {
-        "guard_ids": [
-          "auth_signed_in"
-        ],
-        "ownership": "server_resolved_for_target_entity",
-        "predicates": [
-          {
-            "authority": "server",
-            "effect": "required",
-            "id": "auth_signed_in"
-          }
-        ],
-        "server_revalidation": "identity_consent_and_domain_service"
-      },
-      "availability": {
-        "feature_flags": [],
-        "product_available": true
-      },
-      "capability_id": "setup.hub_master_ack",
-      "confirmation": {
-        "mode": "none",
-        "required": false,
-        "requires_trusted_tap": false,
-        "surface": null
-      },
-      "description": "Validates the AI access choice, then requires the private vault to be created or unlocked before One opens home.",
-      "execution": {
-        "binding_ref": "semantic_action:setup.hub_master_ack",
-        "executor": {
-          "kind": "existing_ui_semantic_action",
-          "settlement": "directive_ledger_settlement"
-        },
-        "mode": "client_directive",
-        "outcome": "EXECUTE",
-        "target": {
-          "path": "local_handler",
-          "status": "wired",
-          "target": "setup.hub_master_ack"
-        }
-      },
-      "goal_id": "goal.setup.hub_master_ack",
-      "idempotency": {
-        "scope": "action_and_normalized_slots",
-        "strategy": "action_directive_ledger"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "kind": "action",
-      "label": "Finish setup",
-      "navigation": {
-        "fallback": "setup.hub_master_ack",
-        "routes": [
-          "/one/setup"
-        ],
-        "screens": [
-          "one_setup_hub",
-          "one_setup"
-        ]
-      },
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "preconditions": {
-        "guard_ids": [
-          "auth_signed_in"
-        ],
-        "mounted_surface_required": true,
-        "requires_signed_in": true,
-        "requires_vault": false
-      },
-      "render_surface": null,
-      "required_entities": [],
-      "search_keywords": [
-        "finish",
-        "done",
-        "vault",
-        "protect",
-        "setup"
-      ],
-      "settlement_proof": "directive_ledger_settlement",
-      "side_effect": {
-        "classification": "client_semantic_action"
-      },
-      "supported_entrypoints": [
-        "voice",
-        "chat",
-        "typed_search",
-        "command_bar",
-        "ui"
-      ],
-      "technical_interaction": {
-        "allowed_types": [
-          "oauth",
-          "native_permission"
-        ],
-        "policy": "platform_required_only",
-        "requires_user_interaction": false
-      },
-      "telemetry_event": "app_intelligence.action",
-      "version": 1
-    },
-    {
-      "aliases": [
-        "Skip",
-        "skip memory import"
-      ],
-      "authorization": {
-        "guard_ids": [
-          "auth_signed_in"
-        ],
-        "ownership": "server_resolved_for_target_entity",
-        "predicates": [
-          {
-            "authority": "server",
-            "effect": "required",
-            "id": "auth_signed_in"
-          }
-        ],
-        "server_revalidation": "identity_consent_and_domain_service"
-      },
-      "availability": {
-        "feature_flags": [],
-        "product_available": true
-      },
-      "capability_id": "setup.memory_import_skip",
-      "confirmation": {
-        "mode": "none",
-        "required": false,
-        "requires_trusted_tap": false,
-        "surface": null
-      },
-      "description": "Discards the unsubmitted draft and completes required setup without importing it.",
-      "execution": {
-        "binding_ref": "semantic_action:setup.memory_import_skip",
-        "executor": {
-          "kind": "existing_ui_semantic_action",
-          "settlement": "directive_ledger_settlement"
-        },
-        "mode": "client_directive",
-        "outcome": "EXECUTE",
-        "target": {
-          "path": "local_handler",
-          "status": "wired",
-          "target": "setup.memory_import_skip"
-        }
-      },
-      "goal_id": "goal.setup.memory_import_skip",
-      "idempotency": {
-        "scope": "action_and_normalized_slots",
-        "strategy": "action_directive_ledger"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "kind": "action",
-      "label": "Skip",
-      "navigation": {
-        "fallback": "setup.memory_import_skip",
-        "routes": [
-          "/one/setup"
-        ],
-        "screens": [
-          "one_setup_hub",
-          "one_setup"
-        ]
-      },
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "preconditions": {
-        "guard_ids": [
-          "auth_signed_in"
-        ],
-        "mounted_surface_required": true,
-        "requires_signed_in": true,
-        "requires_vault": false
-      },
-      "render_surface": null,
-      "required_entities": [],
-      "search_keywords": [
-        "memory",
-        "import",
-        "skip"
-      ],
-      "settlement_proof": "directive_ledger_settlement",
-      "side_effect": {
-        "classification": "client_semantic_action"
-      },
-      "supported_entrypoints": [
-        "voice",
-        "chat",
-        "typed_search",
-        "command_bar",
-        "ui"
-      ],
-      "technical_interaction": {
-        "allowed_types": [
-          "oauth",
-          "native_permission"
-        ],
-        "policy": "platform_required_only",
-        "requires_user_interaction": false
-      },
-      "telemetry_event": "app_intelligence.action",
-      "version": 1
-    },
-    {
-      "aliases": [
-        "Continue",
-        "continue setup",
-        "import my memory"
-      ],
-      "authorization": {
-        "guard_ids": [
-          "auth_signed_in"
-        ],
-        "ownership": "server_resolved_for_target_entity",
-        "predicates": [
-          {
-            "authority": "server",
-            "effect": "required",
-            "id": "auth_signed_in"
-          }
-        ],
-        "server_revalidation": "identity_consent_and_domain_service"
-      },
-      "availability": {
-        "feature_flags": [],
-        "product_available": true
-      },
-      "capability_id": "setup.hub_continue",
-      "confirmation": {
-        "mode": "none",
-        "required": false,
-        "requires_trusted_tap": false,
-        "surface": null
-      },
-      "description": "Validates phone, hosting and AI setup, then opens the optional memory import step. It does not acknowledge setup completion.",
-      "execution": {
-        "binding_ref": "semantic_action:setup.hub_continue",
-        "executor": {
-          "kind": "existing_ui_semantic_action",
-          "settlement": "directive_ledger_settlement"
-        },
-        "mode": "client_directive",
-        "outcome": "EXECUTE",
-        "target": {
-          "path": "local_handler",
-          "status": "wired",
-          "target": "setup.hub_continue"
-        }
-      },
-      "goal_id": "goal.setup.hub_continue",
-      "idempotency": {
-        "scope": "action_and_normalized_slots",
-        "strategy": "action_directive_ledger"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "kind": "action",
-      "label": "Continue",
-      "navigation": {
-        "fallback": "setup.hub_continue",
-        "routes": [
-          "/one/setup"
-        ],
-        "screens": [
-          "one_setup_hub",
-          "one_setup"
-        ]
-      },
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "preconditions": {
-        "guard_ids": [
-          "auth_signed_in"
-        ],
-        "mounted_surface_required": true,
-        "requires_signed_in": true,
-        "requires_vault": false
-      },
-      "render_surface": null,
-      "required_entities": [],
-      "search_keywords": [
-        "continue",
-        "memory",
-        "import",
-        "setup"
-      ],
-      "settlement_proof": "directive_ledger_settlement",
-      "side_effect": {
-        "classification": "client_semantic_action"
       },
       "supported_entrypoints": [
         "voice",
@@ -60349,7 +59895,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "82dba4fff719ec9d736e10e8281606dc9e6a8439d4cd01775dbb6c5abb18c0a0",
+      "projection_digest": "ba92acf6aa20aef92ec2b360ebbef116f14f56cdda8aa72f71fdd1bb1b98d47d",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60359,7 +59905,7 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
+        "capability_graph_evolution": "f7b636897ca36638eb2d7c5c2cbdc007c775e7c80965076698fa8e26145662f1",
         "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
         "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
@@ -60368,7 +59914,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "4077b1ed3ea5e376",
+      "source_revision": "728261db91644b7f",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61886,7 +61432,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "4077b1ed3ea5e376",
+    "source_revision": "728261db91644b7f",
     "web": {
       "actions": [
         {
@@ -61929,7 +61475,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "053e12bc62696f6889c355043f5691b3d609300f3dd287b8efaf5b598ac580ca",
+      "projection_digest": "51940ac9b2b511460971132957b4d88731ba9ea251cbe619c3301b9c4f364a6a",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61939,7 +61485,7 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
+        "capability_graph_evolution": "f7b636897ca36638eb2d7c5c2cbdc007c775e7c80965076698fa8e26145662f1",
         "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
         "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
@@ -61948,7 +61494,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "4077b1ed3ea5e376",
+      "source_revision": "728261db91644b7f",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -63505,7 +63051,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "4077b1ed3ea5e376",
+  "revision": "728261db91644b7f",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -63516,6 +63062,15 @@
         "chat.switch_to_one",
         "chat.switch_to_puppy",
         "onboarding.claim_one",
+        "setup.open_calendar",
+        "setup.open_cloud",
+        "setup.open_connected_systems",
+        "setup.open_connections",
+        "setup.open_email",
+        "setup.open_finance",
+        "setup.open_gmail",
+        "setup.open_location",
+        "setup.open_ria",
         "wallet.add",
         "wallet.list",
         "wallet.reveal"
@@ -65229,23 +64784,10 @@
       "version": 1
     },
     {
-      "action_ids": [
-        "setup.hub_continue",
-        "setup.hub_master_ack",
-        "setup.memory_import_skip",
-        "setup.open_calendar",
-        "setup.open_cloud",
-        "setup.open_connected_systems",
-        "setup.open_connections",
-        "setup.open_email",
-        "setup.open_finance",
-        "setup.open_gmail",
-        "setup.open_location",
-        "setup.open_ria"
-      ],
+      "action_ids": [],
       "capability_id": "screen:/one/setup",
       "kind": "screen",
-      "label": "one_setup_hub",
+      "label": "compatibility_redirect",
       "route_pattern": "/one/setup",
       "telemetry_event": "app_intelligence.navigation",
       "version": 1
@@ -65745,12 +65287,39 @@
   "semantic_diff": {
     "added": [],
     "breaking": [],
-    "changed": [],
+    "changed": [
+      "actions:setup.open_calendar",
+      "actions:setup.open_cloud",
+      "actions:setup.open_connections",
+      "actions:setup.open_email",
+      "actions:setup.open_finance",
+      "actions:setup.open_gmail",
+      "actions:setup.open_location",
+      "actions:setup.open_ria",
+      "screens:screen:/",
+      "screens:screen:/one/setup"
+    ],
     "compatible": [],
-    "deprecated": [],
-    "from_revision": null,
+    "deprecated": [
+      "actions:setup.hub_continue",
+      "actions:setup.hub_master_ack",
+      "actions:setup.memory_import_skip",
+      "actions:setup.open_calendar",
+      "actions:setup.open_cloud",
+      "actions:setup.open_connections",
+      "actions:setup.open_email",
+      "actions:setup.open_finance",
+      "actions:setup.open_gmail",
+      "actions:setup.open_location",
+      "actions:setup.open_ria"
+    ],
+    "from_revision": "4077b1ed3ea5e376",
     "migrated": [],
-    "removed": []
+    "removed": [
+      "actions:setup.hub_continue",
+      "actions:setup.hub_master_ack",
+      "actions:setup.memory_import_skip"
+    ]
   },
   "services": [
     {
@@ -68129,21 +67698,21 @@
     }
   ],
   "source_digests": {
-    "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
+    "capability_graph_evolution": "f7b636897ca36638eb2d7c5c2cbdc007c775e7c80965076698fa8e26145662f1",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "463068cc6f661989877c581f3876a42a9fa41907f178ce7a35bc9241763e24ef",
+    "kai_action_gateway": "afc3af62891dabff763722aced4d84670443b23ffb60f8de62b260a7518aa3d6",
     "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
     "product_agent_registry": "c30045dcb9fcf498076c4fbe4788a335390bb7923e8c3d16b6b85cd36dc5af5d",
-    "route_orchestration_index": "98b40647dd7e72d0662e61dae63786e88338ee1af60711d703febd16adb55c49",
+    "route_orchestration_index": "0fc1c3f164791d745db8f4348e7c1e464ff425393ba266c19347ea123afe6f66",
     "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
   },
-  "source_revision": "4077b1ed3ea5e376",
+  "source_revision": "728261db91644b7f",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "4077b1ed3ea5e376",
+    "current_graph_revision": "728261db91644b7f",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -68335,6 +67904,7 @@
           "3e761f3cb5bebeaf",
           "3f0371709b57d13e",
           "3f77e197ed47cf60",
+          "4077b1ed3ea5e376",
           "40907773861ad847",
           "40d33ecfbb962a88",
           "40d5079952d7dc69",
@@ -69115,6 +68685,7 @@
           "3db0840d0577cee8",
           "3e761f3cb5bebeaf",
           "3f0371709b57d13e",
+          "4077b1ed3ea5e376",
           "40d33ecfbb962a88",
           "415dd51703bf0166",
           "41ce76d431046107",
@@ -69655,6 +69226,7 @@
           "3db0840d0577cee8",
           "3e761f3cb5bebeaf",
           "3f0371709b57d13e",
+          "4077b1ed3ea5e376",
           "40d33ecfbb962a88",
           "415dd51703bf0166",
           "43fbab2867244cf5",
@@ -70512,6 +70084,7 @@
           "3e761f3cb5bebeaf",
           "3f0371709b57d13e",
           "3f77e197ed47cf60",
+          "4077b1ed3ea5e376",
           "40907773861ad847",
           "40d33ecfbb962a88",
           "40d5079952d7dc69",
@@ -71260,6 +70833,7 @@
           "3db0840d0577cee8",
           "3e761f3cb5bebeaf",
           "3f0371709b57d13e",
+          "4077b1ed3ea5e376",
           "40d33ecfbb962a88",
           "415dd51703bf0166",
           "41ce76d431046107",
@@ -72175,6 +71749,7 @@
           "3e761f3cb5bebeaf",
           "3f0371709b57d13e",
           "3f77e197ed47cf60",
+          "4077b1ed3ea5e376",
           "40907773861ad847",
           "40d33ecfbb962a88",
           "40d5079952d7dc69",
@@ -73003,6 +72578,7 @@
           "3e761f3cb5bebeaf",
           "3f0371709b57d13e",
           "3f77e197ed47cf60",
+          "4077b1ed3ea5e376",
           "40907773861ad847",
           "40d33ecfbb962a88",
           "40d5079952d7dc69",
@@ -73829,6 +73405,7 @@
           "3e761f3cb5bebeaf",
           "3f0371709b57d13e",
           "3f77e197ed47cf60",
+          "4077b1ed3ea5e376",
           "40907773861ad847",
           "40d33ecfbb962a88",
           "40d5079952d7dc69",

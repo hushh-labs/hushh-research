@@ -26,9 +26,9 @@ test.beforeAll(async () => {
     } }],
     resolve: { alias: [
       ...["@/hooks/use-auth", "@/lib/firebase/auth-context", "@/lib/vault/vault-context", "@/lib/persona/persona-context",
-        "@/lib/agent/chat-onboarding/use-chat-onboarding", "@/lib/profile/gmail-connector-store",
+        "@/lib/profile/gmail-connector-store",
         "@/lib/navigation/use-root-chat-deferred-ready", "@/lib/one-voice/readiness", "@/hooks/use-effective-avatar-url",
-        "@/lib/agent/use-one-display-name", "@/lib/agent/use-entry-welcome", "@/lib/services/model-preference-service", "@/lib/agent/use-one-model-preference",
+        "@/lib/agent/use-one-display-name", "@/lib/services/model-preference-service", "@/lib/agent/use-one-model-preference",
         "@/lib/services/auth-service", "./auth-service", "@/lib/firebase/config", "@/lib/firebase", "@/components/vault/vault-unlock-dialog", "next/navigation",
       ].map(find => ({ find: new RegExp(`^${find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), replacement: boundary })),
       { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
@@ -1507,6 +1507,49 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
       }
       expect(patches).toEqual([{ path: history + target, body: { undo_title_revision: revision } }]);
       expect(writes).toEqual([]);
+    });
+  }
+}
+
+for (const theme of ["light", "dark"] as const) {
+  for (const width of [390, 1280]) {
+    test(`first-chat workspace ${width}px ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      await page.emulateMedia({ colorScheme: theme });
+      const errors: string[] = [];
+      const reads: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+      await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== "http://localhost") return route.abort();
+        if (url.pathname === "/new-chat-fixture") return route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: `<!doctype html><html class="${theme}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script></html>`,
+        });
+        if (["fetch", "xhr"].includes(route.request().resourceType())) reads.push(url.pathname);
+        return route.fulfill({ json: {} });
+      });
+      const url = "http://localhost/new-chat-fixture?vault=1&typing=1&feedback=1";
+      await page.goto(url);
+      await expect(page.getByTestId("agent-chat-suggestions")).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      const baseline = reads.splice(0);
+      await page.goto(url + "&firstChat=1");
+      const greeting = page.getByRole("region", { name: "Name your private agent" });
+      await expect(greeting).toBeInViewport({ ratio: 1 });
+      await expect(greeting.getByRole("button")).toHaveText(["One", "Jack", "Sam", "Custom"]);
+      await expect(page.getByTestId("agent-chat-composer")).toBeInViewport();
+      await page.waitForLoadState("networkidle");
+      const remaining = [...baseline];
+      for (const call of reads) {
+        expect(remaining, "first chat added " + call).toContain(call);
+        remaining.splice(remaining.indexOf(call), 1);
+      }
+      expect(errors).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      const proof = process.env.ONBOARDING_PROOF_DIR;
+      if (proof) await page.screenshot({ path: `${proof}/workspace-${width}-${theme}.png` });
     });
   }
 }

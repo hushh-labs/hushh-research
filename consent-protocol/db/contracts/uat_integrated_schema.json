@@ -1,7 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 504,
-  "expected_schema_head": 504,
+  "expected_migration_version": 506,
+  "expected_schema_head": 506,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -5483,6 +5483,8 @@
       "one_hosting_legacy_shared_at",
       "one_magic_intelligence_saved",
       "one_runtime_setup_choice",
+      "one_write_count",
+      "one_write_minute",
       "primary_method",
       "primary_wrapper_id",
       "recovery_encrypted_vault_key",

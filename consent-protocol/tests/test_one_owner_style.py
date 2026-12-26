@@ -400,3 +400,12 @@ async def test_name_assessment_nonce_is_correlation_not_authority(surface):
     # Without onboarding arguments the live device name contract applies.
     result = await propose_style_settings(_name_question_context(), preferred_name="Kay")
     assert result["status"] == "preferred_name_update_ready"
+
+
+@pytest.mark.parametrize("name", ["A" * 17, "123", "<script>", "Name!", "𐐀" * 9])
+async def test_private_agent_name_rejects_invalid_device_writes(name):
+    from hushh_mcp.one_adk.preferences_tools import set_agent_name
+
+    result = await set_agent_name(name, _name_question_context())
+    assert result["status"] == "invalid_argument"
+    assert "experience" not in result

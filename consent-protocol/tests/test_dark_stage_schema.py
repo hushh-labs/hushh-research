@@ -16,11 +16,33 @@ DARK = _load_ops_module("schema_504", "scripts/ops/dark_stage_schema.py")
 GUARD = _load_ops_module("guard_504", "scripts/ops/db_migration_release_guard.py")
 
 
-def inputs():
+def current_inputs():
     return (
         json.loads((DB_DIR / "release_migration_manifest.json").read_bytes()),
         json.loads((DB_DIR / "contracts/prod_core_schema.json").read_bytes()),
     )
+
+
+def inputs():
+    """Recreate the reviewed 504 inputs without widening the production rollout."""
+    manifest, contract = current_inputs()
+    budget = "506_one_owner_preference_budget.sql"
+    manifest["ordered_migrations"].remove(budget)
+    manifest["groups"]["iam"].remove(budget)
+    del manifest["rollback_migrations"][budget]
+    for column in ("one_write_minute", "one_write_count"):
+        contract["required_tables"]["vault_keys"].remove(column)
+    contract["expected_migration_version"] = 504
+    contract["expected_schema_head"] = 504
+    return manifest, contract
+
+
+def test_dark_view_rejects_unreviewed_one_preference_budget():
+    manifest, contract = current_inputs()
+    pinned_manifest, pinned_contract = inputs()
+    for pair in ((manifest, contract), (manifest, pinned_contract), (pinned_manifest, contract)):
+        with pytest.raises(ValueError, match="unexpected canonical 504"):
+            DARK.dark_view(*pair)
 
 
 def test_observe_only_projection_passes_the_production_guard(tmp_path):
@@ -40,8 +62,13 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
     contract_path.write_text(json.dumps(schema))
     files, errors = GUARD._parse_migration_files(DB_DIR / "migrations")
     assert not errors
-    selected, _, errors = GUARD._load_release_lane(
+    _, _, errors = GUARD._load_release_lane(
         manifest_path, release_environment="production", migration_files=files
+    )
+    assert errors == ["release_manifest_repo_head_unaccounted:506_one_owner_preference_budget.sql"]
+    pinned_files = [item for item in files if item.version <= 504]
+    selected, _, errors = GUARD._load_release_lane(
+        manifest_path, release_environment="production", migration_files=pinned_files
     )
     assert not errors
     assert selected == [f for f in manifest["ordered_migrations"] if f != DARK.STRICT]

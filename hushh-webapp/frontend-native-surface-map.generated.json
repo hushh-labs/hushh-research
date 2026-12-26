@@ -9640,58 +9640,42 @@
       "page_file": "app/one/setup/page.tsx",
       "physical_page_exists": true,
       "route_contract": {
-        "mode": "standard",
-        "exemption_reason": null,
-        "shell_verification_file": "components/onboarding/setup/one-setup-hub.tsx",
-        "shell_verification_includes": [
-          "AppPageShell",
-          "AppPageHeaderRegion",
-          "AppPageContentRegion",
-          "PageHeader"
-        ],
+        "mode": "redirect",
+        "exemption_reason": "Compatibility-only redirect to the canonical root Chat workspace.",
+        "shell_verification_file": null,
+        "shell_verification_includes": [],
         "interaction_layer_policy": {
           "allowed_families": []
         },
         "voice_playbook": {
-          "playbook_id": "route.one.setup",
-          "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
-          "screen": "one_setup_hub",
-          "entry_cue": "Name your agent, connect what helps today, pick a style, then finish setup.",
-          "proactivity": "on_entry",
-          "primary_action_id": "setup.hub_continue",
-          "happy_path_action_ids": [
-            "setup.open_cloud",
-            "setup.open_gmail",
-            "setup.open_calendar",
-            "setup.open_location",
-            "setup.open_email",
-            "setup.open_finance",
-            "setup.open_ria",
-            "setup.memory_import_skip",
-            "setup.hub_continue",
-            "setup.hub_master_ack"
-          ],
+          "playbook_id": "route.one.setup.compatibility",
+          "purpose": "Redirect legacy setup links to the canonical Chat workspace.",
+          "screen": "compatibility_redirect",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
           "required_inputs": [],
           "recoveries": {
-            "blocked": "Explain the current guard and retain the goal.",
+            "blocked": "Explain that the legacy link is no longer an active workspace and retain the goal.",
             "cancelled": "Respect the cancellation and retain a safe next step.",
-            "failed": "Acknowledge the failure without claiming completion.",
+            "failed": "Acknowledge the redirect failure without claiming completion.",
             "timeout": "Retain the goal and offer one safe retry.",
-            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "callback_error": "Return to the verified root Chat route without claiming success.",
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
-          "completion_boundary": "Continue opens optional memory import. Finish setup or Skip retains the required vault and setup-save boundaries; a submitted import runs through the shared Chat memory writer in the background after completion.",
+          "completion_boundary": "The redirect completes only after the browser settles at the root Chat route.",
           "next_route": "/",
           "return_policy": "resolve_root",
-          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+          "out_of_scope_behavior": "Do not render the removed legacy setup surface."
         }
       },
       "native": {
         "route": "/one/setup",
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fsetup",
-        "expectedMarker": "native-route-one-setup",
-        "expectedRoute": "/one/setup",
+        "expectedMarker": "native-route-home",
+        "expectedRoute": "/",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -9702,7 +9686,7 @@
         "app_page_shell": false,
         "page_header": false,
         "settings_ui": false,
-        "shared_loader": true,
+        "shared_loader": false,
         "back_button_pattern": "shared-shell"
       },
       "voice_action_contract_file": null,
@@ -10370,8 +10354,8 @@
         "route": "/one/setup/gmail",
         "classification": "native-required-functional",
         "initialRoute": "/login?redirect=%2Fone%2Fsetup%2Fgmail",
-        "expectedMarker": "native-route-one-setup",
-        "expectedRoute": "/one/setup",
+        "expectedMarker": "native-route-home",
+        "expectedRoute": "/",
         "autoReviewerLogin": true,
         "expectedAuth": "authenticated",
         "allowedDataStates": [
@@ -12727,5 +12711,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "cf6d4986aa961efafe8cf796ddf3093884c8cfb238260c21a37b99721eeca6e6"
+  "content_sha256": "4f3d2de4fca33bbd39c36188c442aeb94da612064f8628c52a51a6a82c5df6b4"
 }

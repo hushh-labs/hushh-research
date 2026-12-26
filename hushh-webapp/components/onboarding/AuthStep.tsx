@@ -145,7 +145,7 @@ export function AuthStep({
   compact?: boolean;
 }) {
   const [hydrated, setHydrated] = useState(false);
-  const [findInitialContacts, setFindInitialContacts] = useState(true);
+  const [findInitialContacts, setFindInitialContacts] = useState(false);
   const initialContactsEnabled = !browserHandoff && AuthService.canRequestInitialGoogleContacts();
   const nativeTestConfig = useNativeTestConfig();
   const router = useRouter();
@@ -356,7 +356,6 @@ export function AuthStep({
           redirectPath: explicitTargetPath ?? undefined,
           idToken: resolvedIdToken,
           phoneNumber,
-          enableFirstRunSetupGate: true,
         });
         if (!stillCurrent()) return undefined;
 
@@ -366,7 +365,7 @@ export function AuthStep({
         const nextPath = resumeImportFlow ? ROUTES.KAI_IMPORT : resolvedPath;
 
         const firebaseSessionOnly = isFirebaseSessionOnlyRoute(nextPath);
-        if (!firebaseSessionOnly) {
+        if (!firebaseSessionOnly && nextPath !== ROUTES.HOME && !nextPath.startsWith("/?")) {
           await PreVaultUserStateService.syncOnboardingJourney({
             userId,
             phase:
@@ -396,7 +395,7 @@ export function AuthStep({
         if (!stillCurrent()) return undefined;
         console.warn("[AuthStep] Failed to resolve post-auth route:", error);
         const safeFallbackPath =
-          targetPath === ROUTES.ONE_SETUP ||
+          targetPath === ROUTES.ONE_SETUP ? ROUTES.HOME :
           targetPath === ROUTES.ONE_SETUP_FINANCE ||
           targetPath === ROUTES.KAI_IMPORT
             ? ROUTES.KAI_HOME
@@ -659,9 +658,10 @@ export function AuthStep({
         });
       void ApiService.notifyFirstWelcome({ idToken });
       void LegalAcceptanceService.recordSignInAcceptance(result.user, true);
-      if (method === "google" || method === "apple") {
-        void InitialContactsOnboardingService.begin(result, method, attemptId,
-          initialContactsEnabled && findInitialContacts).catch(() => undefined);
+      if (method === "google" && initialContactsEnabled && findInitialContacts) {
+        await InitialContactsOnboardingService.begin(result, method, attemptId, true).catch(() => undefined);
+      } else {
+        delete result.contactsGrant;
       }
       if (growthJourney) {
         trackGrowthFunnelStepCompleted({ journey: growthJourney, step: "auth_completed",

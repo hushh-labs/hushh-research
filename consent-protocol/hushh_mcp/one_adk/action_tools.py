@@ -6067,11 +6067,6 @@ async def run_app_action(
             "status": "terminal",
             "message": "One is already claimed for this session.",
         }
-    if clean_id == "setup.hub_master_ack" and onboarding.get("root_resolved") is True:
-        return {
-            "status": "terminal",
-            "message": "Setup acknowledgement is already complete.",
-        }
     if (
         clean_id in {"phone_mandate.submit_number", "phone_mandate.submit_code"}
         and onboarding.get("phone_verified") is True
