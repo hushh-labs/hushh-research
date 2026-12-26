@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toInvestorMessage } from "@/lib/copy/investor-language";
 import { waitFor } from "@testing-library/react";
 
 vi.mock("@/lib/services/vault-service", () => ({
@@ -207,6 +208,28 @@ describe("VaultMethodService.changePassphrase", () => {
         newPassphrase: "new-passphrase-123",
       }),
     ).rejects.toThrow(/older domain/i);
+  });
+
+  // E2 (#11034): the message must not send the person to a host by name.
+  it("names no host in the RP mismatch message", async () => {
+    upsertWrapperMock.mockRejectedValueOnce(
+      new Error("wrapper rp id is not allowed for this environment"),
+    );
+
+    const failure = await VaultMethodService.changePassphrase({
+      userId: "uid-1",
+      currentVaultKey:
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      newPassphrase: "new-passphrase-123",
+    }).catch((error: Error) => error);
+
+    expect(String((failure as Error).message)).toBe(
+      "This passkey was enrolled under an older domain. Use your password once, then turn the passkey on again.",
+    );
+    // The surfaced copy for the same code says the same thing.
+    expect(toInvestorMessage("VAULT_PASSKEY_ENROLL_REQUIRED")).toBe(
+      (failure as Error).message,
+    );
   });
   it("preserves passphrase primary selection result shape", async () => {
     const result = await VaultMethodService.changePassphrase({
