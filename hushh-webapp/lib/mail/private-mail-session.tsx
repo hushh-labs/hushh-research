@@ -438,7 +438,8 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   }, [owner, grantSet]);
   const visible = summaries[briefScope];
   const decided = items?.scope === scope ? items.value : NO_ITEMS;
-  const attentionCounts = Object.fromEntries(available.flatMap(row => {
+  // Until the owner's own decisions are read, a count would include what they already dismissed, so there is none.
+  const attentionCounts = Object.fromEntries((items?.scope === scope ? available : []).flatMap(row => {
     const brief = saved[JSON.stringify([scope, row.accountId, row.credentialId])]?.brief;
     // What the owner snoozed or dismissed is not waiting on them, so it is not counted.
     return brief ? [[row.accountId, needsOwner(brief.attention, decided, {account: row.accountId, connection: row.credentialId}, new Date())]] : [];
@@ -452,9 +453,9 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const shown = useMemo(() => on.map(row => row.accountId), [on]);
   const snapshot = !viewAll && selected ? saved[briefScope] : undefined;
   const latest = snapshot?.brief;
-  const overviewBanner = latest?.coverage?.initialBootstrapCompleted !== undefined && account
+  const overviewBanner = latest?.coverage?.initialBootstrapCompleted !== undefined && account && account in attentionCounts
     ? {
-        needsInput: attentionCounts[account] ?? 0,
+        needsInput: attentionCounts[account]!,
         initialBootstrapCompleted: latest.coverage.initialBootstrapCompleted,
         coveredSince: latest.coverage.coveredSince ?? null,
         lastSyncedAt: latest.lastSyncedAt ?? null,
