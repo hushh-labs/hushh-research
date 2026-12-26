@@ -68,7 +68,7 @@ describe("Shared access card in One's chat", () => {
     const guard = source.lastIndexOf("if (chatOnboardingPending) return;", feedRead);
     expect(guard).toBeGreaterThan(-1);
     expect(feedRead - guard).toBeLessThan(80);
-    expect(source).toContain("const chatOnboardingPending = !chatOnboarding.resolved;");
+    expect(source).toContain("const chatOnboardingPending = chatOnboarding.pending;");
     expect(source).toContain("sharedAccessStreamItem(");
     expect(source).not.toContain('headline: "Information shared with One"');
   });

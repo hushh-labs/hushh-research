@@ -47,6 +47,15 @@
         "chat.switch_to_one",
         "chat.switch_to_puppy",
         "onboarding.claim_one",
+        "setup.open_calendar",
+        "setup.open_cloud",
+        "setup.open_connected_systems",
+        "setup.open_connections",
+        "setup.open_email",
+        "setup.open_finance",
+        "setup.open_gmail",
+        "setup.open_location",
+        "setup.open_ria",
         "wallet.add",
         "wallet.list",
         "wallet.reveal"
@@ -6571,69 +6580,45 @@
     {
       "route_pattern": "/one/setup",
       "page_file": "app/one/setup/page.tsx",
-      "route_mode": "standard",
-      "orchestration_class": "interactive",
-      "instruction_id": "route.one.setup",
-      "context_policy": "publish",
+      "route_mode": "redirect",
+      "orchestration_class": "transitional",
+      "instruction_id": "route.one.setup.compatibility",
+      "context_policy": "suppress",
       "voice_playbook": {
-        "playbook_id": "route.one.setup",
-        "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
-        "screen": "one_setup_hub",
-        "entry_cue": "Name your agent, connect what helps today, pick a style, then finish setup.",
-        "proactivity": "on_entry",
-        "primary_action_id": "setup.hub_continue",
-        "happy_path_action_ids": [
-          "setup.open_cloud",
-          "setup.open_gmail",
-          "setup.open_calendar",
-          "setup.open_location",
-          "setup.open_email",
-          "setup.open_finance",
-          "setup.open_ria",
-          "setup.memory_import_skip",
-          "setup.hub_continue",
-          "setup.hub_master_ack"
-        ],
+        "playbook_id": "route.one.setup.compatibility",
+        "purpose": "Redirect legacy setup links to the canonical Chat workspace.",
+        "screen": "compatibility_redirect",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
         "required_inputs": [],
         "recoveries": {
-          "blocked": "Explain the current guard and retain the goal.",
+          "blocked": "Explain that the legacy link is no longer an active workspace and retain the goal.",
           "cancelled": "Respect the cancellation and retain a safe next step.",
-          "failed": "Acknowledge the failure without claiming completion.",
+          "failed": "Acknowledge the redirect failure without claiming completion.",
           "timeout": "Retain the goal and offer one safe retry.",
-          "callback_error": "Return to the verified callback recovery path without claiming success.",
+          "callback_error": "Return to the verified root Chat route without claiming success.",
           "route_mismatch": "Use the verified current route and its generated actions only."
         },
-        "completion_boundary": "Continue opens optional memory import. Finish setup or Skip retains the required vault and setup-save boundaries; a submitted import runs through the shared Chat memory writer in the background after completion.",
+        "completion_boundary": "The redirect completes only after the browser settles at the root Chat route.",
         "next_route": "/",
         "return_policy": "resolve_root",
-        "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        "out_of_scope_behavior": "Do not render the removed legacy setup surface."
       },
       "interaction_layer_policy": {
         "allowed_families": []
       },
-      "canonical_screen": "one_setup_hub",
+      "canonical_screen": "compatibility_redirect",
       "voice_contract_file": null,
-      "action_ids": [
-        "setup.hub_continue",
-        "setup.hub_master_ack",
-        "setup.memory_import_skip",
-        "setup.open_calendar",
-        "setup.open_cloud",
-        "setup.open_connected_systems",
-        "setup.open_connections",
-        "setup.open_email",
-        "setup.open_finance",
-        "setup.open_gmail",
-        "setup.open_location",
-        "setup.open_ria"
-      ],
-      "action_coverage": "inherited",
+      "action_ids": [],
+      "action_coverage": "none",
       "delegation_policy": {
-        "mode": "no_delegation",
+        "mode": "block_delegation",
         "allowed_delegate_agent_ids": []
       },
-      "trust_boundary": "auth",
-      "native_surface_id": "native-route-one-setup"
+      "trust_boundary": "none",
+      "native_surface_id": "native-route-home"
     },
     {
       "route_pattern": "/one/setup/[capability]",
@@ -7113,7 +7098,7 @@
         "allowed_delegate_agent_ids": []
       },
       "trust_boundary": "auth",
-      "native_surface_id": "native-route-one-setup"
+      "native_surface_id": "native-route-home"
     },
     {
       "route_pattern": "/one/setup/kai",

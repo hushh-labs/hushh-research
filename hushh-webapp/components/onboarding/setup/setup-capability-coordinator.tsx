@@ -10,6 +10,7 @@ import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-ac
 import { useAuth } from "@/lib/firebase/auth-context";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import {
+  buildOneChatEntry,
   buildOneSetupCapabilityRoute,
   buildOneSetupFinanceImportRoute,
   resolveOneSetupReturnTo,
@@ -87,7 +88,7 @@ export function resolveSetupCapabilityReturnTarget({
   hasExplicitIncompleteSetup: boolean;
 }): string {
   if (journeyMode === "individual") return ROUTES.ONE_HOME;
-  if (hasExplicitIncompleteSetup) return ROUTES.ONE_SETUP;
+  if (hasExplicitIncompleteSetup) return ROUTES.HOME;
   return resolveCapabilityHandoffTarget(capabilityId);
 }
 
@@ -129,12 +130,10 @@ export function resolveSetupCapabilityTerminalTarget({
   ) {
     return continuation;
   }
-  // A capability may prefer to hand off straight to its own workspace after a
-  // Finish (e.g. Location). That shortcut is only safe once the overall
-  // first-run setup is actually resolved. If setup is still explicitly
-  // incomplete — the master "Finish setup" (which requires Connections) has
-  // not been completed yet — finishing an individual capability like Location
-  // must return the user to the /one/setup hub, never jump into the workspace.
+  // Resume any safe continuation after the mandatory entry checks.
+  if (hasExplicitIncompleteSetup && journeyMode === "root") {
+    return buildOneChatEntry(continuation);
+  }
   if (
     kind === "finish" &&
     journeyMode !== "individual" &&
@@ -159,7 +158,7 @@ export function resolveSetupCapabilityTerminalTarget({
 }
 
 export function resolveSetupCapabilityTerminalScreen(targetRoute: string) {
-  const screen = deriveVoiceRouteScreen(targetRoute).screen;
+  const screen = deriveVoiceRouteScreen(targetRoute, undefined, { authenticated: true }).screen;
   return screen === "unknown" ? undefined : screen;
 }
 
@@ -190,7 +189,7 @@ type UseSetupCapabilityCoordinatorParams = {
   /** A capability may have more than one physical setup workspace. */
   screenId?: string;
   /**
-   * Root setup returns to the setup hub. Individual setup is an intentional
+   * Root setup returns to protected chat. Individual setup is an intentional
    * post-onboarding re-entry and returns to One. Auto derives the mode from
    * the freshly revalidated account setup state.
    */
@@ -327,7 +326,7 @@ export function useSetupCapabilityCoordinator({
     [router],
   );
   const returnToSetup = useCallback(() => {
-    replaceRoute(ROUTES.ONE_SETUP);
+    replaceRoute(ROUTES.HOME);
   }, [replaceRoute]);
 
   useEffect(() => {
@@ -425,7 +424,7 @@ export function useSetupCapabilityCoordinator({
         console.warn("[SetupCapabilityCoordinator] Failed to prepare setup:", error);
         if (!cancelled) {
           toast.error("This setup could not be prepared. Please try again.");
-          replaceRoute(ROUTES.ONE_SETUP);
+          replaceRoute(ROUTES.HOME);
         }
       }
     })();
@@ -485,11 +484,11 @@ export function useSetupCapabilityCoordinator({
           resolvedJourneyMode === "root" &&
           journey.onboardingActiveCapability !== capabilityId
         ) {
-          replaceRoute(ROUTES.ONE_SETUP);
+          replaceRoute(ROUTES.HOME);
           return {
             status: "blocked",
-            summary: "A different setup is active. Returning to setup.",
-            routeAfter: ROUTES.ONE_SETUP,
+            summary: "A different setup is active. Returning to One.",
+            routeAfter: ROUTES.HOME,
           };
         }
 
@@ -563,12 +562,8 @@ export function useSetupCapabilityCoordinator({
                 ? "Setup is complete. Opening Finance."
                 : "Skipped for now. Opening Finance."
               : kind === "finish"
-              ? resolvedJourneyMode === "individual"
-                ? "Setup is complete. Returning to One."
-                : "Setup is complete. Returning to setup."
-              : resolvedJourneyMode === "individual"
-                ? "Skipped for now. Returning to One."
-                : "Skipped for now. Returning to setup.",
+              ? "Setup is complete. Returning to One."
+              : "Skipped for now. Returning to One.",
           routeAfter: targetRoute,
           screenAfter: resolveSetupCapabilityTerminalScreen(targetRoute),
         };
@@ -585,9 +580,9 @@ export function useSetupCapabilityCoordinator({
         return {
           status: stale ? "blocked" : "failed",
           summary: stale
-            ? "This setup changed in another session. Returning to setup."
+            ? "This setup changed in another session. Returning to One."
             : "Setup could not be saved. Please try again.",
-          ...(stale ? { routeAfter: ROUTES.ONE_SETUP } : {}),
+          ...(stale ? { routeAfter: ROUTES.HOME } : {}),
         };
       } finally {
         setIsSettling(false);

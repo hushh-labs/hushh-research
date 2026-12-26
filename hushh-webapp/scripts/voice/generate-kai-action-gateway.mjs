@@ -333,10 +333,7 @@ function inferGoalRequiredInputs(action) {
 }
 
 function createDefaultGoalWorkflowSteps(action) {
-  // Setup terminal controls share one authored coordinator: after its local
-  // handler settles, it always returns to the hub. Do not derive this from a
-  // control's current route, or voice will claim completion before the hub is
-  // visible. Explicit per-action goals can still override this default.
+  // Capability completion returns through the compatibility redirect to chat.
   if (/^setup\.(finish|skip)_/.test(action.action_id)) {
     return [
       {
@@ -345,8 +342,8 @@ function createDefaultGoalWorkflowSteps(action) {
         label: action.label,
         failure_behavior: "stop",
         settlement_target: {
-          route: "/one/setup",
-          screen: "one_setup_hub",
+          route: "/",
+          screen: "chat",
         },
       },
     ];

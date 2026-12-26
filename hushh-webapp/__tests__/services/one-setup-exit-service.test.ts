@@ -17,14 +17,12 @@ const {
   syncKaiSetupStateMock,
   syncOnboardingJourneyMock,
   primeSetupResolvedMock,
-  markSeenMock,
   setRequiredCookieMock,
   setFlowActiveCookieMock,
 } = vi.hoisted(() => ({
   syncKaiSetupStateMock: vi.fn(),
   syncOnboardingJourneyMock: vi.fn(),
   primeSetupResolvedMock: vi.fn(),
-  markSeenMock: vi.fn(),
   setRequiredCookieMock: vi.fn(),
   setFlowActiveCookieMock: vi.fn(),
 }));
@@ -39,10 +37,6 @@ vi.mock("@/lib/services/pre-vault-user-state-service", () => ({
     syncOnboardingJourney: syncOnboardingJourneyMock,
     primeSetupResolved: primeSetupResolvedMock,
   },
-}));
-
-vi.mock("@/lib/services/one-setup-gate-service", () => ({
-  OneSetupGateService: { markSeen: markSeenMock },
 }));
 
 vi.mock("@/lib/services/onboarding-route-cookie", () => ({

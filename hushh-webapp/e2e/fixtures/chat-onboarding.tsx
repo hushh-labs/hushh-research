@@ -4,62 +4,16 @@ import { OneAccessOverview } from "../../components/agent/one-access-overview";
 import { createRoot } from "react-dom/client";
 
 import { CHAT_USER_BUBBLE_CLASSNAME } from "../../components/agent/chat-message-styles";
-import {
-  AgentFollowUpSuggestions,
-  AgentSuggestionList,
-} from "../../components/agent/agent-follow-up-suggestions";
-import {
-  ChatOnboardingDailyTip,
-  ChatOnboardingTurns,
-} from "../../components/agent/chat-onboarding/chat-onboarding-transcript";
-import { useChatOnboarding, type ChatOnboardingController } from "../../lib/agent/chat-onboarding/use-chat-onboarding";
+import { AgentFollowUpSuggestions, AgentSuggestionList } from "../../components/agent/agent-follow-up-suggestions";
+import { ChatOnboardingDailyTip, FirstChatGreeting } from "../../components/agent/chat-onboarding/chat-onboarding-transcript";
+import { useChatOnboarding } from "../../lib/agent/chat-onboarding/use-chat-onboarding";
 import { useOneDisplayName } from "../../lib/agent/use-one-display-name";
 import { beginChatPreferredNameTurn } from "../../lib/agent/chat-preferred-name-turn";
 import { saveChatPreferredName } from "../../lib/agent/owner-style-settings-writer";
 import { ApiService } from "@/lib/services/api-service";
-import type { ChatOnboardingTurn } from "../../lib/agent/chat-onboarding/chat-onboarding-machine";
-import {
-  focusChips,
-  welcomeText,
-} from "../../lib/agent/chat-onboarding/chat-onboarding-script";
 
-/**
- * One chat's onboarding at real width: transcript and choice layout inside
- * the chat's reading column, alongside isolated suggestion and tip samples. The assistant bubble
- * is a stand-in with AgentBubble's exact width and type classes (the real one
- * pulls the whole signed-in workspace into the bundle); the onboarding pieces
- * under test are the real modules. The person's own turn wears the shipped
- * accent bubble (CHAT_USER_BUBBLE_CLASSNAME), so text selection on it is
- * measured against the real fill.
- */
-const TURNS: ChatOnboardingTurn[] = [
-  { id: "t1", role: "assistant", text: welcomeText("Kushal"), anchor: null },
-  { id: "t2", role: "user", text: "Jack", anchor: null },
-  {
-    id: "t3",
-    role: "assistant",
-    text: "You can call me Jack. What should I help with first?",
-    anchor: null,
-    chips: focusChips(),
-  },
-];
 function Harness() {
   const [tipOpen, setTipOpen] = useState(true);
-  const controller: ChatOnboardingController = {
-    resolved: false,
-    turns: TURNS,
-    activeControlTurnId: "t3",
-    isActiveTurn: (turn) => turn.id === "t3",
-    shownTurns: new Map(TURNS.map((turn) => [turn.id, "9:41 AM"])),
-    shownTurnTimes: new Map(),
-    markShown: () => undefined,
-    busy: false,
-    onChip: () => undefined,
-    onCustomName: () => undefined,
-    answerNameFromText: () => "ignored",
-    dailyTip: null,
-    dismissDailyTip: () => undefined,
-  };
   return (
     <main data-agent-chat-workspace="page" data-profile-type-scale="chat" className="min-h-dvh bg-background px-4 pt-5 text-foreground sm:px-6 lg:px-8">
       <div data-testid="transcript" className="mx-auto flex w-full max-w-4xl flex-col gap-6">
@@ -79,31 +33,12 @@ function Harness() {
             />
           ) : null}
         </div>
-        <ChatOnboardingTurns
-          controller={controller}
-          slot={{ kind: "top" }}
-          renderBubble={(message) => (
-            <div
-              data-message-role={message.role}
-              className={
-                message.role === "user"
-                  ? "flex w-full justify-end"
-                  : "flex w-full justify-start"
-              }
-            >
-              <div className="min-w-0 max-w-[90%] sm:max-w-[min(82%,48rem)]">
-                {message.role === "user" ? (
-                  <div className={`text-sm leading-6 ${CHAT_USER_BUBBLE_CLASSNAME}`}>
-                    <span className="whitespace-pre-wrap break-words">{message.text}</span>
-                  </div>
-                ) : (
-                  <div className="px-1 py-2 text-sm leading-6">{message.text}</div>
-                )}
-              </div>
-            </div>
-          )}
-          onConnect={() => undefined}
-        />
+        <div data-message-role="assistant" className="flex w-full justify-start">What can I help with?</div>
+        <div data-message-role="user" className="flex w-full justify-end">
+          <div className={`text-sm leading-6 ${CHAT_USER_BUBBLE_CLASSNAME}`}>
+            <span className="whitespace-pre-wrap break-words">Prepare a short plan for tomorrow.</span>
+          </div>
+        </div>
         <AgentFollowUpSuggestions
           suggestions={["Show my connected apps", "Help me prepare for tomorrow with a short plan that I can review and edit before using it"]}
           onSelect={() => undefined}
@@ -120,9 +55,8 @@ function NameJourney() {
   const [message, setMessage] = useState("");
   const name = useOneDisplayName();
   const controller = useChatOnboarding({
-    userId: "synthetic-owner", displayName: "Owner", vaultKey: "ab".repeat(32),
-    vaultOwnerToken: "synthetic-owner-token", isVaultUnlocked: true, startSignal: !ordinary,
-    messages: [], conversationId: "synthetic-chat", visiblePrompts: [],
+    userId: "synthetic-owner", displayName: name, vaultKey: "ab".repeat(32),
+    vaultOwnerToken: "synthetic-owner-token", isVaultUnlocked: true,
   });
   async function submit() {
     if (!text.trim() || sending || controller.busy) return;
@@ -133,6 +67,7 @@ function NameJourney() {
         vaultOwnerToken: "synthetic-owner-token", name: chosen, beforeEffect, mayPublish,
       }),
     });
+    controller.acceptTask();
     setSending(true);
     setMessage("");
     try {
@@ -149,15 +84,12 @@ function NameJourney() {
       setMessage("I couldn't read that reply. Please try again.");
     } finally { setSending(false); }
   }
-  return <main className="mx-auto flex h-dvh max-w-4xl flex-col gap-6 overflow-y-auto p-4 text-foreground">
+  return <main className="mx-auto flex h-dvh bg-background max-w-4xl flex-col gap-6 overflow-y-auto p-4 text-foreground">
     <div aria-label="Chat profile name" className="text-center">{name}</div>
     <OneNameDialog userId="synthetic-owner" vaultKey={"ab".repeat(32)}
       vaultOwnerToken="synthetic-owner-token" name={name} />
-    <ChatOnboardingTurns controller={controller} slot={{ kind: "top" }}
-      renderBubble={message => <p>{message.text}</p>} onConnect={() => undefined}
-      completion={<AgentSuggestionList suggestions={["What's on my calendar this week?", "Which emails need a reply?", "What do you remember about me?"]}
-        layout="starter-grid" label="Start a conversation" onSelect={setText} />} />
-    <form onSubmit={event => { event.preventDefault(); void submit(); }} className="flex gap-2">
+    {!ordinary && controller.pending && <FirstChatGreeting controller={controller} />}
+    <form onSubmit={event => { event.preventDefault(); void submit(); }} className="mt-auto flex gap-2">
       <input aria-label="Your reply" placeholder="Message One"
         value={text} onChange={event => setText(event.target.value)} disabled={sending || controller.busy}
         className="min-h-11 min-w-0 flex-1 rounded-full border px-4" />

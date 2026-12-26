@@ -469,13 +469,13 @@ describe("Top app bar responsive contract", () => {
   it("keeps setup back as navigation and root completion explicit", () => {
     const topBar = read("components/app-ui/top-app-bar.tsx");
     const back = read("lib/navigation/top-shell-back.ts");
-    const setupHub = read("components/onboarding/setup/one-setup-hub.tsx");
+    const setupHub = read("components/onboarding/protected-chat-entry.tsx");
     const exitService = read("lib/services/one-setup-exit-service.ts");
 
     expect(topBar).not.toContain("acknowledgeOneSetupExit({");
     expect(topBar).toContain("navigateTopShellBack({");
     expect(back).toContain("resolveTopShellBackAction");
-    expect(setupHub).toContain("acknowledgeOneSetupExit({");
+    expect(setupHub).toContain("primeOneSetupResolved({");
     expect(exitService).toContain("export function acknowledgeOneSetupExit");
     expect(exitService).toContain("primeOneSetupResolved({");
     expect(exitService).toContain(

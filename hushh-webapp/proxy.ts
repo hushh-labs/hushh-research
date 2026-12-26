@@ -6,7 +6,7 @@ import type { NextRequest } from "next/server";
 import { absoluteUrl, PUBLIC_CANONICAL_PATHS, isIndexablePath, isProductionIndexing } from "./lib/seo/site";
 import { isOneProductionAlias, ONE_PRODUCTION_ORIGIN } from "./lib/one/app-origin";
 import { applyWebSecurityHeaders } from "./lib/security/headers";
-import { ROUTES, buildKaiMarketRoute, isAnalyticsExemptRoute, isPublicRoute } from "./lib/navigation/routes";
+import { ROUTES, buildOneChatEntry, buildKaiMarketRoute, isAnalyticsExemptRoute, isPublicRoute } from "./lib/navigation/routes";
 import {
   DEFAULT_PENDING_ATTRIBUTION_TTL_MS,
   PENDING_ATTRIBUTION_COOKIE_NAME,
@@ -81,9 +81,11 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   "/one/finance/market": ROUTES.KAI_HOME,
   // Canonical onboarding and hosting-setup aliases so deep links and bookmarks
   // always land inside the governed setup and Back-navigation graph.
-  "/onboarding": ROUTES.ONE_SETUP,
-  "/one/onboarding": ROUTES.ONE_SETUP,
-  "/setup": ROUTES.ONE_SETUP,
+  "/one/setup": ROUTES.HOME,
+  "/one/setup/index.html": ROUTES.HOME,
+  "/onboarding": ROUTES.HOME,
+  "/one/onboarding": ROUTES.HOME,
+  "/setup": ROUTES.HOME,
   "/one/setup/hosting": ROUTES.ONE_SETUP_CLOUD,
   "/one/profile/hosting/setup": ROUTES.ONE_SETUP_CLOUD,
   "/profile/hosting/setup": ROUTES.ONE_SETUP_CLOUD,
@@ -152,6 +154,10 @@ function routeRequest(request: NextRequest) {
   const legacyRedirectTarget = LEGACY_ROUTE_REDIRECTS[legacyRedirectPath];
   if (legacyRedirectTarget) {
     const url = request.nextUrl.clone();
+    if (["/one/setup", "/one/setup/index.html", "/setup", "/one/onboarding", "/onboarding"].includes(legacyRedirectPath)) {
+      const target = buildOneChatEntry(url.searchParams.get("return_to"));
+      return NextResponse.redirect(new URL(target, url));
+    }
     const [targetPath = legacyRedirectTarget, targetSearch] = legacyRedirectTarget.split("?");
     url.pathname = targetPath;
     if (targetSearch) {

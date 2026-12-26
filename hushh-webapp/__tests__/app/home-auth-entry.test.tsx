@@ -83,6 +83,9 @@ vi.mock("@/components/auth/phone-mandate-guard", () => ({
     <>{children}</>
   ),
 }));
+vi.mock("@/components/onboarding/protected-chat-entry", () => ({
+  ProtectedChatEntry: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
 vi.mock("@/components/agent/agent-chat-workspace", () => ({
   AgentChatWorkspace: () => <div>Chat workspace</div>,
 }));
@@ -239,7 +242,6 @@ describe("authenticated root entry", () => {
       redirectPath: undefined,
       idToken: "redacted-id-token",
       phoneNumber: "+15555550100",
-      enableFirstRunSetupGate: true,
     });
 
     expect(mocks.replace).not.toHaveBeenCalled();

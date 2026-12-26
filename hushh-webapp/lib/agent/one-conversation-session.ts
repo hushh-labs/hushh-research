@@ -101,16 +101,10 @@ export type AgentChatHandoff = {
   createdAtMs: number;
 };
 
-export type OneEntryWelcomeMarker = {
-  userId: string;
-  kind: "post_setup";
-};
-
 type OneConversationSessionState = {
   sessionId: string;
   events: OneConversationMirrorEvent[];
   pendingHandoff: AgentChatHandoff | null;
-  pendingEntryWelcome: OneEntryWelcomeMarker | null;
   /** Active and parked drafts stay in this unlocked process only. */
   composerDraft: OneComposerDraft | null;
   parkedDrafts: readonly OneComposerDraft[];
@@ -130,8 +124,6 @@ type OneConversationSessionState = {
     createdAtMs?: number;
   }) => AgentChatHandoff;
   consumeHandoff: (id: string) => void;
-  queueEntryWelcome: (userId: string) => void;
-  consumeEntryWelcome: (userId: string) => void;
   clearSession: () => void;
 };
 
@@ -196,7 +188,6 @@ export const useOneConversationSession = create<OneConversationSessionState>((se
   sessionId: createSessionId(),
   events: [],
   pendingHandoff: null,
-  pendingEntryWelcome: null,
   composerDraft: null,
   parkedDrafts: [],
   ensureComposerDraft: (ownerId, conversationId = null) => {
@@ -270,17 +261,6 @@ export const useOneConversationSession = create<OneConversationSessionState>((se
     if (get().pendingHandoff?.id !== id) return;
     set({ pendingHandoff: null });
   },
-  queueEntryWelcome: (userId) => {
-    const normalizedUserId = userId.trim();
-    if (!normalizedUserId) return;
-    set({
-      pendingEntryWelcome: { userId: normalizedUserId, kind: "post_setup" },
-    });
-  },
-  consumeEntryWelcome: (userId) => {
-    if (get().pendingEntryWelcome?.userId !== userId) return;
-    set({ pendingEntryWelcome: null });
-  },
   clearSession: () => {
     clearActiveAgentTurnSession(undefined, { reason: "conversation_session_cleared" });
     if (typeof inAppChatSelection.clearInAppChatSelection === "function") {
@@ -290,7 +270,6 @@ export const useOneConversationSession = create<OneConversationSessionState>((se
       sessionId: createSessionId(),
       events: [],
       pendingHandoff: null,
-      pendingEntryWelcome: null,
       composerDraft: null,
       parkedDrafts: [],
     });
