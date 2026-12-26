@@ -666,12 +666,11 @@ append_optional_env "KAI_ANALYZE_DURABLE_RUN_STORE" "${_KAI_ANALYZE_DURABLE_RUN_
 append_optional_env "CONSENT_WEB_FALLBACK_ENABLED" "${_CONSENT_WEB_FALLBACK_ENABLED}"
 append_optional_env "CONSENT_SSE_ENABLED" "${_CONSENT_SSE_ENABLED}"
 # Source from the same reviewed application archive; errors remain blocking.
-# Default-off SSO must not mount client credentials. The cold and
-# restoration readers still require an explicit off marker.
+# Default-off SSO must not mount client credentials. Every default-off
+# production revision requires an explicit off marker for direct birth closure.
 if [[ "${_DEPLOY_ENV}" != uat && "${_WORKOS_CONFIG:-}" == true\|* ]]; then
   source deploy/sso/bind_workos.sh
-elif [[ "${_DEPLOY_ENV}" == production && ( "${_PHONE_DEPLOY_PHASE:-}" == cold ||
-        "${_AUTH_PHONE_RECOVERY_ENABLED:-}" == false ) ]]; then
+elif [[ "${_DEPLOY_ENV}" == production ]]; then
   append_optional_env "WORKOS_SSO_ENABLED" "false"
 fi
 
