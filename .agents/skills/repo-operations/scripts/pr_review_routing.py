@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -121,6 +122,7 @@ def route_target(event, *, apply=False, read=cli_read, read_page=read_file_page,
     number = event["number"]
     source = event["pull_request"]
     if (type(number) is not int or number <= 0 or source["base"]["repo"]["full_name"] != REPO
+            or (source["head"].get("repo") or {}).get("full_name") != REPO
             or source["base"]["ref"] not in {"dev", "uat", "main"}
             or not all(SHA.fullmatch(source[part]["sha"]) for part in ("base", "head"))):
         raise Refused("Invalid routing event identity")
@@ -141,12 +143,20 @@ def route_target(event, *, apply=False, read=cli_read, read_page=read_file_page,
             raise Refused("Changed file inventory moved during routing")
         return team in {item["slug"] for item in pr["requested_teams"]}
 
-    applied = not requested() and apply
-    if applied:
+    result = {"pr": number, "head": source["head"]["sha"], "team": team, "applied": False}
+    if requested() or not apply:
+        return result
+    try:
         write(prefix + "/requested_reviewers", "POST", {"team_reviewers": [team]})
-        if not requested():
-            raise Refused("Review request unconfirmed")
-    return {"pr": number, "head": source["head"]["sha"], "team": team, "applied": applied}
+    except subprocess.CalledProcessError as error:
+        # The job token can lack organization membership access, which GitHub needs
+        # to resolve a team. That is a missing permission, not a routing fault.
+        if not re.search(r"\(HTTP (403|422)\)", str(error.stderr)):
+            raise
+        return {**result, "manual": True}
+    if not requested():
+        raise Refused("Review request unconfirmed")
+    return {**result, "applied": True}
 
 
 def native_codeowner_teams(pr_number, pr):
@@ -277,7 +287,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--pr", type=int)
-    source.add_argument("--pull-request-target", action="store_true", help="Request only from a trusted base workflow")
+    source.add_argument("--pull-request-event", action="store_true", help="Request only from the review routing workflow")
     parser.add_argument("--apply", action="store_true", help="Request the routed Team (manual --pr also reconciles managed Teams)")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true")
@@ -286,9 +296,9 @@ def main():
     if args.pr is not None and args.pr <= 0:
         parser.error("--pr must be positive")
     try:
-        if args.pull_request_target:
-            if os.environ.get("GITHUB_EVENT_NAME") != "pull_request_target" or os.environ.get("GITHUB_REPOSITORY") != REPO:
-                raise Refused("Expected a canonical pull_request_target event")
+        if args.pull_request_event:
+            if os.environ.get("GITHUB_EVENT_NAME") != "pull_request" or os.environ.get("GITHUB_REPOSITORY") != REPO:
+                raise Refused("Expected a canonical pull_request event")
             event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
             result = route_target(event, apply=args.apply, write=write_request)
         else:
@@ -298,6 +308,9 @@ def main():
             if result["already_approved"]:
                 status = "approval recorded"
             status += "; native code-owner request retained: " + ", ".join(result["retained_native_codeowners"])
+        if result.get("manual"):
+            print(f"::warning::GitHub refused the team request from this token. Run ./bin/hushh agents review-route --pr {result['pr']} --apply")
+            status = "manual request needed"
         print(json.dumps(result, indent=2) if args.json else f"PR #{result['pr']}: {result['team']} · {status}")
         return 0
     except (Refused, BoundedReadError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:

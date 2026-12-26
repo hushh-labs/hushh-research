@@ -442,7 +442,7 @@ class BackendDecision(unittest.TestCase):
             self.assertEqual(self.decide("auto", queue=queue), expected, queue)
 
     def test_auto_requires_real_ubuntu_pressure_with_separate_xcode_thresholds(self):
-        for ios, jobs, age in [(False, 6, 90), (True, 24, 720)]:
+        for ios, jobs, age in [(False, 8, 120), (True, 24, 720)]:
             for n, seconds, expected in [
                 (jobs - 1, age - 1, "github"),
                 (jobs, 0, "cloudbuild"),
@@ -579,7 +579,7 @@ class BackendDecision(unittest.TestCase):
         self.assertEqual(log, "in_progress=14 queued=0 planned=11 oldest=0s -> compute=github")
 
     def test_preflight_xcode_and_cost_controls(self):
-        with patch.object(cb, "read_queue", return_value=cb.QueueStats(6, 91)):
+        with patch.object(cb, "read_queue", return_value=cb.QueueStats(8, 121)):
             self.assertEqual(self.plan(None, ios="true")[0], "compute=github")
             self.assertEqual(self.plan(None, ios="false", cost=749.99)[0], "compute=cloudbuild")
             for mode in ("cloudbuild", "shadow", "auto"):
