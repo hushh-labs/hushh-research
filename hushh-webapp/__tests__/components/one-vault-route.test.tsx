@@ -257,6 +257,17 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
     expect(screen.queryByTestId("vault-tab-panel-logins")).toBeNull();
   });
 
+  it.each([
+    ["an empty vault", {}, "", "No keys, IDs, or notes yet"],
+    ["a search with no match", {}, "zebra", "No matching keys, IDs, or notes"],
+    ["a list still loading", { loading: true }, "", "Loading keys, IDs, and notes…"],
+    ["a failed load", { failed: true }, "", "Keys, IDs, and notes are not available right now"],
+  ])("says what is true for %s", (_name, state, query, message) => {
+    render(<SecretsListGroup model={{ ...createSecretsModel(), items: [], panelItems: [], ...state }} singleList />);
+    if (query) fireEvent.change(screen.getByTestId("vault-search-input"), { target: { value: query } });
+    expect(within(screen.getByTestId("vault-keys-governance-group")).getByText(message)).toBeTruthy();
+  });
+
   it("offers one Add menu and routes card and manual creation to the existing owners", async () => {
     render(<SecretsListGroup model={createSecretsModel()} singleList />);
     const open = () => fireEvent.keyDown(screen.getByTestId("vault-add-secret-button"), { key: "Enter" });

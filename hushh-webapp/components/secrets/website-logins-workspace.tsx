@@ -247,14 +247,17 @@ function WebsiteLoginsWorkspaceView(
                   type="button"
                   variant="ghost"
                   size="compact"
-                  className="px-2"
+                  className="px-2 max-md:-my-1.5 max-md:min-h-11 max-md:min-w-11 [@media(pointer:coarse)]:-my-1.5 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                   aria-label="More website login options"
                   disabled={model.busy}
                 >
                   <MoreHorizontal className="size-4" aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent
+                align="end"
+                className="max-md:[&_[data-slot=dropdown-menu-item]]:min-h-11 [@media(pointer:coarse)]:[&_[data-slot=dropdown-menu-item]]:min-h-11"
+              >
                 {!compact ? (
                   <DropdownMenuItem
                     disabled={actionsDisabled}
