@@ -58,7 +58,7 @@ class PodChatSessionAccess:
     async def readable(self, sessions: list[Any]) -> list[Any]:
         from hushh_mcp.services.pod_chat_message_delete import readable_sessions
 
-        return await readable_sessions(self.log, self.owner_id, sessions)
+        return list(await readable_sessions(self.log, self.owner_id, sessions))
 
 
 _pod_chat_access: ContextVar[PodChatSessionAccess | None] = ContextVar(

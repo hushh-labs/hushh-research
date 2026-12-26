@@ -82,6 +82,8 @@ class _PodChatMarksProjection:
         if not isinstance(payload, dict) or payload.get("owner_id") != self._owner_id:
             return []
         conversation, marked = payload.get("conversation_id"), payload.get(field)
+        if not isinstance(conversation, str) or not isinstance(marked, str):
+            return []
         if not _valid_ids([conversation]) or not _valid_ids([marked]):
             return []
         marks = [(str(kind), conversation, marked)]
