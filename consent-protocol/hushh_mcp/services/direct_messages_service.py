@@ -47,6 +47,7 @@ from hushh_mcp.services.pkm_answer_receiving_queries import PARTICIPANT_PRESENTA
 logger = logging.getLogger(__name__)
 
 MAX_DIRECT_MESSAGE_LENGTH = 4_000
+FORWARDED_MESSAGE_PREFIX = "hushh-forwarded:v1\n"
 MAX_DIRECT_ATTACHMENT_BYTES = 5 * 1024 * 1024
 MAX_DIRECT_ATTACHMENT_BASE64_LENGTH = 6_990_508
 ATTACHMENT_CONTENT_PREFIX = "\x1eattachment-v1:"
@@ -427,6 +428,11 @@ def normalize_direct_attachment(value: dict[str, Any] | None) -> dict[str, Any] 
     }
 
 
+def message_body_too_long(content: str) -> bool:
+    """Only the body counts toward the limit, excluding one v1 forwarding marker."""
+    return len(content.removeprefix(FORWARDED_MESSAGE_PREFIX)) > MAX_DIRECT_MESSAGE_LENGTH
+
+
 def _stored_message_content(content: str, attachment: dict[str, Any] | None) -> str:
     if attachment is None:
         return (
@@ -669,14 +675,18 @@ class DirectMessagesService:
 
     @staticmethod
     def _normalize_content(value: object, *, allow_empty: bool = False) -> str:
-        content = str(value or "").strip()
-        if not content and not allow_empty:
+        raw = str(value or "")
+        body = raw.removeprefix(FORWARDED_MESSAGE_PREFIX).strip()
+        if not body and not allow_empty:
             raise DirectMessagesError(
                 "DIRECT_MESSAGE_EMPTY",
                 "Message content cannot be empty.",
                 status_code=422,
             )
-        if len(content) > MAX_DIRECT_MESSAGE_LENGTH:
+        content = (
+            FORWARDED_MESSAGE_PREFIX + body if raw.startswith(FORWARDED_MESSAGE_PREFIX) else body
+        )
+        if message_body_too_long(content):
             raise DirectMessagesError(
                 "DIRECT_MESSAGE_TOO_LONG",
                 f"Message content must be at most {MAX_DIRECT_MESSAGE_LENGTH} characters.",
@@ -1881,6 +1891,10 @@ class DirectMessagesService:
                     deleted_error_message="A deleted message cannot be edited.",
                 )
                 previous_content, attachment = _opened_message_content(self._cipher.open(current))
+                # Older clients may omit the marker when the encoded text exceeds 4000.
+                was_forwarded = previous_content.startswith(FORWARDED_MESSAGE_PREFIX)
+                previous_body = previous_content.removeprefix(FORWARDED_MESSAGE_PREFIX)
+                edited_body = normalized_content.removeprefix(FORWARDED_MESSAGE_PREFIX)
                 read_only_prefixes = self._OPAQUE_SHARE_PREFIXES + (
                     "[wallet-access:",
                     "[advisor-review:",
@@ -1893,14 +1907,16 @@ class DirectMessagesService:
                 )
                 if (
                     read_only_document
-                    or previous_content.strip().lower().startswith(read_only_prefixes)
-                    or normalized_content.lower().startswith(read_only_prefixes)
+                    or previous_body.strip().lower().startswith(read_only_prefixes)
+                    or edited_body.lower().startswith(read_only_prefixes)
                 ):
                     raise DirectMessagesError(
                         "DIRECT_MESSAGE_EDIT_UNSUPPORTED",
                         "Documents and shared request cards cannot be edited in Messages.",
                         status_code=409,
                     )
+                if was_forwarded:
+                    normalized_content = FORWARDED_MESSAGE_PREFIX + edited_body
                 envelope = self._cipher.seal(
                     _stored_message_content(normalized_content, attachment),
                     conversation_id=conversation_key,

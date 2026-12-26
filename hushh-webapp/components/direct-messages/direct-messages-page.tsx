@@ -2017,6 +2017,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               }
             : current,
         );
+        if (isFilteredInbox) void refreshFilteredInbox();
+        CacheSyncService.onDirectMessagesMutated(userId);
       } catch (error) {
         if (ownerRef.current !== userId) return;
         setInbox((current) =>
@@ -2035,7 +2037,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         );
       }
     },
-    [user, userId],
+    [isFilteredInbox, refreshFilteredInbox, user, userId],
   );
   const chatPeople = new Set(inboxItems.map(chat => chat.peerPersonRef));
   const connectedPeople = isFilteredInbox ? [] : connectedSearch.items.filter(person => !person.publicPersonRef || !chatPeople.has(person.publicPersonRef));
@@ -2701,6 +2703,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           conversationId: message.conversationId,
           messageId: message.id,
           content,
+          ...(message.forwarded ? { forwarded: true } : {}),
         });
         if ((generation !== selectionGeneration.current || ownerRef.current !== userId || selectionRef.current !== routeSelection)) return;
         loadGeneration.current += 1;
@@ -3312,15 +3315,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     >
                       <ImageIcon className="h-5 w-5" aria-hidden="true" />
                     </button>
-                    <button
-                      type="button"
-                      className={styles.headerAction}
-                      aria-label="Search messages"
-                      disabled={pendingSelection}
-                      onClick={() => setMessageSearchOpen(true)}
-                    >
-                      <Search className="h-5 w-5" aria-hidden="true" />
-                    </button>
+                    {!messageSearchOpen ? (
+                      <button
+                        type="button"
+                        className={styles.headerAction}
+                        aria-label="Search messages"
+                        disabled={pendingSelection}
+                        onClick={() => setMessageSearchOpen(true)}
+                      >
+                        <Search className="h-5 w-5" aria-hidden="true" />
+                      </button>
+                    ) : null}
                     {profileAction ? <span className={styles.threadProfileAction}>{profileAction}</span> : null}
                   </div>
                 </div>
