@@ -446,6 +446,9 @@ domain lands.
 
 ### Phase 6b. Dedicated Dev push subscription
 
+Mailbox intake is retired: the backend no longer serves these routes or reads their settings.
+Keep this section only to identify and remove resources that were already created.
+
 With the dev backend Cloud Run URL in hand:
 
 1. Update `DEV_ONE_EMAIL_WEBHOOK_AUDIENCE` in `.github/workflows/deploy-dev.yml` to
