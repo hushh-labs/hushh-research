@@ -183,7 +183,11 @@ _MULTI_ZONE_COUNTRIES: frozenset[str] = frozenset({"US", "CA", "AU", "BR", "RU",
 # Zero-PII lock-screen redaction patterns
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_CURRENCY_AMOUNT_RE = re.compile(r"(?:[$€£¥₹]|USD|INR|EUR|GBP)\s?\d[\d,]*(?:\.\d{1,2})?")
+_CURRENCY_AMOUNT_RE = re.compile(
+    r"(?:(?:[$€£¥₹]|\b(?:USD|INR|EUR|GBP|Rs\.?))\s?\d[\d,]*(?:\.\d{1,2})?"
+    r"|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:USD|INR|EUR|GBP|Rs\.?)\b)",
+    re.IGNORECASE,
+)
 _GPS_COORD_RE = re.compile(r"\b-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}\b")
 _SSN_CARD_RE = re.compile(r"\b(?:\d{3}-\d{2}-\d{4}|(?:\d[ -]?){13,19})\b")
 _BEARER_SECRET_RE = re.compile(
@@ -519,7 +523,11 @@ def validate_safe_deep_link(deep_link: str | None, *, fallback: str = "/") -> st
     candidate = str(deep_link or "").strip()
     if not candidate or "://" in candidate or len(candidate) > 256:
         return fallback
-    if candidate == "/" or candidate.startswith(("/?", "/one", "/ria/")):
+    if (
+        candidate == "/"
+        or candidate == "/one"
+        or candidate.startswith(("/?", "/one/", "/one?", "/ria/"))
+    ):
         return candidate
     return fallback
 

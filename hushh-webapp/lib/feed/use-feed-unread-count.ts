@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
 
 import { useAuth } from "@/hooks/use-auth";
+import { HushhNotifications } from "@/lib/capacitor";
 import {
   FEED_STATE_CHANGED_EVENT,
   feedStateChangeReason,
@@ -167,5 +169,19 @@ export function useFeedUnreadCount(options?: { enabled?: boolean }): number | nu
     return () => window.removeEventListener(FEED_STATE_CHANGED_EVENT, recount);
   }, [enabled, load, rootChatReady, foregroundChatActive, session, userId]);
 
-  return countState.session === session ? countState.count : null;
+  const resolvedCount = countState.session === session ? countState.count : null;
+  const lastNativeBadgeRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (resolvedCount === null) return;
+    if (!Capacitor.isNativePlatform()) return;
+    const nextBadge = Math.max(0, Math.min(9999, Math.floor(resolvedCount)));
+    if (lastNativeBadgeRef.current === nextBadge) return;
+    lastNativeBadgeRef.current = nextBadge;
+    void HushhNotifications.setBadgeCount?.({ count: nextBadge }).catch(() => {
+      // Badge sync is presentation-only; ignore transient native bridge errors.
+    });
+  }, [resolvedCount]);
+
+  return resolvedCount;
 }
