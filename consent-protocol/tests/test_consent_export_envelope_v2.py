@@ -428,6 +428,16 @@ def test_canonical_aad_is_stable_and_sorted() -> None:
     assert digest_bytes(encoded) == f"sha256:{hashlib.sha256(encoded).hexdigest()}"
 
 
+def test_ciphertext_digest_requires_nonempty_base64_text() -> None:
+    # The integer also decodes if the boundary silently stringifies its input.
+    assert ciphertext_digest_from_base64("1234") == (digest_bytes(base64.b64decode("1234")), 3)
+    for invalid in (1234, True, None, b"1234", [], {}, "%%%"):
+        with pytest.raises(ValueError, match="^invalid_base64_export_field$"):
+            ciphertext_digest_from_base64(invalid)
+    with pytest.raises(ValueError, match="^empty_export_ciphertext$"):
+        ciphertext_digest_from_base64("")
+
+
 def test_submission_validates_ciphertext_and_server_context() -> None:
     ciphertext = base64.b64encode(b"encrypted-payload").decode()
     ciphertext_digest, ciphertext_bytes = ciphertext_digest_from_base64(ciphertext)

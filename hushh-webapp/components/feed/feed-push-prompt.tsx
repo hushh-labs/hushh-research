@@ -533,6 +533,12 @@ export function isOneNotificationBannerSuppressedRoute(
     normalizedPath === ROUTES.AGENT ||
     normalizedPath.startsWith(`${ROUTES.AGENT}/`) ||
     normalizedPath === ROUTES.ONE_HOME ||
+    normalizedPath === ROUTES.CONSENTS ||
+    normalizedPath.startsWith(`${ROUTES.CONSENTS}/`) ||
+    normalizedPath === "/one/consents" ||
+    normalizedPath.startsWith("/one/consents/") ||
+    normalizedPath === ROUTES.LEGACY_CONSENTS ||
+    normalizedPath.startsWith(`${ROUTES.LEGACY_CONSENTS}/`) ||
     normalizedPath === ROUTES.ONE_LOCATION ||
     normalizedPath.startsWith(`${ROUTES.ONE_LOCATION}/`) ||
     normalizedPath === ROUTES.CONNECT ||

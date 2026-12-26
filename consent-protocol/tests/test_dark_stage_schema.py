@@ -57,9 +57,19 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
     ]
     assert not any(f.startswith(("491_", "499_")) for f in selected)
     assert GUARD._load_contract(contract_path) == (schema, [])
-    assert (
-        json.loads((ROOT / "deploy/production-dark-stage-hold.json").read_bytes())["active"] is True
-    )
+
+
+def test_production_hold_for_26_12_12():
+    hold = json.loads((ROOT / "deploy/production-dark-stage-hold.json").read_bytes())
+    assert hold["train"] == "26.12.12"
+    assert hold["active"] is True
+    assert hold["live_baseline_sha"] == "8ad5c7d4e86d38f8876633a4213a88c0e4abba63"
+    assert hold["dark_stage_tag"] == "stage"
+    assert {
+        "https://stage.one.hussh.ai",
+        "https://stage.one.hussh.si",
+        "https://stage.api.hussh.ai",
+    } <= set(hold["dark_stage_urls"])
 
 
 def test_dark_view_rejects_an_unexpected_base_or_incomplete_contract():
@@ -105,7 +115,9 @@ def test_posture_does_not_follow_the_rollback_reader():
     assert '"HUSHH_TRAFFIC_POSTURE=live"' in source[:start]
     script = (
         """
-env_vars=(HUSHH_TRAFFIC_POSTURE=live KEEP=unchanged)
+env_vars=(HUSHH_TRAFFIC_POSTURE=live KEEP=unchanged DRIVE_WORK_DRAIN_ENABLED=true
+          ANSWER_WORK_DRAIN_ENABLED=true CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED=true
+          PKM_ANSWER_PAYMENTS_ENABLED=true PKM_ANSWER_COMPOSER_ENABLED=true)
 if true; then
 """
         + source[start:end]
@@ -115,8 +127,13 @@ printf '%s\\n' "$env_var_string" "$dark_candidate_env"
     )
     lines = subprocess.check_output(["/bin/bash", "-euc", script], text=True).splitlines()  # noqa: S603
     assert lines == [
-        "HUSHH_TRAFFIC_POSTURE=live|KEEP=unchanged",
-        "HUSHH_TRAFFIC_POSTURE=stage_dark|KEEP=unchanged",
+        "HUSHH_TRAFFIC_POSTURE=live|KEEP=unchanged|DRIVE_WORK_DRAIN_ENABLED=true|"
+        "ANSWER_WORK_DRAIN_ENABLED=true|CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED=true|"
+        "PKM_ANSWER_PAYMENTS_ENABLED=true|PKM_ANSWER_COMPOSER_ENABLED=true",
+        "REFERRAL_SCORING_DRAIN_ENABLED=false|MAIL_SCHEDULED_DRAIN_ENABLED=false|"
+        "HUSHH_TRAFFIC_POSTURE=stage_dark|KEEP=unchanged|DRIVE_WORK_DRAIN_ENABLED=false|"
+        "ANSWER_WORK_DRAIN_ENABLED=false|CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED=false|"
+        "PKM_ANSWER_PAYMENTS_ENABLED=false|PKM_ANSWER_COMPOSER_ENABLED=true",
     ]
 
 

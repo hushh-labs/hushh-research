@@ -2017,6 +2017,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               }
             : current,
         );
+        if (isFilteredInbox) void refreshFilteredInbox();
+        CacheSyncService.onDirectMessagesMutated(userId);
       } catch (error) {
         if (ownerRef.current !== userId) return;
         setInbox((current) =>
@@ -2035,7 +2037,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         );
       }
     },
-    [user, userId],
+    [isFilteredInbox, refreshFilteredInbox, user, userId],
   );
   const chatPeople = new Set(inboxItems.map(chat => chat.peerPersonRef));
   const connectedPeople = isFilteredInbox ? [] : connectedSearch.items.filter(person => !person.publicPersonRef || !chatPeople.has(person.publicPersonRef));
@@ -2701,6 +2703,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           conversationId: message.conversationId,
           messageId: message.id,
           content,
+          ...(message.forwarded ? { forwarded: true } : {}),
         });
         if ((generation !== selectionGeneration.current || ownerRef.current !== userId || selectionRef.current !== routeSelection)) return;
         loadGeneration.current += 1;
@@ -2873,6 +2876,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     <div className={styles.inboxLaneSwitcher}>
       <SegmentedTabs
         variant="compact"
+        className="h-9"
         value={lane}
         onValueChange={(next) => chooseLane(next as "people" | "circles")}
         ariaLabel="Message lanes"
@@ -3023,7 +3027,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 <button
                   type="button"
                   onClick={() => setShowArchivedChats((value) => !value)}
-                  className="flex w-full items-center justify-between rounded-[12px] px-3 py-2 text-[13px] font-medium text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                  className="flex w-full items-center justify-between rounded-[12px] px-3 py-2 text-[length:var(--one-type-label-size,14px)] font-medium text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                 >
                   <span className="flex items-center gap-2">
                     <Archive className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
@@ -3312,15 +3316,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     >
                       <ImageIcon className="h-5 w-5" aria-hidden="true" />
                     </button>
-                    <button
-                      type="button"
-                      className={styles.headerAction}
-                      aria-label="Search messages"
-                      disabled={pendingSelection}
-                      onClick={() => setMessageSearchOpen(true)}
-                    >
-                      <Search className="h-5 w-5" aria-hidden="true" />
-                    </button>
+                    {!messageSearchOpen ? (
+                      <button
+                        type="button"
+                        className={styles.headerAction}
+                        aria-label="Search messages"
+                        disabled={pendingSelection}
+                        onClick={() => setMessageSearchOpen(true)}
+                      >
+                        <Search className="h-5 w-5" aria-hidden="true" />
+                      </button>
+                    ) : null}
                     {profileAction ? <span className={styles.threadProfileAction}>{profileAction}</span> : null}
                   </div>
                 </div>
@@ -4211,8 +4217,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel disabled={deletingMessage}>No, keep it</AlertDialogCancel>
-                    <AlertDialogAction variant="destructive" disabled={deletingMessage} onClick={(event) => { event.preventDefault(); confirmDelete(); }}>
+                    <AlertDialogCancel size="standard" disabled={deletingMessage}>No, keep it</AlertDialogCancel>
+                    <AlertDialogAction size="standard" variant="destructive" disabled={deletingMessage} onClick={(event) => { event.preventDefault(); confirmDelete(); }}>
                       {deletingMessage ? "Deleting…" : "Yes, delete"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
@@ -4231,9 +4237,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             <AlertDialogTitle>Delete this conversation?</AlertDialogTitle>
             <AlertDialogDescription>All messages in this chat will be permanently removed from your device.</AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className={styles.deleteChatFooter}>
-            <AlertDialogCancel disabled={Boolean(deletingChat)}>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" disabled={Boolean(deletingChat)} onClick={event => { event.preventDefault(); confirmDeleteChat(); }}>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="standard" disabled={Boolean(deletingChat)}>Cancel</AlertDialogCancel>
+            <AlertDialogAction size="standard" variant="destructive" disabled={Boolean(deletingChat)} onClick={event => { event.preventDefault(); confirmDeleteChat(); }}>
               {deletingChat ? "Deleting…" : "Delete chat"}
             </AlertDialogAction>
           </AlertDialogFooter>

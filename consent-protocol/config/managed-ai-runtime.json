@@ -88,7 +88,7 @@
     "production": {
       "project": "hushh-pda",
       "auth_mode": "vertex_adc",
-      "text_model": "gemini-4-hydrogen",
+      "text_model": "gemini-helium",
       "text_locations": [
         "global"
       ],

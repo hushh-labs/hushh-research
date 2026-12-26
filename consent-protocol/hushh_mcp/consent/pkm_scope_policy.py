@@ -127,7 +127,7 @@ def is_external_requestable_pkm_scope(scope: str | None) -> bool:
     if policy.requestable_scopes is not None:
         return ".".join(raw_parts) in policy.requestable_scopes
     if not path:
-        return policy.allow_domain_wildcard
+        return bool(policy.allow_domain_wildcard)
     return is_externalizable_pkm_manifest_path(domain=domain, path=path)
 
 

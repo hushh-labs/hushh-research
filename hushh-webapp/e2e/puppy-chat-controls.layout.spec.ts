@@ -132,6 +132,29 @@ for (const width of [320, 390, 768, 1280]) {
 
 }
 
+for (const width of [390, 1280]) {
+  test(`Offline Puppy opens saved messages without a writable composer at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("about:blank#main?offline=1&from=one");
+    await page.setContent(`<!doctype html><html><head><style>${css}</style></head><body><div id="root"></div></body></html>`);
+    await page.addScriptTag({ content: script });
+    const trigger = page.getByTestId("agent-chat-model-picker");
+    await trigger.click();
+    const puppy = page.getByRole("option", { name: /Puppy One/ });
+    await expect(puppy).toContainText("Offline");
+    await puppy.click();
+    await expect(trigger).toHaveAccessibleName(/Puppy One/);
+    await expect(page.getByText("Hey there! What can I help you with?")).toBeVisible();
+    const field = page.getByPlaceholder("Puppy One is offline — viewing saved chats");
+    await expect(field).toBeVisible();
+    await expect(field).toBeDisabled();
+    await awaitProductFont(page);
+    expect(await field.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true);
+    await expect(page.getByRole("button", { name: "Send to Puppy One" })).toBeDisabled();
+    await page.screenshot({ path: info.outputPath("offline-history.png"), animations: "disabled" });
+  });
+}
+
 for (const [width, height, variant, top] of [
   [1390, 667, "main", 188], [768, 844, "main", 188], [640, 844, "main", 148],
   [390, 844, "main", 148], [320, 667, "main", 148], [390, 844, "compact", 76],
@@ -156,8 +179,21 @@ for (const [width, height, variant, top] of [
     expect(await transcript.evaluate(node => parseFloat(getComputedStyle(node).paddingTop))).toBe(top);
     expect(user.y).toBeCloseTo(top + (width >= 768 ? 12 : 8), 0);
     expect(user.y).toBeGreaterThan(identity.y + identity.height);
-    expect(Math.abs(reply.x * 2 + reply.width - width)).toBeLessThanOrEqual(1);
-    expect(Math.abs(user.x + user.width - reply.x - reply.width)).toBeLessThanOrEqual(1);
+    // The transcript column is centered. Replies start at its left edge and
+    // stop at the shared 68ch reading measure on wide screens.
+    const column = (await transcript.locator(".agent-chat-transcript-column").boundingBox())!;
+    expect(Math.abs(column.x * 2 + column.width - width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(user.x + user.width - column.x - column.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(reply.x - column.x)).toBeLessThanOrEqual(1);
+    const measure = await transcript.locator('[data-one-chat-bubble="assistant"]').evaluate(node => {
+      const ruler = document.createElement("div");
+      ruler.style.cssText = "position:absolute;visibility:hidden;width:68ch";
+      node.parentElement!.append(ruler);
+      const pixels = ruler.getBoundingClientRect().width;
+      ruler.remove();
+      return pixels;
+    });
+    expect(Math.abs(reply.width - Math.min(column.width, measure))).toBeLessThanOrEqual(1);
     expect(await transcript.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
     const actions = page.locator('[data-agent-chat-header-region="actions"]');
     const trigger = actions.getByTestId("agent-chat-model-picker");

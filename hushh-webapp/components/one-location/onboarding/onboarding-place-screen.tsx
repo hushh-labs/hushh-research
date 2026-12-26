@@ -153,6 +153,7 @@ export function OnboardingPlaceScreen({
           {isLocationBlocked ? (
             <LocationPermissionRecoveryCard
               blocked={isLocationBlocked}
+              retryOnGrant={false}
               busy={capturing}
               compact
               hideRetryButton={!hasPoint && Boolean(onRequestLocation)}

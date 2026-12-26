@@ -500,9 +500,40 @@ def test_calendar_datetime_dict_formatting_everyday_persona() -> None:
     assert "dateTime" not in schedule_json
     assert "{'" not in schedule_json
     assert "Sat, Dec 12 · 10:00 AM - 10:30 AM" in schedule_json
-    assert "Mon, Dec 14 · All day" in schedule_json
+    # An all-day event ends the day before the date a calendar stores as its end.
+    assert '"Mon, Dec 14 · All day"' in schedule_json
     assert '"Confirmed"' in schedule_json
     assert '"Tentative"' in schedule_json
+
+    # The count comes from the times themselves: not from a declined, finished-before or
+    # all-day event, and one meeting read from two accounts never clashes with itself.
+    def meeting(title: str, start: str, end: str, **more: object) -> dict:
+        return {
+            "title": title,
+            "start": {"dateTime": f"2026-12-25T{start}:00+05:30"},
+            "end": {"dateTime": f"2026-12-25T{end}:00+05:30"},
+            **more,
+        }
+
+    evening = [
+        meeting("Bug review", "19:00", "21:30"),
+        meeting("Growth sync", "23:00", "23:30", ical_uid="shared"),
+        meeting("Growth sync", "23:00", "23:30", ical_uid="shared", account_id="work"),
+        meeting("Focus", "21:30", "22:00", self_response_status="declined"),
+        meeting("Dinner", "21:30", "22:30"),
+        {"title": "Trip", "start": {"date": "2026-12-24"}, "end": {"date": "2026-12-27"}},
+    ]
+    partner_call = meeting("Partner call", "23:00", "23:45")
+    for events, count, role in (
+        (evening, "0", "success"),
+        ([*evening, partner_call], "1", "warning"),
+    ):
+        [card] = _enriched_tool_a2ui_surfaces(
+            "calendar_events", {"status": "ok", "events": events, "conflict_count": 9}
+        )
+        shown = json.dumps(card, ensure_ascii=False)
+        assert f'"label": "Conflicts", "value": "{count}", "semanticRole": "{role}"' in shown
+        assert "Thu, Dec 24 to Sat, Dec 26 · All day" in shown
 
     # 2. Calendar proposal enrichment reads nested plan/start dicts cleanly
     proposal_surfaces = _enriched_tool_a2ui_surfaces(

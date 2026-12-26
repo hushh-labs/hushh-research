@@ -81,6 +81,23 @@ async function expectInsideViewport(page: Page, locator: Locator) {
   }).toPass({ timeout: 3000 });
 }
 
+async function measureReceipt(page: Page, note: Locator, tabs: Locator) {
+  const bar = page.getByTestId("fixture-top-bar");
+  const rect = (locator: Locator) => locator.evaluate((node) => {
+    const { top, right, bottom, left } = node.getBoundingClientRect();
+    return { top, right, bottom, left };
+  });
+  const [toast, title, avatar, strip] = await Promise.all([
+    rect(note), rect(bar.getByText("Memory", { exact: true })), rect(bar.locator('[aria-hidden="true"]')), rect(tabs),
+  ]);
+  const overlapPx = (box: typeof toast) => Math.max(0, Math.min(toast.bottom, box.bottom) - Math.max(toast.top, box.top));
+  expect(toast.bottom).toBeLessThanOrEqual(page.viewportSize()!.height);
+  expect(toast.top).toBeGreaterThan(strip.bottom);
+  const intersection = { title: overlapPx(title), avatar: overlapPx(avatar), tabs: overlapPx(strip) };
+  expect(intersection).toEqual({ title: 0, avatar: 0, tabs: 0 });
+  return { toast, title, avatar, tabs: strip, verticalIntersectionPx: intersection };
+}
+
 async function expectNoSidewaysScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 }
@@ -123,7 +140,7 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       const vault = page.getByRole("tab", { name: "Vault & Secrets" });
       await expect(files).toHaveAttribute("aria-selected", "true");
       // The canonical 36px segmented strip, the same as every other tab strip.
-      const strip = page.getByRole("tablist", { name: "Memory sections" });
+      const strip = page.getByTestId("top-bar-route-extension").getByRole("tablist", { name: "Memory sections" });
       expect((await strip.boundingBox())!.height).toBeGreaterThanOrEqual(35.5);
       for (const tab of [files, vault]) await expectInsideViewport(page, tab);
       // The first screen is the owner's real memory: core files, then only the
@@ -180,41 +197,46 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       expect(await notes.locator("[data-title]").evaluate((node) =>
         node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight + 1)).toBe(true);
       for (const name of ["Save", "Don't save"]) await expectInsideViewport(page, notes.getByRole("button", { name, exact: true }));
+      await measureReceipt(page, notes, strip);
       await page.screenshot({ path: testInfo.outputPath(`3-question-${device}-${theme}.png`) });
       await notes.getByRole("button", { name: "Don't save" }).click();
       await expect(page.locator("body")).toHaveAttribute("data-last-answer", "false");
       await expect(notes).toHaveCount(0);
       await page.evaluate(() => (window as unknown as { showSavedNote: () => void }).showSavedNote());
       await expectInsideViewport(page, notes.getByRole("button", { name: "Undo" }));
-      await expect(notes.getByText("Saved to memory: Likes masala chai with no sugar (+2 more)")).toBeVisible();
+      await expect(notes.getByText("Saved to Wiki")).toBeVisible();
       await expect(notes.locator("[data-description]")).toHaveCount(0);
       expect(await notes.locator("[data-title]").evaluate((node) =>
         node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight + 1)).toBe(true);
+      const measurement = await measureReceipt(page, notes, strip);
+      fs.writeFileSync(testInfo.outputPath(`3-saved-${device}-${theme}.json`), JSON.stringify(measurement, null, 2));
       await page.screenshot({ path: testInfo.outputPath(`3-saved-${device}-${theme}.png`) });
 
-      // Memory sharing is a named action in the top bar, never a menu with one item.
-      await expect(page.getByRole("button", { name: "Memory options" })).toHaveCount(0);
-      const sharing = page.getByTestId("fixture-top-bar").getByRole("button", { name: "Memory sharing" });
-      // Same 36px size as every other top-bar control, on one line.
-      expect((await sharing.boundingBox())!.height).toBeCloseTo(36, 0);
+      const sharing = strip.getByRole("tab", { name: "Sharing" });
       await expectInsideViewport(page, sharing);
       await sharing.click();
-      await expect(page.getByTestId("synthetic-more")).toBeVisible();
-      await expect(files).toHaveCount(0);
+      await expect(page.getByTestId("synthetic-sharing")).toBeVisible();
+      await expect(files).toHaveAttribute("aria-selected", "false");
+      await expect(page.getByTestId("memory-files-tab")).toHaveCount(0);
       await expectNoSidewaysScroll(page);
-      await page.screenshot({ path: testInfo.outputPath(`4-more-${device}-${theme}.png`), fullPage: true });
+      await page.screenshot({ path: testInfo.outputPath(`4-sharing-${device}-${theme}.png`), fullPage: true });
 
       // Vault & Secrets hosts the real Vault list under this one tab strip.
       await page.goto("http://localhost/one/pkm");
       await mountBrowserFixtureModule(page, script);
       await page.getByRole("tab", { name: "Vault & Secrets" }).click();
       const vaultList = page.getByTestId("unified-pkm-vault");
-      for (const text of ["example.test", "Synthetic card ····0000", "Synthetic API key"]) {
-        await expect(vaultList.getByText(text, { exact: true }).first()).toBeVisible();
+      for (const text of ["example.test", "Synthetic card", "Synthetic API key"]) {
+        const row = vaultList.getByText(text, { exact: true });
+        await expect(row).toHaveCount(1);
+        await expect(row).toBeVisible();
       }
       await expect(page.getByTestId("memory-files-tab")).toHaveCount(0);
       await expect(page.locator('[role="tablist"], [role="radiogroup"]')).toHaveCount(1);
-      await expect(page.getByRole("tab")).toHaveCount(2);
+      await expect(page.getByRole("tab")).toHaveCount(3);
+      await expect(vaultList.getByText(/•••• 0000 ·/)).toBeVisible();
+      const filters = vaultList.getByRole("group", { name: "Filter Vault" });
+      await expect(filters.getByRole("button")).toHaveCount(4);
       const search = page.getByTestId("vault-search-input");
       const [stripBox, searchBox, addBox] = await Promise.all([
         strip.boundingBox(), search.boundingBox(), page.getByTestId("vault-add-secret-button").boundingBox(),
@@ -227,6 +249,18 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expectNoSidewaysScroll(page);
       await page.screenshot({ path: testInfo.outputPath(`5-vault-${device}-${theme}.png`), fullPage: true });
 
+      await filters.getByRole("button", { name: "Keys & IDs" }).click();
+      await expect(vaultList.getByText("Synthetic card")).toHaveCount(0);
+      await page.getByTestId("vault-add-secret-button").click();
+      await expect(page.getByRole("menuitem")).toHaveCount(4);
+      const picker = page.waitForEvent("filechooser");
+      await page.getByTestId("website-login-import-csv").click();
+      await (await picker).setFiles([]);
+      await expect(filters.getByRole("button", { name: "Logins" })).toHaveAttribute("aria-pressed", "true");
+      await filters.getByRole("button", { name: "Cards" }).click();
+      await page.getByTestId("vault-add-secret-button").click();
+      await page.getByRole("menuitem", { name: "Add website login" }).click();
+      await expect(page.getByLabel("Login name")).toBeVisible();
       expect(errors).toEqual([]);
     });
   }

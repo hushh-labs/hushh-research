@@ -18,6 +18,7 @@ import secrets
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from datetime import date as local_date
+from functools import partial
 from typing import Any, Literal
 from urllib.parse import quote, urlparse
 from zoneinfo import ZoneInfo
@@ -118,21 +119,26 @@ def proposed_time_paragraph(
     owner reviews the same sentence whichever cloud holds their Google login.
     """
     display_zone = ZoneInfo(time_zone)
-
-    def label(value: str) -> str:
-        return (
-            datetime.fromisoformat(value.replace("Z", "+00:00"))
-            .astimezone(display_zone)
-            .strftime("%d %b %Y, %H:%M")
-        )
-
+    start, end = (
+        datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(display_zone)
+        for value in (start_at, end_at)
+    )
+    until = f"{end:%H:%M}" if end.date() == start.date() else f"{end:%a %d %b %Y, %H:%M}"
     text = (
-        f"\n\nProposed time: {label(start_at)} – {label(end_at)} ({time_zone}), {minutes} minutes. "
+        f"\n\nProposed time: {start:%a %d %b %Y, %H:%M} – {until} ({time_zone}), {minutes} minutes. "
         "Please confirm and update your invitation."
     )
     if hold:
         text += f"\nI am holding this time for {hold_hours()} hours."
     return text
+
+
+def signed_message(body: str, signature: str) -> str:
+    """``body`` closed with the owner's name, once. A message already signed is left as written."""
+    name = " ".join(signature.split())
+    if not name or re.search(r"\nbest regards,?[ \t]*(\n[^\n]*)?\s*$", body, re.IGNORECASE):
+        return body
+    return f"{body.rstrip()}\n\nBest regards,\n{name}"
 
 
 def day_window(
@@ -613,6 +619,7 @@ class CalendarScheduleService:
         busy = await self._busy_intervals(
             user_id=user_id, start=start, end=end, calendar_ids=ids, binding=binding
         )
+        own_busy = busy
         if extra_busy_intervals:
             busy = GoogleCalendarService.merge_busy_intervals(
                 [*busy, *extra_busy_intervals],
@@ -634,7 +641,13 @@ class CalendarScheduleService:
             # The owner's own weekly hours say more than a general idea of daytime.
             spread = replace(spread, daytime_only=False) if spread else None
         options = choose_openings(
-            gaps, duration_minutes, limit, window_start=start, window_end=end, spread=spread
+            gaps,
+            duration_minutes,
+            limit,
+            window_start=start,
+            window_end=end,
+            spread=spread,
+            own_busy=own_busy,
         )
         await self.calendar._check_read_binding(user_id, binding)
         return {
@@ -659,8 +672,8 @@ class CalendarScheduleService:
         calendar_overrides=None,
         max_windows: int | None = 3,
     ):
-        if duration_minutes not in (15, 30, 60):
-            raise _error("Choose 15, 30 or 60 minutes.")
+        if not 15 <= duration_minutes <= 180:
+            raise _error("Choose a length from 15 minutes to 3 hours.")
         start, end = (
             local_day_window(date, time_zone)
             if (start_time, end_time) == ("00:00", "24:00")
@@ -733,12 +746,15 @@ class CalendarScheduleService:
         future_only: bool = False,
         invitation_duration: bool = False,
     ):
-        if not (
-            invitation_duration
-            and isinstance(duration_minutes, int)
-            and 1 <= duration_minutes <= 1440
-        ) and duration_minutes not in (15, 30, 60):
-            raise _error("Choose 15, 30 or 60 minutes.")
+        if (
+            not (
+                invitation_duration
+                and isinstance(duration_minutes, int)
+                and 1 <= duration_minutes <= 1440
+            )
+            and not 15 <= duration_minutes <= 180
+        ):
+            raise _error("Choose a length from 15 minutes to 3 hours.")
         start, end = day_window(date, time_zone, start_time, end_time)
         binding = await self._read_binding(user_id)
         if future_only:
@@ -1138,6 +1154,19 @@ class CalendarScheduleService:
         date is the caller's mistake and is reported as one.
         """
         start, end = day_window(date, time_zone, "00:00", "24:00")
+        return await self._people_busy_between(
+            start,
+            end,
+            user_id=user_id,
+            event=event,
+            owner_email=owner_email,
+            binding=binding,
+        )
+
+    async def _people_busy_between(
+        self, start, end, *, user_id, event, owner_email, binding
+    ) -> list[tuple[datetime, datetime]]:
+        """``_people_busy`` for any stretch of time, so a search across days can use it."""
         try:
             seen = await self._day_people(
                 user_id=user_id,
@@ -1283,7 +1312,16 @@ class CalendarScheduleService:
         elif suggest and state == "busy" and board is not None and complete:
             try:
                 openings = await board.shared_openings(
-                    user_id=user_id, focus=focus, time_zone=time_zone
+                    user_id=user_id,
+                    focus=focus,
+                    time_zone=time_zone,
+                    people_busy=partial(
+                        self._people_busy_between,
+                        user_id=user_id,
+                        event=event,
+                        owner_email=str(snapshot["account_email"] or ""),
+                        binding=binding,
+                    ),
                 )
             except GoogleConnectionError:
                 openings = []
@@ -1363,6 +1401,7 @@ class CalendarScheduleService:
         reason="",
         accept_conflicts=False,
         expected_account_email=None,
+        allow_change=False,
     ):
         """Answer one invitation on the owner's own calendar: no email, no hold, no stored review.
 
@@ -1379,7 +1418,9 @@ class CalendarScheduleService:
         )
         require_review_account_email(expected_account_email, email)
         own = own_attendee(event, email, raw=True) or {}
-        _require_unanswered_invitation(own.get("responseStatus"), "rsvp", False)
+        # A meeting the owner opens can have its answer changed; an invitation queue cannot.
+        if not allow_change:
+            _require_unanswered_invitation(own.get("responseStatus"), "rsvp", False)
         if response_status == "accepted" and not accept_conflicts:
             checked = await self._invitation_availability(
                 user_id=user_id,
@@ -1491,7 +1532,11 @@ class CalendarScheduleService:
         expected_account_email: str | None = None,
         review_kind: AttendanceReviewKind = "legacy_owner",
         hold: bool = False,
+        signature: str = "",
+        allow_change: bool = False,
     ):
+        # Changing an earlier answer is for a calendar-only reply on a meeting the owner opened.
+        allow_change = allow_change and review_kind == "rsvp"
         if hold and not (
             offer_times and exact_time and response_status == "declined" and not mail_only_retry
         ):
@@ -1522,7 +1567,8 @@ class CalendarScheduleService:
         )
         require_review_account_email(expected_account_email, email)
         current_status = (own_attendee(event, email, raw=True) or {}).get("responseStatus")
-        _require_unanswered_invitation(current_status, review_kind, mail_only_retry)
+        if not allow_change:
+            _require_unanswered_invitation(current_status, review_kind, mail_only_retry)
         if mail_only_retry and current_status != "declined":
             raise _error(
                 "This invitation is no longer declined. Review it again before sending Mail.",
@@ -1547,6 +1593,7 @@ class CalendarScheduleService:
             "account_id": getattr(self.calendar.connections, "account_id", "default"),
             "review_id": review_id,
             "review_kind": review_kind,
+            "allow_change": allow_change,
             "expires": (datetime.now(UTC) + timedelta(minutes=10)).timestamp(),
             "event_id": event_id,
             "calendar_id": calendar_id,
@@ -1677,7 +1724,7 @@ class CalendarScheduleService:
                     ("Another time for " if offer_times else "Unable to attend: ")
                     + " ".join(str(event.get("summary") or "our meeting").split())
                 )[:256],
-                "body": body + ("\n\n" + link if link else ""),
+                "body": signed_message(body + ("\n\n" + link if link else ""), signature),
             }
             if composed is not None:
                 draft["subject"] = composed.subject
@@ -1806,9 +1853,10 @@ class CalendarScheduleService:
             attendee_email = patch["attendees"][0]["email"].casefold()
             attendee = own_attendee(current, email, raw=True) or {}
             mail_only_retry = bool(plan.get("mail_only_retry"))
-            _require_unanswered_invitation(
-                attendee.get("responseStatus"), review_kind, mail_only_retry
-            )
+            if not plan.get("allow_change"):
+                _require_unanswered_invitation(
+                    attendee.get("responseStatus"), review_kind, mail_only_retry
+                )
             if current["etag"] != plan["etag"] or patch != plan["patch"]:
                 raise _error("The invitation changed. Review it again before confirming.", 409)
             await self.calendar._check_read_binding(user_id, tuple(plan["binding"]))

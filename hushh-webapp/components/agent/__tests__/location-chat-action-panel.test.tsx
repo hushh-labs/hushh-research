@@ -413,11 +413,11 @@ test("an owner who explicitly turns sharing back on is sent to Location when the
 test("Save My Soul reviews the authoritative audience and separates partial in-app delivery from email", async () => {
   vi.clearAllMocks();
   const recipients = [
-    { userId: "priya", displayName: "Priya", canReceiveLocation: true, keyId: "priya-key", publicKeyJwk: { kty: "EC" } },
-    { userId: "sam", displayName: "Sam", canReceiveLocation: true, keyId: "sam-key", publicKeyJwk: { kty: "EC" } },
+    { userId: "priya", displayName: "Priya", phoneVerified: true, keyAlgorithm: "ECDH-P256-AES256-GCM", canReceiveLocation: true, keyId: "priya-key", publicKeyJwk: { kty: "EC" } },
+    { userId: "sam", displayName: "Sam", phoneVerified: true, keyAlgorithm: "ECDH-P256-AES256-GCM", canReceiveLocation: true, keyId: "sam-key", publicKeyJwk: { kty: "EC" } },
   ];
   const review = { ownerId: "owner", generation: 0, contactUserIds: ["priya", "sam"], recipients, activeGrants: [], incident: null };
-  vi.mocked(loadChatSosReview).mockResolvedValue(review as Awaited<ReturnType<typeof loadChatSosReview>>);
+  vi.mocked(loadChatSosReview).mockResolvedValue(review);
   vi.mocked(sendChatSos).mockResolvedValueOnce({
     incident: { grantIds: ["active-grant"], startedAt: new Date().toISOString(), ownerUserId: "owner" },
     delivery: [{ userId: "priya", displayName: "Priya", alerted: true }, { userId: "sam", displayName: "Sam", alerted: null }],
@@ -452,8 +452,8 @@ test("typing an emergency contact edit requires its own confirmation and never s
   vi.clearAllMocks();
   vi.mocked(loadChatSosReview).mockResolvedValue({
     ownerId: "owner", generation: 0, contactUserIds: ["priya"], activeGrants: [], incident: null,
-    recipients: [{ userId: "priya", displayName: "Priya", maskedPhone: "••12" }],
-  } as Awaited<ReturnType<typeof loadChatSosReview>>);
+    recipients: [{ userId: "priya", displayName: "Priya", maskedPhone: "••12", phoneVerified: true, keyAlgorithm: "ECDH-P256-AES256-GCM", canReceiveLocation: false }],
+  });
   vi.mocked(OneLocationService.removeSmsContact).mockResolvedValueOnce([]);
   const router: { reply?: LocationConversationReply | null } = {};
   const transcript = vi.fn();
@@ -477,8 +477,8 @@ test("a typed SOS confirmation uses the reviewed roster and reports the actual d
   vi.clearAllMocks();
   const review = {
     ownerId: "owner", generation: 0, contactUserIds: ["priya"], activeGrants: [], incident: null,
-    recipients: [{ userId: "priya", displayName: "Priya", canReceiveLocation: true, keyId: "key", publicKeyJwk: { kty: "EC" } }],
-  } as Awaited<ReturnType<typeof loadChatSosReview>>;
+    recipients: [{ userId: "priya", displayName: "Priya", phoneVerified: true, keyAlgorithm: "ECDH-P256-AES256-GCM", canReceiveLocation: true, keyId: "key", publicKeyJwk: { kty: "EC" } }],
+  };
   vi.mocked(loadChatSosReview).mockResolvedValue(review);
   vi.mocked(sendChatSos).mockResolvedValueOnce({
     incident: { grantIds: ["grant"], startedAt: new Date().toISOString(), ownerUserId: "owner" },
@@ -527,7 +527,7 @@ test("untargeted requests open the searchable paged audience picker in Chat with
   render(<LocationChatActionPanel proposal={{ id: "ask-picker", action: "ask" }}
     ownerId="owner" token="owner-token" allowReview onUnlock={() => {}} />);
   expect(await screen.findByRole("region", { name: "Choose whose location to request" })).toBeVisible();
-  expect(await screen.findByRole("button", { name: "Family", exact: true })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "Family" })).toBeEnabled();
   expect(screen.getByRole("searchbox", { name: "Search connections and Circles" })).toBeVisible();
   expect(prepareMainLocationPlan).not.toHaveBeenCalled();
   expect(OneLocationService.captureCurrentPosition).not.toHaveBeenCalled();
@@ -1777,6 +1777,7 @@ test("Wave 11.2 Row 57: cold single-name lookup pre-resolves Find People match b
       {
         userId: "user-girisangar",
         displayName: "Girisangar J",
+        email: null,
         photoUrl: null,
         relationship: "none",
       },
@@ -1943,4 +1944,159 @@ test("compound Share + Ask + nearby_check_in surfaces queued nearby check-in pre
     expect(text.mock.lastCall?.[1]).toContain("Next up: your nearby check-in.");
   });
   expect(text.mock.lastCall?.[1]).toContain("Tap Share & request to confirm both, or Cancel.");
+});
+
+test("mixed compound Share & Request receipt reports unmatched person note once instead of twice", async () => {
+  vi.clearAllMocks();
+  const ownerId = "owner-compound-dedupe-unmatched";
+  forgetOneLocationControlPreference(ownerId);
+
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
+  const publicKeyJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const neelesh = { personUserId: "user-neelesh", label: "Neelesh Meena" };
+  const sharePlan = {
+    planId: "plan-share-mixed",
+    action: "share_live" as const,
+    status: "pending" as const,
+    personUserId: neelesh.personUserId,
+    personDisplayLabel: neelesh.label,
+    durationHours: 0.25,
+    durationMode: "timed" as const,
+    expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    recipientKey: { keyId: "neelesh-key", publicKeyJwk },
+  };
+  const askPlan = {
+    planId: "plan-ask-mixed",
+    action: "ask" as const,
+    status: "pending" as const,
+    personUserId: neelesh.personUserId,
+    personDisplayLabel: neelesh.label,
+    durationHours: 0.25,
+    durationMode: "timed" as const,
+  };
+
+  vi.mocked(OneLocationService.getPermissionState).mockResolvedValue({
+    state: "granted",
+    precise: true,
+  } as Awaited<ReturnType<typeof OneLocationService.getPermissionState>>);
+  vi.mocked(OneLocationService.captureCurrentPosition).mockResolvedValue({
+    latitude: 25.18,
+    longitude: 75.87,
+    capturedAt: new Date().toISOString(),
+    sourcePlatform: "web",
+  });
+  vi.mocked(getLocationAccountSettings).mockResolvedValue({
+    sharing_state: "on",
+    precision: "precise",
+  } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([]);
+  vi.mocked(resolveMainLocationChoices).mockResolvedValue([
+    { label: "Neelesh Meena", targets: [neelesh] },
+    { label: "Vyomesh", targets: [] },
+  ]);
+  vi.mocked(prepareMainLocationPlan).mockImplementation(async (_token, proposal) =>
+    proposal.action === "ask" ? askPlan : sharePlan,
+  );
+  vi.mocked(executeMainLocationPlan).mockImplementation(async (_token, planId) =>
+    planId === askPlan.planId
+      ? {
+          ...askPlan,
+          status: "executed" as const,
+          requestId: "req-1",
+          nextExpiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+        }
+      : {
+          ...sharePlan,
+          status: "executed" as const,
+          grantId: "grant-1",
+        },
+  );
+
+  const text = vi.fn();
+  render(
+    <LocationChatActionPanel
+      proposal={{ id: "mixed-share", action: "share_live", people: ["Neelesh Meena", "Vyomesh"], durationHours: 0.25 }}
+      companionProposals={[
+        { id: "mixed-ask", action: "ask", people: ["Neelesh Meena", "Vyomesh"], durationHours: 0.25 },
+      ]}
+      ownerId={ownerId}
+      token="token"
+      allowReview
+      onUnlock={() => {}}
+      onConversationText={text}
+      onConversationReply={() => {}}
+    />,
+  );
+
+  const confirmBtn = await screen.findByRole("button", { name: "Share & request" });
+  fireEvent.click(confirmBtn);
+
+  await waitFor(() => {
+    const settledCopy = text.mock.lastCall?.[1] ?? "";
+    expect(settledCopy).toContain("Also sent a location request to Neelesh Meena");
+    const vyomeshNoteCount = (settledCopy.match(/Note:\s*Vyomesh/gi) ?? []).length;
+    expect(vyomeshNoteCount).toBe(1);
+  });
+});
+
+test("a review restored before the tap still requests from the person it was prepared for", async () => {
+  vi.clearAllMocks();
+  const ownerId = "owner-restored-pair";
+  forgetOneLocationControlPreference(ownerId);
+  const share = {
+    planId: "plan-share", attemptId: "attempt-1", action: "share_live" as const, status: "pending" as const,
+    personUserId: "ankit-shah", personDisplayLabel: "Ankit Shah", durationHours: 1, durationMode: "timed" as const,
+    expiresAt: new Date(Date.now() + 600_000).toISOString(),
+  };
+  vi.mocked(getLocationAccountSettings).mockResolvedValue({ sharing_state: "on" } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([share]);
+  vi.mocked(resolveMainLocationChoices).mockResolvedValue([{ label: "Ankit", requiresSelection: true,
+    targets: [{ label: "Ankit Rao", personUserId: "ankit-rao" }, { label: "Ankit Shah", personUserId: "ankit-shah" }] }]);
+  const text = vi.fn();
+  const view = render(<LocationChatActionPanel proposal={{ id: "restored-share", action: "share_live", people: ["Ankit"], durationHours: 1 }}
+    companionProposals={[{ id: "restored-ask", action: "ask", people: ["Ankit"], durationHours: 1 }]}
+    ownerId={ownerId} token="token" allowReview onUnlock={() => {}} onConversationText={text} onConversationReply={() => {}} />);
+  await screen.findByRole("button", { name: "Share & request" });
+  expect(text.mock.lastCall?.[1]).toContain("We’ll also request their location for 1 hour right away.");
+  expect(executeMainLocationPlan).not.toHaveBeenCalled();
+
+  // Someone else with a shared name is never folded into this tap.
+  view.unmount();
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([{ ...share, personUserId: "priya", personDisplayLabel: "Priya" }]);
+  render(<LocationChatActionPanel proposal={{ id: "restored-other", action: "share_live", people: ["Priya"], durationHours: 1 }}
+    companionProposals={[{ id: "restored-other-ask", action: "ask", people: ["Ankit"], durationHours: 1 }]}
+    ownerId={ownerId} token="token" allowReview onUnlock={() => {}} onConversationText={text} onConversationReply={() => {}} />);
+  await screen.findByRole("button", { name: "Share live location" });
+  expect(text.mock.lastCall?.[1]).not.toContain("also request");
+  expect(text.mock.lastCall?.[1]).toContain("Next up: Ask for location.");
+});
+
+test.each([true, false])("a Circle request uses its own members and reads a shared roster once (share Circle: %s)", async (shareCircle) => {
+  vi.clearAllMocks();
+  const ownerId = `owner-circle-pair-${shareCircle}`;
+  forgetOneLocationControlPreference(ownerId);
+  const circle = { circleId: "jordan-circle", label: "Jordan" };
+  const person = { personUserId: "jordan-person", label: "Jordan" };
+  const member = { ...circle, personUserId: "alex", label: "Alex" };
+  vi.mocked(getLocationAccountSettings).mockResolvedValue({ sharing_state: "on" } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([]);
+  vi.mocked(resolveMainLocationChoices).mockImplementation(async ({ proposal }) => [
+    { label: "Jordan", targets: [proposal.circles?.length ? circle : person] },
+  ]);
+  vi.mocked(expandMainLocationTarget).mockImplementation(async (_token, _owner, target) =>
+    target.circleId ? [member] : [target]);
+  vi.mocked(prepareMainLocationPlan).mockImplementation(async (_token, _draft, target) => ({
+    planId: "plan-jordan", action: "share_live" as const, status: "pending" as const, personUserId: target.personUserId,
+    personDisplayLabel: target.label, durationHours: 1, durationMode: "timed" as const,
+    expiresAt: new Date(Date.now() + 600_000).toISOString(),
+  }));
+  const text = vi.fn();
+  render(<LocationChatActionPanel proposal={{ id: "share-jordan", action: "share_live", durationHours: 1,
+    ...(shareCircle ? { circles: ["Jordan"] } : { people: ["Jordan"] }) }}
+    companionProposals={[{ id: "ask-jordan", action: "ask", circles: ["Jordan"], durationHours: 1 }]}
+    ownerId={ownerId} token="token" allowReview onUnlock={() => {}} onConversationText={text} onConversationReply={() => {}} />);
+  await screen.findByRole("button", { name: "Share & request" });
+  expect(vi.mocked(expandMainLocationTarget).mock.calls.filter(([, , target]) => target.circleId === circle.circleId)).toHaveLength(1);
+  expect(text.mock.lastCall?.[1]).toContain("Alex’s location");
+  expect(executeMainLocationPlan).not.toHaveBeenCalled();
 });

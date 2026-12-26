@@ -76,7 +76,10 @@ export function buildPkmShareBundles(manifest: DomainManifest | null): PkmShareB
       scopeHandle: entry.scope_handle || null,
       topLevelScopePath: String(entry.summary_projection?.top_level_scope_path || "").trim(),
       label: entry.scope_label || String(entry.summary_projection?.top_level_scope_path || "Saved details"),
-      enabled: entry.visibility_posture !== "private" && entry.exposure_enabled !== false,
+      enabled:
+        entry.visibility_posture !== "private" &&
+        entry.exposure_enabled !== false &&
+        (entry.exposure_enabled === true || entry.visibility_posture === "consent_required"),
     }))
     .filter(
       (entry) =>

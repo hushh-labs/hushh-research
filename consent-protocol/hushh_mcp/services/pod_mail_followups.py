@@ -624,8 +624,11 @@ async def run_mail(
     model_factory,
     progressive=False,
     free_time=None,
+    cached_only=False,
 ):
     await check()
+    if cached_only and operation not in {"account", "inbox"}:
+        raise _refuse(403, "MAIL_READ_UNAVAILABLE")
 
     held = credentials.active_mail_account(selection.account)
     if (
@@ -647,7 +650,7 @@ async def run_mail(
         ):
             raise _refuse(409, "MAIL_CONNECTION_CHANGED")
 
-    connection = PodGmailConnection(owner, local_grant=held)
+    connection = PodGmailConnection(owner, local_grant=held, cached_only=cached_only)
 
     if operation == "trash-target":
         key = await asyncio.to_thread(resolve_pod_log_key)
@@ -670,7 +673,9 @@ async def run_mail(
         )
 
     if operation in {"inbox", "conversations"}:
-        key = await asyncio.to_thread(resolve_pod_log_key)
+        from hushh_mcp.services.pod_custody_port import existing_log_key
+
+        key = existing_log_key() if cached_only else await asyncio.to_thread(resolve_pod_log_key)
         place = {"key": key, "owner_user_id": owner, "account": held.gmail_mailbox_id}
         if operation == "inbox":
             return await _inbox_page(selection, new_reader(), place)
@@ -742,7 +747,7 @@ async def run_mail(
         ):
             raise _refuse(422, "INVALID_MAIL_REQUEST")
         now = time.time()
-        ledger = await resolve_store(owner, require_durable=True).load(
+        ledger = await resolve_store(owner, require_durable=True, session_only=cached_only).load(
             held.gmail_mailbox_id, held.account_subject, fingerprint(model_identity()), now
         )
         await current()

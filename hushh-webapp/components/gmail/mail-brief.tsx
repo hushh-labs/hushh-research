@@ -718,7 +718,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
         updates={updates}
         {...filling}
         away={!brief.data}
-        ended={Boolean(brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("updates"))}
+        ended={Boolean(brief.data && !brief.data.scanInProgress && !brief.data.coverage.mayBePartial && !brief.data.incomplete?.includes("updates"))}
         now={now}
         state={briefFailure && !brief.data ? (
           <SectionState failure={briefFailure} {...state} />

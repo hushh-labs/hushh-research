@@ -234,7 +234,8 @@ def _notes(
             if all(late)
             else "I haven't read your newest mail yet."
         )
-    unsure = any(box.picture["coverage"]["unverified"] for box in read)
+    # Mail that only waits for the next read is what the note above already says.
+    unsure = any(box.picture["coverage"]["unverified"] for box in read if box.current)
     if unsure:
         notes.append("Some emails are still being checked.")
     for box in boxes:
@@ -327,6 +328,33 @@ def saved_brief(
     if notes:
         parts.append(" ".join(notes))
     return SavedAnswer("\n\n".join(parts), list(numbers), slots, complete)
+
+
+def day_mail(
+    boxes: list[SavedMailbox], choices: OwnerChoices | None, now: datetime, limit: int
+) -> tuple[list[dict[str, Any]], int]:
+    """What the Mail page holds for the owner, as facts for a day brief, and how many need them."""
+    needs, waiting, _news = _rows(
+        {box.connection: box for box in boxes if box.picture},
+        choices or OwnerChoices(hidden=[], followed=[], tracked=[], followups=[]),
+        now,
+    )
+    # A third of the room is for what the owner is waiting on, when there is any.
+    room = limit - min(len(waiting), limit // 3)
+    found = [("needs the owner", row) for row in needs[:room]]
+    found += [("waiting on them", row) for row in waiting[: limit - len(found)]]
+    items = []
+    for state, row in found:
+        facts = {
+            "subject": _mail_text(row.title, 120),
+            "from": _display_name(row.person),
+            "why": _mail_text(row.detail, 200),
+            "due": row.due.isoformat() if row.due else "",
+            "arrived": row.on.isoformat() if row.on != date.min else "",
+            "can_draft_reply": row.reply or None,
+        }
+        items.append({"state": state, **{key: value for key, value in facts.items() if value}})
+    return items, len(needs)
 
 
 def _line(row: _Row, number: int, today: date) -> str:

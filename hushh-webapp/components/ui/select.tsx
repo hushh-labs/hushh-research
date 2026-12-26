@@ -5,6 +5,7 @@ import * as React from "react"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, Search, X } from "@/components/icons"
 import { Select as SelectPrimitive } from "radix-ui"
 
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple"
 import { useTypographyScope } from "@hushh/morphy/ui/typography-scope"
 import { cn } from "@/lib/utils"
 import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation"
@@ -401,12 +402,13 @@ function SelectItem({
       hidden={hiddenBySearch || undefined}
       aria-hidden={hiddenBySearch || undefined}
       className={cn(
-        "focus:bg-[color-mix(in_srgb,var(--app-accent)_12%,transparent)] focus:text-foreground [&_svg:not([class*='text-'])]:text-muted-foreground relative flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-[8px] py-1.5 pr-8 pl-2.5 text-sm transition-colors motion-reduce:transition-none outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2.5",
+        "focus:bg-[color-mix(in_srgb,var(--app-accent)_12%,transparent)] focus:text-foreground [&_svg:not([class*='text-'])]:text-muted-foreground relative isolate flex min-h-9 w-full cursor-pointer overflow-hidden items-center gap-2.5 rounded-[8px] py-1.5 pr-8 pl-2.5 text-sm transition-colors motion-reduce:transition-none outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2.5",
         hiddenBySearch && "hidden",
         className
       )}
       {...props}
     >
+      <MaterialRipple variant="none" effect="fade" disabled={props.disabled} disableHover className="-z-10" />
       <span
         data-slot="select-item-indicator"
         className="absolute right-2.5 flex size-4 items-center justify-center"

@@ -15,6 +15,7 @@ import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surf
 
 const mocks = vi.hoisted(() => ({
   openProfilePane: vi.fn(),
+  push: vi.fn(),
   replace: vi.fn(),
   pathname: "/consents",
   nativeEnabled: false,
@@ -71,7 +72,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: mocks.replace }),
+  useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
   usePathname: () => mocks.pathname,
   useSearchParams: () => new URLSearchParams(mocks.search),
 }));
@@ -1853,9 +1854,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(screen.queryByText("No requests need your review.")).toBeNull();
   });
 
-  // QA 18 Dec C7: Access & sharing was reachable only by link, and its Back
-  // went to Memory. Opened from Consent Center, Back must return here.
-  it("opens Memory sharing over Access with Back returning here", async () => {
+  it("pushes Memory sharing directly without opening Profile", async () => {
     mocks.pathname = "/one/consent";
     mocks.search = "tab=requests";
     mocks.listEntries.mockResolvedValue(emptyListResponse());
@@ -1864,14 +1863,8 @@ describe("ConsentCenterPage requestId deep links", () => {
     render(<ConsentCenterPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Memory sharing" }));
 
-    // The pane opens on Access & sharing over this screen; returnsToOrigin
-    // makes its Back return to Consent Center instead of Memory.
-    expect(mocks.openProfilePane).toHaveBeenCalledWith(
-      "/one/consent",
-      "?tab=requests",
-      { panel: "my-data", detail: "sharing" },
-      { returnsToOrigin: true },
-    );
+    expect(mocks.push).toHaveBeenCalledWith("/one/pkm?tab=sharing");
+    expect(mocks.openProfilePane).not.toHaveBeenCalled();
     window.history.replaceState(null, "", "/");
   });
 

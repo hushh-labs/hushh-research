@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 /**
- * Keeps the sandbox's sealed, read-only copy of memory.md current
+ * Keeps the sandbox's sealed copy of memory.md current
  * (`PUT /api/one/pod/memory/document`), so scheduled tasks and voice can use
  * what the owner sees while the vault is locked. The encrypted document in the
- * vault stays the only original: this copy is never read back into the app.
+ * vault stays authoritative. An unlocked app may request separately reviewed
+ * additions for an owner-checked merge. It never replaces its text with a mirror.
  */
 
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
@@ -18,7 +19,8 @@ const RETRY_DELAYS_MS = [200, 600, 1_400] as const;
 const DEFERRED_RETRY_MS = 15_000;
 
 /** `provenance` is left out when unknown; the sandbox then keeps what it has. */
-type Copy = { markdown: string; updatedAt: string; provenance?: MemoryProvenance };
+type PendingExchange = false | ((facts: readonly string[]) => Promise<void>);
+type Copy = { markdown: string; updatedAt: string; provenance?: MemoryProvenance; exchange?: PendingExchange };
 type Body = { markdown: string | null; updatedAt: string; provenance?: MemoryProvenance };
 type Sync = {
   current: () => boolean;
@@ -63,8 +65,9 @@ function interruptibleSleep(state: Sync, ms: number): Promise<void> {
   });
 }
 
-async function put(state: Sync, body: Body): Promise<Response> {
-  return ApiService.ownerPodRequest("memory/document", {
+async function put(state: Sync, body: Body, exchange?: PendingExchange): Promise<Response> {
+  const path = exchange === undefined ? "memory/document" : `memory/document?pending_facts=${exchange ? "1" : "0"}`;
+  return ApiService.ownerPodRequest(path, {
     method: "PUT",
     signal: AbortSignal.timeout(TIMEOUT_MS),
     headers: { "Content-Type": "application/json" },
@@ -75,7 +78,7 @@ async function put(state: Sync, body: Body): Promise<Response> {
 async function putWithRetry(
   state: Sync,
   body: Body,
-  options: { stopOnSupersede?: boolean } = {},
+  options: { stopOnSupersede?: boolean; exchange?: PendingExchange } = {},
 ): Promise<{ response: Response | null; superseded: boolean }> {
   let response: Response | null = null;
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
@@ -83,7 +86,7 @@ async function putWithRetry(
     if (options.stopOnSupersede && state.wanted !== null) {
       return { response: null, superseded: true };
     }
-    response = await put(state, body).catch(() => null);
+    response = await put(state, body, options.exchange).catch(() => null);
     if (response?.ok || !isRetryableFailure(response)) {
       return { response, superseded: false };
     }
@@ -112,10 +115,18 @@ function scheduleDeferredRetry(state: Sync, copy: Copy): void {
 }
 
 /** Only the sandbox's own word counts: an unreadable answer or a kept newer copy is not a save. */
-async function saysStored(state: Sync, response: Response): Promise<boolean> {
-  const answer = await response.json().catch(() => null) as { stored?: unknown; provenanceVersion?: unknown } | null;
+async function saysStored(state: Sync, response: Response, exchange?: PendingExchange): Promise<boolean> {
+  const answer = await response.json().catch(() => null) as { stored?: unknown; provenanceVersion?: unknown; pendingFacts?: unknown } | null;
   state.takesProvenance = answer?.provenanceVersion === 1;
-  return answer?.stored === true;
+  if (answer?.stored !== true) return false;
+  const facts = answer.pendingFacts;
+  if (exchange && state.current() && !state.wanted && Array.isArray(facts) && facts.length > 0 &&
+      facts.length <= 128 && facts.every(fact => typeof fact === "string" && fact.length <= 1024)) {
+    // Never block the outbound queue on an inbound Vault commit: a successful
+    // merge itself sends a new mirror. The Pod keeps the facts until then.
+    void exchange(facts).catch(() => undefined);
+  }
+  return true;
 }
 
 const sameProvenance = (a: Copy, b: Copy) =>
@@ -128,7 +139,7 @@ async function drain(state: Sync): Promise<void> {
     state.wanted = null;
     // Same rule as the sandbox. A later save of an old text is sent again: another
     // device may have stored something else in between.
-    if (state.stored && copy.markdown === state.stored.markdown && sameProvenance(copy, state.stored) && Date.parse(copy.updatedAt) <= Date.parse(state.stored.updatedAt)) {
+    if (copy.exchange === undefined && state.stored && copy.markdown === state.stored.markdown && sameProvenance(copy, state.stored) && Date.parse(copy.updatedAt) <= Date.parse(state.stored.updatedAt)) {
       state.confirmed = true;
       continue;
     }
@@ -137,17 +148,17 @@ async function drain(state: Sync): Promise<void> {
     const text: Body = { markdown: copy.markdown, updatedAt: copy.updatedAt };
     const described = copy.provenance ? { ...text, provenance: copy.provenance } : null;
     const full = state.takesProvenance ? described : null;
-    let { response, superseded } = await putWithRetry(state, full ?? text, { stopOnSupersede: true });
+    let { response, superseded } = await putWithRetry(state, full ?? text, { stopOnSupersede: true, exchange: copy.exchange });
     if (superseded) continue;
     if (full && response?.status === 422 && state.current()) {
       // The provenance may be what it refused, so the text gets its own chance before being cleared.
       state.takesProvenance = false;
-      ({ response, superseded } = await putWithRetry(state, text, { stopOnSupersede: true }));
+      ({ response, superseded } = await putWithRetry(state, text, { stopOnSupersede: true, exchange: copy.exchange }));
       if (superseded) continue;
     }
     if (response?.ok) {
-      state.confirmed = await saysStored(state, response);
-      if (state.confirmed) state.stored = copy;
+      state.confirmed = await saysStored(state, response, copy.exchange);
+      if (state.confirmed) state.stored = { ...copy, exchange: undefined };
       // First save since unlocking: it has just said it takes the rest. The text is already safe there.
       if (state.confirmed && described && !full && state.takesProvenance && !state.wanted && state.current())
         state.takesProvenance = (await put(state, described).catch(() => null))?.status !== 422;
@@ -171,7 +182,7 @@ async function drain(state: Sync): Promise<void> {
 
 /** Resolves true only when the sandbox confirmed it holds this text or a later one from this app. */
 export function syncMemoryDocumentToPod(input: { userId: string; markdown: string; updatedAt: string | null;
-  provenance?: MemoryProvenance }): Promise<boolean> {
+  provenance?: MemoryProvenance; exchange?: PendingExchange }): Promise<boolean> {
   const principal = snapshotValidatedAuthSessionPrincipal();
   if (!principal || principal.ownerId !== input.userId) return Promise.resolve(false);
   if (sync?.userId !== input.userId || !sync.current()) {
@@ -189,7 +200,7 @@ export function syncMemoryDocumentToPod(input: { userId: string; markdown: strin
   if (!state.current()) return Promise.resolve(false);
   clearDeferredRetry(state);
   // A memory never saved yet has no date: any later save must win over it.
-  state.wanted = { markdown: input.markdown, updatedAt: input.updatedAt ?? new Date(0).toISOString(),
+  state.wanted = { exchange: input.exchange, markdown: input.markdown, updatedAt: input.updatedAt ?? new Date(0).toISOString(),
     ...(input.provenance ? { provenance: input.provenance } : {}) };
   // Wake any in-flight retry backoff immediately so the newer save/delete takes over.
   state.wakeSleep?.();

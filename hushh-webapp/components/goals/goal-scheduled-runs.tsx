@@ -1,25 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AgentRunResult } from "@/components/scheduled-tasks/agent-run-result";
 import { ScheduledRunInformation } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import { areScheduledTasksAvailable, PodScheduledTasksClient, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
 
 export function useGoalScheduledRuns(ownerId: string, goalId: string | null) {
-  const [client] = useState(() => new PodScheduledTasksClient(ownerId));
-  const [result, setResult] = useState<{ goalId: string; tasks: ScheduledTask[] } | null>(null);
+  const client = useMemo(() => new PodScheduledTasksClient(ownerId), [ownerId]);
+  const [result, setResult] = useState<{ ownerId: string; goalId: string; tasks: ScheduledTask[] } | null>(null);
 
   useEffect(() => {
     if (!goalId || !areScheduledTasksAvailable()) return;
     const operation = new AbortController();
     void client.listForGoal(goalId, operation.signal).then(value => {
-      if (!operation.signal.aborted) setResult({ goalId, tasks: value });
+      if (!operation.signal.aborted) setResult({ ownerId, goalId, tasks: value });
     }).catch(() => {
       // Existing deployments may not offer goal-scoped results.
     });
     return () => operation.abort();
-  }, [client, goalId]);
-  return { client, tasks: result?.goalId === goalId ? result.tasks : [] };
+  }, [client, goalId, ownerId]);
+  return { client, tasks: result?.ownerId === ownerId && result?.goalId === goalId ? result.tasks : [] };
 }
 
 export function GoalScheduledRuns({ client, tasks }: ReturnType<typeof useGoalScheduledRuns>) {

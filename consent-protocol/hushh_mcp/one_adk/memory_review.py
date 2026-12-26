@@ -59,6 +59,7 @@ from hushh_mcp.one_adk.memory_review_tools import (
     MemoryReviewSink,
     build_review_tools,
 )
+from hushh_mcp.one_adk.memory_telemetry import record_memory_event, safe_provider
 
 logger = logging.getLogger(__name__)
 
@@ -645,18 +646,31 @@ async def run_memory_review(
         # never reach a log line. ``authority`` and ``authority_refused`` are
         # named as their own fields rather than left inside ``ops``: a consent
         # denial has to be greppable without parsing a dict.
+        record_memory_event(
+            "memory_review",
+            result.outcome,
+            sum(
+                result.ops.get(key, 0)
+                for key in ("remember", "forget", "supersede", "pkm_proposals")
+            ),
+            result.elapsed_ms,
+            provider=provider,
+            model=model_name,
+        )
         logger.info(
-            "one_memory_review outcome=%s reason=%s records=%d through_seq=%d ops=%s "
+            "one_memory_review outcome=%s reason=%s records=%d ops=%s "
             "authority=%s may_retire=%s authority_refused=%d provider=%s elapsed_ms=%d",
             result.outcome,
-            result.reason,
+            result.reason if result.reason in ("close", "catch_up") else "unknown",
             result.records,
-            result.through_seq,
             result.ops,
-            str(review_policy.authority)[:32],
+            review_policy.authority
+            if review_policy.authority
+            in ("binding_scope", "binding_narrowed", "hub_consent", "unstated")
+            else "unknown",
             may_retire,
             int(result.ops.get("authority_refused", 0) or 0),
-            result.provider,
+            safe_provider(result.provider),
             result.elapsed_ms,
         )
         return result

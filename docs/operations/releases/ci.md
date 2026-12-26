@@ -434,10 +434,14 @@ release authority. GitHub history and artifacts remain intact.
 ## Explicit releases and retired cadence
 
 PR Review Routing reads only the protected target SHA and GitHub file metadata.
-Enable pull_request_target for this workflow only if repository policy permits.
+It runs on pull_request for branches in this repository. Public repositories refuse
+pull_request_target by default, and forks receive a read-only token, so route
+fork PRs with the manual review-route command.
 It requests the applicable team for ready PRs, keeps existing requests and treats
 semantic manifests conservatively as protected. The job token needs pull request
-write permission. The membership App key stays in the Main broker. Check routing
+write permission. If GitHub refuses the team request from that token, the job warns
+and names the manual command. The workflow file comes from the PR, so a repository
+writer could edit it, but gains no permission they lack. The membership App key stays in the Main broker. Check routing
 latency from event to visible request, including runner queue time. Use the
 manual review-route command if the job is disabled or the inventory is incomplete.
 

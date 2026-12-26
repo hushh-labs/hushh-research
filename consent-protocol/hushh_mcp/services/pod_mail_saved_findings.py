@@ -85,6 +85,7 @@ async def _refresh(
     check: Callable[[], Awaitable[None]],
     consent_token: str,
     model: Any,
+    wait: float,
 ) -> None:
     from hushh_mcp.services.pod_mail_followups import BriefSelection, run_mail
 
@@ -109,7 +110,7 @@ async def _refresh(
     task = asyncio.create_task(follow())
     _checks.add(task)
     task.add_done_callback(_checks.discard)
-    await asyncio.wait({task}, timeout=CHECK_SECONDS)
+    await asyncio.wait({task}, timeout=wait)
     if task.done() and (error := task.exception()):
         # What is saved is still true. The answer says that newer mail is missing.
         logger.info("mail_saved_findings.check_unfinished reason=%s", type(error).__name__[:23])
@@ -126,10 +127,12 @@ async def saved_mailboxes(
     model_factory: Callable[[], Any],
     address: str = "",
     since: float | None = None,
+    wait: float = CHECK_SECONDS,
 ) -> list[SavedMailbox] | None:
     """The mailboxes with their saved findings, or None when those cannot answer.
 
-    `address` asks for one mailbox. `since` is how far back the answer must reach.
+    `address` asks for one mailbox. `since` is how far back the answer must reach. `wait` is
+    how long the answer may be held for newer mail.
     """
     await check()
     logins = [
@@ -144,7 +147,7 @@ async def saved_mailboxes(
             return None
         await asyncio.gather(
             *(
-                _refresh(box, owner, held, check, consent_token, model_factory)
+                _refresh(box, owner, held, check, consent_token, model_factory, wait)
                 for box, held in opened
             )
         )

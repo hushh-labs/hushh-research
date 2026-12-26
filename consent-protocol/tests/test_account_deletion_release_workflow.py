@@ -1323,13 +1323,16 @@ def test_production_build_step_pins_executable_manifest(tmp_path: Path) -> None:
             (tmp_path / name).as_posix(),
         )
     assert "${{" not in script
-    # Only the digest resolver runs for real; every registry/build call is stubbed.
+    image = json.dumps({"config": {"Labels": {"ai.hussh.push-serving-gate": "v1"}}})
+    # Stub both the raw index and the executable child's config lookup.
     guards = (
         'gcloud() { case "$1 $2" in '
         "'builds submit'|'auth configure-docker') return 0 ;; "
         f"'container images') printf '%s' '{index_digest}' ;; "
         "*) echo UNEXPECTED_CLOUD_COMMAND >&2; return 95 ;; esac; };\n"
         "docker() { "
+        f"if [[ $4 == '{repository}@{child_digest}' && $5 == --format ]]; then "
+        f"printf '%s' '{image}'; return 0; fi; "
         f"if [[ \"$*\" != *'{repository}@{index_digest}'* ]]; then "
         "echo UNEXPECTED_MUTABLE_LOOKUP >&2; return 96; fi; "
         f"printf '%s' '{manifest}'; }};\n"

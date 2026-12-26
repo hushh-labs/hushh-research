@@ -59,6 +59,7 @@ type AgentHistorySidebarProps = {
   disabled?: boolean;
   /** Local draft reset can remain available while saved history is locked. */
   createNewDisabled?: boolean;
+  readOnly?: boolean;
   actionPendingId?: string | null;
   className?: string;
   collapsed?: boolean;
@@ -262,6 +263,7 @@ export function AgentHistorySidebar({
   loading = false,
   disabled = false,
   createNewDisabled = disabled,
+  readOnly = false,
   actionPendingId,
   className,
   collapsed = false,
@@ -376,8 +378,8 @@ export function AgentHistorySidebar({
     }));
   }, [filteredConversations]);
 
-  const canEdit = (row: AgentChatConversation) => surface === "puppy" ||
-    (row.is_main_chat === false && row.id !== pinnedOneConversationId);
+  const canEdit = (row: AgentChatConversation) => !readOnly && (surface === "puppy" ||
+    (row.is_main_chat === false && row.id !== pinnedOneConversationId));
   const stillEditable = (id: string) => !disabled && chatConversations.some(row => row.id === id && canEdit(row));
   const deleteAllowed = !!deleteTarget && stillEditable(deleteTarget.id);
   const renameTarget = renamingId && !disabled

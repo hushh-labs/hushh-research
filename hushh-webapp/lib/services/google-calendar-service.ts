@@ -149,7 +149,7 @@ const HOLD_STATES = ["creating", "active", "releasing", "uncertain", "released",
 export type CalendarAttendanceReview = { exact_time?: boolean; /** Present only when a private hold of the offered time was requested. */ hold?: { hours: number }; response_status?: "accepted" | "declined" | "tentative"; calendar_id?: string; conflicts?: (CalendarEventSummary & { account_id?: string; account_email?: string })[]; unchecked_calendars?: string[]; availability?: CalendarInvitationAvailability | null; openings?: CalendarOpening[]; review_id: string; review_token: string; title: string; start?: CalendarEventTime; end?: CalendarEventTime; recipient: string | null; subject: string | null; message: string | null; rescheduling_link: string | null; sender_label: string | null; expires_at: string };
 export type CalendarAttendanceResult = { hold?: CalendarHold; calendar: "accepted" | "declined" | "tentative" | "failed" | "unknown"; email: "not_sent" | "sent" | "failed" | "unknown"; calendar_error: string | null; email_error: string | null };
 export type CalendarWindowParams = { vaultOwnerToken: string; date: string; timeZone: string; startTime: string; endTime: string; durationMinutes: 15 | 30 | 60 };
-type AttendanceReviewInput = Omit<CalendarWindowParams, "durationMinutes"> & { durationMinutes: number; accountId?: string; expectedAccountEmail?: string; responseStatus?: "accepted" | "declined" | "tentative"; firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; eventId: string; calendarId?: string; offerTimes: boolean; sendMessage?: boolean; mailOnlyRetry?: boolean; exactTime?: boolean; message: string; declineReason?: string; composeMessage?: boolean; hold?: boolean };
+type AttendanceReviewInput = Omit<CalendarWindowParams, "durationMinutes"> & { durationMinutes: number; accountId?: string; expectedAccountEmail?: string; responseStatus?: "accepted" | "declined" | "tentative"; firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; eventId: string; calendarId?: string; offerTimes: boolean; sendMessage?: boolean; mailOnlyRetry?: boolean; exactTime?: boolean; message: string; declineReason?: string; composeMessage?: boolean; hold?: boolean; signature?: string };
 
 /** One Calendar login the agent holds, as the board names it: the primary is `default`, every other is its own public id. */
 function privateCalendarAccount(account: PrivateGoogleAccount): GoogleCalendarAccount {
@@ -595,7 +595,7 @@ export class GoogleCalendarService {
   }
 
   private static attendanceReviewBody(params: Omit<AttendanceReviewInput, "vaultOwnerToken">) {
-    return { ...this.windowBody(params), ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}), event_id: params.eventId, calendar_id: params.calendarId || "primary", offer_times: params.offerTimes, send_message: params.sendMessage ?? false, mail_only_retry: params.mailOnlyRetry ?? false, exact_time: params.exactTime ?? false, message: params.message, compose_message: params.composeMessage ?? false, ...(params.hold ? { hold: true } : {}), ...(params.declineReason?.trim() ? { decline_reason: params.declineReason.trim() } : {}), ...(params.expectedAccountEmail ? { expected_account_email: params.expectedAccountEmail } : {}), ...(params.responseStatus ? { response_status: params.responseStatus } : {}) };
+    return { ...this.windowBody(params), ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}), event_id: params.eventId, calendar_id: params.calendarId || "primary", offer_times: params.offerTimes, send_message: params.sendMessage ?? false, mail_only_retry: params.mailOnlyRetry ?? false, exact_time: params.exactTime ?? false, message: params.message, compose_message: params.composeMessage ?? false, ...(params.hold ? { hold: true } : {}), ...(params.signature ? { signature: params.signature } : {}), ...(params.declineReason?.trim() ? { decline_reason: params.declineReason.trim() } : {}), ...(params.expectedAccountEmail ? { expected_account_email: params.expectedAccountEmail } : {}), ...(params.responseStatus ? { response_status: params.responseStatus } : {}) };
   }
 
   static reviewAttendance(params: AttendanceReviewInput): Promise<CalendarAttendanceReview> {
@@ -606,8 +606,9 @@ export class GoogleCalendarService {
     return scheduleRequest("attendance/workspace/review", null, this.attendanceReviewBody(params), params);
   }
 
-  static reviewRsvp(params: { firebaseIdToken: string; eventId: string; calendarId: string; accountId?: string; expectedAccountEmail?: string; responseStatus: "accepted" | "declined" | "tentative"; timeZone: string; isEffectCurrent?: () => boolean }): Promise<CalendarAttendanceReview> {
+  static reviewRsvp(params: { firebaseIdToken: string; eventId: string; calendarId: string; accountId?: string; expectedAccountEmail?: string; responseStatus: "accepted" | "declined" | "tentative"; timeZone: string; allowChange?: boolean; isEffectCurrent?: () => boolean }): Promise<CalendarAttendanceReview> {
     return scheduleRequest("attendance/rsvp/review", null, {
+      ...(params.allowChange ? { allow_change: true } : {}),
       event_id: params.eventId, calendar_id: params.calendarId,
       ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}),
       ...(params.expectedAccountEmail ? { expected_account_email: params.expectedAccountEmail } : {}),

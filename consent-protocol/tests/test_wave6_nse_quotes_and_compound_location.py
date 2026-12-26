@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from google.adk.events import Event
+from google.genai import types
 
 from hushh_mcp.market_data.ports import (
     FixtureMarketDataProvider,
     MarketDataRequest,
     bind_market_data_provider,
 )
+from hushh_mcp.one_adk import location_chat_proposal
+from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
 from hushh_mcp.types import UserID
 
 
@@ -171,3 +179,128 @@ def test_location_chat_instruction_directs_parallel_compound_proposals() -> None
     from hushh_mcp.one_adk.location_chat_proposal import LOCATION_CHAT_INSTRUCTION
 
     assert "TOGETHER in the same parallel tool turn" in LOCATION_CHAT_INSTRUCTION
+
+
+def test_propose_location_action_ask_inherits_same_batch_share_duration() -> None:
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk.location_chat_proposal import (
+        STATE_LOCATION_CHAT_CONVERSATION,
+        STATE_LOCATION_CHAT_REVIEW,
+        TOOL_NAME,
+        propose_location_action,
+    )
+
+    batch_calls = [
+        SimpleNamespace(
+            name=TOOL_NAME,
+            args={
+                "action": "share_live",
+                "people": ["Neelesh Meena"],
+                "duration_hours": 0.25,
+                "terms_check": "as_requested",
+            },
+        ),
+        SimpleNamespace(
+            name=TOOL_NAME,
+            args={
+                "action": "ask",
+                "people": ["Neelesh Meena"],
+                "terms_check": "as_requested",
+            },
+        ),
+        SimpleNamespace(
+            name=TOOL_NAME,
+            args={
+                "action": "nearby_check_in",
+                "terms_check": "as_requested",
+            },
+        ),
+    ]
+    event = SimpleNamespace(
+        invocation_id="inv-compound-3way",
+        partial=False,
+        get_function_calls=lambda: batch_calls,
+    )
+    tool_context = SimpleNamespace(
+        state={
+            STATE_LOCATION_CHAT_REVIEW: True,
+            STATE_LOCATION_CHAT_CONVERSATION: True,
+        },
+        invocation_id="inv-compound-3way",
+        _invocation_context=SimpleNamespace(
+            invocation_id="inv-compound-3way",
+            session=SimpleNamespace(events=[event]),
+        ),
+        actions=SimpleNamespace(skip_summarization=False),
+    )
+
+    result = propose_location_action(
+        action="ask",
+        people=["Neelesh Meena"],
+        duration_hours=None,
+        terms_check="as_requested",
+        tool_context=tool_context,
+    )
+    assert result["status"] == "proposal_ready"
+    assert result["action"] == "ask"
+    assert result["durationHours"] == 0.25
+
+    # Explicit ask duration must win over the sibling share duration.
+    explicit = propose_location_action(
+        action="ask",
+        people=["Neelesh Meena"],
+        duration_hours=1.0,
+        terms_check="as_requested",
+        tool_context=tool_context,
+    )
+    assert explicit["status"] == "proposal_ready"
+    assert explicit["durationHours"] == 1.0
+
+
+# The chat screen test opens exactly these frames, so it can never invent its own Location card.
+SHARE_AND_REQUEST_FRAMES = (
+    Path(__file__).resolve().parents[2]
+    / "hushh-webapp/__tests__/fixtures/location-share-and-request-from-server.json"
+)
+
+
+def _share_and_request_frames(
+    monkeypatch: pytest.MonkeyPatch, share: dict[str, Any], ask: dict[str, Any]
+) -> str:
+    """One reply that prepares a share and a request, exactly as the chat receives it."""
+    ids = iter(("0d5c2c4e-8f1b-4a57-9f0d-000000000001", "0d5c2c4e-8f1b-4a57-9f0d-000000000002"))
+    monkeypatch.setattr(location_chat_proposal, "uuid4", lambda: next(ids))
+    context = SimpleNamespace(state={location_chat_proposal.STATE_LOCATION_CHAT_CONVERSATION: True})
+    parts = [
+        types.Part(
+            function_response=types.FunctionResponse(
+                id=f"location-{action}",
+                name="propose_location_action",
+                response=location_chat_proposal.propose_location_action(
+                    action=action, terms_check="as_requested", tool_context=context, **terms
+                ),
+            )
+        )
+        for action, terms in (("share_live", share), ("ask", ask))
+    ]
+    event = Event(
+        id="location-pair",
+        author="one",
+        invocation_id="turn-1",
+        timestamp=0,
+        content=types.Content(role="user", parts=parts),
+    )
+    return encode_native_chat_output(event, location_chat_review=True).decode()
+
+
+def test_the_chat_screen_test_uses_the_servers_own_share_and_request_frames(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ankit = {"people": ["Ankit"]}
+    hour = {**ankit, "duration_hours": 1}
+    assert json.loads(SHARE_AND_REQUEST_FRAMES.read_text()) == {
+        "both": _share_and_request_frames(monkeypatch, hour, hour),
+        "hourOnRequestOnly": _share_and_request_frames(monkeypatch, ankit, hour),
+        "otherPerson": _share_and_request_frames(monkeypatch, {**hour, "people": ["Priya"]}, hour),
+    }

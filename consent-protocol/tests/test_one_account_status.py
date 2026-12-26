@@ -130,16 +130,22 @@ def test_the_help_guide_travels_only_when_it_is_asked_for() -> None:
     assert "Never list features" in everyday
     # The full list is one tap away, and only there.
     assert "12 Dashboard areas" in everything
+    # A list of what One can do offers a missing account as a choice and opens no card.
+    assert "next steps line" in everything and "Never the connect line" in everything
     assert not any("12 Dashboard areas" in text for name, text in skills.items() if text != guide)
     sent = _instruction("typed_chat")
-    assert "load skill 'how-to-help' + calendar_events" in sent
+    assert "read_my_day." in sent and "load skill 'how-to-help'" in sent
     assert "never list features" not in sent.lower()
 
 
-def test_an_owner_with_no_calendar_is_helped_without_an_extra_step() -> None:
+def test_an_owner_with_no_calendar_or_mail_is_helped_without_an_extra_step() -> None:
     everyone = ("gmail", "calendar", "drive", "contacts")
     sent = _instruction("typed_chat", everyone)
-    assert "'how-to-help' + calendar_events" not in sent
+    assert "read_my_day" not in sent
+    # Either one is a day to read.
+    for connected in ("gmail", "calendar"):
+        missing = tuple(name for name in everyone if name != connected)
+        assert "read_my_day." in _instruction("typed_chat", missing)
     assert "never list features" in sent
     # Only these owners carry the short guide, so its size is held here.
     state = {CONNECTED: [], MISSING: list(everyone)}

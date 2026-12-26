@@ -181,6 +181,8 @@ READ_TOOLS = {
     "calendar_invitations": None,
     "calendar_calendars": None,
     "calendar_events": None,
+    # The day brief: calendar and mail in one read. Mail keeps its own admission inside.
+    "read_my_day": None,
     "calendar_event_detail": None,
     "calendar_availability": None,
     "calendar_schedules": None,
@@ -425,6 +427,19 @@ def _reviewable_draft_tool(tool: Any, context: Any, args: dict[str, Any] | None 
             and goal_conversation_enabled(context.state.get)
             and context.state.get(STATE_RECEIPT_HANDBACK) != context.invocation_id
         )
+    if name == "review_saved_goal_workspace":
+        # A read can show that a saved step is finished. This only opens the owner's
+        # review card: after outside text, runs_when_asked() never runs it unasked.
+        from hushh_mcp.one_adk.goal_plan_proposal import (
+            goal_conversation_enabled,
+            review_saved_goal_workspace,
+        )
+
+        return (
+            tool.func is review_saved_goal_workspace
+            and goal_conversation_enabled(context.state.get)
+            and context.state.get(STATE_RECEIPT_HANDBACK) != context.invocation_id
+        )
     if name in {
         "open_calendar_invitation",
         "propose_calendar_event",
@@ -596,6 +611,10 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
             if isinstance(contact_guard, Mapping) and contact_guard.get("invocation") == invocation:
                 return False
         return True
+    if name == "read_my_day":
+        from hushh_mcp.one_adk.day_brief import read_my_day
+
+        return tool.func is read_my_day
     if name in {"calendar_schedules", "calendar_booking_links"}:
         from hushh_mcp.agents.calendar import booking_tools
 

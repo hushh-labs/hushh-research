@@ -259,6 +259,9 @@ const EVENT_ALLOWED_KEYS: Record<ObservabilityEventName, readonly string[]> = {
     "failed_count_bucket",
     "has_active_recipients",
   ],
+  one_memory_autowriter: [
+    ...BASE_ALLOWED_KEYS, "operation", "source_kind", "outcome", "ops_bucket", "duration_ms_bucket",
+  ],
   live_memory_source_verified: [
     ...BASE_ALLOWED_KEYS,
     "kind",

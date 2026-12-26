@@ -1056,7 +1056,11 @@ def test_native_location_review_only_emits_a_valid_proposal_for_an_admitted_turn
             ]
         ),
     )
-    assert encode_native_chat_output(malformed, location_chat_review=True) == b""
+    # A proposal that fails the check never reaches the app; it only learns there is no card.
+    refused = json.loads(encode_native_chat_output(malformed, location_chat_review=True)[6:])
+    [part] = refused["content"]["parts"]
+    assert part["functionResponse"]["response"]["status"] == "card_unavailable"
+    assert "latitude" not in json.dumps(refused)
 
 
 @pytest.mark.parametrize(
@@ -1201,7 +1205,7 @@ def test_saved_goal_view_guidance_travels_with_the_chat_tool(monkeypatch):
     for environment in ("dev", "uat", "stage_dark", "production"):
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
         planning = goal_conversation_instruction(context.state.get)
-        assert bool(planning) is (environment == "dev")
+        assert bool(planning) is (environment in {"dev", "uat"})
         assert SAVED_GOALS_TOOL not in planning
         assert review("goal", "view", tool_context=context) == {
             "status": "workspace_requested",
@@ -1246,11 +1250,11 @@ def test_schedule_review_truth_rule_reaches_typed_chat_in_every_environment(monk
     for environment in ("dev", "uat", "stage_dark", "production"):
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
         typed = _Context("typed_chat")
-        assert goal_conversation_enabled(typed.state.get) is (environment == "dev")
+        assert goal_conversation_enabled(typed.state.get) is (environment in {"dev", "uat"})
         assert schedule_review_instruction(typed.state.get) == SCHEDULE_REVIEW_INSTRUCTION
         rendered = agent_tree._one_runtime_instruction(typed)
         assert rendered.count(SCHEDULE_REVIEW_INSTRUCTION) == 1
-        # The gated Dev planning text must not carry a second, divergent card rule.
+        # The gated planning text must not carry a second, divergent card rule.
         assert "Confirm schedule" not in goal_conversation_instruction(typed.state.get)
         for surface in ("voice", "scheduled_task"):
             other = _Context(surface)
@@ -1387,7 +1391,7 @@ def test_dev_goal_question_survives_native_chat_projection(monkeypatch):
     lost = json.loads(project({**choice, "approaches": repeated})[6:])
     assert lost["content"]["parts"][0]["functionResponse"]["response"] == unavailable
 
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
     assert propose_goal_plan(*args[:2], [], approaches=approaches, tool_context=context) == {
         "status": "invalid_proposal"
     }

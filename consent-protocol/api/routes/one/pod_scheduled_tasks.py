@@ -53,7 +53,20 @@ _READ_ERROR_TYPES = frozenset(
         "PodMultiCloudStorageError",
     }
 )
-# Only these fixed diagnostics are safe to include in shared Dev worker logs.
+_RUN_STATES = frozenset(
+    {
+        "scheduled",
+        "running",
+        "pending_delivery",
+        "needs_review",
+        "completed",
+        "outcome_uncertain",
+        "paused",
+        "cancelling",
+        "cancelled",
+    }
+)
+# Only these fixed diagnostics are safe to include in shared worker logs.
 # Fixed labels contain no owner information. Full internal codes resemble owner
 # identifiers and are redacted by the Pod's shared logging filter.
 _WORKER_DIAGNOSTICS = {
@@ -321,11 +334,7 @@ async def create_task(
             body,
             grant={"subject_id": claims["subject_id"], "version": claims["version"]},
             caller_check=caller_check,
-            **(
-                {"require_background_access": True}
-                if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
-                else {}
-            ),
+            require_background_access=True,
         )
         await caller_check()
         return result
@@ -368,11 +377,7 @@ async def control_task(
         result = await runtime.control(
             **body.model_dump(exclude_none=True),
             caller_check=caller_check,
-            **(
-                {"require_background_access": True}
-                if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
-                else {}
-            ),
+            require_background_access=True,
             caller_grant={"subject_id": claims["subject_id"], "version": claims["version"]},
         )
         await caller_check()
@@ -555,8 +560,7 @@ async def continue_task(
     except HTTPException:
         raise
     except Exception as exc:
-        if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev":
-            _log_execution_failure(exc)
+        _log_execution_failure(exc)
         raise
 
 
@@ -590,6 +594,13 @@ async def task_worker(
             if body.notice_only
             else runtime.run(body.schedule_id, body.revision, body.occurrence_id)
         )
+        # The count of runs that ended normally. Without it failures have no rate.
+        state = result.get("state")
+        logger.info(
+            "pod.schedule_run state=%s notice=%s",
+            state if state in _RUN_STATES else "other",
+            body.notice_only,
+        )
         return {"state": result["state"]} if sandbox else result
     except SchedulerIdentityError:
         raise HTTPException(403, detail={"code": "SCHEDULE_WORKER_REFUSED"}) from None
@@ -600,6 +611,5 @@ async def task_worker(
     except HTTPException:
         raise
     except Exception as exc:
-        if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev":
-            _log_execution_failure(exc, worker=True)
+        _log_execution_failure(exc, worker=True)
         raise

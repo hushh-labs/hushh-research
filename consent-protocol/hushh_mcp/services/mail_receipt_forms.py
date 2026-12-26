@@ -264,7 +264,7 @@ def pays_a_lender(evidence: dict[str, Any]) -> bool:
     """The email names who was paid, and it is a card, a loan or the owner's own account."""
     form = _YOU_PAID_TO if evidence["sender_domain_role"] == "payment_processor" else _RECEIVED_BY
     paid_to = form.search(evidence["email_body"])
-    return bool(paid_to and _LENDER.search(paid_to["shop"].rstrip(". ")))
+    return bool(paid_to and _LENDER.search(paid_to["shop"].rstrip("., ")))
 
 
 def is_a_debt_bill(evidence: dict[str, Any]) -> bool:
@@ -495,7 +495,7 @@ def stated_payment(evidence: dict[str, Any], total: dict[str, Any] | None) -> St
             return None
         return Stated(
             *paid,
-            match["shop"].rstrip(". "),
+            match["shop"].rstrip("., "),
             "payment_confirmation",
             held=match["how"] == "authorized",
         )

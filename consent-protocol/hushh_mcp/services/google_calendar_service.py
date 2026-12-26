@@ -1372,6 +1372,7 @@ class GoogleCalendarService:
             range_start=range_start,
             range_end=range_end,
         )
+        own_busy = busy
         if extra_busy_intervals:
             busy = self.merge_busy_intervals(
                 [*busy, *extra_busy_intervals],
@@ -1394,6 +1395,7 @@ class GoogleCalendarService:
                 window_start=range_start,
                 window_end=range_end,
                 spread=spread,
+                own_busy=own_busy,
             ),
         }
 
@@ -2061,19 +2063,24 @@ class GoogleCalendarService:
         """Kept attendee records, added emails and removed emails.
 
         The owner, the organizer and booked rooms are never dropped by an
-        attendee list that simply leaves them out.
+        attendee list that simply leaves them out. ``add_attendees`` and
+        ``remove_attendees`` change only the guests they name, so someone added
+        elsewhere since the owner looked stays.
         """
         current = [
             item
             for item in event.get("attendees", [])
             if isinstance(item, dict) and str(item.get("email") or "").strip()
         ]
-        if "attendees" not in plan and "add_attendees" not in plan:
+        if not {"attendees", "add_attendees", "remove_attendees"} & plan.keys():
             return current, [], []
         requested = plan.get("attendees", [item["email"] for item in current])
+        dropped = {str(email).strip().lower() for email in plan.get("remove_attendees", [])}
         wanted = list(
             dict.fromkeys(
-                str(email).strip().lower() for email in [*requested, *plan.get("add_attendees", [])]
+                address
+                for email in [*requested, *plan.get("add_attendees", [])]
+                if (address := str(email).strip().lower()) not in dropped
             )
         )
         wanted_set = set(wanted)

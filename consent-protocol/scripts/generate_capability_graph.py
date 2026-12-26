@@ -997,7 +997,11 @@ def main() -> int:
     if args.check and stale:
         joined = ", ".join(str(path.relative_to(REPO_ROOT)) for path in stale)
         raise SystemExit(
-            f"CapabilityGraphV1 artifacts are stale: {joined}. Run npm run build:capability-graph."
+            f"CapabilityGraphV1 artifacts are stale: {joined}. "
+            f"Comparison base: {_resolve_base_ref(args.base_ref)}. "
+            "For a standalone check, set CAPABILITY_GRAPH_BASE_REF to the verified destination "
+            "SHA and rerun npm run verify:capability-graph before rebuilding. "
+            "If still stale, run npm run build:capability-graph with that same base."
         )
     print(
         "CapabilityGraphV1 is current "

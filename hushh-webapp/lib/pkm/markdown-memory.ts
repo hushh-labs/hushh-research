@@ -315,9 +315,9 @@ async function storedDocumentFields(current: unknown, document: {
   const before = typeof slot.markdown === "string" ? omitCredentialsFromMemory(slot.markdown) : "";
   const revisions = before && !hasStylePageV2(before)
     ? pushMemoryV2Revision(slot._revisions, before, "style_page") : document.revisions;
-  // The index is worked out from the text, so failing to build it never costs the owner a save.
+  // Commit the document and deletion history together. A failed guard must abort the write.
   const index = await reconcileMemoryV3({ previous: root[MEMORY_V3_SLOT], previousMarkdown: before,
-    markdown: document.markdown, source: document.origin ?? "app", upload: document.upload }).catch(() => null);
+    markdown: document.markdown, source: document.origin ?? "app", upload: document.upload });
   return {
     // Apps from before the paged document need the classic field to exist.
     markdown: typeof root.markdown === "string" ? root.markdown : "",
@@ -328,13 +328,13 @@ async function storedDocumentFields(current: unknown, document: {
       ...(revisions ? { _revisions: revisions } : {}),
       updated_at: document.updatedAt,
     },
-    ...(index ? { [MEMORY_V3_SLOT]: index } : {}),
+    [MEMORY_V3_SLOT]: index,
   };
 }
 
 const originOf = (reason: string | undefined): MemoryV3SourceKind =>
   reason?.startsWith("chat_") ? "chat" : reason === "owner_import" ? "import"
-    : reason === "older_notes" ? "older_notes" : "owner";
+    : reason === "older_notes" ? "older_notes" : reason === "pod_background" ? "app" : "owner";
 
 /** What an owner with nothing stored starts from. */
 async function blankDocument(userId: string): Promise<string> {
@@ -346,7 +346,7 @@ async function blankDocument(userId: string): Promise<string> {
   return await resolveMemoryFormat(userId) === "v2" ? emptyMemoryV2() : "";
 }
 
-/** Keeps the sandbox's read-only copy current for scheduled tasks and voice. */
+/** Keeps the sandbox's copy current for scheduled tasks and voice. */
 function copyToSandbox(userId: string, markdown: string, updatedAt: string): void {
   if (!isMemoryV2Markdown(markdown)) return;
   void import("@/lib/services/pod-memory-document-sync")
@@ -641,10 +641,19 @@ export async function loadMarkdownMemory(params: {
   const existing = peekMarkdownMemory(params.userId);
   const queue = syncQueues.get(params.userId);
   if (existing && (!params.forceRefresh || queue?.running || queue?.jobs.length)) return existing;
-  const loadKey = `${params.userId}:${snapshotVaultSessionEpoch()}:${params.forceRefresh === true}`;
-  const pending = loads.get(loadKey);
+  const epoch = snapshotVaultSessionEpoch();
+  const generation = snapshotMarkdownMemoryGeneration();
+  const key = `${params.userId}:${epoch}`;
+  const loadKey = `${key}:${params.forceRefresh === true}`;
+  const pending = loads.get(`${key}:true`) ?? loads.get(loadKey);
   if (pending) return pending;
-  const loading = readMarkdownMemory(params).finally(() => { if (loads.get(loadKey) === loading) loads.delete(loadKey); });
+  // A stale-first read must not race the forced read and look like a newer local write.
+  const warming = loads.get(`${key}:false`);
+  const read = warming ? warming.catch(() => null).then(() => {
+    if (!isVaultSessionEpochCurrent(epoch) || !isMarkdownMemoryGenerationCurrent(generation)) return null;
+    return readMarkdownMemory(params);
+  }) : readMarkdownMemory(params);
+  const loading = read.finally(() => { if (loads.get(loadKey) === loading) loads.delete(loadKey); });
   loads.set(loadKey, loading);
   return loading;
 }
@@ -1257,7 +1266,7 @@ export async function loadOlderNotesSource(params: { userId: string; vaultKey: s
   const stored = snapshot ? await openStoredDocument(params.userId, root) : null;
   if (!stored || !isMemoryV2Markdown(stored.markdown)) return null;
   const text = (value: unknown) => typeof value === "string" ? value : "";
-  return { current: stored.markdown, deletedFactLabels: stored.deletedFactLabels, index: root[MEMORY_V3_SLOT],
+  return { current: stored.markdown, checkpoint: stored.chatMemoryCheckpoint, updatedAt: stored.updatedAt, deletedFactLabels: stored.deletedFactLabels, index: root[MEMORY_V3_SLOT],
     revisions: readMemoryV2Revisions(record(root[MEMORY_V2_SLOT])._revisions),
     classic: { memory: text(root.markdown), identity: text(root.identity_markdown), soul: text(root.soul_markdown) } };
 }
@@ -1290,6 +1299,15 @@ export async function setAskBeforeSavingMemory(params: {
   });
   if (!result.success || !isVaultSessionEpochCurrent(epoch)) return false;
   askBeforeSaving.set(params.userId, params.enabled);
+  const cached = peekMarkdownMemory(params.userId);
+  if (params.enabled && cached && isMemoryV2Markdown(cached.markdown)) {
+    void import("@/lib/services/pod-memory-document-sync").then(({ syncMemoryDocumentToPod }) => {
+      if (!isVaultSessionEpochCurrent(epoch)) return false;
+      return syncMemoryDocumentToPod({
+        userId: params.userId, markdown: cached.markdown, updatedAt: cached.updatedAt, exchange: false,
+      });
+    }).catch(() => undefined);
+  }
   notifyMemory(params.userId);
   return true;
 }
@@ -1348,6 +1366,8 @@ async function replaceMarkdownMemory(params: {
       deletedFactLabels = stored?.deletedFactLabels ?? deletedFactLabels;
       pwmClaims = stored?.pwmClaims ?? pwmClaims;
       chatMemoryCheckpoint = stored?.chatMemoryCheckpoint ?? chatMemoryCheckpoint;
+      if (params.revisionReason === "pod_background" && asksBeforeSavingMemory(params.userId))
+        throw new Error("MEMORY_REVIEW_REQUIRED");
       const currentMarkdown = stored?.markdown ?? seed;
       if ((params.expectedPersisted && !stored) || currentMarkdown !== params.expectedMarkdown ||
         (peekMarkdownMemory(params.userId)?.markdown ?? params.expectedMarkdown) !== params.expectedMarkdown ||

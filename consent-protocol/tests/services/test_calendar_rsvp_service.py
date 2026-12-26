@@ -264,3 +264,26 @@ async def test_maybe_requires_provider_attendee_confirmation(monkeypatch, verifi
     )
     assert result["calendar"] == ("tentative" if verified else "unknown")
     assert result["email"] == "not_sent" and not mail.sends
+
+
+@pytest.mark.parametrize("status", ["accepted", "declined"])
+async def test_a_changed_answer_is_reviewed_only_for_a_calendar_reply(monkeypatch, status):
+    service, calendar, db, mail = _service(monkeypatch)
+    calendar.event["attendees"][1]["responseStatus"] = status
+
+    # The email-sending review never reopens an answered invitation.
+    with pytest.raises(GoogleConnectionError):
+        await service.review(
+            user_id="owner", event_id="event/id", review_kind="workspace", allow_change=True
+        )
+
+    review = await service.review(
+        user_id="owner",
+        event_id="event/id",
+        response_status="tentative",
+        review_kind="rsvp",
+        allow_change=True,
+    )
+
+    assert review["review_id"] and not mail.sends
+    assert service._open(review["review_token"], "calendar-review-v1")["allow_change"] is True

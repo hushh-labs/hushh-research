@@ -1,5 +1,15 @@
 # Backend Semantic Boundary
 
+### Declared: One day brief
+
+One loads `read_my_day` through the `how-to-help` skill for a cross-source
+brief. It reads only the authenticated owner's available calendars, mailboxes
+and open tasks. Each source retains its existing authorization and transport.
+The tool reports unavailable, incomplete and truncated coverage separately.
+It never approves a change, stages a proposal or replaces a pending event
+selection. One owns synthesis and prioritization. A day brief does not
+represent a Calendar specialist handoff.
+
 ### Declared: Calendar request review ceiling
 
 Calendar read tools (`calendar_*`) read only the authenticated owner's connected
@@ -454,7 +464,8 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   endpoint renders the non-model receipts. Task details stay in Chat tasks.
 - The Pod defaults on in `dev`, `development` and `local` deployments.
   Elsewhere enable explicitly with `ONE_CHAT_TASKS_ENABLED=1` and the web
-  switch `NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED=1`. Set the Pod switch to `0`
+  switch `NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED=1`. iOS and Android builds set
+  the web switch for UAT and stage only. Set the Pod switch to `0`
   to refuse new proposals, runs and actions while preserving status,
   cancellation and reconciliation.
 

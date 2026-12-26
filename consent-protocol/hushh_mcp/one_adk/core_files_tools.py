@@ -23,6 +23,7 @@ from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.one_adk.approval_policy import runs_note, runs_when_asked
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.memory_telemetry import measure_memory_operation
 from hushh_mcp.one_adk.owner_style import (
     LANGUAGES,
     LENGTHS,
@@ -72,15 +73,6 @@ _CANONICAL_CORE_FILES: dict[str, str] = {
 _EDITABLE_CORE_FILES: frozenset[str] = frozenset({"soul.md", "identity.md", "style.md"})
 _MAX_CORE_FILE_CHARS = 32_000
 _MAX_SUMMARY_CHARS = 240
-
-_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
-    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
-    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"\b(?:\d[ -]*?){15,16}\b"),
-)
 
 # Never retain consented packets or rendered private content between turns.
 _CORE_FILES_OVERRIDES: dict[str, dict[str, str]] = {}
@@ -228,6 +220,7 @@ class PodCommitLogCoreFilesStore:
         if written is not None:
             slot.generation, slot.saved_seq = written, cursor.seq
 
+    @measure_memory_operation("core_files_sync")
     async def _sync_locked(self, owner: str) -> None:
         snapshot = _core_file_snapshots.get(self._log)
         if snapshot is not None and snapshot[0] != owner:
@@ -338,7 +331,9 @@ def normalize_core_file_name(raw_name: object) -> str | None:
 
 
 def contains_secret_span(text: str) -> bool:
-    return any(pattern.search(text) is not None for pattern in _SECRET_PATTERNS)
+    from hushh_mcp.services.pod_memory_document import contains_memory_credential
+
+    return bool(contains_memory_credential(text))
 
 
 def _accepted_content(raw: Any) -> str | None:
@@ -539,7 +534,7 @@ def _default_core_file_markdown(
         "- Lead immediately with clear conclusions, an answer-first > [!NOTE] executive synthesis on multi-part briefs, and prioritized next steps.\n"
         "- Ground complex briefings and reports in governing principles, then organize detail into separate-line headings, scannable tables with bold lead-ins, and direct labeled links.\n"
         "- Avoid repeating details already visible on companion cards or adding filler or robotic disclaimers.\n"
-        "- Styling core is a strong default base: owner tone, length, language, and standing preferences in Settings or soul.md always override it.\n\n"
+        "- Styling core is a strong default base: owner tone, length, language, and standing preferences in Settings or style.md always override it.\n\n"
         "## Voice & Style\n"
         f"- Tone: {tone_label}\n"
         f"- Response length: {length_label}\n"

@@ -22,7 +22,6 @@ import {
   type ProfileOpenDetail,
 } from "@/lib/one-voice/profile-open";
 import {
-  buildProfilePaneHref,
   PROFILE_PANE_DETAIL_QUERY,
   PROFILE_PANE_PANEL_QUERY,
   PROFILE_PANE_QUERY,
@@ -32,6 +31,7 @@ import {
   resolveProfilePaneUrlState,
   type ProfilePaneOpenResult,
 } from "@/lib/navigation/profile-pane";
+import { buildProfileRoute } from "@/lib/navigation/profile-routes";
 import { ROUTES, buildPersonProfileRoute } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
@@ -152,7 +152,7 @@ const ROUTE_TEMPLATE_SEGMENT = /\[[^\]]+\]/;
 /**
  * The owner's Profile family. The root opens as the pane over the current
  * screen (like the chat avatar). Access opens its own workspace. Privacy
- * keeps the sharing controls inside the Profile pane.
+ * opens the Sharing tab in Memory.
  */
 const PROFILE_ACTION_DETAIL: Readonly<
   Record<string, ProfileOpenDetail | null>
@@ -273,25 +273,15 @@ function resolveProfileTarget(
   detail: ProfileOpenDetail | null,
   pathname: string | null,
 ): NavigateTarget {
+  if (detail === "privacy") {
+    const href = buildProfileRoute({ panel: "my-data", detail: "sharing" });
+    return { kind: "route", href, observe: observationForHref(href) };
+  }
   const decision = decideProfileOpen({
     pathname: pathname ?? "",
     ...(detail ? { detail } : { presentation: "pane" as const }),
   });
   if (decision.kind === "pane") return { kind: "profile_pane" };
-  if (detail === "privacy") {
-    // Privacy still opens the Memory sharing controls inside Profile.
-    const location = { panel: "my-data" as const, detail: "sharing" as const };
-    const query = new URLSearchParams(decision.href.split("?")[1] ?? "");
-    return {
-      kind: "route",
-      href: buildProfilePaneHref(ROUTES.ONE_HOME, query, location),
-      observe: {
-        kind: "profile_route",
-        path: normalizePathname(decision.href),
-        paneKey: profilePaneLocationKey(location),
-      },
-    };
-  }
   return {
     kind: "route",
     href: decision.href,

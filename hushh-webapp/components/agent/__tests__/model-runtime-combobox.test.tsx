@@ -68,9 +68,13 @@ it("selects a served cloud model by ID and labels only the active default", asyn
   expect(onModelChange).toHaveBeenCalledExactlyOnceWith("gemini-4-hydrogen");
 });
 
-it("does not mark an unverified connection as the default", async () => {
-  const { menu } = await openPicker({ preference: { ...preference, verification: "unverified" } });
+it("allows offered models on an unverified connection without marking a default", async () => {
+  const { menu, onModelChange } = await openPicker({ preference: { ...preference, verification: "unverified" } });
   expect(menu.queryByText("Default")).toBeNull();
+  const hydrogen = menu.getByRole("option", { name: /Gemini 4 Hydrogen/ });
+  expect(hydrogen).toBeEnabled();
+  fireEvent.click(hydrogen);
+  expect(onModelChange).toHaveBeenCalledExactlyOnceWith("gemini-4-hydrogen");
 });
 
 it("opens pairing from the mobile sheet without changing the cloud model", async () => {
@@ -87,12 +91,14 @@ it("opens pairing from the mobile sheet without changing the cloud model", async
   expect(onModelChange).not.toHaveBeenCalled();
 });
 
-it.each([["quiet", "Paired"], ["live", "Ready"]] as const)(
+it.each([["quiet", "Offline"], ["live", "Live"]] as const)(
   "shows %s Puppy status and returns to the effective model without rewriting it",
   async (puppyState, status) => {
     const { menu, onSurfaceChange, onModelChange } = await openPicker({ surface: "puppy", puppyState });
     const puppy = menu.getByRole("option", { name: /Puppy One/ });
     expect(puppy).toHaveTextContent(status);
+    expect(puppy).not.toHaveTextContent(/Paired|Ready/);
+    if (puppyState === "quiet") expect(puppy).toHaveTextContent("Open Puppy on your computer to reconnect.");
     expect(puppy).toHaveAttribute("aria-selected", "true");
     const helium = menu.getByRole("option", { name: /Gemini Helium/ });
     expect(helium).not.toHaveTextContent("Default");
@@ -197,6 +203,28 @@ const linked = (offer: Partial<PuppyModelOffer> = {}) => {
   return puppyModels;
 };
 
+it("opens saved Puppy chats offline without requesting or picking a retained model", async () => {
+  const puppyModels = linked();
+  const { menu, onSurfaceChange, onModelChange } = await openPicker({ puppyState: "quiet", puppyModels });
+  expect(puppyModels.get().open).toBe(false);
+  expect(menu.queryByText("local/a")).toBeNull();
+  const puppy = menu.getByRole("option", { name: /Puppy One/ });
+  expect(puppy).toHaveTextContent("Offline");
+  fireEvent.click(puppy);
+  expect(onSurfaceChange).toHaveBeenCalledExactlyOnceWith("puppy");
+  expect(puppyModels.get().picked).toBeNull();
+  expect(onModelChange).not.toHaveBeenCalled();
+});
+
+it("renders one ripple per trigger and option, including local models", async () => {
+  const { menu, trigger } = await openPicker({ puppyState: "live", puppyModels: linked() });
+  expect(trigger.querySelector('[data-brand-mark="gemini"]')).toBeNull();
+  expect(menu.getByText("Live")).toHaveClass("bg-emerald-500/10");
+  for (const control of [trigger, ...menu.getAllByRole("option")]) {
+    expect(control.querySelectorAll('[data-ripple-mode="material"]')).toHaveLength(1);
+  }
+});
+
 it("lists the linked computer's models beside the cloud ones and picks one from One in a single tap", async () => {
   const puppyModels = linked();
   const { menu, trigger, onSurfaceChange, onModelChange } = await openPicker({ puppyState: "live", puppyModels });
@@ -258,6 +286,10 @@ it("offers another try when the list could not be read, and forgets a pick on th
   const puppyModels = linked({ models: [], note: "Could not read the models.", retry });
   puppyModels.pick("local/b");
   const { menu } = await openPicker({ surface: "puppy", puppyState: "quiet", puppyModels });
+  const puppy = menu.getByRole("option", { name: /Puppy One/ });
+  expect(puppy).toHaveTextContent("Offline");
+  expect(puppy).not.toHaveTextContent("local/a");
+  expect(screen.getByRole("status")).toHaveTextContent("Could not read the models.");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(retry).toHaveBeenCalledOnce();
   fireEvent.click(menu.getByRole("option", { name: /Gemini Helium/ }));

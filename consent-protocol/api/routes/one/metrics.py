@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from api.utils.firebase_auth import current_auth_lane
-from hushh_mcp.services import metrics_adoption, metrics_feature_observations
+from hushh_mcp.services import metrics_adoption, metrics_feature_observations, metrics_uat_authority
 
 router = APIRouter(prefix="/api/one/metrics", tags=["Metrics aggregate"])
 NO_STORE = {"Cache-Control": "private, no-store", "Pragma": "no-cache"}
@@ -25,23 +25,18 @@ async def adoption(request: Request):
     lane = current_auth_lane()
     project = os.environ.get("GOOGLE_CLOUD_PROJECT")
     if (project, lane) == ("hushh-pda", "production"):
-        environment, enabled, secret_name = (
-            "production",
-            "ONE_METRICS_ADOPTION_ENABLED",
-            "ONE_METRICS_ADOPTION_SECRET",
-        )
+        environment = "production"
+        enabled = os.environ.get("ONE_METRICS_ADOPTION_ENABLED", "")
+        secret = os.environ.get("ONE_METRICS_ADOPTION_SECRET", "")
         purpose = b"metrics-one-aggregate-v1:"
     elif (project, lane) == ("hushh-pda-uat", "uat"):
-        environment, enabled, secret_name = (
-            "uat",
-            "ONE_METRICS_UAT_ADOPTION_ENABLED",
-            "ONE_METRICS_UAT_ADOPTION_SECRET",
-        )
+        environment = "uat"
+        enabled = metrics_uat_authority.setting("ADOPTION_ENABLED")
+        secret = metrics_uat_authority.setting("ADOPTION_SECRET")
         purpose = b"metrics-one-aggregate-uat-v1:"
     else:
         raise HTTPException(404, "Metrics aggregate unavailable", headers=NO_STORE)
-    secret = os.environ.get(secret_name, "")
-    if os.environ.get(enabled) != "true" or not 32 <= len(secret.encode()) <= 256:
+    if enabled != "true" or not 32 <= len(secret.encode()) <= 256:
         raise HTTPException(404, "Metrics aggregate unavailable", headers=NO_STORE)
     body = bytearray()
     async for chunk in request.stream():

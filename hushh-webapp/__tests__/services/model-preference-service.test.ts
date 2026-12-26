@@ -60,7 +60,7 @@ describe("model preference follows chat placement", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("reads and updates private pod text model choices via POST /config without hub fallback", async () => {
+  it.each(["previously_verified", "unverified"] as const)("reads and updates %s private pod choices via POST /config without hub fallback", async (verification) => {
     mocks.privateAgent.mockResolvedValue(true);
     const choices = [
       { model_id: "gemini-helium", label: "Gemini Helium", is_default: true, is_active: true },
@@ -78,7 +78,7 @@ describe("model preference follows chat placement", () => {
         model: "gemini-helium",
         source: "cloud_default",
         state: "configured",
-        verification: "previously_verified",
+        verification,
         checkedAtMs: null,
       },
     });
@@ -88,6 +88,7 @@ describe("model preference follows chat placement", () => {
       effective_provider: "gemini",
       selected_model: null,
       choices,
+      verification,
     });
 
     mocks.writeTextModel.mockResolvedValueOnce(undefined);
@@ -106,12 +107,13 @@ describe("model preference follows chat placement", () => {
         model: "gemini-4-hydrogen",
         source: "cloud_default",
         state: "configured",
-        verification: "previously_verified",
+        verification,
         checkedAtMs: null,
       },
     });
     const updated = await ModelPreferenceService.set("id-token", "gemini-4-hydrogen");
     expect(mocks.writeTextModel).toHaveBeenCalledWith("gemini-4-hydrogen", expect.any(Function));
+    expect(updated.verification).toBe(verification);
     expect(updated.effective_model).toBe("gemini-4-hydrogen");
     expect(updated.selected_model).toBe("gemini-4-hydrogen");
     expect(fetcher).not.toHaveBeenCalled();

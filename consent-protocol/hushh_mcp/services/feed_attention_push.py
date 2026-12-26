@@ -89,13 +89,14 @@ def is_notable(event_type: object) -> bool:
 
 
 def feed_attention_enabled() -> bool:
-    if os.getenv("ONE_BACKGROUND_PUSH_DISABLED", "").strip().lower() in {"1", "true", "yes", "on"}:
-        return False
-    if os.getenv("HUSHH_DARK_STAGE_REVISION", "").strip().lower() in {"1", "true", "yes", "on"}:
-        return False
-    if os.getenv("HUSHH_TRAFFIC_POSTURE", "").strip().lower() == "stage_dark":
-        return False
-    return os.getenv(ENABLE_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    return not background_push_disabled() and os.getenv(ENABLE_ENV, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
 
 
 def feed_attention_push(item_id: str) -> dict[str, Any]:
@@ -436,6 +437,9 @@ async def _feed_attention_loop(store: FeedAttentionStore, interval_seconds: floa
     logger.info("one.feed_attention_loop_started interval_s=%s", interval_seconds)
     while True:
         try:
+            if not feed_attention_enabled():
+                await asyncio.sleep(interval_seconds)
+                continue
             counts = await run_feed_attention_sweep(store=store)
             if any(counts.values()):
                 logger.info(

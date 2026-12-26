@@ -413,6 +413,22 @@ async def test_message_stream_repairs_subscribe_gap_and_listener_reset(monkeypat
     unsubscribe.assert_awaited_once_with("viewer-user", queue)
 
 
+@pytest.mark.parametrize("size", [3981, 3982, 4000, 4001])
+@pytest.mark.parametrize("prefix", ["", "hushh-forwarded:v1\n"])
+def test_message_body_limits_exclude_only_forwarding_metadata(size, prefix):
+    from pydantic import ValidationError
+
+    from api.routes.one.messages import EditDirectMessageBody, SendDirectMessageBody
+
+    content = prefix + "x" * size
+    for model in (SendDirectMessageBody, EditDirectMessageBody):
+        if size > 4000:
+            with pytest.raises(ValidationError):
+                model(content=content)
+        else:
+            assert model(content=content).content == content
+
+
 def test_message_actions_keep_participant_identity_server_side():
     service = MagicMock()
     service.edit_message.return_value = {"message": {"id": "message-1"}}

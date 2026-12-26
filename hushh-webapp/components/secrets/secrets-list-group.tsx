@@ -2,17 +2,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { MoreHorizontal, Plus, Search } from "@/components/icons";
+import { flushSync } from "react-dom";
+import { Plus, Search } from "@/components/icons";
 import { IdentityDocumentsFilingCard } from "./identity-documents-filing-card";
 import { SecretItemsPanel } from "./secret-items-panel";
 import { useSecretsListModel, type SecretsListModel } from "./use-secrets-list-model";
-import { WebsiteLoginsWorkspace } from "./website-logins-workspace";
+import { useWebsiteLogins } from "./use-website-logins";
+import { WebsiteLoginsList, type WebsiteLoginsHandle } from "./website-logins-workspace";
 import { VaultWalletCardsSection } from "./vault-wallet-cards-section";
 import {
   VaultManualSecretDialog,
   type ManualSecretDraft,
 } from "./vault-manual-secret-dialog";
-import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { Button } from "@/components/ui/button";
@@ -52,6 +53,8 @@ import { useVault } from "@/lib/vault/vault-context";
 
 export type SecretsSectionTab = OneVaultTab;
 
+const filterLabels = { all: "All", logins: "Logins", cards: "Cards", keys: "Keys & IDs" };
+
 function parseVaultTab(value: string | null | undefined): SecretsSectionTab {
   if (value === "logins" || value === "cards" || value === "keys" || value === "all") {
     return value;
@@ -65,8 +68,7 @@ export interface SecretsListGroupProps {
   syncWithUrl?: boolean;
   useTopBarExtension?: boolean;
   /**
-   * Shows every section as one searchable list, without the section tabs. For
-   * hosts that already have their own tab strip.
+   * Filter one searchable list locally when the host owns the tab strip.
    */
   singleList?: boolean;
 }
@@ -206,6 +208,7 @@ function OwnedSecretsList({
   });
   return (
     <SecretsListBody
+      key={model.lifetime.id}
       onUnlock={onUnlock}
       model={model}
       section={section}
@@ -285,21 +288,55 @@ function SecretsListBody({
     [walletCount, nonLoginSummaries.length],
   );
 
-  if (model.locked) return null;
+  // Keep pending writes and reconciliation in one owner across filter changes.
+  // The editor and file picker, by contrast, retire with the visible panel.
+  const loginModel = useWebsiteLogins();
+  const logins = useRef<WebsiteLoginsHandle>(null);
+  const [loginAvailable, setLoginAvailable] = useState(false);
+  const showLogins = section === "all" || section === "logins";
+  const showKeys = section === "all" || section === "keys";
+  const loginDisabled = loginModel.locked || loginModel.busy || loginModel.uncertain ||
+    (showLogins && !loginAvailable);
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
-  const filteredSummaries = trimmedQuery
+  const filteredSummaries = useMemo(() => trimmedQuery
     ? nonLoginSummaries.filter(
         (secret) =>
           secret.label.toLowerCase().includes(trimmedQuery) ||
           secret.kind.toLowerCase().includes(trimmedQuery) ||
           (secret.notes ?? "").toLowerCase().includes(trimmedQuery),
       )
-    : nonLoginSummaries;
-  const allowedIds = new Set(filteredSummaries.map((item) => item.id));
+    : nonLoginSummaries, [nonLoginSummaries, trimmedQuery]);
+  const allowedIds = useMemo(
+    () => new Set(filteredSummaries.map((item) => item.id)),
+    [filteredSummaries],
+  );
+  const previousSection = useRef(section);
   const nonLoginItems = model.panelItems.filter((item) => allowedIds.has(item.id));
 
+  // A filtered-out row no longer owns an auto-hide timer. Cancel its pending
+  // decrypt as well, so returning to the category cannot expose a stale value.
+  useEffect(() => {
+    const changed = previousSection.current !== section;
+    previousSection.current = section;
+    if (model.locked) return;
+    const ids = new Set(Object.keys(model.revealed));
+    if (model.busyId) ids.add(model.busyId);
+    for (const id of ids) {
+      if (changed || !showKeys || !allowedIds.has(id)) model.hide(id);
+    }
+  }, [allowedIds, model, section, showKeys]);
+
+  if (model.locked) return null;
+
+  const openLogin = (action: keyof WebsiteLoginsHandle) => {
+    // Keep the CSV picker in the original user gesture even from Cards/Keys.
+    if (!showLogins) flushSync(() => onSectionChange("logins"));
+    logins.current?.[action]();
+  };
+
   const openAddSecret = () => {
+    if (!showKeys) onSectionChange("keys");
     setEditorInitial(null);
     setEditorOpen(true);
   };
@@ -314,6 +351,7 @@ function SecretsListBody({
       vaultOwnerToken,
       secretId,
     }).catch(() => null);
+    if (!model.current()) return;
     if (!revealed) {
       morphyToast.error("Could not unlock this secret for editing.");
       return;
@@ -387,8 +425,6 @@ function SecretsListBody({
     onSectionChange(next);
   };
 
-  const hasFilingAction = Boolean(model.filing && model.filing.state !== "filed");
-  const addKeyIsPrimary = section === "cards" || (section === "keys" && !hasFilingAction);
   const searchAndAddRow = (
     <div className="flex items-center gap-2">
       <label className="relative flex min-w-0 flex-1 items-center">
@@ -400,28 +436,48 @@ function SecretsListBody({
           type="search"
           value={searchQuery}
           onChange={(event) => setSearchQuery(event.target.value)}
-          placeholder="Search logins, cards, keys, or notes…"
+          placeholder="Search Vault…"
           aria-label="Search Vault items"
           data-testid="vault-search-input"
           className="h-11 w-full rounded-[14px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-base sm:text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
         />
       </label>
-      <Button
-        type="button"
-        variant={addKeyIsPrimary ? "default" : "secondary"}
-        size="action"
-        onClick={openAddSecret}
-        data-testid="vault-add-secret-button"
-        data-ui-primary={addKeyIsPrimary ? "" : undefined}
-        aria-label="Add key or note to Vault"
-      >
-        <Plus className="size-3.5" aria-hidden="true" />
-        Add key
-      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" size="action" data-testid="vault-add-secret-button" aria-label="Add to Vault">
+            <Plus className="size-4" aria-hidden="true" />
+            Add
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem
+            data-voice-control-id="website-login-add"
+            aria-label="Add website login"
+            disabled={loginDisabled}
+            onSelect={() => openLogin("add")}
+          >
+            Website login
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            data-testid="vault-wallet-add-card"
+            onSelect={() => router.push(ROUTES.ONE_WALLET)}
+          >
+            Payment card
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={openAddSecret}>Key, ID, or note</DropdownMenuItem>
+          <DropdownMenuItem
+            data-testid="website-login-import-csv"
+            disabled={loginDisabled}
+            onSelect={() => openLogin("importCsv")}
+          >
+            Import logins CSV
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 
-  const renderKeysSection = (isActivePanel: boolean) => (
+  const keysSection = (
     <div className="space-y-4">
       {model.failed ? (
         <div className="flex items-center justify-between gap-3 px-1 text-xs text-muted-foreground">
@@ -431,11 +487,17 @@ function SecretsListBody({
           </Button>
         </div>
       ) : null}
-      <IdentityDocumentsFilingCard model={model} />
+      {!trimmedQuery && <IdentityDocumentsFilingCard compact model={model} />}
       <SecretItemsPanel
-        testId={isActivePanel ? "profile-secrets-list" : "profile-secrets-list-inactive"}
-        title="Keys, IDs, and secure notes"
-        description="API keys, ID numbers, and private notes encrypted under your vault key. Values decrypt only here and auto-hide after 45s."
+        testId="profile-secrets-list"
+        title="Keys & IDs"
+        vault={{
+          summaries: filteredSummaries,
+          busyId: govBusyId,
+          onEdit: openEditSecret,
+          onUpdate: updateItemGovernance,
+          testId: "vault-keys-governance-group",
+        }}
         items={nonLoginItems}
         revealed={model.revealed}
         locked={model.locked}
@@ -451,91 +513,48 @@ function SecretsListBody({
         }}
         onRemove={(item) => model.askRemove(item.id)}
       />
-      {filteredSummaries.length > 0 ? (
-        <SettingsGroup
-          title="Access & sharing policies"
-          separatorInset
-          testId={isActivePanel ? "vault-keys-governance-group" : undefined}
-        >
-          {filteredSummaries.map((item) => {
-            const category = vaultCategoryForSecretKind(item.kind, false);
-            const gov = normalizeVaultGovernance(item.governance, category);
-            return (
-              <SettingsRow
-                key={item.id}
-                title={item.label}
-                description={[
-                  gov.agentAccess === "blind_broker_only"
-                    ? "Agent: Protected fill"
-                    : "Agent: Vault-only",
-                  gov.shareable ? "Consent sharing: Opt-in" : "Private",
-                ].join(" · ")}
-                trailing={
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="compact"
-                        className="px-2"
-                        disabled={govBusyId === item.id}
-                        aria-label={`Manage ${item.label}`}
-                      >
-                        <MoreHorizontal className="size-4" aria-hidden="true" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => void openEditSecret(item.id)}>
-                        Edit value or note
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onSelect={() => {
-                          void updateItemGovernance(item.id, {
-                            agentAccess:
-                              gov.agentAccess === "blind_broker_only"
-                                ? "never"
-                                : "blind_broker_only",
-                          });
-                        }}
-                      >
-                        {gov.agentAccess === "blind_broker_only"
-                          ? "Set to Vault-only (never)"
-                          : "Allow protected fill"}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onSelect={() => {
-                          void updateItemGovernance(item.id, {
-                            shareable: !gov.shareable,
-                          });
-                        }}
-                      >
-                        {gov.shareable
-                          ? "Turn off Consent sharing"
-                          : "Allow revocable Consent sharing"}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                }
-              />
-            );
-          })}
-        </SettingsGroup>
-      ) : null}
     </div>
   );
 
-  const allSections = (
-    <div className="space-y-4" data-testid="vault-tab-panel-all">
-      <WebsiteLoginsWorkspace searchQuery={searchQuery} secondaryAddAction={hasFilingAction} />
-      <VaultWalletCardsSection searchQuery={searchQuery} onCountChange={setWalletCount} />
-      {renderKeysSection(section === "all")}
+  const activeList = (
+    <div className="space-y-3" data-testid={`vault-tab-panel-${section}`}>
+      {showLogins && (
+        <WebsiteLoginsList
+          model={loginModel}
+          compact
+          ref={logins}
+          onAvailabilityChange={setLoginAvailable}
+          searchQuery={searchQuery}
+        />
+      )}
+      {(section === "all" || section === "cards") && (
+        <VaultWalletCardsSection compact searchQuery={searchQuery} onCountChange={setWalletCount} />
+      )}
+      {showKeys && keysSection}
     </div>
   );
 
   return (
-    <div className="space-y-4" aria-label="Secrets vault" data-testid="unified-pkm-vault">
+    <div className="space-y-3" data-profile-type-scale="page" aria-label="Secrets vault" data-testid="unified-pkm-vault">
       {singleList ? (
-        searchAndAddRow
+        <div className="space-y-2" data-testid="vault-section-switcher">
+          <div role="group" aria-label="Filter Vault" className="flex flex-wrap gap-1">
+            {tabOptions.map(({ value }) => (
+              <Button
+                key={value}
+                type="button"
+                size="compact"
+                className="rounded-full px-3"
+                variant={section === value ? "secondary" : "ghost"}
+                aria-pressed={section === value}
+                onClick={() => handleTabChange(value)}
+              >
+                {filterLabels[value]}
+              </Button>
+            ))}
+          </div>
+          {searchAndAddRow}
+        </div>
       ) : useTopBarExtension ? (
         <TopBarRouteExtension width="agent">
           <div
@@ -581,7 +600,7 @@ function SecretsListBody({
         </>
       )}
 
-      {singleList ? allSections : (
+      {singleList ? activeList : (
         <SwipeViews
           options={tabOptions}
           tabSetId="vault"
@@ -591,29 +610,24 @@ function SecretsListBody({
           heightMode="active"
           holdHeightDuringTransition={false}
         >
-          {allSections}
-          <div className="space-y-4" data-testid="vault-tab-panel-logins">
-            <WebsiteLoginsWorkspace searchQuery={searchQuery} />
-          </div>
-          <div className="space-y-4" data-testid="vault-tab-panel-cards">
-            <VaultWalletCardsSection
-              searchQuery={searchQuery}
-              onCountChange={setWalletCount}
-            />
-          </div>
-          <div className="space-y-4" data-testid="vault-tab-panel-keys">
-            {renderKeysSection(section === "keys")}
-          </div>
+          {tabOptions.map(({ value }) => (
+            <div key={value}>{section === value ? activeList : null}</div>
+          ))}
         </SwipeViews>
       )}
 
-      <VaultManualSecretDialog
-        open={editorOpen}
-        initial={editorInitial}
-        busy={savingManual}
-        onOpenChange={setEditorOpen}
-        onSave={saveManualSecret}
-      />
+      {editorOpen && (
+        <VaultManualSecretDialog
+          open
+          initial={editorInitial}
+          busy={savingManual}
+          onOpenChange={(open) => {
+            setEditorOpen(open);
+            if (!open) setEditorInitial(null);
+          }}
+          onSave={saveManualSecret}
+        />
+      )}
 
       <AlertDialog
         open={Boolean(model.target)}

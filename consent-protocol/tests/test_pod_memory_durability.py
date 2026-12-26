@@ -771,14 +771,20 @@ def test_tombstones_survive_the_working_set_bound() -> None:
 
 def test_export_reflects_tombstones_and_carries_no_plaintext() -> None:
     store = PodMemoryStore(hushh_id=OWNER, pod_key=KEY)
-    keep = store.add(text="almond allergy but other nuts are fine", kind="fact")
-    drop = store.add(text="the meridian account ends in 4269", kind="fact")
+    allergy = "canary-almond-allergy-live"
+    account = "canary-meridian-account-revoked"
+    assert (
+        store.add(text="the account ends in canary-tombstone-pin-4269-secret", kind="fact") is None
+    )
+    pin = "canary-tombstone-ref-4269-opaque"
+    keep = store.add(text=f"{allergy} but other nuts are fine", kind="fact")
+    drop = store.add(text=f"the {account} ends in {pin}", kind="fact")
     assert keep is not None and drop is not None
     store.apply_revoke(owner=OWNER, memory_ids=[drop.memory_id])
     exported = store.export()
     assert keep.memory_id in exported
     assert drop.memory_id not in exported
-    for private in ("almond", "meridian", "4269"):
+    for private in (allergy, account, pin):
         assert private not in exported
     assert '"kind": "fact"' in exported
 

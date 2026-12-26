@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserTitlePrefix, resolveAppEnvironment } from "@/lib/app-env";
 import { isObservabilityDebugEnabled } from "@/lib/observability/env";
 
 describe("resolveAppEnvironment", () => {
@@ -62,6 +62,34 @@ describe("resolveAppEnvironment", () => {
     process.env.NODE_ENV = "development";
 
     expect(resolveAppEnvironment()).toBe("development");
+  });
+});
+
+describe("browser tab environment", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("uses the profile for display even when legacy telemetry says production", () => {
+    vi.stubEnv("APP_RUNTIME_PROFILE", "uat");
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "");
+    vi.stubEnv("NEXT_PUBLIC_OBSERVABILITY_ENV", "production");
+    expect(browserTitlePrefix()).toBe("[UAT]");
+    expect(resolveAppEnvironment()).toBe("production");
+  });
+
+  it.each([
+    ["development", "", "", "[LOCAL]", "development"],
+    ["production", "", "", "[LOCAL]", "production"],
+    ["production", "", "dev", "[DEV]", "development"],
+    ["production", "dev", "uat", "[DEV]", "uat"],
+    ["production", "dev", "production", "", "production"],
+  ] as const)("keeps runtime gates independent for %s profile %j app %j", (node, profile, app, prefix, runtime) => {
+    vi.stubEnv("NODE_ENV", node);
+    vi.stubEnv("APP_RUNTIME_PROFILE", profile);
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", app);
+    vi.stubEnv("NEXT_PUBLIC_OBSERVABILITY_ENV", "");
+    vi.stubEnv("NEXT_PUBLIC_ENVIRONMENT_MODE", "");
+    expect(browserTitlePrefix()).toBe(prefix);
+    expect(resolveAppEnvironment()).toBe(runtime);
   });
 });
 

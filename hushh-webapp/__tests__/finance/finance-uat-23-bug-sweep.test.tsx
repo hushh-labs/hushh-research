@@ -128,7 +128,7 @@ describe("UAT 23-bug Finance & One Chat regression sweep", () => {
       "### Why this fits your goals",
       "Diversify over time.",
     ].join("\n");
-    const tableExport = extractStructuredChatExport(tableWithTrailingHeading);
+    const tableExport = extractStructuredChatExport(tableWithTrailingHeading, { fileRequested: true });
     expect(tableExport?.title).toBe("Portfolio Holdings");
 
     const multiSectionList = [

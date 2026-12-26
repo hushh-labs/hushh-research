@@ -1,11 +1,12 @@
 {
   "active": true,
-  "train": "train-2026-11-49-one-agentic-os",
-  "live_baseline_sha": "686d7431c832db203ef8dea64d41100356a976ab",
+  "train": "26.12.12",
+  "live_baseline_sha": "8ad5c7d4e86d38f8876633a4213a88c0e4abba63",
   "dark_stage_tag": "stage",
   "dark_stage_urls": [
     "https://stage.one.hussh.ai",
+    "https://stage.one.hussh.si",
     "https://stage.api.hussh.ai"
   ],
-  "guidance": "Keep public traffic on the existing live revision. The 26.12.9 stage_dark rehearsal requires separate schema preparation and approval, 503 expansion without strict 497, disabled Gmail request processing and verified zero traffic. Retain the columns on rollback. Do not promote this revision. Quiesce legacy writers and qualify strict 497 separately before a fresh live cutover."
+  "guidance": "Keep public traffic on the live revision. For 26.12.12 use traffic_posture=stage_dark, standard phone phase and promote_dark_train=false. Verify the stage tag at 0% and keep Gmail request processing disabled. Prepare and approve 503 and 504 separately without strict 497. Retain expanded columns on rollback. Before a fresh live cutover to one.hussh.si, obtain explicit authorization from Kushal after dark verification, clear the hold separately, drain legacy writers and qualify strict 497."
 }

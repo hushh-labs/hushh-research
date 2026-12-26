@@ -235,8 +235,12 @@ class PodGmailConnection(GmailReceiptsService):
         token_source: Any = None,
         account_id: str = "",
         local_grant: store.ConnectorCredential | None = None,
+        cached_only: bool = False,
     ) -> None:
         super().__init__()
+        if cached_only and local_grant is None:
+            raise GmailMetadataError("connection_changed")
+        self._cached_only = cached_only
         self._owner = owner_user_id
         self._account_id = local_grant.account_id if local_grant else account_id
         self._local_selection = (
@@ -311,9 +315,17 @@ class PodGmailConnection(GmailReceiptsService):
     async def _token(self, user_id: str, level: str) -> str:
         if user_id != self._owner:
             raise GmailMetadataError("permission_denied")
-        await store.ensure_loaded()
+        if not self._cached_only:
+            await store.ensure_loaded()
         if self._local_selection is not None:
-            await store.read_login(self._credential)
+            grant = await store.read_login(self._credential)
+            if self._cached_only:
+                if grant is None:
+                    raise GmailMetadataError("connection_changed")
+                try:
+                    return self._tokens().cached_read(grant, level)
+                except ConnectorTokenError as exc:
+                    raise GmailMetadataError(_TOKEN_CODES.get(exc.code, "retryable")) from None
         elif self._account_id and self._account_id != "default" and _hosted_ace_brokered_gmail():
             try:
                 async with asyncio.timeout(_BROKER_TIMEOUT_S):
@@ -431,6 +443,8 @@ class PodGmailConnection(GmailReceiptsService):
     def _mark_connection_needs_reauth(
         self, *, user_id: str, message: str, observed: dict[str, Any]
     ) -> None:
+        if self._cached_only:
+            return
         # Google refused a fresh token: drop it so the next read refreshes, and a dead
         # login then surfaces as needs_reauth from the token source itself.
         self._tokens().forget(
@@ -550,6 +564,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
         require_access: Any,
         address: str = "",
         since: float | None = None,
+        wait: float | None = None,
     ) -> tuple[list[Any], bytes] | None:
         """What the Mail page found in every mailbox, and the key that opens its links."""
         from api.routes.one.pod_todo_sources import private_workspace_model
@@ -576,6 +591,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
             model_factory=private_workspace_model,
             address=address,
             since=since,
+            **({} if wait is None else {"wait": wait}),
         )
         return (boxes, await asyncio.to_thread(resolve_pod_log_key)) if boxes else None
 

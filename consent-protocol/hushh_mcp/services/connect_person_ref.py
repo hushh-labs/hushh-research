@@ -27,7 +27,9 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 _PURPOSE = b"one-chat-connect-person-v1"
 _PREFIX = "cp1."
 _SHAPE = re.compile(r"^cp1\.[A-Za-z0-9_-]{40,900}$")
-_CHAT = re.compile(r"^[0-9a-f]{64}$")
+# An agent asks for card details with this mark. One built before the details could travel in a
+# signed answer sends no mark and gets the answer it knows, because it refuses any other.
+_CARD_READ = re.compile(r"^cards1:([0-9a-f]{64})?$")
 TTL_SECONDS = 15 * 60
 SOURCE = "people_on_hussh"
 
@@ -50,8 +52,15 @@ def chat_digest(conversation_id: str) -> str:
     return hashlib.sha256(f"one-chat\x1f{conversation_id}".encode()).hexdigest()
 
 
-def is_chat_digest(value: str) -> bool:
-    return bool(_CHAT.fullmatch(value))
+def card_read(chat: str = "") -> str:
+    """The reference that asks a people search for card details, for one chat when it has one."""
+    return f"cards1:{chat}"
+
+
+def card_read_chat(reference: str) -> str | None:
+    """The chat a people search asked card details for, or None when it asked for none."""
+    asked = _CARD_READ.fullmatch(reference) if isinstance(reference, str) else None
+    return None if asked is None else asked.group(1) or ""
 
 
 def is_connect_ref(value: object) -> bool:
@@ -113,8 +122,9 @@ __all__ = [
     "ConnectRefError",
     "SOURCE",
     "TTL_SECONDS",
+    "card_read",
+    "card_read_chat",
     "chat_digest",
-    "is_chat_digest",
     "is_connect_ref",
     "open_connect_person",
     "seal_connect_person",
