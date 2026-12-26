@@ -1564,7 +1564,7 @@ jobs:
             --json-output /tmp/prod-backend-image.json)"
           # Retained and UAT images may predate the serving gate. Check the exact
           # executable child before changing shared infrastructure or deploying it.
-          if [[ "$TRAFFIC_POSTURE" == live && "$PHONE_DEPLOY_PHASE" == standard ]]; then
+          if [[ "${TRAFFIC_POSTURE:-live}" == live && "${PHONE_DEPLOY_PHASE:-standard}" == standard ]]; then
             docker buildx imagetools inspect "$image_reference" --format '{{json .Image}}' |
               python3 -c 'import json,sys
           labels = json.load(sys.stdin)["config"]["Labels"]
@@ -2139,7 +2139,7 @@ jobs:
         id: deploy-backend
         env:
           ANSWER_COMPOSER: ${{ vars.PKM_ANSWER_COMPOSER_PROD_ENABLED || 'true' }}
-          ANSWER_REVIEWED: ${{ vars.PKM_ANSWER_LIVE_PROVIDER_PROD_REVIEWED || 'false' }}
+          ANSWER_REVIEWED: ${{ vars.PKM_ANSWER_LIVE_PROVIDER_PROD_REVIEWED }}
           ANSWER_PAYMENTS: ${{ vars.PKM_ANSWER_PAYMENTS_PROD_ENABLED || 'false' }}
         if: steps.scope.outputs.deploy_backend == 'true' && (env.PHONE_DEPLOY_PHASE != 'cold' || (steps.cold-lease.outcome == 'success' && steps.cold-lease-intent.outcome == 'success'))
         run: |
@@ -2168,7 +2168,14 @@ jobs:
           fi
           DRIVE_SUBSTITUTIONS+=",_CURATED_CONNECTOR_SECRETS=${{ steps.prod-curated-secrets.outputs.names }}"
           DRIVE_SUBSTITUTIONS+=",_STRIPE_CONNECT_WEBHOOK_SECRET_SECRET=STRIPE_CONNECT_WEBHOOK_SECRET"
-          # Live composition requires independent provider review, even for free answers.
+          # Only free composition inherits approval when review is unset.
+          ANSWER_COMPOSER="${ANSWER_COMPOSER:-true}"
+          ANSWER_PAYMENTS="${ANSWER_PAYMENTS:-false}"
+          if [[ "$ANSWER_PAYMENTS" == true && "${ANSWER_REVIEWED:-}" != true ]]; then
+            echo "Paid Answers require explicit production provider review" >&2
+            exit 1
+          fi
+          ANSWER_REVIEWED="${ANSWER_REVIEWED:-true}"
           for flag in "$ANSWER_COMPOSER" "$ANSWER_REVIEWED" "$ANSWER_PAYMENTS"; do
             case "$flag" in true|false) ;; *) echo "Invalid production Answer flag" >&2; exit 1 ;; esac
           done

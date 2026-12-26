@@ -1341,9 +1341,9 @@ case "${_DEPLOY_ENV}:${_PUPPY_ONE_ENABLED:-}" in
   uat:*|production:*) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "0" ;;
 esac
 # BEGIN HUB CUSTODY CLOUD KMS
-# Shared Hubs must bind both settings or fail before creating a revision.
-# Metadata visibility is not cryptographic access. Keep the runtime startup
-# probe and the per-envelope decoder for existing wraps. Previews stay unbound.
+# All shared Hubs bind the key for reads. The envelope selects its own decoder.
+# Phase 1 (26.12.12): keep production and dark writes readable by 00461-cat.
+# Switch writes only once every eligible rollback also has KMS read access.
 hub_custody_kms_backend=""
 hub_custody_kms_key=""
 if [[ -z "${commerce_preview_prefix:-}" ]]; then
@@ -1351,10 +1351,14 @@ if [[ -z "${commerce_preview_prefix:-}" ]]; then
     dev:hushh-pda-dev|uat:hushh-pda-uat|production:hushh-pda)
       hub_custody_kms_key="projects/${PROJECT_ID}/locations/us-central1/keyRings/hussh-hub-custody/cryptoKeys/pod-dek-wrap"
       if ! gcloud kms keys describe "${hub_custody_kms_key}" --project="$PROJECT_ID" >/dev/null 2>&1; then
-        echo "Hub custody KMS: key pod-dek-wrap is missing or unreadable on ${_DEPLOY_ENV}; refusing to deploy with gcp_kms." >&2
+        echo "Hub custody KMS: key pod-dek-wrap is missing or unreadable on ${_DEPLOY_ENV}; refusing to deploy." >&2
         exit 1
       fi
-      hub_custody_kms_backend="gcp_kms"
+      if [[ "${_DEPLOY_ENV}" == production ]]; then
+        hub_custody_kms_backend="hub_aead"
+      else
+        hub_custody_kms_backend="gcp_kms"
+      fi
       ;;
   esac
 fi

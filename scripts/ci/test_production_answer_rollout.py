@@ -25,6 +25,12 @@ def deploy():
 @pytest.mark.parametrize(
     "review,composer,payments,expected",
     [
+        (None, None, None, "true"),
+        ("", "true", "false", "true"),
+        ("", "false", "false", "false"),
+        (None, "true", "true", None),
+        ("", "true", "true", None),
+        ("false", "true", "true", None),
         ("false", "true", "false", "false"),
         ("true", "true", "false", "true"),
         ("true", "false", "false", "false"),
@@ -42,10 +48,10 @@ def test_live_answer_rollout(deploy, review, composer, payments, expected):
         == "${{ vars.PKM_ANSWER_PAYMENTS_PROD_ENABLED || 'false' }}"
     )
     assert deploy["env"]["ANSWER_REVIEWED"] == (
-        "${{ vars.PKM_ANSWER_LIVE_PROVIDER_PROD_REVIEWED || 'false' }}"
+        "${{ vars.PKM_ANSWER_LIVE_PROVIDER_PROD_REVIEWED }}"
     )
     body = deploy["run"]
-    start = body.index('for flag in "$ANSWER_COMPOSER"')
+    start = body.index('ANSWER_COMPOSER="${ANSWER_COMPOSER:-true}"')
     end = body.index("\n", body.index("_PKM_ANSWER_STRIPE_MODE=", start))
     # Remove unrelated GitHub expressions before executing the real shell block.
     block = re.sub(r"\$\{\{[^}]+\}\}", "", body[start:end])
@@ -58,9 +64,13 @@ def test_live_answer_rollout(deploy, review, composer, payments, expected):
             + '\necho "$DRIVE_SUBSTITUTIONS"',
         ],
         env={
-            "ANSWER_REVIEWED": review,
-            "ANSWER_COMPOSER": composer,
-            "ANSWER_PAYMENTS": payments,
+            k: v
+            for k, v in {
+                "ANSWER_REVIEWED": review,
+                "ANSWER_COMPOSER": composer,
+                "ANSWER_PAYMENTS": payments,
+            }.items()
+            if v is not None
         },
         capture_output=True,
         text=True,
@@ -74,5 +84,5 @@ def test_live_answer_rollout(deploy, review, composer, payments, expected):
     )
     assert values["_PKM_ANSWER_STRIPE_MODE"] == "live"
     assert values["_PKM_ANSWER_COMPOSER_ENABLED"] == expected
-    assert values["_PKM_ANSWER_LIVE_PROVIDER_REVIEWED"] == review
-    assert values["_PKM_ANSWER_PAYMENTS_ENABLED"] == payments
+    assert values["_PKM_ANSWER_LIVE_PROVIDER_REVIEWED"] == (review or "true")
+    assert values["_PKM_ANSWER_PAYMENTS_ENABLED"] == (payments or "false")

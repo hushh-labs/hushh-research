@@ -17,24 +17,40 @@ def run(script, **env):
     )
 
 
-@pytest.mark.parametrize(
-    "lane,project",
-    [("dev", "hushh-pda-dev"), ("uat", "hushh-pda-uat"), ("production", "hushh-pda")],
-)
-def test_custody_pair_and_missing_key(lane, project):
-    script = """
+CUSTODY = """
 gcloud() { [[ "$*" == "kms keys describe projects/$PROJECT_ID/"* && "$found" == yes ]]; }
-append_optional_env() { if [[ -n "$2" ]]; then echo "$1=$2"; fi; }
 """ + BACKEND.split("# BEGIN HUB CUSTODY CLOUD KMS")[1].split(
-        "# END HUB CUSTODY CLOUD KMS"
-    )[0]
+    "# END HUB CUSTODY CLOUD KMS"
+)[0]
+
+
+def expected_custody(project, backend):
+    return [
+        f"HUSSH_HUB_CUSTODY_KMS_BACKEND={backend}",
+        f"HUSSH_HUB_GCP_KMS_KEY=projects/{project}/locations/us-central1/"
+        "keyRings/hussh-hub-custody/cryptoKeys/pod-dek-wrap",
+    ]
+
+
+@pytest.mark.parametrize(
+    "lane,project,backend",
+    [
+        ("dev", "hushh-pda-dev", "gcp_kms"),
+        ("uat", "hushh-pda-uat", "gcp_kms"),
+        ("production", "hushh-pda", "hub_aead"),
+    ],
+)
+def test_custody_pair_and_missing_key(lane, project, backend):
+    script = (
+        """
+append_optional_env() { if [[ -n "$2" ]]; then echo "$1=$2"; fi; }
+"""
+        + CUSTODY
+    )
     inputs = dict(_DEPLOY_ENV=lane, PROJECT_ID=project)
     valid = run(script, **inputs, found="yes")
     assert valid.returncode == 0, valid.stderr
-    assert valid.stdout.splitlines() == [
-        "HUSSH_HUB_CUSTODY_KMS_BACKEND=gcp_kms",
-        f"HUSSH_HUB_GCP_KMS_KEY=projects/{project}/locations/us-central1/keyRings/hussh-hub-custody/cryptoKeys/pod-dek-wrap",
-    ]
+    assert valid.stdout.splitlines() == expected_custody(project, backend)
     missing = run(script, **inputs, found="no")
     assert missing.returncode != 0 and not missing.stdout
     for override in (dict(commerce_preview_prefix="preview"), dict(PROJECT_ID="other")):
@@ -71,12 +87,15 @@ gcloud() { echo https://api.example.a.run.app; }
     )
 
 
-def test_only_dark_primary_has_stage_bindings():
+def test_only_dark_primary_has_stage_bindings_and_both_keep_rollback_custody():
     start = BACKEND.index('    hub_url="${live_hub_url}"')
     end = BACKEND.index(
         '    append_optional_env "POD_HUB_IDENTITY_AUTH_ENABLED"', start
     )
     setup = """
+_DEPLOY_ENV=production
+PROJECT_ID=hushh-pda
+found=yes
 env_vars=(HUSHH_TRAFFIC_POSTURE=live)
 append_optional_env() { env_vars+=("$1=$2"); }
 live_hub_url=https://api.example.a.run.app
@@ -85,6 +104,7 @@ _CLOUD_RUN_NO_TRAFFIC=true
 """
     script = (
         setup
+        + CUSTODY
         + BACKEND[start:end]
         + """
 env_vars+=("HUSSH_HUB_STORAGE_PREFIX_BASE_URL=$hub_url/api/one/pod/storage-gateway")
@@ -99,6 +119,15 @@ printf '%s\n' "$env_var_string" "${dark_candidate_env:-}"
         result = run(script, _DARK_EDGE_ROUTE=route)
         assert result.returncode == 0, result.stderr
         live, dark = result.stdout.splitlines()
+        for revision in (live, dark) if route else (live,):
+            custody = [
+                entry
+                for entry in revision.split("|")
+                if entry.startswith(
+                    ("HUSSH_HUB_CUSTODY_KMS_BACKEND=", "HUSSH_HUB_GCP_KMS_KEY=")
+                )
+            ]
+            assert custody == expected_custody("hushh-pda", "hub_aead")
         assert "HUSSH_STAGE_" not in live and "stage---" not in live
         assert "HUSSH_HUB_BASE_URL=https://api.example.a.run.app" in live
         if route:
