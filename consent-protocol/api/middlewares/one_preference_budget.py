@@ -1,43 +1,48 @@
 """A per-owner write budget shared by workers, pods and retries."""
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import case, column, literal, literal_column, or_, select, table, update
 from starlette.concurrency import run_in_threadpool
 
 from db.db_client import get_db
+
+_vault_keys = table(
+    "vault_keys", column("user_id"), column("one_write_minute"), column("one_write_count")
+)
 
 
 def _spend(owner: str) -> bool:
     # The row lock serializes concurrent writers. Database time keeps the
     # window identical across hosts. Never fall back to a process counter.
     with get_db().engine.begin() as connection:
-        minute = (
+        minute = literal_column(
             "CAST(strftime('%s','now') AS INTEGER) / 60"
             if connection.dialect.name == "sqlite"
             else "floor(extract(epoch from statement_timestamp()) / 60)"
         )
-        row = connection.execute(
-            text(f"""
-                UPDATE vault_keys
-                SET one_write_minute = {minute},
-                    one_write_count = CASE WHEN one_write_minute = {minute}
-                        THEN one_write_count + 1 ELSE 1 END
-                WHERE user_id = :owner AND (
-                    one_write_minute IS NULL OR one_write_minute <> {minute}
-                    OR one_write_count < 30
-                )
-                RETURNING 1
-            """),
-            {"owner": owner},
-        ).first()
-        if row is not None:
+        keys = _vault_keys.c
+        owned = keys.user_id == owner
+        spend = (
+            update(_vault_keys)
+            .where(
+                owned,
+                or_(
+                    keys.one_write_minute.is_(None),
+                    keys.one_write_minute != minute,
+                    keys.one_write_count < 30,
+                ),
+            )
+            .values(
+                one_write_minute=minute,
+                one_write_count=case(
+                    (keys.one_write_minute == minute, keys.one_write_count + 1), else_=1
+                ),
+            )
+            .returning(literal(1))
+        )
+        if connection.execute(spend).first() is not None:
             return True
-        if (
-            connection.execute(
-                text("SELECT 1 FROM vault_keys WHERE user_id = :owner"), {"owner": owner}
-            ).first()
-            is None
-        ):
+        if connection.execute(select(keys.user_id).where(owned)).first() is None:
             raise HTTPException(
                 status_code=409,
                 detail="Finish account setup before updating preferences.",
