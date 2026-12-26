@@ -1576,3 +1576,10 @@ def test_a_shop_name_paypal_cut_short_keeps_no_comma(subject):
     _, sender, body, _ = _paypal("Oak Lane Direct,", "12.40")
     rows = month.add_up([month.read_receipt(_mail(subject, "", body, sender=sender))])["rows"]
     assert [row["shop"] for row in rows] == ["Oak Lane Direct"]
+
+
+def test_an_unclear_amount_in_rupees_is_listed_for_the_owner_like_any_other():
+    body = "We received your payment towards installment 4. Amount paid: {}5,000.00"
+    for written in ("Rs. ", "Rs.", "₹", "INR "):
+        money, result = _sum(_mail("Payment received", "Alder Gold", body.format(written)))
+        assert (money, result["counted"], result["not_counted"]) == ({}, 0, 1)
