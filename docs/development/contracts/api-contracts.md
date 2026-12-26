@@ -520,8 +520,9 @@ An explicitly paused series still skips elapsed slots on resume.
 Dev and UAT Private Sandbox environments advertise `recurrence_controls_available`
 when scheduled background delivery is enabled (`HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED`
 defaults on in Dev and UAT and off in Production until native cross-device sign-off).
-Conversational goal planning in typed Chat follows the same switch, so setting it to `0` turns
-both off. After a connector read, Chat may offer to complete a saved step. Only the owner's tap
+Owners can plan, create and review edits to saved goals in typed Chat in every environment.
+The delivery switch still gates unattended runs and schedule proposals after a connector read.
+After a connector read, Chat may offer to complete a saved step. Only the owner's tap
 completes it. The planning guide is the `planning-in-chat.md` reference of the
 `goals-and-schedules` skill, loaded only when the owner plans a goal.
 Unattended scheduled private-agent runs hydrate the owner's Core Files, Personal Wiki
