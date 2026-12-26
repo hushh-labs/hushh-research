@@ -1,5 +1,9 @@
 import {
   COUNT_BUCKETS,
+  DURATION_BUCKETS,
+  MEMORY_OPERATIONS,
+  MEMORY_INPUTS,
+  MEMORY_OUTCOMES,
   LIVE_MEMORY_SOURCE_KINDS,
   LIVE_MEMORY_SOURCE_OUTCOMES,
   MINUTE_DURATION_BUCKETS,
@@ -65,6 +69,13 @@ const COUNT_BUCKET_SET: ReadonlySet<string> = new Set(COUNT_BUCKETS);
 export const GOVERNED_VALUES_BY_EVENT: Partial<
   Record<ObservabilityEventName, ReadonlyMap<string, ReadonlySet<string>>>
 > = {
+  one_memory_autowriter: new Map([
+    ["operation", new Set(MEMORY_OPERATIONS)],
+    ["source_kind", new Set(MEMORY_INPUTS)],
+    ["outcome", new Set(MEMORY_OUTCOMES)],
+    ["ops_bucket", COUNT_BUCKET_SET],
+    ["duration_ms_bucket", new Set(DURATION_BUCKETS)],
+  ]),
   live_memory_source_verified: new Map([
     ["kind", new Set(LIVE_MEMORY_SOURCE_KINDS)],
     ["outcome", new Set(LIVE_MEMORY_SOURCE_OUTCOMES)],

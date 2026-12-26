@@ -373,6 +373,29 @@ describe("useChatMemory chat-switching and vault-lock boundaries", () => {
     expect(runtimeMocks.trigger).toHaveBeenCalledTimes(atOnce ? 1 : 0);
   });
 
+  it.each(["Always answer with bullet points.", "Change style.md to use short answers.", "Remember my writing style."])(
+    "starts the standing instruction %j while the reply is still streaming", async text => {
+      const { saved } = await memoryOf([
+        { id: "u", role: "user", text },
+        { id: "a", role: "assistant", text: "Still writing", status: "streaming" },
+      ]);
+      expect(saved()).toEqual([text]);
+      expect(runtimeMocks.trigger).toHaveBeenCalledWith("remember");
+    },
+  );
+
+  it("dispatches a settled ordinary fact after streaming without requesting explicit authority", async () => {
+    const user = { id: "u", role: "user", text: "Morning flights work better for team offsites." };
+    const { hook, saved } = await memoryOf([user, { id: "a", role: "assistant", status: "streaming", text: "" }]);
+    expect(saved()).toEqual([]);
+    hook.rerender({ list: [user, { id: "a", role: "assistant", text: "Understood." }] });
+    await vi.waitFor(() => expect(runtimeMocks.registerSnapshot).toHaveBeenCalledWith(
+      expect.objectContaining({ turnComplete: true }),
+    ));
+    expect(saved()).toEqual([user.text, "Understood."]);
+    expect(runtimeMocks.trigger).not.toHaveBeenCalled();
+  });
+
   it("triggers remember immediately for natural wiki and scope save instructions in chat", async () => {
     renderHook(() =>
       useChatMemory({

@@ -128,6 +128,7 @@ export type ObservabilityEventName =
   | "agent_pkm_context_unavailable"
   | "agent_pkm_save_confirmation_completed"
   | "puppy_setup_completed"
+  | "one_memory_autowriter"
   | "live_memory_source_verified"
   | "live_activity_consolidation_completed"
   | "one_location_foreground_retry"
@@ -158,13 +159,13 @@ export type ObservabilityEventName =
 
 export type StatusBucket = "2xx" | "3xx" | "4xx_expected" | "4xx_unexpected" | "5xx" | "network_error";
 
-export type DurationBucket =
-  | "lt_100ms"
-  | "100ms_300ms"
-  | "300ms_1s"
-  | "1s_3s"
-  | "3s_10s"
-  | "gte_10s";
+export const DURATION_BUCKETS = [
+  "lt_100ms", "100ms_300ms", "300ms_1s", "1s_3s", "3s_10s", "gte_10s",
+] as const;
+export type DurationBucket = (typeof DURATION_BUCKETS)[number];
+export const MEMORY_OPERATIONS = ["compile", "commit"] as const;
+export const MEMORY_INPUTS = ["chat", "edit", "import"] as const;
+export const MEMORY_OUTCOMES = ["prepared", "saved", "unchanged", "conflict", "failed"] as const;
 
 /**
  * Minute-scale durations for background work that is measured in minutes,
@@ -345,6 +346,7 @@ const EVENT_CATEGORY_BY_NAME: Record<
   puppy_setup_completed: "feature",
   agent_pkm_context_unavailable: "system",
   agent_pkm_save_confirmation_completed: "system",
+  one_memory_autowriter: "system",
   live_memory_source_verified: "system",
   live_activity_consolidation_completed: "system",
   one_location_foreground_retry: "feature",
@@ -737,6 +739,13 @@ export interface EventPayloadMap {
    * how long a committed change waited for its encrypted write, and that is the
    * whole measurement.
    */
+  one_memory_autowriter: {
+    operation: (typeof MEMORY_OPERATIONS)[number];
+    source_kind: (typeof MEMORY_INPUTS)[number];
+    outcome: (typeof MEMORY_OUTCOMES)[number];
+    ops_bucket: CountBucket;
+    duration_ms_bucket: DurationBucket;
+  };
   live_memory_source_verified: {
     kind: LiveMemorySourceKind;
     outcome: LiveMemorySourceOutcome;

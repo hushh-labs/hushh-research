@@ -8,7 +8,9 @@ import { parseMemoryV2 } from "@/lib/pkm/memory-v2";
 import { factKeyOf, pageStatements } from "@/lib/pkm/memory-v3";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-const SAVED_TOAST = "memory-saved";
+// Sonner's bottom offset tracks the live shell and safe-area inset.
+const MEMORY_POSITION = "bottom-center";
+const SAVED_TOAST = { id: "memory-saved", position: MEMORY_POSITION } as const;
 /** A new id each time: a closing toast would take a new one with the same id with it. */
 let questions = 0;
 const MAX_SHOWN = 3;
@@ -52,13 +54,15 @@ export function memoryToastTitle(
   previousMarkdown: string,
   markdown: string,
 ): string {
+  // No personal facts in an unsolicited notification. The opt-in review still shows the proposed edit.
+  if (mode === "saved") return "Saved to Wiki";
   const lines = changeLines(previousMarkdown, markdown)
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter(Boolean);
   if (!lines.length) {
-    return mode === "ask" ? "Save wording update to memory?" : "Saved memory wording update";
+    return "Save wording update to memory?";
   }
-  const prefix = mode === "ask" ? "Save to memory? " : "Saved to memory: ";
+  const prefix = "Save to memory? ";
   const suffixFor = (rest: number) => (rest > 0 ? ` (+${rest} more)` : "");
   const firstSuffix = suffixFor(lines.length - 1);
   const picked = [clipAtWord(lines[0]!, TITLE_BUDGET - prefix.length - firstSuffix.length)];
@@ -89,7 +93,7 @@ export function askToSaveMemory(change: {
   void toaster().then((toast) => {
     if (!open) return;
     toast(memoryToastTitle("ask", change.previousMarkdown, change.markdown), {
-      id, duration: Number.POSITIVE_INFINITY, classNames: QUESTION,
+      id, position: MEMORY_POSITION, duration: Number.POSITIVE_INFINITY, classNames: QUESTION,
       action: { label: "Save", onClick: () => change.answer(true) },
       cancel: { label: "Don't save", onClick: () => change.answer(false) },
     });
@@ -107,7 +111,7 @@ export function showMemorySaved(params: {
   void toaster().then((toast) => {
     if (!isVaultSessionEpochCurrent(epoch)) return;
     toast(memoryToastTitle("saved", params.previousMarkdown, params.markdown), {
-      id: SAVED_TOAST,
+      ...SAVED_TOAST,
       action: { label: "Undo", onClick: () => { void undo(); } },
     });
     const undo = async () => {
@@ -115,8 +119,8 @@ export function showMemorySaved(params: {
       const undone = session && isVaultSessionEpochCurrent(epoch)
         ? await undoMemorySave({ ...session, previousMarkdown: params.previousMarkdown, markdown: params.markdown }).catch(() => false)
         : false;
-      if (undone) toast.success("Undone. That isn't in your memory.", { id: SAVED_TOAST });
-      else toast.error("Your memory has changed since. Open History in your Personal wiki to go back.", { id: SAVED_TOAST });
+      if (undone) toast.success("Undone. That isn't in your memory.", SAVED_TOAST);
+      else toast.error("Your memory has changed since. Open History in your Personal wiki to go back.", SAVED_TOAST);
     };
   });
 }

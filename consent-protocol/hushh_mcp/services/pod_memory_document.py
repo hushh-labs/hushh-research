@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""The sandbox's sealed, read-only copy of the owner's one ``memory.md``.
+"""The sandbox's sealed projection of the owner's one ``memory.md``.
 
 The owner's unlocked app keeps the original in the vault and sends it with every
 chat message. Scheduled tasks run while the vault is locked, so the app also
-leaves a copy here after each save. Nothing in the pod edits the document.
+leaves a copy here after each save. Approved reviews travel alongside the original
+until a device reflects their claims in its own copy.
 
 One sealed object is replaced in place. A commit-log record per save would keep
 every old version of the memory forever and slow down each log replay.
@@ -15,8 +16,7 @@ Rules:
 3. Background reads return no text while ``session_only_lockdown`` is on or
    background work is off, as for Goals.
 4. An older save never replaces a newer one, and no save is dated in the future.
-5. Credentials and card numbers are masked, never stored and never a reason to
-   leave an outdated copy in place.
+5. Credentials and card numbers are masked in device copies or refused on write.
 """
 
 from __future__ import annotations
@@ -36,6 +36,8 @@ from datetime import UTC, date, datetime
 from functools import cached_property, lru_cache
 from typing import Any, Final
 
+from hushh_mcp.one_adk.memory_telemetry import measure_memory_operation
+
 logger = logging.getLogger(__name__)
 
 MEMORY_DOCUMENT_KEY: Final = "memory/owner-memory-document.sealed"
@@ -50,7 +52,7 @@ MAX_UPLOADS: Final = 200
 MAX_UPLOAD_NAME_CHARS: Final = 120
 MAX_UPLOAD_FACT_IDS: Final = 4_000
 MAX_FIRST_SAVED: Final = 10_000
-_CORE_MARKERS: Final = ("<!-- PAGE: memory", "<!-- PAGE: identity", "<!-- PAGE: soul")
+_REQUIRED_PAGES: Final = frozenset({"memory", "identity", "soul"})
 _WRITE_ATTEMPTS: Final = 4
 # Far above real use. A full list hides everything it would check; it never drops a deletion.
 _MAX_DELETION_FENCE_ENTRIES: Final = 20_000
@@ -588,6 +590,9 @@ def _compute_next_deletion_fence(
     )
     prev_markdown = previous_record.get("markdown") if previous_record is not None else None
     prev_lines = _content_lines(prev_markdown)
+    if next_markdown is None and previous_record:
+        # A device clearing its memory also retires reviews it never downloaded.
+        prev_lines.extend(previous_record.get("pending_facts", ()))
     next_lines = _content_lines(next_markdown)
     prev_norms = {_norm(line) for line in prev_lines}
     next_norms = {_norm(line) for line in next_lines}
@@ -710,10 +715,12 @@ class MemoryDocument:
     markdown: str | None = field(repr=False)
     updated_at: str
     deletion_epoch: int = 0
+    pending_facts: tuple[str, ...] = field(default=(), repr=False)
     #: ``{"name", "compiled_at", "fact_ids"}`` for each uploaded file a saved fact came from.
     uploads: tuple[dict[str, Any], ...] = field(default=(), repr=False)
     #: The day each saved fact was first saved, by fact id. A page's own date moves with any edit.
     first_saved: dict[str, str] = field(default_factory=dict, repr=False)
+    background_review_allowed: bool = False
 
 
 def _parse_time(value: object) -> datetime:
@@ -726,21 +733,50 @@ def _parse_time(value: object) -> datetime:
     return parsed.astimezone(UTC)
 
 
+_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----", re.I),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+)
+
+
+def contains_memory_credential(text: str) -> bool:
+    from hushh_mcp.consent.secret_patterns import find_secret_spans
+
+    return any(pattern.search(text) for pattern in _SECRET_PATTERNS) or any(
+        span.kind in _CREDENTIAL_KINDS for span in find_secret_spans(text)
+    )
+
+
+_CREDENTIAL_KINDS = frozenset({"credential", "card_number", "card_security_code"})
+
+
 def _admit_markdown(value: object) -> str:
     from hushh_mcp.consent.secret_patterns import find_secret_spans
 
-    if (
-        not isinstance(value, str)
-        or len(value) > MAX_MEMORY_DOCUMENT_CHARS
-        or "\x00" in value
-        or not all(marker in value for marker in _CORE_MARKERS)
-    ):
+    if not isinstance(value, str) or len(value) > MAX_MEMORY_DOCUMENT_CHARS or "\x00" in value:
+        raise MemoryDocumentRefused("MEMORY_DOCUMENT_INVALID")
+    from hushh_mcp.one_adk.memory_page_tools import _MARKER_RE
+
+    slugs = [
+        marker.group(1).partition("|")[0].strip().lower()
+        for line in value.split("\n")
+        if (marker := _MARKER_RE.match(line))
+    ]
+    if not _REQUIRED_PAGES.issubset(slugs) or len(set(slugs)) != len(slugs):
         raise MemoryDocumentRefused("MEMORY_DOCUMENT_INVALID")
     kept, cursor = [], 0
     for span in find_secret_spans(value):
+        if span.kind not in _CREDENTIAL_KINDS:
+            continue
         kept += [value[cursor : span.start], "[hidden]"]
         cursor = span.end
-    return "".join([*kept, value[cursor:]])
+    clean = "".join([*kept, value[cursor:]])
+    if any(pattern.search(clean) for pattern in _SECRET_PATTERNS):
+        raise MemoryDocumentRefused("MEMORY_DOCUMENT_CREDENTIAL")
+    return clean
 
 
 def _provenance_for(text: str | None, given: object) -> dict[str, Any]:
@@ -774,8 +810,6 @@ def _uploads_for(saved: set[str], uploads: object) -> list[dict[str, Any]]:
     """File names for facts still saved. Once a file's last fact is gone, so is its name."""
     if not isinstance(uploads, list) or not uploads:
         return []
-    from hushh_mcp.consent.secret_patterns import find_secret_spans
-
     kept = []
     for upload in uploads[:MAX_UPLOADS]:
         try:
@@ -786,7 +820,7 @@ def _uploads_for(saved: set[str], uploads: object) -> list[dict[str, Any]]:
         except (KeyError, TypeError, MemoryDocumentRefused):
             continue
         name = " ".join(shown.split())[:MAX_UPLOAD_NAME_CHARS]
-        if find_secret_spans(name):
+        if contains_memory_credential(name):
             name = "Uploaded file"
         if name and fact_ids:
             kept.append({"name": name, "compiled_at": compiled_at, "fact_ids": fact_ids})
@@ -873,6 +907,94 @@ async def _stored_fence(
     return replace(_extract_fence_from_record(record or {}, **ids), has_document=raw is not None)
 
 
+def _remaining_facts(
+    markdown: str | None, pending: Iterable[str], fence: MemoryDeletionFence
+) -> tuple[str, ...]:
+    """Only an incorporated claim or owner deletion retires a pending write."""
+    if not markdown or not pending or fence.unreadable:
+        return ()
+    from hushh_mcp.one_adk.memory_page_tools import MemoryDocumentPages, memory_claim_id
+
+    seen = {c["claim_id"] for p in MemoryDocumentPages(markdown).pages for c in p["claims"]}
+    kept = []
+    for fact in pending:
+        key = memory_claim_id(fact)
+        if key in seen or fence.matches_text(fact) or contains_memory_credential(fact):
+            continue
+        kept.append(fact)
+        seen.add(key)
+    return tuple(kept)
+
+
+@measure_memory_operation("memory_autowriter")
+async def append_reviewed_memory_fact(
+    log: Any, *, hushh_id: str, owner_user_id: str, fact: str, scheduled: bool = False
+) -> str | None:
+    """Commit an admitted review to the same sealed object, without moving the device clock.
+
+    None means this Pod has no document. A cleared, foreign or unreadable copy
+    must never divert a review into a second store.
+    """
+    from hushh_mcp.one_adk.memory_page_tools import accepts_pending_page, memory_claim_id
+    from hushh_mcp.services.pod_commit_log import PodLogConflict
+    from hushh_mcp.services.pod_config import resolve_pod_config
+
+    _require_identity(log, hushh_id, owner_user_id)
+    fact = fact.strip()
+    if (
+        not fact
+        or len(fact) > 1024
+        or len(fact.encode("utf-16-le")) > 2048  # The Web client counts UTF-16 units.
+        or len(fact.splitlines()) != 1
+        or "\x00" in fact
+        or "<!--" in fact
+        or "-->" in fact
+        or fact.startswith(("#", ">", "~~~", "```", "- ", "* ", "+ "))
+        or contains_memory_credential(fact)
+        or memory_claim_id(fact) == memory_claim_id("")
+    ):
+        raise MemoryDocumentRefused("MEMORY_FACT_INVALID")
+    for _ in range(_WRITE_ATTEMPTS):
+        await log.require_open(force=True)
+        raw, generation = await log.object_store.get_with_generation(MEMORY_DOCUMENT_KEY)
+        if raw is None:
+            return None
+        record = _open(log, raw, hushh_id, owner_user_id)
+        if (
+            not record
+            or not record["markdown"]
+            or record.get("accept_pending") is not True
+            or not accepts_pending_page(record["markdown"])
+        ):
+            raise MemoryDocumentRefused("MEMORY_DOCUMENT_UNAVAILABLE")
+        fence = await _stored_fence(
+            log, raw, record, hushh_id=hushh_id, owner_user_id=owner_user_id
+        )
+        if fence.unreadable or fence.matches_text(fact):
+            raise MemoryDocumentRefused("MEMORY_FACT_FENCED")
+        pending = _remaining_facts(
+            record["markdown"], [*record.get("pending_facts", ()), fact], fence
+        )
+        if len(pending) > 128:
+            raise MemoryDocumentRefused("MEMORY_FACT_CAPACITY")
+        config = await resolve_pod_config(log, hushh_id=hushh_id)
+        if (
+            config.session_only_lockdown
+            or not config.background_prep_enabled
+            or (scheduled and not config.memory_review_on_close)
+        ):
+            raise MemoryDocumentRefused("MEMORY_BACKGROUND_DISABLED")
+        await log.require_open(force=True)
+        sealed = log._seal({**record, "pending_facts": list(pending)})
+        if (
+            await log.object_store.put_if_generation(MEMORY_DOCUMENT_KEY, sealed, generation)
+            is not None
+        ):
+            await log.require_open(force=True)
+            return memory_claim_id(fact)
+    raise PodLogConflict("The memory document kept changing")
+
+
 async def read_memory_document(
     log: Any, *, hushh_id: str, owner_user_id: str, background: bool = False
 ) -> MemoryDocument | None:
@@ -890,18 +1012,43 @@ async def read_memory_document(
         return None
     record = opened or {"markdown": None, "updated_at": ""}
     markdown = record["markdown"]
-    if background and markdown is not None:
+    accepts = record.get("accept_pending") is True
+    accepted = accepts and bool(record.get("pending_facts"))
+    review_allowed = False
+    if (background or accepted) and markdown is not None:
         from hushh_mcp.services.pod_config import resolve_pod_config
 
         config = await resolve_pod_config(log, hushh_id=hushh_id)
         if config.session_only_lockdown or not config.background_prep_enabled:
-            markdown = None
+            accepted = False
+            if background:
+                markdown = None
+        elif background and accepts and config.memory_review_on_close:
+            review_allowed = True
+    if markdown:
+        from hushh_mcp.services.pod_memory_compaction import compact_memory_index
+
+        markdown = await asyncio.to_thread(compact_memory_index, markdown)
+    pending: tuple[str, ...] = ()
+    if (accepted or review_allowed) and markdown:
+        from hushh_mcp.one_adk.memory_page_tools import accepts_pending_page
+
+        if not accepts_pending_page(markdown) or fence.unreadable:
+            review_allowed = False
+        elif accepted:
+            pending = _remaining_facts(markdown, record.get("pending_facts", ()), fence)
+    if markdown and pending:
+        from hushh_mcp.one_adk.memory_page_tools import with_pending_facts
+
+        markdown = with_pending_facts(markdown, pending)
     known = _provenance_for(markdown, record.get("provenance"))
     await log.require_open(force=True)
     return MemoryDocument(
         markdown=markdown,
         updated_at=record["updated_at"],
         deletion_epoch=fence.epoch,
+        pending_facts=pending,
+        background_review_allowed=review_allowed and bool(markdown),
         uploads=tuple(known.get("uploads", ())),
         first_saved=known.get("first_saved", {}),
     )
@@ -986,6 +1133,7 @@ def memory_excerpt(markdown: str, limit: int) -> str:
     )
 
 
+@measure_memory_operation("memory_autowriter")
 async def write_memory_document(
     log: Any,
     *,
@@ -994,6 +1142,7 @@ async def write_memory_document(
     markdown: object,
     updated_at: object,
     provenance: dict[str, Any] | None = None,
+    accept_pending: bool | None = None,
 ) -> bool:
     """Replace the copy. ``markdown=None`` clears it. False when a newer one is stored.
 
@@ -1013,12 +1162,33 @@ async def write_memory_document(
         fence = await _stored_fence(
             log, raw, current, hushh_id=hushh_id, owner_user_id=owner_user_id
         )
+        accepted = (current or {}).get("accept_pending") is True
+        next_accept = bool(text) and (accepted if accept_pending is None else accept_pending)
         stored_known = (current or {}).get("provenance") or {}
         next_known = _provenance_for(text, stored_known if provenance is None else provenance)
         if current is not None:
             stored_at = _parse_time(current["updated_at"])
+            if stored_at > saved_at and accept_pending is not None:
+                # A late opt-out may only narrow permission. Never replace newer
+                # content or re-enable background capture from a stale client.
+                if accepted and accept_pending is False:
+                    await log.require_open(force=True)
+                    held = log._seal({**current, "accept_pending": False})
+                    if (
+                        await log.object_store.put_if_generation(
+                            MEMORY_DOCUMENT_KEY, held, generation
+                        )
+                        is None
+                    ):
+                        continue
+                    await log.require_open(force=True)
+                _cache_deletion_fence(fence)
+                return False
             if current["markdown"] == text and (
-                stored_at > saved_at or (stored_at == saved_at and next_known == stored_known)
+                stored_at > saved_at
+                or (
+                    stored_at == saved_at and next_known == stored_known and next_accept == accepted
+                )
             ):
                 _cache_deletion_fence(fence)
                 # A retry after a lost answer. One already kept or stored is not added again.
@@ -1059,7 +1229,13 @@ async def write_memory_document(
             "deletion_receipt": receipt or (current or {}).get("deletion_receipt"),
         }
         # Added to the document alone, so the second copy never holds a file name.
-        document = {**record, "provenance": next_known} if next_known else record
+        document = record.copy()
+        if next_known:
+            document["provenance"] = next_known
+        if next_accept:
+            document["accept_pending"] = True
+        if pending := _remaining_facts(text, (current or {}).get("pending_facts", ()), next_fence):
+            document["pending_facts"] = list(pending)
         # Before the document, so a stop in between leaves this copy ahead, never behind.
         # Conditional, so a late save cannot bring it back after an erasure.
         _, copy_generation = await log.object_store.get_with_generation(MEMORY_DELETIONS_KEY)
@@ -1095,6 +1271,8 @@ __all__ = [
     "MemoryDeletionFence",
     "MemoryDocument",
     "MemoryDocumentRefused",
+    "append_reviewed_memory_fact",
+    "contains_memory_credential",
     "clear_deletion_fence_cache",
     "current_deletion_fence",
     "get_cached_deletion_fence",

@@ -440,6 +440,7 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
     assert "APP_RUNTIME_PROFILE=uat\n" in exported
     assert "NEXT_PUBLIC_APP_ENV=uat\n" in exported
     assert "NEXT_PUBLIC_PUPPY_ONE_ENABLED=1\n" in exported
+    assert "NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED=1\n" in exported
     assert f"NEXT_PUBLIC_BACKEND_URL={UAT_BACKEND}\n" in exported
     assert "NEXT_PUBLIC_PASSKEY_RP_ID=uat.one.hushh.ai\n" in exported
     assert "NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY=test-value\n" in exported
@@ -497,6 +498,7 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
     assert "APP_RUNTIME_PROFILE=prod\n" in stage_env
     assert "NEXT_PUBLIC_APP_ENV=production\n" in stage_env
     assert "NEXT_PUBLIC_PUPPY_ONE_ENABLED=0\n" in stage_env
+    assert "NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED=1\n" in stage_env
     assert f"NEXT_PUBLIC_BACKEND_URL={DARK_STAGE_BACKEND}\n" in stage_env
     assert "NEXT_PUBLIC_APP_URL=https://stage.one.hussh.ai\n" in stage_env
     assert "NEXT_PUBLIC_PASSKEY_RP_ID=one.hushh.ai\n" in stage_env
@@ -521,6 +523,7 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
     switches.update(ONE_MAIL_PROD_ENABLED="true", ONE_CALENDAR_PROD_ENABLED="false")
     live, live_env = run_prod_lane("production", PRODUCTION_BACKEND, "https://one.hussh.ai")
     assert live.returncode == 0, live.stderr
+    assert "NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED=0\n" in live_env
     assert "NEXT_PUBLIC_ONE_MAIL_ENABLED=true\n" in live_env
     assert "NEXT_PUBLIC_ONE_CALENDAR_ENABLED=false\n" in live_env
     assert "NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=false\n" in live_env

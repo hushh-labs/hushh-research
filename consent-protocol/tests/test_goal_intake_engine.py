@@ -40,16 +40,28 @@ def test_goal_zone_ids_has_ten_canonical_zones():
     )
 
 
-def test_goal_conversation_enabled_is_dev_only_and_default_off_when_unset(monkeypatch):
+def test_goal_conversation_follows_scheduled_delivery_and_its_off_switch(monkeypatch):
+    switch = "HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED"
+    monkeypatch.delenv(switch, raising=False)
     typed = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
     voice = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "voice"})
 
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    for env in ("dev", "uat"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", env)
+        assert goal_conversation_enabled(typed.state.get) is True
+        assert goal_conversation_enabled(voice.state.get) is False
+        assert "planning-in-chat.md" in goal_conversation_instruction(typed.state.get)
+        monkeypatch.setenv(switch, "0")
+        assert goal_conversation_enabled(typed.state.get) is False
+        monkeypatch.delenv(switch)
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
+    monkeypatch.setenv(switch, "1")
     assert goal_conversation_enabled(typed.state.get) is True
     assert goal_conversation_enabled(voice.state.get) is False
-    assert "3 to 5 clear stages" in goal_conversation_instruction(typed.state.get)
+    monkeypatch.delenv(switch)
 
-    for env in ("uat", "stage_dark", "production", "prod", ""):
+    for env in ("stage_dark", "production", "prod", ""):
         if env:
             monkeypatch.setenv("HUSHH_DEPLOY_ENV", env)
         else:

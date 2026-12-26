@@ -648,6 +648,11 @@ jobs:
 
           put APP_RUNTIME_PROFILE "$RUNTIME_PROFILE"
           put NEXT_PUBLIC_APP_ENV "$APP_ENV"
+          # Same rule as the iOS archives: UAT and stage builds only, never public Production.
+          case "$BACKEND_TARGET" in
+            uat|stage_dark) put NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED "1" ;;
+            *) put NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED "0" ;;
+          esac
           put NEXT_PUBLIC_PUPPY_ONE_ENABLED "$PUPPY_ONE_ENABLED"
           put NEXT_PUBLIC_BACKEND_URL "$BACKEND_URL"
           put NEXT_PUBLIC_APP_URL "$APP_URL"
