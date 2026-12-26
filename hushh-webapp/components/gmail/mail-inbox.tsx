@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { PaginatedListFooter } from "@/components/app-ui/paginated-list-footer";
-import { Archive, CheckCircle2, MailOpen, Trash2 } from "@/components/icons";
+import { Archive, ArchiveRestore, CheckCircle2, MailOpen, Trash2 } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { filterNames, filtersInAddress, isFiltered, mailListFilters, putFiltersInAddress, type MailFilters } from "@/lib/mail/mail-filters";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
@@ -81,7 +81,7 @@ export type MailInboxProps = {
 
 const NO_TASKS: readonly TodoItem[] = [];
 const NO_FILTERS: MailFilters = {};
-const KINDS: Partial<Record<MailPlace, MailRowKind>> = { sent: "sent", drafts: "draft" };
+const KINDS: Partial<Record<MailPlace, MailRowKind>> = { sent: "sent", drafts: "draft", spam: "spam", trash: "trash" };
 
 /** A changed grant or a locked vault drops every email held here, and every change laid over them. */
 export function MailInbox(props: MailInboxProps) {
@@ -257,7 +257,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     const snooze = inside ? snoozes.get(snoozeKey(item)) : null;
     return Boolean(snooze && snooze.item.source === inboxSource(item) && snooze.until > now);
   };
-  const visible = (rows: readonly InboxItem[] = []) => rows.flatMap((item) => (hidden(item) ? [] : changes.view(item, kind !== "mail") ?? []));
+  const visible = (rows: readonly InboxItem[] = []) => rows.flatMap((item) => (hidden(item) ? [] : changes.view(item, kind !== "mail" || (!search && section === "starred"), kind === "trash") ?? []));
   const snoozed = [...snoozes.values()].filter((row): row is Snoozed => Boolean(row && row.until > now)).sort((a, b) => +a.until - +b.until);
   const rows = visible(pages[page]);
   const before = pages.slice(0, page).reduce((sum, earlier) => sum + visible(earlier).length, 0);
@@ -302,7 +302,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     void run.then((outcome) => report(action, outcome));
     const said = quiet ? null : changeCopy(action, items.length);
     if (said) toast(said, { id, action: { label: "Undo", onClick: () => {
-      void changes.undo(action, items, run).then((outcome) => report(action === "archive" ? "unarchive" : action === "trash" ? "untrash" : action, outcome));
+      void changes.undo(action, items, run).then((outcome) => report(action === "archive" ? "unarchive" : action === "trash" ? "untrash" : action === "untrash" ? "trash" : action, outcome));
     } } });
   }, [changes, list]);
 
@@ -430,6 +430,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   };
   // The place already open is a way out of a choice or a search. For another one, the place to come back to is the list's, not the email's or the results' on screen now.
   const goTo = (next: MailPlace) => {
+    // A star or a delete made in another list changes these, so they are read again each time they are opened.
+    if (next !== section && (next === "starred" || next === "spam" || next === "trash")) listOf.forget(next);
     if (next !== section) return onSection?.(next, { place: search ? 0 : opened ? place.current.top : undefined });
     if (!search && !opened && !chosen) return;
     if (search && own.snapshot().status === "failed") void own.load();
@@ -489,8 +491,11 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         <>
           {allow}
           <MailInboxReader key={openedNow.source} item={openedNow} kind={kind} showMailbox={boxes.length > 1} backLabel={search ? "Results" : placeLabel(section)} onBack={close} onReply={onReply} onSnooze={onSnooze && (() => setSnoozing(openedNow))}
-            tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : null}
+            tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : kind === "trash" ? (
+              <button type="button" className={styles.link} onClick={() => { change("untrash", [openedNow]); close(); }}>Restore from Trash</button>
+            ) : null}
             onChange={(action) => {
+              if (kind === "trash" && action === "trash") return void toast("Already in Trash");
               change(action, [openedNow]);
               if (action !== "star" && action !== "unstar") close();
             }} />
@@ -578,13 +583,17 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         {chosen ? (
           <div role="group" aria-label="Selected emails" className={styles.selection}>
             <p role="status">{picked.length} selected</p>
-            {kind === "sent" ? null : <button type="button" disabled={!picked.length} onClick={() => act("archive", picked)}><Archive aria-hidden="true" />Archive</button>}
-            {kind === "sent" ? null : picked.length && picked.every((item) => !item.unread) ? (
+            {kind !== "mail" ? null : <button type="button" disabled={!picked.length} onClick={() => act("archive", picked)}><Archive aria-hidden="true" />Archive</button>}
+            {kind === "sent" || kind === "trash" ? null : picked.length && picked.every((item) => !item.unread) ? (
               <button type="button" onClick={() => act("mark_unread", picked)}><MailOpen aria-hidden="true" />Unread</button>
             ) : (
               <button type="button" disabled={!picked.length} onClick={() => act("mark_read", picked.filter((item) => item.unread))}><MailOpen aria-hidden="true" />Read</button>
             )}
-            <button type="button" disabled={!picked.length} onClick={() => act("trash", picked)}><Trash2 aria-hidden="true" />Delete</button>
+            {kind === "trash" ? (
+              <button type="button" disabled={!picked.length} onClick={() => act("untrash", picked)}><ArchiveRestore aria-hidden="true" />Restore</button>
+            ) : (
+              <button type="button" disabled={!picked.length} onClick={() => act("trash", picked)}><Trash2 aria-hidden="true" />Delete</button>
+            )}
           </div>
         ) : null}
       </section>

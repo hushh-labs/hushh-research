@@ -548,6 +548,40 @@ describe("Places in Mail", () => {
     expect(screen.getByRole("button", { name: "Star draft subject 1" })).toBeVisible();
   });
 
+  it("offers only what fits Spam and Trash, and restores from Trash", async () => {
+    mail.page.mockImplementation(async (_box, { query }) => ({ items: rowsOf(query === "in:trash" ? "binned" : query ? "junk" : "work", 3), next_cursor: null, total: 3 }));
+    render(<Sections />);
+    await screen.findByText("work subject 1");
+    const names = (group: string) => within(screen.getByRole("group", { name: group })).getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+    goToMail("Spam");
+    await screen.findByText("junk subject 2");
+    expect(names("Actions for junk subject 2")).toEqual(["Mark unread", "Delete"]);
+    goToMail("Trash");
+    await screen.findByText("binned subject 2");
+    expect(names("Actions for binned subject 2")).toEqual(["Restore"]);
+    fireEvent.click(tool("binned subject 2", "Restore"));
+    expect(subjects()).toEqual(["binned subject 1", "binned subject 3"]);
+    expect(mail.toast).toHaveBeenLastCalledWith("Restored", expect.anything());
+    await waitFor(() => expect(mail.act.mock.calls.map((call) => call[1])).toEqual(["untrash"]));
+    act(undo);
+    expect(subjects()).toHaveLength(3);
+    await waitFor(() => expect(mail.act.mock.calls.map((call) => call[1])).toEqual(["untrash", "trash"]));
+  });
+
+  it("shows in Trash what was just deleted elsewhere, and reads Trash again each time", async () => {
+    mail.page.mockImplementation(async () => ({ items: rowsOf("work", 3), next_cursor: null, total: 3 }));
+    render(<Sections />);
+    await screen.findByText("work subject 2");
+    goToMail("Trash");
+    await screen.findByText("work subject 2");
+    goToMail("Inbox");
+    fireEvent.click(tool("work subject 2", "Delete"));
+    expect(screen.queryByText("work subject 2")).toBeNull();
+    goToMail("Trash");
+    expect(await screen.findByText("work subject 2")).toBeVisible();
+    expect(asked().filter((list) => list === "all in:trash")).toHaveLength(2);
+  });
+
   it("opens a draft in One, and reads Drafts again once it was saved or sent", async () => {
     const onDraft = vi.fn();
     const view = render(<Sections start="drafts" onDraft={onDraft} />);
@@ -665,12 +699,12 @@ describe("Places in Mail", () => {
   it("counts drafts, and says nothing when the count did not come", async () => {
     const view = render(<Sections />);
     await screen.findByText("work subject 1");
-    expect(openMailMenu().at(-1)).toHaveAccessibleName("Drafts, 2");
+    expect(openMailMenu().at(4)).toHaveAccessibleName("Drafts, 2");
     view.unmount();
     mail.folderCounts.mockRejectedValue(new Error("synthetic"));
     render(<Sections />);
     await screen.findByText("work subject 1");
-    expect(openMailMenu().at(-1)).toHaveAccessibleName("Drafts");
+    expect(openMailMenu().at(4)).toHaveAccessibleName("Drafts");
   });
 
   it("writes in One when it can", async () => {
