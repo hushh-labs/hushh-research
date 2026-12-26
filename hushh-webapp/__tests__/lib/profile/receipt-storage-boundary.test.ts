@@ -7,7 +7,7 @@ import { openSecureResourceDb, DURABLE_RESOURCE_STORE } from "@/lib/services/sec
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { loadReceiptSnapshot, receiptStoreVersion, runReceiptFunction, writeReceiptSnapshot } from "@/lib/mail/receipt-store";
 import { captureReceiptSnapshot, receiptSnapshotRows, validateReceiptSnapshot, RECEIPT_SNAPSHOT_PREFIX, RECEIPT_SNAPSHOT_V2_PREFIX, LEGACY_RECEIPT_SNAPSHOT_PREFIX } from "@/lib/mail/receipt-snapshot";
-import { applyReceiptPreferencesToSnapshot, buildOwnerScanHints, emptyReceiptPreferences, loadReceiptPreferences, loadReceiptPreferencesWithRevision, mergeReceiptPreferences, saveReceiptPreferences, saveReceiptPreferencesWithRevision, upsertReceiptCategoryOverride, type ReceiptPreferencesV1 } from "@/lib/mail/receipt-preferences";
+import { applyReceiptPreferencesToSnapshot, buildOwnerScanHints, emptyReceiptPreferences, loadReceiptPreferences, loadReceiptPreferencesWithRevision, mergeReceiptPreferences, normalizeMerchantOverrideKey, saveReceiptPreferences, saveReceiptPreferencesWithRevision, upsertReceiptCategoryOverride, validateReceiptPreferences, type ReceiptPreferencesV1 } from "@/lib/mail/receipt-preferences";
 import { PrivateMailStateService } from "@/lib/services/private-mail-state-service";
 import { ApiService, webFetchTimeoutMsForPath } from "@/lib/services/api-service";
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
@@ -49,6 +49,12 @@ describe("canonical receipt storage boundary", () => {
     for (const date of ["https://example.com", "user@example.com", "October 18\nRAW_BODY"])
       expect(() => validateReceiptSnapshot({ ...snapshot, rows: [{ ...snapshot.rows[0], attention_date: date }] })).toThrow();
   });
+  it("keeps a category saved while the shop's name still ended in a comma", () => {
+    const choice = { category: "Shopping", icon_hint: null, updated_at: "2026-12-01T00:00:00.000Z" };
+    const saved = { ...emptyReceiptPreferences(), merchant_overrides: { "oak lane direct,": choice } };
+    expect(Object.keys(validateReceiptPreferences(saved).merchant_overrides)).toEqual([normalizeMerchantOverrideKey("Oak Lane Direct")]);
+  });
+
   it("keeps the previous verified snapshot on encryption, quota or transaction failure", async () => {
     const session = { userId: "owner", vaultKey: key, vaultOwnerToken: "owner-token" };
     const previous = await captureReceiptSnapshot([receipt(1)], "account", coverage);

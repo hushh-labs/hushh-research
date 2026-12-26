@@ -370,7 +370,7 @@ MONTHS |= {
         _paypal("Oak Lane", "60.00", verb="authorized", order="77120"), _paypal("Oak Lane", "55.00", order="77121", at=DAY)]),
 } | {
     f"paying {lender} is not spending": (None, 0, 0, [("Receipt for your payment", PAYPAL, f"You paid $500.00 USD to {lender}\n", 0)])
-    for lender in ("Harbor Card Services", "Barclaycard", "Harbor Card Online", "Harbor Financial Services", "Visa")
+    for lender in ("Harbor Card Services", "Barclaycard", "Harbor Card Online", "Harbor Financial Services", "Visa", "Visa,", "Harbor Bank,")
 }  # fmt: skip
 
 
@@ -1567,3 +1567,12 @@ def test_one_shop_writing_from_two_addresses_is_counted_once_and_listed_once():
     )
     assert money == {"$": "20.00"}
     assert (result["counted"], result["not_counted"]) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "subject", ["Oak Lane Direct,: $12.40 USD", "Receipt for your payment to Oak Lane Direct,"]
+)
+def test_a_shop_name_paypal_cut_short_keeps_no_comma(subject):
+    _, sender, body, _ = _paypal("Oak Lane Direct,", "12.40")
+    rows = month.add_up([month.read_receipt(_mail(subject, "", body, sender=sender))])["rows"]
+    assert [row["shop"] for row in rows] == ["Oak Lane Direct"]

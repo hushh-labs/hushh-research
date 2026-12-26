@@ -13,11 +13,14 @@ import logging
 import os
 from collections.abc import Awaitable, Callable
 from typing import Protocol
-from urllib.parse import urlsplit
 
 import httpcore
 
-from hushh_mcp.services.mcp_public_http import PublicNetworkBackend
+from hushh_mcp.services.mcp_public_http import (
+    PublicNetworkBackend,
+    UnsafeMcpEndpoint,
+    sentinel_proxy_url,
+)
 
 from .contracts import (
     BrowserBinding,
@@ -41,25 +44,10 @@ _KEEPALIVE_EXPIRY_SECONDS = 4.0
 
 
 def _resolve_sentinel_proxy_url() -> str | None:
-    explicit = (os.getenv("HUSSH_SENTINEL_PROXY_URL") or "").strip()
-    if not explicit and (
-        (os.getenv("ACE_SANDBOX_ID") or "").strip()
-        or (os.getenv("GOOGLE_ACE_SANDBOX_ID") or "").strip()
-        or (os.getenv("POD_HOST_KIND") or "").strip() == "gcp_ace"
-    ):
-        explicit = (
-            os.getenv("HTTPS_PROXY")
-            or os.getenv("https_proxy")
-            or os.getenv("HTTP_PROXY")
-            or os.getenv("http_proxy")
-            or ""
-        ).strip()
-    if not explicit:
-        return None
-    parsed = urlsplit(explicit)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise BrowserRefused("BROWSER_NETWORK_UNAVAILABLE")
-    return explicit
+    try:
+        return sentinel_proxy_url()
+    except UnsafeMcpEndpoint:
+        raise BrowserRefused("BROWSER_NETWORK_UNAVAILABLE") from None
 
 
 class BrowserNetworkAuthorityPort(Protocol):
