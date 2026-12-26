@@ -17,10 +17,11 @@ Performance, dark-mode & brand invariants:
   (~19-35 KB total per email), eliminating external proxy round-trips for 0ms
   instant image paint on laptop and mobile without triggering Gmail clipping or
   paperclip attachment chips.
-- First-class Dark Mode: `<meta name="color-scheme" content="light dark">` +
-  `@media (prefers-color-scheme: dark)` + Outlook `[data-ogsc]`/`[data-ogsb]`
-  tokens + true transparent RGBA artwork + adaptive Light Pearl / Dark Obsidian
-  `hussh` signature footer with dual-contrast X icon resilience.
+- Dark Mode support across clients: `<meta name="color-scheme" content="light dark">` +
+  `@media (prefers-color-scheme: dark)` for clients that honor it (Apple Mail,
+  iOS Mail, Hey, Thunderbird) + full 1-to-1 Outlook `[data-ogsc]`/`[data-ogsb]`
+  surface and text parity + transparent RGBA artwork + dual-contrast X icon
+  resilience for Gmail mobile auto-inversion.
 - Strictly lowercase `hussh` brand mark (`hu` + official hussh gold `ssh`) in
   the signature footer and plain-text footer — never capital-H `Hussh`.
 - Never expose retired internal agent names ("Kai" / "Nav") in any subject,
@@ -168,6 +169,8 @@ def attach_rendered_email_bodies(
         related_parts = html_part.get_payload()
         if isinstance(related_parts, list) and related_parts:
             related_parts[-1]["X-Attachment-Id"] = asset.cid
+    if seen_cids:
+        html_part.set_param("type", "text/html")
 
 
 class _AssetCollector:
@@ -485,9 +488,9 @@ def _footer_html(
                         </td>
                         <td valign="middle" align="left">
                           <div class="one-sig-hu" style="font-family:{_FONT_STACK};font-size:19px;line-height:22px;font-weight:700;letter-spacing:-0.03em;color:#14171f;">
-                            hu<span class="one-sig-ssh" style="color:#b8894d;">ssh</span><span class="one-sig-one" style="font-weight:500;font-size:13px;color:#6b7280;letter-spacing:0.01em;">&nbsp;&middot;&nbsp;one</span>
+                            hu<span class="one-sig-ssh" style="color:#b8894d;">ssh</span><span class="one-sig-one" style="font-weight:500;font-size:13px;color:#5c6370;letter-spacing:0.01em;">&nbsp;&middot;&nbsp;one</span>
                           </div>
-                          <div class="one-sig-labs" style="font-family:{_FONT_STACK};font-size:9.5px;line-height:14px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:#9e7438;margin-top:2px;">
+                          <div class="one-sig-labs" style="font-family:{_FONT_STACK};font-size:9.5px;line-height:14px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:#7f5a26;margin-top:2px;">
                             super intelligence labs
                           </div>
                           <div class="one-sig-rule" style="width:110px;height:1px;background-color:#e0d5c0;margin:6px 0 5px 0;font-size:0;line-height:0;">&nbsp;</div>
@@ -542,13 +545,13 @@ def _footer_html(
                         </td>
                       </tr>
                     </table>
-                    <div class="one-sig-legal" style="font-family:{_FONT_STACK};font-size:11.5px;line-height:17px;color:#6b7280;margin-top:11px;text-align:{legal_align};">
+                    <div class="one-sig-legal" style="font-family:{_FONT_STACK};font-size:11.5px;line-height:17px;color:#5c6370;margin-top:11px;text-align:{legal_align};">
                       <a href="{esc_privacy}" class="one-sig-link" style="color:#374151;text-decoration:underline;">Privacy</a>
                       &nbsp;&middot;&nbsp;
                       <a href="{esc_manage}" class="one-sig-link" style="color:#374151;text-decoration:underline;">Manage emails</a>
                       &nbsp;&middot;&nbsp;
                       <a href="{esc_unsub}" class="one-sig-link" style="color:#374151;text-decoration:underline;">Unsubscribe</a>
-                      <span class="one-muted" style="color:#858c99;">&nbsp;&nbsp;&bull;&nbsp;&nbsp;Sent because you opted in to One updates.</span>
+                      <span class="one-muted" style="color:#5c6370;">&nbsp;&nbsp;&bull;&nbsp;&nbsp;Sent because you opted in to One updates.</span>
                     </div>
                   </td>
                 </tr>
@@ -586,7 +589,7 @@ def _shell_html(*, title: str, preheader: str, inner_rows_html: str) -> str:
       .one-body {{ color: #b4bfd4 !important; }}
       .one-muted {{ color: #8c97ae !important; }}
       .one-divider {{ border-color: #262c3a !important; }}
-      .one-cta-td {{ background-color: #2484ff !important; background-image: linear-gradient(#2484ff,#2484ff) !important; }}
+      .one-cta-td {{ background-color: #0070e2 !important; background-image: linear-gradient(#0070e2,#0070e2) !important; }}
       .one-cta-a {{ color: #ffffff !important; }}
       .one-eyebrow-blue {{ color: #60a5fa !important; }}
       .one-eyebrow-sky {{ color: #9cc3e6 !important; }}
@@ -613,20 +616,41 @@ def _shell_html(*, title: str, preheader: str, inner_rows_html: str) -> str:
       .one-x-light-mode {{ display: none !important; max-height: 0 !important; overflow: hidden !important; }}
       .one-x-dark-mode {{ display: inline-block !important; max-height: none !important; overflow: visible !important; }}
     }}
-    [data-ogsc] .one-bg, [data-ogsb] .one-bg {{ background-color: #090b10 !important; }}
+    [data-ogsc] .one-bg, [data-ogsb] .one-bg {{ background-color: #090b10 !important; color: #f4f6fb !important; }}
     [data-ogsc] .one-shell, [data-ogsb] .one-shell {{ background-color: #141720 !important; border-color: #262c3a !important; }}
     [data-ogsc] .one-card, [data-ogsb] .one-card {{ background-color: #1c212d !important; border-color: #2d3548 !important; }}
+    [data-ogsc] .one-welcome-hero, [data-ogsb] .one-welcome-hero {{ background-color: #121d33 !important; background-image: none !important; border-color: #243554 !important; }}
+    [data-ogsc] .one-mail-prompt, [data-ogsb] .one-mail-prompt {{ background-color: #1e293b !important; color: #f4f6fb !important; }}
+    [data-ogsc] .one-mail-draft, [data-ogsb] .one-mail-draft {{ background-color: #171d29 !important; border-color: #2d3548 !important; }}
     [data-ogsc] .one-ink {{ color: #f4f6fb !important; }}
     [data-ogsc] .one-body {{ color: #b4bfd4 !important; }}
     [data-ogsc] .one-muted {{ color: #8c97ae !important; }}
-    [data-ogsc] .one-sig-card, [data-ogsb] .one-sig-card {{ background-color: #0e1015 !important; border-color: #2d261b !important; }}
+    [data-ogsc] .one-divider, [data-ogsb] .one-divider {{ border-color: #262c3a !important; }}
+    [data-ogsc] .one-cta-td, [data-ogsb] .one-cta-td {{ background-color: #0070e2 !important; background-image: linear-gradient(#0070e2,#0070e2) !important; }}
+    [data-ogsc] .one-cta-a {{ color: #ffffff !important; }}
+    [data-ogsc] .one-eyebrow-blue {{ color: #60a5fa !important; }}
+    [data-ogsc] .one-eyebrow-sky {{ color: #9cc3e6 !important; }}
+    [data-ogsc] .one-eyebrow-indigo {{ color: #93a4ff !important; }}
+    [data-ogsc] .one-eyebrow-purple {{ color: #b794f4 !important; }}
+    [data-ogsc] .one-eyebrow-teal {{ color: #2dd4bf !important; }}
+    [data-ogsc] .one-eyebrow-rose {{ color: #fb7185 !important; }}
+    [data-ogsc] .one-eyebrow-amber {{ color: #fbbf24 !important; }}
+    [data-ogsc] .one-eyebrow-orange {{ color: #fb923c !important; }}
+    [data-ogsc] .one-eyebrow-slate {{ color: #cbd5e1 !important; }}
+    [data-ogsc] .one-sig-card, [data-ogsb] .one-sig-card {{ background-color: #0e1015 !important; background-image: none !important; border-color: #2d261b !important; }}
+    [data-ogsc] .one-sig-band, [data-ogsb] .one-sig-band {{ border-bottom-color: #222633 !important; }}
     [data-ogsc] .one-sig-hu {{ color: #ffffff !important; }}
     [data-ogsc] .one-sig-ssh {{ color: #d4a96a !important; }}
+    [data-ogsc] .one-sig-one {{ color: #8e96a8 !important; }}
     [data-ogsc] .one-sig-labs {{ color: #c9a46c !important; }}
+    [data-ogsc] .one-sig-rule, [data-ogsb] .one-sig-rule {{ background-color: #3a3123 !important; }}
+    [data-ogsc] .one-sig-domain {{ color: #e2e8f0 !important; }}
+    [data-ogsc] .one-sig-tag {{ color: #a8a29e !important; }}
     [data-ogsc] .one-sig-pill, [data-ogsb] .one-sig-pill {{ background-color: #1a1e29 !important; border-color: #2b3242 !important; }}
     [data-ogsc] .one-sig-pill-text {{ color: #f1f5f9 !important; }}
+    [data-ogsc] .one-sig-legal {{ color: #8e96a8 !important; }}
     [data-ogsc] .one-sig-link {{ color: #cbd5e1 !important; }}
-    [data-ogsc] .one-x-light-mode {{ display: none !important; }}
+    [data-ogsc] .one-x-light-mode {{ display: none !important; max-height: 0 !important; overflow: hidden !important; }}
     [data-ogsc] .one-x-dark-mode {{ display: inline-block !important; max-height: none !important; overflow: visible !important; }}
     @media only screen and (max-width: 600px) {{
       .one-outer-pad {{ padding: 0 !important; }}
@@ -1014,7 +1038,7 @@ def render_collection_email(
                               One&rsquo;s draft
                             </div>
                             <div class="one-ink" style="font-family:{_FONT_STACK};font-size:15px;line-height:22px;color:#14171f;">
-                              Could I send this tomorrow? Thanks for your&nbsp;patience.
+                              Could I send this tomorrow? Thanks for your patience.
                             </div>
                           </div>
                         </td>

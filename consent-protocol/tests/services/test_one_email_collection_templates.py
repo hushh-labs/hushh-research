@@ -291,6 +291,7 @@ def test_coalesced_digest_and_rfc2387_multipart_related_mime_structure() -> None
     assert len(subparts) == 2
     assert subparts[0].get_content_type() == "text/plain"
     assert subparts[1].get_content_type() == "multipart/related"
+    assert subparts[1].get_param("type") == "text/html"
 
     related_parts = subparts[1].get_payload()
     assert related_parts[0].get_content_type() == "text/html"
@@ -302,3 +303,55 @@ def test_coalesced_digest_and_rfc2387_multipart_related_mime_structure() -> None
         cid_header = str(img_part["Content-ID"] or "")
         assert cid_header.startswith("<one-") and cid_header.endswith("@hussh.ai>")
         assert img_part["X-Attachment-Id"] == cid_header.strip("<>")
+
+
+def test_outlook_dark_mode_rules_cover_every_prefers_color_scheme_dark_class() -> None:
+    """Every class restyled in prefers-color-scheme: dark must have an Outlook [data-ogsc]/[data-ogsb] rule."""
+    rendered = render_collection_email(
+        "welcome_option_a",
+        one_origin="https://one.hussh.ai",
+        manage_url="https://one.hussh.ai/one/profile/account#email-updates",
+        unsubscribe_url="https://one.hussh.ai/email/unsubscribe/demo",
+    )
+    style_match = re.search(
+        r"<style\b[^>]*>(.*?)</style>",
+        rendered.html_body,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    assert style_match is not None
+    css = style_match.group(1)
+
+    dark_block_match = re.search(
+        r"@media\s*\(prefers-color-scheme:\s*dark\)\s*\{(.*?)\n\s*\}",
+        css,
+        flags=re.DOTALL,
+    )
+    assert dark_block_match is not None
+    dark_css = dark_block_match.group(1)
+
+    dark_classes = set(re.findall(r"\.(one-[a-z0-9-]+)\b", dark_css))
+    assert dark_classes, "Expected .one-* dark mode selectors inside prefers-color-scheme: dark"
+
+    outlook_classes = set(re.findall(r"\[data-ogs[bc]\]\s+\.(one-[a-z0-9-]+)\b", css))
+    missing = sorted(dark_classes - outlook_classes)
+    assert not missing, (
+        f"Dark-mode classes missing Outlook [data-ogsc]/[data-ogsb] parity: {missing}"
+    )
+
+    # Surfaces that carry light linear-gradients must clear background-image in Outlook dark mode
+    assert re.search(
+        r"\[data-ogsc\]\s+\.one-welcome-hero[^{]*\{[^}]*background-image:\s*none\s*!important",
+        css,
+    )
+    assert re.search(
+        r"\[data-ogsc\]\s+\.one-sig-card[^{]*\{[^}]*background-image:\s*none\s*!important",
+        css,
+    )
+
+    # WCAG AA contrast tokens: dark CTA stays #0070e2 (>= 4.7:1) and light footer tokens pass AA
+    assert "#2484ff" not in css.lower()
+    assert "#0070e2" in dark_css.lower()
+    assert "color:#7f5a26;" in rendered.html_body
+    assert "color:#5c6370;" in rendered.html_body
+    assert "color:#9e7438;" not in rendered.html_body
+    assert "color:#858c99;" not in rendered.html_body

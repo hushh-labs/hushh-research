@@ -1454,6 +1454,7 @@ def test_build_email_message_uses_lowercase_hussh_sender_and_rfc2387_inline_cids
     assert len(top_parts) == 2
     assert top_parts[0].get_content_type() == "text/plain"
     assert top_parts[1].get_content_type() == "multipart/related"
+    assert top_parts[1].get_param("type") == "text/html"
 
     related_parts = top_parts[1].get_payload()
     assert related_parts[0].get_content_type() == "text/html"
