@@ -100,6 +100,15 @@ describe("EmailDeliveryService private connector custody guards", () => {
     expect(mocks.apiFetch).not.toHaveBeenCalled();
   });
 
+  it("explains a changed session in plain words, and prepares nothing", async () => {
+    tasksAnswer();
+    mocks.admission.mockResolvedValue({ ownerId: "someone-else", podId: "pod-1" });
+    await expect(EmailDeliveryService.scheduleSend({ ...AUTH, draft: DRAFT, sendAt })).rejects.toMatchObject({
+      message: "Sending is not available right now. Try again soon.", code: "SCHEDULE_OWNER_POD_REQUIRED",
+    });
+    expect(posts()).toEqual([]);
+  });
+
   it.each([
     ["the chat's draft", `gmod_${"d".repeat(32)}`, `gmod_${"d".repeat(32)}`],
     ["no draft of the chat's", undefined, undefined],
