@@ -338,6 +338,78 @@ describe("the 30 seconds before an email goes out", () => {
   });
 });
 
+describe("what is asked before an email goes out", () => {
+  const written = (body: string, to = "ada@example.test") => { show(fresh); type("To", to); type("Subject", "Venue"); type("Message", body); fireEvent.click(button("Confirm and send")); };
+
+  it("asks when the greeting names someone the email does not go to", async () => {
+    written("Hi Jordan,\n\nThe small hall.");
+    expect(screen.getByRole("alert")).toHaveTextContent("The greeting names Jordan, who is not in To or Cc. Send it anyway?");
+    expect(field("Message")).toHaveValue("Hi Jordan,\n\nThe small hall.");
+    expect(drafts.saveMailDraft).not.toHaveBeenCalled();
+  });
+
+  it("asks when the message mentions a file and there is none", () => {
+    written("Please see attached.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Your message mentions an attachment, but no file is attached. Send it anyway?");
+    expect(drafts.saveMailDraft).not.toHaveBeenCalled();
+  });
+
+  it("drops the questions about people once To, Cc or Bcc answer them, and keeps the others", async () => {
+    delivery.draft.mockResolvedValue({ to: "", cc: "", bcc: "", subject: "Hall", body: "Is it free?", missingDetails: ["Who should receive this email?", "Email address for Lee", "The time is not stated."] });
+    show(fresh);
+    fireEvent.click(button("Write it for me"));
+    type("What should this email say?", "Ask if the hall is free");
+    fireEvent.click(button("Write it"));
+    expect(await screen.findByText("Who should receive this email?")).toBeVisible();
+    type("To", "lee@example.test");
+    expect(screen.queryByText("Who should receive this email?")).toBeNull();
+    expect(screen.queryByText("Email address for Lee")).toBeNull();
+    expect(screen.getByText("The time is not stated.")).toBeVisible();
+  });
+
+  it("does not offer to send later before there is someone to send it to", async () => {
+    pod.later = true;
+    show(fresh);
+    expect(await screen.findByRole("button", { name: "Send later" })).toBeDisabled();
+    type("To", "ada@");
+    expect(button("Send later")).toBeDisabled();
+    type("To", "ada@example.test");
+    expect(button("Send later")).toBeEnabled();
+  });
+
+  it("says why a time that has passed cannot be used", async () => {
+    pod.later = true;
+    show(fresh);
+    type("To", "ada@example.test");
+    fireEvent.click(await screen.findByRole("button", { name: "Send later" }));
+    type("Send at", "2020-01-05T09:30");
+    expect(screen.getByText("That time has passed. Choose a later time.")).toBeVisible();
+  });
+
+  it("never shows a scheduler code, and can be scheduled again", async () => {
+    pod.later = true;
+    mail.scheduleReply.mockRejectedValueOnce(new Error("SCHEDULE_OWNER_CHANGED")).mockResolvedValueOnce({});
+    show(fresh);
+    type("To", "ada@example.test");
+    type("Subject", "Venue");
+    type("Message", "Shall we meet?");
+    fireEvent.click(await screen.findByRole("button", { name: "Send later" }));
+    fireEvent.click(button("Schedule send"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your sign-in was refreshed, so this was not scheduled. Try again.");
+    await waitFor(() => expect(button("Schedule send")).toBeEnabled());
+    fireEvent.click(button("Schedule send"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Scheduled for /)));
+  });
+
+  it("shows a wrong Cc and a wrong Bcc each under its own field", () => {
+    show(fresh);
+    fireEvent.click(button("Cc Bcc"));
+    for (const [name, value] of [["Add Cc", "max@"], ["Add Bcc", "lee@"]] as const) { type(name, value); fireEvent.blur(field(name)); }
+    expect(field("Add Cc")).toHaveAccessibleDescription("“max@” is not an email address.");
+    expect(field("Add Bcc")).toHaveAccessibleDescription("“lee@” is not an email address.");
+  });
+});
+
 describe("Write it for me", () => {
   it("reads the email, puts the draft in the message, and Undo brings back what was typed", async () => {
     mail.draft.mockResolvedValue({ to: "ada@example.test", subject: "Re: Venue", body: "Hi Ada,\n\nThe small hall works." });
@@ -434,6 +506,19 @@ describe("a new email", () => {
     fireEvent.blur(field("To"));
     expect(screen.getByRole("alert")).toHaveTextContent("“ada@” is not an email address.");
     expect(button("Confirm and send")).toBeDisabled();
+  });
+
+  it.each(["Confirm and send", "Schedule send"])("is never sent empty: %s", async (press) => {
+    pod.later = true;
+    show(fresh);
+    type("To", "ada@example.test");
+    type("Subject", "Venue");
+    type("Message", "  ");
+    if (press === "Schedule send") fireEvent.click(await screen.findByRole("button", { name: "Send later" }));
+    for (let again = 0; again < 2; again += 1) fireEvent.click(button(press));
+    expect(screen.getByRole("alert")).toHaveTextContent("Write a message first. An empty email cannot be sent.");
+    expect(drafts.saveMailDraft).not.toHaveBeenCalled();
+    expect(mail.scheduleReply).not.toHaveBeenCalled();
   });
 
   it("asks once about an empty subject, and a double press is not the answer", async () => {

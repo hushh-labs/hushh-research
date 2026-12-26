@@ -12,6 +12,7 @@ import type { FollowupMailbox, MailFollowup } from "@/lib/mail/mail-followup-mod
 import { deleteMailDraft, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnconfirmed, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
 import { sendFailure } from "@/lib/mail/mail-followup-send-error";
 import { holdSend, isHeld, keepForSending, reopened, type HeldSend } from "@/lib/mail/mail-held-sends";
+import { attachmentDoubt, greetingDoubt } from "@/lib/mail/mail-send-doubts";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
 import { MailFollowupsService, ReplyRefused, type DraftObligation, type DraftProgress, type DraftWriting, type SmartReply } from "@/lib/services/mail-followups-service";
@@ -94,6 +95,10 @@ const codeOf = (cause: unknown) => (cause as { code?: unknown } | null)?.code;
 const messageOf = (cause: unknown, fallback: string) => sendFailure(cause, undefined, fallback);
 /** Saving comes before the wait, so what stopped it also stopped the send. */
 const unsent = (message: string) => (message.includes("Nothing was") ? message.replace("Nothing was saved.", "Nothing was sent.") : `${message} Nothing was sent now.`);
+/** A note that asks who the email is for. It is answered once the owner filled that in. */
+const ABOUT_PEOPLE = /\b(?:recipients?|cc|bcc|to whom|e-?mail address(?:es)?|address(?:es)? (?:for|of)|whom? (?:should|will|is|do|to)\b.*\b(?:receive|get|send|sent|e-?mail|message|for|to))\b/i;
+/** One person is missing. Another recipient does not answer that by itself. */
+const ABOUT_ONE = /\baddress(?:es)? (?:for|of)\b/i;
 
 /** Rendered inside the window, so it runs when the window is really there and has taken focus itself. */
 function FocusField({ field }: { field: RefObject<HTMLElement | null> }) {
@@ -170,7 +175,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const [wish, setWish] = useState("");
   const [writing, setWriting] = useState<DraftProgress | true | null>(null);
   const [checking, setChecking] = useState(false);
-  const [written, setWritten] = useState<{ before: Words; after: Words; notes: string[]; suggestions: readonly SmartReply[] } | null>(null);
+  const [written, setWritten] = useState<{ before: Words; after: Words; people: string; notes: string[]; suggestions: readonly SmartReply[] } | null>(null);
 
   /** What was pressed to open this. The shared dialog cannot return to it by itself, as it is not its trigger. */
   const [opener] = useState(() => ({ from: reply?.opener ?? saved?.opener ?? document.activeElement }));
@@ -252,6 +257,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
 
   const people = parseAddresses(to);
   const files = extra.attachments ?? [];
+  const everyone = [...people.addresses, ...(extra.cc ?? []), ...(extra.bcc ?? [])].join();
   /** A reply is bound to its conversation. A message for someone else is an email of its own. */
   const bound = Boolean(reply && !goes.delegate);
   const draft: Draft = {
@@ -367,9 +373,15 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   function send() {
     if (lock.current || !userId) return;
     if (unfinished) return setError("Finish the Cc or Bcc address, or clear it.");
-    const missing = [!inThread && !draft.subject ? "subject" : "", !words.body.trim() ? "message" : ""].filter(Boolean).join(" or ");
+    if (!words.body.trim()) {
+      setAsked("");
+      setError("Write a message first. An empty email cannot be sent.");
+      return bodyField.current?.focus();
+    }
     const doubt = [
-      missing ? `There is no ${missing}.` : "",
+      !inThread && !draft.subject ? "There is no subject." : "",
+      greetingDoubt(draft),
+      attachmentDoubt(draft),
       plainer && (!warned || asked.includes(PLAINER)) ? PLAINER : "",
     ].filter(Boolean).join(" ");
     if (doubt && asked !== doubt) {
@@ -480,6 +492,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       let notes: string[] = [];
       let suggestions: readonly SmartReply[] = [];
       let after: Words;
+      let sentTo = everyone;
       if (answering) {
         const ask = reply?.ask;
         let others: string[] = [];
@@ -508,6 +521,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
           // An address the owner typed for someone else stays.
           if (!goes.delegate || !to.trim()) setTo(answer.to);
           setReplyAllCc(others);
+          const copied = [...(answer.handOver ? answer.cc ?? [] : extra.cc ?? []), ...(extra.bcc ?? [])];
+          sentTo = [...(!goes.delegate || !to.trim() ? parseAddresses(answer.to).addresses : people.addresses), ...copied].join();
           if (answer.handOver) setExtra((now) => ({ ...now, cc: answer.cc }));
           after = { subject: answer.subject, body: answer.body };
         } else {
@@ -526,7 +541,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
       signal.throwIfAborted();
       // Written again without a change in between: Undo still goes back to the owner's own words.
       const again = written && written.after.body === words.body && written.after.subject === words.subject;
-      setWritten({ before: again ? written.before : words, after, notes, suggestions });
+      setWritten({ before: again ? written.before : words, after, people: sentTo, notes, suggestions });
       setWords(after);
       setAsking(false);
       requestAnimationFrame(() => bodyField.current?.focus());
@@ -552,6 +567,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
     bodyField.current?.focus();
   }
 
+  const notes = (written?.notes ?? []).filter((note) =>
+    !(ABOUT_PEOPLE.test(note) && hasRecipient && (!ABOUT_ONE.test(note) || everyone !== written!.people)));
   const readOnly = readOnlyReason(kept);
   // Nothing can be typed over a draft that is not here yet.
   const still = busy !== null || writing !== null || Boolean(saved && !kept) || Boolean(readOnly);
@@ -559,7 +576,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const when = sendAt ? Date.parse(sendAt) : null;
   // A scheduled email carries no files, and a follow-up for someone else is an email of its own: neither can wait.
   const cannotWait = when !== null && (files.length > 0 || Boolean(card && !bound));
-  const blocked = still || Boolean(card?.blocked) || attaching || reading || !hasRecipient || cannotWait || (when !== null && !(when > Date.now()));
+  const past = when !== null && !(when > Date.now());
+  const blocked = still || Boolean(card?.blocked) || attaching || reading || !hasRecipient || cannotWait || past;
   const about = card?.blocked ?? [card?.note, card?.draft && !written ? draftAge(card.draft) : ""].filter(Boolean).join(" ");
   const progress = (
     <>
@@ -701,9 +719,10 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                 <label className={styles.when}>
                   <span>Send at</span>
                   <input type="datetime-local" value={sendAt} min={localInput(new Date())} disabled={still}
-                    onChange={(event) => { if (event.target.value) setSendAt(event.target.value); }} />
+                    onChange={(event) => { if (event.target.value) { setSendAt(event.target.value); setError(""); } }} />
                 </label>
               ) : null}
+              {past ? <p role="status" className={styles.note}>That time has passed. Choose a later time.</p> : null}
               <div className={styles.actions}>
                 <button type="button" className={styles.send} disabled={blocked} aria-busy={busy === "send"} onClick={send}>
                   {busy === "send" ? (sendAt ? "Scheduling…" : "Sending…") : sendAt ? "Schedule send" : prefill ? "Approve & send" : "Confirm and send"}
@@ -714,9 +733,9 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                   </button>
                 ) : null}
                 {sendAt ? (
-                  <button type="button" className={styles.link} disabled={still} onClick={() => setSendAt("")}>Send now instead</button>
+                  <button type="button" className={styles.link} disabled={still} onClick={() => { setSendAt(""); setError(""); }}>Send now instead</button>
                 ) : (schedule || canSendLater) && !files.length && !(card && !bound) ? (
-                  <button type="button" className={styles.link} disabled={still} onClick={() => setSendAt(localInput(new Date(Date.now() + 3_600_000)))}>Send later</button>
+                  <button type="button" className={styles.link} disabled={still || reading || !hasRecipient} onClick={() => setSendAt(localInput(new Date(Date.now() + 3_600_000)))}>Send later</button>
                 ) : null}
                 {bin}
               </div>
@@ -798,7 +817,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         <MailSmartReplies suggestions={written.suggestions} body={words.body} generated={written.after.body} onChoose={(body) => change({ body })} />
       ) : null}
       <p role="status" className="sr-only">{written && !writing ? "One wrote this message." : ""}</p>
-      {written?.notes.length && !writing ? <div className={styles.note}>{written.notes.map((note) => <p key={note}>{note}</p>)}</div> : null}
+      {notes.length && !writing ? <div className={styles.note}>{notes.map((note) => <p key={note}>{note}</p>)}</div> : null}
       {saved && (reading || saved.remove) ? null : <FocusField field={reply || saved || prefill ? bodyField : firstField} />}
     </AdaptiveDetailSurface>
   );
