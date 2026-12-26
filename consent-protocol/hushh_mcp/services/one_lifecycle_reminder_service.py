@@ -79,6 +79,7 @@ from hushh_mcp.services.omnichannel_notification_engine import (
 from hushh_mcp.services.one_email_collection_templates import (
     CoalescedReminderItem,
     RenderedLifecycleEmail,
+    attach_rendered_email_bodies,
     render_coalesced_lifecycle_reminder_email,
     render_lifecycle_reminder_email,
 )
@@ -2918,14 +2919,18 @@ def _build_email_message(
     safe_unsub = _sanitize_header_text(unsubscribe_url)
 
     msg = EmailMessage()
-    msg["From"] = f"Hussh One <{_ONE_SENDER_EMAIL}>"
+    msg["From"] = f"hussh One <{_ONE_SENDER_EMAIL}>"
     msg["Reply-To"] = _ONE_SENDER_EMAIL
     msg["To"] = safe_to
     msg["Subject"] = safe_subject
     msg["List-Unsubscribe"] = f"<{safe_unsub}>"
     msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
-    msg.set_content(rendered.text_body)
-    msg.add_alternative(rendered.html_body, subtype="html")
+    attach_rendered_email_bodies(
+        msg,
+        text_body=rendered.text_body,
+        html_body=rendered.html_body,
+        inline_assets=rendered.inline_assets,
+    )
     return msg
 
 
