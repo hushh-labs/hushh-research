@@ -779,14 +779,19 @@ export function locationReviewText(plans: readonly MainLocationPlan[], targets: 
   return terms.every(Boolean) ? [...terms, decisionLine].join("\n") : "";
 }
 
-export const locationAudienceNames = (proposal: MainLocationProposal) =>
-  [...(proposal.people ?? []), ...(proposal.circles ?? [])];
+export type LocationAudienceName = { name: string; circle: boolean };
 
-/** "Family" and "Family circle" are one name. */
-export const sameLocationAudienceName = (left: string, right: string) =>
-  circleName(canonicalName(left)) === circleName(canonicalName(right));
+export const locationAudienceNames = (proposal: MainLocationProposal): LocationAudienceName[] => [
+  ...(proposal.people ?? []).map(name => ({ name, circle: false })),
+  ...(proposal.circles ?? []).map(name => ({ name, circle: true })),
+];
 
-export const namesLocationAudience = (proposal: MainLocationProposal, name: string) =>
+export const sameLocationAudienceName = (left: LocationAudienceName, right: LocationAudienceName) =>
+  left.circle === right.circle && (left.circle
+    ? circleName(canonicalName(left.name)) === circleName(canonicalName(right.name))
+    : canonicalName(left.name) === canonicalName(right.name));
+
+export const namesLocationAudience = (proposal: MainLocationProposal, name: LocationAudienceName) =>
   locationAudienceNames(proposal).some((item) => sameLocationAudienceName(item, name));
 
 /**
@@ -824,7 +829,8 @@ export function normalizeCompoundLocationProposals(
   const requested = locationAudienceNames(rawAsk);
   const shared = locationAudienceNames(share);
   const samePeople = !requested.length || (requested.length === shared.length &&
-    requested.every((name) => namesLocationAudience(share, name)));
+    requested.every((name) => namesLocationAudience(share, name)) &&
+    shared.every((name) => namesLocationAudience(rawAsk, name)));
   const normalizedShare: MainLocationProposal =
     shareHasNoTime && samePeople && typeof rawAsk.durationHours === "number" && rawAsk.durationHours > 0
       ? { ...share, durationHours: rawAsk.durationHours }
