@@ -148,7 +148,7 @@ export function DirectMessageMediaGalleryDialog({
         data-messages-type-scale
         className={cn(
           "flex flex-col gap-4 rounded-[18px] p-5",
-          selected ? "max-h-[90dvh] w-full max-w-3xl" : "max-h-[82dvh] max-w-lg",
+          selected ? "max-h-[90dvh] w-full max-w-3xl sm:max-w-3xl" : "max-h-[82dvh] max-w-lg",
         )}
         onEscapeKeyDown={event => {
           if (selected && !directMode) {
