@@ -335,13 +335,6 @@ BACKEND_CALENDAR_CLIENT_SECRET="$(read_env_value "$BACKEND_SOURCE" "GOOGLE_OAUTH
 BACKEND_CALENDAR_REDIRECT_URI="$(read_env_value "$BACKEND_SOURCE" "GOOGLE_OAUTH_REDIRECT_URI")"
 BACKEND_CALENDAR_TOKEN_KEY="$(read_env_value "$BACKEND_SOURCE" "GOOGLE_OAUTH_TOKEN_KEY")"
 BACKEND_ONE_EMAIL_ADDRESS="$(read_env_value "$BACKEND_SOURCE" "ONE_EMAIL_ADDRESS")"
-BACKEND_ONE_EMAIL_DELEGATED_USER="$(read_env_value "$BACKEND_SOURCE" "ONE_EMAIL_DELEGATED_USER")"
-BACKEND_ONE_EMAIL_PUBSUB_TOPIC="$(read_env_value "$BACKEND_SOURCE" "ONE_EMAIL_PUBSUB_TOPIC")"
-BACKEND_ONE_EMAIL_WEBHOOK_AUDIENCE="$(read_env_value "$BACKEND_SOURCE" "ONE_EMAIL_WEBHOOK_AUDIENCE")"
-BACKEND_ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL="$(read_env_value "$BACKEND_SOURCE" "ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL")"
-BACKEND_ONE_EMAIL_WATCH_RENEW_TOKEN="$(read_env_value "$BACKEND_SOURCE" "ONE_EMAIL_WATCH_RENEW_TOKEN")"
-BACKEND_ONE_EMAIL_KYC_DEFAULT_SCOPE="$(read_env_value "$BACKEND_SOURCE" "ONE_EMAIL_KYC_DEFAULT_SCOPE")"
-BACKEND_ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED="$(read_env_value "$BACKEND_SOURCE" "ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED")"
 BACKEND_OMNIGATEWAY_CLIENT_ID="$(read_env_value "$BACKEND_SOURCE" "OMNIGATEWAY_CLIENT_ID")"
 BACKEND_OMNIGATEWAY_CLIENT_SECRET="$(read_env_value "$BACKEND_SOURCE" "OMNIGATEWAY_CLIENT_SECRET")"
 
@@ -536,17 +529,10 @@ case "$PROFILE" in
 
     missing_one_email_keys=()
     if is_placeholder "$BACKEND_ONE_EMAIL_ADDRESS"; then missing_one_email_keys+=("ONE_EMAIL_ADDRESS"); fi
-    if is_placeholder "$BACKEND_ONE_EMAIL_DELEGATED_USER"; then missing_one_email_keys+=("ONE_EMAIL_DELEGATED_USER"); fi
-    if is_placeholder "$BACKEND_ONE_EMAIL_PUBSUB_TOPIC"; then missing_one_email_keys+=("ONE_EMAIL_PUBSUB_TOPIC"); fi
-    if is_placeholder "$BACKEND_ONE_EMAIL_WEBHOOK_AUDIENCE"; then missing_one_email_keys+=("ONE_EMAIL_WEBHOOK_AUDIENCE"); fi
-    if is_placeholder "$BACKEND_ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL"; then missing_one_email_keys+=("ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL"); fi
-    if is_placeholder "$BACKEND_ONE_EMAIL_WATCH_RENEW_TOKEN"; then missing_one_email_keys+=("ONE_EMAIL_WATCH_RENEW_TOKEN"); fi
-    if is_placeholder "$BACKEND_ONE_EMAIL_KYC_DEFAULT_SCOPE"; then missing_one_email_keys+=("ONE_EMAIL_KYC_DEFAULT_SCOPE"); fi
-    if [ "$BACKEND_ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED" != "true" ]; then missing_one_email_keys+=("ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED=true"); fi
     if [ "${#missing_one_email_keys[@]}" -eq 0 ]; then
-      add_check "one_email_kyc_readiness" "pass" "One Email KYC strict client-side ZK runtime keys are present"
+      add_check "one_email_readiness" "pass" "One sender address is present"
     else
-      add_check "one_email_kyc_readiness" "warn" "Missing One Email KYC runtime keys: ${missing_one_email_keys[*]}"
+      add_check "one_email_readiness" "warn" "Missing One email keys: ${missing_one_email_keys[*]}"
     fi
 
     missing_connected_systems_keys=()

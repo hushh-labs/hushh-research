@@ -90,7 +90,7 @@ stateDiagram-v2
   [*] --> DevNightly: Continuous PR merges into dev
   DevNightly --> BundleFrozen: Cut train/26.M.N (Switches verified OFF)
   BundleFrozen --> UATServing: Promote exact digests to UAT
-  UATServing --> ColdDarkStage: Stage at 0% traffic and 0 warm pods
+  UATServing --> ColdDarkStage: Stage at 0% traffic, 1 warm copy per service and 0 warm pods
   ColdDarkStage --> LiveProduction: Authorized cutover after separate hold clearance
   LiveProduction --> HotfixBranch: Urgent live fix branches from serving v26.M.N tag
   HotfixBranch --> LiveProduction: Promote v26.M.(N+1) without sweeping held trunk work
@@ -126,7 +126,7 @@ The Control Center keeps itself current. `.github/workflows/release-control-cent
 3. **Standardized `UTC` Release Clock:** All month rollovers (`YY.M.1`), release cutovers, deploy tags, and Control Center timestamps use `UTC` (`YYYY-MM-DDTHH:MM:SSZ`), never local workstation timezones.
 4. **Active Board Default:** Route all new issue intake and triage to **Hussh Action Items (Project 79)** via `.github/ISSUE_TEMPLATE/01-product-plan.yml`, `02-engineering-task.yml`, `03-bug-regression.yml`, and `python3 .agents/skills/planning-board/scripts/board_ops.py` (which defaults to `--board action-items`). Closed Project 73 (`--board engineering-core`) is read-only historical archive.
 5. **Strict `YY.M.N` SemVer & Android `YYMMNNNNR`:** Never emit four-digit years (`2026.12.1`) or zero-padded months/sequences (`26.01.1`, `26.12.01`) on new tags. Android `versionCode` follows `YY * 10_000_000 + M * 100_000 + N * 10 + R` (`R` in `0..9`), enforced by `scripts/ci/release_version_control.py` and `scripts/ci/resolve-android-build-number.py`.
-6. **Dark-Stage Hold Contract:** Respect `deploy/production-dark-stage-hold.json` in `.github/workflows/deploy-production.yml`. While `active: true`, use `stage_dark` at 0% public traffic. Only a verified isolated hotfix off the serving `vYY.M.N` tag can deploy live. The hold blocks `promote_dark_train=true` even for hotfixes. Clear the hold separately after explicit founder authorization for the verified train. All migration and release gates still apply.
+6. **Dark-Stage Hold Contract:** Respect `deploy/production-dark-stage-hold.json` in `.github/workflows/deploy-production.yml`. While `active: true`, use `stage_dark` at 0% public traffic. Only a verified isolated hotfix off the serving `vYY.M.N` tag can deploy live. The hold blocks `promote_dark_train=true` even for hotfixes. Clear the hold separately after explicit founder authorization for the verified train. All migration and release gates still apply. The active stage web, API and gateway copies each keep one warm instance. After the new stage passes its route proof, the deploy untags older stage API and gateway copies so they scale to zero. A failed stage deploy leaves the earlier stage in place.
 
 ### Track a change from a worktree to production
 
