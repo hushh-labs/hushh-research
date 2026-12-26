@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { applyAnswers } from "@/lib/mail/mail-receipt-answers";
-import { addMailboxes, receiptMath, type ReceiptMonth } from "@/lib/mail/mail-receipt-month";
+import { addMailboxes, countedCopy, monthTotalCopy, receiptMath, type ReceiptMonth } from "@/lib/mail/mail-receipt-month";
 
 type Row = ReceiptMonth["rows"][number];
 const work = { account: "work", connection: "work", address: "work@example.test" };
@@ -99,4 +99,15 @@ describe("two purchases stay two", () => {
     expect(add([row(part), row(part)], [row(part), row(part)]).counted).toBe(2);
     expect(add([row(part)], [row(part), row(part)]).counted).toBe(2);
   });
+});
+
+it("says how many receipts are there when none of them is counted", () => {
+  const unclear = () => row({ not_counted: "amount" });
+  expect(monthTotalCopy(add([], []))).toBe("No payments found");
+  expect(monthTotalCopy(add([unclear()], []))).toBe("1 receipt, not counted");
+  const two = add([unclear(), unclear()], []);
+  expect([monthTotalCopy(two), countedCopy(two)]).toEqual(["2 receipts, none counted", "See why 2 aren’t counted"]);
+  const paid = add([row(), unclear()], []);
+  expect([monthTotalCopy(paid), countedCopy(paid)]).toEqual(["$28.23", "See why 1 isn’t counted"]);
+  expect(countedCopy(add([row()], []))).toBe("See what’s counted");
 });

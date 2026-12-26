@@ -79,7 +79,7 @@ export function MailReceiptRecurring({ state, notes, box, currency, reminders, f
     const held = notes.bills.find(({ bill }) => bill.source === "detected" && bill.patternKey === payment.key);
     told(notes.change(held?.box ?? boxOf(payment), { kind: "bill", bill: datedBill(payment, on, held?.bill, now, crypto.randomUUID()) }));
   }
-  const lists = [["Recurring payments", ready?.found ?? []], ["Taken off", ready?.removed ?? []]] as const;
+  const lists = [["Recurring payments", ready?.found ?? []], ["Not recurring", ready?.removed ?? []]] as const;
   return (
     <BriefDialog open onOpenChange={(next) => { if (!next) onClose(); }} title={form === "add" ? "Add a cost" : opened ? opened.shop : "Recurring costs"} className={styles.mathWindow}>
       {form ? (
