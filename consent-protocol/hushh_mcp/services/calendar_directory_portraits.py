@@ -148,8 +148,29 @@ async def invitation_response_with_portraits(
     """Add owner-scoped portrait projection without changing the agent read."""
     result = await schedule.invitations(
         user_id=owner_user_id,
-        **window.model_dump(exclude={"account_id"}, exclude_none=True),
+        **window.model_dump(
+            exclude={"account_id", "review_card", "review_chat"}, exclude_none=True
+        ),
     )
+    if getattr(window, "review_card", None):
+        from hushh_mcp.services.calendar_invitation_review import display, people, person_name
+
+        for event in result.get("events") or []:
+            host = event.get("organizer") or {}
+            event["title"] = display(event.get("title")) or "Invitation"
+            event["description"] = display(event.get("description"), 4000)
+            event["location"] = display(event.get("location"), 500)
+            event["attendees"] = people(event)
+            event["organizer"] = {"displayName": person_name(host)}
+            event["conflicts"] = [
+                {
+                    "title": display(c.get("title")) or "Busy",
+                    "start": c.get("start"),
+                    "end": c.get("end"),
+                }
+                for c in event.get("conflicts") or []
+            ]
+        return {**result, "people": {}}
     return {
         **result,
         "people": await calendar_directory_portraits(

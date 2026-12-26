@@ -964,6 +964,8 @@ def test_invitation_ordinal_review_is_client_only_and_owner_conversation_grant_b
         "calendar_id": "selected-calendar",
         "title": "Client Sync",
         "response_status": "needsAction",
+        "review_ref": "a" * 64,
+        "review_revision": "b" * 64,
         "conflicts": [],
     }
 
@@ -996,11 +998,24 @@ def test_invitation_ordinal_review_is_client_only_and_owner_conversation_grant_b
     result = asyncio.run(tools.calendar_invitations(ctx))
     assert result["events"][0]["ordinal"] == 1
     assert result["directive"]["payload"]["type"] == "calendar.invitations"
+    from hushh_mcp.one_adk.native_chat_output import client_directives
+
+    key = "hussh:pending_directive:calendar_invitations"
+    event_delta = SimpleNamespace(
+        partial=False, actions=SimpleNamespace(state_delta={key: ctx.state[key]})
+    )
+    cards = client_directives(event_delta)
+    assert len(cards) == 1
+    review = cards[0]["payload"]["review"]
+    assert review["chat"] == "same-conversation" and len(review["rows"][0]["proof"]) == 64
+    assert "proof" not in str(result) and "@" not in str(result)
     maybe = asyncio.run(tools.open_calendar_invitation(ctx, 1, "tentative"))
     assert maybe["status"] == "review_required"
     assert maybe["directive"]["payload"]["decision"] == "tentative"
     opened = asyncio.run(tools.open_calendar_invitation(ctx, 1, "accepted"))
     assert opened["status"] == "review_required"
+    assert ctx.state[key]["payload"]["review"]["focus"] == "a" * 64
+    assert "proof" not in str(opened) and "@" not in str(opened)
     assert opened["directive"]["payload"] == {
         "type": "calendar.invitations",
         "filter": "all",
@@ -1008,7 +1023,6 @@ def test_invitation_ordinal_review_is_client_only_and_owner_conversation_grant_b
         "eventId": "instance-id",
         "decision": "accepted",
         "accountId": "default",
-        "accountEmail": "owner@example.com",
         "timeZone": "Asia/Kolkata",
         "startAt": "2030-10-14T00:00:00Z",
         "endAt": "2030-10-15T00:00:00Z",
@@ -1103,7 +1117,8 @@ def test_invitation_list_is_short_and_keeps_true_counts(monkeypatch):
     event = result["events"][0]
     assert (event["id"], event["calendar_id"], event["ordinal"]) == ("event-0", "primary", 1)
     assert event["can_respond"] is False
-    assert event["organizer"] == {"displayName": "Host", "email": "host@example.com"}
+    assert event["organizer"] == {"displayName": "Host"}
+    assert "@" not in json.dumps(event)
     assert event["guest_count"] == 20 and len(event["guests"]) == 5
     assert event["conflict_count"] == 6 and len(event["conflicts"]) == 3
     assert len(event["description"]) == 300 and event["description_truncated"] is True

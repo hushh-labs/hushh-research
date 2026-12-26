@@ -30,7 +30,11 @@ import { invitationResourceKey, invitationSnapshot, loadInvitationResource } fro
 import styles from "./calendar-invitations.module.css";
 
 import type { CalendarInvitationHandoff, CalendarAttendanceHandoff } from "@/lib/calendar/calendar-invitation-handoff";
+import { CalendarSeriesReview } from "./calendar-series-review";
+import type { Review } from "@/lib/calendar/invitation-review";
+import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 type Props = {
+  review?:Review;
   userId: string; accountEmail?: string | null; zone: string; getIdToken: () => Promise<string>;
   accountId?: string;
   initialFilter?: string; initialEventId?: string; initialCalendarId?: string; initialDecision?: InvitationDecision; initialTerms?: InvitationTerms;
@@ -49,7 +53,7 @@ export function CalendarInvitations(props: Props) {
   return <Invitations key={`${props.userId}:${props.accountId || "default"}:${props.accountEmail}:${props.initialCalendarId}:${props.initialEventId}:${props.initialDecision}:${props.startAt}:${props.endAt}:${JSON.stringify(props.initialTerms)}`} {...props} token={vaultOwnerToken} />;
 }
 
-function Invitations({ workspaceLayout = false, calendarPeople, userId, accountId = "default", accountEmail, zone, getIdToken, initialFilter, initialEventId, initialCalendarId, initialDecision, initialTerms, startAt, endAt, connectionRevision, busy, onConnect, onMailConnect, onOfferTimes, onSend, onResult, onBusyChange, token }: Props & { token: string | null }) {
+function Invitations({ review, workspaceLayout = false, calendarPeople, userId, accountId = "default", accountEmail, zone, getIdToken, initialFilter, initialEventId, initialCalendarId, initialDecision, initialTerms, startAt, endAt, connectionRevision, busy, onConnect, onMailConnect, onOfferTimes, onSend, onResult, onBusyChange, token }: Props & { token: string | null }) {
   const nativeEnabled = useNativeCalendarEnabled();
   const [nativePage, setNativePage] = useState({ key: "", page: 0 });
   const [date, setDate] = useState(() => calendarDate(Date.now(), zone));
@@ -69,7 +73,7 @@ function Invitations({ workspaceLayout = false, calendarPeople, userId, accountI
   const profileUserIds = useMemo(() => new Set(actionBusy ? [] : [...calendarPeople?.values() ?? []].map(person => person.userId).filter(id => id !== userId)), [actionBusy, calendarPeople, userId]);
   const actionBusyRef = useRef(false);
   const updateBusy = (value: boolean) => { actionBusyRef.current = value; setActionBusy(value); onBusyChange?.(value); };
-  const [selectedId, setSelectedId] = useState(initialEventId && initialCalendarId ? `${initialCalendarId}:${initialEventId}` : null);
+  const [selectedId, setSelectedId] = useState(initialEventId && initialCalendarId !== undefined ? `${initialCalendarId}:${initialEventId}` : null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const request = useRef(0), controller = useRef<AbortController | null>(null), tokenGetter = useRef(getIdToken);
   tokenGetter.current = getIdToken;
@@ -85,14 +89,14 @@ function Invitations({ workspaceLayout = false, calendarPeople, userId, accountI
     try {
       const firebaseIdToken = await tokenGetter.current();
       if (!current()) return;
-      const result = await loadInvitationResource(resourceKey, { firebaseIdToken, timeZone: zone, accountId, startAt: queryStart, endAt: queryEnd, selectedCalendarId: initialCalendarId, selectedEventId: initialEventId, signal: abort.signal, isEffectCurrent: current }, accountEmail, force);
+      const result = await loadInvitationResource(resourceKey, { firebaseIdToken, timeZone: zone, accountId, startAt: queryStart, endAt: queryEnd, selectedCalendarId: initialCalendarId, selectedEventId: initialEventId, ...(review ? {review} : {}), signal: abort.signal, isEffectCurrent: current }, accountEmail, force);
       if (current()) setSnapshot({ key: resourceKey, data: result });
     } catch (failure) { if (current()) { setSnapshot({ key: resourceKey, data: null }); setError(failure instanceof Error ? failure : new Error("Invitations could not be loaded.")); } }
     finally { if (current()) setLoading(false); }
-  }, [resourceKey, zone, queryStart, queryEnd, accountId, accountEmail, initialCalendarId, initialEventId]);
+  }, [resourceKey, zone, queryStart, queryEnd, accountId, accountEmail, initialCalendarId, initialEventId,review]);
   useEffect(() => { setSnapshot({ key: resourceKey, data: invitationSnapshot(resourceKey)?.data ?? null }); void load(); return () => { controller.current?.abort(); }; }, [load, resourceKey]);
   useEffect(() => CacheService.getInstance().subscribe(event => { if (event.type === "set" && event.key === calendarRefreshKey(userId)) void load(true); }), [userId, load]);
-  const selected = data?.events.find(event => `${event.calendar_id}:${event.id}` === selectedId);
+  const selected = review && data?.custody ? undefined : data?.events.find(event => `${event.calendar_id}:${event.id}` === selectedId);
   const close = useCallback(() => { if (actionBusyRef.current) return true; setSelectedId(null); requestAnimationFrame(() => trigger.current?.focus()); return true; }, []);
   const pathname = usePathname();
   useBackLayer(normalizeStaticExportPathname(pathname ?? "/"), selected ? 1 : 0, close);
@@ -116,6 +120,12 @@ function Invitations({ workspaceLayout = false, calendarPeople, userId, accountI
   const statusLabel = (event: CalendarInvitation) => event.response_status === "needsAction" ? null : event.response_status === "accepted" ? "Accepted" : event.response_status === "declined" ? "Declined" : "Tentative";
   const recoverAccess = () => onConnect("manage", error instanceof GoogleCalendarError && error.reasonCode === "calendar_list_permission_required");
   const openInvitation = (event: CalendarInvitation, from: HTMLButtonElement | null) => { trigger.current = from; setSelectedId(`${event.calendar_id}:${event.id}`); };
+  const epoch=snapshotVaultSessionEpoch();
+  if (review && data?.custody && !workspaceLayout && queryStart && queryEnd) {
+    return <CalendarSeriesReview session={{owner:userId,custody:data.custody,getIdToken,review,account:accountId,zone,start:queryStart,end:queryEnd,
+      current:()=>Boolean(owner && isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch) && controller.current && !controller.current.signal.aborted)}}
+      receipts={data.receipts} events={data.events} complete={data.complete} accountEmail={accountEmail} getIdToken={getIdToken} onBusyChange={updateBusy}/>;
+  }
   const content = <section className={styles.invitations} data-workspace={workspaceLayout} data-detail={Boolean(selected)} aria-label="Invitations" aria-busy={loading}>
     <div className={styles.filters}><SegmentedTabs disabled={actionBusy} ariaLabel="Invitation filters" variant="filter" value={filter} onValueChange={value => { setFilter(value); close(); }} options={[{ value: "pending", label: `Pending (${data ? pendingCount : "…"})` }, { value: "responded", label: "Responded" }, { value: "all", label: "All" }]} /></div>
     {workspaceLayout ? <div className={styles.dateNavigation}><CalendarDateNavigation date={date} today={calendarDate(Date.now(), zone)} disabled={actionBusy} onChange={navigateDate} label="Invitation date" /></div> : null}
@@ -129,7 +139,7 @@ function Invitations({ workspaceLayout = false, calendarPeople, userId, accountI
             const response = statusLabel(event);
             const husshPhoto = organizerPerson?.photoUrl ?? null;
             return <li key={`${event.calendar_id}:${event.id}`}><PersonSelectionSurface type="button" disabled={actionBusy} className={styles.inviteCard} aria-label={`Open invitation: ${event.title}`} aria-pressed={selectedId === `${event.calendar_id}:${event.id}`} onClick={e => openInvitation(event, e.currentTarget)}>
-              <InvitationDate event={event} zone={zone} /><span className={styles.copy}><span className={styles.eventSummary}><strong className={styles.title}>{event.title}</strong><span className={styles.muted}>{eventTime(event, zone)}</span></span><span className={styles.organizer}><InvitationAvatar userId={organizerPerson && profileUserIds.has(organizerPerson.userId) ? organizerPerson.userId : undefined} name={organizer} email={event.organizer?.email} photoUrl={husshPhoto} /><span className={styles.organizerCopy}><span>{organizer}</span>{organizer !== event.organizer?.email ? <span className={styles.muted}>{event.organizer?.email}</span> : null}</span></span>{event.description ? <span className={styles.preview}>{invitationDescription(event.description)}</span> : null}{response ? <span className={styles.response} data-response={event.response_status}>{response}</span> : null}{event.conflicts.length ? <span className={styles.conflict}><AlertTriangle aria-hidden className="size-3.5 shrink-0" /><span>Overlaps {event.conflicts[0]?.title || "another meeting"}</span></span> : null}</span><ChevronRight aria-hidden className={styles.chevron} />
+              <InvitationDate event={event} zone={zone} /><span className={styles.copy}><span className={styles.eventSummary}><strong className={styles.title}>{event.title}</strong><span className={styles.muted}>{[event.recurrence_summary,event.next_time || eventTime(event, zone)].filter(Boolean).join(" · ")}</span></span><span className={styles.organizer}><InvitationAvatar userId={organizerPerson && profileUserIds.has(organizerPerson.userId) ? organizerPerson.userId : undefined} name={organizer} email={event.organizer?.email} photoUrl={husshPhoto} /><span className={styles.organizerCopy}><span>{organizer}</span></span></span>{event.description ? <span className={styles.preview}>{invitationDescription(event.description)}</span> : null}{response ? <span className={styles.response} data-response={event.response_status}>{response}</span> : null}{event.conflict_summary ? <span className={styles.conflict}>{event.conflict_summary}</span> : event.conflicts.length ? <span className={styles.conflict}><AlertTriangle aria-hidden className="size-3.5 shrink-0" /><span>Overlaps {event.conflicts[0]?.title || "another meeting"}</span></span> : null}</span><ChevronRight aria-hidden className={styles.chevron} />
             </PersonSelectionSurface></li>;
           })}</ul>}
         </div>

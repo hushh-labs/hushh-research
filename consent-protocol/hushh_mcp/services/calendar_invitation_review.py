@@ -1,0 +1,305 @@
+"""One decision per pending series. Provider IDs stay on the owner side of the door."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from hushh_mcp.services.calendar_invitations import event_bounds, own_attendee
+from hushh_mcp.services.google_connection_service import GoogleConnectionError
+
+
+def display(value, limit=200):
+    words = str(value or "").split()
+    return " ".join(word for word in words if "@" not in word)[:limit]
+
+
+def person_name(person):
+    name = display(person.get("displayName") or person.get("display_name"), 100)
+    if not name:
+        local = str(person.get("email") or "").partition("@")[0].partition("+")[0]
+        name = " ".join(re.findall(r"[^\W\d_]+", local)).title()[:80]
+    return name or "Guest"
+
+
+def people(event, *, include_host=True):
+    guests = [p for p in event.get("attendees") or [] if not p.get("resource")]
+    host = event.get("organizer") or {}
+    address = str(host.get("email") or "").casefold()
+    if address:
+        guests = [
+            {**p, "organizer": True} if str(p.get("email") or "").casefold() == address else p
+            for p in guests
+        ]
+    if (
+        include_host
+        and host
+        and not any(
+            p.get("organizer") or (address and str(p.get("email")).casefold() == address)
+            for p in guests
+        )
+    ):
+        guests.insert(0, {**host, "organizer": True})
+    return [
+        {
+            "display_name": "You" if p.get("self") else person_name(p),
+            "self": bool(p.get("self")),
+            "organizer": bool(p.get("organizer")),
+            "response_status": p.get("response_status")
+            if p.get("response_status") in ("accepted", "declined", "tentative", "needsAction")
+            else None,
+        }
+        for p in guests
+    ]
+
+
+def digest(*fields):
+    return hashlib.sha256(
+        json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def review_ref(event):
+    return digest(event.get("calendar_id"), event.get("id"), event.get("recurring_event_id"))
+
+
+def recurrence_label(rules):
+    if not rules:
+        return "Recurring"
+    days = {
+        "MO": "Mon",
+        "TU": "Tue",
+        "WE": "Wed",
+        "TH": "Thu",
+        "FR": "Fri",
+        "SA": "Sat",
+        "SU": "Sun",
+    }
+    if len(rules) == 1 and rules[0].startswith("RRULE:"):
+        parts = dict(part.split("=", 1) for part in rules[0][6:].split(";") if "=" in part)
+        freq = parts.pop("FREQ", "")
+        interval = parts.pop("INTERVAL", "1")
+        by = parts.pop("BYDAY", "").split(",")
+        if not parts and interval == "1":
+            name = {
+                "DAILY": "Daily",
+                "WEEKLY": "Weekly",
+                "MONTHLY": "Monthly",
+                "YEARLY": "Yearly",
+            }.get(freq)
+            if name and by == [""]:
+                return name
+            if freq == "WEEKLY" and all(d in days for d in by):
+                return (
+                    "Weekdays"
+                    if by == list(days)[:5]
+                    else "Weekly on " + ", ".join(days[d] for d in by)
+                )
+    return display(" · ".join(rules), 512)
+
+
+def when(event, zone):
+    if event["start"].get("date"):
+        return datetime.fromisoformat(event["start"]["date"]).strftime("%a, %b %-d") + " · All day"
+    left, right = (t.astimezone(ZoneInfo(zone)) for t in event_bounds(event, zone))
+    clock = "%-I:%M %p"
+    return f"{left:%a, %b} {left.day} · {left.strftime(clock)} - {right.strftime(clock)} {right.tzname()}"
+
+
+async def mark_daily_blocks(schedule, events, user_id, binding, email):
+    groups = {}
+    for event in events:
+        series = event.get("recurring_event_id")
+        if series and event["start"].get("date"):
+            groups.setdefault((event["calendar_id"], series), []).append(event)
+    await load_masters(schedule, list(groups.values()), user_id, binding, email)
+    for rows in groups.values():
+        rules = rows[0].get("recurrence") or []
+        if any(
+            "FREQ=DAILY" in rule.removeprefix("RRULE:").split(";")
+            and all(
+                part in ("INTERVAL=1",) or not part.startswith(("INTERVAL=", "BY"))
+                for part in rule.split(";")
+            )
+            for rule in rules
+        ):
+            for event in rows:
+                event["_daily_block"] = True
+
+
+async def review_invitations(schedule, snapshot, user_id, binding):
+    events = snapshot["events"]
+    zone = snapshot["time_zone"]
+    pending = {}
+    for event in events:
+        if event["response_status"] == "needsAction":
+            key = (event["calendar_id"], event.get("recurring_event_id") or event["id"])
+            pending.setdefault(key, []).append(event)
+
+    await load_masters(
+        schedule,
+        [
+            items
+            for items in pending.values()
+            if items[0].get("recurring_event_id") and not items[0]["start"].get("date")
+        ],
+        user_id,
+        binding,
+        snapshot["account_email"],
+    )
+    owner = getattr(schedule.calendar.connections, "owner", schedule.calendar.connections)
+    if pending and callable(getattr(owner, "calendar_accounts_status", None)):
+        from hushh_mcp.services.calendar_account_board_service import CalendarAccountBoardService
+
+        invited = getattr(schedule.calendar.connections, "account_id", "default")
+        try:
+            coverage = await CalendarAccountBoardService(owner).invitation_coverage(
+                user_id=user_id,
+                focus={
+                    "start": {"dateTime": snapshot["start_at"]},
+                    "end": {"dateTime": snapshot["end_at"]},
+                },
+                invited_account_id=invited,
+                time_zone=zone,
+                review_events=[event for group in pending.values() for event in group],
+            )
+            if invited not in coverage["connected_account_ids"] or any(
+                a["status"] != "checked" for a in coverage["accounts"]
+            ):
+                snapshot["complete"] = False
+        except GoogleConnectionError:
+            snapshot["complete"] = False
+    await schedule.calendar._check_read_binding(user_id, binding)
+    rows = []
+    for items in pending.values():
+        first = items[0]
+        master_id = first.get("recurring_event_id")
+        label = recurrence_label(first.get("recurrence")) if master_id else "Once"
+        conflicts = {}
+        for item in items:
+            for other in item["conflicts"]:
+                other_key = (
+                    other.get("account_id"),
+                    other.get("calendar_id"),
+                    other.get("recurring_event_id") or other.get("id"),
+                )
+                conflicts.setdefault(other_key, other)
+        # Account reads complete in arbitrary order. Reordering cannot invalidate a review.
+        clashes = sorted(conflicts.values(), key=lambda c: (event_bounds(c, zone)[0], digest(c)))
+        note = ""
+        if clashes:
+            note = "Overlaps " + ", ".join(
+                display(c.get("title"), 80) or "Busy" for c in clashes[:4]
+            )
+            if len(clashes) > 4:
+                note += f" and {len(clashes) - 4} more"
+        block = bool(first.get("_daily_block"))
+        if block:
+            note = "All-day daily block · likely clutter"
+        elif not snapshot["complete"]:
+            note = (note + " · " if note else "") + "Some calendars unchecked"
+        names = people(first)
+        first.update(
+            instance_count=len(items),
+            recurrence_summary=label,
+            next_time=when(first, zone),
+            review_ref=review_ref(first),
+            series_available=bool(first.get("master_revision")),
+            conflicts=clashes,
+            conflict_summary=note or "No conflicts",
+            daily_block=block,
+            attendee_count=len(names),
+        )
+        first["review_revision"] = digest(
+            first["review_ref"],
+            first.get("etag"),
+            first.get("master_revision"),
+            first["next_time"],
+            first["recurrence_summary"],
+            first["conflict_summary"],
+            clashes,
+            first["title"],
+            names,
+            snapshot["complete"],
+            len(items),
+        )
+        rows.append(first)
+    for event in events:
+        if event["response_status"] != "needsAction":
+            event["next_time"] = when(event, zone)
+            rows.append(event)
+    rows.sort(key=lambda e: event_bounds(e, zone)[0])
+    return {**snapshot, "events": rows, "pending_count": len(pending)}
+
+
+async def load_masters(schedule, recurring, user_id, binding, email):
+    async def hydrate(items):
+        first = items[0]
+        master_id = first.get("recurring_event_id")
+        if not master_id:
+            return
+        try:
+            async with asyncio.timeout(4):
+                master = await schedule.calendar.get_event(
+                    user_id=user_id,
+                    calendar_id=first["calendar_id"],
+                    event_id=master_id,
+                    expected_binding=binding,
+                )
+        except (GoogleConnectionError, TimeoutError):
+            return
+        master = master.get("event", master)
+        if (
+            master.get("id") != master_id
+            or not master.get("recurrence")
+            or master.get("status") == "cancelled"
+            or master.get("recurring_event_id")
+        ):
+            return
+        mine = own_attendee(master, email)
+        for occurrence in items:
+            occurrence["recurrence"] = master["recurrence"]
+            if mine and mine.get("response_status") == "needsAction" and master.get("etag"):
+                occurrence["master_revision"] = digest(master["etag"])
+
+    if callable(getattr(schedule.calendar, "get_event", None)):
+        # No N requests per occurrence. Bound active provider calls and total wait.
+        queue = iter(recurring)
+
+        async def worker():
+            for items in queue:
+                await hydrate(items)
+
+        try:
+            async with asyncio.timeout(8), asyncio.TaskGroup() as group:
+                for _ in range(min(4, len(recurring))):
+                    group.create_task(worker())
+        except TimeoutError:
+            pass
+
+
+def sign_review(owner, chat, card, account, email, start, end, zone, ref, revision, binding):
+    """Bind one review row to the owner, conversation, window and actual Google login."""
+    import hmac
+
+    from hushh_mcp.config import APP_SIGNING_KEY
+
+    fields = digest(
+        "calendar.rsvp.v1",
+        owner,
+        chat,
+        card,
+        account,
+        email.casefold(),
+        start,
+        end,
+        zone,
+        ref,
+        revision,
+        binding,
+    )
+    return hmac.digest(APP_SIGNING_KEY.encode(), fields.encode(), "sha256").hex()

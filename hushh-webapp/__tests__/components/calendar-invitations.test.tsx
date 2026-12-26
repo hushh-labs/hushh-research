@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mock = vi.hoisted(() => ({ apiFetch: vi.fn(), token: "synthetic-owner" as string | null }));
-vi.mock("@/lib/services/api-service", () => ({ ApiService: { apiFetch: mock.apiFetch } }));
+const mock = vi.hoisted(() => ({ apiFetch: vi.fn(), pod:vi.fn(), token: "synthetic-owner" as string | null }));
+vi.mock("@/lib/services/api-service", () => ({ ApiService: { apiFetch: mock.apiFetch,ownerPodRequest:mock.pod } }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultOwnerToken: mock.token }) }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/", useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 import { CalendarInvitationActions } from "@/components/calendar/calendar-invitation-actions";
@@ -203,7 +203,7 @@ describe("shared page/chat Invitations with real typed transport", () => {
   it("reviews exact selected calendar, warns of overlap, and confirms once without a second OAuth", async () => {
     render(view());
     fireEvent.click(await screen.findByRole("button", { name: "Open invitation: Client Sync" }));
-    expect(screen.getByRole("link", { name: "Join meeting" })).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=owner%40example.test&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Downer%2540example.test");
+    expect(screen.queryByRole("link", { name: "Join meeting" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Accept", exact: true }));
     expect(await screen.findByText("This time is already booked")).toBeInTheDocument();
     expect(mutations()).toHaveLength(0);
@@ -568,4 +568,122 @@ it("rejects a decline email if the organizer changed since the form opened", asy
   fireEvent.click(screen.getByRole("button", { name: "Decline", exact: true }));
   await screen.findByText(/This invitation changed while the email was prepared/);
   expect(mutations()).toHaveLength(0);
+});
+
+it("keeps pending meeting links private and displays the review facts", async () => {
+  invitations = [{ ...pending, organizer: { email: "manish.singh@example.test" }, attendees: undefined,
+    attendee_count: 11, conflict_summary: "Overlaps Growth Sync", next_time: "Mon, Jan 4 · 11:30 PM - 1:00 AM IST" }];
+  render(view());
+  fireEvent.click(await screen.findByRole("button", { name: "Open invitation: Client Sync" }));
+  const dialog = screen.getByRole("dialog");
+  expect.soft(dialog).not.toHaveTextContent("Attendees (0)");
+  expect.soft(dialog).toHaveTextContent("Attendees (11)");
+  expect.soft(dialog).not.toHaveTextContent("@");
+  expect.soft(dialog).toHaveTextContent("Manish Singh");
+  expect.soft(dialog).toHaveTextContent("Overlaps Growth Sync");
+  expect.soft(dialog).toHaveTextContent("11:30 PM - 1:00 AM IST");
+  expect.soft(within(dialog).queryByText("Join meeting")).toBeNull();
+});
+
+it("applies only reviewed choices on tap and retries the failed row alone", async () => {
+  const { CalendarSeriesReview } = await import("@/components/calendar/calendar-series-review");
+  const { readReview } = await import("@/lib/calendar/invitation-review");
+  const events = ["Huddle","BugBash","Tech","Standup"].map((title,i)=>({...pending, title,
+    id:String(i).repeat(64), recurring_event_id:"master"+i,review_ref:String(i).repeat(64),review_revision:"a".repeat(64),series_available:true,
+    conflict_summary:"Overlaps Growth",conflicts:[pending],next_time:"Mon, Jan 4 · 11:30 PM - 1:00 AM IST"}));
+  const review={card:"1893456000."+"c".repeat(24),chat:"chat",total:4,rows:events.map((event,i)=>({ref:event.review_ref,revision:event.review_revision,proof:"b".repeat(64),decision:i%2?"accepted" as const:"declined" as const,scope:"series" as const,reason:"Review the schedule."}))};
+  expect(readReview(review,"wrong")).toBeUndefined();
+  expect(readReview(review,"chat")).toEqual(review);
+  const session={owner:"owner",account:"default",start:"2030-01-01",end:"2030-02-01",zone:"UTC",review,current:()=>true};
+  const requests: {scope:string;ref:string;attempt:number;response:string}[][]=[];
+  mock.pod.mockImplementation(async (_path:string,init:RequestInit)=>{
+    const items=JSON.parse(String(init.body)).items;
+    requests.push(items);
+    return Response.json({results:items.map((item:typeof requests[number][number],i:number)=>({...item,status:i===2?"failed":item.response}))});
+  });
+  // A synchronous second activation can arrive before React commits disabled.
+  let replayed=false;
+  const replay=(busy:boolean)=>{
+    if(!busy||replayed)return;
+    replayed=true;
+    screen.getByRole("button",{name:"Apply 4 replies"}).click();
+  };
+  render(<CalendarSeriesReview session={session} events={events} complete getIdToken={async()=>"test"} onBusyChange={replay}/>);
+  expect(screen.getAllByText("Overlaps Growth")).toHaveLength(4);
+  fireEvent.click(screen.getByRole("button",{name:"Open invitation: Standup"}));
+  const dialog=within(screen.getByRole("dialog"));
+  expect(dialog.getByText("Overlaps Growth")).toBeVisible();
+  expect(dialog.queryByText("Join meeting")).toBeNull();
+  fireEvent.click(dialog.getByRole("button",{name:"This one"}));
+  fireEvent.keyDown(document,{key:"Escape"});
+  expect(requests).toHaveLength(0);
+  const apply=screen.getByRole("button",{name:"Apply 4 replies"});
+  fireEvent.click(apply);fireEvent.click(apply);
+  expect(await screen.findByText("3 replies confirmed")).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]!.map(i=>i.scope)).toEqual(["series","series","series","instance"]);
+  fireEvent.click(screen.getByRole("button",{name:/Retry decline/}));
+  expect(await screen.findByText("4 replies confirmed")).toBeVisible();
+  expect(requests[1]).toHaveLength(1);
+  expect(requests[1]![0]).toMatchObject({ref:events[2]!.review_ref,attempt:1});
+  fireEvent.click(screen.getByRole("button",{name:"Open invitation: Standup"}));
+  expect(await screen.findByRole("link",{name:"Join meeting"})).toBeVisible();
+});
+
+
+it("guards the shared batch transport against expired sessions, stale revisions and invalid results",async()=>{
+  const {submitInvitations,readReview}=await import("@/lib/calendar/invitation-review");
+  const ref="d".repeat(64),revision="e".repeat(64),proof="a".repeat(64);
+  const review={chat:"chat",card:"1893456000."+"b".repeat(24),total:1,rows:[{ref,revision,proof}]};
+  const event={...pending,review_ref:ref,review_revision:revision,series_available:false};
+  const selected={event,choice:{response:"declined" as const,scope:"instance" as const,note:"Thanks"},attempt:0};
+  const session={owner:"owner",account:"default",start:"2030-01-01",end:"2030-02-01",zone:"UTC",review,
+    current:()=>true, custody:"shared" as const,getIdToken:async()=>"verified"};
+  expect(readReview({...review,rows:[...review.rows,...review.rows]},"chat")).toBeUndefined();
+  expect(readReview({...review,rows:[{...review.rows[0],proof:""}]},"chat")).toBeUndefined();
+  await expect(submitInvitations({...session,current:()=>false},[selected])).rejects.toThrow("closed");
+  await expect(submitInvitations(session,[{...selected,event:{...event,review_revision:"f".repeat(64)}}])).rejects.toThrow("changed");
+  await expect(submitInvitations(session,[{...selected,choice:{...selected.choice,scope:"series"}}])).rejects.toThrow("changed");
+  expect(mock.apiFetch).not.toHaveBeenCalled();
+  mock.apiFetch.mockResolvedValueOnce(response({results:[]}));
+  await expect(submitInvitations(session,[selected])).rejects.toThrow("Unconfirmed");
+  const confirmed={ref,scope:"instance",response:"declined",status:"declined",attempt:0};
+  mock.apiFetch.mockResolvedValueOnce(response({results:[confirmed]}));
+  expect(await submitInvitations(session,[selected])).toEqual([confirmed]);
+  expect(mock.apiFetch.mock.calls[1]![0]).toBe("/api/one/calendar/attendance/rsvp/batch");
+  expect(mock.apiFetch.mock.calls[1]![1].headers.Authorization).toBe("Bearer verified");
+  expect(mock.pod).not.toHaveBeenCalled();
+});
+
+it("restores only read-only replies and checks today's event before showing Join", async () => {
+  const { CalendarReplyHistory } = await import("@/components/calendar/calendar-reply-history");
+  const owner = await import("@/lib/auth/session-owner");
+  const { AuthService } = await import("@/lib/services/auth-service");
+  const reads = await import("@/lib/calendar/calendar-invitation-reads");
+  vi.spyOn(owner, "snapshotValidatedAuthSessionOwner").mockReturnValue({ userId: "owner", generation: 1 });
+  vi.spyOn(owner, "isValidatedAuthSessionOwnerCurrent").mockReturnValue(true);
+  vi.spyOn(AuthService, "getIdToken").mockResolvedValue("synthetic-firebase");
+  const locator = {
+    accountId: "default", timeZone: "UTC", startAt: "2030-10-14T00:00:00Z",
+    endAt: "2030-10-15T00:00:00Z", card: "1893456000." + "c".repeat(24),
+  };
+  const ref = "b".repeat(64);
+  const read = vi.spyOn(reads, "readInvitations").mockResolvedValue({
+    custody: "private", time_zone: "UTC", start_at: locator.startAt, end_at: locator.endAt,
+    complete: true, unreadable_calendars: [], pending_count: 0,
+    events: [{ ...pending, review_ref: ref, response_status: "declined" }],
+    receipts: [{ ref, response: "accepted", scope: "series", status: "accepted", attempt: 0 }],
+  });
+  vi.stubGlobal("IntersectionObserver", undefined);
+  try {
+    render(<CalendarReplyHistory locator={locator} chat="chat" />);
+    fireEvent.click(await screen.findByText("Accepted · Client Sync · Whole series"));
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ review: { card: locator.card, chat: "chat" } }));
+    expect(screen.getByText("Attendees (2)")).toBeVisible();
+    expect(screen.queryByText("Join meeting")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+    expect(mock.pod).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

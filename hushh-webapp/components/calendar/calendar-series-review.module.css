@@ -1,0 +1,108 @@
+.review,
+.batch,
+.card,
+.receipt,
+.open {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.review {
+  color: var(--app-label);
+  padding-block: 4px 40px;
+  scroll-margin-block: 152px;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.card,
+.batch,
+.receipt {
+  padding: 16px;
+  border-radius: 20px;
+  border: 1px solid var(--app-separator);
+  background: var(--app-card-surface-default-solid);
+}
+.open {
+  text-align: start;
+  gap: 5px;
+  color: inherit;
+  width: 100%;
+  cursor: pointer;
+}
+.line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 16px;
+}
+.open:active {
+  opacity: 0.7;
+}
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.pair legend {
+  margin-bottom: 6px;
+}
+.pair button {
+  flex: 1;
+  min-height: 42px;
+  border-radius: 10px;
+}
+.pair button[aria-pressed="true"] {
+  color: var(--app-accent);
+  background: var(--app-accent-surface);
+  border-color: currentColor;
+}
+.info,
+.open > span:not(.line, .advice, .clash) {
+  color: var(--app-secondary-label);
+}
+.clash {
+  color: var(--app-warning-deep);
+}
+:global(.dark) .clash {
+  color: #f9bd73;
+}
+.advice {
+  color: var(--app-accent);
+  font-weight: 600;
+  margin-top: 5px;
+}
+.batch,
+.receipt {
+  background: var(--app-accent-surface);
+}
+.dialog {
+  max-height: calc(100dvh - 44px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.dialog > * {
+  min-width: 0;
+  flex-shrink: 0;
+}
+.dialog :global(article) {
+  overflow: visible;
+}
+.input {
+  width: 100%;
+  border-radius: 10px;
+  padding: 10px;
+  border: 1px solid var(--app-separator);
+  margin-block: 6px;
+}
+.offer summary {
+  cursor: pointer;
+  color: var(--app-accent);
+  text-align: center;
+}
+.offer > * {
+  margin-block: 6px;
+}

@@ -350,3 +350,29 @@ def test_calendar_directory_lookup_rejects_broad_search() -> None:
             owner_user_id="owner",
             verified_email_lookup=[f"person{i}@example.test" for i in range(101)],
         )
+
+
+def test_shared_review_projects_names_and_no_directory_address_keys(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    event = {
+        "title": "Standup guest@example.test",
+        "description": "Discuss launch guest@example.test",
+        "organizer": {"email": "host.name@example.test"},
+        "attendees": [
+            {"email": "guest@example.test", "display_name": "Nia", "response_status": "accepted"}
+        ],
+        "conflicts": [{"title": "Growth Sync guest@example.test"}],
+    }
+    lookup = AsyncMock(return_value={"guest@example.test": {"userId": "guest"}})
+    monkeypatch.setattr(portraits, "calendar_directory_portraits", lookup)
+    schedule = SimpleNamespace(invitations=AsyncMock(return_value={"events": [event]}))
+    window = CalendarInvitationsWindow(review_card="1893456000." + "a" * 24, review_chat="chat")
+    result = asyncio.run(portraits.invitation_response_with_portraits("owner", schedule, window))
+    schedule.invitations.assert_awaited_once_with(user_id="owner", time_zone="UTC")
+    lookup.assert_not_called()
+    assert "@" not in str(result)
+    row = result["events"][0]
+    assert row["organizer"]["displayName"] == "Host Name"
+    assert row["attendees"][1]["display_name"] == "Nia"
+    assert row["conflicts"][0]["title"] == "Growth Sync"

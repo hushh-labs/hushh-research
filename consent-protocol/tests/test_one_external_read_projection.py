@@ -679,3 +679,39 @@ def test_email_review_payload_is_ephemeral_but_final_answer_and_commit_locator_s
     assert projected.events[0].content.parts[0].text == "Complete visible Email answer."
     assert projected.state["hussh:email_memory_pending"] == locator
     assert "PRIVATE_REVIEW_ONLY_DRAFT" in session.model_dump_json()
+
+
+def test_calendar_history_restores_read_locator_without_executable_review():
+    from hushh_mcp.one_adk.history_projection import project_conversation_history
+
+    locator = {
+        "accountId": "default",
+        "timeZone": "UTC",
+        "startAt": "2030-01-01T00:00:00Z",
+        "endAt": "2030-02-01T00:00:00Z",
+    }
+    card = "1893456000." + "c" * 24
+    turn = _event(
+        [
+            types.Part(
+                function_response=types.FunctionResponse(
+                    name="calendar_invitations", response={"events": [{"title": "PRIVATE_TITLE"}]}
+                )
+            )
+        ]
+    )
+    turn.actions.state_delta["hussh:pending_directive:calendar_invitations"] = {
+        "payload": {
+            **locator,
+            "review": {"card": card, "rows": [{"proof": "PRIVATE_SIGNATURE"}]},
+            "accountEmail": "PRIVATE_ACCOUNT",
+        }
+    }
+    reply = _event([types.Part(text="Four series.")])
+    session = Session(id="chat", user_id="owner", app_name="one", events=[turn, reply])
+    safe = durable_external_read_projection(session)
+    assert "PRIVATE_" not in safe.model_dump_json()
+    history = project_conversation_history(
+        safe.events, "chat", 5, project_event=lambda e: (e.content.parts[0].text or "", None)
+    )
+    assert history["messages"][-1]["metadata"]["calendarReplyLookup"] == {**locator, "card": card}
