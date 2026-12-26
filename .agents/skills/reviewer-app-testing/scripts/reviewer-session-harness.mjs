@@ -3,7 +3,7 @@ import { createReviewerBootstrap } from "./reviewer-session-bootstrap.mjs";
 export { installReviewerBridge } from "./reviewer-session-bootstrap.mjs";
 import { createReviewerArrival } from "./reviewer-session-arrival.mjs";
 import { createExistingReviewerAttachment } from "./reviewer-session-attachment.mjs";
-import { admitPrivateReviewerRequest, requireBoundedConnectorAdmission } from "./reviewer-private-request-admission.mjs";
+import { admitPrivateReviewerRequest, describeBlockedRequest, requireBoundedConnectorAdmission } from "./reviewer-private-request-admission.mjs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -78,7 +78,7 @@ function requestPathname(request) {
 }
 
 export async function installReadOnlyMutationGuard(context, {
-  appOrigin,
+  appOrigin, currentReviewerPage = null, reviewerUid = null,
   allowMemoryPreparation = false,
   admitOwnerPodMemoryPreparation = null,
   admitOwnerPodConnectorOperation = null,
@@ -132,6 +132,27 @@ export async function installReadOnlyMutationGuard(context, {
       });
       return;
     }
+    // Every signed-in page reports presence, which writes last-seen and time
+    // zone and restarts win-back. The app ignores the reply, so answer it here:
+    // forwarding would change the shared reviewer, refusing would end the run.
+    if (method === "POST" && pathname === "/api/one/presence/heartbeat" &&
+      new URL(request.url()).origin === appOrigin) {
+      suppressedAnalytics += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ status: "suppressed" }),
+      });
+      return;
+    }
+    // Wallet re-checks saved card designs on open. The handler compares the ids
+    // with a catalog file and stores nothing. Forward it so the page is real.
+    // Exact path only: sibling wallet POST routes do write.
+    if (method === "POST" && pathname === "/api/one/wallet/card-access/artwork/validate" &&
+      new URL(request.url()).origin === appOrigin) {
+      await route.continue();
+      return;
+    }
     // Preparation sends source text for authorized processing but cannot save
     // Memory. Grant only this exact method/path/origin, not a mutation bypass.
     const memoryPreparation = allowMemoryPreparation && method === "POST" &&
@@ -142,7 +163,7 @@ export async function installReadOnlyMutationGuard(context, {
       PREPARATION_SAFE_BOOTSTRAP_POST_PATHS.has(pathname) &&
       new URL(request.url()).origin === appOrigin;
     // The exact private paths remain behind signed-endpoint and owner admission.
-    if (await admitPrivateReviewerRequest(request, { appOrigin, allowMemoryPreparation,
+    if (await admitPrivateReviewerRequest(request, { appOrigin, currentReviewerPage, reviewerUid, allowMemoryPreparation,
       admitOwnerPodMemoryPreparation, admitOwnerPodConnectorOperation })) {
       await route.continue();
       return;
@@ -194,7 +215,7 @@ export async function installReadOnlyMutationGuard(context, {
       } catch { /* Provider admission fails closed without request diagnostics. */ }
     }
 
-    blockedMutations.push(`${method} ${pathname || "(unknown path)"}`);
+    blockedMutations.push(describeBlockedRequest(method, pathname));
     await route.fulfill({
       status: 409,
       contentType: "application/json",
@@ -209,9 +230,13 @@ export async function installReadOnlyMutationGuard(context, {
     suppressedAnalyticsRequests() { return suppressedAnalytics; },
     assertNoBlockedMutation() {
       if (blockedMutations.length === 0) return;
-      throw new Error(
+      const error = new Error(
         `Read-only reviewer rehearsal blocked state-changing request(s): ${blockedMutations.join(", ")}. Fix the app's test/read-only posture or use an isolated fixture with explicit mutation authority.`,
       );
+      // The app sends the same request on every attempt. Stop at once and name
+      // it, instead of signing in again and reporting only a failed bootstrap.
+      error.code = "REVIEWER_TERMINAL_BOOTSTRAP";
+      throw error;
     },
     policy: admitMutation ? "bounded_mutation" : allowMemoryPreparation ? "preparation_only" : "read_only",
   };
@@ -468,7 +493,7 @@ export async function createReviewerSessionHarness({
       page.setDefaultTimeout(attemptTimeoutMs);
       page.setDefaultNavigationTimeout(attemptTimeoutMs);
       try {
-        const readOnlyGuard = await installReadOnlyMutationGuard(context, { appOrigin: normalizedOrigin, allowMemoryPreparation, admitOwnerPodMemoryPreparation, admitOwnerPodConnectorOperation, admitMutation, admitProviderOAuth, reviewerAuthMode });
+        const readOnlyGuard = await installReadOnlyMutationGuard(context, { appOrigin: normalizedOrigin, currentReviewerPage: () => page, reviewerUid, allowMemoryPreparation, admitOwnerPodMemoryPreparation, admitOwnerPodConnectorOperation, admitMutation, admitProviderOAuth, reviewerAuthMode });
         const capture = attachMemoryOnlyCapture(page);
         await installBridge(page, { includePassphrase: requireVaultUnlocked });
         await configurePage?.(page);
@@ -506,7 +531,7 @@ export async function createReviewerSessionHarness({
     const challengeTimeoutMs = Math.min(timeoutMs, operatorIssued ? 180_000 : 60_000);
     page.setDefaultTimeout(challengeTimeoutMs);
     page.setDefaultNavigationTimeout(challengeTimeoutMs);
-    const readOnlyGuard = await installReadOnlyMutationGuard(context, { appOrigin: normalizedOrigin, allowMemoryPreparation, admitOwnerPodMemoryPreparation, admitOwnerPodConnectorOperation, admitMutation, admitProviderOAuth, reviewerAuthMode });
+    const readOnlyGuard = await installReadOnlyMutationGuard(context, { appOrigin: normalizedOrigin, currentReviewerPage: () => page, reviewerUid, allowMemoryPreparation, admitOwnerPodMemoryPreparation, admitOwnerPodConnectorOperation, admitMutation, admitProviderOAuth, reviewerAuthMode });
     const capture = attachMemoryOnlyCapture(page);
     try {
       // Authenticate the canonical reviewer through the test bridge, but do

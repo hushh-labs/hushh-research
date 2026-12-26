@@ -8,11 +8,8 @@ import {
   readGoals,
   sameGoalTitle,
   validateGoalCheckin,
-  validateGoalEntryKind,
   type Goal,
   type GoalCheckinConfig,
-  type GoalEntry,
-  type GoalEntryKind,
   type GoalInput,
   type GoalStatus,
 } from "@/lib/goals/goal-model";
@@ -322,32 +319,6 @@ export const GoalsPkmService = {
         ? { checkin: { ...goal.checkin, enabled: false } }
         : {}),
     }));
-  },
-
-  appendEntry(
-    params: GoalEditParams & {
-      entry: { kind: GoalEntryKind; note: string; value?: number; unit?: string };
-    },
-  ) {
-    const kind = validateGoalEntryKind(params.entry.kind);
-    const note = params.entry.note.trim();
-    if (!note || note.length > 2000) throw new GoalContractError("invalid_goal");
-    const entryId = `entry_${crypto.randomUUID()}`;
-    return editGoal(params, (goal, _domain, now) => {
-      if (goal.status !== "active") throw new GoalContractError("goal_conflict");
-      const nextEntry: GoalEntry = {
-        id: entryId,
-        at: now,
-        kind,
-        note,
-        ...(typeof params.entry.value === "number" && Number.isFinite(params.entry.value)
-          ? { value: params.entry.value }
-          : {}),
-        ...(params.entry.unit?.trim() ? { unit: params.entry.unit.trim().slice(0, 32) } : {}),
-      };
-      const existing = Array.isArray(goal.entries) ? goal.entries : [];
-      return { ...goal, entries: [...existing, nextEntry].slice(-100) };
-    });
   },
 
   updateCheckin(params: GoalEditParams & { checkin: GoalCheckinConfig | null }) {

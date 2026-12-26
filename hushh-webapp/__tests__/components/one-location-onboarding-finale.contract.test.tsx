@@ -112,6 +112,7 @@ describe("One Location onboarding finale — the map is real", () => {
     // of setup. Everything this screen exists to do still works.
     const props = renderFinale({ mapPoint: null });
 
+    fireEvent.click(screen.getByRole("button", { name: "Get circle code" }));
     await waitFor(() =>
       expect(
         screen.getByTestId("one-location-onboarding-invite-code").textContent,
@@ -139,6 +140,7 @@ describe("One Location onboarding finale — the copy", () => {
   it("says each thing once, and says nothing the layout already shows", async () => {
     renderFinale();
 
+    fireEvent.click(screen.getByRole("button", { name: "Get circle code" }));
     await waitFor(() =>
       expect(
         screen.getByTestId("one-location-onboarding-invite-code").textContent,
@@ -175,6 +177,7 @@ describe("One Location onboarding finale — the copy", () => {
   it("gives the invite code room it can never be denied", async () => {
     renderFinale();
 
+    fireEvent.click(screen.getByRole("button", { name: "Get circle code" }));
     const code = await screen.findByTestId(
       "one-location-onboarding-invite-code",
     );

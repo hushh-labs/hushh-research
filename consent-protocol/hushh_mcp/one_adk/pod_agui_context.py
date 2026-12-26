@@ -395,6 +395,7 @@ class PodChatContext:
                     sessions=self.sessions,
                     require_access=self.require_access,
                     propose_task=self._propose_task,
+                    log=self.log,
                 )
             ),
             pod_tasks_feed_scope(

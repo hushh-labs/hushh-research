@@ -325,119 +325,82 @@ function isFinanceCompanionSurface(surfaceId: string, surface: A2uiSurface): boo
   return false;
 }
 
-function surfaceHasStructuredRosterOrTable(surfaceId: string, surface: A2uiSurface): boolean {
-  if (isFinanceCompanionSurface(surfaceId, surface)) {
-    return false;
-  }
-  const kind = typeof surface.dataModel?.surfaceKind === "string"
-    ? surface.dataModel.surfaceKind
+const TABLE_ROW_RE = /^\s*\|.+\|\s*$/;
+const TABLE_RULE_RE = /^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$/;
+
+function plainCell(value: unknown): string {
+  return typeof value === "string"
+    ? value.replace(/[*_`~]/g, "").replace(/\s+/g, " ").trim().toLowerCase()
     : "";
-  if (
-    kind === "calendar_schedule" ||
-    kind === "mail_brief"
-  ) {
-    return true;
-  }
-  for (const comp of surface.components.values()) {
-    if (comp.component === "DataTable") {
-      return true;
+}
+
+/** Each table on screen, as the words that belong to only one of its rows. */
+function cardTables(surfaces: ReadonlyMap<string, A2uiSurface>) {
+  const tables: { columns: number; rowOf: Map<string, number> }[] = [];
+  for (const [surfaceId, surface] of surfaces.entries()) {
+    if (isFinanceCompanionSurface(surfaceId, surface)) continue;
+    for (const comp of surface.components.values()) {
+      if (comp.component !== "DataTable" || !Array.isArray(comp.rows)) continue;
+      const rowOf = new Map<string, number>();
+      const shared = new Set<string>();
+      comp.rows.forEach((row, index) => {
+        for (const cell of new Set((Array.isArray(row) ? row : []).map(plainCell))) {
+          if (!cell || shared.has(cell)) continue;
+          if (rowOf.has(cell)) {
+            rowOf.delete(cell);
+            shared.add(cell);
+          } else {
+            rowOf.set(cell, index);
+          }
+        }
+      });
+      tables.push({ columns: Array.isArray(comp.columns) ? comp.columns.length : 0, rowOf });
     }
   }
-  return false;
+  return tables;
 }
 
 /**
- * When a settled turn displays a structured A2UI table/roster card (e.g. Calendar
- * Schedule overview, Mail brief, or Connector card) AND the model also emitted a
- * duplicate Markdown table or >=3-bullet itemized dump of the same rows, keeps the
- * calm lead takeaway (plus any "Action items" / "Heads up" sections) without
- * repeating the itemized table/list twice on screen.
+ * Drops a Markdown table only when a card beside it already shows the same rows.
  *
- * Finance companion cards (SavedPortfolio, stock previews, market quotes,
- * advisor directory, advisor review briefs) are intentionally exempt so full
- * decisive verdicts, side-by-side stock comparisons, pullback levels, and
- * clickable SEC IAPD / FINRA BrokerCheck links are never truncated.
+ * Every row has to name its own row of one card, and the table may not have a column the
+ * card lacks. Lists, headings and sentences are the answer itself, so they always stay:
+ * a ranked list next to a schedule card is not a copy of the schedule.
  */
 export function compactRedundantA2uiProse(
   rawText: string,
   surfaces?: ReadonlyMap<string, A2uiSurface>,
 ): string {
   if (!rawText || !surfaces || surfaces.size === 0) return rawText;
-  let hasTableSurface = false;
-  for (const [surfaceId, surface] of surfaces.entries()) {
-    if (isFinanceCompanionSurface(surfaceId, surface)) {
-      return humanizeA2uiCopy(rawText) ?? rawText;
-    }
-    if (surfaceHasStructuredRosterOrTable(surfaceId, surface)) {
-      hasTableSurface = true;
-    }
-  }
-  if (!hasTableSurface) {
-    return humanizeA2uiCopy(rawText) ?? rawText;
-  }
+  const text = humanizeA2uiCopy(rawText) ?? rawText;
+  const cards = cardTables(surfaces);
+  if (!cards.length) return text;
 
-  const sanitized = humanizeA2uiCopy(rawText) ?? rawText;
-  const lines = sanitized.split(/\r?\n/);
-
-  // Count itemized list lines and Markdown pipe-table rows
-  const bulletCount = lines.filter((l) => /^\s*(?:[-*•]|\d+\.)\s+/.test(l)).length;
-  const tableRowCount = lines.filter((l) => /^\s*\|.+\|\s*$/.test(l)).length;
-
-  // If prose is already a concise 1-2 sentence synthesis (no table and < 3 bullets), keep as-is!
-  if (tableRowCount < 2 && bulletCount < 3) {
-    return sanitized;
-  }
-
+  const lines = text.split(/\r?\n/);
   const kept: string[] = [];
-  let leadParagraphCaptured = false;
-  let inPreservedSection = false;
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    const isHeading = /^(?:#{1,4}\s+|\*\*(?:Action items|Heads up|Conflicts|Next steps|Takeaway|Summary)[^*]*\*\*)/i.test(
-      trimmed,
-    );
-    const isPreservedHeading =
-      /^(?:#{1,4}\s+|\*\*)(?:Action items|Heads up|Conflicts|Next step)/i.test(trimmed);
-    const isBullet = /^\s*(?:[-*•]|\d+\.)\s+/.test(line);
-    const isPipeRow = /^\s*\|.+\|\s*$/.test(line);
-
-    if (isHeading) {
-      inPreservedSection = isPreservedHeading;
-      if (inPreservedSection) {
-        if (kept.length > 0 && kept[kept.length - 1] !== "") kept.push("");
-        kept.push(line);
-      }
-      continue;
-    }
-
-    if (inPreservedSection) {
-      if (!isPipeRow) {
-        kept.push(line);
-      }
-      continue;
-    }
-
-    // Capture the opening non-bullet, non-table executive lead sentence(s)
-    if (!leadParagraphCaptured) {
-      if (!trimmed) {
-        if (kept.length > 0) {
-          leadParagraphCaptured = true;
-        }
+  let dropped = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    let end = i;
+    while (end < lines.length && TABLE_ROW_RE.test(lines[end]!)) end += 1;
+    if (end - i >= 3 && TABLE_RULE_RE.test(lines[i + 1]!)) {
+      const rows = lines.slice(i, end).map((line) => line.trim().slice(1, -1).split("|").map(plainCell));
+      const repeats = cards.some(({ columns, rowOf }) => {
+        if (rows[0]!.length > columns) return false;
+        const named = rows.slice(2).map((row) => row.map((cell) => rowOf.get(cell)).find((at) => at !== undefined));
+        return named.every((at) => at !== undefined) && new Set(named).size === named.length;
+      });
+      if (repeats) {
+        // The sentence that introduced the table now ends the thought itself.
+        const lead = kept.findLastIndex((line) => line.trim());
+        if (lead >= 0) kept[lead] = kept[lead]!.replace(/:\s*$/, ".");
+        dropped = true;
+        i = end - 1;
         continue;
       }
-      if (!isBullet && !isPipeRow) {
-        // Strip trailing colon when a lead sentence originally introduced a bullet list ("Here are your events today:")
-        kept.push(line.replace(/:\s*$/, "."));
-      } else if (kept.length > 0) {
-        leadParagraphCaptured = true;
-      } else {
-        // The response started immediately with bullets/table without an intro line;
-        // let the A2UI card speak cleanly for itself without a duplicate list.
-        leadParagraphCaptured = true;
-      }
     }
+    // One pass over a table that stays, so its later rows are never read as a new one.
+    for (; i < end - 1; i += 1) kept.push(lines[i]!);
+    kept.push(lines[i]!);
   }
-
-  return kept.join("\n").trim();
+  return dropped ? kept.join("\n").replace(/\n{3,}/g, "\n\n").trim() : text;
 }

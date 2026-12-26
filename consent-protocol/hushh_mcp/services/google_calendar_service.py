@@ -28,6 +28,7 @@ from db.db_client import get_db
 from hushh_mcp.consent.audit_logger import get_trace_id
 from hushh_mcp.services import calendar_proposal_options as proposal_options
 from hushh_mcp.services import google_calendar_booking as booking
+from hushh_mcp.services.calendar_opening_selection import SpacedSearch
 from hushh_mcp.services.calendar_read_runtime import (
     calendar_http_client,
     current_server_timing,
@@ -1314,12 +1315,14 @@ class GoogleCalendarService:
         include_subscribed_calendars: bool = False,
         expected_binding: tuple[str, ...] | None = None,
         extra_busy_intervals: list[tuple[datetime, datetime]] | None = None,
+        spread: SpacedSearch | None = None,
     ) -> dict[str, Any]:
-        """Return the earliest free slots of a requested duration.
+        """Return free slots of a requested duration, the earliest ones by default.
 
-        This deliberately does not invent working hours or preferences. The
-        caller supplies the window it is willing to use; the service derives
-        deterministic candidate slots from the owner's live free/busy data.
+        This does not invent working hours or preferences. The caller supplies the
+        window it is willing to use, and ``spread`` when it wants a few separate
+        daytime choices; the service derives deterministic candidate slots from the
+        owner's live free/busy data.
         """
         try:
             duration = int(duration_minutes)
@@ -1353,6 +1356,7 @@ class GoogleCalendarService:
                 limit=max_slots,
                 expected_binding=expected_binding,
                 extra_busy_intervals=extra_busy_intervals,
+                **({"spread": spread} if spread is not None else {}),
             )
         availability = await self.freebusy(
             user_id=user_id,
@@ -1368,13 +1372,14 @@ class GoogleCalendarService:
             range_start=range_start,
             range_end=range_end,
         )
+        own_busy = busy
         if extra_busy_intervals:
             busy = self.merge_busy_intervals(
                 [*busy, *extra_busy_intervals],
                 range_start=range_start,
                 range_end=range_end,
             )
-        from hushh_mcp.services.calendar_opening_selection import upcoming_opening_options
+        from hushh_mcp.services.calendar_opening_selection import choose_openings
         from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 
         return {
@@ -1383,11 +1388,14 @@ class GoogleCalendarService:
             "time_zone": availability.get("time_zone"),
             "duration_minutes": duration,
             "coverage_complete": True,
-            **upcoming_opening_options(
+            **choose_openings(
                 CalendarScheduleService._free_gaps(range_start, range_end, busy),
                 duration,
                 max_slots,
                 window_start=range_start,
+                window_end=range_end,
+                spread=spread,
+                own_busy=own_busy,
             ),
         }
 
@@ -2055,19 +2063,24 @@ class GoogleCalendarService:
         """Kept attendee records, added emails and removed emails.
 
         The owner, the organizer and booked rooms are never dropped by an
-        attendee list that simply leaves them out.
+        attendee list that simply leaves them out. ``add_attendees`` and
+        ``remove_attendees`` change only the guests they name, so someone added
+        elsewhere since the owner looked stays.
         """
         current = [
             item
             for item in event.get("attendees", [])
             if isinstance(item, dict) and str(item.get("email") or "").strip()
         ]
-        if "attendees" not in plan and "add_attendees" not in plan:
+        if not {"attendees", "add_attendees", "remove_attendees"} & plan.keys():
             return current, [], []
         requested = plan.get("attendees", [item["email"] for item in current])
+        dropped = {str(email).strip().lower() for email in plan.get("remove_attendees", [])}
         wanted = list(
             dict.fromkeys(
-                str(email).strip().lower() for email in [*requested, *plan.get("add_attendees", [])]
+                address
+                for email in [*requested, *plan.get("add_attendees", [])]
+                if (address := str(email).strip().lower()) not in dropped
             )
         )
         wanted_set = set(wanted)

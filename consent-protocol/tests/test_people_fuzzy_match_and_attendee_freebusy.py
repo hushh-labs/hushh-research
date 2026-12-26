@@ -86,6 +86,8 @@ async def test_list_my_connections_surfaces_close_match_for_typo_without_guessin
     assert len(res_single["near_matches"]) == 1
     assert res_single["near_matches"][0]["query"] == "Chrish"
     assert res_single["near_matches"][0]["suggestions"][0]["displayName"] == "Chris Park"
+    # Someone only similar is not confirmed, so One is given no address for them.
+    assert "@" not in str(res_single["near_matches"])
     assert "Did you mean Chris Park instead of Chrish?" in res_single["suggestion_message"]
 
     # Compound query: resolves Manish Sainani directly and asks Did you mean Chris Park for Chrish.
@@ -435,16 +437,17 @@ async def test_calendar_availability_checks_attendee_freebusy_and_isolates_priva
     )
 
     assert result["status"] == "ok"
-    assert result["readable_attendees"] == ["manish@hushh.ai"]
-    assert result["private_attendees"] == ["private@gmail.com"]
+    assert result["readable_attendees"] == ["m… (hushh.ai)"]
+    assert result["private_attendees"] == ["p… (gmail.com)"]
     assert "checked_attendees" not in result
     assert "unavailable_attendees" not in result
-    assert "private@gmail.com" in result["attendee_visibility_note"]
-    by_email = {item["email"]: item for item in result["attendee_availability"]}
-    assert by_email["manish@hushh.ai"]["status"] == "calendar_visible"
-    assert by_email["manish@hushh.ai"]["busy"][0]["local_start"] == "2030-12-11T10:00:00-08:00"
-    assert by_email["private@gmail.com"]["status"] == "calendar_private"
-    assert by_email["private@gmail.com"]["reason"] == "not_shared"
+    assert "p… (gmail.com)" in result["attendee_visibility_note"]
+    assert "@" not in str(result)
+    by_name = {item["name"]: item for item in result["attendee_availability"]}
+    assert by_name["m… (hushh.ai)"]["status"] == "calendar_visible"
+    assert by_name["m… (hushh.ai)"]["busy"][0]["local_start"] == "2030-12-11T10:00:00-08:00"
+    assert by_name["p… (gmail.com)"]["status"] == "calendar_private"
+    assert by_name["p… (gmail.com)"]["reason"] == "not_shared"
     assert len(requests) == 2
     assert requests[1]["json"]["items"] == [
         {"id": "manish@hushh.ai"},
@@ -527,14 +530,15 @@ async def test_calendar_free_slots_intersects_visible_attendees_and_discloses_pr
     )
 
     assert result["status"] == "ok"
-    assert result["readable_attendees"] == ["manish@hushh.ai"]
-    assert result["private_attendees"] == ["chris@gmail.com"]
+    assert result["readable_attendees"] == ["m… (hushh.ai)"]
+    assert result["private_attendees"] == ["c… (gmail.com)"]
     assert "checked_attendees" not in result
     assert "unavailable_attendees" not in result
-    assert "chris@gmail.com" in result["attendee_visibility_note"]
-    by_email = {item["email"]: item for item in result["attendee_availability"]}
-    assert by_email["manish@hushh.ai"]["status"] == "calendar_visible"
-    assert by_email["chris@gmail.com"]["status"] == "calendar_private"
+    assert "c… (gmail.com)" in result["attendee_visibility_note"]
+    assert "@" not in str(result)
+    by_name = {item["name"]: item for item in result["attendee_availability"]}
+    assert by_name["m… (hushh.ai)"]["status"] == "calendar_visible"
+    assert by_name["c… (gmail.com)"]["status"] == "calendar_private"
     # Owner is busy 17:00-18:00Z and Manish is busy 18:00-19:00Z -> first mutual opening is 19:00Z (11:00 PST)!
     assert result["openings"][0]["start_at"] == "2030-12-11T19:00:00Z"
     assert result["openings"][0]["end_at"] == "2030-12-11T19:30:00Z"
@@ -614,7 +618,7 @@ async def test_calendar_free_slots_batches_over_20_owner_calendars_with_attendee
 
     assert result["status"] == "ok"
     assert sorted(owner_freebusy_batch_sizes) == [5, 20]
-    assert result["readable_attendees"] == ["manish@hushh.ai"]
+    assert result["readable_attendees"] == ["m… (hushh.ai)"]
     assert result["private_attendees"] == []
     # Calendar #24 (17:00-18:00Z) + Manish (18:00-19:00Z) -> first mutual opening is 19:00Z.
     assert result["openings"][0]["start_at"] == "2030-12-11T19:00:00Z"
@@ -787,16 +791,17 @@ async def test_pod_data_door_passes_attendee_emails_and_computes_mutual_openings
     assert result["status"] == "ok"
     assert result["source"] == "data_door"
     assert "secret" not in result
-    assert result["readable_attendees"] == ["manish@hushh.ai"]
-    assert result["private_attendees"] == ["private@gmail.com"]
+    assert result["readable_attendees"] == ["m… (hushh.ai)"]
+    assert result["private_attendees"] == ["p… (gmail.com)"]
     assert "checked_attendees" not in result
     assert "unavailable_attendees" not in result
-    by_email = {item["email"]: item for item in result["attendee_availability"]}
-    assert by_email["manish@hushh.ai"]["status"] == "calendar_visible"
-    assert by_email["private@gmail.com"]["status"] == "calendar_private"
+    by_name = {item["name"]: item for item in result["attendee_availability"]}
+    assert by_name["m… (hushh.ai)"]["status"] == "calendar_visible"
+    assert by_name["p… (gmail.com)"]["status"] == "calendar_private"
     assert result["openings"][0]["start_at"] == "2030-12-11T19:00:00Z"
     assert result["openings"][0]["end_at"] == "2030-12-11T19:30:00Z"
-    assert "private@gmail.com" in result["attendee_visibility_note"]
+    assert "p… (gmail.com)" in result["attendee_visibility_note"]
+    assert "@" not in str(result)
 
 
 @pytest.mark.parametrize(
@@ -870,6 +875,6 @@ async def test_calendar_outage_is_not_reported_as_a_private_calendar(monkeypatch
     assert result["status"] == "ok"
     assert result["attendee_availability"][0]["reason"] == "unavailable"
     assert result["attendee_visibility_note"] == (
-        "Could not check busy times for jane@example.com because their calendar couldn't be "
+        "Could not check busy times for j… (example.com) because their calendar couldn't be "
         "checked right now."
     )

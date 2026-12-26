@@ -259,7 +259,7 @@ BACKEND_SECRET_ARGS=(
   --sync-remote-enabled "false" --developer-api-enabled "true" --remote-mcp-enabled "true"
   --cors-allowed-origins "$APP_FRONTEND_ORIGIN"
   --obs-data-stale-ratio-threshold "0.25"
-  --plaid-env "production" --plaid-client-name "Hushh Kai" --plaid-country-codes "US"
+  --plaid-env "$([[ "$TARGET_ENV" == production ]] && echo production || echo sandbox)" --plaid-client-name "Hushh Kai" --plaid-country-codes "US"
   --plaid-webhook-url "${APP_FRONTEND_ORIGIN}/api/kai/plaid/webhook"
   --plaid-redirect-path "/kai/plaid/oauth/return" --plaid-tx-history-days "730"
 )
@@ -368,13 +368,14 @@ if [[ "$DEPLOY_BACKEND" == "true" ]]; then
     SUBS="${SUBS}##_HUSHH_PROD_PHONE_TEST_CHALLENGE_SECRET_SECRET=HUSHH_PROD_PHONE_TEST_CHALLENGE_SECRET"
     SUBS="${SUBS}##_HUSHH_PROD_PHONE_TEST_ENABLED=true"
   else
-    # UAT: smaller SQLAlchemy pool, app-review overlay (deploy-uat.yml); asyncpg 4 = 3 LISTENs + 1.
+    # Non-production: smaller SQLAlchemy pool; asyncpg 4 = 3 LISTENs + 1.
     SUBS="${SUBS}##_DB_POOL_MIN_SIZE=1##_DB_POOL_MAX_SIZE=4"
     SUBS="${SUBS}##_DB_SQLALCHEMY_POOL_SIZE=2##_DB_SQLALCHEMY_MAX_OVERFLOW=0"
     SUBS="${SUBS}##_CLOUD_RUN_MIN_INSTANCES=1##_CLOUD_RUN_MAX_INSTANCES=3"
-    SUBS="${SUBS}##_APP_REVIEW_MODE=true"
-    SUBS="${SUBS}##_HUSHH_UAT_PHONE_TEST_NUMBERS_SECRET=HUSHH_UAT_PHONE_TEST_NUMBERS"
-    SUBS="${SUBS}##_HUSHH_UAT_PHONE_TEST_CODE_SECRET=HUSHH_UAT_PHONE_TEST_CODE"
+    if [[ "$TARGET_ENV" == "uat" ]]; then
+      SUBS="${SUBS}##_HUSHH_UAT_PHONE_TEST_NUMBERS_SECRET=HUSHH_UAT_PHONE_TEST_NUMBERS"
+      SUBS="${SUBS}##_HUSHH_UAT_PHONE_TEST_CODE_SECRET=HUSHH_UAT_PHONE_TEST_CODE"
+    fi
     SUBS="${SUBS}##_REVIEWER_UID_SECRET=REVIEWER_UID"
     SUBS="${SUBS}##_REVIEWER_VAULT_PASSPHRASE_SECRET=REVIEWER_VAULT_PASSPHRASE"
   fi

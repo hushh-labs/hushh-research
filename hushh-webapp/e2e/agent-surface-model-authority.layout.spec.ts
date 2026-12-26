@@ -30,6 +30,7 @@ interface Variant {
   workingSubtitle?: string;
   safeTop?: number;
   unlinked?: boolean;
+  offline?: boolean;
 }
 
 const SHIPPED = { canPickOneModel: true, centeredHeader: true };
@@ -89,6 +90,8 @@ test.beforeAll(async () => {
     oxc: { jsx: { runtime: "automatic", development: false } },
     resolve: {
       alias: [
+        // The picker uses the real link store. Keep its transport out of Firebase.
+        { find: "@/lib/services/api-service", replacement: path.join(root, "e2e/fixtures/puppy-machine-boundary.ts") },
         {
           find: /^@\/lib\/capacitor\/(native-navigation|native-presentation-regions)$/,
           replacement: path.join(root, "e2e/fixtures/files-move-boundaries.tsx"),
@@ -152,6 +155,11 @@ async function openFixture(page: Page, variant: Variant, width: number) {
     }`;
   }
 
+  if (variant.workingSubtitle) {
+    const poster = "one-presence/poster/compact/working.png";
+    await page.route("http://localhost/" + poster, route =>
+      route.fulfill({ path: path.join(process.cwd(), "public", poster), contentType: "image/png" }), { times: 1 });
+  }
   const url = "http://localhost/model-runtime-header";
   await page.route(url, route => route.fulfill({
     contentType: "text/html",
@@ -203,6 +211,29 @@ test.describe("Agent Chat: which agent is answering", () => {
 
   for (const width of [390, 1280]) {
     for (const theme of ["light", "dark"] as const) {
+      test(`working status and offline picker at ${width}px in ${theme}`, async ({ page }, info) => {
+        await openFixture(page, { ...SHIPPED, welcomeTheme: theme, workingSubtitle: "Writing…", offline: true }, width);
+        const trigger = page.getByRole("combobox");
+        const target = await trigger.boundingBox();
+        expect(target!.height).toBeGreaterThanOrEqual(44);
+        expect(target!.width).toBeLessThanOrEqual(width === 390 ? 96 : 164);
+        const label = trigger.getByText(width === 390 ? "Helium" : "Gemini Helium", { exact: true });
+        await expect(label).toBeVisible();
+        expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await expect(page.getByTestId("one-artwork")).toHaveJSProperty("complete", true);
+        expect(await page.getByTestId("one-artwork").evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+        await page.screenshot({ path: info.outputPath("working.png"), animations: "disabled" });
+        await trigger.click();
+        const row = page.getByRole("option", { name: /Puppy One/ });
+        await expect(row).toContainText("Offline");
+        await expect(row).not.toContainText(/Paired|Ready|Live/);
+        await expect(page.getByText(/Provider memory:/)).toHaveCount(0);
+        await page.screenshot({ path: info.outputPath("offline.png"), animations: "disabled" });
+        await row.click();
+        await expect(trigger).toHaveAccessibleName(/Puppy One/);
+        await expect(page.getByTestId("agent-name")).toHaveText("Puppy One");
+      });
+
       test(`cloud selection and Puppy share one control at ${width}px in ${theme}`, async ({ page }, info) => {
         const errors: string[] = [];
         page.on("pageerror", error => errors.push(error.message));
@@ -222,7 +253,7 @@ test.describe("Agent Chat: which agent is answering", () => {
         const helium = options.getByRole("option", { name: /Gemini Helium/ });
         await expect(helium).toHaveAttribute("aria-selected", "true");
         await expect(helium).toContainText("Default");
-        await expect(options.getByRole("option", { name: /Puppy One/ })).toContainText(/Ready|Paired/);
+        await expect(options.getByRole("option", { name: /Puppy One/ })).toContainText("Live");
         await page.screenshot({ path: info.outputPath("model-runtime.png"), animations: "disabled" });
         await options.getByRole("option", { name: /Gemini 4 Hydrogen/ }).click();
         await expect(picker).toHaveAccessibleName(/Gemini 4 Hydrogen/i);
@@ -348,13 +379,14 @@ test.describe("Agent Chat: which agent is answering", () => {
         header: await box(page, "agent-header"),
       };
 
-      // Keep the trigger anchored beside Profile in both modes.
-      expect(Math.abs(after.trigger.x - before.trigger.x)).toBeLessThanOrEqual(
-        0.5,
-      );
-      expect(
-        Math.abs(after.trigger.width - before.trigger.width),
-      ).toBeLessThanOrEqual(0.5);
+      // The label determines width. The edge next to Profile must stay put.
+      expect(Math.abs(after.trigger.x + after.trigger.width -
+        (before.trigger.x + before.trigger.width))).toBeLessThanOrEqual(0.5);
+      for (const { trigger } of [before, after]) {
+        expect(trigger.width).toBeGreaterThanOrEqual(44);
+        expect(trigger.width).toBeLessThanOrEqual(width < 640 ? 96 : width < 1024 ? 132 : 164);
+        expect(trigger.height).toBeGreaterThanOrEqual(44);
+      }
       expect(Math.abs(after.trigger.y - before.trigger.y)).toBeLessThanOrEqual(
         0.5,
       );
@@ -412,8 +444,8 @@ test.describe("Agent Chat: which agent is answering", () => {
   test("a single cloud choice still lets an unlinked owner reach Puppy and return", async ({ page }) => {
     await openFixture(page, { ...SINGLE_MODEL, unlinked: true }, 390);
     await page.getByRole("combobox").click();
-    const puppy = page.getByRole("option", { name: /Puppy One/ });
-    await expect(puppy).toContainText(/Pair device/i);
+    const puppy = page.getByRole("option", { name: /Connect your Puppy/ });
+    await expect(puppy).toContainText("Not paired");
     await puppy.click();
     await expect(page.getByTestId("agent-name")).toHaveText("Puppy One");
     await switchTo(page, "one");

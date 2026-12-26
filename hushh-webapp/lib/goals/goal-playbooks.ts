@@ -1,4 +1,4 @@
-import type { Goal, GoalMode, GoalStage, GoalZoneId } from "./goal-model";
+import { sameGoalTitle, type Goal, type GoalMode, type GoalStage, type GoalZoneId } from "./goal-model";
 
 export type ClientPlaybookQuestion = {
   slot: string;
@@ -140,7 +140,7 @@ export const GOAL_ZONES: readonly ClientGoalZone[] = [
         timing: "Weeks 2 to 4",
         steps: [
           { title: "Complete planned movement sessions each week", owner: "user", cadence: "weekly" },
-          { title: "Log one quick progress entry each week", owner: "user", cadence: "weekly" },
+          { title: "Review your weekly workout progress", owner: "user", cadence: "weekly" },
         ],
       },
       {
@@ -457,11 +457,10 @@ export function getGoalZone(zoneId: GoalZoneId | null | undefined): ClientGoalZo
 }
 
 export function detectDuplicateActiveGoal(title: string, goals: readonly Goal[]): Goal | null {
-  const normalized = title.trim().toLowerCase();
-  if (!normalized) return null;
+  if (!title.trim()) return null;
   for (const goal of goals) {
     if (goal.status !== "active") continue;
-    if (goal.title.trim().toLowerCase() === normalized) return goal;
+    if (sameGoalTitle(goal.title, title)) return goal;
   }
   return null;
 }
@@ -482,10 +481,10 @@ export function extractPersonalizedConstraints(
 
   let amountLabel: string | null = null;
   const currencyMatch =
-    clean.match(/(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d+)?k?)/i) ??
-    clean.match(/([\d,]+(?:\.\d+)?k?)\s*(?:rupees|rs\.?|inr)\b/i) ??
-    clean.match(/\$\s*([\d,]+(?:\.\d+)?k?)/i) ??
-    clean.match(/([\d,]+(?:\.\d+)?k?)\s*(?:dollars|usd)\b/i);
+    clean.match(/(?:₹|\brs\.?|\binr)\s*\d+(?:,\d+)*(?:\.\d+)?k?/i) ??
+    clean.match(/\d+(?:,\d+)*(?:\.\d+)?k?\s*(?:rupees|rs|inr)\b/i) ??
+    clean.match(/\$\s*\d+(?:,\d+)*(?:\.\d+)?k?/i) ??
+    clean.match(/\d+(?:,\d+)*(?:\.\d+)?k?\s*(?:dollars|usd)\b/i);
   if (currencyMatch?.[0]) {
     amountLabel = currencyMatch[0].replace(/\s+/g, " ").trim();
   }
@@ -526,8 +525,9 @@ export function personalizeGoalStages(params: {
   targetDate?: string | null;
 }): GoalStage[] {
   const combined = `${params.title} ${params.extraNotes ?? ""}`.trim();
-  const { amountLabel, suggestedTargetDate } = extractPersonalizedConstraints(combined);
-  const effectiveDate = params.targetDate || suggestedTargetDate;
+  const { amountLabel } = extractPersonalizedConstraints(combined);
+  // The caller owns the date, so one the person cleared does not come back from the title.
+  const effectiveDate = params.targetDate;
   const cloned: GoalStage[] = params.baseStages.map((stage) => ({
     ...stage,
     steps: stage.steps.map((step) => ({ ...step })),

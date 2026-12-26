@@ -241,6 +241,14 @@ describe("what the app says after One is asked to forget something", () => {
     expect(memoryRemovalForAgent("chat")).toContain(why);
   });
 
+  it("explains when the private agent cannot accept the memory format", async () => {
+    await say("Forget my favourite flower", () => { throw new Error("POD_MEMORY_FORMAT_UNSUPPORTED"); });
+    await vi.waitFor(() => expect(heard()).toEqual([failed(
+      "Your private agent needs an update to save this memory format.",
+      "I'll try again later, or you can remove it yourself in Memory.",
+    )]));
+  });
+
   it("says the memory could not be saved, then that a later try worked", async () => {
     mocks.replace.mockImplementationOnce(async () => ({ success: false }));
     await say("Forget my favourite flower", forget);

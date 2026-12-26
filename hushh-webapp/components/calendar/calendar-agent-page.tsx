@@ -763,6 +763,7 @@ export function CalendarAgentPage({
       <CalendarConnectedWorkspace userId={userId} status={status} busy={busy}
         onConnect={(access, includeCalendarList) => { void connect(access, includeCalendarList); }}
         onAddAccount={() => { void connect("manage", true, true); }}
+        ownerName={user.displayName}
         onReconnectAccount={(accountId) => {
           if (accountId === "default") void connect("manage", true);
           else void connect("manage", true, true, accountId);

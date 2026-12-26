@@ -34,6 +34,10 @@ export function isHumanReviewerAuthenticationRequest(rawUrl, method) {
   if (method !== "POST") return false;
   let url;
   try { url = new URL(rawUrl); } catch { return false; }
+  // The provider popup asks Firebase for the provider's address before anyone can sign in.
+  if (url.origin === "https://www.googleapis.com") {
+    return url.pathname === "/identitytoolkit/v3/relyingparty/createAuthUri";
+  }
   if (url.origin === "https://identitytoolkit.googleapis.com") {
     return ["/v1/accounts:signInWithIdp", "/v1/accounts:lookup"].includes(url.pathname);
   }

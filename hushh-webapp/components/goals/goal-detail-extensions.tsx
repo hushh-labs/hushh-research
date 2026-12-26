@@ -5,10 +5,19 @@ import { HelperText, SectionLabel } from "@/components/app-ui/typography";
 import {
   deriveGoalTruth,
   type Goal,
-  type GoalEntryKind,
 } from "@/lib/goals/goal-model";
 import { getGoalZone } from "@/lib/goals/goal-playbooks";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
+
+const ENTRY_DATE_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+function formatEntryDate(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return iso.slice(0, 10);
+  }
+  return ENTRY_DATE_FORMAT.format(parsed);
+}
 
 export function GoalDetailExtensions({
   goal,
@@ -16,14 +25,13 @@ export function GoalDetailExtensions({
 }: {
   goal: Goal;
   tasksById: ReadonlyMap<string, TodoItem>;
-  saving?: boolean;
-  onLogEntry?: (entry: { kind: GoalEntryKind; note: string; value?: number; unit?: string }) => Promise<boolean>;
 }) {
   const truth = deriveGoalTruth(goal, tasksById);
   const zone = getGoalZone(goal.zoneId);
+  const entries = goal.entries ?? [];
 
   return (
-    <div className="space-y-4">
+    <div data-one-type-scale="16-14-12" className="space-y-4">
       {truth.isOverdue ? (
         <SurfaceCard className="border-amber-500/40 bg-amber-500/5 p-4">
           <p role="note" className="text-sm font-medium text-amber-700 dark:text-amber-300">
@@ -68,6 +76,33 @@ export function GoalDetailExtensions({
               </SurfaceCard>
             ))}
           </div>
+        </section>
+      ) : null}
+
+      {entries.length > 0 ? (
+        <section aria-label="Earlier entries" className="space-y-2">
+          <SectionLabel as="h3" compact>{`Entries · ${entries.length}`}</SectionLabel>
+          <SurfaceCard className="p-4">
+            <ul className="divide-y divide-border/60">
+              {[...entries].reverse().map((entry) => (
+                <li key={entry.id} className="py-2 first:pt-0 last:pb-0">
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span className="capitalize">{entry.kind}</span>
+                    <time dateTime={entry.at}>{formatEntryDate(entry.at)}</time>
+                  </div>
+                  <p className="mt-0.5 text-sm text-foreground">
+                    {entry.value !== undefined ? (
+                      <strong className="mr-1.5">
+                        {entry.value}
+                        {entry.unit ? ` ${entry.unit}` : ""}
+                      </strong>
+                    ) : null}
+                    {entry.note}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </SurfaceCard>
         </section>
       ) : null}
     </div>

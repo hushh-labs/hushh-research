@@ -30,6 +30,24 @@ type SourceMessage = ActionTurnMessage & {
   calendarMeeting?: unknown; receiptPrivate?: unknown;
 };
 
+function identifySource(message: SourceMessage, occurrences: Map<string, number>) {
+  if (message.id === "agent-greeting" || message.ephemeral || message.status === "streaming" || message.status === "error") return null;
+  const attached = (message.attachments ?? []).map(attachment => attachment.text);
+  const content = [message.text, ...attached].filter(Boolean).join("\n\n");
+  const baseIdentity = `${message.role}\n${content}`;
+  const occurrence = (occurrences.get(baseIdentity) ?? 0) + 1;
+  occurrences.set(baseIdentity, occurrence);
+  return { attached, content, occurrence };
+}
+
+async function sourceId(role: string, identity: string, occurrence: number) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(occurrence === 1 ? `${role}\n${identity}` : `${role}\n#${occurrence}\n${identity}`),
+  );
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** Quiet owner-scoped maintenance; never joined to the main answer promise. */
 export function useChatMemory(input: {
   userId: string | null | undefined; vaultKey: string | null; vaultEpoch: number;
@@ -104,6 +122,24 @@ export function useChatMemory(input: {
       const instance = runtimeRef.current;
       await instance?.withdrawConversation(targetConversationId);
     },
+    withdrawMessages: async (targetConversationId: string, messageIds: readonly string[], before: readonly SourceMessage[]) => {
+      const instance = runtimeRef.current;
+      await registration.current;
+      // Use the pre-delete snapshot, including restored rows, without registering history again.
+      const targets = new Set(messageIds);
+      const occurrences = new Map<string, number>();
+      const deleted = await Promise.all(before.flatMap(message => {
+        const source = identifySource(message, occurrences);
+        return source && targets.has(message.id) ? [sourceId(message.role, source.content, source.occurrence)] : [];
+      }));
+      if (instance !== runtimeRef.current) return;
+      const left = waiting.current;
+      if (left?.conversationId === targetConversationId) {
+        const messages = left.messages.filter(message => !deleted.includes(message.id));
+        waiting.current = messages.length ? { ...left, messages } : null;
+      }
+      await instance?.withdrawSources(targetConversationId, deleted);
+    },
     peekPendingMessages: (excludeConversationId?: string) =>
       runtimeRef.current?.peekPendingMessages(excludeConversationId) ?? [],
     recordUsage: (usage: { requestId: string; inputTokens: number }) => runtimeRef.current?.recordUsage(usage) ?? Promise.resolve(),
@@ -121,12 +157,9 @@ export function useChatMemory(input: {
     const messages: Array<ChatMemoryMessage & { occurrence: number; identity: string; waits: boolean }> = [];
     const treatments = memoryTreatments(sourceMessages, { statesLastingFact, asksForSomething });
     for (const message of sourceMessages) {
-      if (message.id === "agent-greeting" || message.ephemeral || message.status === "streaming" || message.status === "error") continue;
-      const attached = (message.attachments ?? []).map(attachment => attachment.text);
-      const content = [message.text, ...attached].filter(Boolean).join("\n\n");
-      const baseIdentity = `${message.role}\n${content}`;
-      const occurrence = (occurrences.get(baseIdentity) ?? 0) + 1;
-      occurrences.set(baseIdentity, occurrence);
+      const source = identifySource(message, occurrences);
+      if (!source) continue;
+      const { attached, content, occurrence } = source;
       // Historical transcript loads must never replay old turns or resurrect deleted facts.
       if (message.restoredFromHistory) continue;
       const treatment = treatments.get(message.id) ?? "keep";
@@ -164,11 +197,8 @@ export function useChatMemory(input: {
     // identity survives closing-snapshot id updates without collapsing repeated
     // short confirmations ("Yes", "Save it") in the same conversation.
     const registered = Promise.all(messages.map(async ({ occurrence, identity, ...message }) => {
-      const digest = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(occurrence === 1 ? `${message.role}\n${identity}` : `${message.role}\n#${occurrence}\n${identity}`),
-      );
-      return { ...message, id: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("") };
+      const id = await sourceId(message.role, identity, occurrence);
+      return { ...message, id };
     })).then(async identified => {
       if (cancelled) return null;
       const held = identified.filter(message => message.waits).map(({ waits: _waits, ...message }) => message);

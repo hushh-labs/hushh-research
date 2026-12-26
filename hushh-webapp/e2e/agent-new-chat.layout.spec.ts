@@ -176,7 +176,7 @@ for (const width of [375, 1440]) {
       if (url.pathname === "/api/one/personal-agent/status") return json({ hostingMode: "shared" });
       if (url.pathname.startsWith("/api/one/agent-chat/conversations/")) {
         return json({ conversations: savedTurn ? [{
-          id: threadId, title: "Typing proof", updated_at: new Date().toISOString(),
+          id: threadId, title: "Typing proof", is_main_chat: false, status: "active", message_count: 2, updated_at: new Date().toISOString(),
         }] : [] });
       }
       if (url.pathname === `/api/one/agent-chat/history/${threadId}` && savedTurn) {
@@ -276,7 +276,7 @@ for (const width of [375, 1440]) {
       );
       await expect(transcript.getByText(firstToken, { exact: true })).toBeVisible();
       await expect(indicator).toHaveCount(0);
-      await expect(subtitle).toHaveText("Writing…");
+      await expect(subtitle).toHaveText(name === "finance" ? "Writing finance review…" : "Writing…");
       await expect(pendingRow.locator("[data-agent-streaming-cursor]")).toHaveCount(1);
       await expect(subtitle.locator(":scope > span")).toHaveCSS("opacity", "1");
       expect(Math.abs((await pendingRow.boundingBox())!.y - pendingY)).toBeLessThanOrEqual(2);
@@ -355,8 +355,10 @@ for (const width of [375, 1440]) {
         return route.fulfill({ json: { stopped: true, returned: [] } });
       });
       await openChat();
-      // Reopening One returns to the last chat, so its saved answer is already
-      // here. Wait for it, then count only the reply this scenario adds.
+      // Fresh entry opens Main. Explicitly select the saved secondary chat
+      // before replacing its next reply, just as after the reload above.
+      await page.getByRole("button", { name: "Open chat history", exact: true }).click();
+      await page.getByRole("button", { name: /^Typing proof\b/ }).click();
       await expect(transcript.getByText(savedTurn!.answer, { exact: true })).toBeVisible();
       const replies = transcript.locator('[data-message-role="assistant"]');
       await expect(replies).toHaveCount(1);
@@ -388,7 +390,18 @@ for (const width of [375, 1440]) {
       await expect(replies).toHaveCount(2);
       await expect(subtitle).toHaveText("Ready");
       await expect(transcript.getByText(/Stopped|Try again/i)).toHaveCount(0);
-      await expect(transcript.getByRole("button", { name: "Regenerate response" })).toHaveCount(1);
+      if (await page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine) and (min-width: 640px)").matches)) {
+        // The pointer layout exposes regeneration in the reply block's menu.
+        const latest = replies.last();
+        await latest.getByText("Short outline.", { exact: true }).hover();
+        await latest.getByRole("button", { name: /^More actions for / }).click();
+        const regenerate = page.getByRole("button", { name: "Regenerate", exact: true });
+        await expect(regenerate).toHaveCount(1);
+        await expect(regenerate).toBeEnabled();
+        await page.keyboard.press("Escape");
+      } else {
+        await expect(transcript.getByRole("button", { name: "Regenerate response" })).toHaveCount(1);
+      }
       expect(stops).toBe(1);
       if (queue) await page.evaluate(() => localStorage.removeItem("CapacitorStorage.hushh_settings"));
       await page.unroute(path);
@@ -728,6 +741,103 @@ async function openNativeChat(page: Page, respond: (message: string) => string |
 }
 
 for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const) {
+  test(`One keeps the right rail anchored while composing at ${width}px ${theme}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ colorScheme: theme });
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== "http://localhost") return route.abort();
+      if (url.pathname === "/new-chat-fixture") return route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<!doctype html><html class="${theme}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script></html>`,
+      });
+      if (url.pathname.includes("/conversations/")) return route.fulfill({ json: { conversations: [
+        { id: "pinned-main", title: "One", status: "active", is_main_chat: true,
+          message_count: 1, updated_at: new Date().toISOString() },
+      ] } });
+      if (url.pathname.endsWith("/history/pinned-main")) return route.fulfill({ json: {
+        conversation_id: "pinned-main", messages: [
+          { id: "earlier", role: "assistant", status: "complete", conversation_id: "pinned-main", content: "What would you like to work on next?" },
+        ],
+      } });
+      return route.fulfill({ json: {} });
+    });
+    await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1&feedback=1&switch=1");
+    await expect(page.getByText("What would you like to work on next?", { exact: true })).toBeVisible();
+    const field = page.getByPlaceholder("Ask One anything...", { exact: true });
+    const card = page.locator("[data-one-editor]");
+    const mic = card.locator('[data-agent-composer-action="mic"]');
+    const send = card.locator('[data-agent-composer-action="send"]');
+    const add = card.getByTestId("agent-chat-attach-trigger");
+    const notice = page.getByTestId("model-switch-notice");
+    const picker = page.getByTestId("agent-chat-model-picker");
+    const settle = async () => {
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await card.evaluate(node => Promise.all((node.parentElement?.closest('[data-agent-dock-surface="text"]') ?? node)
+        .getAnimations().map(animation => animation.finished.catch(() => {}))).then(() => undefined));
+    };
+    await expect(field).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await settle();
+    await expect(notice).toHaveCount(0);
+    await expect(mic).toBeVisible();
+    if (width < 640) await expect(send).toBeHidden();
+    else await expect(send).toBeVisible();
+    const idle = (await card.boundingBox())!;
+    expect(idle.height).toBeLessThan(width < 640 ? 65 : 120);
+    const primary = (await (width < 640 ? mic : send).boundingBox())!;
+    await page.screenshot({ path: info.outputPath("idle.png"), animations: "disabled" });
+    await field.focus();
+    await settle();
+    await expect(send).toBeVisible();
+    await expect(send).toBeDisabled();
+    const blank = (await field.boundingBox())!;
+    expect(blank.width).toBeGreaterThan(idle.width - 32);
+    expect(blank.height).toBeGreaterThanOrEqual(44);
+    const rail = async () => Promise.all([add, mic, send].map(async control => (await control.boundingBox())!));
+    const positions = await rail();
+    expect(positions[0].x).toBeGreaterThan(idle.x + idle.width / 2);
+    expect(positions[1].x).toBeGreaterThan(positions[0].x);
+    expect(positions[2].x).toBeCloseTo(primary.x, 0);
+    expect(positions[2].y).toBeGreaterThanOrEqual(blank.y + blank.height - 1);
+    await page.screenshot({ path: info.outputPath("focused.png"), animations: "disabled" });
+    await field.fill("Organize my notes.\nStart with today’s priorities.");
+    await expect(send).toBeEnabled();
+    await settle();
+    expect((await field.boundingBox())!.height).toBeGreaterThan(blank.height);
+    for (const [index, rect] of (await rail()).entries()) {
+      expect(rect.x).toBeCloseTo(positions[index].x, 0);
+      expect(rect.y).toBeCloseTo(positions[index].y, 0);
+    }
+    await field.blur();
+    await expect(send).toBeVisible();
+    await picker.click();
+    const hydrogen = page.getByRole("option", { name: /Gemini 4 Hydrogen/ });
+    await expect(hydrogen).toBeEnabled();
+    await page.screenshot({ path: info.outputPath("hydrogen.png"), animations: "disabled" });
+    await hydrogen.click();
+    await expect(notice).toHaveAttribute("title", "Switched to Gemini 4 Hydrogen · Thread context continues on a fresh model cache");
+    await expect(notice.getByText(width < 640
+      ? "Gemini 4 Hydrogen · Same thread, fresh cache"
+      : "Switched to Gemini 4 Hydrogen · Thread context continues on a fresh model cache", { exact: true })).toBeVisible();
+    expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect((await notice.boundingBox())!.y).toBeGreaterThan(420);
+    await expect(notice).toHaveCSS("font-size", "12px");
+    await expect(field).toHaveValue("Organize my notes.\nStart with today’s priorities.");
+    await page.screenshot({ path: info.outputPath("switched.png"), animations: "disabled" });
+    await field.fill("line\n".repeat(20));
+    await settle();
+    expect((await field.boundingBox())!.height).toBeLessThanOrEqual(220);
+    expect(await field.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    await field.fill("");
+    await field.blur();
+    await settle();
+    expect((await card.boundingBox())!.height).toBeCloseTo(idle.height, 0);
+    expect(errors).toEqual([]);
+  });
+
   test(`signed-in chat suggestion and mic feedback at ${width}px ${theme}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
     await page.emulateMedia({ colorScheme: theme });

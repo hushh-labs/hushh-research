@@ -12,7 +12,7 @@ from google.adk.events import Event, EventActions
 from google.genai import types
 
 from hushh_mcp.one_adk import external_read_boundary as erb
-from hushh_mcp.one_adk import turn_completion
+from hushh_mcp.one_adk import turn_completion, unfinished_turn
 from hushh_mcp.one_adk.file_offer import FILE_OFFER_TOOL_NAME, offer_file_download
 from hushh_mcp.one_adk.follow_up_suggestions import FOLLOW_UP_TOOL_NAME, suggest_follow_ups
 from hushh_mcp.one_adk.history_projection import project_conversation_history
@@ -94,10 +94,19 @@ async def test_next_steps_and_a_file_can_close_the_same_answer() -> None:
 
 
 @pytest.mark.asyncio
-async def test_there_is_no_file_without_rows_or_outside_typed_chat() -> None:
-    prose = _context(_reply("I can put that in a file.", _call(FILE_OFFER_TOOL_NAME)))
-    assert (await offer_file_download(prose))["status"] == "ignored"
-    assert prose.actions.skip_summarization is None
+async def test_a_file_asked_for_first_waits_for_the_answer_and_never_shows_in_voice() -> None:
+    reply = _reply("", _call("list_tasks"), _call(FILE_OFFER_TOOL_NAME))
+    early = _context(reply)
+    ready = await offer_file_download(early)
+    assert ready["status"] == "ready" and early.actions.skip_summarization is None
+    result = _results((FILE_OFFER_TOOL_NAME, ready))
+    result.actions.skip_summarization = None
+    # The turn is not over: its answer is still to come, and the buttons belong to that.
+    assert turn_completion.successful_answer_completion(result, [ASKED, reply, result]) is False
+    assert unfinished_turn._is_completed_skip_summarization_event(result) is False
+    assert b'{"status": "shown"}' in encode_native_chat_output(result).replace(b'":"', b'": "')
+    [_, answer] = _project(ASKED, reply, result, _reply(TABLE))
+    assert answer["metadata"]["fileOffered"] is True
     voice = _context(_reply(LIST, _call(FILE_OFFER_TOOL_NAME)), surface="voice")
     assert (await offer_file_download(voice))["status"] == "unavailable"
 

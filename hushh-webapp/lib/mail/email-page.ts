@@ -35,12 +35,20 @@ export function remote(address: string | null | undefined): string | null {
 
 /** A picture nobody can see only tells the sender that the email was opened. */
 export function isTracker(image: Element): boolean {
-  const small = (value: string | null) => value !== null && /^\s*[01](px)?\s*$/.test(value);
-  const style = image.getAttribute("style") ?? "";
+  const { style } = image as HTMLElement;
+  const dot = (value: string | null) => /^\s*[01](px)?\s*$/i.test(value ?? "");
+  // As in a browser, the sender's style wins over the attribute.
+  const side = (name: string) => {
+    const styled = style.getPropertyValue(name);
+    return styled && styled !== "auto" ? styled : image.getAttribute(name);
+  };
+  const [width, height] = [side("width"), side("height")];
+  const grows = ["min-width", "min-height"].some((name) => /[1-9]/.test(style.getPropertyValue(name)) && !dot(style.getPropertyValue(name)));
   return (
-    (small(image.getAttribute("width")) && small(image.getAttribute("height"))) ||
-    /display\s*:\s*none|visibility\s*:\s*hidden/i.test(style) ||
-    (/(^|[;\s])width\s*:\s*[01](px)?\s*(;|!|$)/i.test(style) && /(^|[;\s])height\s*:\s*[01](px)?\s*(;|!|$)/i.test(style))
+    (dot(width) && dot(height)) ||
+    // With one side named, a picture keeps its own shape: a dot. A box with a backdrop does not.
+    (image.matches("img") && !grows && ((dot(width) && !height) || (dot(height) && !width))) ||
+    style.display === "none" || style.visibility === "hidden" || (style.opacity !== "" && Number.parseFloat(style.opacity) === 0)
   );
 }
 

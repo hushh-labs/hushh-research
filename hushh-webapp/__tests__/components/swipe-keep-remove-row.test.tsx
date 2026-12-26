@@ -56,6 +56,20 @@ describe("SwipeKeepRemoveRow", () => {
     expect(onKeep).not.toHaveBeenCalled();
   });
 
+  it("asks first when a swipe removal cannot be undone, by finger and by trackpad", () => {
+    const { row, onRemove } = mount({ confirmOnSwipe: true, confirmAction: "Cancel meeting" });
+    pointer(row, "pointerdown", 8, 200, 60);
+    pointer(row, "pointermove", 8, 100, 63);
+    pointer(row, "pointerup", 8, 100, 63);
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Cancel meeting" })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.wheel(row.closest("li")!, { deltaX: 200, deltaY: 0 });
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Cancel meeting" })).toBeTruthy();
+  });
+
   it("keeps after a right swipe: nothing is removed and the row slides back as it was", () => {
     const { row, onOpen, onRemove, onKeep } = mount();
     pointer(row, "pointerdown", 2, 100, 60);

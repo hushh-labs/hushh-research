@@ -542,15 +542,24 @@ class PersonalGmailInformationRequestService:
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
-                SELECT monitoring_enabled, monitoring_enabled_at, last_scan_completed_at, updated_at
-                FROM gmail_personal_information_request_preferences
-                WHERE user_id = $1
+                SELECT p.monitoring_enabled, p.monitoring_enabled_at,
+                       p.last_scan_completed_at, p.updated_at,
+                       NOT p.monitoring_enabled AND EXISTS (
+                         SELECT 1 FROM gmail_personal_information_requests w
+                         WHERE w.user_id = p.user_id AND w.monitor_retired
+                       ) AS needs_restart
+                FROM gmail_personal_information_request_preferences p
+                WHERE p.user_id = $1
                 """,
                 user_id,
             )
         return {
             "user_id": user_id,
             "monitoring_enabled": bool(row and row["monitoring_enabled"]),
+            # Retired requests mean a grant reset turned monitoring off. When the
+            # owner turns it off, their requests are deleted, so none remain.
+            # Someone who never had a request has no such record and gets False.
+            "needs_restart": bool(row and row["needs_restart"]),
             "retention": "metadata_only",
             "disclosure": (
                 "When enabled, Hushh checks the newest 30 Inbox messages once, then checks "

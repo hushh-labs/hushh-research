@@ -132,6 +132,29 @@ for (const width of [320, 390, 768, 1280]) {
 
 }
 
+for (const width of [390, 1280]) {
+  test(`Offline Puppy opens saved messages without a writable composer at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("about:blank#main?offline=1&from=one");
+    await page.setContent(`<!doctype html><html><head><style>${css}</style></head><body><div id="root"></div></body></html>`);
+    await page.addScriptTag({ content: script });
+    const trigger = page.getByTestId("agent-chat-model-picker");
+    await trigger.click();
+    const puppy = page.getByRole("option", { name: /Puppy One/ });
+    await expect(puppy).toContainText("Offline");
+    await puppy.click();
+    await expect(trigger).toHaveAccessibleName(/Puppy One/);
+    await expect(page.getByText("Hey there! What can I help you with?")).toBeVisible();
+    const field = page.getByPlaceholder("Puppy One is offline — viewing saved chats");
+    await expect(field).toBeVisible();
+    await expect(field).toBeDisabled();
+    await awaitProductFont(page);
+    expect(await field.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true);
+    await expect(page.getByRole("button", { name: "Send to Puppy One" })).toBeDisabled();
+    await page.screenshot({ path: info.outputPath("offline-history.png"), animations: "disabled" });
+  });
+}
+
 for (const [width, height, variant, top] of [
   [1390, 667, "main", 188], [768, 844, "main", 188], [640, 844, "main", 148],
   [390, 844, "main", 148], [320, 667, "main", 148], [390, 844, "compact", 76],
@@ -156,8 +179,21 @@ for (const [width, height, variant, top] of [
     expect(await transcript.evaluate(node => parseFloat(getComputedStyle(node).paddingTop))).toBe(top);
     expect(user.y).toBeCloseTo(top + (width >= 768 ? 12 : 8), 0);
     expect(user.y).toBeGreaterThan(identity.y + identity.height);
-    expect(Math.abs(reply.x * 2 + reply.width - width)).toBeLessThanOrEqual(1);
-    expect(Math.abs(user.x + user.width - reply.x - reply.width)).toBeLessThanOrEqual(1);
+    // The transcript column is centered. Replies start at its left edge and
+    // stop at the shared 68ch reading measure on wide screens.
+    const column = (await transcript.locator(".agent-chat-transcript-column").boundingBox())!;
+    expect(Math.abs(column.x * 2 + column.width - width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(user.x + user.width - column.x - column.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(reply.x - column.x)).toBeLessThanOrEqual(1);
+    const measure = await transcript.locator('[data-one-chat-bubble="assistant"]').evaluate(node => {
+      const ruler = document.createElement("div");
+      ruler.style.cssText = "position:absolute;visibility:hidden;width:68ch";
+      node.parentElement!.append(ruler);
+      const pixels = ruler.getBoundingClientRect().width;
+      ruler.remove();
+      return pixels;
+    });
+    expect(Math.abs(reply.width - Math.min(column.width, measure))).toBeLessThanOrEqual(1);
     expect(await transcript.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
     const actions = page.locator('[data-agent-chat-header-region="actions"]');
     const trigger = actions.getByTestId("agent-chat-model-picker");
@@ -173,12 +209,11 @@ for (const [width, height, variant, top] of [
 
     await trigger.click();
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
-    const picker = page.locator("[data-puppy-inline-picker]").getByTestId("puppy-header-chip");
-    await expect(picker).toBeEnabled();
-    await expect(picker).toBeInViewport({ ratio: 1 });
-    await expect(picker).toHaveCSS("height", "44px");
+    const row = page.getByRole("option", { name: "google/gemma-4-12b" });
+    await expect(row).toBeEnabled();
+    await expect(row).toBeInViewport({ ratio: 1 });
+    await expect(row).toHaveCSS("min-height", "44px");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await picker.click();
     await page.getByRole("button", { name: "This machine", exact: true }).click();
     await expect(page.getByRole("heading", { name: "This machine", exact: true })).toBeVisible();
     expect(errors).toEqual([]);
@@ -196,3 +231,77 @@ test("unlinked Puppy pairing offers a direct return to One", async ({ page }) =>
   await expect(page.getByText("Cloud chat restored")).toBeVisible();
   await expect(pairing).toHaveCount(0);
 });
+
+for (const [width, scheme] of [[320, "light"], [390, "light"], [390, "dark"], [1280, "light"], [1280, "dark"]] as const) {
+ for (const more of [1, 4]) {
+  test(`one menu lists cloud and ${more + 1} local models and picks from One at ${width}px ${scheme}`, async ({ browser }, info) => {
+    const touch = width < 640;
+    const context = await browser.newContext({ hasTouch: touch, viewport: { width, height: 844 } });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    await page.goto(`about:blank#main?more=${more}&from=one`);
+    await page.setContent(`<!doctype html><html class="${scheme}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`);
+    await page.addScriptTag({ content: script });
+    await awaitProductFont(page);
+    const trigger = page.getByTestId("agent-chat-model-picker");
+    await expect(trigger).toHaveAccessibleName(/Gemini Helium/);
+    await trigger.click();
+    const panel = page.locator(touch ? '[data-slot="sheet-content"]' : '[data-slot="popover-content"]').filter({ has: page.getByRole("listbox") });
+    const options = panel.getByRole("option");
+    await expect(options).toHaveCount(3 + more);
+    // Measure the settled menu, not a frame of its opening movement.
+    await panel.evaluate(async (node) => { await Promise.all(node.getAnimations().map((animation) => animation.finished)); });
+    const search = page.getByRole("searchbox", { name: "Search models" });
+    await expect(search).toHaveCount(more === 4 ? 1 : 0);
+    // A mouse types at once; a finger must not raise the keyboard uninvited.
+    if (more === 4) {
+      if (touch) await expect(search).not.toBeFocused();
+      else await expect(search).toBeFocused();
+    }
+    const geometry = await panel.evaluate((node) => {
+      const frame = node.getBoundingClientRect();
+      return { frame: { left: frame.left, right: frame.right, top: frame.top, bottom: frame.bottom, radius: parseFloat(getComputedStyle(node).borderTopLeftRadius) },
+        rows: [...node.querySelectorAll('[role="option"]')].map(row => { const box = row.getBoundingClientRect();
+          return { left: box.left - frame.left, right: frame.right - box.right, height: box.height, radius: parseFloat(getComputedStyle(row).borderTopLeftRadius) }; }) };
+    });
+    for (const row of geometry.rows) {
+      expect(row.height).toBeGreaterThanOrEqual(44);
+      expect(Math.abs(row.left - geometry.rows[0].left)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(row.left - row.right)).toBeLessThanOrEqual(1);
+      if (!touch) expect(Math.abs(row.radius - Math.max(6, geometry.frame.radius - row.left))).toBeLessThanOrEqual(1);
+    }
+    expect(geometry.frame.left).toBeGreaterThanOrEqual(0);
+    expect(geometry.frame.right).toBeLessThanOrEqual(width);
+    expect(geometry.frame.bottom).toBeLessThanOrEqual(844);
+    await expect(page.locator("select")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`one-menu-${more + 1}-${width}-${scheme}.png`), animations: "disabled" });
+    const target = `qwen/qwen4-local-${more === 4 ? 3 : 1}`;
+    if (more === 4) {
+      if (touch) await search.tap();
+      await search.fill("local-3");
+      await expect(options).toHaveCount(1);
+      await search.press("Enter");
+    } else await options.filter({ hasText: target }).click();
+    const confirmation = page.getByRole("heading", { name: `Use ${target}?` });
+    await expect(confirmation).toBeVisible();
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    // The window must outlast the menu's own closing focus.
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: info.outputPath(`confirm-${width}-${scheme}.png`), animations: "disabled" });
+    await page.getByRole("button", { name: "Use this model" }).click();
+    await expect(confirmation).toHaveCount(0);
+    await expect(trigger).toHaveAccessibleName(/Puppy One/);
+    await trigger.click();
+    await expect(page.getByRole("option", { name: target })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("option", { selected: true })).toHaveCount(1);
+    // Back to a cloud model in one tap.
+    await page.getByRole("option", { name: /Gemini Helium/ }).click();
+    await expect(trigger).toHaveAccessibleName(/Gemini Helium/);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+ }
+}

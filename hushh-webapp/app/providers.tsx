@@ -96,6 +96,7 @@ import { AgentDockProvider } from "@/components/agent/agent-dock";
 import { AmbientChromeController } from "@/components/app-ui/ambient-chrome-mask";
 import { resolveRiaRouteTabSet } from "@/lib/navigation/top-shell-tabs";
 import { Toaster } from "@/components/ui/sonner";
+import { CalendarReminderHost } from "@/components/calendar/calendar-reminder-host";
 import { StatusBarManager } from "@/components/status-bar-manager";
 import { KeyboardInsetManager } from "@/components/keyboard-inset-manager";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -263,6 +264,7 @@ const AppDomainProviders = memo(function AppDomainProviders({
               <AccountLifecycleStepBridge />
               <NativePrivateGoogleConnectorHandoff />
               <LiveActivityBridge />
+              <CalendarReminderHost />
             </AgentRuntimeStateProvider>
           </OneLocationInteractionSurfaceProvider>
           </PrivateMailSessionProvider>
@@ -570,6 +572,13 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     normalizedShellPathname === ROUTES.AGENT ||
     normalizedShellPathname.startsWith(`${ROUTES.AGENT}/`);
   const isOneHomeSurfaceRoute = normalizedShellPathname === ROUTES.ONE_HOME;
+  const isConsentSurfaceRoute =
+    normalizedShellPathname === ROUTES.CONSENTS ||
+    normalizedShellPathname.startsWith(`${ROUTES.CONSENTS}/`) ||
+    normalizedShellPathname === "/one/consents" ||
+    normalizedShellPathname.startsWith("/one/consents/") ||
+    normalizedShellPathname === ROUTES.LEGACY_CONSENTS ||
+    normalizedShellPathname.startsWith(`${ROUTES.LEGACY_CONSENTS}/`);
   const isConnectSurfaceRoute =
     normalizedShellPathname === ROUTES.CONNECT ||
     normalizedShellPathname.startsWith(`${ROUTES.CONNECT}/`) ||
@@ -581,17 +590,17 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     normalizedShellPathname === "/profile" ||
     normalizedShellPathname.startsWith("/profile/");
   const focusedLocationMap = isFocusedLocationMapRoute(normalizedShellPathname);
-  // Allow the value-first pre-permission dialog on `/` (canonical post-login chat route)
-  // while keeping active typing uninterrupted inside OneAppNotificationBanner.
   const showNotificationPermissionDialog =
     isAuthenticated &&
     !authLoading &&
     !sessionVerificationRequired &&
     !hidesPersistentChrome &&
+    !isCanonicalChatRoute &&
     !shouldLockFullscreenRoot &&
     !chromeState.useOnboardingChrome &&
     !isPublicRoute(normalizedShellPathname) &&
     !isOneSetupSurfaceRoute(normalizedShellPathname) &&
+    !isConsentSurfaceRoute &&
     !isProfileSurfaceRoute &&
     !focusedLocationMap &&
     !focusedLocationChromeFlow &&
@@ -605,6 +614,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     !shouldLockFullscreenRoot &&
     !isChatSurfaceRoute &&
     !isOneHomeSurfaceRoute &&
+    !isConsentSurfaceRoute &&
     !isConnectSurfaceRoute &&
     !chromeState.useOnboardingChrome &&
     !isPublicRoute(normalizedShellPathname) &&

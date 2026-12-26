@@ -1,25 +1,12 @@
 "use client";
 
-import { Capacitor } from "@capacitor/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SettingsRow } from "@/components/app-ui/settings-ui";
-import { useConsentNotificationState } from "@/components/consent/notification-provider";
+import { useFeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { IosPwaPushInstallSheet } from "@/components/feed/ios-pwa-push-install-sheet";
 import { PROFILE_ICONS } from "@/components/icons/profile-icons";
-import {
-  Combobox,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxList,
-} from "@/components/ui/combobox";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/hooks/use-auth";
-import {
-  buildTimeZoneOptions,
-  detectLocalIanaTimeZone,
-} from "@/lib/services/lifecycle-email-preference-service";
 import {
   PushNotificationPreferenceService,
   type PushNotificationPreference,
@@ -28,46 +15,18 @@ import {
 import { Button } from "@hushh/morphy/ui/button";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 
-const DEFAULT_LOCAL_PREF: PushNotificationPreference = {
-  messagesAndRequestsEnabled: true,
-  agentActivityEnabled: true,
-  dailyBriefEnabled: false,
-  nudgesAndUnfinishedWorkEnabled: false,
-  proactiveOptInAt: null,
-  quietHoursEnabled: true,
-  quietHoursStart: 22,
-  quietHoursEnd: 8,
-  timeZone: detectLocalIanaTimeZone() ?? "America/Los_Angeles",
-  timeZoneSource: "auto_detected",
-  mutedSubagents: [],
-  revision: 0,
-  registeredDeviceCount: 0,
-  registeredPlatforms: [],
-  dailySlotLimit: 6,
-  collapseTrayEnabled: true,
-};
-
-function formatPlatformList(platforms: string[]): string {
-  if (!platforms.length) return "this device";
-  const labels = platforms.map((p) => {
-    if (p === "ios") return "iOS";
-    if (p === "android") return "Android";
-    if (p === "web") return "Web";
-    return p;
-  });
-  return labels.join(", ");
-}
-
 export function PushNotificationPreferencePanel() {
   const { userId } = useAuth();
-  const { deliveryMode, retryPushRegistration, isRetryingPushRegistration } =
-    useConsentNotificationState();
+  return userId ? <OwnerPushPreferences key={userId} userId={userId} /> : null;
+}
+
+function OwnerPushPreferences({ userId }: { userId: string }) {
+  const pushPrompt = useFeedPushPrompt("settings");
   const [pref, setPref] = useState<PushNotificationPreference | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [tzQuery, setTzQuery] = useState("");
   const mountedRef = useRef(true);
-  const prefRef = useRef<PushNotificationPreference | null>(null);
-  prefRef.current = pref;
+  const confirmedRef = useRef<PushNotificationPreference | null>(null);
+  const pending = useRef<PushNotificationPreferencePatch[]>([]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -77,7 +36,6 @@ export function PushNotificationPreferencePanel() {
   }, []);
 
   const loadPreferences = useCallback(async () => {
-    if (!userId) return;
     setLoadFailed(false);
     try {
       const data = await PushNotificationPreferenceService.read(
@@ -85,6 +43,7 @@ export function PushNotificationPreferencePanel() {
         () => mountedRef.current,
       );
       if (mountedRef.current) {
+        confirmedRef.current = data;
         setPref(data);
       }
     } catch {
@@ -98,120 +57,50 @@ export function PushNotificationPreferencePanel() {
     void loadPreferences();
   }, [loadPreferences]);
 
-  // Frame-1 0ms optimistic spring toggle: flips immediately, persists silently,
-  // and rolls back cleanly with a single error toast only on failure.
-  const applyOptimisticPatch = useCallback(
-    async (patch: PushNotificationPreferencePatch) => {
-      if (!userId) return;
-      const previous = prefRef.current ?? DEFAULT_LOCAL_PREF;
-      const optimistic: PushNotificationPreference = {
-        ...previous,
-        ...patch,
-        ...(patch.timeZone ? { timeZoneSource: "user_override" as const } : {}),
-      };
-      setPref(optimistic);
+  // Show every tap immediately. Serialize writes against the last server
+  // revision and reapply pending choices over each acknowledgement.
+  async function save(patch: PushNotificationPreferencePatch) {
+    if (!confirmedRef.current) return;
+    const queue = pending.current;
+    queue.push(patch);
+    setPref((current) => current && { ...current, ...patch });
+    if (queue.length > 1) return;
+
+    while (queue.length && mountedRef.current) {
       try {
-        const confirmed = await PushNotificationPreferenceService.update(
+        confirmedRef.current = await PushNotificationPreferenceService.update(
           userId,
           () => mountedRef.current,
-          {
-            ...patch,
-            expectedRevision: previous.revision,
-          },
+          { ...queue[0], expectedRevision: confirmedRef.current.revision },
         );
-        if (mountedRef.current) {
-          setPref(confirmed);
-        }
       } catch {
         if (mountedRef.current) {
-          setPref(previous);
           morphyToast.error("Couldn't save your notification setting.");
         }
       }
-    },
-    [userId],
-  );
-
-  const openNativeSettings = useCallback(async () => {
-    if (!Capacitor.isNativePlatform()) {
-      retryPushRegistration();
-      return;
+      queue.shift();
+      if (mountedRef.current) {
+        setPref(Object.assign({}, confirmedRef.current, ...queue));
+      }
     }
-    try {
-      const { NotificationSettingsService } = await import(
-        "@/lib/services/notification-settings-service"
-      );
-      await NotificationSettingsService.open();
-    } catch {
-      retryPushRegistration();
-    }
-  }, [retryPushRegistration]);
+  }
 
-  const activePref = pref ?? DEFAULT_LOCAL_PREF;
-  const tzOptions = useMemo(
-    () => buildTimeZoneOptions(activePref.timeZone),
-    [activePref.timeZone],
+  const requiresOsSettings = Boolean(
+    pushPrompt &&
+      (pushPrompt.permission === "denied" ||
+        pushPrompt.quietNative ||
+        pushPrompt.alarmPermissionNeeded),
   );
-  const filteredTzOptions = useMemo(() => {
-    const q = tzQuery.trim().toLowerCase();
-    if (!q) return tzOptions;
-    return tzOptions.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) || item.value.toLowerCase().includes(q),
-    );
-  }, [tzOptions, tzQuery]);
-  const selectedTzLabel = useMemo(
-    () =>
-      tzOptions.find((item) => item.value === activePref.timeZone)?.label ??
-      activePref.timeZone,
-    [tzOptions, activePref.timeZone],
-  );
-
-  const isPushActive = deliveryMode === "push_active";
-  const statusSummary = isPushActive
-    ? activePref.registeredDeviceCount > 0
-      ? `Active on ${activePref.registeredDeviceCount} ${activePref.registeredDeviceCount === 1 ? "device" : "devices"} (${formatPlatformList(activePref.registeredPlatforms)})`
-      : "Active on this device"
-    : deliveryMode === "push_blocked"
-      ? "Blocked in device or browser settings"
-      : "Paused on this device";
-
-  return (
-    <div data-testid="push-notification-preference-panel">
-      <IosPwaPushInstallSheet userId={userId} className="mb-2" />
-
-      <SettingsRow
-        icon={isPushActive ? PROFILE_ICONS.bell : PROFILE_ICONS.bellOff}
-        iconTone="capability"
-        title="Device alerts"
-        description={statusSummary}
-        trailing={
-          <Button
-            type="button"
-            variant="none"
-            effect="fade"
-            size="sm"
-            className="h-9 min-h-9 rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 text-[12px] font-medium text-[color:var(--app-accent)]"
-            disabled={isRetryingPushRegistration}
-            onClick={() => void openNativeSettings()}
-          >
-            {isPushActive
-              ? Capacitor.isNativePlatform()
-                ? "OS settings"
-                : "Refresh"
-              : deliveryMode === "push_blocked"
-                ? "Open settings"
-                : "Turn on"}
-          </Button>
-        }
-      />
-
-      {loadFailed ? (
+  const needsOsEnable = Boolean(pushPrompt && !requiresOsSettings);
+  if (loadFailed) {
+    return (
+      <div data-testid="push-notification-preference-panel">
+        <IosPwaPushInstallSheet userId={userId} className="mb-2" />
         <SettingsRow
           icon={PROFILE_ICONS.bellOff}
           iconTone="capability"
-          title="Notification preferences unavailable"
-          description="Tap retry to load your saved alert schedule and time zone."
+          title="Push notifications"
+          description="Tap retry to load your notification setting."
           trailing={
             <Button
               type="button"
@@ -225,132 +114,107 @@ export function PushNotificationPreferencePanel() {
             </Button>
           }
         />
-      ) : (
-        <>
-          <SettingsRow
-            icon={PROFILE_ICONS.bell}
-            iconTone="capability"
-            title="Messages and urgent requests"
-            description="Direct messages, Circle chat, and access or Wallet requests. Emergency SOS alerts always deliver."
-            trailing={
-              <Switch
-                size="ios"
-                aria-label="Messages and urgent requests"
-                checked={activePref.messagesAndRequestsEnabled}
-                onCheckedChange={(checked) =>
-                  void applyOptimisticPatch({ messagesAndRequestsEnabled: checked })
-                }
-              />
-            }
-          />
+      </div>
+    );
+  }
 
-          <SettingsRow
-            icon={PROFILE_ICONS.message}
-            iconTone="capability"
-            title="Subagent replies and updates"
-            description="One replies, scheduled tasks, Finance reviews, Files, Wallet, and Connect updates."
-            trailing={
-              <Switch
-                size="ios"
-                aria-label="Subagent replies and updates"
-                checked={activePref.agentActivityEnabled}
-                onCheckedChange={(checked) =>
-                  void applyOptimisticPatch({ agentActivityEnabled: checked })
-                }
-              />
-            }
-          />
+  if (requiresOsSettings && pushPrompt) {
+    return (
+      <div data-testid="push-notification-preference-panel">
+        <IosPwaPushInstallSheet userId={userId} className="mb-2" />
+        <SettingsRow
+          icon={PROFILE_ICONS.bellOff}
+          iconTone="capability"
+          title="Push notifications"
+          description={pushPrompt.message}
+          trailing={
+            <Button
+              type="button"
+              variant="none"
+              effect="fade"
+              size="sm"
+              className="h-9 min-h-9 rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 text-[12px] font-medium text-[color:var(--app-accent)]"
+              disabled={
+                pushPrompt.isRetryingPushRegistration ||
+                pushPrompt.isRequestingPermission
+              }
+              onClick={() => void pushPrompt.enable()}
+            >
+              {pushPrompt.actionLabel}
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
 
-          <SettingsRow
-            icon={PROFILE_ICONS.guide}
-            iconTone="capability"
-            title="Daily briefs and check-ins"
-            description="Morning brief and timely local check-ins across your subagents."
-            trailing={
-              <Switch
-                size="ios"
-                aria-label="Daily briefs and check-ins"
-                checked={activePref.dailyBriefEnabled}
-                onCheckedChange={(checked) =>
-                  void applyOptimisticPatch({ dailyBriefEnabled: checked })
-                }
-              />
-            }
-          />
+  if (!pref) return null;
 
-          <SettingsRow
-            icon={PROFILE_ICONS.bell}
-            iconTone="capability"
-            title="Unfinished work and return reminders"
-            description="Gentle reminders when you step away or leave a workflow unfinished."
-            trailing={
-              <Switch
-                size="ios"
-                aria-label="Unfinished work and return reminders"
-                checked={activePref.nudgesAndUnfinishedWorkEnabled}
-                onCheckedChange={(checked) =>
-                  void applyOptimisticPatch({ nudgesAndUnfinishedWorkEnabled: checked })
-                }
-              />
-            }
-          />
+  const notificationsEnabled =
+    (pref.messagesAndRequestsEnabled || pref.agentActivityEnabled) && !needsOsEnable;
+  const description = pushPrompt
+    ? "Enable notifications on this device."
+    : pref.messagesAndRequestsEnabled
+      ? pref.agentActivityEnabled
+        ? "Messages, requests, and One updates."
+        : "Messages and requests only."
+      : pref.agentActivityEnabled
+        ? "One updates only."
+        : "Messages and updates off. Emergency SOS alerts always deliver.";
 
-          <SettingsRow
-            icon={PROFILE_ICONS.bellOff}
-            iconTone="capability"
-            title="Quiet hours (10:00 PM - 8:00 AM)"
-            description="Pause daily briefs and reminders overnight in your local time zone."
-            trailing={
-              <Switch
-                size="ios"
-                aria-label="Quiet hours"
-                checked={activePref.quietHoursEnabled}
-                onCheckedChange={(checked) =>
-                  void applyOptimisticPatch({ quietHoursEnabled: checked })
-                }
-              />
+  return (
+    <div data-testid="push-notification-preference-panel">
+      <IosPwaPushInstallSheet userId={userId} className="mb-2" />
+      <SettingsRow
+        icon={notificationsEnabled ? PROFILE_ICONS.bell : PROFILE_ICONS.bellOff}
+        iconTone="capability"
+        title="Push notifications"
+        description={description}
+        trailing={
+          <Switch
+            size="ios"
+            aria-label="Push notifications"
+            checked={notificationsEnabled}
+            onCheckedChange={(checked) => {
+              void save({
+                messagesAndRequestsEnabled: checked,
+                agentActivityEnabled: checked,
+              });
+              if (checked && pushPrompt) void pushPrompt.enable();
+            }}
+          />
+        }
+      />
+      <SettingsRow
+        icon={PROFILE_ICONS.guide}
+        iconTone="capability"
+        title="Daily briefs"
+        description="A daily summary from One."
+        trailing={
+          <Switch
+            size="ios"
+            aria-label="Daily briefs"
+            checked={pref.dailyBriefEnabled}
+            onCheckedChange={(checked) => void save({ dailyBriefEnabled: checked })}
+          />
+        }
+      />
+      <SettingsRow
+        icon={PROFILE_ICONS.bell}
+        iconTone="capability"
+        title="Return reminders"
+        description="Nudges to revisit unfinished work."
+        trailing={
+          <Switch
+            size="ios"
+            aria-label="Return reminders"
+            checked={pref.nudgesAndUnfinishedWorkEnabled}
+            onCheckedChange={(checked) =>
+              void save({ nudgesAndUnfinishedWorkEnabled: checked })
             }
           />
-
-          <SettingsRow
-            icon={PROFILE_ICONS.globe}
-            iconTone="capability"
-            title="Notification time zone"
-            description={`Currently using ${selectedTzLabel}`}
-            trailing={
-              <div className="w-[210px] max-w-full">
-                <Combobox
-                  value={activePref.timeZone}
-                  onValueChange={(nextValue) => {
-                    if (typeof nextValue === "string" && nextValue.trim()) {
-                      setTzQuery("");
-                      void applyOptimisticPatch({ timeZone: nextValue.trim() });
-                    }
-                  }}
-                >
-                  <ComboboxInput
-                    aria-label="Search notification time zone"
-                    placeholder={selectedTzLabel}
-                    value={tzQuery}
-                    onChange={(event) => setTzQuery(event.target.value)}
-                    className="h-9 w-full text-xs"
-                  />
-                  <ComboboxContent align="end">
-                    <ComboboxEmpty>No matching time zone.</ComboboxEmpty>
-                    <ComboboxList>
-                      {filteredTzOptions.map((item) => (
-                        <ComboboxItem key={item.value} value={item.value}>
-                          {item.label}
-                        </ComboboxItem>
-                      ))}
-                    </ComboboxList>
-                  </ComboboxContent>
-                </Combobox>
-              </div>
-            }
-          />
-        </>
-      )}
+        }
+      />
     </div>
   );
 }

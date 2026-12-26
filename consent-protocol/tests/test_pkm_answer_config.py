@@ -214,11 +214,13 @@ def test_uat_deploy_maps_composer_review_and_optional_retained_credentials():
     cloudbuild_text = (root / "deploy/backend.cloudbuild.yaml").read_text()
     cloudbuild = yaml.safe_load(cloudbuild_text)
     runtime_text = cloudbuild_text + (root / "scripts/deploy/backend-deploy.sh").read_text()
-    for flag, repo_var in (
-        ("COMPOSER_ENABLED", "COMPOSER_UAT_ENABLED"),
-        ("LIVE_PROVIDER_REVIEWED", "LIVE_PROVIDER_UAT_REVIEWED"),
+    for flag, repo_var, default in (
+        ("COMPOSER_ENABLED", "COMPOSER_UAT_ENABLED", "true"),
+        ("LIVE_PROVIDER_REVIEWED", "LIVE_PROVIDER_UAT_REVIEWED", "false"),
     ):
-        assert f"_PKM_ANSWER_{flag}=${{{{ vars.PKM_ANSWER_{repo_var} || 'false' }}}}" in workflow
+        assert (
+            f"_PKM_ANSWER_{flag}=${{{{ vars.PKM_ANSWER_{repo_var} || '{default}' }}}}" in workflow
+        )
         assert f'append_optional_env "PKM_ANSWER_{flag}" "${{_PKM_ANSWER_{flag}}}"' in runtime_text
         assert cloudbuild["substitutions"][f"_PKM_ANSWER_{flag}"] == "false"
     for environment, suffix in (("uat", "UAT"), ("dev", "DEV"), ("production", "PROD")):

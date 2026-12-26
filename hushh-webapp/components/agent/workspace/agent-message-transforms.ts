@@ -3,6 +3,7 @@ import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import type { AlwaysAllowCategory } from "@/lib/agent/approval-policy";
 import type { ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import type { ChatActionCard } from "@/lib/agent/chat-action-cards";
+import type { NextAction } from "@/lib/agent/follow-up-suggestions";
 import { legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import type { MeetingSelection } from "@/lib/services/calendar-insights-service";
 import type { AgentPkmCaptureStatus } from "@/lib/agent/agent-pkm-capture-runtime";
@@ -105,6 +106,8 @@ export type AgentMessage = {
    * turn matches the same reply after a reload and joins to its turn.
    */
   serverMessageId?: string;
+  /** Request ids of this turn, one per attempt, so a live turn can be deleted before a reload. */
+  turnRunIds?: string[];
   role: "user" | "assistant";
   text: string;
   /** Pasted text sent with a user turn: rendered as a chip, never as `text`. */
@@ -166,7 +169,7 @@ export type AgentMessage = {
   /** The server may still be executing this request. Never offer a blind replay. */
   stopUnconfirmed?: boolean;
   /** One's 2-3 next questions for this answer; in memory only, shown while it is latest. */
-  followUps?: string[];
+  followUps?: NextAction[];
   reaction?: AgentMessageReaction | null;
   /**
    * The information request this outcome chip or continuation answer belongs
@@ -197,6 +200,18 @@ export function replaceAssistantResponse(
   const index = messages.findIndex(message => message.id === messageId && message.role === "assistant");
   if (index < 0) return [...messages, replacement];
   return messages.map((message, position) => position === index ? replacement : message);
+}
+
+/** Remember which request carried this turn, on the reply and the message above it. */
+export function withTurnRunId(messages: AgentMessage[], assistantId: string, runId: string): AgentMessage[] {
+  const reply = messages.findIndex((message) => message.id === assistantId);
+  if (reply < 0) return messages;
+  let first = reply;
+  // Queued messages sent together carry the same turn in their ids.
+  const turn = messages[reply - 1]?.role === "user" ? messages[reply - 1]!.id.replace(/-user(?:-\d+)?$/, "") : "";
+  while (messages[first - 1]?.role === "user" && (first === reply || messages[first - 1]!.id.startsWith(`${turn}-user-`))) first -= 1;
+  return messages.map((message, at) => at < first || at > reply ? message
+    : { ...message, turnRunIds: [...new Set([...(message.turnRunIds ?? []), runId])] });
 }
 
 export type ResponseRetryGuard = {
@@ -1758,6 +1773,7 @@ export function storedMessageToAgentMessage(
       : {}),
     ...(message.metadata?.actionCards?.length ? { actionCards: message.metadata.actionCards } : {}),
     ...(message.metadata?.fileOffered ? { fileOffered: true as const } : {}),
+    ...(message.metadata?.nextActions?.length ? { followUps: message.metadata.nextActions } : {}),
     ...(message.metadata?.locationReplyFor ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
     ...(message.metadata?.locationConversationText ? { locationChatText: displayText } : {}),
     ...(message.metadata?.locationSettlement?.status
@@ -1980,6 +1996,7 @@ export function agentMessagesToStoredMessages(
       Boolean(message.locationChatProposal) ||
       Boolean(message.actionCards?.length) ||
       Boolean(message.fileOffered) ||
+      Boolean(message.followUps?.length) ||
       Boolean(message.locationChatText || message.locationReplyFor || message.locationSettlement) ||
       Boolean(message.attachments?.length) ||
       message.kind === "selection" ||
@@ -2007,6 +2024,7 @@ export function agentMessagesToStoredMessages(
             : {}),
           ...(message.actionCards?.length ? { actionCards: message.actionCards } : {}),
           ...(message.fileOffered ? { fileOffered: true as const } : {}),
+          ...(message.followUps?.length ? { nextActions: message.followUps } : {}),
           ...(message.locationChatText ? { locationConversationText: true } : {}),
           ...(message.locationReplyFor ? { locationReplyFor: message.locationReplyFor } : {}),
           ...(message.locationSettlement?.status ? { locationSettlement: message.locationSettlement } : {}),

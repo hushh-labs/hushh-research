@@ -28,6 +28,7 @@ from db.connection import get_pool
 from hushh_mcp.services.omnichannel_notification_engine import (
     PROACTIVE_COLLAPSE_TAG,
     ResolvedUserTimeZone,
+    active_session_grace_minutes,
     is_user_recently_active,
     is_within_quiet_hours,
     match_current_daypart_slot,
@@ -78,21 +79,22 @@ class DaypartCandidate:
     priority: str = "normal"
 
 
+# Strict iPhone lock-screen budget: title <= 28 chars (1 line), body <= 68 chars (max 2 lines).
 DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
     "morning_brief": (
         DaypartCandidate(
             subagent_key="one",
             trigger_key="habit.morning_brief",
             title="Your Morning Brief is ready",
-            body="Start your day in One with your schedule, priority inbox summary, and open follow-ups.",
+            body="Check today's schedule, priority mail, and open follow-ups.",
             deep_link="/?brief=morning",
             priority="normal",
         ),
         DaypartCandidate(
             subagent_key="calendar",
             trigger_key="habit.morning_calendar_brief",
-            title="Today's schedule at a glance",
-            body="Review today's meetings, prep context, and open time blocks in One Calendar.",
+            title="Today's schedule is ready",
+            body="Check today's meetings and open time in One Calendar.",
             deep_link="/one/calendar",
         ),
     ),
@@ -100,22 +102,22 @@ DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
         DaypartCandidate(
             subagent_key="mail",
             trigger_key="habit.mail_triage",
-            title="Clear priority mail in seconds",
-            body="Let One Mail summarize urgent threads and draft clean replies while you focus.",
+            title="Clear priority mail fast",
+            body="One Mail summarizes urgent threads and drafts replies.",
             deep_link="/one/email",
         ),
         DaypartCandidate(
             subagent_key="files",
             trigger_key="habit.files_instant_qa",
-            title="Find answers inside your documents",
-            body="Ask One Files to pull key facts from your PDFs and Drive docs in one tap.",
+            title="Find answers in your files",
+            body="Ask One Files for quick facts from PDFs and Drive docs.",
             deep_link="/one/files",
         ),
         DaypartCandidate(
             subagent_key="connect",
             trigger_key="habit.connect_people",
-            title="Stay close with your Circles",
-            body="Check trusted connections, circle updates, and advisor introductions in One Connect.",
+            title="Check in with your Circles",
+            body="See trusted connections and Circle updates in Connect.",
             deep_link="/one/connect?tab=circles",
         ),
     ),
@@ -123,22 +125,22 @@ DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
         DaypartCandidate(
             subagent_key="finance",
             trigger_key="habit.finance_midday_pulse",
-            title="Check your private portfolio pulse",
-            body="Run a quick holdings check, risk review, or decision debate privately in One Finance.",
+            title="Check your portfolio pulse",
+            body="Run a quick private holdings and risk check in One Finance.",
             deep_link="/one/finance",
         ),
         DaypartCandidate(
             subagent_key="memory",
             trigger_key="habit.memory_world_model",
-            title="Teach One something new today",
-            body="Save a preference or insight to your private Memory so every subagent adapts to you.",
-            deep_link="/one/profile/world-model",
+            title="Teach One something new",
+            body="Save a preference in Memory so One adapts to you.",
+            deep_link="/one/pkm",
         ),
         DaypartCandidate(
             subagent_key="career",
             trigger_key="habit.career_profile_pulse",
-            title="Keep your career profile sharp",
-            body="Organize your experience and prep for upcoming conversations privately in One Career.",
+            title="Keep your career ready",
+            body="Organize your experience and prep notes in One Career.",
             deep_link="/one/career",
         ),
     ),
@@ -146,22 +148,22 @@ DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
         DaypartCandidate(
             subagent_key="location",
             trigger_key="habit.location_commute_checkin",
-            title="Heading out? Share ETA with one tap",
-            body="Start a timed Circle check-in or check nearby recommendations in One Location.",
+            title="Share your ETA in one tap",
+            body="Start a timed Circle check-in or view nearby spots.",
             deep_link="/one/location",
         ),
         DaypartCandidate(
             subagent_key="wallet",
             trigger_key="habit.wallet_cards_ready",
-            title="Your private Wallet is one tap away",
-            body="Access saved passes, identity cards, and controlled sharing rules in One Wallet.",
+            title="Your Wallet is ready",
+            body="Open saved passes, cards, and sharing rules in Wallet.",
             deep_link="/one/wallet",
         ),
         DaypartCandidate(
             subagent_key="connect",
             trigger_key="habit.connect_evening_circle",
-            title="Coordinate evening plans with Connect",
-            body="Share availability or check in with your trusted Circles directly from One Connect.",
+            title="Plan tonight with Connect",
+            body="Share availability or check in with your trusted Circles.",
             deep_link="/one/connect?tab=circles",
         ),
     ),
@@ -169,22 +171,22 @@ DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
         DaypartCandidate(
             subagent_key="connect",
             trigger_key="habit.prime_connect_discover",
-            title="Discover what your subagents can automate",
-            body="Explore Connect Circles, private Finance insights, and Mail follow-ups inside One.",
+            title="See what One can automate",
+            body="Explore Circles, private Finance checks, and Mail replies.",
             deep_link="/one/connect",
         ),
         DaypartCandidate(
             subagent_key="scheduled",
             trigger_key="habit.prime_scheduled_goal",
-            title="Put a daily routine on autopilot",
-            body="Create a scheduled goal in One so your personal agent handles recurring checks for you.",
+            title="Automate a daily routine",
+            body="Set a scheduled task in One to handle routine checks.",
             deep_link="/one/tasks",
         ),
         DaypartCandidate(
             subagent_key="memory",
             trigger_key="habit.prime_memory_vault",
-            title="Review what One remembers for you",
-            body="Inspect and refine your private Memory vault anytime on your terms.",
+            title="Review your Memory vault",
+            body="Inspect or update what One remembers anytime.",
             deep_link="/one/pkm",
         ),
     ),
@@ -192,22 +194,22 @@ DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
         DaypartCandidate(
             subagent_key="calendar",
             trigger_key="habit.night_tomorrow_prep",
-            title="Preview tomorrow before you unplug",
-            body="Check tomorrow's first meetings and reminders in One so your morning starts calm.",
+            title="Preview tomorrow calmly",
+            body="Check tomorrow's first meetings and reminders in One.",
             deep_link="/one/calendar",
         ),
         DaypartCandidate(
             subagent_key="consent",
             trigger_key="habit.night_privacy_check",
-            title="Every permission stays under your control",
-            body="Review active sharing grants or pending requests in One Privacy & Access.",
+            title="Check your privacy grants",
+            body="Review active shares or open requests in Privacy & Access.",
             deep_link="/one/consent",
         ),
         DaypartCandidate(
             subagent_key="scheduled",
             trigger_key="habit.night_autopilot_setup",
-            title="Queue tomorrow's brief tonight",
-            body="Set a morning reminder or recurring check in One Tasks before turning in.",
+            title="Queue tomorrow's brief",
+            body="Set a morning reminder or recurring check in One Tasks.",
             deep_link="/one/tasks",
         ),
     ),
@@ -216,53 +218,53 @@ DAYPART_SLOT_ROTATION: dict[str, tuple[DaypartCandidate, ...]] = {
 # Zero-PII copy for lifecycle triggers & unfinished checkpoints bridged to Push-First
 _CHECKPOINT_SUBAGENT_COPY: dict[str, tuple[str, str, str]] = {
     "location": (
-        "Finish your Location check-in",
+        "Finish your check-in",
         "Pick up where you left off in One Location.",
         "/one/location",
     ),
     "mail": (
         "Your Mail draft is waiting",
-        "Jump back into One Mail to review and send your pending message.",
+        "Open One Mail to review and send your draft.",
         "/one/email",
     ),
     "calendar": (
-        "Finish scheduling in One Calendar",
-        "Your pending calendar action is ready to wrap up in one tap.",
+        "Finish scheduling in One",
+        "Your calendar step is ready to wrap up in one tap.",
         "/one/calendar",
     ),
     "finance": (
-        "Continue your Finance review",
-        "Return to One Finance to finish reviewing your private analysis.",
+        "Continue Finance review",
+        "Return to One Finance to finish your private review.",
         "/one/finance",
     ),
     "files": (
-        "Continue with your documents",
-        "Pick up your document review or share setup in One Files.",
+        "Continue with your files",
+        "Pick up your document review or share in One Files.",
         "/one/files",
     ),
     "consent": (
-        "Pending access decision in One",
-        "Review and finalize your open permission request in Privacy & Access.",
+        "Access decision waiting",
+        "Review and finish your open permission request in One.",
         "/one/consent",
     ),
     "connect": (
-        "Finish your Connect update",
-        "Return to One Connect to complete your circle or advisor step.",
+        "Finish your Connect step",
+        "Return to Connect to finish your Circle or advisor step.",
         "/one/connect",
     ),
     "wallet": (
-        "Finish setting up One Wallet",
-        "Your Wallet card step is saved and ready to finish in one tap.",
+        "Finish One Wallet setup",
+        "Your Wallet card step is saved and ready to finish.",
         "/one/wallet",
     ),
     "memory": (
-        "Complete your Memory update",
-        "Return to One Memory to finish saving your private profile details.",
+        "Finish your Memory update",
+        "Return to One Memory to finish saving your details.",
         "/one/pkm",
     ),
     "career": (
         "Continue in One Career",
-        "Pick up your private career profile review where you left off.",
+        "Pick up your private career review where you left off.",
         "/one/career",
     ),
 }
@@ -295,7 +297,7 @@ def select_daypart_candidate(
                 subagent_key="one",
                 trigger_key="habit.morning_brief",
                 title="Your Morning Brief is ready",
-                body=f"You have {meetings} {meeting_word} today and {pending_actions} {item_word} waiting in One.",
+                body=f"{meetings} {meeting_word} today and {pending_actions} {item_word} waiting in One.",
                 deep_link="/?brief=morning",
             )
         if meetings > 0:
@@ -304,7 +306,7 @@ def select_daypart_candidate(
                 subagent_key="one",
                 trigger_key="habit.morning_brief",
                 title="Your Morning Brief is ready",
-                body=f"You have {meetings} {meeting_word} on your calendar today. Tap for a quick prep brief.",
+                body=f"{meetings} {meeting_word} today. Tap for a quick prep brief.",
                 deep_link="/?brief=morning",
             )
         if pending_actions > 0:
@@ -313,7 +315,7 @@ def select_daypart_candidate(
                 subagent_key="one",
                 trigger_key="habit.morning_brief",
                 title="Your Morning Brief is ready",
-                body=f"You have {pending_actions} pending {item_word} waiting across your subagents in One.",
+                body=f"{pending_actions} open {item_word} waiting for you in One.",
                 deep_link="/?brief=morning",
             )
         return DAYPART_SLOT_ROTATION["morning_brief"][0]
@@ -475,9 +477,9 @@ async def _claim_proactive_push_outbox(
     winback_stage: str | None = None,
 ) -> ClaimedProactivePush | None:
     """Phase 1 (DB only): insert pending outbox record, re-verify preferences, and claim sending."""
-    safe_title = sanitize_lockscreen_text(title, fallback="Update from One", max_length=120)
+    safe_title = sanitize_lockscreen_text(title, fallback="Update from One", max_length=32)
     safe_body = sanitize_lockscreen_text(
-        body, fallback="Open One to view your latest update.", max_length=240
+        body, fallback="Open One to see your latest update.", max_length=72
     )
     safe_link = validate_safe_deep_link(deep_link, fallback="/")
     tag = (
@@ -965,8 +967,8 @@ async def _claim_upcoming_calendar_meetings(
             priority="high",
             dedup_key=dedup_key,
             deep_link="/one/calendar",
-            title="Meeting starting in 15 minutes",
-            body="Tap to review your attendee context and quick prep notes in One Calendar.",
+            title="Meeting in 15 minutes",
+            body="Tap for quick prep notes and details in One Calendar.",
             daypart_slot=None,
             now=now,
             kind="meeting_prep",
@@ -1022,147 +1024,203 @@ async def drain_daily_habit_and_checkpoint_pushes(
             logger.debug("daypart.checkpoint_bridge_skipped", exc_info=True)
 
         if max_slots > 0:
-            candidates = await conn.fetch(
-                """
-                SELECT DISTINCT u.user_id,
-                       p.daily_brief_enabled, p.quiet_hours_enabled,
-                       p.quiet_hours_start, p.quiet_hours_end,
-                       p.time_zone AS pref_tz, p.time_zone_source, p.muted_subagents,
-                       ep.time_zone AS email_tz,
-                       (SELECT i.time_zone FROM user_push_installations i
-                         WHERE i.user_id = u.user_id AND i.time_zone IS NOT NULL
-                         ORDER BY i.updated_at DESC LIMIT 1) AS device_tz,
-                       e.last_active_at, e.touched_subagents, e.winback_stage,
-                       e.last_daypart_slot_date, e.last_daypart_slot_index,
-                       e.daily_pitched_subagents, e.daily_slots_sent_count,
-                       e.last_proactive_push_at
-                  FROM (
-                        SELECT user_id FROM user_push_installations
-                        UNION
-                        SELECT user_id FROM user_push_tokens
-                       ) u
-                  INNER JOIN one_push_notification_preferences p ON p.user_id = u.user_id
-                  LEFT JOIN one_lifecycle_email_preferences ep ON ep.user_id = u.user_id
-                  LEFT JOIN one_user_engagement_state e ON e.user_id = u.user_id
-                 WHERE NOT EXISTS (
-                       SELECT 1 FROM account_deletion_tombstones t
-                        WHERE t.user_id_hash = 'sha256:' || encode(digest(u.user_id, 'sha256'), 'hex')
-                 )
-                   AND p.proactive_opt_in_at IS NOT NULL
-                   AND p.daily_brief_enabled = TRUE
-                   AND COALESCE(e.winback_stage, 'active') = 'active'
-                 LIMIT $1
-                """,
-                max(1, min(500, limit * 4)),
-            )
-
+            grace_minutes = active_session_grace_minutes()
+            page_size = max(100, min(500, limit * 4))
+            max_scanned = max(2000, limit * 40)
+            scanned = 0
             daypart_claimed = 0
-            for row in candidates:
-                if daypart_claimed >= limit:
-                    break
-                user_id = str(row["user_id"])
-                if is_user_recently_active(row["last_active_at"], now=utc_now):
-                    continue
+            cursor_last_push_epoch: float | None = None
+            cursor_user_id: str | None = None
 
-                # Users inactive >= 24h are owned by the Win-Back ladder, not daily habit slots
-                last_active = row["last_active_at"]
-                if last_active is not None:
-                    utc_last = (
-                        last_active.astimezone(timezone.utc)
-                        if last_active.tzinfo
-                        else last_active.replace(tzinfo=timezone.utc)
+            while daypart_claimed < limit and scanned < max_scanned:
+                candidates = await conn.fetch(
+                    """
+                    SELECT u.user_id,
+                           p.daily_brief_enabled, p.quiet_hours_enabled,
+                           p.quiet_hours_start, p.quiet_hours_end,
+                           p.time_zone AS pref_tz, p.time_zone_source, p.muted_subagents,
+                           ep.time_zone AS email_tz,
+                           (SELECT i.time_zone FROM user_push_installations i
+                             WHERE i.user_id = u.user_id AND i.time_zone IS NOT NULL
+                             ORDER BY i.updated_at DESC LIMIT 1) AS device_tz,
+                           e.last_active_at, e.touched_subagents, e.winback_stage,
+                           e.last_daypart_slot_date, e.last_daypart_slot_index,
+                           e.daily_pitched_subagents, e.daily_slots_sent_count,
+                           e.last_proactive_push_at,
+                           COALESCE(EXTRACT(EPOCH FROM e.last_proactive_push_at), -1.0)::double precision AS sort_push_epoch
+                      FROM (
+                            SELECT user_id FROM user_push_installations
+                            UNION
+                            SELECT user_id FROM user_push_tokens
+                           ) u
+                      INNER JOIN one_push_notification_preferences p ON p.user_id = u.user_id
+                      LEFT JOIN one_lifecycle_email_preferences ep ON ep.user_id = u.user_id
+                      LEFT JOIN one_user_engagement_state e ON e.user_id = u.user_id
+                     WHERE NOT EXISTS (
+                           SELECT 1 FROM account_deletion_tombstones t
+                            WHERE t.user_id_hash = 'sha256:' || encode(digest(u.user_id, 'sha256'), 'hex')
+                     )
+                       AND p.proactive_opt_in_at IS NOT NULL
+                       AND p.daily_brief_enabled = TRUE
+                       AND COALESCE(e.winback_stage, 'active') = 'active'
+                       AND (
+                           e.last_active_at IS NULL
+                           OR (
+                               e.last_active_at <= $1::timestamptz - make_interval(mins => $3)
+                               AND e.last_active_at > $1::timestamptz - INTERVAL '24 hours'
+                           )
+                       )
+                       AND (
+                           e.last_proactive_push_at IS NULL
+                           OR e.last_proactive_push_at <= $1::timestamptz - make_interval(mins => $4)
+                       )
+                       AND (
+                           $5::double precision IS NULL
+                           OR (
+                               COALESCE(EXTRACT(EPOCH FROM e.last_proactive_push_at), -1.0)::double precision,
+                               u.user_id
+                           ) > ($5::double precision, $6::text)
+                       )
+                     ORDER BY COALESCE(EXTRACT(EPOCH FROM e.last_proactive_push_at), -1.0)::double precision ASC,
+                              u.user_id ASC
+                     LIMIT $2
+                    """,
+                    utc_now,
+                    page_size,
+                    grace_minutes,
+                    min_spacing,
+                    cursor_last_push_epoch,
+                    cursor_user_id,
+                )
+                if not candidates:
+                    break
+                scanned += len(candidates)
+                last_row = candidates[-1]
+                if "sort_push_epoch" in last_row and last_row["sort_push_epoch"] is not None:
+                    cursor_last_push_epoch = float(last_row["sort_push_epoch"])
+                elif last_row["last_proactive_push_at"] is not None:
+                    ts = last_row["last_proactive_push_at"]
+                    cursor_last_push_epoch = float(
+                        (
+                            ts.astimezone(timezone.utc)
+                            if ts.tzinfo
+                            else ts.replace(tzinfo=timezone.utc)
+                        ).timestamp()
                     )
-                    if (utc_now - utc_last) >= timedelta(hours=24):
+                else:
+                    cursor_last_push_epoch = -1.0
+                cursor_user_id = str(last_row["user_id"])
+
+                for row in candidates:
+                    if daypart_claimed >= limit:
+                        break
+                    user_id = str(row["user_id"])
+                    if is_user_recently_active(row["last_active_at"], now=utc_now):
                         continue
 
-                resolved_tz: ResolvedUserTimeZone = resolve_user_timezone(
-                    preferred_time_zone=row["pref_tz"],
-                    preferred_source=row["time_zone_source"],
-                    device_time_zone=row["device_tz"],
-                    lifecycle_email_time_zone=row["email_tz"],
-                )
-                if is_within_quiet_hours(
-                    resolved_tz=resolved_tz,
-                    now=utc_now,
-                    quiet_hours_enabled=bool(
-                        True if row["quiet_hours_enabled"] is None else row["quiet_hours_enabled"]
-                    ),
-                    quiet_hours_start=int(
-                        row["quiet_hours_start"] if row["quiet_hours_start"] is not None else 22
-                    ),
-                    quiet_hours_end=int(
-                        row["quiet_hours_end"] if row["quiet_hours_end"] is not None else 8
-                    ),
-                ):
-                    continue
+                    # Users inactive >= 24h are owned by the Win-Back ladder, not daily habit slots
+                    last_active = row["last_active_at"]
+                    if last_active is not None:
+                        utc_last = (
+                            last_active.astimezone(timezone.utc)
+                            if last_active.tzinfo
+                            else last_active.replace(tzinfo=timezone.utc)
+                        )
+                        if (utc_now - utc_last) >= timedelta(hours=24):
+                            continue
 
-                matched = match_current_daypart_slot(
-                    resolved_tz=resolved_tz,
-                    now=utc_now,
-                    max_slots=max_slots,
-                )
-                if matched is None:
-                    continue
-                slot_index, slot_name, local_date = matched
+                    resolved_tz: ResolvedUserTimeZone = resolve_user_timezone(
+                        preferred_time_zone=row["pref_tz"],
+                        preferred_source=row["time_zone_source"],
+                        device_time_zone=row["device_tz"],
+                        lifecycle_email_time_zone=row["email_tz"],
+                    )
+                    if is_within_quiet_hours(
+                        resolved_tz=resolved_tz,
+                        now=utc_now,
+                        quiet_hours_enabled=bool(
+                            True
+                            if row["quiet_hours_enabled"] is None
+                            else row["quiet_hours_enabled"]
+                        ),
+                        quiet_hours_start=int(
+                            row["quiet_hours_start"] if row["quiet_hours_start"] is not None else 22
+                        ),
+                        quiet_hours_end=int(
+                            row["quiet_hours_end"] if row["quiet_hours_end"] is not None else 8
+                        ),
+                    ):
+                        continue
 
-                if not _can_send_proactive_slot(
-                    last_proactive_push_at=row["last_proactive_push_at"],
-                    daily_slots_sent_count=int(row["daily_slots_sent_count"] or 0),
-                    last_daypart_slot_date=row["last_daypart_slot_date"],
-                    last_daypart_slot_index=row["last_daypart_slot_index"],
-                    local_date=local_date,
-                    slot_index=slot_index,
-                    now=utc_now,
-                    max_slots=max_slots,
-                    min_spacing_minutes=min_spacing,
-                ):
-                    continue
+                    matched = match_current_daypart_slot(
+                        resolved_tz=resolved_tz,
+                        now=utc_now,
+                        max_slots=max_slots,
+                    )
+                    if matched is None:
+                        continue
+                    slot_index, slot_name, local_date = matched
 
-                same_day = row["last_daypart_slot_date"] == local_date
-                daily_pitched = set(row["daily_pitched_subagents"] or []) if same_day else set()
-                muted = set(row["muted_subagents"] or [])
-                touched = set(row["touched_subagents"] or [])
+                    if not _can_send_proactive_slot(
+                        last_proactive_push_at=row["last_proactive_push_at"],
+                        daily_slots_sent_count=int(row["daily_slots_sent_count"] or 0),
+                        last_daypart_slot_date=row["last_daypart_slot_date"],
+                        last_daypart_slot_index=row["last_daypart_slot_index"],
+                        local_date=local_date,
+                        slot_index=slot_index,
+                        now=utc_now,
+                        max_slots=max_slots,
+                        min_spacing_minutes=min_spacing,
+                    ):
+                        continue
 
-                candidate = select_daypart_candidate(
-                    slot_name=slot_name,
-                    muted_subagents=muted,
-                    daily_pitched_subagents=daily_pitched,
-                    touched_subagents=touched,
-                    local_date=local_date,
-                )
-                if candidate is None:
-                    continue
+                    same_day = row["last_daypart_slot_date"] == local_date
+                    daily_pitched = set(row["daily_pitched_subagents"] or []) if same_day else set()
+                    muted = set(row["muted_subagents"] or [])
+                    touched = set(row["touched_subagents"] or [])
 
-                dedup_key = build_proactive_dedup_key(
-                    user_id,
-                    candidate.trigger_key,
-                    f"{local_date.isoformat()}:slot{slot_index}",
-                )
-                next_pitched = tuple(sorted({*daily_pitched, candidate.subagent_key}))
-                next_count = (int(row["daily_slots_sent_count"] or 0) + 1) if same_day else 1
-                job = await _claim_proactive_push_outbox(
-                    conn,
-                    user_id=user_id,
-                    subagent_key=candidate.subagent_key,
-                    trigger_key=candidate.trigger_key,
-                    tier="P3",
-                    priority=candidate.priority,
-                    dedup_key=dedup_key,
-                    deep_link=candidate.deep_link,
-                    title=candidate.title,
-                    body=candidate.body,
-                    daypart_slot=slot_index,
-                    now=utc_now,
-                    kind="daypart",
-                    ttl_hours=6,
-                    use_collapse_tag=True,
-                    local_date=local_date,
-                    next_pitched=next_pitched,
-                    next_count=next_count,
-                )
-                if job is not None:
-                    claimed_jobs.append(job)
-                    daypart_claimed += 1
+                    candidate = select_daypart_candidate(
+                        slot_name=slot_name,
+                        muted_subagents=muted,
+                        daily_pitched_subagents=daily_pitched,
+                        touched_subagents=touched,
+                        local_date=local_date,
+                    )
+                    if candidate is None:
+                        continue
+
+                    dedup_key = build_proactive_dedup_key(
+                        user_id,
+                        candidate.trigger_key,
+                        f"{local_date.isoformat()}:slot{slot_index}",
+                    )
+                    next_pitched = tuple(sorted({*daily_pitched, candidate.subagent_key}))
+                    next_count = (int(row["daily_slots_sent_count"] or 0) + 1) if same_day else 1
+                    job = await _claim_proactive_push_outbox(
+                        conn,
+                        user_id=user_id,
+                        subagent_key=candidate.subagent_key,
+                        trigger_key=candidate.trigger_key,
+                        tier="P3",
+                        priority=candidate.priority,
+                        dedup_key=dedup_key,
+                        deep_link=candidate.deep_link,
+                        title=candidate.title,
+                        body=candidate.body,
+                        daypart_slot=slot_index,
+                        now=utc_now,
+                        kind="daypart",
+                        ttl_hours=6,
+                        use_collapse_tag=True,
+                        local_date=local_date,
+                        next_pitched=next_pitched,
+                        next_count=next_count,
+                    )
+                    if job is not None:
+                        claimed_jobs.append(job)
+                        daypart_claimed += 1
+                if len(candidates) < page_size:
+                    break
 
     if not claimed_jobs:
         return {"enabled": 1, "daypart_sent": 0, "checkpoint_sent": 0, "meeting_prep_sent": 0}

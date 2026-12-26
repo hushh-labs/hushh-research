@@ -1,14 +1,18 @@
 "use client";
 
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { useMediaQuery } from "@hushh/morphy/ui/use-media-query";
 import { CheckIcon, ChevronDown, Cloud, Laptop } from "@/components/icons";
+import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { CHAT_MODEL_PICKER_CLASSNAME } from "@/components/agent/chat-message-styles";
 import { formatOwnerModelDisplayLabel, OneModelProviderIcon } from "@/components/agent/one-model-connection";
+import { focusModelSearch, matchesModel, MODEL_SEARCH_MIN, ModelSearchField, noModelMatch } from "@/components/agent/model-search-field";
+import { usePuppyModelMenu, type PuppyModelMenu } from "@/lib/agent/puppy-model-menu";
 import type { ModelPreference } from "@/lib/services/model-preference-service";
-import type { PuppyLinkState } from "@/lib/services/puppy-link-store";
+import { watchPuppyPairing, type PuppyLinkState } from "@/lib/services/puppy-link-store";
 import { cn } from "@/lib/utils";
 
 type Surface = "one" | "puppy";
@@ -23,24 +27,27 @@ type Props = {
   onSurfaceChange: (surface: Surface) => void;
   onModelChange: (model: string) => void;
   onPuppyHost?: (host: HTMLDivElement | null) => void;
+  /** The linked computer's models, listed beside the cloud ones. */
+  puppyModels?: PuppyModelMenu;
   onOpenChange?: (open: boolean) => void;
 };
 
 const linkLabels = {
-  live: "Ready", quiet: "Paired", unlinked: "Pair device",
-  revoked: "Pair device", unavailable: "Unavailable",
+  live: "Live", quiet: "Offline", unlinked: "Not paired",
+  revoked: "Not paired", unavailable: "Unavailable",
 } satisfies Record<PuppyLinkState, string>;
 
-const row = "flex w-full min-h-11 items-center gap-2.5 rounded-[14px] px-3 py-2 text-left text-sm font-medium hover:bg-foreground/5 aria-selected:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary disabled:opacity-50";
+const row = "w-full min-h-11 whitespace-normal gap-2.5 rounded-[14px] px-3 py-2 text-left text-sm font-medium hover:bg-foreground/5 aria-selected:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary";
 const heading = "px-3 py-2 text-xs font-medium text-muted-foreground";
 const pill = "shrink-0 rounded-full bg-foreground/[0.06] px-2 py-1 text-xs font-medium text-muted-foreground";
 
 export function ModelRuntimeCombobox({
   surface, preference, saving, disabled, puppyLive, puppyState,
-  onSurfaceChange, onModelChange, onPuppyHost, onOpenChange,
+  onSurfaceChange, onModelChange, onPuppyHost, puppyModels, onOpenChange,
 }: Props) {
   const popupId = useId();
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const mobile = useMediaQuery("(max-width: 639px)");
   const list = useRef<HTMLDivElement>(null);
   const puppy = surface === "puppy";
@@ -53,30 +60,81 @@ export function ModelRuntimeCombobox({
   const label = puppy ? "Puppy One" : cloudLabel;
   const status = !puppyLive ? "Coming soon" : puppyState ? linkLabels[puppyState] : "Checking…";
 
+  const unpaired = puppyLive && (puppyState === "unlinked" || puppyState === "revoked");
+  const offered = usePuppyModelMenu(puppyLive ? puppyModels : undefined).offer;
+  const offer = unpaired ? null : offered;
+  // A retained catalog can outlive the heartbeat. Offline, offer the saved chats only.
+  const offline = puppyLive && puppyState === "quiet";
+  const local = offline ? [] : offer?.models ?? [];
+  const puppyDetail = offline
+    ? (offer?.note ? null : "Open Puppy on your computer to reconnect.")
+    : offer?.selected;
+  const puppyName = unpaired ? "Connect your Puppy" : "Puppy One";
+  const searchable = choices.length + (current ? 0 : 1) + (local.length || 1) >= MODEL_SEARCH_MIN;
+  const shown = choices.filter(choice => matchesModel(query, choice.label, choice.model_id));
+  const cloudShown = !current && matchesModel(query, cloudLabel);
+  const localShown = local.filter(id => matchesModel(query, id));
+  const puppyShown = local.length ? localShown.length > 0 : matchesModel(query, puppyName, "Puppy One", "On-device");
+
   function changeOpen(next: boolean) {
     setOpen(next);
+    if (next) setQuery("");
     onOpenChange?.(next);
   }
 
   function select(next: Surface, model?: string) {
     changeOpen(false);
+    if (next === "one" || offline) puppyModels?.pick(null);
     if (surface !== next) onSurfaceChange(next);
     if (model && model !== effective && !saving) onModelChange(model);
   }
 
-  function focusSelection(event: Event) {
-    const target = list.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
-    if (target) {
-      event.preventDefault();
-      target.focus({ preventScroll: true });
-    }
+  // The Puppy chat settles the pick: it confirms a change of model first.
+  function selectLocal(id: string) {
+    if (!puppy || id !== offer?.selected) puppyModels?.pick(id);
+    select("puppy");
   }
+
+  function firstOption() {
+    return list.current?.querySelector<HTMLButtonElement>('[role="option"]:enabled');
+  }
+
+  function focusSelected() {
+    const target = list.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]') ?? firstOption();
+    target?.focus({ preventScroll: true });
+    return Boolean(target);
+  }
+
+  function focusOnOpen(event: Event) {
+    if (focusModelSearch(event, list.current?.parentElement ?? null, focusSelected)) return;
+    if (focusSelected()) event.preventDefault();
+  }
+
+  // Watch for pairing only while the menu is visible and the link is unresolved or absent.
+  const pairingOpen = open && puppyLive && (puppyState === null || unpaired);
+  useEffect(() => (pairingOpen ? watchPuppyPairing() : undefined), [pairingOpen]);
+
+  useEffect(() => {
+    if (!open || offline || !puppyModels) return;
+    puppyModels.setOpen(true);
+    return () => puppyModels.setOpen(false);
+  }, [open, offline, puppyModels]);
+
+  // Models can arrive after the menu opened and replace the row that held the
+  // focus. Put it back, unless the person has moved on in the menu.
+  const listFocus = useRef(focusOnOpen);
+  useEffect(() => { listFocus.current = focusOnOpen; });
+  useEffect(() => {
+    const held = document.activeElement;
+    if (open && local.length && (held === document.body || held?.matches('[role="option"][aria-selected="true"]')))
+      listFocus.current(new Event("focus"));
+  }, [open, local.length]);
 
   // Puppy's controls are React portals from the retained transcript. Radix sees
   // them as outside this layer even when their trigger sits inside the list.
   function keepPuppyControls(event: Event) {
     if (puppy && event.target instanceof Element &&
-      event.target.closest("[data-puppy-inline-picker], [data-puppy-model-menu]")) {
+      event.target.closest("[data-puppy-inline-picker]")) {
       event.preventDefault();
     }
   }
@@ -103,54 +161,86 @@ export function ModelRuntimeCombobox({
           changeOpen(true);
         }
       }}
-      className={cn(CHAT_MODEL_PICKER_CLASSNAME, "inline-flex items-center justify-center w-[96px] max-sm:gap-1 max-sm:px-2 max-[380px]:w-11 sm:w-[120px] lg:w-[168px] xl:w-[192px]")}>
-      {puppy ? <Laptop aria-hidden className="size-4 shrink-0" /> :
-        effective ? <OneModelProviderIcon providerKey={preference?.effective_provider} modelId={effective} /> :
-        <Cloud aria-hidden className="size-4 shrink-0" />}
-      <span className="hidden truncate lg:block">{label}</span>
-      <span className="truncate max-[380px]:hidden lg:hidden">{puppy ? "Puppy" : label.replace(/^Gemini (?:4 )?/, "")}</span>
-      <ChevronDown aria-hidden className="size-3 shrink-0 max-[380px]:hidden" />
+      className="agent-chat-model-picker group inline-flex min-h-11 w-auto min-w-11 max-w-[108px] shrink-0 items-center justify-center rounded-full sm:max-w-[132px] lg:max-w-[192px]">
+      <span className={CHAT_MODEL_PICKER_CLASSNAME}>
+        {puppy ? <Laptop aria-hidden className="size-4 shrink-0" /> :
+          effective ? <OneModelProviderIcon providerKey={preference?.effective_provider} modelId={effective} /> :
+          <Cloud aria-hidden className="size-4 shrink-0" />}
+        <span className="hidden truncate lg:block">{label}</span>
+        <span className="truncate max-[380px]:hidden lg:hidden">{puppy ? "Puppy" : label.replace(/^Gemini (?:4 )?/, "")}</span>
+        <ChevronDown aria-hidden className="size-3 shrink-0 max-sm:hidden" />
+        <MaterialRipple variant="none" effect="glass" disabled={disabled} disableHover />
+      </span>
     </button>
   );
+
+  const statusPill = <span className={cn(pill, puppyLive && puppyState === "live" && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300")}>{status}</span>;
 
   // Preserve a return to the running cloud connection even with no writable catalog.
   const content = (
     <>
-      <div ref={list} role="listbox" aria-label="Model and runtime" onKeyDown={navigate}>
-        <div role="group" aria-label="Cloud">
+      {searchable && <ModelSearchField value={query} onChange={setQuery} className="rounded-[14px]"
+        onEnterList={() => firstOption()?.focus()} onPickFirst={() => firstOption()?.click()} />}
+      <div ref={list} role="listbox" aria-label="Model and runtime" onKeyDown={navigate}
+        className={cn(searchable && "max-h-[min(50dvh,24rem)] overflow-y-auto overscroll-contain")}>
+        {(cloudShown || shown.length > 0) && <div role="group" aria-label="Cloud">
           <div className={heading}>Cloud</div>
-          {!current && (
-            <button type="button" role="option" aria-selected={!puppy} tabIndex={puppy ? -1 : 0} className={row} onClick={() => select("one")}>
+          {cloudShown && (
+            <Button variant="bare" size={null} role="option" aria-selected={!puppy} tabIndex={puppy ? -1 : 0} className={row} onClick={() => select("one")}>
               <Cloud aria-hidden className="size-4" />
               <span className="flex-1 truncate">{cloudLabel}</span>
               {!puppy && <CheckIcon aria-hidden className="size-4" />}
-            </button>
+            </Button>
           )}
-          {choices.map(choice => {
+          {shown.map(choice => {
             const active = !puppy && choice === current;
             return (
-              <button key={choice.model_id} type="button" role="option" aria-selected={active} tabIndex={active ? 0 : -1}
-                disabled={choice !== current && (saving || preference?.verification === "unverified")} className={row}
+              <Button key={choice.model_id} variant="bare" size={null} role="option" aria-selected={active} tabIndex={active ? 0 : -1}
+                disabled={choice !== current && saving} className={row}
                 onClick={() => select("one", choice.model_id)}>
                 <OneModelProviderIcon modelId={choice.model_id} providerKey={choice === current ? preference?.effective_provider : undefined} />
                 <span className="min-w-0 flex-1 break-words">{choice.label}</span>
                 {active && choice.is_default && preference?.verification !== "unverified" &&
                   <span className={pill}>Default</span>}
                 {active && <CheckIcon aria-hidden className="size-4 shrink-0" />}
-              </button>
+              </Button>
             );
           })}
-        </div>
-        <div role="group" aria-label="On-device" className="mt-1.5 border-t border-border/60 pt-1.5">
-          <div className={heading}>On-device</div>
-          <button type="button" role="option" aria-selected={puppy} tabIndex={puppy ? 0 : -1} className={row} onClick={() => select("puppy")}>
-            <Laptop aria-hidden className="size-4 shrink-0" />
-            <span className="flex-1">Puppy One</span>
-            <span className={cn(pill, puppyLive && puppyState === "live" && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300")}>{status}</span>
-            {puppy && <CheckIcon aria-hidden className="size-4 shrink-0" />}
-          </button>
-        </div>
+        </div>}
+        {puppyShown && <div role="group" aria-label="On-device" className="mt-1.5 border-t border-border/60 pt-1.5 first:mt-0 first:border-t-0 first:pt-0">
+          <div className={cn(heading, "flex items-center justify-between gap-2", local.length > 0 && "py-1")}>
+            On-device{local.length > 0 && statusPill}
+          </div>
+          {local.length ? localShown.map(id => {
+            const active = puppy && id === offer?.selected;
+            return (
+              <Button key={id} variant="bare" size={null} role="option" data-local-model aria-selected={active} tabIndex={active ? 0 : -1}
+                disabled={puppy && offer?.locked} className={row} onClick={() => selectLocal(id)}>
+                <Laptop aria-hidden className="size-4 shrink-0" />
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{id}</span>
+                {active && <CheckIcon aria-hidden className="size-4 shrink-0" />}
+              </Button>
+            );
+          }) : (
+            <Button variant="bare" size={null} role="option" aria-selected={puppy} tabIndex={puppy ? 0 : -1} className={row} onClick={() => select("puppy")}>
+              <Laptop aria-hidden className="size-4 shrink-0" />
+              <span className="min-w-0 flex-1">
+                {puppyName}
+                {puppyDetail && <span className="block text-xs font-normal text-muted-foreground [overflow-wrap:anywhere]">{puppyDetail}</span>}
+              </span>
+              {statusPill}
+              {puppy && <CheckIcon aria-hidden className="size-4 shrink-0" />}
+            </Button>
+          )}
+        </div>}
       </div>
+      {!cloudShown && !puppyShown && shown.length === 0 && noModelMatch}
+      {offer && (offer.note || offer.loading) && (
+        <div className="px-3 py-2 text-xs leading-5 text-muted-foreground">
+          <p role="status">{offer.note || "Checking your computer for models."}</p>
+          {offer.retry && <Button variant="bare" size={null} className="min-h-11 px-2 font-medium text-primary" onClick={offer.retry}>Try again</Button>}
+        </div>
+      )}
       {puppy && puppyLive && <div data-puppy-inline-picker ref={onPuppyHost} className="min-w-0 empty:hidden" />}
     </>
   );
@@ -159,7 +249,7 @@ export function ModelRuntimeCombobox({
     <Sheet open={open} onOpenChange={changeOpen}>
       <SheetTrigger asChild>{trigger}</SheetTrigger>
       <SheetContent id={popupId} side="bottom" aria-describedby={undefined} showCloseButton={false}
-        onInteractOutside={keepPuppyControls} onOpenAutoFocus={focusSelection} className="gap-0 overflow-y-auto rounded-t-[20px] p-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        onInteractOutside={keepPuppyControls} onOpenAutoFocus={focusOnOpen} className="gap-0 overflow-y-auto rounded-t-[20px] p-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <SheetTitle className="sr-only">Model and runtime</SheetTitle>
         {content}
       </SheetContent>
@@ -167,7 +257,7 @@ export function ModelRuntimeCombobox({
   ) : (
     <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent id={popupId} align="end" sideOffset={8} onInteractOutside={keepPuppyControls} onOpenAutoFocus={focusSelection}
+      <PopoverContent id={popupId} align="end" sideOffset={8} onInteractOutside={keepPuppyControls} onOpenAutoFocus={focusOnOpen}
         aria-label="Model and runtime" className="max-h-[var(--radix-popover-content-available-height)] w-80 overflow-y-auto rounded-[20px] p-1.5">
         {content}
       </PopoverContent>

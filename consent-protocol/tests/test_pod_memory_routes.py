@@ -73,6 +73,7 @@ from hushh_mcp.services.pod_memory_service import (  # noqa: E402
 
 OWNER = "HA1ROUTES0000001"
 KEY = b"\x51" * 32
+ACCOUNT_PIN = "canary-account-pin-4269-secret"
 SCOPE = "cap.memory.provider.process"
 
 
@@ -153,14 +154,14 @@ async def test_revoke_tombstones_named_facts_and_answers_with_counts(
     monkeypatch.setattr(pod_memory_service, "start_receipt", receipt)
     service = _service(tmp_path)
     keep = await service.remember("prefers aisle seats")
-    drop = await service.remember("the meridian account ends in 4269")
+    drop = await service.remember(f"the meridian account ends in {ACCOUNT_PIN}")
     result = await run_memory_revoke(
         payload=PodMemoryRevokeRequest(memory_ids=[drop]),
         consent_token="t",
         memory_service=service,
     )
     assert result["revoked"] == 1 and result["tombstones"] == 1
-    assert "4269" not in str(result) and "meridian" not in str(result)
+    assert ACCOUNT_PIN not in str(result) and "meridian" not in str(result)
     # One request, one receipt, and it does not say which memory.
     receipt.assert_called_once()
     assert set(receipt.call_args.args[0]) == {"id", "event", "atMs"}
@@ -168,7 +169,9 @@ async def test_revoke_tombstones_named_facts_and_answers_with_counts(
     assert ids == {keep}
     # Durable: a rebuilt service still refuses to serve the revoked fact.
     reborn = _service(tmp_path)
-    hits = await reborn.search_memory(app_name="one", user_id=OWNER, query="meridian 4269")
+    hits = await reborn.search_memory(
+        app_name="one", user_id=OWNER, query=f"meridian {ACCOUNT_PIN}"
+    )
     assert list(hits.memories) == []
 
 
@@ -473,7 +476,7 @@ async def test_the_tick_job_rebuilds_once_a_tombstone_is_newer_than_the_last_reb
 
     job = pod_maintenance.memory_bank_rebuild_job
     service = _service(tmp_path, bank=SimpleNamespace(), provider_consent=True)
-    held = await service.remember("the meridian account ends in 4269")
+    held = await service.remember(f"the meridian account ends in {ACCOUNT_PIN}")
     await service.revoke([held], reason_code="owner_request")
     assert (await service.memory_status())["provider"]["stale"] is True
 
@@ -499,7 +502,7 @@ async def test_the_tick_job_rebuilds_once_a_tombstone_is_newer_than_the_last_reb
     # And durable: a rebuilt service honours the marker.
     assert (await _service(tmp_path).memory_status())["provider"]["stale"] is False
     assert calls == ["deferred", "rebuilt"]
-    assert "4269" not in str(report)
+    assert ACCOUNT_PIN not in str(report)
 
 
 async def test_the_tick_job_reports_a_failure_as_a_word_and_keeps_suppression(tmp_path):
@@ -755,7 +758,7 @@ async def test_revoke_and_status_open_for_an_owner_local_session_with_no_hub(
     _token, claims = await local_authority["admit"]("tdv_web_1", "web")
     service = _service(tmp_path)
     keep = await service.remember("prefers aisle seats")
-    drop = await service.remember("the meridian account ends in 4269")
+    drop = await service.remember(f"the meridian account ends in {ACCOUNT_PIN}")
 
     status = await run_memory_status(memory_service=service, **_local(authority, claims))
     assert status["schema"] == 2 and status["facts"] == 2
@@ -791,9 +794,7 @@ async def test_revoke_and_status_open_for_an_owner_local_session_with_no_hub(
     }
     assert set(result) == {"revoked", "tombstones", "provider"}
     assert set(result["provider"]) == set(status["provider"])
-    # Only the validated opaque ID path may coincidentally contain these digits.
-    public_status = {**status, "factIds": []}
-    assert all(secret not in str((result, public_status)) for secret in ("4269", "meridian"))
+    assert all(secret not in str((result, status)) for secret in (ACCOUNT_PIN, "meridian"))
 
 
 async def test_an_owner_local_session_withdraws_provider_consent_with_no_hub(

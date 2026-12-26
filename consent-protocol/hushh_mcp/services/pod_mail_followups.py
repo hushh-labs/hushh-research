@@ -19,7 +19,12 @@ from fastapi import HTTPException
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 from hushh_mcp.agents.email.runtime import FREE_JSON, run_email_gene
-from hushh_mcp.services import mail_delegate, mail_group_read, mail_roles
+from hushh_mcp.services import (
+    mail_delegate,
+    mail_group_read,
+    mail_meeting_settlement,
+    mail_roles,
+)
 from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
@@ -619,8 +624,11 @@ async def run_mail(
     model_factory,
     progressive=False,
     free_time=None,
+    cached_only=False,
 ):
     await check()
+    if cached_only and operation not in {"account", "inbox"}:
+        raise _refuse(403, "MAIL_READ_UNAVAILABLE")
 
     held = credentials.active_mail_account(selection.account)
     if (
@@ -642,7 +650,7 @@ async def run_mail(
         ):
             raise _refuse(409, "MAIL_CONNECTION_CHANGED")
 
-    connection = PodGmailConnection(owner, local_grant=held)
+    connection = PodGmailConnection(owner, local_grant=held, cached_only=cached_only)
 
     if operation == "trash-target":
         key = await asyncio.to_thread(resolve_pod_log_key)
@@ -665,7 +673,9 @@ async def run_mail(
         )
 
     if operation in {"inbox", "conversations"}:
-        key = await asyncio.to_thread(resolve_pod_log_key)
+        from hushh_mcp.services.pod_custody_port import existing_log_key
+
+        key = existing_log_key() if cached_only else await asyncio.to_thread(resolve_pod_log_key)
         place = {"key": key, "owner_user_id": owner, "account": held.gmail_mailbox_id}
         if operation == "inbox":
             return await _inbox_page(selection, new_reader(), place)
@@ -737,7 +747,7 @@ async def run_mail(
         ):
             raise _refuse(422, "INVALID_MAIL_REQUEST")
         now = time.time()
-        ledger = await resolve_store(owner, require_durable=True).load(
+        ledger = await resolve_store(owner, require_durable=True, session_only=cached_only).load(
             held.gmail_mailbox_id, held.account_subject, fingerprint(model_identity()), now
         )
         await current()
@@ -777,7 +787,7 @@ async def run_mail(
         from hushh_mcp.services.pod_mail_sync_state import resolve_store
         from hushh_mcp.services.private_mail_brief_batches import brief_batches
 
-        return brief_batches(
+        frames = brief_batches(
             new_reader,
             current,
             owner,
@@ -796,8 +806,12 @@ async def run_mail(
             read_now=selection.read_now,
             background=selection.background,
         )
+        # A meeting already on the calendar is not asked for again.
+        return mail_meeting_settlement.settle_frames(
+            frames, mail_meeting_settlement.calendar_lookup(owner, held.account_email)
+        )
 
-    return await assess_mail(
+    result = await assess_mail(
         operation,
         selection,
         owner=owner,
@@ -811,6 +825,13 @@ async def run_mail(
         settlement=settlement,
         free_time=free_time,
     )
+    if operation == "brief" and isinstance(result, dict):
+        result = await mail_meeting_settlement.settle(
+            result,
+            mail_meeting_settlement.calendar_lookup(owner, held.account_email),
+            now=time.time(),
+        )
+    return result
 
 
 async def _inbox_page(selection: InboxPage, reader, place: dict[str, Any]) -> dict[str, Any]:
@@ -1594,9 +1615,9 @@ async def assess_mail(
             answered = assessment.match
             verified = verified_match(answered, candidates, selection.document)
             # A group read's silence is not remembered: Check now still asks.
-            if not verified and not answered and not batched:
-                # These replies were read and do not settle the promise. They are not read again
-                # until another reply arrives.
+            if not verified and not batched:
+                # These replies were read and do not settle the promise, or the claim that they do
+                # did not hold up. They are not read again until another reply arrives.
                 remember(scope, digest)
             if answered and not verified and not batched:
                 raise _refuse(422, "MAIL_MATCH_UNVERIFIED")

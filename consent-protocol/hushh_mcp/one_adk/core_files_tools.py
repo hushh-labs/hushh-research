@@ -539,7 +539,7 @@ def _default_core_file_markdown(
         "- Lead immediately with clear conclusions, an answer-first > [!NOTE] executive synthesis on multi-part briefs, and prioritized next steps.\n"
         "- Ground complex briefings and reports in governing principles, then organize detail into separate-line headings, scannable tables with bold lead-ins, and direct labeled links.\n"
         "- Avoid repeating details already visible on companion cards or adding filler or robotic disclaimers.\n"
-        "- Styling core is a strong default base: owner tone, length, language, and standing preferences in Settings or soul.md always override it.\n\n"
+        "- Styling core is a strong default base: owner tone, length, language, and standing preferences in Settings or style.md always override it.\n\n"
         "## Voice & Style\n"
         f"- Tone: {tone_label}\n"
         f"- Response length: {length_label}\n"

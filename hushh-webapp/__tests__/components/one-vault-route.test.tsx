@@ -63,8 +63,12 @@ vi.mock("@/lib/vault/vault-context", () => ({
   }),
 }));
 
+vi.mock("@/components/secrets/use-website-logins", () => ({
+  useWebsiteLogins: () => ({ locked: false, busy: false, uncertain: false }),
+}));
+
 vi.mock("@/components/secrets/website-logins-workspace", () => ({
-  WebsiteLoginsWorkspace: ({ searchQuery }: { searchQuery?: string }) => (
+  WebsiteLoginsList: ({ searchQuery }: { searchQuery?: string }) => (
     <div data-testid="mock-website-logins">Logins:{searchQuery || "all"}</div>
   ),
 }));
@@ -238,12 +242,65 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
     expect(within(list).getByTestId("mock-website-logins")).toBeTruthy();
     expect(within(list).getByTestId("mock-wallet-cards")).toBeTruthy();
     expect(within(list).getByTestId("profile-secrets-list")).toBeTruthy();
+    expect(screen.getAllByText("OpenAI API Key")).toHaveLength(1);
+    expect(screen.queryByText("Access & sharing policies")).toBeNull();
+    const filters = within(screen.getByRole("group", { name: "Filter Vault" }));
+    expect(filters.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(filters.getByRole("button", { name: "Cards" }));
+    expect(screen.getByTestId("mock-wallet-cards")).toBeTruthy();
+    expect(screen.queryByTestId("mock-website-logins")).toBeNull();
+    expect(screen.queryByTestId("profile-secrets-list")).toBeNull();
+    expect(navMock.replace).not.toHaveBeenCalled();
+    fireEvent.click(filters.getByRole("button", { name: "All" }));
     fireEvent.change(screen.getByTestId("vault-search-input"), { target: { value: "bank" } });
-    expect(within(list).getByTestId("mock-website-logins").textContent).toBe("Logins:bank");
+    expect(screen.getByTestId("mock-website-logins").textContent).toBe("Logins:bank");
     expect(screen.queryByTestId("vault-tab-panel-logins")).toBeNull();
   });
 
-  it("syncs ?category= URL drill-downs, returns to More, and opens the Vault & Secrets tab", async () => {
+  it("offers one Add menu and routes card and manual creation to the existing owners", async () => {
+    render(<SecretsListGroup model={createSecretsModel()} singleList />);
+    const open = () => fireEvent.keyDown(screen.getByTestId("vault-add-secret-button"), { key: "Enter" });
+    open();
+    expect(await screen.findAllByRole("menuitem")).toHaveLength(4);
+    fireEvent.click(screen.getByTestId("vault-wallet-add-card"));
+    expect(navMock.push).toHaveBeenCalledWith(ROUTES.ONE_WALLET);
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    open();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Key, ID, or note" }));
+    expect(await screen.findByRole("dialog", { name: "Add to Vault & Secrets" })).toBeTruthy();
+  });
+
+  it("retires visible and pending reveals when filtering away the row", () => {
+    const model = createSecretsModel();
+    render(<SecretsListGroup model={{ ...model, revealed: { sec_key_1: "sample" } }} singleList />);
+    fireEvent.change(screen.getByTestId("vault-search-input"), { target: { value: "unmatched" } });
+    expect(model.hide).toHaveBeenCalledWith("sec_key_1");
+    expect(screen.queryByTestId("secret-revealed-value")).toBeNull();
+    cleanup();
+    const pending = createSecretsModel();
+    render(<SecretsListGroup model={{ ...pending, busyId: "sec_key_1" }} singleList />);
+    fireEvent.click(screen.getByRole("button", { name: "Logins" }));
+    expect(pending.hide).toHaveBeenCalledWith("sec_key_1");
+  });
+
+  it("keeps identity filing explicit and scoped to Keys & IDs", () => {
+    const model = createSecretsModel();
+    const filing = {
+      item: { ...model.items[0]!, kind: "government_id", label: "Saved ID", offerNoun: "ID" },
+      owner: model.lifetime,
+      state: "idle",
+    } as NonNullable<SecretsListModel["filing"]>;
+    render(<SecretsListGroup model={{ ...model, filing }} singleList />);
+    expect(screen.getByTestId("identity-documents-filing")).toBeTruthy();
+    expect(model.file).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cards" }));
+    expect(screen.queryByTestId("identity-documents-filing")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Keys & IDs" }));
+    fireEvent.click(screen.getByTestId("identity-documents-file"));
+    expect(model.file).toHaveBeenCalledTimes(1);
+  });
+
+  it("syncs ?category= URL drill-downs, returns to Sharing, and opens the Vault & Secrets tab", async () => {
     navMock.pathname = "/one/pkm";
     navMock.search = "category=financial";
     window.history.replaceState(null, "", "/one/pkm?category=financial");
@@ -284,7 +341,7 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
       },
     );
 
-    render(<PkmNaturalPanel />);
+    render(<><TopBarRouteExtensionHost /><PkmNaturalPanel /></>);
 
     // Deep-link ?category=financial opens Financial category directly
     expect(await screen.findByRole("heading", { name: "Financial" })).toBeTruthy();
@@ -295,7 +352,7 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
       navigateTopShellBack({ pathname: "/one/pkm", navigate });
     });
     expect(navigate).not.toHaveBeenCalled();
-    expect(navMock.replace).toHaveBeenLastCalledWith("/one/pkm", {
+    expect(navMock.replace).toHaveBeenLastCalledWith("/one/pkm?tab=sharing", {
       scroll: false,
     });
 
@@ -305,27 +362,23 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
       ).toBeTruthy(),
     );
 
-    // Clicking Financial category updates URL to /one/pkm?category=financial
-    window.history.replaceState(null, "", "/one/pkm");
+    // Reopening a category retains the Sharing tab.
+    window.history.replaceState(null, "", "/one/pkm?tab=sharing");
     fireEvent.click(
       screen.getByRole("button", { name: "Open category: Financial" }),
     );
     expect(navMock.replace).toHaveBeenLastCalledWith(
-      "/one/pkm?category=financial",
+      "/one/pkm?tab=sharing&category=financial",
       { scroll: false },
     );
 
-    // Back from the category returns to More, where the categories live.
+    // Back from the category returns to the same Sharing strip.
     act(() => {
       navigateTopShellBack({ pathname: "/one/pkm", navigate });
     });
-    expect(await screen.findByTestId("memory-more-view")).toBeTruthy();
-
-    // Back again leaves More for the Files home; Vault & Secrets is its second tab.
-    act(() => {
-      navigateTopShellBack({ pathname: "/one/pkm", navigate });
-    });
-    expect(await screen.findByTestId("memory-files-home")).toBeTruthy();
+    expect(await screen.findByTestId("memory-sharing-tab")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Sharing" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tablist")).toHaveLength(1);
     expect(navigate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("tab", { name: "Vault & Secrets" }));
     const vaultTab = await screen.findByTestId("memory-vault-tab");

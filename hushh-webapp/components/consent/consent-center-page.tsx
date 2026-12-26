@@ -32,7 +32,7 @@ import {
 } from "react";
 import type { ReadonlyURLSearchParams } from "next/navigation";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { openProfilePane } from "@/lib/navigation/profile-pane";
+import { buildProfileRoute } from "@/lib/navigation/profile-routes";
 import {
   ScopeCommerceService,
   formatCommerceMicroUsd,
@@ -4364,22 +4364,13 @@ export function ConsentCenterPage() {
                 />
               </div>
             ) : null}
-            {/* Memory sharing has its own settings. Opened from here, its Back
-                returns to Access, not to Memory. */}
             <Button data-consent-role="compact-action"
               type="button"
               variant="none"
               effect="fade"
               size="sm"
               className="size-11 shrink-0 !px-0 sm:w-auto sm:!px-3"
-              onClick={() =>
-                openProfilePane(
-                  window.location.pathname,
-                  window.location.search,
-                  { panel: "my-data", detail: "sharing" },
-                  { returnsToOrigin: true },
-                )
-              }
+              onClick={() => router.push(buildProfileRoute({ panel: "my-data", detail: "sharing" }))}
               aria-label="Memory sharing"
               title="Memory sharing"
               data-testid="consent-memory-sharing"

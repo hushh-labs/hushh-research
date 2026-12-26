@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 from hushh_mcp.services.calendar_insights_memory import (
+    HISTORY_LOADING,
     CalendarInsightsMemory,
     confirmed_change,
     event_revision,
@@ -95,6 +96,7 @@ def activity_event(
     description = str(event.get("description") or "").strip()
     conference_url = str(event.get("conference_url") or "").strip()
     location = str(event.get("location") or "").strip()
+    organizer = event.get("organizer")
     return {
         "id": event_id,
         "calendar_id": calendar_id,
@@ -125,6 +127,12 @@ def activity_event(
             else {}
         ),
         **({"attachments": attachments} if attachments else {}),
+        # Who to ask for a meeting's notes or recording; the same kind of address as an attendee.
+        **(
+            {"organizer": {key: organizer.get(key) for key in ("email", "displayName", "self")}}
+            if isinstance(organizer, dict)
+            else {}
+        ),
         "attendees": [
             {key: person.get(key) for key in ("email", "display_name", "self", "response_status")}
             for person in attendees[:100]
@@ -175,6 +183,8 @@ async def read_activity(
                 )
                 return memory, await memory.read(), True
             except GoogleConnectionError as exc:
+                if exc.reason_code == HISTORY_LOADING:
+                    return None, [], False  # Still reading; the next visit has it.
                 # A private pod without optional commit-log persistence configured has no
                 # stored change receipts; that is not a degraded Google Calendar read.
                 if exc.status_code == 503 and "storage is unavailable" in str(exc):
@@ -328,6 +338,8 @@ async def read_activity_combined(
                 )
                 return memory, await memory.read(), True
             except GoogleConnectionError as exc:
+                if exc.reason_code == HISTORY_LOADING:
+                    return None, [], False
                 if exc.status_code == 503 and "storage is unavailable" in str(exc):
                     return None, [], True
                 if attempt + 1 < _MEMORY_READ_ATTEMPTS:

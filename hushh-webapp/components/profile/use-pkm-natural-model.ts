@@ -40,6 +40,7 @@ import {
   prepareNaturalLanguagePkm,
   type PkmNaturalLanguageSourceCoverage,
 } from "@/lib/pkm/pkm-natural-language-ingestion";
+import { useWikiProjectionRevision } from "@/lib/pkm/wiki-projection-status";
 import { usePkmDomainChangeRevision } from "@/lib/pkm/use-pkm-domain-change-revision";
 import {
   buildLocationMemoryPresentation,
@@ -68,6 +69,8 @@ import {
 import { PkmExportService } from "@/lib/services/pkm-export-service";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { useReviewerPkmProof } from "@/lib/testing/use-reviewer-pkm-proof";
+import { ownerChatMemory } from "@/lib/agent/chat-memory-owner";
+import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { useVault } from "@/lib/vault/vault-context";
 
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
@@ -87,6 +90,12 @@ type DomainDetailState = {
 };
 
 type MemoryReadSession = symbol;
+
+function ownerManifest(manifest: DomainManifest | null, owner: string, domain: string) {
+  return manifest?.domain === domain && (!manifest.user_id || manifest.user_id === owner)
+    ? manifest
+    : null;
+}
 
 export type MemoryWorkspaceTab = "soul" | "browse" | "add" | "sharing";
 export const MEMORY_WORKSPACE_TABS = [
@@ -158,7 +167,7 @@ export function usePkmNaturalModel({
   const activePathname = normalizeStaticExportPathname(rawPathname ?? ROUTES.PKM);
   const syncsCategoryWithUrl = view === "home" && activePathname === ROUTES.PKM;
   const { user, userId: applicationOwnerId, loading: authLoading, sessionVerificationRequired } = useAuth();
-  const { isVaultUnlocked, vaultKey, vaultOwnerToken, tokenExpiresAt } =
+  const { isVaultUnlocked, vaultKey, vaultOwnerToken, tokenExpiresAt, getVaultOwnerToken } =
     useVault();
   const locationView = view === "location" || view === "location-detail";
   // Cache tags change with authority, without retaining copies of vault keys.
@@ -234,18 +243,20 @@ export function usePkmNaturalModel({
     ],
   );
   const setSelectedDomainKey = useCallback(
-    (domainKey: string | null) => {
+    (domainKey: string | null, section?: string) => {
       if (presentationOwnerRef.current !== presentationOwner) return;
       setNavigationState((value) => ({
         ...(value.owner === presentationOwner ? value : emptyNavigation),
         domainKey,
-        path: [],
+        path: domainKey && section ? [section] : [],
         card: null,
       }));
       if (syncsCategoryWithUrl) {
         const params = new URLSearchParams(
           typeof window !== "undefined" ? window.location.search : "",
         );
+        params.set("tab", "sharing");
+        if (params.get("detail") === "sharing") params.delete("detail");
         if (domainKey) {
           params.set("category", domainKey);
         } else {
@@ -313,6 +324,25 @@ export function usePkmNaturalModel({
     tokenExpiresAt,
   };
   const operationEpoch = snapshotVaultSessionEpoch();
+  useEffect(() => {
+    if (
+      !syncsCategoryWithUrl || !applicationOwnerId || !vaultKey || !vaultOwnerToken ||
+      !isAgentPkmProcessingReady(captureReadinessRef.current, vaultOwnerToken) ||
+      !isVaultSessionEpochCurrent(operationEpoch) ||
+      snapshotValidatedAuthSessionOwner()?.userId !== applicationOwnerId ||
+      getVaultOwnerToken?.() !== vaultOwnerToken
+    ) return;
+    // The vault owns this runtime across page changes. Only lock or owner change retires it.
+    ownerChatMemory({
+      userId: applicationOwnerId,
+      vaultKey,
+      vaultEpoch: operationEpoch,
+      token: vaultOwnerToken,
+      readToken: getVaultOwnerToken,
+    });
+  }, [syncsCategoryWithUrl, applicationOwnerId, authLoading, sessionVerificationRequired,
+    isVaultUnlocked, vaultKey, vaultOwnerToken, tokenExpiresAt, operationEpoch, getVaultOwnerToken]);
+
   const operationIsCurrent = () =>
     memoryReadSessionRef.current === memoryReadSession &&
     isVaultSessionEpochCurrent(operationEpoch) &&
@@ -350,7 +380,10 @@ export function usePkmNaturalModel({
     },
     [],
   );
-  const pkmChangeRevision = usePkmDomainChangeRevision(applicationOwnerId);
+  // Completion can create the first domain, even if no cards were previously visible.
+  const domainRevision = usePkmDomainChangeRevision(applicationOwnerId);
+  const projectionRevision = useWikiProjectionRevision(applicationOwnerId);
+  const pkmChangeRevision = domainRevision + projectionRevision;
   const mountedPkmRevisionRef = useRef<{
     session: MemoryReadSession;
     revision: number;
@@ -771,7 +804,11 @@ export function usePkmNaturalModel({
     [memoryReadSession],
   );
   const [sharingManifestsLoading, setSharingManifestsLoading] = useState(false);
-  const [sharingActionKey, setSharingActionKey] = useState<string | null>(null);
+  const [sharingAction, setSharingAction] = useState<{
+    session: MemoryReadSession;
+    key: string;
+  } | null>(null);
+  const sharingActionKey = sharingAction?.session === memoryReadSession ? sharingAction.key : null;
   const [cardManifestState, setCardManifestState] = useState<{
     session: MemoryReadSession;
     manifest: DomainManifest | null;
@@ -888,8 +925,6 @@ export function usePkmNaturalModel({
           setSharingResolved(true);
         })
         .catch(() => {
-          // Domain-level sharing is not shown on the Saved screen anymore; a
-          // memory's own sharing state is verified per scope in its detail view.
           if (!cancelled) setSharingResolved(false);
         });
       await Promise.allSettled([metadataTask, sharingTask]);
@@ -949,12 +984,6 @@ export function usePkmNaturalModel({
       ) || null,
     [selectedDomainKey, visibleMetadataDomains],
   );
-
-  // Entering or leaving a category always starts the nested browser at the
-  // category root; Back then walks the stack down exactly one segment at a time.
-  useEffect(() => {
-    setPathStack([]);
-  }, [selectedDomainKey, setPathStack]);
 
   // Only ever browse cards whose domain a consumer is allowed to see. This is a
   // second guard behind buildPkmMemorySnapshot: reserved domains (runtime
@@ -1168,8 +1197,9 @@ export function usePkmNaturalModel({
           applicationOwnerId,
           domain.key,
           vaultOwnerToken,
+          pkmChangedWhileMounted || refreshNonce > 0,
         ).catch(() => null);
-        manifestEntries.push([domain.key, manifest] as const);
+        manifestEntries.push([domain.key, ownerManifest(manifest, applicationOwnerId, domain.key)]);
       }
     };
     void Promise.all(
@@ -1188,6 +1218,7 @@ export function usePkmNaturalModel({
   }, [
     refreshNonce,
     pkmChangeRevision,
+    pkmChangedWhileMounted,
     setSharingManifests,
     applicationOwnerId,
     vaultOwnerToken,
@@ -1332,7 +1363,7 @@ export function usePkmNaturalModel({
       vaultOwnerToken,
     )
       .then((manifest) => {
-        if (!cancelled) setSelectedCardManifest(manifest);
+        if (!cancelled) setSelectedCardManifest(ownerManifest(manifest, applicationOwnerId, selectedCard.domain));
       })
       .catch(() => {
         if (!cancelled) setSelectedCardManifest(null);
@@ -1918,11 +1949,13 @@ export function usePkmNaturalModel({
       !operationIsCurrent() ||
       !applicationOwnerId ||
       !vaultOwnerToken ||
+      sharingActionKey ||
+      !ownerManifest(params.manifest, applicationOwnerId, params.domain) ||
       params.scopeHandles.length === 0
     )
       return;
     const actionKey = `${params.domain}:${params.scopeHandles.join(",")}`;
-    setSharingActionKey(actionKey);
+    setSharingAction({ session: memoryReadSession, key: actionKey });
     try {
       const operation = PersonalKnowledgeModelService.updateScopeExposure({
         beforeEffect: assertOperationCurrent,
@@ -1949,7 +1982,7 @@ export function usePkmNaturalModel({
       if (result.manifest) {
         setSharingManifests((current) => ({
           ...current,
-          [params.domain]: result.manifest,
+          [params.domain]: ownerManifest(result.manifest, applicationOwnerId, params.domain),
         }));
       }
       setRefreshNonce((value) => value + 1);
@@ -1957,7 +1990,7 @@ export function usePkmNaturalModel({
       // The toast is intentionally redacted. Scope exposure never exposes server detail.
     } finally {
       if (memoryReadSessionRef.current === memoryReadSession)
-        setSharingActionKey(null);
+        setSharingAction(null);
     }
   }
 

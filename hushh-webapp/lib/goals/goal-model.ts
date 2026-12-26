@@ -164,7 +164,6 @@ const CHECKIN_CHANNEL_SET = new Set<string>(["feed", "feed_push"]);
 const CHECKIN_CADENCE_SET = new Set<string>(["weekly", "biweekly", "monthly"]);
 const GOAL_ENTITY_KIND_SET = new Set<string>(["goal", "zone"]);
 const GOAL_BASELINE_SOURCE_SET = new Set<string>(["user", "memory", "connector"]);
-const GOAL_ENTRY_KIND_SET = new Set<string>(["progress", "note", "checkin", "boundary", "receipt"]);
 const SAFE_GOAL_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 function validateGoalZoneId(value: unknown): GoalZoneId | null {
@@ -242,13 +241,6 @@ function validateGoalStages(value: unknown): GoalStage[] {
       steps,
     };
   });
-}
-
-export function validateGoalEntryKind(value: unknown): GoalEntryKind {
-  if (typeof value !== "string" || !GOAL_ENTRY_KIND_SET.has(value)) {
-    throw new GoalContractError("invalid_goal");
-  }
-  return value as GoalEntryKind;
 }
 
 export function validateGoalCheckin(value: unknown): GoalCheckinConfig | null {

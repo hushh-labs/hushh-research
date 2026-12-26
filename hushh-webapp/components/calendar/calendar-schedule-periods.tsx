@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import {
   dayBounds, eventInterval, isBusyMeeting, monthGrid, rangeLabel, shiftDate, summarizeDay, weekDays, weekStart, occurrenceKey,
@@ -52,9 +52,13 @@ const STRIP_WEEKS = STRIP_WEEKS_BEFORE * 2 + 1;
  * It opens on the selected day's week, and a pick from the Choose date dialog brings that week into view. `open`
  * draws it without a card around it. `read` is the span of days the page has read; others are not described.
  */
-export function WeekStrip({ date, today, zone, events, onPick, open = false, read }: {
+export function WeekStrip({ date, today, zone, events, onPick, open = false, read, home = 0, onShownWeek }: {
   date: string; today: string; zone: string; events: CalendarEventSummary[]; onPick: (date: string) => void; open?: boolean;
   read?: { from: string; to: string } | null;
+  /** Counts "Today" taps: each brings the selected day's week back, even when the day did not change. */
+  home?: number;
+  /** The Monday of the week scrolled into view. */
+  onShownWeek?: (week: string) => void;
 }) {
   const [anchor, setAnchor] = useState(date);
   const days = useMemo(() => {
@@ -65,22 +69,39 @@ export function WeekStrip({ date, today, zone, events, onPick, open = false, rea
   if (date < days[0]! || date > days[days.length - 1]!) setAnchor(date);
   const scroller = useRef<HTMLDivElement>(null);
   const placed = useRef(false);
+  const lastHome = useRef(home);
+  const settle = useRef<number | null>(null);
+  useEffect(() => () => { if (settle.current !== null) window.clearTimeout(settle.current); }, []);
+  const scrolled = () => {
+    if (!onShownWeek) return;
+    if (settle.current !== null) window.clearTimeout(settle.current);
+    settle.current = window.setTimeout(() => {
+      const track = scroller.current, tile = track?.querySelector<HTMLElement>("[data-date]");
+      if (!track?.clientWidth || !tile?.offsetWidth) return;
+      // The day in the middle of the strip names the week on screen.
+      const step = (track.scrollWidth || tile.offsetWidth * days.length) / days.length;
+      const middle = days[Math.min(days.length - 1, Math.max(0, Math.floor((track.scrollLeft + track.clientWidth / 2) / step)))];
+      if (middle) onShownWeek(weekStart(middle));
+    }, 120);
+  };
   useLayoutEffect(() => {
     const track = scroller.current;
     const tile = track?.querySelector<HTMLElement>(`[data-date="${date}"]`);
     const week = track?.querySelector<HTMLElement>(`[data-date="${weekStart(date)}"]`);
     if (!track || !tile || !week) return;
     const visible = tile.offsetLeft >= track.scrollLeft - 1 && tile.offsetLeft + tile.offsetWidth <= track.scrollLeft + track.clientWidth + 1;
-    if (placed.current && visible) return;
+    const asked = lastHome.current !== home;
+    lastHome.current = home;
+    if (placed.current && visible && !asked) return;
     const calm = !placed.current || (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     placed.current = true;
     if (typeof track.scrollTo === "function") track.scrollTo({ left: week.offsetLeft, behavior: calm ? "auto" : "smooth" });
     else track.scrollLeft = week.offsetLeft;
-  }, [date, days]);
+  }, [date, days, home]);
   const dayEvents = useMemo(() => new Map(days.filter(day => read && day >= read.from && day <= read.to).map(day => [day, eventsOn(events, day, zone)] as const)), [days, read, events, zone]);
   return <div className={open ? styles.openStrip : styles.calendar}>
     {/* A horizontal scroller inside a tabbed page: it keeps its own sideways drags from turning the Calendar tab. */}
-    <div ref={scroller} className={`${styles.week} ${styles.stripScroll}`} role="group" aria-label="Choose a day" data-calendar-day-strip data-no-route-swipe data-swipe-views-horizontal-scroll>
+    <div ref={scroller} onScroll={scrolled} className={`${styles.week} ${styles.stripScroll}`} role="group" aria-label="Choose a day" data-calendar-day-strip data-no-route-swipe data-swipe-views-horizontal-scroll>
       {days.map(day => <DateButton key={day} date={day} selected={date} today={today} zone={zone} events={dayEvents.get(day) ?? null} onPick={onPick} />)}
     </div>
   </div>;

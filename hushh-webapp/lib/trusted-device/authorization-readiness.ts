@@ -14,7 +14,7 @@ export const DEVICE_PREREQUISITE_STEPS = {
   login_required: {
     title: "Sign in to connect",
     message:
-      "Sign in to One and finish setting up your account, then try connecting again from Puppy One.",
+      "Sign in to One and you’ll come back here to approve this computer. Puppy One waits about five minutes.",
     action: "Sign in to One",
     href: ROUTES.LOGIN,
   },
@@ -35,6 +35,15 @@ export const DEVICE_PREREQUISITE_STEPS = {
     href: ROUTES.PROFILE_ACCOUNT_PHONE,
   },
 } as const;
+
+/** Sign-in that returns to this same approval, so one attempt is enough. */
+export function deviceSignInHref(request: Record<string, string | undefined>): string {
+  const query = new URLSearchParams(
+    Object.entries(request).filter((entry): entry is [string, string] => Boolean(entry[1])),
+  );
+  const approval = `${ROUTES.PROFILE_SECURITY_DEVICE_AUTHORIZE}?${query}`;
+  return `${ROUTES.LOGIN}?redirect=${encodeURIComponent(approval)}`;
+}
 
 /** Negative callback only: no credentials, approval code, or arbitrary redirect. */
 export function devicePrerequisiteCallback(

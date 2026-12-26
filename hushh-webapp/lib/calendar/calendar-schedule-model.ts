@@ -110,7 +110,8 @@ export function isAllDayEvent(event: Pick<CalendarEventSummary, "start">): boole
 function declinedByOwner(event: CalendarEventSummary, accountEmail?: string | null): boolean {
   if (event.decline_view) return true;
   const own = event.attendees?.find(guest => accountEmail ? guest.email?.toLowerCase() === accountEmail.toLowerCase() : guest.self);
-  return own?.response_status === "declined";
+  // A private day lists no guest addresses; the owner's own answer arrives on the event.
+  return (own?.response_status ?? (event as { self_response?: string }).self_response) === "declined";
 }
 
 /** Time the person is actually committed: scheduled, shown as busy and not declined. */
@@ -234,15 +235,20 @@ export function seriesKey(event: Pick<CalendarEventSummary, "account_id" | "cale
   return event.recurring_event_id ? [event.account_id || "default", event.calendar_id || "primary", event.recurring_event_id].join("\u001f") : null;
 }
 
-/** An event appears once even when several accounts carry a copy of the same occurrence. */
+/**
+ * An event appears once even when several accounts carry a copy of the same occurrence, and the copy the
+ * owner organises is the one kept. A private agent names the shared occurrence `occurrence_ref`.
+ */
 export function dedupeOccurrences(events: CalendarEventSummary[]): CalendarEventSummary[] {
-  const seen = new Set<string>();
-  return events.filter(event => {
-    const key = event.ical_uid && eventInterval(event) ? `${event.ical_uid}\u001f${eventInterval(event)!.start}` : occurrenceKey(event);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const hosts = (event: CalendarEventSummary) => event.can_manage === true || event.organizer?.self === true;
+  const once = new Map<string, CalendarEventSummary>();
+  for (const event of events) {
+    const shared = event.occurrence_ref || event.ical_uid;
+    const key = shared && eventInterval(event) ? `${shared}\u001f${eventInterval(event)!.start}` : occurrenceKey(event);
+    const held = once.get(key);
+    if (!held || (hosts(event) && !hosts(held))) once.set(key, event);
+  }
+  return [...once.values()];
 }
 
 export type RibbonKind = "recurring" | "weekdays" | "design" | "client" | "team" | "focus" | "personal" | "other";

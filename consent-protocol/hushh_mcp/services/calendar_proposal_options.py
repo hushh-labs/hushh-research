@@ -22,6 +22,7 @@ def _extended_review(action: str, plan: dict[str, Any]) -> bool:
                 "weekly_recurrence",
                 "reminders",
                 "add_attendees",
+                "remove_attendees",
                 "add_meet_link",
             )
         )

@@ -110,6 +110,19 @@ def _send_user_data_push_with_status(
             "notification_category": notification_category,
             **{k: str(v) for k, v in (data or {}).items() if str(v or "").strip()},
         }
+        is_proactive_brief = (
+            str(message_data.get("proactive_brief") or "").strip().lower() == "true"
+        )
+        if (
+            show_alert
+            and not is_proactive_brief
+            and str(message_data.get("sync_only") or "").strip().lower() != "true"
+            and notification_type not in {"direct_message", "location_circle_message"}
+            and "badge_count" not in message_data
+        ):
+            from hushh_mcp.services.chat_notification_state import alert_badge_count
+
+            message_data["badge_count"] = str(alert_badge_count(user_id, db=get_db()))
         # Existing notification lanes retain their recipient reconciliation
         # field. Privacy-scoped callers can opt out when their opaque message
         # reference is sufficient and a raw account identifier must never
@@ -1274,15 +1287,15 @@ def send_wallet_activity_push(
         return 0
     clean_type = str(event_type or "wallet_card_request").strip().lower()
     if clean_type == "wallet_card_shared":
-        title = "Wallet card shared with you"
-        body = "Open One Wallet to view your temporary card access."
+        title = "Wallet card shared"
+        body = "Open One Wallet to view temporary card access."
     elif clean_type == "wallet_card_revoked":
         title = "Wallet card access ended"
-        body = "A shared Wallet card access grant was updated."
+        body = "Shared Wallet card access was updated."
     else:
         clean_type = "wallet_card_request"
         title = "Wallet card request"
-        body = "A connection requested temporary card access in One Wallet."
+        body = "Someone requested temporary card access in Wallet."
     clean_ref = str(resource_id or "").strip()
     deep_link = f"/one/wallet?requestId={quote(clean_ref, safe='')}" if clean_ref else "/one/wallet"
     return send_user_data_push(
@@ -1313,12 +1326,12 @@ def send_finance_activity_push(
     clean_type = str(event_type or "kai_analysis_completed").strip().lower()
     if clean_type == "portfolio_import_ready":
         title = "Portfolio import ready"
-        body = "Your statement is ready to review privately in One Finance."
+        body = "Your statement is ready to review in One Finance."
         deep_link = "/one/finance"
     else:
         clean_type = "kai_analysis_completed"
-        title = "One Finance analysis is ready"
-        body = "Tap to view your private portfolio decision review in One Finance."
+        title = "Finance analysis ready"
+        body = "Tap to view your private review in One Finance."
         deep_link = "/one/finance"
     clean_ref = str(resource_id or "").strip()
     return send_user_data_push(
@@ -1353,14 +1366,14 @@ def send_world_model_ready_push(
         else "/one/profile/world-model"
     )
     body = (
-        "Your Personal World Model research is ready to review in One."
+        "Your Personal World Model is ready to review."
         if str(outcome or "ready").strip().lower() == "ready"
-        else "Your Personal World Model has updates ready for your review."
+        else "Your Personal World Model has new updates."
     )
     return send_user_data_push(
         user_id,
         notification_type="world_model_ready",
-        title="Your Personal World Model is ready",
+        title="World Model is ready",
         body=body,
         deep_link=deep_link,
         notification_tag=f"world-model-ready:{clean_ref or 'latest'}",
@@ -1387,9 +1400,9 @@ def send_advisor_review_push(
         f"/one/connect?advisorReviewId={quote(clean_ref, safe='')}" if clean_ref else "/one/connect"
     )
     body = (
-        "A client portfolio review needs your attention in One Connect."
+        "A client review needs attention in One Connect."
         if str(role or "").strip().lower() == "advisor"
-        else "Your advisor review has a new update in One Connect."
+        else "Your advisor review has a new update in Connect."
     )
     return send_user_data_push(
         user_id,
@@ -1418,8 +1431,8 @@ def send_career_activity_push(
     return send_user_data_push(
         user_id,
         notification_type=str(event_type or "career_resume_ready").strip().lower(),
-        title="Your Career profile is ready",
-        body="Review your privately extracted experience in One Career.",
+        title="Career profile ready",
+        body="Review your extracted resume in One Career.",
         deep_link="/one/career",
         notification_tag="career-resume-ready",
         notification_category="ONE_CAREER",
@@ -1442,14 +1455,14 @@ def send_personal_agent_lifecycle_push(
         return 0
     clean_type = str(event_type or "").strip().lower()
     if clean_type == "personal_agent_ready":
-        title = "Your private One agent is ready"
-        body = "Open One to start using your private personal agent."
+        title = "Your One agent is ready"
+        body = "Open One to start using your personal agent."
     elif clean_type == "personal_agent_updated":
-        title = "Your private One agent was updated"
-        body = "Your personal agent finished installing its latest update."
+        title = "Your One agent updated"
+        body = "Your personal agent finished its latest update."
     elif clean_type == "personal_agent_failed":
-        title = "Private agent setup needs attention"
-        body = "Open One to review and retry your personal agent setup."
+        title = "Agent setup needs help"
+        body = "Open One to review and retry your agent setup."
     else:
         return 0
     clean_ref = str(operation_id or "").strip()
@@ -1489,12 +1502,12 @@ def send_referral_activity_push(
         return 0
     clean_reason = str(reason or "joined").strip().lower()
     if "milestone" in clean_reason or "reward" in clean_reason or "award" in clean_reason:
-        title = "Referral reward update in One"
-        body = "You unlocked new progress in your One Referrals dashboard."
+        title = "Referral reward unlocked"
+        body = "You unlocked new progress in One Referrals."
         ntype = "referral_milestone_reached"
     else:
-        title = "Someone joined via your One invite"
-        body = "Open Referrals to see your updated points and streak."
+        title = "New referral joined"
+        body = "Open Referrals to see your updated points."
         ntype = "referral_joined"
     return send_user_data_push(
         user_id,

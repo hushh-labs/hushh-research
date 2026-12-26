@@ -131,6 +131,7 @@ from hushh_mcp.services.trusted_device_service import (
     TrustedDeviceService,
     trusted_devices_enabled,
 )
+from hushh_mcp.types import AgentID, UserID
 
 _DEFAULT_GET_SUPPORT_EMAIL_SERVICE = get_support_email_service
 
@@ -1339,8 +1340,8 @@ async def issue_puppy_inference_grant(
     scope = ConsentScope.CAP_PUPPY_INFERENCE.value
     agent_id = f"device:{device_id}"
     token = issue_token(
-        user_id=firebase_uid,
-        agent_id=agent_id,
+        user_id=UserID(firebase_uid),
+        agent_id=AgentID(agent_id),
         scope=scope,
         expires_in_ms=15 * 60 * 1000,
     )

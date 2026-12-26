@@ -344,5 +344,10 @@ def read_flights() -> ReadFlights:
 
 def invalidate_calendar_reads(user_id: str) -> None:
     """Called around every Calendar write: nothing remembered for this owner outlives it."""
+    from hushh_mcp.services.mail_meeting_settlement import (  # noqa: PLC0415
+        forget as forget_meetings,
+    )
+
     _flights.invalidate_user(user_id)
     invalidate_event_digests(user_id)
+    forget_meetings(user_id)

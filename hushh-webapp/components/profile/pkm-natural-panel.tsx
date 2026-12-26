@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useLayoutEffect, useRef } from "react";
+import { Suspense, useLayoutEffect, useRef } from "react";
 import {
   SpinnerGapIcon as Loader2,
   LockIcon as Lock,
@@ -21,6 +21,7 @@ import { PkmDomainSharing } from "@/components/profile/pkm-domain-sharing";
 import { MemoryCommerceSummary } from "@/components/profile/memory-commerce-summary";
 import { ScopeTariffEditor } from "@/components/consent/scope-tariff-editor";
 import { consentScopeForPermission } from "@/lib/personal-knowledge-model/slice-publishing";
+import { useWikiProjectionStatus } from "@/lib/pkm/wiki-projection-status";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Button } from "@hushh/morphy/ui/morphy";
 import { ROUTES, normalizeStaticExportPathname } from "@/lib/navigation/routes";
@@ -28,7 +29,7 @@ import { buildPkmShareBundles } from "@/lib/profile/pkm-memory-tree";
 import { sharingPriceTargets } from "@/lib/profile/pkm-sharing-price-review";
 
 import { MemoryKnowledgeHub } from "./memory-knowledge-hub";
-import { MemoryFilesHome, rememberMemoryMoreView } from "./memory-files-home";
+import { MemoryFilesHome } from "./memory-files-home";
 import {
   cardImpactKey,
   usePkmNaturalModel,
@@ -176,10 +177,7 @@ export function PkmNaturalPanelBody({
     replaceRoute,
   } = model;
   const { nativeDataState } = model;
-  const insideMore = view === "home" && Boolean(selectedCard || selectedMetadataDomain);
-  useEffect(() => {
-    if (insideMore) rememberMemoryMoreView(ownerId);
-  }, [insideMore, ownerId]);
+  const projection = useWikiProjectionStatus(ownerId);
   const nativeBeacon = (
     <NativeTestBeacon
       routeId={
@@ -460,8 +458,18 @@ export function PkmNaturalPanelBody({
       {nativeBeacon}
       <MemoryFilesHome
         ownerId={ownerId}
-        more={
+        sharing={
       <div className="space-y-5 pb-1 pr-px" data-pkm-saved-panel="true">
+        {projection === "compiling" ? (
+          <p role="status" className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" aria-hidden />
+            Preparing sharing choices from your Personal wiki…
+          </p>
+        ) : projection === "error" ? (
+          <p role="status" className="px-1 text-sm text-muted-foreground">
+            Some Personal wiki pages could not be prepared for sharing. Your saved pages are still available.
+          </p>
+        ) : null}
         <MemoryKnowledgeHub showCoreFiles={false} />
         {(bootstrapLoading ||
           (!metadata && !bootstrapError) ||
@@ -495,6 +503,7 @@ export function PkmNaturalPanelBody({
                 {categories.map(renderCategoryRow)}
               </SettingsGroup>
             ) : metadata &&
+              projection === "idle" &&
               !bootstrapLoading &&
               !bootstrapError &&
               !memoryCardsLoading &&
@@ -560,6 +569,17 @@ export function PkmNaturalPanelBody({
           exportError={exportError}
           handleExportMemory={handleExportMemory}
           updateSharingBundles={updateSharingBundles}
+          onOpenSection={(domain, section) => {
+            if (domain === "location") {
+              navigate(ROUTES.PKM_LOCATION);
+              return;
+            }
+            const leaf = memoryCards.find(card =>
+              card.domain === domain && card.pathSegments.length === 1 && card.pathSegments[0] === section,
+            );
+            setSelectedDomainKey(domain, leaf ? undefined : section);
+            if (leaf) openMemory(leaf);
+          }}
         />
       </div>
         }

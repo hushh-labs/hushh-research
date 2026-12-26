@@ -354,8 +354,19 @@ def proof_current(context: Any, proof: dict[str, Any]) -> bool:
 
 
 async def require_action(context: Any, action: Action) -> dict[str, Any] | None:
-    if action in await request_scope(context) and calendar_review_admitted(context):
+    asked_for = action in await request_scope(context)
+    if asked_for and calendar_review_admitted(context):
         return None
+    if asked_for and not calendar_untrusted_read(context):
+        # The owner did ask. A calendar search called beside this one is still open, and a
+        # review is never staged while a read is. The next step may prepare it.
+        logger.info("calendar.proposal_refused reason=beside_read action=%s", action)
+        return {
+            "status": "blocked",
+            "reason_code": "calendar_review_beside_read",
+            "message": "Nothing is prepared yet: a calendar search was called beside this. Call "
+            "this again now, on its own, with the exact start_at and end_at the owner chose.",
+        }
     return scope_refusal(action, context)
 
 

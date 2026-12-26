@@ -820,3 +820,69 @@ async def test_one_can_move_to_trash_and_recover_in_chat(gmail, client):
     done = await _ask_one(client, "untrash", offer=offer, ordinals=[1], confirmed=True)
     assert done == {"status": "untrashed", "count": 1}
     assert "TRASH" not in gmail.labels("t")[0]
+
+
+@pytest.mark.parametrize("operation", ["inbox", "account"])
+def test_read_only_mail_uses_only_selected_cached_grant(gmail, client, monkeypatch, operation):
+    from unittest.mock import Mock
+
+    from hushh_mcp.services import pod_connector_tokens as tokens
+    from hushh_mcp.services import pod_custody_port as custody
+
+    path = "/api/one/pod/read-only/gmail/followups/" + operation
+    body = {"account": ACCOUNT, "connection": GRANT}
+    gmail.add("one")
+    source = tokens.PodGoogleTokenSource(clock=lambda: 100)
+    refresh = AsyncMock(side_effect=AssertionError("must not renew"))
+    monkeypatch.setattr(source, "_refresh", refresh)
+    monkeypatch.setattr(tokens, "_SOURCE", source)
+    forget = Mock(side_effect=AssertionError("must not evict"))
+    monkeypatch.setattr(source, "forget", forget)
+    provision = Mock(side_effect=AssertionError("must not provision"))
+    monkeypatch.setattr(custody.GcpKmsCustodyAdapter, "resolve_log_key", provision)
+    monkeypatch.setattr(custody, "_log_key_cache", {})
+    if operation == "inbox":
+        body["folder"] = "inbox"
+        assert client.post(path, headers=SESSION, json=body).status_code == 503
+        provision.assert_not_called()
+        identity = custody.cacheable_custody_identity(custody.resolve_key_custody_port())
+        custody._log_key_cache[identity] = KEY
+    assert client.post(path, headers=SESSION, json=body).status_code == 503
+    assert not gmail.requests
+    scopes = tokens.required_scopes("gmail", "read", _login().granted_scopes)
+    source._cache[f"gmail:{ACCOUNT}", scopes] = (GRANT, 1, "warm", 500)
+    response = client.post(path, headers=SESSION, json=body)
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "private, no-store"
+    assert gmail.requests and not gmail.writes()
+    if operation == "account":
+        from types import SimpleNamespace
+
+        from hushh_mcp.services import pod_memory_service, pod_session_authority
+
+        counts = {**body, "folder_counts": True}
+        log = pod_memory_service._resolve_log()
+        fallback = Mock(side_effect=AssertionError("no lazy storage"))
+        monkeypatch.setattr(pod_memory_service, "_resolve_log", fallback)
+        assert client.post(path, headers=SESSION, json=counts).status_code == 503
+        fallback.assert_not_called()
+        authority = _Session()
+        monkeypatch.setattr(authority, "_store", SimpleNamespace(_log=log), raising=False)
+        monkeypatch.setattr(pod_session_authority, "active_session_authority", lambda: authority)
+        gmail.broken["GET", "/labels/DRAFT"] = lambda _: gmail._json({"messagesTotal": 2})
+        result = client.post(path, headers=SESSION, json=counts)
+        assert result.status_code == 200, result.text
+        assert result.json()["counts"]["drafts"] == 2
+        gmail.broken["GET", "/profile"] = 401
+        assert client.post(path, headers=SESSION, json=body).status_code != 200
+    _connect(_login(generation=2))
+    assert client.post(path, headers=SESSION, json=body).status_code == 503
+    refresh.assert_not_awaited()
+    forget.assert_not_called()
+    provision.assert_not_called()
+    assert (
+        client.post(
+            "/api/one/pod/read-only/gmail/followups/brief", headers=SESSION, json=body
+        ).status_code
+        == 404
+    )

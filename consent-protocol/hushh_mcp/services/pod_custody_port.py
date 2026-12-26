@@ -780,6 +780,21 @@ def cacheable_custody_identity(port: KeyCustodyPort) -> Optional[str]:
     return digest.hexdigest()
 
 
+def existing_log_key() -> bytes:
+    """Read a local key without unwrapping or provisioning remote custody."""
+    port = resolve_key_custody_port()
+    if isinstance(port, EnvLogKeyCustodyAdapter):
+        return port.resolve_log_key()
+    identity = cacheable_custody_identity(port)
+    with _log_key_guard:
+        cached = _log_key_cache.get(identity) if identity is not None else None
+    if cached is None:
+        from hushh_mcp.services.byoc_key_custody import ByocKeyCustodyError
+
+        raise ByocKeyCustodyError("Pod log key is not loaded")
+    return cached
+
+
 def resolve_cached_log_key(port: KeyCustodyPort) -> bytes:
     """``port.resolve_log_key()``, unwrapped at most once per custody identity."""
     identity = cacheable_custody_identity(port)
@@ -804,9 +819,22 @@ def resolve_cached_log_key(port: KeyCustodyPort) -> bytes:
         return key
 
 
+def pod_log_key_epoch() -> int:
+    """Moves on every key clear, so work begun before one can tell that it is out of date."""
+    return _log_key_epoch
+
+
 def clear_pod_log_key_cache() -> None:
     """Forget every cached log key (erasure, rotation, warm-spare claim, tests)."""
+    from hushh_mcp.services.mail_meeting_settlement import (  # noqa: PLC0415
+        forget as forget_meetings,
+    )
+    from hushh_mcp.services.pod_storage import forget_shared_pod_log  # noqa: PLC0415
+
     global _log_key_epoch
     with _log_key_guard:
         _log_key_epoch += 1
         _log_key_cache.clear()
+    # The shared log holds that key, so it goes with it; so do meetings read for Mail.
+    forget_shared_pod_log()
+    forget_meetings()

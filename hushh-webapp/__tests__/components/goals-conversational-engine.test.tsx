@@ -13,6 +13,7 @@ import {
 import { readGoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { BUYING_GOAL_STAGES, GOAL_ZONES } from "@/lib/goals/goal-playbooks";
 import { ChatGoalDraft } from "@/components/goals/chat-goal-plan-card";
+import { GoalDetailExtensions } from "@/components/goals/goal-detail-extensions";
 import { GoalEditor } from "@/components/goals/goal-editor";
 import { GoalsIntakeSheet } from "@/components/goals/goals-intake-sheet";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
@@ -422,7 +423,7 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
         unwindBackLayer(ROUTES.ONE_GOALS);
       });
     }
-    expect(screen.getByText("Start a guided goal")).toBeInTheDocument();
+    expect(screen.getByText("New goal")).toBeInTheDocument();
 
     // start -> closed
     act(() => {
@@ -509,5 +510,199 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
     );
     expect(screen.getByText("Plan steps")).toBeInTheDocument();
     expect(screen.queryByText(/Tap Done on a step, or tell me in chat/i)).toBeNull();
+  });
+
+  function renderIntake(title: string, props: Partial<Parameters<typeof GoalsIntakeSheet>[0]> = {}) {
+    const onSave = vi.fn();
+    const all = { open: true, existingGoals: [], saving: false, onSave, onClose: vi.fn(), ...props };
+    const view = render(<GoalsIntakeSheet {...all} />);
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), { target: { value: title } });
+    return { onSave, rerender: (next: object) => view.rerender(<GoalsIntakeSheet {...all} {...next} />) };
+  }
+
+  // "Run a book club" once became a workout plan, and an unknown goal was refused as an empty plan.
+  it.each(["Quit smoking", "CASA", "Run a book club", "Run a 5K in 6 weeks", "Buy an iPhone 16"])(
+    "Just save it keeps %s as typed, and the real goal contract accepts it",
+    (title) => {
+      const { onSave } = renderIntake(title);
+      fireEvent.click(screen.getByRole("button", { name: "Just save it" }));
+
+      expect(onSave).toHaveBeenCalledTimes(1);
+      const saved = onSave.mock.calls[0]![0];
+      expect(saved).toEqual({
+        title, outcome: title, category: null, targetDate: null, taskIds: [], steps: [],
+        zoneId: null, kind: "goal", mode: "achieve", goalKind: "general", checkin: null,
+      });
+      expect(() => goalInput(saved)).not.toThrow();
+      expect(goalInput(saved)).not.toHaveProperty("stages");
+      expect(screen.queryByText("First step")).toBeNull();
+      expect(screen.queryByText(/Plan stages/)).toBeNull();
+    },
+  );
+
+  it("Just save it keeps a tapped zone and answer, still without a plan nobody reviewed", () => {
+    const { onSave } = renderIntake("Run a book club");
+    const zone = GOAL_ZONES.find((item) => item.id === "learning")!;
+    fireEvent.click(screen.getByRole("button", { name: zone.label }));
+    const answer = zone.questions[0]!.chips[0]!;
+    fireEvent.click(screen.getByRole("button", { name: answer }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Just save it" }));
+
+    const saved = onSave.mock.calls[0]![0];
+    expect(saved).toMatchObject({ zoneId: "learning", category: zone.label, steps: [], taskIds: [] });
+    expect(saved.outcome).toContain(answer);
+    expect(saved).not.toHaveProperty("stages");
+    expect(() => goalInput(saved)).not.toThrow();
+  });
+
+  it("a failed one-tap save goes Back to the start and retries the same goal", () => {
+    const { onSave, rerender } = renderIntake("Quit smoking");
+    fireEvent.click(screen.getByRole("button", { name: "Just save it" }));
+    rerender({ saveUncertain: true, error: "Could not confirm the save." });
+    rerender({ error: null });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    expect(onSave.mock.calls[1]![0]).toEqual(onSave.mock.calls[0]![0]);
+
+    act(() => { expect(unwindBackLayer(ROUTES.ONE_GOALS)).toBe(true); });
+    expect(screen.getByLabelText("What do you want to work toward?")).toHaveValue("Quit smoking");
+  });
+
+  it("Back from a guided preview returns to the question the owner left", () => {
+    renderIntake("Learn Spanish");
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    const first = GOAL_ZONES.find((item) => item.id === "learning")!.questions[0]!.question;
+    expect(screen.getByText(first)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save now" }));
+    act(() => { expect(unwindBackLayer(ROUTES.ONE_GOALS)).toBe(true); });
+    expect(screen.getByText(first)).toBeInTheDocument();
+  });
+
+  it("shows saving, a failed save and Check save status after Just save it", () => {
+    const props = {
+      open: true,
+      existingGoals: [],
+      onSave: vi.fn(),
+      onClose: vi.fn(),
+      onVerifyDraftStatus: vi.fn(),
+    };
+    const { rerender } = render(<GoalsIntakeSheet {...props} saving={false} />);
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
+      target: { value: "Run a 5K" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Just save it" }));
+
+    rerender(<GoalsIntakeSheet {...props} saving />);
+    expect(screen.getByText("Saving…")).toBeInTheDocument();
+    rerender(<GoalsIntakeSheet {...props} saving={false} saveUncertain error="Could not confirm the save." />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not confirm the save.");
+    fireEvent.click(screen.getByRole("button", { name: "Check save status" }));
+    expect(props.onVerifyDraftStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("highlights first step in preview and keeps checkin null", () => {
+    const onSave = vi.fn();
+    render(
+      <GoalsIntakeSheet
+        open
+        existingGoals={[]}
+        saving={false}
+        onSave={onSave}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
+      target: { value: "Learn Spanish" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save now" }));
+
+    expect(screen.getByText("First step")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Check-in cadence" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0]?.[0].checkin).toBeNull();
+  });
+
+  it.each([
+    ["Buy flowers 5 times", null],
+    ["Practice 2 hours 30 minutes", null],
+    ["Pay drivers, then rest", null],
+    ["Save Rs. 5,000 for a watch", "Rs. 5,000"],
+    ["Save 10,000 rs, then buy a watch", "10,000 rs"],
+    ["Save INR 2500.50", "INR 2500.50"],
+    ["Save $500, then buy a watch", "$500"],
+    ["Save 10k rupees", "10k rupees"],
+  ])("reads an amount only where one is written: %s", async (text, amount) => {
+    const { extractPersonalizedConstraints } = await import("@/lib/goals/goal-playbooks");
+    expect(extractPersonalizedConstraints(text).amountLabel).toBe(amount);
+  });
+
+  it("keeps a cleared target date out of the saved goal and its steps", () => {
+    const onSave = vi.fn();
+    render(
+      <GoalsIntakeSheet open existingGoals={[]} saving={false} onSave={onSave} onClose={vi.fn()} />,
+    );
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
+      target: { value: "Watch less TV next month" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Mind & Wellbeing/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Save now" }));
+
+    const date = screen.getByLabelText<HTMLInputElement>("Target date (optional)");
+    const suggested = date.value;
+    expect(suggested).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(screen.getAllByText(new RegExp(`by ${suggested}`))).toHaveLength(2);
+
+    fireEvent.change(date, { target: { value: "" } });
+    expect(screen.queryAllByText(new RegExp(suggested))).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+
+    const saved = onSave.mock.calls[0]?.[0];
+    expect(saved.targetDate).toBeNull();
+    expect(saved.steps.join(" ")).not.toContain(suggested);
+  });
+
+  it("shows existing saved goal entries read-only with no add button", () => {
+    render(
+      <GoalDetailExtensions
+        goal={{
+          ...BASE_GOAL,
+          entries: [
+            {
+              id: "entry_1",
+              at: "2026-12-23T10:00:00.000Z",
+              kind: "progress",
+              value: 5000,
+              unit: "INR",
+              note: "Set aside first savings installment",
+            },
+          ],
+        }}
+        tasksById={new Map()}
+      />,
+    );
+
+    expect(screen.getByRole("region", { name: "Earlier entries" })).toBeInTheDocument();
+    expect(screen.getByText(/Set aside first savings installment/)).toBeInTheDocument();
+    expect(screen.getByText(/5000 INR/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /\+ Log entry/i })).toBeNull();
+  });
+
+  it("hides the entries section when a goal has no saved entries", () => {
+    render(
+      <GoalDetailExtensions
+        goal={{ ...BASE_GOAL, entries: [] }}
+        tasksById={new Map()}
+      />,
+    );
+
+    expect(screen.queryByRole("region", { name: "Earlier entries" })).toBeNull();
+    expect(screen.queryByText(/Log progress numbers/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /\+ Log entry/i })).toBeNull();
   });
 });

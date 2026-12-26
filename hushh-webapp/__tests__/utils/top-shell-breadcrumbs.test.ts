@@ -588,13 +588,13 @@ describe("top shell breadcrumbs", () => {
         connectionParams,
       ),
     ).toEqual({
-      backHref: "/one/profile/access",
+      backHref: "/one/pkm?tab=sharing",
       width: "profile",
       align: "center",
       items: [
         { label: "Profile", href: "/one/profile" },
         { label: "Memory", href: "/one/profile/my-data" },
-        { label: "Sharing", href: "/one/profile/access" },
+        { label: "Sharing", href: "/one/pkm?tab=sharing" },
         { label: "Connection detail" },
       ],
     });
