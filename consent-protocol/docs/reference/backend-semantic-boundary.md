@@ -464,7 +464,8 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   endpoint renders the non-model receipts. Task details stay in Chat tasks.
 - The Pod defaults on in `dev`, `development` and `local` deployments.
   Elsewhere enable explicitly with `ONE_CHAT_TASKS_ENABLED=1` and the web
-  switch `NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED=1`. Set the Pod switch to `0`
+  switch `NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED=1`. iOS and Android builds set
+  the web switch for UAT and stage only. Set the Pod switch to `0`
   to refuse new proposals, runs and actions while preserving status,
   cancellation and reconciliation.
 

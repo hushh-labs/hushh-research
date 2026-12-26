@@ -86,6 +86,8 @@ export function groupMemoryPages(pages: readonly MemoryV2Page[]): {
 
 const FAILURES: Record<string, string> = {
   memory_locked: "Unlock your vault to change your memory.",
+  MEMORY_SECRET_REFUSED: "Use Vault & Secrets for credentials and cards. Nothing was saved to memory.",
+  MEMORY_REMOVED_FACT: "This includes a fact you removed. Edit memory directly to restore it.",
   empty_instruction: "Write what you want One to change first.",
   instruction_too_long: "That is too long for one update. Split it and try again.",
   too_many_pages: "Your memory already has 31 pages. Ask One to merge or remove some first.",

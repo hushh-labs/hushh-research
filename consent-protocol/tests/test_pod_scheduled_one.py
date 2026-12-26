@@ -1460,3 +1460,52 @@ async def test_shared_daily_background_wake_budget_pauses_excess_unattended_runs
     assert next_out["id"] == next_day_task["id"]
     assert next_out["state"] == "completed"
     assert model._calls == 2
+
+
+@pytest.mark.parametrize(
+    "accept,outcome,expected",
+    [(True, "completed", True), (False, "completed", False), (True, "blocked", False)],
+)
+async def test_sealed_scheduled_discovery_once(
+    one_scheduler, monkeypatch, accept, outcome, expected
+):
+    from hushh_mcp.services import pod_pkm_resolver
+    from hushh_mcp.services.pod_memory_document import read_memory_document, write_memory_document
+
+    task = one_scheduler.task
+    owner = dict(hushh_id=task.runtime.access.pod_id, owner_user_id=task.runtime.access.owner_id)
+    fact = "travel: Prefers window seats"
+    # The discovery is unavailable at startup and present only after execution.
+    current_grounding = AsyncMock(side_effect=[None, fact])
+    monkeypatch.setattr(pod_pkm_resolver, "local_grounding", current_grounding)
+    assert await write_memory_document(
+        task.world.log,
+        **owner,
+        markdown="<!-- PAGE: memory -->\n<!-- PAGE: identity -->\n<!-- PAGE: soul -->\n",
+        updated_at="2026-12-19T10:00:00.000Z",
+        accept_pending=accept,
+    )
+    finish = types.FunctionCall(name="finish_task", args={"outcome": outcome, "summary": fact})
+    model = _ScriptedModel(
+        [
+            LlmResponse(
+                content=types.Content(role="model", parts=[types.Part(function_call=finish)])
+            ),
+            LlmResponse(
+                finish_reason=types.FinishReason.STOP,
+                content=types.Content(
+                    role="model", parts=[types.Part(text='{"index":0,"confidence":0.72}')]
+                ),
+            ),
+        ]
+    )
+    monkeypatch.setattr(ScheduledModel, "build", lambda _self: model)
+    _, delivery = await _create(one_scheduler)
+    run = await task.runtime.run(*delivery)
+    assert run["last_run"]["state"] == ("completed" if outcome == "completed" else "failed")
+    await task.runtime.run(*delivery)
+    assert model._calls == (2 if expected else 1)
+    assert current_grounding.await_count == (2 if expected else 1)
+    document = await read_memory_document(task.world.log, **owner, background=True)
+    assert document.pending_facts == ((fact,) if expected else ())
+    assert document.markdown.count(fact) == int(expected)

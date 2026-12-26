@@ -11,6 +11,30 @@
  * strictly remain in the client preference store and never write here.
  */
 
+import { findSecretSpans } from "@/lib/pkm/secret-patterns";
+
+/** Authentication material and payment cards belong in Vault & Secrets. */
+const protectedSpans = (text: string) => findSecretSpans(text).filter(({ pattern }) =>
+  pattern.kind === "credential" || pattern.kind === "card_security_code" || pattern.kind === "card_number");
+
+export function hasWikiCredential(text: string): boolean {
+  return protectedSpans(text).length > 0;
+}
+
+/** Keep adjacent facts. Remove the label too so the redaction itself cannot look like a password. */
+export function wikiChatSource(text: string): string {
+  const spans = protectedSpans(text);
+  if (!spans.length) return text.trim();
+  let from = 0;
+  const fragments: string[] = [];
+  for (const span of spans) {
+    fragments.push(text.slice(from, Math.max(from, span.matchStart)));
+    from = span.end;
+  }
+  fragments.push(text.slice(from));
+  return fragments.join(" ").trim();
+}
+
 export type WikiAutowriterDomain =
   | "identity"
   | "location"
@@ -79,10 +103,11 @@ export function prepareCanonicalWikiFacts(
 
   for (const item of inputs) {
     const trimmed = item.statement.replace(/\s+/g, " ").trim();
-    if (!trimmed) continue;
+    if (!trimmed || [trimmed, item.summary, item.sourceLabel].some(value => value && hasWikiCredential(value))) continue;
     const key = normalizeWikiStatement(trimmed);
     if (!key) continue;
-    if (!item.explicitOwnerAsk && item.confidence < WIKI_AUTOWRITER_MIN_CONFIDENCE) {
+    if (!Number.isFinite(item.confidence) || item.confidence < 0 || item.confidence > 1 ||
+      (!item.explicitOwnerAsk && item.confidence < WIKI_AUTOWRITER_MIN_CONFIDENCE)) {
       droppedLowConfidence += 1;
       continue;
     }
