@@ -4275,7 +4275,7 @@ export function AgentChatWorkspace({
     if (voiceState === "speaking") return "Speaking";
     if (voiceState === "error") return "Voice error";
     if (isVoiceConnecting) return "Voice connecting";
-    if (isTurnReconnecting) return ONE_TURN_PHASE_LABELS.reconnecting;
+    if (isTurnReconnecting) return wakeStatus;
     if (isWritingResponse) return activeFinanceSpecialist ? "Writing finance review…" : "Writing…";
     if (isToolWorking) return activeFinanceSpecialist ? "Reviewing finance data…" : "Working";
     if (directiveConnectWaiting) return "Waiting";
