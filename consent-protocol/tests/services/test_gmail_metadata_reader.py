@@ -7,6 +7,7 @@ import base64
 import json
 import logging
 import ssl
+import time
 from copy import deepcopy
 from datetime import datetime, timezone
 
@@ -1118,7 +1119,7 @@ async def test_one_unreadable_message_keeps_its_place_only_when_the_owner_reads_
         ("", True),
         ("Body 3", None),
     ]
-    # Checks, drafts and chat still refuse a conversation they could not read in full.
+    # Checks and drafts still refuse a conversation they could not read in full.
     with pytest.raises(GmailMetadataError, match="invalid_response"):
         await _reader(_Gmail(), _long_thread(3, broken=[2])).read_threads(message_ids=["m-1"])
 
@@ -1808,3 +1809,236 @@ async def test_toolbar_counts_missing_or_invalid_are_not_zero(invalid):
         await _reader(_Gmail(), lambda _: _response({"messagesTotal": invalid})).folder_counts(
             inbox_after=1700000000
         )
+
+
+def _quoting_thread(count):
+    """A real-shaped thread: each reply carries everything before it, quoted."""
+    messages, history = [], ""
+    for n in range(1, count + 1):
+        own = f"Point {n}: " + f"the partners settled detail number {n} of the plan. " * 6
+        quoted = "\n".join(f"> {line}" for line in history.split("\n")) if history else ""
+        body = own + (f"\n\nOn day {n - 1} someone wrote:\n{quoted}" if quoted else "")
+        message = _full_message(f"m-{n}", [_part("text/plain", body)])
+        message["payload"]["headers"] += [
+            {"name": "To", "value": "Priya <d@example.com>, Leo <t@example.com>"},
+            {"name": "Cc", "value": "Owner <owner@example.com>"},
+        ]
+        messages.append(message)
+        history = body
+    messages[1]["labelIds"] = ["DRAFT"]
+    return messages
+
+
+async def _read_whole(messages, **kwargs):
+    reader = _reader(
+        _Gmail(),
+        lambda _request: _response({"id": "thread-1", "messages": messages}),
+        expose_message_links=True,
+    )
+    return await reader.read_threads(thread_ids=["thread-1"], **kwargs)
+
+
+async def test_chat_reads_a_long_thread_whole_and_without_repeating_it():
+    # UAT 26 Dec, items 14, 29 and 31: "read the full thread" gave six shortened messages.
+    page = await _read_whole(_quoting_thread(24), long_thread=True)
+    items = page["untrusted_external_content"]
+    assert len(items) == 24 and not page["truncated"]
+    for n, item in enumerate(items, 1):
+        assert item["body"].startswith(f"Point {n}:") and not item["body_truncated"]
+        assert item["body"].count("the partners settled") == 6
+
+
+@pytest.mark.parametrize("references", [10, 80])
+async def test_a_specialist_thread_that_cannot_fit_keeps_its_newest_messages(references):
+    messages = _quoting_thread(40)
+    for n, message in enumerate(messages, 1):
+        message["payload"]["parts"] = [_part("text/plain", f"Point {n}: " + f"fact {n} " * 200)]
+        message["payload"]["headers"].append({"name": "References", "value": "<r@x> " * references})
+
+    def respond(request):
+        if request.url.path.endswith("/messages"):
+            return _response({"messages": [{"id": "m-40", "threadId": "thread-1"}]})
+        return _response({"id": "thread-1", "messages": messages})
+
+    reader = _reader(_Gmail(), respond, expose_message_links=True)
+    page = await reader.read("read_thread", {"query": "subject:Plan", "mailbox": "anywhere"})
+    items = page["untrusted_external_content"]
+    assert items[-1]["body"].startswith("Point 40:") and page["coverage"]["items_omitted"]
+    assert [i["source_ref"] for i in items] == [f"mail:{n}" for n in range(1, len(items) + 1)]
+    assert reader.offered_message_ids()[-1] == "m-40"
+    # The private agent refuses a larger result, so the whole read would fail.
+    assert len(json.dumps(page).encode()) <= 24_000
+
+
+async def test_a_thread_shortens_its_oldest_messages_first():
+    messages = _quoting_thread(20)
+    for n, message in enumerate(messages, 1):
+        message["payload"]["parts"] = [_part("text/plain", f"Point {n}: " + "x" * 1500)]
+    messages[3]["payload"]["parts"] = [{"mimeType": "text/plain", "body": {"data": "a"}}]
+
+    def respond(request):
+        if request.url.path.endswith("/messages"):
+            return _response({"messages": [{"id": "m-20", "threadId": "thread-1"}]})
+        return _response({"id": "thread-1", "messages": messages})
+
+    page = await _reader(_Gmail(), respond).read(
+        "read_thread", {"query": "subject:Plan", "mailbox": "anywhere"}
+    )
+    items = page["untrusted_external_content"]
+    assert [item["body_truncated"] for item in items[-5:]] == [False] * 5
+    assert items[0]["body_truncated"]
+    # One message that cannot be decoded keeps its place instead of failing the thread.
+    assert [n for n, item in enumerate(items) if item.get("unreadable")] == [3]
+    chat = await _read_whole(messages, long_thread=True)
+    assert chat["untrusted_external_content"][3]["unreadable"]
+
+
+def test_the_oldest_messages_of_a_long_thread_are_shortened_but_never_emptied():
+    from hushh_mcp.services.gmail_metadata_reader import _newest_first_budget
+
+    assert _newest_first_budget([], 60000) is False
+    for count, size, budget in ((40, 4000, 60000), (10, 25000, 60000), (10, 3000, 16000)):
+        items = [{"received_at": f"2026-12-{n:03}", "body": "x" * size} for n in range(count)]
+        assert _newest_first_budget(items, budget)
+        kept = [len(item["body"]) for item in items]
+        assert min(kept) >= budget // (2 * count) and sum(kept) <= budget
+        assert kept[-1] == size  # The newest is whole.
+
+
+async def test_two_emails_shown_newest_first_keep_the_original_whole():
+    first, second = _quoting_thread(2)
+    first["internalDate"], second["internalDate"] = "1000", "2000"
+    by_id = {"m-1": first, "m-2": second}
+
+    def respond(request):
+        if request.url.path.endswith("/messages"):
+            return _response(
+                {"messages": [{"id": f"m-{n}", "threadId": "thread-1"} for n in (2, 1)]}
+            )
+        return _response(by_id[request.url.path.rsplit("/", 1)[-1]])
+
+    page = await _reader(_Gmail(), respond).read(
+        "read_message", {"limit": 2, "query": "from:someone", "mailbox": "anywhere"}
+    )
+    newer, older = (item["body"] for item in page["untrusted_external_content"])
+    assert older.count("the partners settled") == 6
+    assert newer.count("the partners settled") == 6 and newer.endswith("[repeats earlier messages]")
+
+
+def test_the_owner_is_never_hidden_in_a_long_recipient_list():
+    from hushh_mcp.services.gmail_metadata_reader import _recipient_label
+
+    value = ", ".join(f"P{n} <p{n}@example.com>" for n in range(9)) + ", owner@example.com"
+    assert "the mailbox owner (+2 more)" in _recipient_label(value, 8, "owner@example.com")
+
+
+async def test_a_thread_says_which_message_is_a_draft_and_who_was_asked():
+    # Items 14, 15 and 29: a draft was retold as sent, and someone else's task as the owner's.
+    for kwargs in ({"long_thread": True}, {}):
+        items = (await _read_whole(_quoting_thread(3), **kwargs))["untrusted_external_content"]
+        assert [item.get("draft", False) for item in items] == [False, True, False]
+        assert {(item["to"], item["cc"]) for item in items} == {("Priya, Leo", "the mailbox owner")}
+
+
+async def test_a_list_marks_a_draft_too():
+    draft = {**_message("m-1"), "labelIds": ["DRAFT"]}
+
+    def respond(request):
+        if request.url.path.endswith("/messages"):
+            return _response({"messages": [{"id": "m-1", "threadId": "thread-1"}]})
+        return _response(draft)
+
+    reader = _reader(_Gmail(), respond)
+    result = await reader.read("search_inbox", {"query": "plan", "mailbox": "anywhere"})
+    assert result["untrusted_external_content"][0]["draft"] is True
+
+
+@pytest.mark.parametrize(
+    ("reply", "kept"),
+    [
+        # The quote goes, whatever marks it and however it was wrapped again.
+        (
+            "Yes.\n\nMaya a écrit :\n> The budget is ready for review\n> today by the whole team.",
+            "Yes.",
+        ),
+        (
+            "Yes.\n\nThe budget is ready for review today by the whole team.\n"
+            "It was shared with everyone on Monday.",
+            "Yes.",
+        ),
+        # One repeated line without a quote mark can be the answer.
+        (
+            "I read it.\n\nThe budget is ready for review today by the whole team.",
+            "I read it.\n\nThe budget is ready",
+        ),
+        # Short words that happen to repeat stay, and so does an answer inside a quote.
+        ("Thanks", "Thanks"),
+        ("Approved.\nThanks", "Approved.\nThanks"),
+        ("Hi,\n\nMaya a écrit :\n> The budget is ready for review today\n\nThanks", "Thanks"),
+        ("Yes, the\nbudget is ready for review", "budget is ready for review"),
+        (
+            "> The budget is ready for review today by the whole team.\nApproved, send it.",
+            "Approved, send it.",
+        ),
+        # A reply that is only a repeat is still what they wrote.
+        (
+            "The budget is ready for review today by the whole team.",
+            "The budget is ready for review today by the whole team.",
+        ),
+    ],
+)
+def test_only_repeated_quotes_are_dropped_from_a_reply(reply, kept):
+    from hushh_mcp.services.gmail_message_text import bare_text, without_repeated_tail
+
+    earlier = (
+        "The budget is ready for review today by the whole team.\n"
+        "It was shared with everyone on Monday.\nThanks"
+    )
+    result = without_repeated_tail(
+        reply, bare_text(earlier), set(map(bare_text, earlier.split("\n")))
+    )
+    assert kept in result
+    if reply.startswith("Yes."):
+        assert "budget" not in result and result.endswith("[repeats earlier messages]")
+    else:
+        assert result == reply
+
+
+@pytest.mark.parametrize("sorted_into_tabs", [True, False])
+async def test_an_unsent_draft_is_not_an_answer_and_a_request_names_who_was_asked(sorted_into_tabs):
+    # UAT 26 Dec, item 32: Gmail matched nothing in Primary, so One said "0 threads".
+    searches = []
+    now = int(time.time() * 1000)
+    asked = {**_message("m-1"), "internalDate": str(now - 60_000)}
+    asked["payload"]["headers"] += [
+        {"name": "To", "value": "Priya <d@example.com>"},
+        {"name": "Cc", "value": "Owner <owner@example.com>"},
+    ]
+    draft = {**_message("m-2"), "internalDate": str(now), "labelIds": ["DRAFT"]}
+    draft["payload"]["headers"] = [
+        {"name": "From", "value": "Owner <owner@example.com>"},
+        {"name": "Subject", "value": "Re: Project plan"},
+    ]
+    threads = {"thread-1": [asked, draft], "thread-2": [draft]}
+
+    def respond(request):
+        if request.url.path.endswith("/messages"):
+            searches.append(request.url.params["q"])
+            # Automated mail must not use up the 25 places.
+            assert "-{from:noreply" in searches[-1]
+            if "category:primary" in searches[-1] and not sorted_into_tabs:
+                return httpx.Response(204)
+            return _response(
+                {"messages": [{"id": f"m-{n}", "threadId": f"thread-{n}"} for n in (1, 2)]}
+            )
+        assert {"To", "Cc"} <= set(request.url.params.get_list("metadataHeaders"))
+        identity = request.url.path.rsplit("/", 1)[-1]
+        return _response({"id": identity, "messages": threads[identity]})
+
+    result = await _reader(_Gmail(), respond).read("list_needs_reply", {})
+    (row,) = result["untrusted_external_content"]
+    assert (row["sender"], row["to"], row["cc"]) == ("Alice", "Priya", "the mailbox owner")
+    assert len(searches) == (1 if sorted_into_tabs else 2)
+    # Newsletters stay out, as they do in Primary.
+    others = {"promotions", "social", "updates", "forums"}
+    assert sorted_into_tabs or all(f"-category:{tab}" in searches[-1] for tab in others)

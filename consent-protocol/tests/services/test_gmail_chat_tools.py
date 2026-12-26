@@ -2017,6 +2017,8 @@ async def test_spam_search_counts_and_min_age_days_contracts(monkeypatch):
     needs = await chat_tools.gmail_list_needs_reply(ctx, limit=5, min_age_days=3)
     assert needs["status"] == "ok"
     assert any("older_than:3d" in p.get("q", "") for p in seen_queries)
+    assert needs["untrusted_external_content"] == []
+    assert "waited 3 days or more" in needs["coverage_note"]
 
 
 async def test_reply_all_and_sent_followup_seal_typed_chat_surface_and_cc(monkeypatch):
@@ -2229,18 +2231,16 @@ async def test_gmail_list_needs_reply_internal_error_falls_back_to_recent_inbox_
         | {"internalDate": "1795284000000", "labelIds": ["INBOX", "UNREAD"]},
     }
 
+    listed = [
+        {"id": "m_auto", "threadId": "t_auto"},
+        {"id": "m_read_human", "threadId": "t_read_human"},
+        {"id": "m_unread_human", "threadId": "t_unread_human"},
+    ]
+
     def respond(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path.endswith("/messages"):
-            return _json_response(
-                {
-                    "messages": [
-                        {"id": "m_auto", "threadId": "t_auto"},
-                        {"id": "m_read_human", "threadId": "t_read_human"},
-                        {"id": "m_unread_human", "threadId": "t_unread_human"},
-                    ]
-                }
-            )
+            return _json_response({"messages": listed})
         mid = path.rsplit("/", 1)[-1]
         return _json_response(catalog[mid])
 
@@ -2271,6 +2271,12 @@ async def test_gmail_list_needs_reply_internal_error_falls_back_to_recent_inbox_
     items = res["untrusted_external_content"]
     # Automated sender excluded; unread human message prioritized before read human message.
     assert [i["sender"] for i in items] == ["Maya", "Arjun"]
+    # With nobody found, it still says which check ran, not the one that failed.
+    del catalog["m_read_human"], catalog["m_unread_human"]
+    del listed[1:]
+    empty = await chat_tools.gmail_list_needs_reply(_make_ctx(_owner_state("conv-none")), limit=5)
+    assert empty["untrusted_external_content"] == []
+    assert empty["coverage_note"] == empty["coverage"]["coverage_note"] == res["coverage_note"]
     assert [i["source_ref"] for i in items] == ["mail:1", "mail:2"]
     # Offer minted so follow-up "reply to #1" works immediately.
     assert state["hussh:mail_read_offer"]["message_ids"] == ["m_unread_human", "m_read_human"]
