@@ -991,13 +991,13 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             <AlertDialogTitle>{confirm === "delete" ? "Delete this goal?" : "Mark this goal complete?"}</AlertDialogTitle>
             <AlertDialogDescription>{confirm === "delete" ? "The goal will be removed. Its tasks stay in Tasks." : "Unfinished steps will stay in Tasks. You can reopen this goal later."}</AlertDialogDescription>
           </AlertDialogHeader>
-          {error ? <div className="space-y-2">
+          {error ? <div className="space-y-2 text-center">
             <HelperText role="alert">{error}</HelperText>
             {readbackPending ? <Button variant="none" disabled={saving} onClick={() => void retryReadback()}>Retry refresh</Button> : null}
           </div> : null}
           <AlertDialogFooter>
-            <AlertDialogCancel size="action" disabled={saving} onClick={() => { if (pendingReadback.current) closeReadback(); }}>{readbackPending ? "Close" : "Cancel"}</AlertDialogCancel>
-            <AlertDialogAction size="flow" variant={confirm === "delete" ? "destructive" : "default"} disabled={saving || readbackPending} onClick={event => {
+            <AlertDialogCancel size="standard" disabled={saving} onClick={() => { if (pendingReadback.current) closeReadback(); }}>{readbackPending ? "Close" : "Cancel"}</AlertDialogCancel>
+            <AlertDialogAction size="standard" variant={confirm === "delete" ? "destructive" : "default"} disabled={saving || readbackPending} onClick={event => {
               event.preventDefault();
               if (selected) setStatus(selected, confirm === "delete" ? "deleted" : "completed");
             }}>{confirm === "delete" ? "Delete" : "Mark complete"}</AlertDialogAction>

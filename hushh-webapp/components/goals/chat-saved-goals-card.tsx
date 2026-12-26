@@ -425,8 +425,8 @@ export function ChatSavedGoalsCard({
             <AlertDialogDescription>Unfinished steps will stay in Tasks. You can reopen the goal later.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel size="action">Cancel</AlertDialogCancel>
-            <AlertDialogAction size="flow" disabled={controlsDisabled}
+            <AlertDialogCancel size="standard">Cancel</AlertDialogCancel>
+            <AlertDialogAction size="standard" disabled={controlsDisabled}
               onClick={() => { if (selected && isGoal(selected) && selected.id === confirmGoalId) complete(selected); }}>
               Mark complete
             </AlertDialogAction>
