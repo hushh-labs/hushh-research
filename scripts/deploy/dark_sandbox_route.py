@@ -172,6 +172,82 @@ def verify_stage(
         )
 
 
+def superseded_stage_tags(
+    edge: dict[str, Any], api: dict[str, Any], *, tag: str, candidate: str
+) -> tuple[list[str], list[str]]:
+    """Name the older stage-only tags that keep superseded copies warm.
+
+    Gateway tags starting with ``dark-`` only ever belong to a stage deploy. An API
+    tag counts only when its revision was built for the stage hub, which a public
+    release or its rollback never is.
+    """
+
+    def idle(document: dict[str, Any]) -> dict[str, set[str]]:
+        rows = document["status"]["traffic"]
+        serving = {r.get("revisionName") for r in rows if r.get("percent", 0)}
+        tags: dict[str, set[str]] = {}
+        for row in rows:
+            if row.get("tag") and row.get("revisionName") not in serving:
+                tags.setdefault(row["revisionName"], set()).add(row["tag"])
+        return tags
+
+    edges, apis = idle(edge), idle(api)
+    # Match the tag, not the name: an operator can re-warm a gateway as a new revision.
+    current = [name for name, tags in edges.items() if tag in tags]
+    require(len(current) == 1, "current stage gateway is not tagged")
+    require("stage" in apis.get(candidate, ()), "current stage API is not tagged")
+    old_edges = sorted(
+        t
+        for name, tags in edges.items()
+        if name != current[0]
+        for t in tags
+        if t.startswith("dark-")
+    )
+    stage_hub = tagged(api["status"]["url"], "stage")
+    old_apis: list[str] = []
+    for name, tags in apis.items():
+        if name == candidate or not all(
+            t.startswith("account-deletion-") for t in tags
+        ):
+            continue
+        spec = describe("revisions", name)["spec"]["containers"][0]
+        hubs = [
+            v.get("value") for v in spec["env"] if v["name"] == "HUSSH_HUB_BASE_URL"
+        ]
+        if hubs == [stage_hub]:
+            old_apis.extend(tags)
+    return old_edges, sorted(old_apis)
+
+
+def retire_superseded_stage(tag: str, candidate: str) -> None:
+    """Untag superseded stage copies so Cloud Run scales them to zero."""
+    old_edges, old_apis = superseded_stage_tags(
+        describe("services", EDGE),
+        describe("services", API),
+        tag=tag,
+        candidate=candidate,
+    )
+    # The old API points at the old gateway, so it goes first.
+    for service, tags in ((API, old_apis), (EDGE, old_edges)):
+        if tags:
+            subprocess.check_call(
+                [
+                    "gcloud",
+                    "run",
+                    "services",
+                    "update-traffic",
+                    service,
+                    f"--project={PROJECT}",
+                    f"--region={REGION}",
+                    f"--remove-tags={','.join(tags)}",
+                    "--quiet",
+                ],
+                stdout=subprocess.DEVNULL,
+                timeout=120,
+            )
+        print(f"{service}: retired {len(tags)} superseded stage tags")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
@@ -179,8 +255,12 @@ if __name__ == "__main__":
     parser.add_argument("--public", default="")
     parser.add_argument("--image", default="")
     parser.add_argument("--candidate", default="")
+    parser.add_argument("--retire-superseded", action="store_true")
     args = parser.parse_args()
-    if args.live:
+    if args.retire_superseded:
+        require(args.tag and args.candidate, "missing --tag or --candidate")
+        retire_superseded_stage(args.tag, args.candidate)
+    elif args.live:
         print(verify_live(image=args.image))
     else:
         require(args.tag, "missing --tag")
