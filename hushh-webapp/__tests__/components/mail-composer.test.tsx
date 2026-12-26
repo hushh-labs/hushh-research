@@ -634,6 +634,8 @@ describe("closing", () => {
     expect(onClose).not.toHaveBeenCalled();
     const question = screen.getByRole("group", { name: "Close this email" });
     expect(question).toHaveTextContent("Save this reply in Gmail Drafts?");
+    // Out of the message, so a phone's keyboard makes room for the question.
+    expect(within(question).getByRole("button", { name: "Keep writing" })).toHaveFocus();
     fireEvent.click(within(question).getByRole("button", { name: "Keep writing" }));
     expect(field("Message")).toHaveValue("half a thought");
     close();

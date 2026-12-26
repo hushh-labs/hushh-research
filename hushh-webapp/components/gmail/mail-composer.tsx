@@ -703,7 +703,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
                   </button>
                 ) : null}
                 <button type="button" className={styles.danger} disabled={busy !== null} onClick={discard}>{saved || card?.draft ? "Discard changes" : "Discard"}</button>
-                <button type="button" className={styles.link} disabled={busy !== null} onClick={stay}>Keep writing</button>
+                {/* Focus leaves the message, so a phone's keyboard closes and the whole question fits. */}
+                <button type="button" className={styles.link} disabled={busy !== null} autoFocus onClick={stay}>Keep writing</button>
               </div>
             </div>
           ) : readOnly || (saved && !kept && !reading) ? (
