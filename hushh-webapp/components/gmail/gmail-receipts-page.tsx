@@ -51,6 +51,7 @@ import { openGmailInbox } from "@/components/gmail/mail-inbox-gmail";
 import { MailInboxPanel } from "@/components/gmail/mail-inbox-panel";
 import { mailSections, placeLabel } from "@/lib/mail/mail-inbox-sections";
 import { MailboxProvider, MailboxSwitch, type MailHeaderProps } from "@/components/gmail/mail-header";
+import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
 import { MailboxesUnavailable } from "@/components/gmail/mail-mailbox-status";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
@@ -1029,10 +1030,15 @@ function MailPageContent({
   // Disconnecting happens by name in Manage mailboxes, never from the menu that switches mailboxes.
   const manageableMailboxes = useMemo(
     () => privateMail
-      ? (mailSession?.accounts ?? []).map((row) => ({ id: row.accountId, email: row.email || "Connected mailbox" }))
-      : isConnected ? [{ id: "mailbox", email: gmail.status?.google_email || "Connected mailbox" }] : [],
-    [privateMail, mailSession?.accounts, isConnected, gmail.status?.google_email],
+      ? (mailSession?.accounts ?? []).map((row) => ({
+          id: row.accountId, email: row.email || "Connected mailbox", needsSignIn: !row.capabilities.read,
+          detail: row.capabilities.read ? `Connected · ${googleAccountAccessLabel(row)}` : `${row.isDefault ? "Primary · " : ""}Needs sign-in`,
+        }))
+      : isConnected ? [{ id: "mailbox", email: gmail.status?.google_email || "Connected mailbox",
+          detail: gmail.status?.modify_permission_granted ? "Connected · Reading & changes" : "Connected" }] : [],
+    [privateMail, mailSession?.accounts, isConnected, gmail.status?.google_email, gmail.status?.modify_permission_granted],
   );
+  const [managingMailboxes, setManagingMailboxes] = useState(false);
   const disconnectMailbox = useCallback(async (id: string) => {
     if (!privateMail) return handleDisconnectGmail();
     // Only the mailbox that was named: an unknown id never falls back to the selected one.
@@ -1312,6 +1318,7 @@ function MailPageContent({
     unavailable: mailSession.unavailable.map(row => row.accountId),
     onShow: mailSession.choose,
     onAddAccount: addPrivateMailbox,
+    onManage: () => setManagingMailboxes(true),
     onReconnectAccount: (id) => reconnectPrivateMailbox(mailSession.accounts.find(row => row.accountId === id)),
     maxAccounts: MAX_MAIL_ACCOUNTS,
     counts: mailSession.attentionCounts,
@@ -1567,7 +1574,9 @@ function MailPageContent({
             </MailboxProvider>
           ) : null}
           {journeyVariant === "workspace" && !standaloneKyc && manageableMailboxes.length > 0 ? (
-            <MailManageMailboxes mailboxes={manageableMailboxes} busy={gmailActionBusy !== null} onDisconnect={disconnectMailbox}
+            <MailManageMailboxes open={managingMailboxes} onOpenChange={setManagingMailboxes} inMenu={mailboxChoice !== null}
+              mailboxes={manageableMailboxes} busy={gmailActionBusy !== null} onDisconnect={disconnectMailbox}
+              onSignIn={(id) => reconnectPrivateMailbox(mailSession?.accounts.find(row => row.accountId === id))}
               onAdd={privateMail && manageableMailboxes.length < MAX_MAIL_ACCOUNTS ? addPrivateMailbox : undefined} />
           ) : null}
         </SurfaceStack>

@@ -86,6 +86,14 @@ describe("the mailbox menu", () => {
     expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("2 mailboxes");
   });
 
+  it("opens Manage mailboxes once the menu has given its focus back", async () => {
+    const onManage = vi.fn(() => expect(screen.getByTestId("mail-account-chip")).toHaveFocus());
+    open([box("a")], { onManage });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Manage mailboxes" }));
+    await waitFor(() => expect(onManage).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("does not say All mailboxes while one of them cannot be read, and names the one that was chosen", () => {
     const accounts = [box("a"), box("b"), box("c", { needsReconnect: true })];
     render(<MailboxProvider value={{ accounts, shown: ["a", "b"], unavailable: ["c"], onShow: vi.fn() }}><MailboxSwitch /></MailboxProvider>);

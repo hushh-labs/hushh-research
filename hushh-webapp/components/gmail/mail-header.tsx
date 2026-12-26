@@ -1,10 +1,10 @@
 "use client";
 
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useRef, type ReactNode } from "react";
 
 import { SHELL_PILL_TRIGGER_CLASSNAME } from "@/components/app-ui/shell-action-surface-base";
 import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
-import { ChevronDown, Plus } from "@/components/icons";
+import { ChevronDown, Plus, SlidersHorizontal } from "@/components/icons";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -31,6 +31,8 @@ export type MailHeaderProps = {
   onShow?: (ids: readonly string[]) => void;
   /** Add account sits under the mailboxes, and only while another one still fits. */
   onAddAccount?: () => void;
+  /** Opens the list of connected mailboxes, where each is signed in or disconnected by name. */
+  onManage?: () => void;
   /** Choosing a listed mailbox whose permission lapsed signs it in again, with no extra step. */
   onReconnectAccount?: (id: string) => void;
   /** How many mailboxes the owner may connect. Add account disappears at this many. */
@@ -140,10 +142,12 @@ export function useMailboxMenu(unread?: MailboxUnread): {
 
 /**
  * Whose mail this is, beside the profile picture on every Mail tab, where Calendar has its account. Its menu has a switch for
- * each mailbox, then Add account while there is room. Each is disconnected by name from Manage mailboxes.
+ * each mailbox, then Add account while there is room, then Manage mailboxes, where each is disconnected by name.
  */
 export function MailboxSwitch() {
   const mailboxes = useMailboxMenu();
+  const onManage = useContext(MailboxContext)?.onManage;
+  const managing = useRef(false);
   if (!mailboxes) return null;
   return (
     <TopBarRouteAccessory>
@@ -156,8 +160,17 @@ export function MailboxSwitch() {
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent data-one-type-scale="16-14-12" aria-labelledby={undefined} aria-label="Mailboxes" align="end" sideOffset={10} collisionPadding={16}
-          className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu}`}>
+          className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu}`}
+          // The menu gives focus back to its button first, so closing the list later returns there too.
+          onCloseAutoFocus={() => { if (managing.current) { managing.current = false; window.setTimeout(() => onManage?.(), 0); } }}>
           {mailboxes.items}
+          {onManage ? (
+            <DropdownMenuItem className={`${styles.accountRow} ${styles.addRow} min-h-11 rounded-[var(--mail-radius-inner)] px-3 py-1 text-sm`}
+              onSelect={() => { managing.current = true; }} data-testid="mail-manage-mailboxes">
+              <span className={styles.addIcon} aria-hidden="true"><SlidersHorizontal className="size-4" /></span>
+              <span>Manage mailboxes</span>
+            </DropdownMenuItem>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
     </TopBarRouteAccessory>
