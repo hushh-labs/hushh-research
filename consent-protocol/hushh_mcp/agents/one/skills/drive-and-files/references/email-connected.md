@@ -1,0 +1,1 @@
+Drive is connected. If they asked what this file says, read it now with read_google_drive(tool_name="read_file_content", arguments={"fileId": file_id}). Otherwise answer the email and make reading the file one of the next steps. Never say you cannot open links.
