@@ -105,6 +105,14 @@ def test_opening_a_reply_says_who_it_goes_to_and_asks_no_model(gmail, client, wr
     assert not [r for r in gmail.requests if "/threads/" in r.url.path], "the thread is not read"
 
 
+def test_an_email_to_yourself_says_it_cannot_be_answered(gmail, client, writer):
+    gmail.add("t", {**_message("b@example.test", "A note"), "labelIds": ["SENT", "INBOX"]})
+    answer = _ask(client, _source("tm1"), blank=True)
+
+    assert answer.status_code == 422, answer.text
+    assert answer.json()["detail"]["code"] == "REPLY_TARGET_IS_OWNER"
+
+
 @pytest.mark.parametrize("answered", [1, 60])
 def test_a_very_long_thread_stays_inside_its_limit_and_keeps_the_email_answered(
     gmail, client, writer, answered

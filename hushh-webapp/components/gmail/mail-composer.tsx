@@ -13,7 +13,7 @@ import { deleteMailDraft, openSavedDraft, readOnlyReason, saveMailDraft, SaveUnc
 import { sendReviewedMail } from "@/lib/mail/mail-send-now";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
-import { MailFollowupsService, type DraftObligation, type DraftProgress, type DraftWriting, type SmartReply } from "@/lib/services/mail-followups-service";
+import { MailFollowupsService, ReplyRefused, type DraftObligation, type DraftProgress, type DraftWriting, type SmartReply } from "@/lib/services/mail-followups-service";
 import { areScheduledTasksAvailable, PodScheduledTasksClient } from "@/lib/services/pod-scheduled-tasks";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
@@ -141,6 +141,8 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
   const [warned, setWarned] = useState(false);
   const [reading, setReading] = useState(Boolean(saved || (reply && !reply.ask && !card?.draft)));
   const [readAgain, setReadAgain] = useState(0);
+  /** Why this email cannot be answered here at all. */
+  const [refused, setRefused] = useState("");
   const [canSendLater, setCanSendLater] = useState(false);
   const [sendAt, setSendAt] = useState((schedule && schedule.at) || "");
   const [keepOpen, setKeepOpen] = useState(false);
@@ -189,7 +191,11 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         setTo(found.to);
         setWords((now) => ({ ...now, subject: found.subject }));
         setReplyAllCc(found.replyAllCc);
-      }, () => undefined)
+      }, (cause) => {
+        if (controller.signal.aborted || !(cause instanceof ReplyRefused)) return;
+        setTo("");
+        setRefused(cause.message);
+      })
       .finally(() => { if (!controller.signal.aborted) setReading(false); });
     return () => controller.abort();
   }, [reply, readAgain]);
@@ -560,7 +566,7 @@ function Composer({ request, boxes, open, onClose, onDrafts, showSender = false,
         <label htmlFor={`${id}-to`}>To</label>
         {bound ? (
           to ? fixed(`${id}-to`, to) : <output id={`${id}-to`}>
-            {reading || writing ? "Reading the email…" : (
+            {reading || writing ? "Reading the email…" : refused || (
               <>Not found. <button type="button" className={styles.link} onClick={() => { setReading(true); setReadAgain((count) => count + 1); }}>Try again</button></>
             )}
           </output>

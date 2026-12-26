@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailComposer, type MailComposerRequest, type MailReplyCard } from "@/components/gmail/mail-composer";
 import { DraftRefused, SaveUnconfirmed, type SavedDraft } from "@/lib/mail/mail-saved-drafts";
-import { SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
+import { ReplyRefused, SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
 
 const mail = vi.hoisted(() => ({
   blankReply: vi.fn(), draft: vi.fn(), sendReply: vi.fn(), settleSend: vi.fn(), scheduleReply: vi.fn(),
@@ -109,6 +109,14 @@ describe("a reply", () => {
     cleanup();
     show({ ...reply, to: null });
     expect(await screen.findByRole("button", { name: "Try again" })).toBeVisible();
+    expect(button("Confirm and send")).toBeDisabled();
+  });
+
+  it("says why an email cannot be answered, and does not offer to try again", async () => {
+    mail.blankReply.mockRejectedValue(new ReplyRefused("This email is from you. Write a new email instead."));
+    show();
+    await waitFor(() => expect(field("To")).toHaveTextContent("This email is from you. Write a new email instead."));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(button("Confirm and send")).toBeDisabled();
   });
 
