@@ -93,6 +93,9 @@ const CircleInboxRow = memo(function CircleInboxRow({
   const held = useRef(false);
   const hold = useLongPress(disabled || menuOpen, true);
   const isOwner = circle.role === "owner";
+  const rowTime = preview?.createdAt ?? circle.createdAt;
+  const rowDate = rowTime ? new Date(rowTime) : null;
+  const validRowTime = rowDate !== null && Number.isFinite(rowDate.getTime());
 
   return (
     <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
@@ -139,9 +142,9 @@ const CircleInboxRow = memo(function CircleInboxRow({
             </strong>
             <span className={styles.preview}>{preview?.text ?? `${circle.memberCount} ${circle.memberCount === 1 ? "member" : "members"}`}</span>
           </span>
-          {preview ? <span className={styles.rowMeta}>
-            <time dateTime={preview.createdAt}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(preview.createdAt))}</time>
-            {preview.unreadCount > 0 ? <span className={styles.unread} aria-label={`${preview.unreadCount} unread messages`}>{preview.unreadCount > 99 ? "99+" : preview.unreadCount}</span> : null}
+          {validRowTime || (preview?.unreadCount ?? 0) > 0 ? <span className={styles.rowMeta}>
+            {validRowTime ? <time dateTime={rowTime!}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(rowDate!)}</time> : null}
+            {preview && preview.unreadCount > 0 ? <span className={styles.unread} aria-label={`${preview.unreadCount} unread messages`}>{preview.unreadCount > 99 ? "99+" : preview.unreadCount}</span> : null}
           </span> : null}
         </button>
         <DropdownMenuTrigger asChild>
