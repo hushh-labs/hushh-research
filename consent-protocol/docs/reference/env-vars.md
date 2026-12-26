@@ -48,13 +48,7 @@ What is in `.env` / GCP Secret Manager must match exactly what the code reads --
 | `HUSHH_VERTEX_LOCATIONS` | `hushh_mcp/runtime_providers/factory.py` | No | Ordered, comma-separated same-model failover candidates for managed ADC calls. The approved shared set is `global,us,eu`, the supported intersection of Gemini 3.5 Flash and Gemini 3.1 Flash-Lite. BYOK is unaffected. |
 | `HUSHH_VERTEX_LOCATION_COOLDOWN_SECONDS` | `hushh_mcp/runtime_providers/factory.py` | No | Process-local cooldown after transient `429`/`500`/`503` failures. Defaults to `300`; authorization and model errors never fail over. |
 | `GOOGLE_MAPS_API_KEY` | `hushh_mcp/config.py`, `hushh_mcp/services/google_maps_service.py` | Yes | Server-side Google Maps Platform key for One Location Places New + Routes. Never expose as `NEXT_PUBLIC_*`. |
-| `ONE_EMAIL_ADDRESS` | `hushh_mcp/services/support_email_service.py`, `hushh_mcp/services/one_email_kyc_service.py` | Optional | Canonical One mailbox identity. Default: `one@hushh.ai`. |
-| `ONE_EMAIL_SERVICE_ACCOUNT_JSON` | `hushh_mcp/services/one_email_kyc_service.py` | Optional override | Dedicated service account JSON for One mailbox intake. Prefer `FIREBASE_ADMIN_CREDENTIALS_JSON` unless an explicit exception is approved. |
-| `ONE_EMAIL_DELEGATED_USER` | `hushh_mcp/services/one_email_kyc_service.py` | Optional override | Workspace mailbox to impersonate for One intake. Default: `ONE_EMAIL_ADDRESS`. Must be a real user mailbox. |
-| `ONE_EMAIL_PUBSUB_TOPIC` | `hushh_mcp/services/one_email_kyc_service.py` | Yes (One email intake) | Gmail `users.watch` Pub/Sub topic for `one@hushh.ai`. |
-| `ONE_EMAIL_WEBHOOK_AUDIENCE` | `hushh_mcp/services/one_email_kyc_service.py` | Yes (hosted intake) | Expected audience for Pub/Sub push OIDC verification. Falls back to `GMAIL_WEBHOOK_AUDIENCE`. |
-| `ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL` | `hushh_mcp/services/one_email_kyc_service.py` | Recommended | Expected Pub/Sub push service-account email. Falls back to `GMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL`. |
-| `ONE_EMAIL_WEBHOOK_AUTH_ENABLED` | `hushh_mcp/services/one_email_kyc_service.py` | Yes (hosted intake) | Must be `true` in UAT/production. Defaults on outside local/dev/test, including `HUSHH_DEPLOY_ENV=uat`, but hosted deploys set it explicitly. |
+| `ONE_EMAIL_ADDRESS` | `hushh_mcp/services/support_email_service.py` | Optional | Canonical One mailbox identity. Default: `one@hushh.ai`. |
 | `ONE_PUBLIC_PROFILE_DISCOVERY_ENABLED` | `hushh_mcp/services/public_profile_discovery_service.py` | Optional, default `false` | Global public-profile discovery gate. Keep off until migration, worker scheduler and provider access are verified. |
 | `ONE_PUBLIC_PROFILE_DISCOVERY_ALLOWED_USER_IDS` | `hushh_mcp/services/public_profile_discovery_service.py` | Required for hosted cohort | Comma-separated Firebase UIDs enabled for the small release cohort; empty means local/development/test only. |
 | `ONE_PUBLIC_PROFILE_DISCOVERY_DRAIN_ENABLED` | `api/routes/profile_discovery_work_drain.py` | Required for worker | Separately enables the OIDC-authenticated Cloud Scheduler queue drain; defaults to `false`. |
@@ -63,16 +57,11 @@ What is in `.env` / GCP Secret Manager must match exactly what the code reads --
 | `ONE_PUBLIC_PROFILE_DISCOVERY_DAILY_LIMIT` | `hushh_mcp/services/public_profile_discovery_service.py` | Optional, defaults to `1000` | Maximum new HusshOne scan-start requests per UTC database day; bounded to 100,000. |
 | `INTELLIGENCE_API_BASE_URL` | `hushh_mcp/services/public_profile_discovery_service.py` | Required for enabled discovery | Server-side HusshOne API base URL used by the background worker. |
 | `INTELLIGENCE_API_KEY` | `hushh_mcp/services/public_profile_discovery_service.py` | Secret when enabled | Server-side HusshOne API credential; store in Secret Manager and never expose it to the browser. |
-| `ONE_EMAIL_WATCH_LABEL_IDS` | `hushh_mcp/services/one_email_kyc_service.py` | Optional | Comma-separated Gmail labels for watch registration. Default: `INBOX`. |
-| `ONE_EMAIL_WATCH_RENEW_TOKEN` | `hushh_mcp/services/one_email_kyc_service.py` (retired route compatibility) | Legacy / retired | Legacy shared maintenance token from the retired `/api/one/email/watch/renew` route; current background schedulers authenticate via Google OIDC (`hushh_mcp/services/scheduler_identity.py`). |
-| `ONE_EMAIL_WATCH_RENEW_AUTH_ENABLED` | `hushh_mcp/services/one_email_kyc_service.py` (retired route compatibility) | Legacy / retired | Legacy watch-renewal auth toggle retained in deploy substitution compatibility; active drains use `hushh_mcp/services/scheduler_identity.py`. |
 | `ACCOUNT_DELETION_CLEANUP_AUDIENCE` | `api/routes/account.py` | Yes (hosted account deletion) | Exact backend origin expected in the external cleanup scheduler's Google OIDC token. |
 | `ACCOUNT_DELETION_CLEANUP_SERVICE_ACCOUNT_EMAIL` | `api/routes/account.py` | Yes (hosted account deletion) | Exact dedicated Cloud Scheduler service-account email allowed to drain durable Firebase cleanup intents. |
 | `GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUTH_ENABLED` | `api/routes/one/gmail_information_requests.py` | Yes (hosted monitor) | Must be `true` in UAT/production. The endpoint is unauthenticated only in local/dev/test by default. |
 | `GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUDIENCE` | `api/routes/one/gmail_information_requests.py` | Yes (hosted monitor) | Expected Cloud Scheduler OIDC audience. Set to the backend origin used by the scheduler job. |
 | `GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_SERVICE_ACCOUNT_EMAIL` | `api/routes/one/gmail_information_requests.py` | Yes (hosted monitor) | Exact Cloud Scheduler OIDC service-account email allowed to invoke the background scan. |
-| `ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED` | `hushh_mcp/services/one_email_kyc_service.py` | Optional | Defaults to `true`. Backend must not decrypt scoped exports or persist review draft plaintext. |
-| `ONE_EMAIL_KYC_DEFAULT_SCOPE` | `hushh_mcp/services/one_email_kyc_service.py` | Optional | Default least-privilege identity scope requested for broker KYC. Default: `attr.identity.*`. |
 | `SUPPORT_EMAIL_SERVICE_ACCOUNT_JSON` | `hushh_mcp/services/support_email_service.py` | Optional legacy override | Dedicated service account JSON for support mail. Prefer the canonical Firebase Admin credential unless an explicit exception is approved. |
 | `SUPPORT_EMAIL_DELEGATED_USER` | `hushh_mcp/services/support_email_service.py` | Optional override | Workspace mailbox to impersonate for Gmail send. Default: `ONE_EMAIL_ADDRESS` or `one@hushh.ai`. Must be a real user mailbox, not a group. |
 | `SUPPORT_EMAIL_FROM` | `hushh_mcp/services/support_email_service.py` | Optional | Visible `From` address for outgoing support mail. Defaults to `SUPPORT_EMAIL_DELEGATED_USER`. |
@@ -336,21 +325,11 @@ Local runtime bootstrap:
 | `FIREBASE_ADMIN_CREDENTIALS_JSON` | Yes | GCP Secret Manager |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | Alias only | GCP Secret Manager, if legacy runtime still mounts it |
 | `ONE_EMAIL_ADDRESS` | No | Cloud Run env var or default |
-| `ONE_EMAIL_SERVICE_ACCOUNT_JSON` | Optional override | GCP Secret Manager, only by exception |
-| `ONE_EMAIL_DELEGATED_USER` | No | Cloud Run env var or default |
-| `ONE_EMAIL_PUBSUB_TOPIC` | No | Cloud Run env var |
-| `ONE_EMAIL_WEBHOOK_AUDIENCE` | No | Cloud Run env var |
-| `ONE_EMAIL_WEBHOOK_SERVICE_ACCOUNT_EMAIL` | No | Cloud Run env var |
-| `ONE_EMAIL_WEBHOOK_AUTH_ENABLED` | No | Cloud Run env var |
-| `ONE_EMAIL_WATCH_RENEW_TOKEN` | Yes | Secret Manager |
 | `ACCOUNT_DELETION_CLEANUP_AUDIENCE` | No | Cloud Run env var |
 | `ACCOUNT_DELETION_CLEANUP_SERVICE_ACCOUNT_EMAIL` | No | Cloud Run env var |
-| `ONE_EMAIL_WATCH_RENEW_AUTH_ENABLED` | No | Cloud Run env var |
 | `GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUTH_ENABLED` | No | Cloud Run env var |
 | `GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_AUDIENCE` | No | Cloud Run env var |
 | `GMAIL_PERSONAL_INFORMATION_REQUEST_MONITOR_SERVICE_ACCOUNT_EMAIL` | No | Cloud Run env var |
-| `ONE_EMAIL_KYC_STRICT_CLIENT_ZK_ENABLED` | No | Cloud Run env var |
-| `ONE_EMAIL_KYC_DEFAULT_SCOPE` | No | Cloud Run env var |
 | `GMAIL_OAUTH_CLIENT_ID` | Yes | GCP Secret Manager |
 | `GMAIL_OAUTH_CLIENT_SECRET` | Yes | GCP Secret Manager |
 | `GMAIL_OAUTH_REDIRECT_URI` | Yes | GCP Secret Manager |
