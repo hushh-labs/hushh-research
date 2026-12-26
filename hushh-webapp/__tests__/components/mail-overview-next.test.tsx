@@ -289,7 +289,7 @@ describe("the cards", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "Needs your attention" })).toHaveFocus());
     expect(spies.card.dismiss).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "att_a" }));
     const [text, options] = toasts.show.mock.lastCall as unknown as [string, { action: { label: string; onClick: () => void } }];
-    expect([text, options.action.label]).toEqual(["Card dismissed", "Undo"]);
+    expect([text, options.action.label]).toEqual(["Dismissed: Task a", "Undo"]);
     options.action.onClick();
     await waitFor(() => expect(screen.getAllByTestId("attention-card")).toHaveLength(2));
     expect(spies.card.restore).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "att_a" }));

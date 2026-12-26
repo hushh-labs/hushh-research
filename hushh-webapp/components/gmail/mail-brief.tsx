@@ -619,7 +619,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
       if (on) next.add(cardVersion(card)); else next.delete(cardVersion(card));
       return next;
     });
-    dismissWithUndo("Card dismissed", {
+    dismissWithUndo(`Dismissed: ${card.title}`, {
       hide: () => hide(true),
       show: () => hide(false),
       remove: () => cardActions!.dismiss(card),
