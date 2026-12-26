@@ -424,9 +424,8 @@ describe("Wave 3 Muse-grade Finance follow-ups, RIA review, consent, vault isola
     const buttons = screen.getAllByRole("button");
     expect(buttons).toHaveLength(2);
     expect(buttons.map((b) => b.textContent)).toEqual(choices);
-    expect(buttons[0]?.className).toContain("!border-0");
     expect(buttons[0]?.className).toContain("!bg-transparent");
-    expect(buttons[0]?.className).not.toContain("border-dashed");
+    expect(buttons[0]?.className).toContain("border-dashed");
 
     fireEvent.click(buttons[0]!);
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(choices[0]);

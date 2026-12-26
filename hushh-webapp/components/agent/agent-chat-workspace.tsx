@@ -17634,6 +17634,33 @@ export function AgentChatWorkspace({
   // Seen messages stay acknowledged when the reader returns to older history.
   const [messagesBelow, setMessagesBelow] = useState(0);
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
+  const [jumpIdleHidden, setJumpIdleHidden] = useState(false);
+  const jumpIdleTimerRef = useRef<number | null>(null);
+  const jumpEligible = messagesBelow > 0 || isAwayFromBottom;
+  const clearJumpIdleTimer = useCallback(() => {
+    if (jumpIdleTimerRef.current !== null) {
+      window.clearTimeout(jumpIdleTimerRef.current);
+      jumpIdleTimerRef.current = null;
+    }
+  }, []);
+  const bumpJumpToLatestVisibility = useCallback(() => {
+    setJumpIdleHidden(false);
+    clearJumpIdleTimer();
+    jumpIdleTimerRef.current = window.setTimeout(() => {
+      jumpIdleTimerRef.current = null;
+      setJumpIdleHidden(true);
+    }, 1400);
+  }, [clearJumpIdleTimer]);
+  useEffect(() => {
+    if (!jumpEligible) {
+      clearJumpIdleTimer();
+      setJumpIdleHidden(false);
+      return;
+    }
+    bumpJumpToLatestVisibility();
+  }, [jumpEligible, messagesBelow, bumpJumpToLatestVisibility, clearJumpIdleTimer]);
+  useEffect(() => () => clearJumpIdleTimer(), [clearJumpIdleTimer]);
+  const showJumpToLatest = !openingConversationId && jumpEligible;
   const messagesBelowFrameRef = useRef<number | null>(null);
   const seenTranscriptMessagesRef = useRef<SeenTranscriptMessages>({
     scope: "", conversationId: null, ids: new Set(),
@@ -18891,11 +18918,13 @@ export function AgentChatWorkspace({
   // Next steps close the whole reply, so they come after a draft instead of between it and its words.
   const cardsInRow = (message: AgentMessage) => Boolean(message.actionCards?.length) ||
     (message.id === emailDraftAnchorMessageId && emailDraftIsAnchored);
+  const visibleNextStepsFor = (message: AgentMessage) =>
+    visibleFollowUps(
+      message, nextStepsMessageId, responseActionBusy, showsConnectorCard(message),
+    );
   const nextStepsFor = (message: AgentMessage) => (
     <AgentFollowUpSuggestions
-      suggestions={visibleFollowUps(
-        message, nextStepsMessageId, responseActionBusy, showsConnectorCard(message),
-      )}
+      suggestions={visibleNextStepsFor(message)}
       selectedSuggestion={
         selectedFollowUp?.messageId === message.id ? selectedFollowUp.suggestion : null
       }
@@ -19337,7 +19366,12 @@ export function AgentChatWorkspace({
               onScroll={(event) => {
                 // A display:none element fires no scroll events, so this only
                 // ever records One's own position; the guard is belt and braces.
-                if (!isPuppySurface) scheduleMessagesBelowCount();
+                if (!isPuppySurface) {
+                  scheduleMessagesBelowCount();
+                  if (!transcriptProgrammaticScrollRef.current) {
+                    bumpJumpToLatestVisibility();
+                  }
+                }
                 if (!isPuppySurface) {
                   const transcript = event.currentTarget;
                   // Batch all layout reads ONCE before any style/attribute writes
@@ -19679,6 +19713,11 @@ export function AgentChatWorkspace({
                       }
                       animateEntrance={!initialMessageIds.has(message.id)}
                       showAgentTrace={showAgentTrace}
+                      followUpsSection={
+                        !cardsInRow(message) && visibleNextStepsFor(message).length > 0
+                          ? nextStepsFor(message)
+                          : undefined
+                      }
                       pendingPhase={message.id === latestVisibleMessage?.id ? pendingReplyPhase : undefined}
                       pendingLabel={message.id === latestVisibleMessage?.id ? pendingToolLabel : undefined}
                       conversationId={conversationId}
@@ -20179,7 +20218,6 @@ export function AgentChatWorkspace({
                       checkingStatus={checkingEmailActionId === item.actionId}
                     />
                   ))}
-                  {cardsInRow(message) ? null : nextStepsFor(message)}
                   {locationChatReviewEnabled && message.role === "assistant" && message.id === visibleMessages.at(-1)?.id &&
                     !message.receiptRedacted && !redactedAnswerIds.has(message.id) &&
                     ((locationConversation && Boolean(message.locationChatProposal)) || (!isChatLoading && !isStreaming && message.locationReplyFor))
@@ -21333,24 +21371,39 @@ export function AgentChatWorkspace({
               isPuppySurface && "hidden",
             )}
           >
-            {!isCanonicalChatRoute && !openingConversationId && (messagesBelow > 0 || isAwayFromBottom) ? (
+            {!isCanonicalChatRoute && showJumpToLatest ? (
               <div className="one-card-swap-enter pointer-events-none relative z-20 mx-auto mb-[var(--agent-chat-jump-gap)] flex w-full justify-center">
+                <div
+                  aria-hidden={jumpIdleHidden || undefined}
+                  className={cn(
+                    "transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+                    jumpIdleHidden ? "translate-y-1 opacity-0" : "translate-y-0 opacity-100",
+                  )}
+                >
                 <button
                   type="button"
                   data-testid="agent-chat-messages-below"
+                  tabIndex={jumpIdleHidden ? -1 : undefined}
                   onClick={jumpToLatestMessage}
+                  onMouseEnter={clearJumpIdleTimer}
+                  onMouseLeave={bumpJumpToLatestVisibility}
+                  onFocus={clearJumpIdleTimer}
+                  onBlur={bumpJumpToLatestVisibility}
                   aria-label={
                     messagesBelow > 0
                       ? `Jump to latest, ${messagesBelow} ${messagesBelow === 1 ? "message" : "messages"} below`
                       : "Jump to latest"
                   }
-                  className={CHAT_JUMP_CLASSNAME}
+                  className={cn(CHAT_JUMP_CLASSNAME, jumpIdleHidden && "pointer-events-none")}
                 >
-                  {messagesBelow > 0
-                    ? `${formatTranscriptMessageCount(messagesBelow)} ${messagesBelow === 1 ? "message" : "messages"}`
-                    : "Jump to latest"}
+                  <span className="hidden sm:inline">
+                    {messagesBelow > 0
+                      ? `${formatTranscriptMessageCount(messagesBelow)} ${messagesBelow === 1 ? "message" : "messages"}`
+                      : "Jump to latest"}
+                  </span>
                   <ChevronDown className="h-4 w-4" aria-hidden="true" />
                 </button>
+                </div>
               </div>
             ) : null}
             <div
@@ -21385,24 +21438,39 @@ export function AgentChatWorkspace({
                 routeActive={isCanonicalChatActive}
                 visible={!showVoiceBar}
               >
-                {isCanonicalChatRoute && !openingConversationId && (messagesBelow > 0 || isAwayFromBottom) ? (
+                {isCanonicalChatRoute && showJumpToLatest ? (
                   <div className="one-card-swap-enter pointer-events-none absolute inset-x-0 bottom-full z-20 mx-auto mb-[var(--agent-chat-jump-gap)] flex w-full justify-center">
+                    <div
+                      aria-hidden={jumpIdleHidden || undefined}
+                      className={cn(
+                        "transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+                        jumpIdleHidden ? "translate-y-1 opacity-0" : "translate-y-0 opacity-100",
+                      )}
+                    >
                     <button
                       type="button"
                       data-testid="agent-chat-messages-below"
+                      tabIndex={jumpIdleHidden ? -1 : undefined}
                       onClick={jumpToLatestMessage}
+                      onMouseEnter={clearJumpIdleTimer}
+                      onMouseLeave={bumpJumpToLatestVisibility}
+                      onFocus={clearJumpIdleTimer}
+                      onBlur={bumpJumpToLatestVisibility}
                       aria-label={
                         messagesBelow > 0
                           ? `Jump to latest, ${messagesBelow} ${messagesBelow === 1 ? "message" : "messages"} below`
                           : "Jump to latest"
                       }
-                      className={CHAT_JUMP_CLASSNAME}
+                      className={cn(CHAT_JUMP_CLASSNAME, jumpIdleHidden && "pointer-events-none")}
                     >
-                      {messagesBelow > 0
-                        ? `${formatTranscriptMessageCount(messagesBelow)} ${messagesBelow === 1 ? "message" : "messages"}`
-                        : "Jump to latest"}
+                      <span className="hidden sm:inline">
+                        {messagesBelow > 0
+                          ? `${formatTranscriptMessageCount(messagesBelow)} ${messagesBelow === 1 ? "message" : "messages"}`
+                          : "Jump to latest"}
+                      </span>
                       <ChevronDown className="h-4 w-4" aria-hidden="true" />
                     </button>
+                    </div>
                   </div>
                 ) : null}
                 <AgentQueuedStack
