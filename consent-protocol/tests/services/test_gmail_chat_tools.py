@@ -2013,10 +2013,17 @@ async def test_spam_search_counts_and_min_age_days_contracts(monkeypatch):
 
     counts_res = await chat_tools.gmail_mailbox_insights(ctx, mode="counts")
     assert counts_res["status"] == "ok"
-    assert counts_res["total_unread_messages"] == 17
-    assert counts_res["inbox_unread_messages"] == 9
-    assert counts_res["today_unread_count"] == 1
-    assert counts_res["today_unread_exact"] is True
+    # The Inbox screen counts conversations, so that number leads and emails sit apart.
+    numbers = [key for key, value in counts_res.items() if type(value) is int]
+    assert numbers == ["inbox_unread_conversations"]
+    assert counts_res["inbox_unread_conversations"] == 7
+    assert counts_res["other_unread_counts"] == {
+        "inbox_unread_emails": 9,
+        "all_mail_unread_conversations": 12,
+        "all_mail_unread_emails": 17,
+        "today_unread_emails": 1,
+        "today_unread_exact": True,
+    }
 
     seen_queries.clear()
     needs = await chat_tools.gmail_list_needs_reply(ctx, limit=5, min_age_days=3)

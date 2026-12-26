@@ -2396,9 +2396,9 @@ async def gmail_mailbox_insights(
     - ``"status"``: Exact connection state, connected email, granted permissions
       (Read, Send, Drafts/Compose, Organize/Modify, Settings), watch status,
       plus live mailbox profile totals & current ``historyId``.
-    - ``"counts"``: Exact unread counts (total unread messages/threads, inbox
-      unread messages/threads, and unread messages received today in the
-      owner's local timezone).
+    - ``"counts"``: Exact unread conversations in the Inbox, as the Inbox
+      screen shows, plus other unread counts (emails, all mail, and emails
+      received today in the owner's local timezone).
     - ``"history"``: Current ``historyId`` and (when ``start_history_id`` is
       provided or saved) incremental mailbox changes (``messagesAdded``,
       ``messagesDeleted``, ``labelsAdded``, ``labelsRemoved``).
@@ -2498,9 +2498,20 @@ async def gmail_mailbox_insights(
                 continue
             return _with_skipped_mailboxes(
                 {
-                    **counts,
-                    **({"account_email": svc_email} if svc_email else {}),
+                    "status": "ok",
                     "mode": "counts",
+                    # The number the Inbox screen shows. The others sit apart, named by what
+                    # they count, so an email count is never given in its place.
+                    "inbox_unread_conversations": counts["inbox_unread_threads"],
+                    "other_unread_counts": {
+                        "inbox_unread_emails": counts["inbox_unread_messages"],
+                        "all_mail_unread_conversations": counts["total_unread_threads"],
+                        "all_mail_unread_emails": counts["total_unread_messages"],
+                        "today_unread_emails": counts["today_unread_count"],
+                        "today_unread_exact": counts["today_unread_exact"],
+                    },
+                    "timezone": counts["timezone"],
+                    **({"account_email": svc_email} if svc_email else {}),
                     "structured": _build_structured(
                         status="ok",
                         items=[],

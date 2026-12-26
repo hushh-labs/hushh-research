@@ -136,7 +136,10 @@ def mail(monkeypatch: pytest.MonkeyPatch):
             return None
 
         async def mailbox_counts(self) -> dict[str, Any]:
-            return self._answer({"status": "ok", "inbox_unread": 0, "inbox_total": 0})
+            zero = ("inbox_unread_threads", "inbox_unread_messages", "total_unread_threads")
+            zero += ("total_unread_messages", "today_unread_count")
+            exact = {"today_unread_exact": True, "timezone": "UTC"}
+            return self._answer({"status": "ok", **dict.fromkeys(zero, 0), **exact})
 
     monkeypatch.setattr(chat_tools, "GmailMetadataReader", _Reader)
     state = {
