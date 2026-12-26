@@ -322,7 +322,7 @@ def _shop_name(evidence: dict[str, Any], seen: str) -> dict[str, Any]:
     shop, sender = evidence["verified_merchant"], evidence["from_name"] or ""
     if paid_to := _PAID_TO.search(seen):
         return {
-            "merchant_name": paid_to.group(1).strip(),
+            "merchant_name": paid_to.group(1).strip(", "),
             "merchant_evidence_id": "merchant:document",
             "merchant_evidence": paid_to.group(0),
         }

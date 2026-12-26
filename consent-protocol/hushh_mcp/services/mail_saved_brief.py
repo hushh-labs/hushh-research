@@ -234,7 +234,8 @@ def _notes(
             if all(late)
             else "I haven't read your newest mail yet."
         )
-    unsure = any(box.picture["coverage"]["unverified"] for box in read)
+    # Mail that only waits for the next read is what the note above already says.
+    unsure = any(box.picture["coverage"]["unverified"] for box in read if box.current)
     if unsure:
         notes.append("Some emails are still being checked.")
     for box in boxes:
