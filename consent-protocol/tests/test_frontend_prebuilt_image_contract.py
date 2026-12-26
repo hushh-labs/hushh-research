@@ -295,7 +295,7 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
             min_parse_prefix = (
                 'if [[ "${_TRAFFIC_POSTURE}" == stage_dark ]]; then\n'
                 '  [[ "${_DEPLOY_ENV}" == production && "${_CLOUD_RUN_NO_TRAFFIC}" == true && -n "$stage_backend_env" ]] || exit 1\n'
-                '  frontend_min_flags=("--min-instances=0")\n'
+                '  frontend_min_flags=("--min-instances=1")\n'
                 'elif [[ "${_CLOUD_RUN_MIN_INSTANCES}" == *:* ]]; then\n'
                 '  frontend_raw_min="${_CLOUD_RUN_MIN_INSTANCES}"\n'
                 "  frontend_min_flags=(\n"
