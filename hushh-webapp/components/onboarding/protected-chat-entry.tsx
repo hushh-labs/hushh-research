@@ -11,7 +11,7 @@ import { useVault } from "@/lib/vault/vault-context";
 import { VAULT_CREATE_TITLE } from "@/lib/vault/vault-copy";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
 import { authorizeSelectedPortfolioReview } from "@/lib/finance-sharing/portfolio-review-authorization";
-import { buildOneChatEntry, buildOneSetupFinanceImportRoute, buildPhoneMandateRoute, ROUTES } from "@/lib/navigation/routes";
+import { buildOneSetupConnectionsRoute, buildOneChatEntry, buildOneSetupFinanceImportRoute, buildPhoneMandateRoute, ROUTES } from "@/lib/navigation/routes";
 import { isPooledSandboxSwitchAvailable } from "@/lib/one/owner-cloud";
 import { hasStoredAiKey } from "@/lib/one/setup-runtime-readiness";
 import { ApiService } from "@/lib/services/api-service";
@@ -55,7 +55,7 @@ export function ProtectedChatEntry({ children, returnTo }: { children: ReactNode
   const { capture } = useFinanceShareContext();
   const router = useRouter();
   const [attempt, setAttempt] = useState(0);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<"key" | "entry" | null>(null);
   const [ready, setReady] = useState(() =>
     Boolean(userId && State.getCachedBootstrapState(userId)?.setupCompleted !== false &&
       State.getCachedBootstrapState(userId)?.hasVault === true));
@@ -113,7 +113,11 @@ export function ProtectedChatEntry({ children, returnTo }: { children: ReactNode
       requireOwner();
       await PreVaultSensitiveDraftService.finalizeForVault({ ...vault, beforeEffect: async () => requireOwner() });
       if (runtime.oneRuntimeSetupChoice === "byok_pending_vault" &&
-        !(await hasStoredAiKey(owner, vaultKey, vaultOwnerToken))) throw new Error("key");
+        !(await hasStoredAiKey(owner, vaultKey, vaultOwnerToken))) {
+        requireOwner();
+        setFailure("key");
+        return;
+      }
       requireOwner();
       await PostUnlockSyncService.run({ ...vault, beforeEffect: async () => requireOwner() });
       requireOwner();
@@ -142,14 +146,20 @@ export function ProtectedChatEntry({ children, returnTo }: { children: ReactNode
       else if (destination) router.replace(destination);
       else setReady(true);
     }
-    void enter(userId, user).catch(() => { if (active) setFailed(true); });
+    void enter(userId, user).catch(() => { if (active) setFailure("entry"); });
     return () => { active = false; };
   }, [attempt, capture, destination, isVaultUnlocked, phoneNumber, router, user, userId, vaultKey, vaultOwnerToken]);
 
-  if (failed) return (
+  if (failure === "key") return (
+    <div className="mx-auto grid max-w-sm gap-3 px-5 py-12" role="alert">
+      <p>Add your personal AI key to open One.</p>
+      <Button onClick={() => router.push(buildOneSetupConnectionsRoute(destination))}>AI access settings</Button>
+    </div>
+  );
+  if (failure) return (
     <div className="mx-auto grid max-w-sm gap-3 px-5 py-12" role="alert">
       <p>One couldn’t finish opening your private workspace.</p>
-      <Button onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>Try again</Button>
+      <Button onClick={() => { setFailure(null); setAttempt((value) => value + 1); }}>Try again</Button>
       <Button onClick={() => router.push(ROUTES.ONE_SETUP_CLOUD)}>Hosting settings</Button>
     </div>
   );

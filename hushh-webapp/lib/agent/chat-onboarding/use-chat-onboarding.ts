@@ -120,8 +120,10 @@ export function useChatOnboarding({ userId, vaultKey, vaultOwnerToken, isVaultUn
     acceptTask() {
       const session = current.current;
       if (!session || session.owner !== owner || !active(session) || session.accepted) return;
+      const asked = pending && isFirstChat(session.state);
       session.accepted = true;
       settle(session, false);
+      return asked;
     },
     dailyTip: pickDailyTip(live?.state?.oneChatOnboarding ?? null, localCalendarDate()),
     dismissDailyTip() {

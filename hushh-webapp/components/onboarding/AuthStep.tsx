@@ -38,7 +38,10 @@ import {
   setOnboardingRequiredCookie,
 } from "@/lib/services/onboarding-route-cookie";
 import {
+  buildInitialContactsWelcomeRoute,
+  buildOneChatEntry,
   buildWelcomeRoute,
+  initialContactsWelcomeDestination,
   isFirebaseSessionOnlyRoute,
   normalizeInternalRouteHref,
   ROUTES,
@@ -658,8 +661,14 @@ export function AuthStep({
         });
       void ApiService.notifyFirstWelcome({ idToken });
       void LegalAcceptanceService.recordSignInAcceptance(result.user, true);
+      let destination = resumeRoute;
       if (method === "google" && initialContactsEnabled && findInitialContacts) {
-        await InitialContactsOnboardingService.begin(result, method, attemptId, true).catch(() => undefined);
+        const enrolled = await InitialContactsOnboardingService.begin(result, method, attemptId, true).catch(() => false);
+        // Carry explicit consent through phone and vault entry. Never replace
+        // a provider callback or setup child with a fallback to home.
+        if (enrolled && initialContactsWelcomeDestination(resumeRoute) === resumeRoute) {
+          destination = buildOneChatEntry(buildInitialContactsWelcomeRoute(resumeRoute));
+        }
       } else {
         delete result.contactsGrant;
       }
@@ -669,7 +678,7 @@ export function AuthStep({
           dedupeKey: `growth:${growthJourney}:auth_completed:${method}`, dedupeWindowMs: 5_000 });
       }
       if (signal?.aborted) return undefined;
-      return await resolveAndNavigate(ownerId, idToken, result.user.phoneNumber, resumeRoute,
+      return await resolveAndNavigate(ownerId, idToken, result.user.phoneNumber, destination,
         () => !signal?.aborted && canContinue());
     } finally { completePostAuthSettlement(settlementId); }
   }, [beginPostAuthSettlement, admitPostAuthSettlement, completePostAuthSettlement, initialContactsEnabled, findInitialContacts, growthEntrySurface, growthJourney, resolveAndNavigate]);

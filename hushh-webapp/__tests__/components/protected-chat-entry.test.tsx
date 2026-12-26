@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ProtectedChatEntry } from "@/components/onboarding/protected-chat-entry";
 
@@ -96,6 +96,20 @@ it.each(["key", "draft", "session", "completion", "runtime", "hosting"])("fails 
   await screen.findByRole("alert");
   expect(f.prime).not.toHaveBeenCalled();
   expect(screen.queryByText("Chat")).toBeNull();
+});
+it("returns to the requested Contacts screen only after vault completion", async () => {
+  const contacts = "/one/welcome?return_to=%2F";
+  mount(contacts);
+  await waitFor(() => expect(f.router.replace).toHaveBeenCalledWith(contacts));
+  expect(f.prime.mock.invocationCallOrder[0]).toBeLessThan(f.router.replace.mock.invocationCallOrder[0]);
+});
+it("routes a missing personal key to AI access with its return", async () => {
+  f.key = false;
+  f.state.oneRuntimeSetupChoice = "byok_pending_vault";
+  mount("/circle");
+  fireEvent.click(await screen.findByRole("button", { name: "AI access settings" }));
+  expect(f.router.push).toHaveBeenCalledWith("/one/setup/connections?return_to=%2Fcircle");
+  expect(f.updatePreVaultState).not.toHaveBeenCalled();
 });
 it("keeps pending callbacks intact", async () => {
   f.state.onboardingCallbackState = "pending";

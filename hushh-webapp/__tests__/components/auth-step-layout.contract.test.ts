@@ -166,6 +166,21 @@ describe("AuthStep committed provider settlement", () => {
     expect(settlement.customSignIn).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("opens Contacts after protected signup only for opt-in (%s)", async (checked) => {
+    const user = { uid: "signup", getIdToken: vi.fn().mockResolvedValue("firebase-token") };
+    settlement.currentUser = user;
+    settlement.signIn.mockResolvedValueOnce({ user, idToken: "firebase-token", isNewUser: true });
+    if (checked) settlement.contacts.mockResolvedValueOnce(true);
+    settlement.route.mockImplementationOnce(({ redirectPath }) => Promise.resolve(redirectPath));
+    render(createElement(AuthStep, { redirectPath: "/" }));
+    if (checked) fireEvent.click(await screen.findByRole("checkbox", { name: "Find people I know" }));
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Continue with Google" })); });
+    expect(settlement.contacts).toHaveBeenCalledTimes(checked ? 1 : 0);
+    expect(settlement.router.replace).toHaveBeenCalledExactlyOnceWith(
+      checked ? "/?return_to=%2Fone%2Fwelcome%3Freturn_to%3D%252F" : "/",
+    );
+  });
+
   it.each(["unmounted-resolve", "unmounted-reject", "changed-resolve", "changed-reject"])(
     "does not navigate or write route cookies after a pending resolver loses authority (%s)", async (scenario) => {
       let finishRoute!: (value: string) => void;

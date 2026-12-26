@@ -6832,8 +6832,8 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
-        "policy": "memory-only",
-        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "policy": "none",
+        "refresh_trigger": "none",
         "resource_classes": [
           "unknown"
         ]
@@ -8088,9 +8088,9 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "afc3af62891dabff763722aced4d84670443b23ffb60f8de62b260a7518aa3d6",
+    "action_gateway": "6b89559bff06d1e3e7c96e0a9fbbbb419a3a5ffe236765bb13229d88c1f16e4d",
     "agent_registry": "c30045dcb9fcf498076c4fbe4788a335390bb7923e8c3d16b6b85cd36dc5af5d",
-    "cache_manifest": "272225065a97e9ca9e5ac928baab65726400394b292f7d50858da903a5b35708",
+    "cache_manifest": "81c1882b922de7dbee929811503561f3754cd24b76fa29d2edaf5f92f71d117f",
     "data_plane": "91b5a075686e5473462628075429236065eca72d444f7ca854846a0539e96519",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "377a83f5dbc94ccf63651f877fc7f15fbb1ab3e51c63561ceba0cd2b8cae2c6f",

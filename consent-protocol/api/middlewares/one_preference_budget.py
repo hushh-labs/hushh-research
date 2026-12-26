@@ -30,7 +30,20 @@ def _spend(owner: str) -> bool:
             """),
             {"owner": owner},
         ).first()
-        return row is not None
+        if row is not None:
+            return True
+        if (
+            connection.execute(
+                text("SELECT 1 FROM vault_keys WHERE user_id = :owner"), {"owner": owner}
+            ).first()
+            is None
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Finish account setup before updating preferences.",
+                headers={"Cache-Control": "private, no-store"},
+            )
+        return False
 
 
 async def require_one_write_budget(owner: str) -> None:

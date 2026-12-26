@@ -1216,6 +1216,11 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
         await screen.findByRole("button", { name: "Custom" });
         send(message);
         await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
+        const request = JSON.parse(String(fetchStream.mock.calls[0]?.[1]?.body));
+        expect(request.forwardedProps.screenContext.first_chat_question).toBe(
+          "Hi, I'm One. What would you like to call me?",
+        );
+        expect(request.messages.at(-1).content).toBe(message);
         expect(savedNames()).toHaveLength(0);
         expect(screen.queryByRole("button", { name: "Custom" })).toBeNull();
         expect(PreVaultUserStateService.syncOneChatOnboarding).toHaveBeenCalledWith(

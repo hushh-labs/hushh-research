@@ -45,6 +45,7 @@ vi.mock("@/lib/services/pre-vault-onboarding-service", () => ({
 import {
   buildOneSetupRoute,
   buildOneChatEntry,
+  buildInitialContactsWelcomeRoute,
   buildPhoneMandateRoute,
   buildProfileVaultRoute,
   normalizeInternalRouteHref,
@@ -90,6 +91,16 @@ describe("PostAuthRouteService", () => {
     await expect(PostAuthRouteService.resolveAfterLogin({ userId: "new-user", idToken: "google-token", hostname: "one.hushh.ai" }))
       .resolves.toBe(buildPhoneMandateRoute(ROUTES.HOME));
     expect(refreshIdentityMock).toHaveBeenCalledWith("new-user", "google-token");
+  });
+
+  it.each([true, false])("preserves an explicit Contacts return through protected entry (verified=%s)", async (phoneVerified) => {
+    bootstrapStateMock.mockResolvedValue({ hasVault: false, setupCompleted: false, phoneVerified });
+    loadPendingOnboardingMock.mockResolvedValue(null);
+    const welcome = buildInitialContactsWelcomeRoute("/");
+    const entry = buildOneChatEntry(welcome);
+    await expect(PostAuthRouteService.resolveAfterLogin({
+      userId: "new-user", redirectPath: entry, hostname: "one.hushh.ai",
+    })).resolves.toBe(phoneVerified ? entry : buildPhoneMandateRoute(welcome));
   });
 
   it("honors a newer verified identity over a negative bootstrap hint", async () => {

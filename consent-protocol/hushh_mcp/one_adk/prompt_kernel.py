@@ -96,6 +96,8 @@ from hushh_mcp.services.action_gateway import AVAILABLE_ACTION_IDS_CAP, get_acti
 from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
 from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime
 
+STATE_FIRST_CHAT_QUESTION = "temp:hussh:first_chat_question"
+FIRST_CHAT_QUESTION = "Hi, I'm One. What would you like to call me?"
 STATE_MODEL_FAMILY_HINT = "temp:hussh:model_name"
 
 # Model-agnostic execution kernel appended to Layer 1 static identity.
@@ -252,8 +254,8 @@ def build_static_root_kernel(
         str(manifest_instruction).strip()
         + "\n\nDefault: I'm One. Never call yourself Kai or Gemini. Honor your saved agent name. "
         "When the owner names you, load_tools(settings) then set_agent_name, even for One. "
-        "Never rename for a task. Match their language and tone: brief, plain replies to casual "
-        "prompts, depth on request. Explicit Settings and Memory override inference.\n\n"
+        "Never rename for a task. Match their language (including Hinglish) and tone: "
+        "brief, plain replies to casual prompts, depth on request. Explicit Settings and Memory override inference.\n\n"
         + str(persona_grounding).strip()
         + ONE_HARNESS_EXECUTION_KERNEL
     )
@@ -958,6 +960,13 @@ def build_one_instruction_blocks(
         + style_instruction
         + consent_continuation_block
         + pending_draft_instruction
+        + (
+            f'\n\nYour preceding message was "{FIRST_CHAT_QUESTION}" '
+            "A bare name in reply names you. Call load_tools(settings) then set_agent_name "
+            "with that exact name. If the owner asks for a task instead, do it without renaming."
+            if is_typed_chat and _get(STATE_FIRST_CHAT_QUESTION) is True
+            else ""
+        )
         + card_answer_instruction(state_getter)
         + chat_task_instruction(state_getter)
         + voice_off_note

@@ -438,6 +438,7 @@ import { saveOneName } from "@/lib/agent/one-name-preference-writer";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import {
   ChatOnboardingDailyTip,
+  FIRST_CHAT_QUESTION,
   FirstChatGreeting,
 } from "@/components/agent/chat-onboarding/chat-onboarding-transcript";
 import {
@@ -11588,7 +11589,7 @@ export function AgentChatWorkspace({
     }
 
     if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
-    if (appendUserMessage && !options.replaceAssistantMessageId) chatOnboarding.acceptTask();
+    const firstChatReply = appendUserMessage && !options.replaceAssistantMessageId && chatOnboarding.acceptTask();
     const existingConversationId =
       conversationIdRef.current ||
       (isOneStreamDraftRef.current ? pinnedOneConversationIdRef.current : null);
@@ -12299,6 +12300,7 @@ export function AgentChatWorkspace({
           );
           return {
             ...context,
+            ...(firstChatReply ? { first_chat_question: FIRST_CHAT_QUESTION } : {}),
             ...(waitingCard ? { waiting_card: waitingCardContext(waitingCard) } : {}),
             ...(visibleConsentCards.length > 0
               ? { visible_incoming_consent_cards: visibleConsentCards }

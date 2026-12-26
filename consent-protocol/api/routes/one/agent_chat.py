@@ -173,6 +173,7 @@ from hushh_mcp.one_adk.portfolio_context_contract import (
     portfolio_context_parameters,
     portfolio_context_version,
 )
+from hushh_mcp.one_adk.prompt_kernel import FIRST_CHAT_QUESTION, STATE_FIRST_CHAT_QUESTION
 from hushh_mcp.one_adk.queued_input import QueuedInputError
 from hushh_mcp.one_adk.queued_input import registry as queued_input_registry
 from hushh_mcp.one_adk.receipt_memory_turn import STATE_RECEIPT_MEMORY
@@ -762,6 +763,12 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
         **consent_continuation,
         **feed_attention,
         STATE_PENDING_EMAIL_DRAFT: pending_email_draft,
+        STATE_FIRST_CHAT_QUESTION: bool(
+            token
+            and user_id
+            and isinstance(screen_payload, dict)
+            and screen_payload.get("first_chat_question") == FIRST_CHAT_QUESTION
+        ),
         STATE_WAITING_CARD: waiting_card if token and user_id else None,
         STATE_RECEIPT_MEMORY: "",
         STATE_RECEIPT_RESULT: receipt_result,

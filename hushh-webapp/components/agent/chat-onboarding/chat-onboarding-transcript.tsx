@@ -5,11 +5,13 @@ import { X } from "@/components/icons";
 import { OneNameForm } from "@/components/agent/one-name-form";
 import type { ChatOnboardingController } from "@/lib/agent/chat-onboarding/use-chat-onboarding";
 
+export const FIRST_CHAT_QUESTION = "Hi, I'm One. What would you like to call me?";
+
 export function FirstChatGreeting({ controller }: { controller: ChatOnboardingController }) {
   const [custom, setCustom] = useState(false);
   return (
     <section aria-label="Name your private agent" className="mx-auto w-full max-w-2xl px-1 py-4">
-      <p className="text-base leading-6 text-foreground">Hi, I'm One. What would you like to call me?</p>
+      <p className="text-base leading-6 text-foreground">{FIRST_CHAT_QUESTION}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {(["One", "Jack", "Sam", "Custom"] as const).map((name) => (
           <button key={name} type="button" disabled={controller.busy}

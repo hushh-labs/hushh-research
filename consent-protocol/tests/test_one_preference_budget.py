@@ -28,6 +28,10 @@ async def test_concurrent_owner_budget(tmp_path, monkeypatch):
     with engine.begin() as connection:
         connection.execute(text("UPDATE vault_keys SET one_write_minute = 0"))
     await budget.require_one_write_budget("a")
+    with pytest.raises(HTTPException) as missing:
+        await budget.require_one_write_budget("missing")
+    assert missing.value.status_code == 409
+    assert "Retry-After" not in missing.value.headers
     engine.dispose()
 
 

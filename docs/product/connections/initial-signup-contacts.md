@@ -30,6 +30,9 @@ initials fallback as Connect. No invented people or inferred trust appears.
 Sign-in defaults to authentication only. Where Google Contacts signup is
 available, the owner must select “Find people I know” before signing in.
 Only an explicitly requested, verified new signup can begin enrollment.
+For an enrolled signup, the protected chat entry carries the welcome as its
+return path through phone verification and vault completion. A provider
+callback or setup child keeps its own destination.
 Established accounts and unknown signup states remain untouched. Existing
 grants and pending returns can resume on an explicit visit to `/one/welcome`.
 Ordinary login, phone verification and vault completion continue to chat or

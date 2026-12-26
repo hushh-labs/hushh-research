@@ -50,8 +50,9 @@ before serving the new API. Revert the API before rolling back the columns.
 The greeting offers One, Jack, Sam and Custom. Confirming One settles the
 default without changing identity. Other choices use the encrypted identity
 writer with a 16-character limit. A normal task immediately enters the same
-chat stream and settles the prompt. Only the model interprets conversational
-rename requests. Reply style follows the owner's language and requested
+chat stream and settles the prompt. The first message carries the visible
+question in screen context. Shared and pod entry admit only the fixed
+question as a turn-scoped flag. The model interprets bare names and tasks. Reply style follows the owner's language and requested
 depth, subject to explicit Settings and Memory. Connector cards appear on
 demand. An explicit [Contacts request](../../product/connections/initial-signup-contacts.md)
 can still open the optional welcome and its saved return path.

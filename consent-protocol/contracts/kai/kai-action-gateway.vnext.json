@@ -40116,7 +40116,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": [],
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -40336,7 +40338,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": [],
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -40444,7 +40448,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": [],
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -40554,7 +40560,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": [],
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -40665,7 +40673,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": [],
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -40773,7 +40783,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": [],
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -40881,7 +40893,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": [],
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"
@@ -40993,7 +41007,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": [],
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ],
         "active_personas": [
           "investor",
           "ria"

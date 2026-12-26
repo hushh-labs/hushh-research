@@ -44,7 +44,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": []
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ]
       },
       "guard_ids": [
         "auth_signed_in"
@@ -128,7 +130,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": []
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ]
       },
       "guard_ids": [
         "auth_signed_in"
@@ -168,7 +172,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": []
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ]
       },
       "guard_ids": [
         "auth_signed_in"
@@ -206,7 +212,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": []
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ]
       },
       "guard_ids": [
         "auth_signed_in"
@@ -253,7 +261,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": []
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ]
       },
       "guard_ids": [
         "auth_signed_in"
@@ -293,7 +303,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": []
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ]
       },
       "guard_ids": [
         "auth_signed_in"
@@ -333,7 +345,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": []
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ]
       },
       "guard_ids": [
         "auth_signed_in"
@@ -377,7 +391,9 @@
           "chat"
         ],
         "hidden_navigable": true,
-        "navigation_prerequisites": []
+        "navigation_prerequisites": [
+          "Open Chat with an unlocked vault."
+        ]
       },
       "guard_ids": [
         "auth_signed_in"
