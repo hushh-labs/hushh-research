@@ -51,6 +51,7 @@ import { openGmailInbox } from "@/components/gmail/mail-inbox-gmail";
 import { MailInboxPanel } from "@/components/gmail/mail-inbox-panel";
 import { mailSections, placeLabel } from "@/lib/mail/mail-inbox-sections";
 import { MailboxProvider, MailboxSwitch, type MailHeaderProps } from "@/components/gmail/mail-header";
+import { MailboxesUnavailable } from "@/components/gmail/mail-mailbox-status";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import { prepareMessageAhead } from "@/lib/mail/prepared-message";
@@ -594,7 +595,7 @@ function MailPageContent({
         else toast.error(connectRefusalMessage(outcome.code, 'Gmail'));
         return false;
       }
-      if (outcome.accountId) mailSession?.choose(outcome.accountId);
+      if (outcome.accountId) mailSession?.include(outcome.accountId);
       mailSession?.refresh();
       void refreshGmailStatus({ force: true }).catch(() => undefined);
       if (journeyVariant === "onboarding") {
@@ -1314,6 +1315,7 @@ function MailPageContent({
     // Every mailbox counts toward the cap, readable or not; choosing one that cannot be read signs it in again.
     accounts: mailSession.accounts.map(row => ({ id: row.accountId, email: row.email || "Connected mailbox", needsReconnect: !row.capabilities.read })),
     shown: mailSession.shown,
+    unavailable: mailSession.unavailable.map(row => row.accountId),
     onShow: mailSession.choose,
     onAddAccount: addPrivateMailbox,
     onReconnectAccount: (id) => reconnectPrivateMailbox(mailSession.accounts.find(row => row.accountId === id)),
@@ -1547,13 +1549,18 @@ function MailPageContent({
           {standaloneKyc ? kycPanel : journeyVariant === "workspace" ? (
             <MailboxProvider value={mailboxChoice}>
             <MailboxSwitch />
+            {/* With no mailbox to read, the page itself says why. */}
+            {privateMailbox && mailSession ? (
+              <MailboxesUnavailable busy={gmailActionBusy !== null}
+                mailboxes={mailSession.unavailable.map(row => ({ id: row.accountId, address: row.email || "Connected mailbox" }))}
+                onSignIn={(id) => reconnectPrivateMailbox(mailSession.unavailable.find(row => row.accountId === id))} />
+            ) : null}
             <MailPlaces
               value={workspace}
               mail={mailSession?.resolving ? <MailInboxLoading place={mailPlace} onPlace={setWorkspace} />
                 : privateMail && privateMailbox ? (
                   <MailInboxPanel section={mailPlace} onSection={setWorkspace} mailbox={privateMailbox}
-                    onAllowChanges={(box) => void connectPrivateMailbox({ mode: "reconnect", accountId: box.account, credentialId: box.connection })
-                      .then(() => { if (mailSession?.viewAll) mailSession.choose(mailSession.shown); })} />
+                    onAllowChanges={(box) => void connectPrivateMailbox({ mode: "reconnect", accountId: box.account, credentialId: box.connection })} />
                 ) : isConnected && !privateMail ? <MailInboxInGmail address={mailboxAddress} place={mailPlace} onPlace={setWorkspace} onCompose={handleComposeMail} />
                 : <MailFrame place={mailPlace} onPlace={setWorkspace}>{privateMail ? privateMailState : mailStatusPanel}</MailFrame>}
             >

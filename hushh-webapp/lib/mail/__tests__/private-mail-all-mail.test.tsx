@@ -36,6 +36,10 @@ function Probe() {
       <p>{`lanes:${session.lanes.map((lane) => `${lane.mailbox.accountId}=${lane.error ? "error" : lane.brief?.coverage.messages ?? "waiting"}`).join(",")}`}</p>
       <button onClick={() => session.choose("A")}>choose A</button>
       <p>{`shown:${session.shown.join(",")}`}</p>
+      <p>{`unavailable:${session.unavailable.map((row) => row.accountId).join(",")}`}</p>
+      <p>{`sign in:${session.reconnectMailbox?.accountId ?? "none"}`}</p>
+      <button onClick={() => session.choose(["B"])}>switch to B</button>
+      <button onClick={() => session.include("C")}>add C</button>
       <button onClick={() => session.choose(["A", "C"])}>choose A and C</button>
       <button onClick={() => session.choose(["A", "B", "C"])}>choose every one</button>
       <button onClick={() => session.choose([])}>choose none</button>
@@ -116,4 +120,43 @@ it("saves every mailbox as all, so one connected later is shown too", async () =
   await screen.findByText("shown:A,B,C");
   fireEvent.click(screen.getByText("choose every one"));
   await waitFor(() => expect(Object.values({ ...localStorage })).toContain("all"));
+});
+
+const lapsed = (id: string) => ({ ...box(id), status: "needs_reauth", capabilities: { read: false } });
+
+it("keeps a chosen mailbox that cannot be read, and never shows another in its place", async () => {
+  mocks.brief.mockImplementation(async (mailbox: { account: string }) => brief(mailbox.account, 1));
+  localStorage.setItem("one.mail.slot.v1:owner", JSON.stringify(["A", "C"]));
+  mocks.list.mockResolvedValue([lapsed("A"), box("B"), box("C")]);
+  const some = render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await screen.findByText("unavailable:A");
+  expect(screen.getByText("shown:C")).toBeDefined();
+  expect(screen.getByText("sign in:none")).toBeDefined();
+  // Switching the others keeps it chosen, so it comes back by itself once it can be read.
+  fireEvent.click(screen.getByText("switch to B"));
+  await screen.findByText("shown:B");
+  expect(JSON.parse(localStorage.getItem("one.mail.slot.v1:owner")!)).toEqual(["B", "A"]);
+  some.unmount();
+  mocks.list.mockResolvedValue([box("A"), box("B"), box("C")]);
+  const back = render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await screen.findByText("shown:A,B");
+  back.unmount();
+  // With all of them unreadable, Mail asks for sign-in instead of quietly showing C.
+  mocks.list.mockResolvedValue([lapsed("A"), lapsed("B"), box("C")]);
+  render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await screen.findByText("sign in:A");
+  expect(screen.getByText("shown:")).toBeDefined();
+});
+
+it("adds a mailbox to the ones shown, and leaves All mailboxes as it is", async () => {
+  mocks.brief.mockImplementation(async (mailbox: { account: string }) => brief(mailbox.account, 1));
+  mocks.list.mockResolvedValue([box("A"), box("B"), box("C")]);
+  render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await screen.findByText("shown:A,B,C");
+  fireEvent.click(screen.getByText("add C"));
+  expect(screen.getByText("shown:A,B,C")).toBeDefined();
+  fireEvent.click(screen.getByText("switch to B"));
+  await screen.findByText("shown:B");
+  fireEvent.click(screen.getByText("add C"));
+  await screen.findByText("shown:B,C");
 });

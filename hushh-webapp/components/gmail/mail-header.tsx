@@ -26,6 +26,8 @@ export type MailHeaderProps = {
   accounts: readonly MailHeaderAccount[];
   /** The mailboxes switched on. All of Mail shows these together. */
   shown: readonly string[];
+  /** Mailboxes the owner chose that cannot be read right now. */
+  unavailable?: readonly string[];
   onShow?: (ids: readonly string[]) => void;
   /** Add account sits under the mailboxes, and only while another one still fits. */
   onAddAccount?: () => void;
@@ -72,12 +74,14 @@ export function useMailboxMenu(unread?: MailboxUnread): {
 } | null {
   const props = useContext(MailboxContext);
   if (!props?.accounts.length) return null;
-  const { busy = false, accounts, shown, onShow, onAddAccount, onReconnectAccount, maxAccounts = 3, counts } = props;
+  const { busy = false, accounts, shown, unavailable = [], onShow, onAddAccount, onReconnectAccount, maxAccounts = 3, counts } = props;
   const usable = accounts.filter((account) => !account.needsReconnect);
   const lapsed = accounts.filter((account) => account.needsReconnect);
   const narrowed = usable.some(({ id }) => !shown.includes(id));
-  const label = accounts.length === 1 ? accounts[0]!.email : !shown.length ? "Choose a mailbox" : !narrowed && shown.length > 1 ? "All mailboxes"
-    : shown.length > 1 ? `${shown.length} mailboxes` : usable.find(({ id }) => id === shown[0])?.email ?? "Choose a mailbox";
+  // With nothing readable on, the menu still names the mailbox the owner chose.
+  const named = shown.length ? shown : unavailable;
+  const label = accounts.length === 1 ? accounts[0]!.email : !named.length ? "Choose a mailbox" : !narrowed && shown.length > 1 && !unavailable.length ? "All mailboxes"
+    : named.length > 1 ? `${named.length} mailboxes` : accounts.find(({ id }) => id === named[0])?.email ?? "Choose a mailbox";
   const note = (id: string) => {
     const count = unread ? unread[id] : counts?.[id];
     return !count ? null : unread ? `${count.toLocaleString()} unread` : count === 1 ? "1 needs you" : `${count.toLocaleString()} need you`;
@@ -110,10 +114,9 @@ export function useMailboxMenu(unread?: MailboxUnread): {
         onSelect={() => onReconnectAccount?.(account.id)}
         data-testid="mail-account-lapsed"
       >
-        <MailAddress email={account.email} />
+        <span className={styles.mailboxName}><MailAddress email={account.email} /><small>Needs sign-in</small></span>
         <span className={styles.accountMeta}>
           <span className={styles.lapsedDot} aria-hidden="true" />
-          <span className="sr-only">Sign-in needed</span>
         </span>
       </DropdownMenuItem>
     ))}

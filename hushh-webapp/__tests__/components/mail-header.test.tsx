@@ -33,6 +33,7 @@ describe("the mailbox menu", () => {
     expect(screen.queryByTestId("mail-add-account")).toBeNull();
     expect(screen.queryByRole("menuitem", { name: /Disconnect|Reconnect/ })).toBeNull();
     expect(screen.queryByText(/Reconnect/)).toBeNull();
+    expect(screen.getByTestId("mail-account-lapsed")).toHaveTextContent("c@example.testNeeds sign-in");
     fireEvent.click(screen.getByTestId("mail-account-lapsed"));
     expect(three.onReconnectAccount).toHaveBeenCalledWith("c");
     expect(three.onShow).not.toHaveBeenCalled();
@@ -83,6 +84,15 @@ describe("the mailbox menu", () => {
     cleanup();
     open([box("a"), box("b"), box("c")], { shown: ["a", "c"] });
     expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("2 mailboxes");
+  });
+
+  it("does not say All mailboxes while one of them cannot be read, and names the one that was chosen", () => {
+    const accounts = [box("a"), box("b"), box("c", { needsReconnect: true })];
+    render(<MailboxProvider value={{ accounts, shown: ["a", "b"], unavailable: ["c"], onShow: vi.fn() }}><MailboxSwitch /></MailboxProvider>);
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("2 mailboxes");
+    cleanup();
+    render(<MailboxProvider value={{ accounts, shown: [], unavailable: ["c"], onShow: vi.fn() }}><MailboxSwitch /></MailboxProvider>);
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("c@example.test");
   });
 
   it("names a single mailbox in full, offers another one, and never switches it off", async () => {

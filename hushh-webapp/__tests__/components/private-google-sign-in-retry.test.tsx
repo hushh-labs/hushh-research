@@ -53,7 +53,7 @@ test("a phone handoff is not a failure and offers no retry", async () => {
 // UAT-12: in Mail, adding a second mailbox that Google refused, or that signed in
 // to a mailbox already connected, left only a toast with no control to tap.
 describe("Mail add account", () => {
-  const mailbox = (session = { choose: vi.fn(), refresh: vi.fn() }) => {
+  const mailbox = (session = { include: vi.fn(), refresh: vi.fn() }) => {
     let busy = false;
     const unlock = vi.fn();
     const hook = renderHook(() => usePrivateMailboxConnect({
@@ -73,21 +73,21 @@ describe("Mail add account", () => {
     await waitFor(() => expect(google.connect).toHaveBeenCalledTimes(2));
     expect(google.connect.mock.calls[1]?.[1]).toMatchObject({ mailAccount: { mode: "add" } });
     await waitFor(() => expect(hook.result.current.refusal).toBeNull());
-    expect(session.choose).toHaveBeenCalledWith("b".repeat(32));
+    expect(session.include).toHaveBeenCalledWith("b".repeat(32));
   });
 
   test("signing in to a mailbox already connected shows it and is never reported as added", async () => {
     google.connect.mockResolvedValueOnce({ ok: false, code: "MAIL_ACCOUNT_ALREADY_CONNECTED", accountId: "a".repeat(32) });
     const { hook, session } = mailbox();
     await act(async () => { await hook.result.current.connect({ mode: "add" }); });
-    expect(session.choose).toHaveBeenCalledWith("a".repeat(32));
+    expect(session.include).toHaveBeenCalledWith("a".repeat(32));
     expect(session.refresh).not.toHaveBeenCalled();
     expect(hook.result.current.refusal).toBe("This Mail account is already connected. Choose another Google account.");
     expect(hook.result.current.retry).toBeTypeOf("function");
   });
 
   test("a locked vault asks to unlock instead of signing in", async () => {
-    const session = { choose: vi.fn(), refresh: vi.fn() };
+    const session = { include: vi.fn(), refresh: vi.fn() };
     const unlock = vi.fn();
     const hook = renderHook(() => usePrivateMailboxConnect({
       ownerId: "owner", vaultOwnerToken: null, busy: false, setBusy: vi.fn(),
