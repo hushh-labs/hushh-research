@@ -26,6 +26,7 @@ from hushh_mcp.services.email_authentication_results import (
     read_auth_details,
     topmost_header,
 )
+from hushh_mcp.services.mail_receipt_forms import ordered_total
 
 # ---------------------------------------------------------------------------
 # Timezone formatting
@@ -481,6 +482,32 @@ def _money_amounts(text: str) -> list[tuple[Decimal, str]]:
     return [(amt, cur) for _, _, amt, cur in found]
 
 
+# What stands before an amount that was taken off: "-$2.47", "Discount: $4.99".
+_TAKEN_OFF_RE = re.compile(
+    r"(?:[-\u2212]|\b(?:discounts?|coupons?|promo(?:tion)?s?|savings)\b[\s:]*)\s*$", re.IGNORECASE
+)
+
+
+def _total_after_discount(
+    text: str, labelled: Mapping[tuple[str, Decimal], str]
+) -> tuple[str, Decimal] | None:
+    """The stated total that is exactly the stated subtotal less a printed discount."""
+    # ponytail: one discount and no tax. Add the other lines up when a real email needs it.
+    taken_off = {
+        (_normalize_currency(match["cur"]), _parse_decimal(match["num"]))
+        for match in _AMOUNT_PREFIX_RE.finditer(text)
+        if _TAKEN_OFF_RE.search(text[max(0, match.start() - 30) : match.start()])
+    }
+    found = {
+        (cur, total)
+        for (cur, subtotal), quote in labelled.items()
+        if quote.casefold().startswith("subtotal")
+        for total_cur, total in labelled
+        if total_cur == cur and total < subtotal and (cur, subtotal - total) in taken_off
+    }
+    return found.pop() if len(found) == 1 else None
+
+
 def _is_sum_of(target: Decimal, parts: Sequence[Decimal]) -> bool:
     """Exact: whether two or more of the printed amounts add up to the target."""
     pool = sorted(parts, reverse=True)[:_MAX_COMPONENT_AMOUNTS]
@@ -572,6 +599,16 @@ def _amount_evidence(text: str, *, prefer_refund: bool = False) -> dict[str, Any
             "currency": cur,
             "quote": quote,
             "basis": "single",
+            "candidates": candidates,
+        }
+
+    if discounted := _total_after_discount(text, labelled):
+        cur, amt = discounted
+        return {
+            "amount": amt,
+            "currency": cur,
+            "quote": labelled[discounted],
+            "basis": "sum_verified",
             "candidates": candidates,
         }
 
@@ -723,6 +760,11 @@ def extract_receipt_record(
         amount_evidence["currency"],
         amount_evidence["quote"],
     )
+    # Several orders in one email each have their own total, so no single one is the amount.
+    ordered = None if item.get("body_truncated") else ordered_total(subject, body)
+    if ordered and ordered[:2] != (amount, currency):
+        amount, currency, amount_quote = ordered[0], ordered[1], None
+        amount_evidence = {"basis": "sum_verified", "candidates": []}
     has_pdf_csv = _has_parseable_attachment(attachments)
 
     if not has_financial and amount is None:
@@ -752,7 +794,7 @@ def extract_receipt_record(
         kind = "pending_invoice"
     elif is_statement and not is_paid:
         kind = "statement"
-    elif is_paid:
+    elif is_paid or ordered:
         kind = "paid_receipt"
     else:
         # An amount alone is not a payment: without a confirmation the email is an update.
