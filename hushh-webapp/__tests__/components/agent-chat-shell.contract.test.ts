@@ -55,9 +55,9 @@ describe("private-agent chat shell contract", () => {
   it("rotates curated welcome prompts only when a new chat starts", () => {
     const workspace = read("components/agent/agent-chat-workspace.tsx");
 
-    expect(workspace).toContain("getWelcomePromptSetIndex");
+    expect(workspace).toContain("useWelcomeStarters");
     expect(workspace).toContain("getWelcomePrompts");
-    expect(workspace).toContain("setWelcomePromptSetIndex((current)");
+    expect(workspace).not.toContain("setWelcomePromptSetIndex");
     expect(workspace).toContain("prompts={welcomePrompts}");
   });
 

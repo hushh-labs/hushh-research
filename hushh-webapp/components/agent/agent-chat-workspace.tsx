@@ -109,7 +109,8 @@ import {
   connectCardProgress,
   connectCardStatus,
   connectPersonCard,
-  moveConnectCard,
+  namesConnectRecipients,
+  moveConnectCard, restoreRecipient,
   sendConnectCardRequest,
   NO_CONNECT_STATUSES,
   type CardOrigin,
@@ -132,7 +133,8 @@ import {
   type ChatActionCard,
   type SavedGoalsOffer,
 } from "@/lib/agent/chat-action-cards";
-import { isChatCardAnswered, markChatCardAnswered, onChatCardAnswered } from "@/lib/agent/chat-card-ledger";
+import { ReviewOutcomes, reviewNames } from "@/components/agent/review-outcome";
+import { outcome, reviewRow, saveOutcome, isChatCardAnswered, markChatCardAnswered, onChatCardAnswered } from "@/lib/agent/chat-card-ledger";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import {
   coreFileReplacement,
@@ -465,10 +467,9 @@ import {
   type AgentStructuredExperience,
 } from "@/lib/agent/agui-structured-experiences";
 import {
-  getWelcomePromptSetIndex,
   getWelcomePrompts,
 } from "@/lib/agent/agent-welcome-prompts";
-import { readPostSetupStarterPrompts } from "@/lib/onboarding/value-first-onboarding-state";
+import { useWelcomeStarters } from "@/lib/agent/use-welcome-starters";
 import type { ClientPrompt } from "@/lib/one-location/types";
 import { AgentBar } from "@/components/agent/agent-bar";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
@@ -3104,6 +3105,8 @@ export function AgentChatWorkspace({
   const showAgentTrace = appSettings?.showAgentTrace === true;
   const [pendingAppActions, setPendingAppActions] = useState<PendingAppCard[]>([]);
   const pendingAppActionsRef = useRef(pendingAppActions);
+  const reopenedRows = useRef(new Set<string>());
+  const visibleReviews = useRef<readonly PendingAppCard[]>([]);
   /** The only way the waiting cards change, so a tap or a typed word never reads an older list. */
   const updateAppCards = useCallback((change: (cards: PendingAppCard[]) => PendingAppCard[]) => {
     pendingAppActionsRef.current = change(pendingAppActionsRef.current);
@@ -3337,7 +3340,6 @@ export function AgentChatWorkspace({
   connectorCancelConnectRef.current = () => directiveConnect.cancel();
   const voiceState = useAgentVoiceState((state) => state.status);
   const [hasPortfolioData, setHasPortfolioData] = useState(false);
-  const [welcomePromptSetIndex, setWelcomePromptSetIndex] = useState(0);
   const [backgroundTaskState, setBackgroundTaskState] = useState(() =>
     AppBackgroundTaskService.getState(),
   );
@@ -3379,7 +3381,6 @@ export function AgentChatWorkspace({
   // The installed app never offers to download itself.
   const offerGetApp = !Capacitor.isNativePlatform();
   const historyLoadKeyRef = useRef<string | null>(null);
-  const welcomePromptSetInitializedRef = useRef(false);
   const historyRestoreEpochRef = useRef(0);
   const skipInitialHistoryLoadRef = useRef(false);
   const streamAbortControllerRef = useRef<AbortController | null>(null);
@@ -4817,14 +4818,7 @@ export function AgentChatWorkspace({
     return () => unsubscribe();
   }, [applicationOwnerId]);
 
-  const welcomePrompts = useMemo(() => {
-    if (welcomePromptSetIndex === 0) {
-      const curated = readPostSetupStarterPrompts(applicationOwnerId);
-      if (curated && curated.length > 0) return curated;
-    }
-    const prompts = getWelcomePrompts(welcomePromptSetIndex);
-    return prompts.includes("Set a goal") ? prompts : [...prompts, "Set a goal"];
-  }, [applicationOwnerId, welcomePromptSetIndex]);
+  const welcomePrompts = useWelcomeStarters(isVaultUnlocked ? applicationOwnerId : null, vaultSessionEpoch);
   // One's conversational onboarding replaces the old post-setup tile card.
   const chatOnboarding = useChatOnboarding({
     userId: applicationOwnerId ?? undefined,
@@ -4846,13 +4840,6 @@ export function AgentChatWorkspace({
       turn.action?.kind === "connector" && turn.action.provider === "gmail"),
     idTokenProvider: user ? onboardingToken : null,
   });
-
-  useEffect(() => {
-    if (welcomePromptSetInitializedRef.current) return;
-    welcomePromptSetInitializedRef.current = true;
-    // Start on Set 0 (Default First-Run Curiosity + Everyday Mix); subsequent New chat actions rotate sets.
-    setWelcomePromptSetIndex(0);
-  }, []);
 
   const restoreHistoryConversation = useCallback((targetId: string, mainId: string | null) => {
     const context = currentComposerContext.current;
@@ -5204,7 +5191,6 @@ export function AgentChatWorkspace({
     setQueuedPrompts([]);
     setEditingQueuedPromptId(null);
     setEditingQueuedPromptText("");
-    setWelcomePromptSetIndex((current) => getWelcomePromptSetIndex(current));
   }, [
     updateEmailDrafts,
     updateRunningAppCards,
@@ -5325,7 +5311,6 @@ export function AgentChatWorkspace({
   const locationReply = useRef<{ proposalId: string; handle: LocationConversationReply } | null>(null);
   // Information request cards register here, so a typed yes has one route to them.
   const standingAsksRef = useRef(new Set<string>());
-  const standingAskNoteRef = useRef<(personName: string) => void>(() => undefined);
   const askProposalsRef = useRef<AskProposalRegistry>({
     ownerId: null,
     get conversationId() { return conversationIdRef.current; },
@@ -5333,7 +5318,8 @@ export function AgentChatWorkspace({
     arrivedAtMs: new Map(),
     dismissed: new Set(),
     claimStanding: (messageId) => standingAsksRef.current.delete(messageId),
-    onStandingSend: (personName) => standingAskNoteRef.current(personName),
+    // AskProposalCard owns transient sending state. No second chat message.
+    onStandingSend: messageId => updateMessage(messageId, message => ({ ...message, autoAllowed: "info_requests" })),
   });
   askProposalsRef.current.ownerId = applicationOwnerId;
   const rememberLocationReply = useCallback((proposalId: string, handle: LocationConversationReply | null) => {
@@ -9409,6 +9395,9 @@ export function AgentChatWorkspace({
 
   /** The owner turned one card down. The other cards of that reply stay as they are. */
   const cancelAppActionCard = (pending: PendingAppCard) => {
+    if (!cardChatOnScreen(pending.origin)) return;
+    const id = pending.event.directiveId ?? pending.event.callId;
+    saveOutcome(pending.origin.ownerId, reviewRow(pending.origin.conversationId ?? "", id, 0), "declined");
     settleAppCard(pending.event);
     removeAppCard(pending);
     void pending.cancel?.().catch(() => undefined);
@@ -9446,12 +9435,13 @@ export function AgentChatWorkspace({
     setMessages(append);
   };
 
-  /** The owner is done with this app card. It leaves the chat too, so nothing can put it back. */
+  /** Strip executable slots while keeping a place for each recipient's outcome. */
   const settleAppCard = (event: AgentChatToolEvent) => {
     const id = event.directiveId ?? event.callId;
     markChatCardAnswered(applicationOwnerId, id);
     const settle = (current: AgentMessage[]) => current.some((item) => item.actionCards?.some((card) => card.id === id))
-      ? current.map((item) => ({ ...item, actionCards: withoutActionCard(item.actionCards, id) })) : current;
+      ? current.map(item => ({ ...item, actionCards: item.actionCards?.map((card): ChatActionCard =>
+          card.id === id ? { id, kind: "record", names: reviewNames(card) } : card) })) : current;
     const live = applicationOwnerId ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, snapshotVaultSessionEpoch()) : null;
     if (live && applicationOwnerId) applyActiveAgentTurnMessages<AgentMessage>(applicationOwnerId, live.turnToken, settle);
     messagesRef.current = settle(messagesRef.current);
@@ -9476,7 +9466,7 @@ export function AgentChatWorkspace({
   const pendingConnectCard = () => {
     for (const pending of pendingAppActionsRef.current) {
       const card = connectPersonCard(pending.event.actionId, pending.event.slots);
-      if (card) return { pending, card };
+      if (card) return { pending, card: pending.finishing ? { ...card, people: pending.finishing } : card };
     }
     return null;
   };
@@ -9493,10 +9483,15 @@ export function AgentChatWorkspace({
     removeAppCard(pending);
   };
 
-  const showConnectReceipt = (sent: ConnectCardPerson[], proposalId?: string) => {
+  const showConnectReceipt = (sent: ConnectCardPerson[], pending: PendingAppCard) => {
+    const proposalId = pending.event.callId;
     if (!sent.length) return;
+    const { event, origin } = pending;
+    const people = connectPersonCard(event.actionId, event.slots)?.people ?? [];
+    const rows = sent.map(person => reviewRow(origin.conversationId ?? "", event.directiveId ?? proposalId,
+      people.findIndex(choice => choice.personRef === person.personRef)));
     appendCardMessage({
-      id: `msg-${Date.now()}-connect-request-${crypto.randomUUID()}`,
+      id: `receipt-${rows.join(":")}`,
       role: "assistant",
       text: connectCardSentText(sent),
       ...stampNow(),
@@ -9517,6 +9512,13 @@ export function AgentChatWorkspace({
     const previous = connectStatusesRef.current;
     const next = moveConnectCard(previous, id, people, status);
     if (next === connectStatusesRef.current) return false;
+    const { event, origin } = pending;
+    const cardId = event.directiveId ?? event.callId;
+    const original = connectPersonCard(event.actionId, event.slots);
+    original?.people.forEach((person, index) => {
+      if (connectCardStatus(previous, id, person) === connectCardStatus(next, id, person)) return;
+      saveOutcome(origin.ownerId, reviewRow(origin.conversationId ?? "", cardId, index), status.kind);
+    });
     connectStatusesRef.current = next;
     setConnectStatuses(next);
     settleConnectCard(id, previous);
@@ -9530,14 +9532,20 @@ export function AgentChatWorkspace({
     const { settled, sent, declined, sendsSettled } = connectCardProgress(connectStatusesRef.current, id, open.card.people);
     // A mixed card can keep pending decisions open after all sends finish.
     if (sendsSettled && !connectCardProgress(previous, id, open.card.people).sendsSettled) {
-      showConnectReceipt(sent, id.proposalId);
+      showConnectReceipt(sent, open.pending);
     }
     if (!settled) return;
     closeConnectCard(open.pending);
     // When the same message asked for more, the turn it started picks the task up instead.
     if (open.card.resume && !open.pending.finishing && taskTakenUpRef.current !== id.proposalId) {
       enqueuePromptRef.current(getConnectorAdapter("connections").buildContinuation().prompt, undefined, {
-        connectorContinuation: connectCardContinuation(declined),
+        // A separate Review again may already have completed a dismissed row.
+        connectorContinuation: connectCardContinuation(declined.filter(person => {
+          const { origin, event } = open.pending;
+          const index = open.card.people.indexOf(person);
+          const row = reviewRow(origin.conversationId ?? "", event.directiveId ?? event.callId, index);
+          return outcome(origin.ownerId, row) === "declined";
+        })),
       });
     }
   };
@@ -9578,8 +9586,20 @@ export function AgentChatWorkspace({
       if (!isCurrent()) replyInChat(outcome.summary);
       return;
     }
-    answerConnectCard(pending, [person], { kind: outcome.status === "succeeded" ? done : "idle" });
-    replyInChat(outcome.summary);
+    if (outcome.status !== "succeeded") {
+      answerConnectCard(pending, [person], { kind: "idle" });
+      replyInChat(outcome.summary);
+      return;
+    }
+    const { event } = pending;
+    const people = connectPersonCard(event.actionId, event.slots)?.people ?? [];
+    const index = people.findIndex(row => row.personRef === person.personRef);
+    if (index < 0 || !answerConnectCard(pending, [person], { kind: done })) return;
+    const row = reviewRow(origin.conversationId ?? "", event.directiveId ?? event.callId, index);
+    appendCardMessage({ id: `receipt-${row}`, role: "assistant", text: outcome.summary,
+      ...stampNow(), status: "done", actionReceipt: "completed", actionArea: "connection",
+      renderAsPlainAssistantMessage: true });
+
   };
 
   const sendFromConnectCard = async (pending: PendingAppCard, person: ConnectCardPerson) => {
@@ -9587,8 +9607,8 @@ export function AgentChatWorkspace({
     const id = connectCardId(pending);
     if (!answerConnectCard(pending, [person], { kind: "sending" })) return;
     const idToken = await ApiService.getFirebaseIdToken().catch(() => null);
-    // The token is whoever is signed in now. It must never send another owner's request.
-    if (!sameSession(origin)) return;
+    // A switch or relock during token refresh retires the original choice.
+    if (!cardChatOnScreen(origin) || !isVaultUnlockGenerationCurrent(vaultUnlock)) return;
     let outcome = await sendConnectCardRequest(person, { idToken, conversationId: id.conversationId });
     if (outcome.kind === "sent") CacheSyncService.onConnectionCapabilityMutated(origin.ownerId);
     // Another chat, owner or session is on screen: neither the answer nor its reason is for it.
@@ -9608,7 +9628,7 @@ export function AgentChatWorkspace({
       });
     }
     // A newer card took this one's place. What was sent is still said.
-    if (outcome.kind === "sent" && !open) showConnectReceipt([person], id.proposalId);
+    if (outcome.kind === "sent" && !open) showConnectReceipt([person], pending);
     answerConnectCard(pending, [person], outcome);
   };
 
@@ -9623,7 +9643,7 @@ export function AgentChatWorkspace({
     const open = pendingConnectCard();
     if (!open) return;
     const { pending, card } = open;
-    if (pending.finishing || pending.event.alwaysAllowed !== true ||
+    if (pending.finishing || pending.event.trustedActivationRequired || pending.event.alwaysAllowed !== true ||
         card.resume || card.otherQuestion || checkedConnectCardRef.current === pending.event.callId) return;
     checkedConnectCardRef.current = pending.event.callId;
     void confirmAlwaysAllowed(applicationOwnerId, "connect.send_request").then((allowed) => {
@@ -9646,16 +9666,12 @@ export function AgentChatWorkspace({
     if (!open) return;
     const { pending, card } = open;
     const { sending, sent, sendsSettled } = connectCardProgress(connectStatusesRef.current, connectCardId(pending), card.people);
-    if (!sendsSettled) showConnectReceipt(sent, pending.event.callId);
+    if (!sendsSettled) showConnectReceipt(sent, pending);
     if (!sending.length) {
       closeConnectCard(pending);
       return;
     }
-    const kept = {
-      ...pending,
-      finishing: true,
-      event: { ...pending.event, slots: { ...pending.event.slots, people: sending } },
-    };
+    const kept = { ...pending, finishing: sending };
     updateAppCards((cards) => cards.map((item) => item === pending ? kept : item));
   };
 
@@ -9773,6 +9789,15 @@ export function AgentChatWorkspace({
     if (!ownerId || !conversation || specialistBusyRef.current || runningAppCardsRef.current.size) return null;
     const apps = pendingAppActionsRef.current;
     const [app] = apps;
+    const turn = turnCountRef.current;
+    const soleVisible = () => !document.hidden && !reopenedRows.current.size && !specialistBusyRef.current &&
+      !runningAppCardsRef.current.size && !pendingMcpReviewsRef.current.length &&
+      !pendingSpecialistDirectiveRef.current && !emailDraftsRef.current.length &&
+      pendingAppActionsRef.current.length === apps.length &&
+      (!app || (visibleReviews.current.includes(app) && cardChatOnScreen(app.origin) &&
+        !isChatCardAnswered(ownerId, app.event.directiveId ?? app.event.callId) &&
+        !openAsks().length && !liveLocationCard()));
+    if (!soleVisible()) return null;
     const connect = waitingConnectCard();
     const now = Date.now();
     const inWindow = (atMs: number | undefined) => shownBefore(atMs, typedAtMs, now, TYPED_APPROVAL_WINDOW_MS);
@@ -9788,12 +9813,13 @@ export function AgentChatWorkspace({
     if (others || apps.length + asks.length + Number(Boolean(review)) !== 1) return null;
 
     const stillHere = (actionId: string, slots: Record<string, unknown>, atMs: number, trustedActivationRequired = false) =>
+      soleVisible() && turnCountRef.current <= turn + 1 &&
       workspaceOwnerIdRef.current === ownerId && conversationIdRef.current === conversation &&
       isVaultUnlockGenerationCurrent(vaultUnlock) && Date.now() - atMs < TYPED_APPROVAL_WINDOW_MS &&
       approvalTier(actionId, slots) === "smart_approval" && typedYesAllowed(actionId, {
         trustedActivationRequired, requireTapConfirmation: readVoicePreferences(ownerId).requireTapConfirmation,
       }, slots);
-    const ready = (card: WaitingCard) => card.options.length > 0 && card.isCurrent() ? card : null;
+    const ready = (card: WaitingCard) => card.fresh && card.options.length > 0 && card.isCurrent() ? card : null;
 
     if (app && connect) {
       const people = connect.unanswered;
@@ -9802,7 +9828,8 @@ export function AgentChatWorkspace({
         cardId: app.event.callId, actionId: "connect.send_request", options: people.map((person) => person.name),
         canPickSome: true, fresh: app.turn === turnCountRef.current,
         isCurrent: () => isAppCardOpen(app) && !app.finishing &&
-          stillHere("connect.send_request", {}, app.stagedAtMs),
+          JSON.stringify(waitingConnectCard()?.unanswered) === JSON.stringify(people) &&
+          stillHere("connect.send_request", {}, app.stagedAtMs, app.event.trustedActivationRequired === true),
         answer: (approve, decline, more) => {
           if (more) taskTakenUpRef.current = connect.id.proposalId;
           sendAllFromConnectCard(connect.pending, approve.map((number) => people[number - 1]!));
@@ -9853,16 +9880,6 @@ export function AgentChatWorkspace({
       answer: (approve) => { live()?.handle("", undefined, approve.length ? "confirm" : "cancel"); },
     });
   };
-
-  standingAskNoteRef.current = (personName) => appendMessage({
-    id: `msg-${Date.now()}-auto-ask-${crypto.randomUUID()}`,
-    role: "assistant",
-    text: `Sending your request to ${personName}.`,
-    ...stampNow(),
-    status: "done",
-    renderAsPlainAssistantMessage: true,
-    autoAllowed: "info_requests",
-  });
 
   /**
    * A bare yes or no for a card that One does not read (see cardForWords). It points at a card
@@ -9915,11 +9932,15 @@ export function AgentChatWorkspace({
         Boolean(calendarPayload && !calendarProposalNeedsTap(calendarPayload)))] : []),
       ...(connectCard ? [card(connectCard.id.proposalId,
         connectCard.unanswered.length > 1 ? `Send all ${connectCard.unanswered.length}` : "Send request", false)] : []),
-      ...appCards.map(({ event, stagedAtMs }) => card(event.callId, event.label || "Run",
-        typedYesAllowed(event.actionId ?? "", {
+      ...appCards.map(pending => {
+        const { event, stagedAtMs } = pending;
+        const visible = !document.hidden && !reopenedRows.current.size &&
+          pending.turn === turnCountRef.current && visibleReviews.current.includes(pending);
+        return card(event.callId, event.label || "Run", visible && typedYesAllowed(event.actionId ?? "", {
           trustedActivationRequired: event.trustedActivationRequired === true, requireTapConfirmation,
         }, event.slots) && approvalTier(event.actionId, event.slots) !== "smart_approval",
-        stagedAtMs + TYPED_APPROVAL_WINDOW_MS)),
+        stagedAtMs + TYPED_APPROVAL_WINDOW_MS);
+      }),
       ...emails.map((draft) => card(draft.key, "Send", false)),
       ...asks.map((ask) => card(ask.messageId, ask.label, false)),
     ];
@@ -10275,6 +10296,7 @@ export function AgentChatWorkspace({
     let accumulatedThinkingSummary = "";
     let latestServerMessageId: string | null = null;
     let nativeHasSurfaces = false;
+    let answerOnly = false;
     let admittedGoal: GoalChatProposal | undefined;
     let admittedGoalCardId: string | undefined;
     let hasPodScheduleReview = false;
@@ -11693,6 +11715,11 @@ export function AgentChatWorkspace({
           toolEvent.actionId,
           toolEvent.slots ?? {},
         );
+        // Older pods may repeat a standing send for a name from a previous turn.
+        if (toolEvent.actionId === "connect.send_request" && toolEvent.alwaysAllowed &&
+            (!plainWords || !namesConnectRecipients(text, toolEvent.slots))) {
+          toolEvent = { ...toolEvent, alwaysAllowed: undefined };
+        }
         const card: PendingAppCard = {
           turn: turnCountRef.current,
           stagedAtMs: Date.now(),
@@ -12330,7 +12357,7 @@ export function AgentChatWorkspace({
           if (message.status === "error") return message;
           return {
             ...message,
-            text: settledChatText(message, admittedGoal, hasPodScheduleReview, nativeHasSurfaces),
+            text: answerOnly ? "" : settledChatText(message, admittedGoal, hasPodScheduleReview, nativeHasSurfaces),
             textSettled: true,
             status: "done",
             isThinkingStreaming: false,
@@ -12572,7 +12599,7 @@ export function AgentChatWorkspace({
             // The runner closed its inbox. Keep earlier offers held until terminal settlement.
             if (output.settling) turnQueue?.stopAccepting();
             nativeHasSurfaces = output.surfaces.size > 0;
-            const outputText = output.settledText + output.partialText;
+            const outputText = answerOnly ? "" : output.settledText + output.partialText;
             const hasVisibleAnswer = Boolean(outputText.trim() || nativeHasSurfaces || output.locationChatProposal);
             if (hasVisibleAnswer) turnHasRenderedAnswer = true;
             responseOutputRef.current = Boolean(outputText || nativeHasSurfaces || output.locationChatProposal);
@@ -12744,7 +12771,15 @@ export function AgentChatWorkspace({
             const card = waitingCard;
             waitingCard = null;
             if (streamAbortController.signal.aborted || !isTurnSessionActive() || !reviewIsCurrent()) return;
-            if (!applyCardAnswer(card, answer)) replyInChat("That didn’t go through. If the card is still there, use its button.");
+            // Older pods also emit progress as text on answer-only turns.
+            answerOnly = card?.cardId === answer.cardId && !answer.more;
+            if (answerOnly) updateMessage(assistantMessageId, message => ({ ...message, text: "" }));
+            if (!applyCardAnswer(card, answer)) {
+              replyInChat("That didn’t go through. If the card is still there, use its button.");
+            } else if (answer.activity && answer.approve.length) {
+              setActiveToolCalls(items => [...items, { id: answer.cardId, label: "Working…",
+                icon: agentActivityIconForTool(answer.activity) }]);
+            }
           },
           onToolWaiting: (arrived) => {
             if (streamAbortController.signal.aborted || !isTurnSessionActive()) return;
@@ -13133,7 +13168,7 @@ export function AgentChatWorkspace({
             upsertTurnStreamEvent(visibleEvent);
           },
           onToken: (delta) => {
-            if (streamAbortController.signal.aborted || turnStopped) return;
+            if (answerOnly || streamAbortController.signal.aborted || turnStopped) return;
             if (delta.trim().length > 0) turnHasRenderedAnswer = true;
             finalizationWatchdog.markTextStreaming();
             queueAssistantDelta(delta);
@@ -13466,7 +13501,7 @@ export function AgentChatWorkspace({
         if (message.status === "error") return message;
         return {
           ...message,
-          text:
+          text: answerOnly ? "" :
             goalReceipt ??
             settledChatText(
               message,
@@ -16412,6 +16447,7 @@ export function AgentChatWorkspace({
     : null;
   // One reply can open an email and prepare a message or a request, so they stand together.
   const shownAppCards = pendingReview === "app" || pendingReview === "email" ? appCardsToShow : [];
+  useLayoutEffect(() => { visibleReviews.current = shownAppCards; });
   const hasSpecificReply = Boolean(
     latestItems.some(({ experience }) => {
       switch (experience.type) {
@@ -18872,7 +18908,10 @@ export function AgentChatWorkspace({
       nativeActionReview(pending.event.actionId!, pending.event.slots ?? {})
       ? alwaysAllowCategory(pending.event.actionId) : null;
     return connect ? <ConnectPersonCard
-        people={connect.people}
+        people={pending.finishing ?? connect.people.filter(person => {
+          const { kind } = connectCardStatus(connectStatuses, connectCardId(pending), person);
+          return kind !== "declined" && kind !== "recorded";
+        })}
         statusOf={(person) => connectCardStatus(connectStatuses, connectCardId(pending), person)}
         onSend={(people) => sendAllFromConnectCard(pending, people)}
         onDecline={(people) => { answerConnectCard(pending, people, { kind: "declined" }); }}
@@ -18953,9 +18992,22 @@ export function AgentChatWorkspace({
         unreadable.add(id);
         continue;
       }
+      const original = connectPersonCard(event.actionId, event.slots);
+      if (original) {
+        const card = { conversationId, proposalId: event.callId };
+        let statuses = connectStatusesRef.current;
+        for (const [index, person] of original.people.entries()) {
+          const saved = outcome(origin.ownerId, reviewRow(conversationId, id, index));
+          if (!saved) continue;
+          statuses = restoreRecipient(statuses, card, person, saved);
+        }
+        connectStatusesRef.current = statuses;
+        setConnectStatuses(statuses);
+        if (connectCardProgress(statuses, card, original.people).settled) continue;
+      }
       restored.push({
-        turn: turnCountRef.current,
-        stagedAtMs: Date.now(),
+        turn: -1,
+        stagedAtMs: 0,
         oneOfSeveral: (latestVisibleMessage?.actionCards?.length ?? 0) > 1,
         anchorMessageId: restoredAppMessageId,
         event: { ...event, message: review.summary, alwaysAllowed: undefined, autoRun: undefined, requiresConfirmation: true },
@@ -19124,6 +19176,9 @@ export function AgentChatWorkspace({
     />;
   };
 
+  const liveReceipts = new Set(visibleMessages.flatMap(message =>
+    message.id.startsWith("receipt-row.") ? message.id.slice("receipt-".length).split(":") : []));
+
   /** One place for every card an answer holds, so none can be left out or drawn twice. */
   const renderActionCards = (message: AgentMessage) => {
     const lost = missingCard(message);
@@ -19138,6 +19193,22 @@ export function AgentChatWorkspace({
       resetKey={message.actionCards?.map(card => card.id).join(" ") ?? null}
       fallback={first && message.id === latestVisibleMessage?.id ? recovery(first) : undefined}
     >
+      {applicationOwnerId && conversationId && isVaultUnlocked && showsOwnCards(message) &&
+        !leavingExchange(conversationId, replyIds(message)) && message.actionCards?.map(card => {
+          if (actionCardGroup(card) !== "app") return null;
+          const owner = applicationOwnerId;
+          const thread = conversationId;
+          const origin = { ownerId: owner, conversationId: thread, unlockSession, chatEpoch: chatSessionRef.current.value };
+          return <ReviewOutcomes key={`${card.id}.${unlockSession}`} card={card} owner={owner} thread={thread}
+            opened={reopenedRows.current} receipts={liveReceipts}
+            current={() => cardChatOnScreen(origin) && isVaultUnlockGenerationCurrent(vaultUnlock) &&
+              !leavingExchange(thread, replyIds(message))}
+            onSent={(person, row) => appendCardMessage({ id: `receipt-${row}`, role: "assistant",
+              text: connectCardSentText([person]), ...stampNow(), status: "done",
+              actionReceipt: "completed", actionArea: "connection", renderAsPlainAssistantMessage: true })}
+            onPrepare={() => composerTextareaRef.current?.focus()}
+            onOpenConnect={() => router.push(ROUTES.CONNECT)} />;
+        })}
       {renderGoalCards(message)}
       {renderScheduleReview(message)}
       {lost ? recovery(lost) : null}

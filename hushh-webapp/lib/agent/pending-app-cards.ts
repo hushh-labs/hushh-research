@@ -3,7 +3,7 @@
 
 import type { AgentActionRuntimeResult } from "@/lib/agent/agent-action-runtime";
 import { directMessageProposal } from "@/lib/agent/action-directive-summary";
-import { connectPersonCard, type CardOrigin } from "@/lib/agent/connect-person-card";
+import { connectPersonCard, type CardOrigin, type ConnectCardPerson } from "@/lib/agent/connect-person-card";
 import { cardRecipient } from "@/lib/agent/waiting-card";
 import type { AgentChatToolEvent } from "@/lib/services/agent-chat-client";
 
@@ -19,8 +19,8 @@ export type PendingAppCard = {
   execute: () => Promise<AgentActionRuntimeResult>;
   /** Where the card was made. Its answers belong there, whatever is on screen by then. */
   origin: CardOrigin;
-  /** A connection card kept only until its request in flight finishes. */
-  finishing?: boolean;
+  /** Only these rows are in flight. Keep the directive intact for stable receipt positions. */
+  finishing?: ConnectCardPerson[];
   /** The reply prepared other cards too, so what happens to this one is said by name. */
   oneOfSeveral?: boolean;
   /** The turn and time it appeared, so a much later yes is not read as an answer to it. */

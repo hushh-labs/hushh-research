@@ -23,7 +23,7 @@ function fnv1a(value: string, basis: number): string {
 }
 
 /** An id can name a provider or a person, so only this key is ever kept. */
-function keyOf(cardId: string): string {
+export function keyOf(cardId: string): string {
   return fnv1a(cardId, 0x811c9dc5) + fnv1a(cardId, 0x050c5d1f);
 }
 
@@ -59,7 +59,13 @@ export function markChatCardAnswered(ownerId: string | null | undefined, cardId:
 /** The answers the encrypted chat already holds. They are never sent back to it. */
 export function rememberAnsweredChatCards(ownerId: string, cardIds: readonly string[]): void {
   if (typeof window === "undefined") return;
-  const added = cardIds.filter(id => !isChatCardAnswered(ownerId, id));
+  // Future versions retire the row too, without interpreting their result.
+  const normalized = cardIds.flatMap(id => {
+    const match = /^(row\.[a-f0-9]{16})\.(.+)$/.exec(id);
+    if (!match) return [id];
+    return [id, match[1]!, ...(states.some(state => match[2] === `v1.${state}`) ? [] : [`${match[1]}.unknown`])];
+  });
+  const added = normalized.filter(id => !isChatCardAnswered(ownerId, id));
   for (const id of added) remember(ownerId, keyOf(id));
   if (added.length) for (const listener of listeners) listener();
 }
@@ -106,4 +112,25 @@ export function forgetOtherChatCardLedgers(ownerId: string): void {
     // Nothing was stored.
   }
   others.forEach(forgetChatCardLedger);
+}
+
+const states = ["sent", "accepted", "rejected", "cancelled", "expired", "declined"] as const;
+export type SavedOutcome = typeof states[number] | "unknown";
+
+/** The directive fixes recipient order. Never key on a display name or sealed token. */
+export function reviewRow(thread: string, id: string, index: number): string {
+  return `row.${keyOf(JSON.stringify([thread, id, index]))}`;
+}
+
+export function saveOutcome(owner: string, row: string, kind: string) {
+  if (!states.some(state => state === kind)) return;
+  markChatCardAnswered(owner, `${row}.v1.${kind}`);
+  // A version-neutral tombstone also survives device-only storage.
+  remember(owner, keyOf(row));
+}
+
+export function outcome(owner: string, row: string): SavedOutcome | undefined {
+  if (isChatCardAnswered(owner, `${row}.unknown`)) return "unknown";
+  return states.find(state => isChatCardAnswered(owner, `${row}.v1.${state}`)) ??
+    (isChatCardAnswered(owner, row) ? "unknown" : undefined);
 }

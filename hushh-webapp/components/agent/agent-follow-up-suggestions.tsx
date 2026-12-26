@@ -120,7 +120,8 @@ export function AgentSuggestionList({
       aria-busy={busy || undefined}
       aria-describedby={showDisabledReason ? disabledDescriptionId : undefined}
       className={isStarter
-        ? "mt-3 mb-1 grid w-full max-w-2xl grid-cols-1 auto-rows-auto gap-0 text-left sm:auto-rows-fr sm:grid-cols-3 sm:gap-3"
+        ? `mt-3 mb-1 grid w-full max-w-2xl grid-cols-1 auto-rows-auto gap-0 text-left sm:auto-rows-fr sm:gap-3 ${
+          suggestions.length === 4 ? "sm:grid-cols-2" : "sm:grid-cols-3"}`
         : isInset
           ? "mt-1.5 mb-2 flex w-full max-w-[34ch] flex-col gap-1.5 rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] p-[10px] text-left"
           : "mt-2 mb-2 flex w-full max-w-xl flex-col items-stretch gap-0 text-left"}

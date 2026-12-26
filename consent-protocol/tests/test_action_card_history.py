@@ -220,7 +220,9 @@ def test_only_the_newest_reply_brings_back_a_card_that_reaches_someone() -> None
         newest = [_user("t1", name), event, _answer("t1", "On the card.")]
         assert len(_cards(_project(newest)[1])) == 1, name
         moved_on = [*newest, _user("t2", "leave them out"), _answer("t2", "Okay.")]
-        assert not any(_cards(message) for message in _project(moved_on)), name
+        assert all(
+            card["tool"] == "app_record" for row in _project(moved_on) for card in _cards(row)
+        ), name
 
 
 def test_people_the_server_never_resolved_do_not_come_back() -> None:
@@ -417,3 +419,12 @@ def test_a_drive_offer_under_an_email_answer_survives_a_reload_and_keeps_no_link
     # Neither the saved chat nor the live stream carries the link or its title.
     for kept in (*(event.model_dump_json() for event in saved), json.dumps(_live(mail))):
         assert file_id not in kept and "Launch notes" not in kept
+
+
+def test_past_review_has_display_labels_but_no_authority():
+    event = _connect("t1")
+    rows = _project([_user("t1", "find"), event, _answer("t1", "Found."), _user("t2", "hi")])
+    [summary] = _cards(rows[1])
+    assert summary["tool"] == "app_record"
+    assert summary["payload"] == {"names": [PERSON["name"]]}
+    assert "personRef" not in json.dumps(summary)

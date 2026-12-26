@@ -47,38 +47,18 @@ _MAX_REPLY_CHARS = 600
 # Results a reply can carry and still be only One's own words.
 _OWN_WORDS_TOOLS = frozenset({"offer_file_download", "react_to_message", "suggest_follow_ups"})
 
-# What each card does, and what One says once it is approved. Every smart-approval action has
-# one, and an action without one cannot be answered in words.
-_CARDS: dict[str, tuple[str, str]] = {
-    "connect.send_request": (
-        "Send a connection request",
-        "Sending your connection request to {who}.",
-    ),
-    "people.profile.connect": (
-        "Send a connection request",
-        "Sending your connection request to {who}.",
-    ),
-    "connect.accept_request": (
-        "Accept a connection request",
-        "Accepting the connection request from {who}.",
-    ),
-    "messages.send_direct": ("Send a direct message", "Sending your message to {who}."),
-    "circle_chat.send": ("Send a message to a circle", "Sending your message to {who}."),
-    "advisor_reviews.create": ("Send a request to an advisor", "Sending your request to {who}."),
-    "profile.support.submit_message": ("Send a message to support", "Sending your message."),
-    "location.send_request": (
-        "Ask to see someone's location",
-        "Sending your location request to {who}.",
-    ),
-    "consent.request": ("Ask someone for information", "Sending your request to {who}."),
-    "ria.client_workspace.request_access": (
-        "Ask for access to a client workspace",
-        "Sending your request to {who}.",
-    ),
-    "location.add_emergency_contact": (
-        "Add an emergency contact",
-        "Adding {who} to your emergency contacts.",
-    ),
+_CARDS: dict[str, str] = {
+    "connect.send_request": "Send a connection request",
+    "people.profile.connect": "Send a connection request",
+    "connect.accept_request": "Accept a connection request",
+    "messages.send_direct": "Send a direct message",
+    "circle_chat.send": "Send a message to a circle",
+    "advisor_reviews.create": "Send a request to an advisor",
+    "profile.support.submit_message": "Send a message to support",
+    "location.send_request": "Ask to see someone's location",
+    "consent.request": "Ask someone for information",
+    "ria.client_workspace.request_access": "Ask for access to a client workspace",
+    "location.add_emergency_contact": "Add an emergency contact",
 }
 
 
@@ -114,6 +94,7 @@ def admit_waiting_card(forwarded: dict[str, Any]) -> dict[str, Any] | None:
     action_id, card_id, options = raw.get("action_id"), raw.get("card_id"), raw.get("options")
     if (
         not isinstance(action_id, str)
+        or raw.get("fresh") is not True
         or action_id not in SMART_APPROVAL_ACTIONS
         or action_id not in _CARDS
         or not isinstance(card_id, str)
@@ -246,20 +227,6 @@ def _reading(options: list[str], decision: Decision) -> str:
     )
 
 
-def _reply(card: dict[str, Any], decision: Decision) -> str:
-    """One's whole reply when the message only answered the card. The app adds the result."""
-    options, lines = card["options"], []
-    if decision.approve:
-        lines.append(_CARDS[card["action_id"]][1].format(who=_names(options, decision.approve)))
-    if decision.decline:
-        lines.append(
-            f"Leaving {_names(options, decision.decline)} out."
-            if len(decision.decline) < len(options)
-            else "Okay, I won't."
-        )
-    return " ".join(lines)
-
-
 async def answer_waiting_card(callback_context: Any) -> types.Content | None:
     """Before One runs: settle the waiting card if the owner's message answers it.
 
@@ -273,6 +240,7 @@ async def answer_waiting_card(callback_context: Any) -> types.Content | None:
     card = state.get(STATE_WAITING_CARD)
     if (
         not isinstance(card, dict)
+        or card.get("fresh") is not True
         or state.get(STATE_CONNECTOR_CONTINUATION)
         or wants_taps(callback_context)
         or not owner_typed_turn_untainted(callback_context)
@@ -281,7 +249,7 @@ async def answer_waiting_card(callback_context: Any) -> types.Content | None:
     message = "\n".join(current_user_messages(callback_context)).strip()
     if not message or len(message) > _MAX_MESSAGE_CHARS:
         return None
-    does = _CARDS[card["action_id"]][0]
+    does = _CARDS[card["action_id"]]
     check = ""
     started = time.monotonic()
     try:
@@ -322,24 +290,23 @@ async def answer_waiting_card(callback_context: Any) -> types.Content | None:
             "actionId": ACTION_ID,
             "slots": {
                 "cardId": card["card_id"],
+                "activity": card["action_id"],
                 "approve": list(decision.approve),
                 "decline": list(decision.decline),
                 "more": decision.more,
             },
         },
     }
-    reply = _reply(card, decision)
     if decision.more:
-        state[STATE_CARD_ANSWER] = {"outcome": "answered", "does": does, "reply": reply}
+        state[STATE_CARD_ANSWER] = {"outcome": "answered", "does": does}
         return None
-    return types.Content(role="model", parts=[types.Part(text=reply)])
+    return types.Content(role="model", parts=[])
 
 
 _NOTES = {
-    "answered": "The owner's message also answered it, and the app is acting on that now: "
-    '"{reply}" Do not ask about it, propose it again, or say it is finished. Mention it in a '
-    "few words, then do everything else their message asks. If an earlier request of theirs was "
-    "waiting for this, carry on with that too.",
+    "answered": "The app handles this answer and reports the result. Do not describe progress, "
+    "propose it again or claim completion. Instead, do everything else their message asks. "
+    "If an earlier request was waiting for this, carry on with that too.",
     "unclear": "The owner's message may be about it, but it was not clear enough to act on, so "
     "nothing was done. Ask one short question to settle it, or say they can use the button. "
     "Never say it was sent or cancelled.{check}",

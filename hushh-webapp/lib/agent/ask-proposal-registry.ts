@@ -34,8 +34,8 @@ export type AskProposalRegistry = {
   dismissed: Set<string>;
   /** True once, for a request that arrived in this session and that "Always allow" covers. */
   claimStanding: (messageId: string) => boolean;
-  /** Says what was sent without asking. */
-  onStandingSend: (personName: string) => void;
+  /** Places the preference control on the proposal that owns the send. */
+  onStandingSend: (messageId: string) => void;
 };
 
 export const AskProposalRegistryContext = createContext<AskProposalRegistry | null>(null);

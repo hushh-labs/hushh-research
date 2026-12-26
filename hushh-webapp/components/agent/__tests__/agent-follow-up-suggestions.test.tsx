@@ -63,6 +63,14 @@ describe("smart follow-ups", () => {
     expect(select).toHaveBeenCalledExactlyOnceWith(choice);
   });
 
+  it("balances four starters over two desktop columns without changing shorter sets", () => {
+    const props = { label: "Suggestions", testId: "starter", layout: "starter-grid" as const, onSelect: vi.fn() };
+    const { rerender } = render(<AgentSuggestionList {...props} suggestions={["a", "b", "c", "d"]} />);
+    expect(screen.getByTestId("starter")).toHaveClass("grid-cols-1", "sm:grid-cols-2");
+    rerender(<AgentSuggestionList {...props} suggestions={["a", "b", "c"]} />);
+    expect(screen.getByTestId("starter")).toHaveClass("sm:grid-cols-3");
+  });
+
   it("does not accept a starter while disabled and resumes after the owner enables it", () => {
     const select = vi.fn();
     const props = {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   forgetChatCardLedger, forgetOtherChatCardLedgers, isChatCardAnswered, markChatCardAnswered, onChatCardAnswered,
-  rememberAnsweredChatCards, subscribeChatCardLedger,
+  outcome, reviewRow, saveOutcome, rememberAnsweredChatCards, subscribeChatCardLedger,
 } from "@/lib/agent/chat-card-ledger";
 
 const stored = () => JSON.stringify(Object.entries({ ...window.localStorage }));
@@ -9,6 +9,19 @@ const stored = () => JSON.stringify(Object.entries({ ...window.localStorage }));
 describe("which cards the owner answered", () => {
   beforeEach(() => { window.localStorage.clear(); for (const owner of ["ana", "ben"]) forgetChatCardLedger(owner); });
   afterEach(() => { vi.restoreAllMocks(); });
+
+  it("isolates outcomes and leaves future versions inert and legacy answers neutral", () => {
+    const row = reviewRow("thread", "card", 1);
+    rememberAnsweredChatCards("ana", ["card"]);
+    expect(outcome("ana", row)).toBeUndefined();
+    saveOutcome("ana", row, "declined");
+    expect(outcome("ana", row)).toBe("declined");
+    expect(outcome("ben", row)).toBeUndefined();
+    expect(outcome("ana", reviewRow("other", "card", 1))).toBeUndefined();
+    expect(outcome("ana", reviewRow("thread", "card", 0))).toBeUndefined();
+    rememberAnsweredChatCards("ana", [`${row}.v2.sent`]);
+    expect(outcome("ana", row)).toBe("unknown");
+  });
 
   it("keeps no provider name, address or card id on the device", () => {
     for (const id of ["connector_gmail_1", "connector_google_calendar_2", "drive:ana@example.test"]) markChatCardAnswered("ana", id);
