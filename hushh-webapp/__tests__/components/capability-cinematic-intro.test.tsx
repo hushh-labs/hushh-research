@@ -193,7 +193,7 @@ describe("CapabilityCinematicIntroGate", () => {
       // so it is not on this list. AI access and Finance enter directly too.
       // Calendar enters its connection body directly; its illustration is
       // limited to unfinished initial setup by the existing coordinator.
-      ["app/one/setup/gmail/gmail-onboarding-setup-client.tsx", "gmail"],
+      // Mail opens on its connection, where one button connects and one skips.
     ] as const;
 
     for (const [relativePath, capabilityId] of surfaces) {

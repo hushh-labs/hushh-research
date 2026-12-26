@@ -502,30 +502,6 @@ test("a link to KYC opens the KYC screen, with no Mail tab selected or offered",
   await expect(page.getByRole("tab")).toHaveCount(0);
 });
 
-for (const width of [360, 393, 430, 768, 1024, 1440]) {
-  for (const theme of ["light", "dark"] as const) {
-    test(`Mail intro ${theme} at ${width}px hands off to setup`, async ({ page }, testInfo) => {
-      await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
-      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
-      await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
-      await page.route("http://localhost/mail-workspace", route => route.fulfill({
-        contentType: "text/html; charset=utf-8",
-        body: `<!doctype html><html class="${theme}" data-workspace="intro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
-      }));
-      await page.goto("http://localhost/mail-workspace");
-      await awaitProductFont(page);
-      await expect(page.getByRole("heading", { name: "Your mail, made useful." })).toBeVisible();
-      const continueButton = page.getByRole("button", { name: "Continue" });
-      expect((await continueButton.boundingBox())!.height).toBeGreaterThanOrEqual(50);
-      await page.screenshot({ path: testInfo.outputPath(`mail-intro-${width}-${theme}.png`) });
-      await continueButton.click();
-      await expect(page.getByRole("button", { name: "Finish Mail setup" })).toBeVisible();
-      await expect(page.locator('[data-capability-cinematic-body="gmail"]')).toBeFocused();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    });
-  }
-}
-
 for (const width of [350, 351, 620, 621, 767]) {
   test(`Mail frame boundary at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 852 });

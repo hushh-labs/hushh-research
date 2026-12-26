@@ -251,7 +251,7 @@ Owners: [Mail scope](../../components/gmail/mail-workspace.module.css),
 The source-coupled mounted fixture compiles Tailwind and local CSS, minifies the
 result with Lightning CSS, and loads the shipped Plus Jakarta Sans binaries.
 WebKit light/dark screenshots and computed assertions cover Overview/Follow-ups/Receipts and the KYC screen,
-setup introduction/body and OAuth cancellation recovery at 360, 393, 430, 768,
+setup body and OAuth cancellation recovery at 360, 393, 430, 768,
 1024 and 1440 CSS pixels, plus frame edges at 350/351, 620/621 and 767/768,
 device scale 1. KYC queue/review, monitoring confirmation, receipt detail and
 updates dialog are exercised at 393/1024; OAuth waiting status is exercised at
@@ -275,7 +275,6 @@ destination mounts and performs its own read.
 
 | Mount/state | App text, action and next state | Request/authority |
 | --- | --- | --- |
-| Setup introduction | **One · Mail**, **Your mail, made useful.**, **Connected only with your yes.**, **Continue**. Continue marks the session introduction seen and focuses setup. Back follows the authored setup graph. | Local session flag; no provider consent or completion write. |
 | Setup prerequisite/loading | Vault create/unlock keeps the shared private-vault flow. **Preparing Mail setup…** and **Opening setup…** preserve their current recovery routes; setup skeleton exposes accessible progress. | Vault and setup owners; no Mail typography applied to shared vault credentials. |
 | Disconnected setup | Status card gives source-owned title/detail/helper and **Connect Gmail** or **Reconnect Gmail**; optional **Retry Mail status** rechecks status. Footer **Skip Mail setup** and its explanatory copy are separate from a verified connection. | Status GET/reconcile as selected by caller; Connect starts consent, Retry only rechecks, Skip settles setup without claiming a grant. |
 | Connected setup | Status/header **Sync receipts**, **Syncing receipts…** or **Sync unavailable**, shared **Disconnect** confirmation, footer **Finish Mail setup**. Busy/disabled states retain caller guards. | Existing receipt resource and connector service; Finish verifies readiness then writes setup completion, Disconnect alone calls connector disconnect. |
@@ -312,8 +311,7 @@ destination mounts and performs its own read.
 
 ```mermaid
 flowchart TD
-  roster["One: Mail"] --> setup["Setup introduction"]
-  setup --> lock["Create or unlock private vault"]
+  roster["One: Mail"] --> lock["Create or unlock private vault"]
   lock --> connect["Connect Mail: Google approval"]
   connect --> finish["Verified connection: Finish Mail setup"]
   connect --> skip["Skip Mail setup"]
@@ -391,7 +389,7 @@ Sources: [capability registry](../../lib/onboarding/one-capabilities.ts),
 | Entry/state | Owner and result |
 | --- | --- |
 | `/one/gmail` | `OneGmailPageClient` checks enabled capability, then `CapabilityVaultPrerequisite`, then `GmailReceiptsPage`. Disabled capability replaces route with `/one`; **Opening One…** is the interim state. |
-| `/one/setup/gmail` | Setup-scoped introduction and the same connector workspace; finish/skip return through setup authority. This route has no tab rail. |
+| `/one/setup/gmail` | The same connector workspace; finish/skip return through setup authority. This route has no tab rail. |
 | `?workspace=kyc` / `?workspace=followups` / `?workspace=receipts` | Explicit deep link takes precedence over remembered view. Only the place, time and attachment belong in the URL. Sensitive prefills travel in memory. `kyc` is not a Mail tab: the Mail page forwards it, replacing its own history entry, to the KYC screen (`/one/kyc`), so every existing link still lands on the KYC requests and Back does not return to the forwarding link. Memory's older offer link uses it. |
 | Default/invalid query | `gmailDeepLinkWorkspace` accepts only `kyc`, `followups` or `receipts`; otherwise the page uses remembered owner/path workspace, then `overview`. A literal `workspace=overview` is not an explicit force override. |
 | Choosing a place | A tab, or the menu under Inbox, sets the place and the owner/path-scoped session key `hushh.gmail.workspace.v1:{userId}:{pathname}`. The address is replaced, with no new history entry. Arrow keys move between tabs and through the menu. |
@@ -699,11 +697,11 @@ do not equate displayed rows with a durable write or a completed provider pass.
 
 ## Mail onboarding, Google authorization and status copy
 
-### Setup introduction and completion
+### Setup and completion
 
 | Step/control | Content and result |
 | --- | --- |
-| First setup introduction | Eyebrow **One · Mail**; heading **Your mail, made useful.**; promise **Connected only with your yes.**; **Continue** marks session key `one_capability_intro_seen_v1:gmail="1"`, mounts actual setup body and focuses it. No consent or completion API from Continue. |
+| Opening | Setup opens on the connection, with no introduction before it: **Gmail not connected**, what Mail shows, **Lets One read, organize and send mail from the account you pick.**, **Connect Gmail** and **Skip Mail setup**. |
 | Preparing | **Preparing Mail setup…**; disabled-capability recovery **Opening setup…** replaces to `/one/setup`. |
 | Connected setup | Header sync action and **Disconnect** confirmation; footer **Finish Mail setup**. Footer disabled during connector action and busy during coordinator settlement. |
 | Disconnected setup | **Skip Mail setup**; **You can connect Gmail from setup whenever you are ready.** Skipping does not record verified Gmail completion or disconnect an existing grant. |
@@ -714,7 +712,6 @@ do not equate displayed rows with a durable write or a completed provider pass.
 | Connect action guards | **Open Mail setup before connecting Gmail.**; **Gmail connection is already being prepared.**; **Use the Connect Gmail button to open the secure Gmail connection window.**; **Gmail connection is open in its secure window. Finish setup after it verifies.** These are local/voice action summaries, not additional rendered buttons. |
 
 Sources: [Gmail setup route](../../app/one/setup/gmail/gmail-onboarding-setup-client.tsx),
-[cinematic introduction](../../components/onboarding/setup/capability-cinematic-intro.tsx),
 [setup copy](../../lib/onboarding/capability-setup-copy.ts),
 [setup coordinator](../../components/onboarding/setup/setup-capability-coordinator.tsx),
 [completion footer](../../components/onboarding/setup/setup-completion-footer.tsx).
