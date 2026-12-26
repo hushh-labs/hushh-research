@@ -23,12 +23,6 @@ BACKEND_REQUIRED = (
     "DB_PASSWORD",
 )
 
-BACKEND_PLAID_REQUIRED = (
-    "PLAID_CLIENT_ID",
-    "PLAID_SECRET",
-    "PLAID_ACCESS_TOKEN_KEY",
-)
-
 BACKEND_MARKET_REQUIRED = (
     "FINNHUB_API_KEY",
     "PMP_API_KEY",
@@ -907,11 +901,16 @@ def main() -> int:
         else ((), {"status": "not_checked"})
     )
 
+    plaid_required = (
+        "PLAID_CLIENT_ID",
+        "PLAID_SANDBOX_SECRET" if args.project in {"hushh-pda-dev", "hushh-pda-uat"} else "PLAID_SECRET",
+        "PLAID_ACCESS_TOKEN_KEY",
+    )
     required = list(BACKEND_REQUIRED if checks_backend else ())
     if checks_frontend:
         required.extend(FRONTEND_REQUIRED)
     if checks_backend and args.require_plaid:
-        required.extend(BACKEND_PLAID_REQUIRED)
+        required.extend(plaid_required)
     if checks_backend and args.require_market_data:
         required.extend(BACKEND_MARKET_REQUIRED)
     if checks_backend and args.require_gmail:
@@ -978,7 +977,7 @@ def main() -> int:
             "prod_phone_test": list(BACKEND_PROD_PHONE_TEST_REQUIRED)
             if checks_backend and args.require_prod_phone_test
             else [],
-            "plaid": list(BACKEND_PLAID_REQUIRED)
+            "plaid": list(plaid_required)
             if checks_backend and args.require_plaid
             else [],
             "market": list(BACKEND_MARKET_REQUIRED)
@@ -1015,7 +1014,7 @@ def main() -> int:
     if checks_backend and args.require_plaid:
         print(
             "Required Plaid backend secrets "
-            f"({len(BACKEND_PLAID_REQUIRED)}): {_format_names(BACKEND_PLAID_REQUIRED)}"
+            f"({len(plaid_required)}): {_format_names(plaid_required)}"
         )
     if checks_backend and args.require_market_data:
         print(

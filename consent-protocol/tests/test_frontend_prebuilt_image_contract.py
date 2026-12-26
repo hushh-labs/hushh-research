@@ -272,7 +272,7 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
             cmd_anchor = 'cmd=(\n  gcloud run deploy "${_FRONTEND_SERVICE}"'
             stage_env_prefix = (
                 'stage_backend_env=""\n'
-                'if [[ "${_DEPLOY_ENV}" == "production" && -z "${_SECRET_PREFIX}" ]]; then\n'
+                'if [[ "${_TRAFFIC_POSTURE}" == stage_dark && "${_DEPLOY_ENV}" == "production" && -z "${_SECRET_PREFIX}" ]]; then\n'
                 '  backend_run_url="$(gcloud run services describe "consent-protocol" \\\n'
                 '    --project="$PROJECT_ID" --region="${_REGION}" \\\n'
                 "    --format='value(status.url)' 2>/dev/null || true)\"\n"

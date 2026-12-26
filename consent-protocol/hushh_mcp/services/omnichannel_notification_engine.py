@@ -214,8 +214,11 @@ def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
 
 
 def background_push_disabled() -> bool:
+    from hushh_mcp.services.push_serving import awaiting_traffic
+
     return (
-        _env_truthy("ONE_BACKGROUND_PUSH_DISABLED", default=False)
+        awaiting_traffic()
+        or _env_truthy("ONE_BACKGROUND_PUSH_DISABLED", default=False)
         or _env_truthy("HUSHH_DARK_STAGE_REVISION", default=False)
         or str(os.getenv("HUSHH_TRAFFIC_POSTURE") or "").strip().lower() == "stage_dark"
     )

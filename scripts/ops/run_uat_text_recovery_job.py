@@ -67,13 +67,11 @@ def job_spec(
             raise ValueError(
                 "Recovery candidate or serving baseline does not match the release"
             )
-        if processor_environment(candidate["spec"]) != processor_environment(
-            baseline["spec"]
-        ):
+        candidate_env = revision_processor_environment(candidate)
+        if candidate_env != revision_processor_environment(baseline):
             raise ValueError(
                 "Candidate recovery cannot change the serving processor binding"
             )
-        candidate_env = processor_environment(candidate["spec"])
         if (
             worker["metadata"]["labels"].get("serving.knative.dev/service")
             != "consent-protocol-drive-worker"
@@ -158,6 +156,19 @@ def job_spec(
     }
 
 
+def revision_processor_environment(revision: dict) -> dict:
+    """Compare each image's own default to legacy and qualified explicit pairs."""
+    env = processor_environment(revision["spec"])
+    pair = ("HUSHH_UAT_MANAGED_AI_PROVIDER", "HUSHH_UAT_MANAGED_TEXT_PROVIDER")
+    if not any(name in env for name in pair):
+        default = revision["metadata"].get("labels", {}).get("managed-default")
+        if default not in {"vertex", "azure_openai"}:
+            raise ValueError("Missing managed processor identity")
+        for name in pair:
+            env[name] = {"name": name, "value": default}
+    return env
+
+
 def processor_environment(runtime: dict, *, container_name: str | None = None) -> dict:
     """Compare binding inputs without reading or emitting secret values."""
     containers = runtime["containers"]
@@ -183,11 +194,18 @@ def expected_policy_generation(spec: dict) -> str:
     env = {entry["name"]: entry.get("value") for entry in entries}
     ai = env.get("HUSHH_UAT_MANAGED_AI_PROVIDER")
     text = env.get("HUSHH_UAT_MANAGED_TEXT_PROVIDER")
-    selected = ai or text or "azure_openai"
-    if selected not in {"azure_openai", "vertex"} or (ai and text and ai != text):
-        raise ValueError("Recovery processor bindings disagree")
     profile_path = Path(__file__).resolve().parents[2] / "consent-protocol/config/managed-ai-runtime.json"
     document = json.loads(profile_path.read_text())
+    # Only an omitted pair selects the image default. A partial or empty
+    # override must not qualify a recovery receipt for another provider.
+    if "HUSHH_UAT_MANAGED_AI_PROVIDER" in env or "HUSHH_UAT_MANAGED_TEXT_PROVIDER" in env:
+        if ai != text:
+            raise ValueError("Recovery processor bindings disagree")
+        selected = ai
+    else:
+        selected = document["managed_provider_selection"]["uat"]
+    if selected not in {"azure_openai", "vertex"}:
+        raise ValueError("Recovery processor bindings disagree")
     policy = document["private_drive_text_uat"]
     scoped = document.get("drive_text_uat")
     version = policy["version"] + (":vertex" if selected == "vertex" else "")

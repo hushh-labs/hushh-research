@@ -18,6 +18,10 @@ esac
 plg_secrets+=(ONE_PLG_ATTEMPT_EMAIL_SECRET ONE_PLG_ATTEMPT_EMAIL_ACCOUNT_IDS ONE_PLG_WELCOME_EMAIL_SECRET)
 for plg_secret in "${plg_secrets[@]}"; do
   if [[ "$(gcloud secrets versions describe latest --secret="$plg_secret" --project="$plg_project" --format='value(state)' 2>/dev/null)" == ENABLED ]]; then
-    append_optional_secret "$plg_secret" "$plg_secret"
+    case "$plg_secret" in
+      ONE_PLG_DEV_EXPORT_SECRET|ONE_PLG_UAT_EXPORT_SECRET)
+        append_optional_secret ONE_PLG_ACTIVITY_EXPORT_SECRET "$plg_secret" ;;
+      *) append_optional_secret "$plg_secret" "$plg_secret" ;;
+    esac
   fi
 done
