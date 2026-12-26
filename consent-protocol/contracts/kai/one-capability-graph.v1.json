@@ -60349,7 +60349,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "3344d623fdbe7e8cbbadaec811ef3c0dffe4d35cf8030fd31d0f9bb192f65340",
+      "projection_digest": "140c6f9dcbf3083b3714af16739b88b8e695faedaa07b20d84bae173ac2b42b9",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60368,7 +60368,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "f41a96f31cc96b60",
+      "source_revision": "a6651f880061e151",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61886,7 +61886,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "f41a96f31cc96b60",
+    "source_revision": "a6651f880061e151",
     "web": {
       "actions": [
         {
@@ -61929,7 +61929,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "13459e39def049069f9b48be5991989fb1520ea42da6a66083a665bc0dba962d",
+      "projection_digest": "d2e35155017816e31cd04cd8276b154aff7617eb2bf45c5254a356b7ee7c13da",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61948,7 +61948,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "f41a96f31cc96b60",
+      "source_revision": "a6651f880061e151",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -63505,7 +63505,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "f41a96f31cc96b60",
+  "revision": "a6651f880061e151",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -65745,10 +65745,15 @@
   "semantic_diff": {
     "added": [],
     "breaking": [],
-    "changed": [],
-    "compatible": [],
+    "changed": [
+      "services:service.connections",
+      "workflows:workflow.setup.connections"
+    ],
+    "compatible": [
+      "workflows:workflow.setup.connections"
+    ],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "f41a96f31cc96b60",
     "migrated": [],
     "removed": []
   },
@@ -66136,6 +66141,16 @@
         {
           "authorization": "firebase_auth",
           "binding_status": "discovered_unbound",
+          "capability_id": "api.connections.get.resolve_pending_card",
+          "kind": "backend_api_endpoint",
+          "method": "GET",
+          "operation_name": "resolve_pending_card",
+          "path": "/api/one/connections/requests/pending-card",
+          "service_id": "connections"
+        },
+        {
+          "authorization": "firebase_auth",
+          "binding_status": "discovered_unbound",
           "capability_id": "api.connections.post.accept_connection_request",
           "kind": "backend_api_endpoint",
           "method": "POST",
@@ -66224,7 +66239,7 @@
       "executor_hierarchy": [
         {
           "action_ids": [],
-          "discovered_endpoint_count": 21,
+          "discovered_endpoint_count": 22,
           "kind": "backend_api",
           "reason": "Discovered endpoints are intentionally unbound until an audited action adapter registers one.",
           "status": "adapter_required"
@@ -68141,9 +68156,9 @@
     "route_orchestration_index": "98b40647dd7e72d0662e61dae63786e88338ee1af60711d703febd16adb55c49",
     "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
   },
-  "source_revision": "f41a96f31cc96b60",
+  "source_revision": "a6651f880061e151",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "f41a96f31cc96b60",
+    "current_graph_revision": "a6651f880061e151",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -68932,6 +68947,7 @@
           "f3bc183933dc30a8",
           "f3d135dcb0d58c6f",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
           "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
@@ -68959,6 +68975,7 @@
           "fb9264b42c8db59f",
           "fb9a089556077ad3",
           "fbac9497545a7c39",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -69518,6 +69535,7 @@
           "f3633843012f1860",
           "f3bc183933dc30a8",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
           "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
@@ -69536,6 +69554,7 @@
           "fa8ce03e294e7564",
           "fb9264b42c8db59f",
           "fb9a089556077ad3",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -69941,6 +69960,7 @@
           "f3633843012f1860",
           "f3bc183933dc30a8",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
           "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
@@ -69955,6 +69975,7 @@
           "f897f9c8e8d18f06",
           "f8c88acb1765c9e4",
           "f983aa55787399ad",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -70336,7 +70357,7 @@
           "fe7124ad349b7300",
           "fed9c40b9bb74ea8"
         ],
-        "workflow_digest": "476fcbe83d3cf1b43bd8cc6956ba1d9ed7403492882c5a4aa0305c7195c99a73",
+        "workflow_digest": "2a9f764c0e6408d1edbb04d78a6df522bc8f3bcba7faf34600b699485a753efe",
         "workflow_id": "workflow.setup.connections",
         "workflow_version": 1
       },
@@ -71051,6 +71072,7 @@
           "f3bc183933dc30a8",
           "f3d135dcb0d58c6f",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
           "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
@@ -71074,6 +71096,7 @@
           "fac4fe10478339eb",
           "fb9264b42c8db59f",
           "fb9a089556077ad3",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -71533,6 +71556,7 @@
           "f3633843012f1860",
           "f3bc183933dc30a8",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
           "f46b222520857abb",
           "f47683175a075cb4",
           "f512a7fd07b2938a",
@@ -71546,6 +71570,7 @@
           "f897f9c8e8d18f06",
           "f8c88acb1765c9e4",
           "f983aa55787399ad",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -72777,6 +72802,7 @@
           "f3bc183933dc30a8",
           "f3d135dcb0d58c6f",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
           "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
@@ -72804,6 +72830,7 @@
           "fb9264b42c8db59f",
           "fb9a089556077ad3",
           "fbac9497545a7c39",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -73604,6 +73631,7 @@
           "f3bc183933dc30a8",
           "f3d135dcb0d58c6f",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
           "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
@@ -73631,6 +73659,7 @@
           "fb9264b42c8db59f",
           "fb9a089556077ad3",
           "fbac9497545a7c39",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -74433,6 +74462,7 @@
           "f3bc183933dc30a8",
           "f3d135dcb0d58c6f",
           "f3fe9f5bd2fe27ad",
+          "f41a96f31cc96b60",
           "f46b222520857abb",
           "f47683175a075cb4",
           "f495a76e76d62e38",
@@ -74460,6 +74490,7 @@
           "fb9264b42c8db59f",
           "fb9a089556077ad3",
           "fbac9497545a7c39",
+          "fc3303189701bcc5",
           "fcc70f8de6a75bd7",
           "fce4ab3fc34392c7",
           "fcfc86ba4e510b12",
@@ -75037,6 +75068,16 @@
         {
           "authorization": "firebase_auth",
           "binding_status": "discovered_unbound",
+          "capability_id": "api.connections.get.resolve_pending_card",
+          "kind": "backend_api_endpoint",
+          "method": "GET",
+          "operation_name": "resolve_pending_card",
+          "path": "/api/one/connections/requests/pending-card",
+          "service_id": "connections"
+        },
+        {
+          "authorization": "firebase_auth",
+          "binding_status": "discovered_unbound",
           "capability_id": "api.connections.post.accept_connection_request",
           "kind": "backend_api_endpoint",
           "method": "POST",
@@ -75151,7 +75192,7 @@
         "executor_hierarchy": [
           {
             "action_ids": [],
-            "discovered_endpoint_count": 21,
+            "discovered_endpoint_count": 22,
             "kind": "backend_api",
             "reason": "Discovered endpoints are intentionally unbound until an audited action adapter registers one.",
             "status": "adapter_required"

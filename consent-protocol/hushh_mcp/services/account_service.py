@@ -256,6 +256,9 @@ class AccountService:
             "email_auth_enrollments": text(
                 "DELETE FROM email_auth_enrollments WHERE user_id=:user_id"
             ),
+            "connection_request_budgets": text(
+                "DELETE FROM connection_request_budgets WHERE user_id = :user_id"
+            ),
             "contact_sync_lookup_budgets": text(
                 "DELETE FROM contact_sync_lookup_budgets WHERE user_id = :user_id"
             ),
@@ -2742,11 +2745,10 @@ class AccountService:
                     results=results,
                 )
                 for table_name in (
-                    # This budget is deliberately preserved by persona reset so
-                    # reset cannot become a rate-limit bypass. A full account
-                    # deletion removes the identity, so its FK-free budget row
-                    # must be purged here as well.
+                    # Keep limits across persona resets. Full deletion removes
+                    # all of the owner's counters, including conversation buckets.
                     "contact_sync_lookup_budgets",
+                    "connection_request_budgets",
                     # Terms/Privacy acceptance history: FK-free (it precedes the
                     # actor profile) and kept across reset, so only here.
                     "account_legal_acceptances",

@@ -392,3 +392,64 @@ def test_the_first_save_after_a_restart_starts_from_the_startup_projection(
         assert reads == []
 
     asyncio.run(run())
+
+
+@pytest.mark.asyncio
+async def test_chat_grants_require_new_opt_in_and_follow_the_live_head(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services import pod_chat_approvals as approvals
+    from hushh_mcp.services.pod_commit_log import PodLogConflict
+
+    def replica():
+        return SimpleNamespace(
+            log=_log(tmp_path), owner=OWNER, hushh_id=OWNER, require_access=AsyncMock()
+        )
+
+    first, second = replica(), replica()
+    settings = {"always_allow": ["connect_requests"]}
+    state = {"hussh:voice_context": {"voice_settings": settings}}
+    await approvals.admit(second, state)
+    assert not settings.get("always_allow")
+    for index, category in enumerate(sorted(approvals.ALWAYS_ALLOW_CATEGORIES)):
+        await approvals.change(first, index, category, True)
+    await approvals.admit(second, state)
+    assert set(state["temp:one_verified_approvals"]) == approvals.ALWAYS_ALLOW_CATEGORIES
+    await approvals.change(first, 4, "connect_requests", False)
+    await approvals.admit(second, state)
+    assert "connect_requests" not in state["temp:one_verified_approvals"]
+    with pytest.raises(PodLogConflict):
+        await approvals.change(second, 4, "connect_requests", True)
+    with pytest.raises(ValueError):
+        await approvals.change(second, 5, "money", True)
+    with pytest.raises(ValueError):
+        await approvals.change(second, 5, "all", True)
+    with pytest.raises(PodLogConflict):
+        await approvals.change(second, 4, "all", False)
+    cleared = await approvals.change(second, 5, "all", False)
+    assert cleared == {"revision": 6, "allowed": []}
+    assert await approvals.change(first, 5, "all", False) == cleared
+    await approvals.admit(replica(), state)
+    assert state["temp:one_verified_approvals"] == []
+    assert all(
+        b"connect_requests" not in f.read_bytes() for f in tmp_path.rglob("*") if f.is_file()
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "context",
+    [{}, {"hussh:voice_context": None}, {"hussh:voice_context": {"voice_settings": []}}],
+)
+async def test_missing_or_invalid_chat_context_stays_manual(context, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services import pod_chat_approvals as approvals
+
+    current = AsyncMock(return_value=({"allowed": ["connect_requests"]}, 1))
+    monkeypatch.setattr(approvals, "current", current)
+    state = {**context, "temp:one_verified_approvals": ["direct_messages"]}
+    await approvals.admit(object(), state)
+    assert state["temp:one_verified_approvals"] == []
+    current.assert_not_awaited()

@@ -141,6 +141,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         # The owner's ratings, and voice command proposals validated and
         # checkpointed in the agent (pod_command_proposals.py). Same owner app
         # session as chat; ids, enums and the owner's own plan only.
+        "/api/one/pod/agent-chat/approvals",
         "/api/one/pod/agent-chat/feedback",
         "/api/one/pod/agent-chat/proposals",
         "/api/one/pod/agent-chat/proposals/typed",
@@ -269,6 +270,7 @@ APP_SURFACE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         rf"/api/one/pod/agent-chat/(?:history|conversations)/{_CONVERSATION}",
         rf"/api/one/pod/agent-chat/conversations/{_CONVERSATION}/clear",
         rf"/api/one/pod/agent-chat/conversations/{_CONVERSATION}/messages/[A-Za-z0-9_.:-]{{1,256}}",
+        rf"/api/one/pod/agent-chat/conversations/{_CONVERSATION}/review-address",
         rf"/api/one/pod/agent-chat/conversations/{_CONVERSATION}/answered-cards/[A-Za-z0-9_.:-]{{1,256}}",
         rf"/api/one/pod/agent-chat/history/{_CONVERSATION}/information-requests",
         rf"/api/one/pod/agent-chat/information-requests/{_UUID}/conversation",

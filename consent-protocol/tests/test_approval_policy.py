@@ -123,8 +123,12 @@ def test_always_allow_never_covers_an_action_that_needs_a_tap() -> None:
     assert "always_allow" not in sanitize_voice_settings({})
 
     context = _ctx(settings=tampered)
+    assert not policy.always_allowed(context, "connect.send_request")
+    context.state["temp:one_verified_approvals"] = ["connect_requests"]
     assert policy.always_allowed(context, "connect.send_request")
-    assert not policy.always_allowed(_ctx(settings=tampered, read=True), "connect.send_request")
+    tainted = _ctx(settings=tampered, read=True)
+    tainted.state["temp:one_verified_approvals"] = ["connect_requests"]
+    assert not policy.always_allowed(tainted, "connect.send_request")
     assert not policy.always_allowed(_ctx(), "connect.send_request")
     for action in (
         "circle_chat.send",
@@ -171,6 +175,7 @@ async def test_accepting_a_request_asks_and_says_a_typed_yes_works() -> None:
     result = await run_app_action("connect.accept_request", {"person": "Ankit"}, context)
     assert result["directive"]["needsConfirmation"] is True
     assert "say so in their own words" in result["next_step"]
+    assert "one short question" in result["next_step"]
 
 
 @pytest.mark.parametrize(
@@ -261,3 +266,40 @@ def test_chat_history_never_brings_back_the_right_to_run() -> None:
         "intent": "complete",
         "query": "Buy shoes",
     }
+
+
+@pytest.mark.parametrize(
+    "action, category",
+    [
+        ("connect.send_request", "connect_requests"),
+        ("people.profile.connect", "connect_requests"),
+        ("consent.request", "info_requests"),
+        ("ria.client_workspace.request_access", "info_requests"),
+        ("location.send_request", "location_requests"),
+        ("messages.send_direct", "direct_messages"),
+    ],
+)
+def test_verified_approval_never_overrides_taps_or_external_reads(action, category):
+    for tap, read, expected in [(False, False, True), (True, False, False), (False, True, False)]:
+        context = _ctx(settings={"require_tap_confirmation": tap}, read=read)
+        context.state["temp:one_verified_approvals"] = [category]
+        assert policy.always_allowed(context, action) is expected
+
+
+@pytest.mark.parametrize("people", [["Menasri"], ["Menasri", "Pema"]])
+def test_location_approval_only_covers_a_single_person(people):
+    from hushh_mcp.one_adk import location_chat_proposal as location
+
+    context = _ctx()
+    context.state["temp:one_verified_approvals"] = ["location_requests"]
+    context.state[location.STATE_LOCATION_CHAT_CONVERSATION] = True
+    result = location.propose_location_action(
+        action="ask",
+        people=people,
+        duration_hours=1,
+        terms_check="as_requested",
+        complete_turn=True,
+        tool_context=context,
+    )
+    assert result["status"] == "proposal_ready"
+    assert result.get("autoExecute", False) is (len(people) == 1)

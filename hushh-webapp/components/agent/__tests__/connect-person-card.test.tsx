@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ConnectPersonCard } from "@/components/agent/connect-person-card";
+import { ConnectPersonCard, type ConnectPersonCardProps } from "@/components/agent/connect-person-card";
 import { nativeActionReview } from "@/lib/agent/action-directive-summary";
 import {
   connectCardContinuation,
@@ -39,7 +39,11 @@ function slots(people: unknown[], more = {}) {
 const CARD = { conversationId: "chat-1", proposalId: "card-1" };
 
 /** The card with the one status map a chat keeps for it. */
-function show(people: ConnectCardPerson[], outcome: ConnectCardOutcome = { kind: "sent" }) {
+function show(
+  people: ConnectCardPerson[],
+  outcome: ConnectCardOutcome = { kind: "sent" },
+  onPending?: ConnectPersonCardProps["onPending"],
+) {
   const onSend = vi.fn(async () => outcome);
   const onOpenConnect = vi.fn();
   const held: { statuses: ConnectCardStatuses } = { statuses: {} };
@@ -60,6 +64,7 @@ function show(people: ConnectCardPerson[], outcome: ConnectCardOutcome = { kind:
         onSend={(list) => list.forEach(async (person) => { if (move(person, { kind: "sending" })) move(person, await onSend()); })}
         onDecline={(list) => list.forEach((person) => move(person, { kind: "declined" }))}
         onOpenConnect={onOpenConnect}
+        onPending={onPending}
       />
     );
   }
@@ -123,8 +128,24 @@ describe("ConnectPersonCard", () => {
 
   it("shows a waiting request with nothing to send again", () => {
     show([{ ...menasri, relationship: "pending_outgoing" }]);
-    expect(screen.getByText("On Hussh · Request pending")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Request pending");
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it.each([
+    ["pending_outgoing", "Request pending", ["Cancel request"], "Cancel request", "cancel"],
+    ["pending_incoming", "Wants to connect", ["Decline", "Accept"], "Decline", "reject"],
+    ["pending_incoming", "Wants to connect", ["Decline", "Accept"], "Accept", "accept"],
+  ] as const)("routes %s through %s controls %j on %s", async (relationship, status, buttons, label, action) => {
+    const person = { ...menasri, relationship };
+    const onPending = vi.fn();
+    const { onSend, onOpenConnect } = show([person], undefined, onPending);
+    expect(screen.getByRole("status").textContent).toBe(status);
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(buttons);
+    await tap(screen.getByRole("button", { name: label }));
+    expect(onPending).toHaveBeenCalledExactlyOnceWith(person, action);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(onOpenConnect).not.toHaveBeenCalled();
   });
 
   it("points to Connect when they already asked", async () => {

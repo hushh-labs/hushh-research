@@ -108,6 +108,11 @@ ALWAYS_ALLOW_CATEGORIES: Final = frozenset(
 )
 
 
+CHAT_REQUEST_ACTIONS: Final = frozenset(
+    {"connect.cancel_request", "connect.reject_request", "connect.accept_request"}
+)
+
+
 def _reduces_access(action_id: str, slots: Mapping[str, Any]) -> bool:
     """Whether a setting that can go either way is being turned down by this request."""
     if action_id in {"location.set_sharing_enabled", "location.set_auto_share"}:
@@ -199,15 +204,15 @@ def personal_event_runs_when_asked(context: Any) -> bool:
 def always_allowed(context: Any, action_id: str) -> bool:
     """Whether the owner's "Always allow" covers this request.
 
-    The saved list comes from the app and is not trusted: only a smart-approval action whose
-    kind can be allowed every time is ever covered, whatever the list says.
+    Only the pod admission layer sets this turn-local list. Neither a screen snapshot nor
+    a previous turn can authorize a new request.
     """
     from hushh_mcp.one_adk.external_read_boundary import owner_typed_turn_untainted
 
     category = SMART_APPROVAL_ACTIONS.get(action_id)
     return (
         category in ALWAYS_ALLOW_CATEGORIES
-        and category in (_settings(context).get("always_allow") or ())
+        and category in (context.state.get("temp:one_verified_approvals") or ())
         and not wants_taps(context)
         and owner_typed_turn_untainted(context)
     )

@@ -1,7 +1,7 @@
 {
   "contract_name": "dev_minimum_schema",
-  "expected_migration_version": 504,
-  "expected_schema_head": 504,
+  "expected_migration_version": 505,
+  "expected_schema_head": 505,
   "migration_version_policy": "minimum",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -998,6 +998,12 @@
       "target",
       "updated_at",
       "user_id"
+    ],
+    "connection_request_budgets": [
+      "bucket",
+      "user_id",
+      "window_start",
+      "used"
     ],
     "connection_scope_proposal_events": [
       "actor_user_id",

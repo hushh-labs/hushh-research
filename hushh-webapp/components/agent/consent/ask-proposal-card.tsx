@@ -15,7 +15,7 @@ import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } 
 import { Check, ChevronRight, ConsentAgentIcon, Minus, Search } from "@/components/icons";
 import { AlwaysAllowToggle } from "@/components/agent/always-allow";
 import { AskProposalMessageContext, AskProposalRegistryContext } from "@/lib/agent/ask-proposal-registry";
-import { isAlwaysAllowed } from "@/lib/agent/confirmation-tap-policy";
+import { confirmAlwaysAllowed } from "@/lib/agent/confirmation-tap-policy";
 import { Input } from "@/components/ui/input";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
@@ -355,7 +355,9 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
   );
 
   const paid = Boolean(price && price.totalCoins > 0);
-  const submit = () => { if (canSend) onSend({ scopes, purpose: reason.trim(), durationHours, priceBinding: price?.binding }); };
+  const submit = () => {
+    if (canSend) onSend({ scopes, purpose: reason.trim(), durationHours, priceBinding: price?.binding });
+  };
   // Chat's approval router sends the current draft for a typed yes. Kept fresh on every render,
   // so what goes out is what the card shows now.
   const registry = useContext(AskProposalRegistryContext);
@@ -372,13 +374,24 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
     });
     return () => { registry.open.delete(key); };
   });
+  const unchangedFree = Boolean(personRef) && price?.totalCoins === 0 && !touched.size && !extras.length &&
+    !changing && reason === proposal.reasonSuggestion && durationHours === proposal.durationHours;
+  const standingAttempt = useRef<string | null>(null);
   // "Always allow information requests" sends the free request One prepared, unchanged.
   useEffect(() => {
-    if (!registry || !messageId || dismissed || !canSend || paid || touched.size || extras.length || proposal.alwaysAllowed !== true ||
-        !isAlwaysAllowed(registry.ownerId, "consent.request") || !registry.claimStanding(messageId)) return;
-    registry.onStandingSend(personName);
-    submit();
-  });
+    if (!registry || !messageId || dismissed || !canSend || !unchangedFree ||
+        proposal.alwaysAllowed !== true || standingAttempt.current === messageId) return;
+    let active = true;
+    void confirmAlwaysAllowed(registry.ownerId, "consent.request").then((allowed) => {
+      const card = registry.open.get(key);
+      if (!active || !allowed || !card?.ready || card.paid || card.messageId !== messageId ||
+          !registry.claimStanding(messageId)) return;
+      standingAttempt.current = messageId;
+      registry.onStandingSend(personName);
+      card.submit();
+    });
+    return () => { active = false; };
+  }, [registry, messageId, dismissed, canSend, unchangedFree, proposal.alwaysAllowed, personName, key]);
 
   if (dismissed) return null;
 
@@ -483,7 +496,7 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
                 : "Send"}
         </MorphyButton>
       </div>
-      {registry && !paid ? <AlwaysAllowToggle ownerId={registry.ownerId} category="info_requests" /> : null}
+      {registry && unchangedFree ? <AlwaysAllowToggle ownerId={registry.ownerId} category="info_requests" /> : null}
     </section>
   );
 }

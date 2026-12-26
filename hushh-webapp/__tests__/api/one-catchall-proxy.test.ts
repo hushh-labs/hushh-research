@@ -26,6 +26,32 @@ beforeEach(async () => {
 });
 
 describe("/api/one/[...path] proxy", () => {
+  it.each([
+    ["GET", "connections/requests/pending-card", true],
+    ["GET", "connections/requests", false],
+    ["GET", "connections/requests/pending-card/extra", false],
+    ["POST", "connections/requests/pending-card", false],
+  ] as const)("scopes the two private lookup headers on %s %s", async (method, path, allowed) => {
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ id: "request" }));
+    const lookup = { "X-Connection-Person-Ref": "sealed-person", "X-Agent-Conversation-Id": "chat-a" };
+    const request = new NextRequest(`http://localhost:3000/api/one/${path}`, {
+      method, headers: { Authorization: "Bearer owner-fixture", ...lookup },
+    });
+    const response = await route[method](request, { params: Promise.resolve({ path: path.split("/") }) });
+    const [url, options] = upstream.mock.calls[0]!;
+    expect(url).toBe(`http://backend.test/api/one/${path}`);
+    const headers = new Headers(options?.headers);
+    expect(headers.get("Authorization")).toBe("Bearer owner-fixture");
+    for (const [name, value] of Object.entries(lookup)) {
+      expect(headers.get(name)).toBe(allowed ? value : null);
+      expect(response.headers.has(name)).toBe(false);
+    }
+    if (allowed) {
+      expect(options?.cache).toBe("no-store");
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+    }
+  });
+
   it("forwards the authenticated combined Messages count without caching it", async () => {
     const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ unreadCount: 137 }));
     const request = new NextRequest("http://localhost:3000/api/one/messages/unread-count", {

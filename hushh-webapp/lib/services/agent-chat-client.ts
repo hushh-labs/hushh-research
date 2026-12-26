@@ -145,6 +145,7 @@ import type { ReceiptCanonicalIndex } from "@/lib/profile/gmail-receipt-memory-i
 import { RECEIPT_FUNCTIONS, RECEIPT_TOOL_DECLARATIONS, type ReceiptAnalysisRequest, type ReceiptFunction } from "@/lib/mail/receipt-analysis";
 import { receiptCallRequest, receiptCallRunner, settleReceiptCalls, type ReceiptSetupState } from "./agent-chat-receipt-calls";
 
+import { addressReview } from "@/lib/agent/address-review";
 import { parseCardAnswer, type CardAnswer } from "@/lib/agent/waiting-card";
 import { readActionCards, type ChatActionCard, type ChatActionCardGroup } from "@/lib/agent/chat-action-cards";
 import { parseMainLocationProposal, type MainLocationContinuation, type MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
@@ -361,6 +362,7 @@ export type AgentChatStreamHandlers = {
   onToolStart?: (payload: AgentChatToolEvent) => void;
   onToolWaiting?: (payload: AgentChatToolEvent) => void;
   /** One read the owner's message as an answer to the card that was waiting. */
+  onAddressReview?: (review: NonNullable<ReturnType<typeof addressReview>>) => void;
   onCardAnswer?: (answer: CardAnswer) => void;
   onToolResult?: (payload: AgentChatToolEvent) => void;
   onLocationProposal?: (proposal: MainLocationProposal) => void;
@@ -4396,6 +4398,11 @@ async function streamAgentChatAttempt(input: {
           op.path.startsWith("/hussh:pending_directive:")
         ) {
           const val = op.value as Record<string, unknown> | null;
+          if (op.path === "/hussh:pending_directive:connect.review_address") {
+            const review = addressReview(val?.payload);
+            if (review) handlers.onAddressReview?.(review);
+            continue;
+          }
           const cardAnswer = parseCardAnswer(val?.payload);
           if (cardAnswer) {
             handlers.onCardAnswer?.(cardAnswer);

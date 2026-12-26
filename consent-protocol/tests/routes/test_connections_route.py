@@ -234,6 +234,8 @@ class _RequestTable:
         self.rows, self.sent = list(rows), []
 
     def execute_raw(self, sql, params=None):
+        if "INSERT INTO connection_request_budgets" in sql:
+            return SimpleNamespace(data=[{"used": 1, "is_owner": owner} for owner in (True, False)])
         if "INSERT INTO connection_requests" in sql:
             self.sent.append(params)
             return SimpleNamespace(data=[{"id": "req-1"}])
@@ -463,3 +465,62 @@ def test_directory_browse_and_search_keep_separate_bounded_daily_budgets(monkeyp
             assert client.get(path, params={"query": "name"}).status_code == 429
     finally:
         limiter.reset()
+
+
+def test_request_page_never_claims_a_partial_page_is_complete():
+    with patch("api.routes.one.connections.ConnectionsService") as factory:
+        service = factory.return_value
+        service.list_requests.return_value = [{"id": i} for i in range(101)]
+        response = _client().get("/api/one/connections/requests?direction=outgoing&offset=100")
+        assert response.status_code == 200
+        assert len(response.json()["items"]) == 100
+        assert response.json()["hasMore"] is True
+        service.list_requests.assert_called_once_with(
+            "user-a", direction="outgoing", limit=101, offset=100
+        )
+
+
+def test_timed_out_admission_does_not_mutate():
+    with patch("api.routes.one.connections.ConnectionsService") as factory:
+        service = factory.return_value
+        service.admit_request.side_effect = ConnectionsError(
+            "CONNECTION_TIMEOUT", "Please try again.", status_code=504
+        )
+        response = _client().post("/api/one/connections/requests/test/cancel")
+        assert response.status_code == 504
+        service.cancel_request.assert_not_called()
+
+
+def test_pending_card_lookup_is_an_owner_scoped_uncached_read():
+    client = _client()
+    path = "/api/one/connections/requests/pending-card"
+    headers = {"X-Agent-Conversation-Id": "chat", "X-Connection-Person-Ref": "sealed"}
+    with patch("api.routes.one.connections._service") as factory:
+        service = factory.return_value
+        service.pending_from_ref.return_value = {"id": "request", "incoming": True, "scopes": False}
+        assert client.get(path, params=headers).status_code == 422
+        service.pending_from_ref.assert_not_called()
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "private, no-store"
+        service.admit_request.assert_called_once_with(
+            "user-a", chat=chat_digest("chat"), write=False
+        )
+        service.pending_from_ref.assert_called_once_with("user-a", "sealed", "chat")
+
+
+@pytest.mark.asyncio
+async def test_bounded_connection_route_uses_anyio_and_propagates_the_deadline():
+    import anyio.to_thread
+
+    from api.routes.one.connections import _bounded
+    from hushh_mcp.services.connection_budget import deadline
+
+    @_bounded
+    def read(*, value):
+        return value, deadline.get()
+
+    with patch("anyio.to_thread.run_sync", wraps=anyio.to_thread.run_sync) as worker:
+        value, expires = await read(value="ok")
+    assert value == "ok" and expires is not None and deadline.get() is None
+    assert worker.call_args.kwargs["abandon_on_cancel"] is True

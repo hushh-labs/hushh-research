@@ -543,6 +543,9 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
     state[_STATE_NATIVE_ADK_CHAT] = True
     state[STATE_DEV_FINANCE_VISUALS] = finance_only
     await owner.require_access()
+    from hushh_mcp.services.pod_chat_approvals import admit
+
+    await admit(owner, state)
     in_pod_financial_mirror = None
     from hushh_mcp.one_adk.native_portfolio_context import (
         STATE_IN_POD_PORTFOLIO_MIRROR,
@@ -811,6 +814,9 @@ async def _legacy_chat(input: RunAgentInput, owner: PodChatContext) -> EventSour
         raise HTTPException(400, detail={"code": exc.code}) from None
     forwarded = input.forwarded_props if isinstance(input.forwarded_props, dict) else {}
     await owner.require_access()
+    from hushh_mcp.services.pod_chat_approvals import admit
+
+    await admit(owner, state)
     try:
         state[STATE_RECEIPT_RESULT] = await admit_receipt_continuation(
             forwarded,
@@ -943,6 +949,59 @@ async def conversations(
             for category, category_source in [_session_category_projection(session)]
         ],
     }
+
+
+class AddressReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    handle: str = Field(pattern="^[a-f0-9]{32}$")
+
+
+@router.post("/conversations/{conversation_id}/review-address")
+async def review_address(
+    conversation_id: str, body: AddressReview, owner: PodChatContext = Depends(context)
+):
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk.address_review import reveal
+
+    try:
+        async with asyncio.timeout(6):
+            session = await owner.sessions.get_session(
+                app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
+            )
+            if session is not None:
+                session, _, _ = await _without_deleted_messages(
+                    owner, conversation_id, session, settled=False
+                )
+                turn = SimpleNamespace(
+                    user_id=owner.owner,
+                    state={
+                        "hussh:user_id": owner.owner,
+                        "hussh:conversation_id": conversation_id,
+                        "temp:one_execution_surface": "typed_chat",
+                        "hussh:consent_token": store_request_secret(
+                            owner.authority.local_token(owner.claims), ttl_seconds=10
+                        ),
+                    },
+                )
+                address = await reveal(
+                    turn,
+                    session.state,
+                    owner.owner,
+                    conversation_id,
+                    body.handle,
+                    live_turns={e.invocation_id for e in session.events if e.invocation_id},
+                )
+                if address:
+                    await owner.require_access()
+                    return JSONResponse(
+                        {"address": address}, headers={"Cache-Control": "private, no-store"}
+                    )
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001 - connector failures must not surface private data
+        pass
+    raise HTTPException(410, "Ask again to review this address.")
 
 
 @router.get("/history/{conversation_id}")
@@ -1471,6 +1530,51 @@ async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(
     ) or queued_input_registry.has_other_owner_conversation(owner.owner, conversation_id):
         return {"stopped": False, "returned": [], "reason": "not_owner"}
     return {"stopped": True, "returned": [], "reason": "already_idle"}
+
+
+class ApprovalChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    revision: int = Field(ge=0)
+    category: Literal[
+        "connect_requests", "info_requests", "location_requests", "direct_messages", "all"
+    ]
+    enabled: bool
+
+
+@router.get("/approvals")
+async def read_approvals(response: Response, owner: PodChatContext = Depends(owner_context)):
+    from hushh_mcp.services.pod_chat_approvals import current
+
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        record, _ = await asyncio.wait_for(current(owner), timeout=3)
+        await owner.require_access()
+        return record
+    except TimeoutError:
+        raise HTTPException(503, "Preferences unavailable.") from None
+
+
+@router.put("/approvals")
+async def update_approvals(
+    body: ApprovalChange, response: Response, owner: PodChatContext = Depends(owner_context)
+):
+    from api.routes.one.pod_session import verified_session
+    from hushh_mcp.services.pod_chat_approvals import change
+    from hushh_mcp.services.pod_commit_log import PodLogConflict
+    from hushh_mcp.services.pod_session_authority import ROLE_APP, SCOPE_POD_CONFIG
+
+    verified_session(owner.authorization, role=ROLE_APP, scope=SCOPE_POD_CONFIG)
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await asyncio.wait_for(
+            change(owner, body.revision, body.category, body.enabled), timeout=4
+        )
+    except ValueError:
+        raise HTTPException(422, "Choose one permission.") from None
+    except PodLogConflict:
+        raise HTTPException(409, "Preferences changed. Try again.") from None
+    except TimeoutError:
+        raise HTTPException(503, "Preferences unavailable.") from None
 
 
 # ── Ratings: ids and two closed enums, stored in this pod (pod_message_feedback) ──
