@@ -202,11 +202,12 @@ describe("Goals conversational engine, staged cards, and editor", () => {
     expect(screen.queryByText(/Tap Done on a step, or tell me in chat/i)).toBeNull();
     expect(screen.getByRole("button", { name: "Compare prices now" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Watch for deals" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit", exact: true })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
-    expect(screen.getByRole("button", { name: "Budget" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Budget" }));
-    expect(onAnswer).toHaveBeenCalledWith("Edit the budget for Buy an iPhone 16 Pro.");
+    fireEvent.click(screen.getByRole("button", { name: "Edit details" }));
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Compare prices now" }));
+    expect(onAnswer).toHaveBeenCalledWith("Compare current prices now for Buy an iPhone 16 Pro.");
   });
 
   it("keeps GoalEditor free of forced General category and allows saving without a required success textarea (BUG-011)", () => {
@@ -260,5 +261,36 @@ describe("Goals conversational engine, staged cards, and editor", () => {
     );
     expect(screen.getByText("Plan steps")).toBeInTheDocument();
     expect(screen.queryByText(/Tap Done on a step, or tell me in chat/i)).toBeNull();
+  });
+
+  it("retains Change time and Add reminder actions on dated non-buying drafts", () => {
+    const onAnswer = vi.fn();
+    render(
+      <ChatGoalDraft
+        plan={{
+          title: "Save for watch",
+          outcome: "Save 10,000 rupees by next month",
+          category: "Money & Finance",
+          targetDate: "2027-01-25",
+          taskIds: [],
+          steps: ["Set aside 2,500 rupees weekly"],
+        }}
+        controls={{
+          selection: "",
+          disabled: false,
+          choose: vi.fn(),
+          onAnswer,
+          save: vi.fn(),
+          edit: vi.fn(),
+          error: null,
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Jan 25, 2027")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Change time" }));
+    expect(onAnswer).toHaveBeenCalledWith("Change the target date for Save for watch.");
+    fireEvent.click(screen.getByRole("button", { name: "Add reminder" }));
+    expect(onAnswer).toHaveBeenCalledWith("Add a reminder for Save for watch.");
   });
 });

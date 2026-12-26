@@ -401,7 +401,7 @@ describe("Goals workspace", () => {
     });
     if (!request || !("workspace" in request)) throw new Error("Expected a saved-goal edit offer");
     const view = render(card(request.workspace));
-    const match = await screen.findByRole("button", { name: /Plan launch.*2028-06-01/ });
+    const match = await screen.findByRole("button", { name: /Plan launch.*Jun 1, 2028/ });
     expect(mocks.savePlan).not.toHaveBeenCalled();
     fireEvent.click(match);
     expect(screen.getByText(/0 of 1 steps complete/)).toBeVisible();
@@ -425,7 +425,7 @@ describe("Goals workspace", () => {
     expect(screen.getByLabelText("Goal name")).toHaveValue(revised.title);
 
     view.rerender(card({ target: "goal", intent: "complete", query: goal.title }));
-    fireEvent.click(await screen.findByRole("button", { name: /Plan launch.*2028-06-01/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Plan launch.*Jun 1, 2028/ }));
     const completeGoal = screen.getByRole("button", { name: "Mark goal complete" });
     expect(mocks.setStatus).not.toHaveBeenCalled();
     fireEvent.click(completeGoal);
@@ -1205,5 +1205,60 @@ describe("Goals workspace", () => {
     expect(screen.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
     expect(screen.getByRole("button", { name: "Mark complete", exact: true })).toBeVisible();
     expect(screen.getByRole("button", { name: "Delete", exact: true })).toBeVisible();
+  });
+
+  it("completes a single pending linked step with revision check and handles stale-revision conflict in ChatSavedGoalsCard", async () => {
+    const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
+    const longStep: TodoItem = {
+      ...task,
+      id: "step-long",
+      title: "Open a separate dedicated savings account or fund for this sister's wedding",
+      status: "pending",
+      revision: 3,
+      completedAt: null,
+    };
+    const secondStep: TodoItem = {
+      ...task,
+      id: "step-2",
+      title: "Set up an automated monthly transfer",
+      status: "pending",
+      revision: 2,
+      completedAt: null,
+    };
+    const activeGoal: Goal = { ...goal, id: "goal-wedding", title: "Wedding fund", taskIds: [longStep.id, secondStep.id] };
+
+    mocks.loadWorkspace.mockResolvedValue({ goals: [activeGoal], tasks: [longStep, secondStep] });
+    mocks.setTaskStatus.mockResolvedValueOnce({ success: false, conflict: true });
+    render(
+      <ChatSavedGoalsCard
+        active
+        busy={false}
+        receiptGoalId={activeGoal.id}
+        offer={{ target: "goal", intent: "view", query: activeGoal.title }}
+        credentials={credentials}
+        onEditorOpenChange={vi.fn()}
+      />,
+    );
+
+    const doneButton = await screen.findByRole("button", { name: `Done: ${longStep.title}` });
+    fireEvent.click(doneButton);
+    await screen.findByText(/This item changed before it could be saved/i);
+    expect(mocks.setTaskStatus).toHaveBeenCalledWith(expect.objectContaining({
+      task: longStep,
+      expectedRevision: 3,
+      status: "done",
+    }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh saved items" }));
+    mocks.setTaskStatus.mockResolvedValueOnce({ success: true });
+    mocks.loadWorkspace.mockResolvedValueOnce({
+      goals: [activeGoal],
+      tasks: [{ ...longStep, status: "done", revision: 4 }, secondStep],
+    });
+    fireEvent.click(await screen.findByRole("button", { name: `Done: ${longStep.title}` }));
+    await screen.findByText(`Step completed: ${longStep.title}.`);
+    expect(screen.getByText(/1 of 2 steps complete/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: `Done: ${longStep.title}` })).toBeNull();
+    expect(screen.getByRole("button", { name: `Done: ${secondStep.title}` })).toBeVisible();
   });
 });
