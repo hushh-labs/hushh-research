@@ -133,7 +133,8 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
           : null;
   const showHistoryWithDecision = Boolean(
     (verdictAction && soWhatLine) ||
-      (typeof effectivePrice === "number" && Number.isFinite(effectivePrice) && effectivePrice > 0),
+      (typeof effectivePrice === "number" && Number.isFinite(effectivePrice) && effectivePrice > 0) ||
+      loadHistory,
   );
   const financialFacts = [
     ["Market cap", capDisplay],

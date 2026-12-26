@@ -87,6 +87,50 @@ describe("Finance introduction", () => {
     expect(back).toHaveBeenCalledOnce();
   });
 
+  it("presents guided brokerage setup with read-only trust cues, XLSX support, and fallback copy", () => {
+    const onConnect = vi.fn();
+    const onStatement = vi.fn();
+    const onSample = vi.fn();
+    const props = {
+      onConnect,
+      onStatement,
+      onSample,
+      onSkip: vi.fn(),
+      busy: false,
+      plaidAvailable: true,
+      sampleAvailable: true,
+    };
+    const { rerender } = render(<FinanceSourcePicker {...props} />);
+    expect(screen.getByRole("heading", { level: 1, name: "Add your portfolio" })).toBeTruthy();
+    expect(screen.getByTestId("finance-source-plaid-card")).toHaveTextContent("Recommended");
+    expect(screen.getByText("Read-only")).toBeTruthy();
+    expect(screen.getByText(/Connect with Plaid to import and refresh your holdings\./)).toBeTruthy();
+    expect(screen.getByText("Encrypted in your vault")).toBeTruthy();
+    expect(screen.getByText(/PDF, CSV, or XLSX/)).toBeTruthy();
+    expect(screen.getByText(/Demo holdings/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Connect brokerage with Plaid/ }));
+    expect(onConnect).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: /Upload a statement/ }));
+    expect(onStatement).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: /Try a sample/ }));
+    expect(onSample).toHaveBeenCalledOnce();
+
+    rerender(
+      <FinanceSourcePicker
+        {...props}
+        plaidAvailable={false}
+        sampleAvailable={false}
+        embedded
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "Add your portfolio" })).toBeTruthy();
+    expect(screen.queryByTestId("finance-source-plaid")).toBeNull();
+    expect(screen.queryByTestId("finance-source-sample")).toBeNull();
+    expect(screen.queryByText("Or start another way")).toBeNull();
+    expect(screen.getByRole("button", { name: /Upload a statement/ })).toBeEnabled();
+  });
+
   it("keeps root setup completion distinct from opening Finance", () => {
     const finish = vi.fn();
     const { rerender } = render(

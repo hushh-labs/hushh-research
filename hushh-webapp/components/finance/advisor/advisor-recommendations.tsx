@@ -180,7 +180,12 @@ function dedupeAdvisorPool(
   const byIdentity = new Map<string, PooledCandidate>();
   for (const person of candidates) {
     const crdKey = String(person.crd || "").trim().toLowerCase();
-    const identityKey = crdKey ? `crd:${crdKey}` : `ref:${person.personRef.toLowerCase()}`;
+    const nameKey = String(person.name || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const identityKey = crdKey
+      ? nameKey
+        ? `crd:${crdKey}::${nameKey}`
+        : `crd:${crdKey}`
+      : `ref:${person.personRef.toLowerCase()}`;
     const nextEntry: PooledCandidate = {
       advisor: person,
       inNetwork: networkRefs.has(person.personRef),
