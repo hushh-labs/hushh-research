@@ -163,7 +163,7 @@ def _break(engine, statement, request_id):
 
 
 @pytest.mark.parametrize("fault", [None, *FAULTS, *COMPOSED_FAULTS])
-async def test_reopened_memory_answer_is_prepared_only_for_its_current_stage(  # noqa: F811
+async def test_reopened_memory_answer_is_prepared_only_for_its_current_stage(
     answer_engine,  # noqa: F811
     fault,
 ):
@@ -189,7 +189,7 @@ async def test_reopened_memory_answer_is_prepared_only_for_its_current_stage(  #
 
 @pytest.mark.parametrize("source_kind", ["vault_blob", "unified_reply"])
 @pytest.mark.parametrize("fault", [None, *FAULTS, *SEALED_FAULTS])
-async def test_reopened_sealed_reply_is_prepared_only_for_its_current_stage(  # noqa: F811
+async def test_reopened_sealed_reply_is_prepared_only_for_its_current_stage(
     answer_engine,  # noqa: F811
     monkeypatch,
     source_kind,

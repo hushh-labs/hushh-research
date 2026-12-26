@@ -186,15 +186,15 @@ class RateLimits:
     """Safe rate limits for 2-step consent flow."""
 
     # Step 1: Request consent - conservative limit
-    CONSENT_REQUEST = "10/minute"  # noqa: S105
+    CONSENT_REQUEST = "10/minute"
 
     # Step 2: Approve/deny - slightly higher
-    CONSENT_ACTION = "20/minute"  # noqa: S105
+    CONSENT_ACTION = "20/minute"
 
     # Scope discovery/search - cheap, higher-frequency read. Given its own bucket
     # so search traffic cannot starve the CONSENT_REQUEST budget. Shares the same
     # RATE_LIMIT_STORAGE_URI seam (Redis-later; in-memory per process when unset).
-    SEARCH_SCOPES = "60/minute"  # noqa: S105
+    SEARCH_SCOPES = "60/minute"
 
     # Token validation - higher for polling (soon replaced by SSE)
     TOKEN_VALIDATION = "60/minute"  # noqa: S105
@@ -203,31 +203,31 @@ class RateLimits:
     # keyed because it has no bearer identity; fixed scopes prevent route/path
     # changes from creating fresh buckets. Writes are deliberately tighter
     # than status and compatibility reads.
-    HUSHH_TECH_LAUNCH_AUTHORIZE = "10/minute"  # noqa: S105
-    HUSHH_TECH_PROXY_ATTESTATION = "240/minute"  # noqa: S105
-    HUSHH_TECH_FIREBASE_PREAUTH = "120/minute"  # noqa: S105
-    HUSHH_TECH_LAUNCH_EXCHANGE = "20/minute"  # noqa: S105
-    HUSHH_TECH_LINK_WRITE = "10/minute"  # noqa: S105
-    HUSHH_TECH_CLIENT_READ = "60/minute"  # noqa: S105
+    HUSHH_TECH_LAUNCH_AUTHORIZE = "10/minute"
+    HUSHH_TECH_PROXY_ATTESTATION = "240/minute"
+    HUSHH_TECH_FIREBASE_PREAUTH = "120/minute"
+    HUSHH_TECH_LAUNCH_EXCHANGE = "20/minute"
+    HUSHH_TECH_LINK_WRITE = "10/minute"
+    HUSHH_TECH_CLIENT_READ = "60/minute"
 
     # Agent chat - moderate limit
-    AGENT_CHAT = "30/minute"  # noqa: S105
-    IDENTITY_VERIFICATION_SESSION = "10/minute"  # noqa: S105
-    IDENTITY_VERIFICATION_STATUS = "60/minute"  # noqa: S105
+    AGENT_CHAT = "30/minute"
+    IDENTITY_VERIFICATION_SESSION = "10/minute"
+    IDENTITY_VERIFICATION_STATUS = "60/minute"
 
     # Public person identity is intentionally tiny, but it is also an anonymous
     # lookup surface. Keep it below directory browse rates so opaque-reference
     # guessing cannot become a high-throughput identity oracle.
-    PUBLIC_PERSON_PROFILE_READ = "30/minute"  # noqa: S105
+    PUBLIC_PERSON_PROFILE_READ = "30/minute"
 
     # Human-entered Circle codes are deliberately short enough to type. Keep
     # resolve/join attempts in their own authenticated-user bucket so guessing
     # cannot consume unrelated consent budgets. RATE_LIMIT_STORAGE_URI remains
     # the Redis/Memorystore upgrade seam for cross-instance precision.
-    ONE_LOCATION_CIRCLE_JOIN = "10/minute"  # noqa: S105
+    ONE_LOCATION_CIRCLE_JOIN = "10/minute"
 
     # Owners can rotate/revoke a code, but rapid churn is never a normal flow.
-    ONE_LOCATION_CIRCLE_MUTATION = "6/minute"  # noqa: S105
+    ONE_LOCATION_CIRCLE_MUTATION = "6/minute"
 
     # Contact discovery. This route answers "is the person behind this phone
     # number on Hushh", a thousand numbers at a time, and it was the only
@@ -254,21 +254,21 @@ class RateLimits:
     # draws of up to a thousand numbers is far more than any real address book
     # needs across every surface and device, and far less than a walk of the
     # number space requires.
-    CONTACT_DISCOVERY_MATCH = "12/minute"  # noqa: S105
-    CONTACT_DISCOVERY_MATCH_DAILY = "60/day"  # noqa: S105
+    CONTACT_DISCOVERY_MATCH = "12/minute"
+    CONTACT_DISCOVERY_MATCH_DAILY = "60/day"
     # Interactive name typing needs headroom; exact email/phone discovery must
     # still have a bounded per-owner request budget. Browse and nonempty search
     # have separate daily buckets, with the minute ceiling shared across both.
-    ONE_CONNECT_DIRECTORY_READ = "60/minute"  # noqa: S105
+    ONE_CONNECT_DIRECTORY_READ = "60/minute"
     # Nonempty search is the discovery path, so it keeps the tight budget.
-    ONE_CONNECT_DIRECTORY_READ_DAILY = "500/day"  # noqa: S105
+    ONE_CONNECT_DIRECTORY_READ_DAILY = "500/day"
     # Browse pages the same visible list the person already sees and cannot
     # look anyone up by email or phone, so it is not the enumeration path. It
     # also has to outlast a client that stays foregrounded and refreshes the
     # list on a timer: shipped builds read two pages a minute, 2,880 a day,
     # and with a 500 budget those builds locked every owner out of People by
     # mid-afternoon (UAT, 2026-10-02). Above that cadence, and still bounded.
-    ONE_CONNECT_DIRECTORY_BROWSE_DAILY = "3000/day"  # noqa: S105
+    ONE_CONNECT_DIRECTORY_BROWSE_DAILY = "3000/day"
 
     # The owner's own position heartbeat onto their live public link. Unlike
     # every other mutation on this router this one is SUPPOSED to repeat: the
@@ -276,44 +276,44 @@ class RateLimits:
     # throttled to one publish per eight seconds, so a walking owner can
     # legitimately reach the high single digits per minute. Sized with headroom
     # for that and nothing more -- it still writes one row per call.
-    ONE_LOCATION_PUBLIC_LINK_HEARTBEAT = "30/minute"  # noqa: S105
+    ONE_LOCATION_PUBLIC_LINK_HEARTBEAT = "30/minute"
     # UAT-only One Location nearby-presence simulation. The roster is a stable,
     # bounded sample, and these per-principal limits additionally bound polling,
     # check-in churn, and alias-based connection attempts. Shared enforcement
     # keeps the existing RATE_LIMIT_STORAGE_URI Redis-later seam.
-    ONE_LOCATION_NEARBY_READ = "8/minute"  # noqa: S105
+    ONE_LOCATION_NEARBY_READ = "8/minute"
 
-    ONE_LOCATION_NEARBY_WRITE = "6/minute"  # noqa: S105
-    ONE_LOCATION_NEARBY_CONNECT = "10/minute"  # noqa: S105
+    ONE_LOCATION_NEARBY_WRITE = "6/minute"
+    ONE_LOCATION_NEARBY_CONNECT = "10/minute"
     # Two ceilings, for two different attacks. The minute bound stops a tight
     # loop; the daily bound stops the patient walk -- rating forty venues over
     # an afternoon is the realistic way to move an average, and a per-minute
     # limit does nothing about it.
-    ONE_LOCATION_PLACE_RATING_WRITE = "6/minute"  # noqa: S105
-    ONE_LOCATION_PLACE_RATING_WRITE_DAILY = "40/day"  # noqa: S105
-    ONE_LOCATION_PLACE_RATING_READ = "20/minute"  # noqa: S105
+    ONE_LOCATION_PLACE_RATING_WRITE = "6/minute"
+    ONE_LOCATION_PLACE_RATING_WRITE_DAILY = "40/day"
+    ONE_LOCATION_PLACE_RATING_READ = "20/minute"
     # Provider-backed search/details incur external cost. Keep a separate,
     # comfortably interactive bucket so search cannot consume nearby roster or
     # check-in budgets while still bounding scripted abuse per signed owner.
-    ONE_LOCATION_MAPS_PROVIDER = "30/minute"  # noqa: S105
+    ONE_LOCATION_MAPS_PROVIDER = "30/minute"
 
     # Advisor directory (FINRA BrokerCheck proxy). Every miss is an upstream
     # call against a quota we own, so this stays bounded per principal. Paging
     # is served from the upstream's own ranking cache and is therefore cheap;
     # the limit is sized for browse-and-page, not for scraping the directory.
-    ONE_ADVISORS_DIRECTORY_READ = "20/minute"  # noqa: S105
+    ONE_ADVISORS_DIRECTORY_READ = "20/minute"
 
     # Insurance agent directory (Nationwide locator proxy). Same reasoning as
     # the advisor directory, and deliberately the same number: both are browsed
     # the same way from the same tab, and a caller allowed to page one of them
     # at this rate has no reason to be held to a different rate on the other.
-    ONE_INSURANCE_AGENTS_DIRECTORY_READ = "20/minute"  # noqa: S105
+    ONE_INSURANCE_AGENTS_DIRECTORY_READ = "20/minute"
 
     # Places directory (Google Places proxy) on the same Connect tab. One open
     # of a category is one provider call, and a reader flicking along the chip
     # rail spends one per chip, so this sits above the two registry directories
     # rather than beside them. It is still far below what scraping would need.
-    ONE_PLACES_DIRECTORY_READ = "40/minute"  # noqa: S105
+    ONE_PLACES_DIRECTORY_READ = "40/minute"
 
     # NWS Nearby Intelligence on the RIA clients screen. Deliberately tighter
     # than the Connect directories: the upstream rate-limits on
@@ -322,44 +322,44 @@ class RateLimits:
     # surface's budget rather than one principal's. Most repeat queries are
     # served from the service-layer cache and never reach it at all; this bound
     # is what stops one principal from spending the shared allowance.
-    RIA_NEARBY_DIRECTORY_READ = "20/minute"  # noqa: S105
+    RIA_NEARBY_DIRECTORY_READ = "20/minute"
 
     # Shortlisting is a local upsert with no upstream call, so it is bounded for
     # write hygiene rather than to protect a quota.
-    RIA_NEARBY_SHORTLIST_WRITE = "30/minute"  # noqa: S105
+    RIA_NEARBY_SHORTLIST_WRITE = "30/minute"
 
     # The v4 net-worth lookup. Tighter again than the directory read, for two
     # reasons. Our registered consumer grant is 30 requests a minute for the
     # whole product, not per advisor. And a coordinate lookup costs two upstream
     # calls, because the consent receipt has to be minted before the search and
     # is spent whether or not the search succeeds.
-    RIA_NEARBY_NETWORTH_READ = "10/minute"  # noqa: S105
+    RIA_NEARBY_NETWORTH_READ = "10/minute"
 
     # Preference Subscription Fabric (PCHP RFC-002).
     # FABRIC_READ is the third-party-facing, monetizable subscriber read path;
     # it must be firmly bounded per principal so no brand can drain an owner's
     # data or flood the receipt ledger (SC-5 / CWE-400). Owner grant writes are
     # conservative; owner reads (list/verify) are cheap and higher-frequency.
-    FABRIC_READ = "60/minute"  # noqa: S105 - subscriber read of granted fields
-    FABRIC_GRANT_WRITE = "20/minute"  # noqa: S105 - owner create/revoke a grant
-    FABRIC_OWNER_READ = "60/minute"  # noqa: S105 - owner list grants/receipts
+    FABRIC_READ = "60/minute"
+    FABRIC_GRANT_WRITE = "20/minute"
+    FABRIC_OWNER_READ = "60/minute"
     # Pairing-code lookup is the code-probe surface of the handshake; bound it
     # tightly (defense-in-depth on top of the CSPRNG code + 15-min TTL + the
     # sign-in requirement) so no authenticated caller can farm codes.
-    FABRIC_REQUEST_LOOKUP = "20/minute"  # noqa: S105 - owner lookup of a pairing code
-    PWM_WRITE = "30/minute"  # noqa: S105 - owner PUT/DELETE own PWM
-    PWM_READ = "60/minute"  # noqa: S105 - owner GET own PWM
+    FABRIC_REQUEST_LOOKUP = "20/minute"
+    PWM_WRITE = "30/minute"
+    PWM_READ = "60/minute"
 
     # Calendar, per signed-in person. Display reads (pages, meeting files, follow-ups) and
     # time checks are generous: one screen asks several things at once, and a meeting can
     # read a dozen details, so those are widest. Changes are tighter: each is a person
     # pressing a button. A client stuck in a loop is stopped before it spends that
     # person's Google quota.
-    CALENDAR_READ = "120/minute"  # noqa: S105
-    CALENDAR_CHECK = "120/minute"  # noqa: S105
-    CALENDAR_DETAIL_READ = "240/minute"  # noqa: S105
-    CALENDAR_BRIEF = "30/minute"  # noqa: S105
-    CALENDAR_WRITE = "30/minute"  # noqa: S105
+    CALENDAR_READ = "120/minute"
+    CALENDAR_CHECK = "120/minute"
+    CALENDAR_DETAIL_READ = "240/minute"
+    CALENDAR_BRIEF = "30/minute"
+    CALENDAR_WRITE = "30/minute"
 
     # Drive reads One makes in chat, per person and per chat. Reading a file and looking
     # one up both count, so no chat can spend the person's whole Google quota.
@@ -367,7 +367,7 @@ class RateLimits:
     DRIVE_CHAT_READ_ONE_CHAT = "20/minute"  # noqa: S105
 
     # Global fallback per IP
-    GLOBAL_PER_IP = "100/minute"  # noqa: S105
+    GLOBAL_PER_IP = "100/minute"
 
 
 @lru_cache(maxsize=32)

@@ -34,29 +34,29 @@ from typing import Any, Optional
 # A pod is a pod: assert pod-mode BEFORE importing app code that may read it.
 os.environ.setdefault("HUSSH_POD_MODE", "1")
 
-from fastapi import FastAPI, HTTPException, Request  # noqa: E402
-from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
-from fastapi.responses import JSONResponse  # noqa: E402
-from slowapi import _rate_limit_exceeded_handler  # noqa: E402
-from slowapi.errors import RateLimitExceeded  # noqa: E402
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
-from api.middlewares.agent_chat_drain import (  # noqa: E402
+from api.middlewares.agent_chat_drain import (
     POD_AGENT_CHAT_STREAM_PATHS,
     AgentChatDrainMiddleware,
 )
-from api.middlewares.chat_key import ChatKeyMiddleware, chat_key_error_handler  # noqa: E402
-from api.middlewares.observability import (  # noqa: E402
+from api.middlewares.chat_key import ChatKeyMiddleware, chat_key_error_handler
+from api.middlewares.observability import (
     configure_opentelemetry,
     observability_middleware,
 )
-from api.middlewares.pod_ingress import PodIngressPolicy  # noqa: E402
-from api.middlewares.pod_role_guard import PodRoleGuard  # noqa: E402
-from api.middlewares.rate_limit import limiter  # noqa: E402
-from api.middlewares.server_timing import CalendarServerTimingMiddleware  # noqa: E402
-from api.routes import health  # noqa: E402
-from api.routes.one.a2a import router as a2a_router  # noqa: E402
-from api.routes.one.a2a import well_known_router as a2a_well_known_router  # noqa: E402
-from api.routes.one.agent_prompt import router as agent_prompt_router  # noqa: E402
+from api.middlewares.pod_ingress import PodIngressPolicy
+from api.middlewares.pod_role_guard import PodRoleGuard
+from api.middlewares.rate_limit import limiter
+from api.middlewares.server_timing import CalendarServerTimingMiddleware
+from api.routes import health
+from api.routes.one.a2a import router as a2a_router
+from api.routes.one.a2a import well_known_router as a2a_well_known_router
+from api.routes.one.agent_prompt import router as agent_prompt_router
 from api.routes.one.pod_actions import router as pod_actions_router
 from api.routes.one.pod_agent_chat import router as pod_agent_chat_router
 from api.routes.one.pod_ai_selection import router as pod_ai_selection_router
@@ -84,39 +84,39 @@ from api.routes.one.pod_information_exchange import router as pod_information_ex
 from api.routes.one.pod_live_direct import router as pod_live_direct_router
 from api.routes.one.pod_mail_compose import router as pod_mail_compose_router
 from api.routes.one.pod_mail_followups import router as pod_mail_followups_router
-from api.routes.one.pod_maintenance import router as pod_maintenance_router  # noqa: E402
+from api.routes.one.pod_maintenance import router as pod_maintenance_router
 from api.routes.one.pod_maintenance import (
-    scheduled_router as pod_scheduled_maintenance_router,  # noqa: E402
+    scheduled_router as pod_scheduled_maintenance_router,
 )
-from api.routes.one.pod_memory import router as pod_memory_router  # noqa: E402
+from api.routes.one.pod_memory import router as pod_memory_router
 from api.routes.one.pod_memory_document import router as pod_memory_document_router
-from api.routes.one.pod_migration import router as pod_migration_router  # noqa: E402
+from api.routes.one.pod_migration import router as pod_migration_router
 from api.routes.one.pod_pkm_preparation import router as pod_pkm_preparation_router
 from api.routes.one.pod_plaid_vault import router as pod_plaid_vault_router
-from api.routes.one.pod_puppy_relay import router as pod_puppy_relay_router  # noqa: E402
+from api.routes.one.pod_puppy_relay import router as pod_puppy_relay_router
 from api.routes.one.pod_scheduled_tasks import router as pod_scheduled_tasks_router
-from api.routes.one.pod_session import router as pod_session_router  # noqa: E402
-from api.routes.one.pod_sync import router as pod_sync_router  # noqa: E402
+from api.routes.one.pod_session import router as pod_session_router
+from api.routes.one.pod_sync import router as pod_sync_router
 from api.routes.one.pod_todo_sources import router as pod_todo_sources_router
-from api.routes.one.pod_turn import router as pod_turn_router  # noqa: E402
-from db.connection import DatabaseUnavailableError  # noqa: E402
-from db.db_client import DatabaseExecutionError  # noqa: E402
-from hushh_mcp.runtime_providers.azure_openai import model_probe  # noqa: E402
-from hushh_mcp.runtime_settings import pod_heartbeat_interval_seconds, pod_mode  # noqa: E402
-from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS  # noqa: E402
-from hushh_mcp.services.pod_hub_client import (  # noqa: E402
+from api.routes.one.pod_turn import router as pod_turn_router
+from db.connection import DatabaseUnavailableError
+from db.db_client import DatabaseExecutionError
+from hushh_mcp.runtime_providers.azure_openai import model_probe
+from hushh_mcp.runtime_settings import pod_heartbeat_interval_seconds, pod_mode
+from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS
+from hushh_mcp.services.pod_hub_client import (
     PodHubClient,
     PodHubUnavailable,
     hub_base_url,
 )
 from hushh_mcp.services.pod_owner_receipts import receipts_stored, waiting_receipts
-from hushh_mcp.services.pod_platform import pod_revision_name  # noqa: E402
-from hushh_mcp.services.pod_self_registration import (  # noqa: E402
+from hushh_mcp.services.pod_platform import pod_revision_name
+from hushh_mcp.services.pod_self_registration import (
     pod_key_is_durable,
     pod_public_key_payload,
     pod_signing_public_payload,
 )
-from hushh_mcp.services.pod_session_authority import (  # noqa: E402
+from hushh_mcp.services.pod_session_authority import (
     PodSessionRefused,
     schedule_fenced_pod_retirement,
 )
@@ -139,7 +139,7 @@ from hushh_mcp.services.pod_session_authority import (  # noqa: E402
 # incidentally safe because `install_sensitive_log_filter` catches the HusshID shape.
 # Turning the pod's log stream on without the filter would convert silence into a
 # per-pod stream of raw owner identifiers -- trading one defect for a worse one.
-from mcp_modules.log_redaction import (  # noqa: E402,PLC0415
+from mcp_modules.log_redaction import (  # noqa: PLC0415
     install_sensitive_log_filter as _install_pod_log_redaction,
 )
 

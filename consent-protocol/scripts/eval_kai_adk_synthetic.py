@@ -190,10 +190,10 @@ async def measure(path, invoke_fn, requests, timeout_seconds):
 
 
 def source_metadata() -> dict:
-    revision = subprocess.run(  # noqa: S603 - constant read-only Git command
+    revision = subprocess.run(  # constant read-only Git command
         ["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True
     ).stdout.strip()
-    status = subprocess.run(  # noqa: S603 - constant read-only Git command
+    status = subprocess.run(  # constant read-only Git command
         ["git", "status", "--porcelain"], cwd=ROOT, check=True, capture_output=True, text=True
     ).stdout
     return {"git_sha": revision, "working_tree_dirty": bool(status.strip())}

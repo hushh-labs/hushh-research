@@ -67,7 +67,7 @@ NAMESPACES: dict[str, tuple[str, str, str]] = {
 def _secret_exists(name: str, project: str) -> bool:
     return (
         subprocess.run(  # noqa: S603 - fixed argv, no shell, operator-supplied project
-            ["gcloud", "secrets", "describe", name, f"--project={project}"],  # noqa: S607
+            ["gcloud", "secrets", "describe", name, f"--project={project}"],
             capture_output=True,
             check=False,
         ).returncode
@@ -141,8 +141,6 @@ def main() -> int:
     args.kid = args.kid or default_kid
 
     from cryptography.hazmat.primitives import serialization  # noqa: PLC0415
-
-    # noqa above: keep the heavyweight import out of --help.
     from cryptography.hazmat.primitives.asymmetric.ed25519 import (  # noqa: PLC0415
         Ed25519PrivateKey,
     )

@@ -17,7 +17,7 @@ import requests
 from hushh_mcp.services import pod_memory_bank as mb
 
 # A fake bearer for scripted HTTP; nothing here talks to a real API.
-_TOKEN = "t"  # noqa: S105
+_TOKEN = "t"
 
 
 @pytest.fixture(autouse=True)

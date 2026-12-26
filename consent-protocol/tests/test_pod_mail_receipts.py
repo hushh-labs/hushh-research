@@ -1,6 +1,6 @@
 """Selected mailbox receipt custody, admission and cancellation boundaries."""
 
-# ruff: noqa: S106 -- synthetic credentials only.
+# synthetic credentials only.
 from __future__ import annotations
 
 import asyncio

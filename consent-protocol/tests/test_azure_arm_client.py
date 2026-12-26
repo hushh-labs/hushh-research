@@ -7,7 +7,7 @@ import pytest
 from hushh_mcp.services.azure_arm_client import API_VERSIONS, ArmClient, ArmError
 
 _PATH = "/subscriptions/s/resourceGroups/g/providers/Microsoft.Storage/storageAccounts/a"
-_BEARER = "bearer-for-tests"  # noqa: S105 - no service exists to authenticate to
+_BEARER = "bearer-for-tests"  # no service exists to authenticate to
 
 
 class _Response:

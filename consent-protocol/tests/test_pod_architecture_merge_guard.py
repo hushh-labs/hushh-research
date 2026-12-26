@@ -93,7 +93,7 @@ def tree(tmp_path: Path) -> Path:
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(_REPO / rel, target)
-    subprocess.run(["git", "init", "-q"], cwd=root, check=True)  # noqa: S603, S607
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     return root
 
 

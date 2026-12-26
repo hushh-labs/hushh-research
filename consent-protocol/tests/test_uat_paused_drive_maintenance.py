@@ -230,7 +230,7 @@ def test_preserving_a_pause_is_opt_in_and_refused_once_the_workers_are_retired()
     )
     assert "preserve_paused_drive_worker=false" in refuse["run"]
     result = subprocess.run(  # noqa: S603 -- Fixed local shell step under test.
-        ["bash", "-eo", "pipefail", "-c", refuse["run"]],  # noqa: S607
+        ["bash", "-eo", "pipefail", "-c", refuse["run"]],
         capture_output=True,
         text=True,
         env={"PATH": "/usr/bin:/bin", "GITHUB_STEP_SUMMARY": "/dev/null"},

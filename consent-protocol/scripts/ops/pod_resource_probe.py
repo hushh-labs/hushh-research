@@ -54,7 +54,7 @@ def _rss_mb(pid: int) -> float:
     """Resident set of a process and its children, in MB."""
     total = 0
     try:
-        out = subprocess.run(  # noqa: S603
+        out = subprocess.run(
             ["ps", "-eo", "pid,ppid,rss"], capture_output=True, text=True, check=False
         ).stdout.splitlines()[1:]
     except Exception:  # noqa: BLE001
@@ -123,7 +123,7 @@ def measure_boot(port: int, root: Path, timeout: float) -> tuple[Optional[subpro
             if requests.get(f"{url}/health", timeout=3).status_code == 200:
                 cold_start = round(time.time() - started, 2)
                 break
-        except Exception:  # noqa: BLE001, S110 - still booting
+        except Exception:  # noqa: BLE001 - still booting
             pass
         time.sleep(0.25)
     return proc, {"coldStartSeconds": cold_start, "url": url}
@@ -150,8 +150,8 @@ def import_breakdown(top: int = 12) -> list[dict[str, Any]]:
     A pod serves five routes. Anything heavy here that those five routes do not
     need is directly purchasable cold-start and memory.
     """
-    env = _pod_env(0, Path("/tmp"))  # noqa: S108 - not written to, env only
-    proc = subprocess.run(  # noqa: S603
+    env = _pod_env(0, Path("/tmp"))  # not written to, env only
+    proc = subprocess.run(
         ["uv", "run", "python", "-X", "importtime", "-c", "import pod_server"],
         cwd=str(PKG_ROOT),
         env=env,

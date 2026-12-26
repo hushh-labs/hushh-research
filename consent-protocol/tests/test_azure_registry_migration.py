@@ -114,7 +114,7 @@ def _azure_row(pg, user: str, **overrides) -> None:
     }
     columns = ", ".join(row)
     pg.execute(
-        f"INSERT INTO personal_agent_registry ({columns}) VALUES ({', '.join(['%s'] * len(row))})",  # noqa: S608 - fixed column names
+        f"INSERT INTO personal_agent_registry ({columns}) VALUES ({', '.join(['%s'] * len(row))})",  # fixed column names
         tuple(row.values()),
     )
 

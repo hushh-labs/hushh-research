@@ -42,19 +42,19 @@ os.environ.setdefault("DB_PORT", "6543")
 os.environ.setdefault("DB_USER", "postgres")
 os.environ.setdefault("DB_NAME", "postgres")
 
-from api.middleware import require_firebase_auth, require_vault_owner_token  # noqa: E402
-from api.routes import consent  # noqa: E402
-from api.routes.one import information_requests  # noqa: E402
-from db.connection import get_pool  # noqa: E402
-from hushh_mcp.consent.export_envelope import (  # noqa: E402
+from api.middleware import require_firebase_auth, require_vault_owner_token
+from api.routes import consent
+from api.routes.one import information_requests
+from db.connection import get_pool
+from hushh_mcp.consent.export_envelope import (
     ConsentExportAadV2,
     connector_key_fingerprint,
 )
-from hushh_mcp.consent.export_projection import decrypt_scoped_export_package  # noqa: E402
-from hushh_mcp.services.information_request_service import (  # noqa: E402
+from hushh_mcp.consent.export_projection import decrypt_scoped_export_package
+from hushh_mcp.services.information_request_service import (
     InformationRequestService,
 )
-from tests.helpers.consent_export_crypto import (  # noqa: E402
+from tests.helpers.consent_export_crypto import (
     encrypt_export_for_connector,
     generate_connector_key,
 )

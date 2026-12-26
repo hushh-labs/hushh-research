@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import hushh_mcp.one_adk.agent_tree as agent_tree  # noqa: E402
+import hushh_mcp.one_adk.agent_tree as agent_tree
 
 # Backticked identifiers in an instruction that look like tool calls. Deliberately
 # narrow: snake_case only, so prose like `hussh:pkm_context` and file paths do not

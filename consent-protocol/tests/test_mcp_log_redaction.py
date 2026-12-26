@@ -22,8 +22,8 @@ def test_redact_mcp_arguments_hides_sensitive_tool_inputs() -> None:
     args = {
         "user_id": "owner@example.com",
         "user_identifier": "owner-alias@example.com",
-        "consent_token": "HCT:raw-consent-token.signature",  # noqa: S105
-        "developer_token": "dev-token-123",  # noqa: S105
+        "consent_token": "HCT:raw-consent-token.signature",
+        "developer_token": "dev-token-123",
         "connector_key_id": "connector-prod-key",
         "connector_public_key": "base64-public-key",
         "expected_scope": "attr.financial.*",
@@ -71,7 +71,7 @@ def test_redact_mcp_arguments_hides_sensitive_tool_inputs() -> None:
 @pytest.mark.asyncio
 async def test_call_tool_does_not_log_arguments_but_passes_raw_args(monkeypatch, caplog) -> None:
     raw_user_id = "owner@example.com"
-    raw_consent_token = "HCT:raw-consent-token.signature"  # noqa: S105
+    raw_consent_token = "HCT:raw-consent-token.signature"
     received_args = {}
 
     async def _handler(args: dict) -> tuple[list[TextContent], dict]:

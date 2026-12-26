@@ -69,7 +69,7 @@ os.environ.setdefault(
     hashlib.sha256(b"hussh-sim-control-plane-vault-key").hexdigest(),
 )
 
-from sim_consent import (  # noqa: E402
+from sim_consent import (
     ConsentLedger,
     domains_for,
     group_for_ui,
@@ -78,15 +78,15 @@ from sim_consent import (  # noqa: E402
     run_consent_round,
 )
 
-from hushh_mcp.services.pkm_sqlite_engine import (  # noqa: E402
+from hushh_mcp.services.pkm_sqlite_engine import (
     ERR_COMMIT_BINDING,
     SqlitePkmWriteEngine,
 )
-from hushh_mcp.services.pod_commit_log import (  # noqa: E402
+from hushh_mcp.services.pod_commit_log import (
     LocalObjectStore,
     PodCommitLog,
 )
-from hushh_mcp.services.pod_pkm_store import PodPkmStore  # noqa: E402
+from hushh_mcp.services.pod_pkm_store import PodPkmStore
 
 # The engine-invariant probes below drive their own reserved domain, NOT one from
 # the PKM catalogue. They keep a single `pod.revision` counter, while the dynamic
@@ -754,7 +754,7 @@ async def main() -> int:
                 try:
                     if session.get(f"{pod.url}/health", timeout=2).status_code == 200:
                         ready += 1
-                except Exception:  # noqa: BLE001, S110 - still booting
+                except Exception:  # noqa: BLE001 - still booting
                     pass
             if ready < len(pods):
                 await asyncio.sleep(5)
@@ -842,7 +842,7 @@ async def main() -> int:
             if pod.process is not None:
                 try:
                     pod.process.wait(timeout=15)
-                except Exception:  # noqa: BLE001, S110
+                except Exception:  # noqa: BLE001
                     pod.process.kill()
         print("simulation stopped", flush=True)
     return 0

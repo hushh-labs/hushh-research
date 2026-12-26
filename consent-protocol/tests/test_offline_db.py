@@ -128,7 +128,7 @@ def test_offline_pool_is_asyncpg_compatible(offline_env):
             row = await conn.fetchrow(
                 "SELECT token_id FROM consent_audit WHERE request_id = $1", "req_pool"
             )
-            assert row["token_id"] == "tok_pool"  # noqa: S105
+            assert row["token_id"] == "tok_pool"
             count = await conn.fetchval(
                 "SELECT count(*) FROM consent_audit WHERE user_id = $1", "u2"
             )

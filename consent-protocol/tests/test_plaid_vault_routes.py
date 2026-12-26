@@ -23,8 +23,8 @@ from hushh_mcp.integrations.plaid import PlaidApiError, PlaidRuntimeConfig
 from hushh_mcp.services import owner_placement_guard
 
 _BASE = "/api/kai/plaid/vault"
-_ACCESS_TOKEN = "access-sandbox-11111111-2222-3333-4444-555555555555"  # noqa: S105
-_PUBLIC_TOKEN = "public-sandbox-66666666-7777-8888-9999-000000000000"  # noqa: S105
+_ACCESS_TOKEN = "access-sandbox-11111111-2222-3333-4444-555555555555"
+_PUBLIC_TOKEN = "public-sandbox-66666666-7777-8888-9999-000000000000"
 _REDIRECT_URI = "https://one.hushh.ai/one/kai/plaid/oauth/return"
 
 
@@ -846,7 +846,7 @@ def test_remove_treats_invalid_access_token_in_matching_env_as_removed(authed_cl
 
 
 def test_remove_rejects_invalid_access_token_from_other_env(authed_client, monkeypatch):
-    other_env_token = "access-production-11111111-2222-3333-4444-555555555555"  # noqa: S105
+    other_env_token = "access-production-11111111-2222-3333-4444-555555555555"
     _use(
         monkeypatch,
         _FakePlaid({"/item/remove": [_plaid_error("INVALID_ACCESS_TOKEN", "INVALID_INPUT")]}),
@@ -862,7 +862,7 @@ def test_remove_rejects_invalid_access_token_from_other_env(authed_client, monke
 def test_remove_uses_effective_plaid_environment_over_config_on_fallback(
     authed_client, monkeypatch
 ):
-    prod_token = "access-production-11111111-2222-3333-4444-555555555555"  # noqa: S105
+    prod_token = "access-production-11111111-2222-3333-4444-555555555555"
     monkeypatch.setattr(
         plaid_vault,
         "_plaid_config",

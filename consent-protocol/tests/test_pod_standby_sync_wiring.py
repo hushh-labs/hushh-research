@@ -23,21 +23,21 @@ from fastapi.testclient import TestClient
 os.environ.setdefault("APP_SIGNING_KEY", "test_secret_key_for_ci_only_32chars_min")
 os.environ.setdefault("VAULT_DATA_KEY", "0" * 64)
 
-from api.middleware import require_firebase_auth  # noqa: E402
-from api.routes.one import router as one_router  # noqa: E402
-from api.routes.one import runtime_standby  # noqa: E402
-from hushh_mcp.services import (  # noqa: E402
+from api.middleware import require_firebase_auth
+from api.routes.one import router as one_router
+from api.routes.one import runtime_standby
+from hushh_mcp.services import (
     personal_agent_reconcile_worker as worker_module,
 )
-from hushh_mcp.services import pod_hub_client, pod_role, pod_standby_sync  # noqa: E402
-from hushh_mcp.services.pod_request_signing import (  # noqa: E402
+from hushh_mcp.services import pod_hub_client, pod_role, pod_standby_sync
+from hushh_mcp.services.pod_request_signing import (
     EPOCH_HEADER,
     parse_signature_headers,
     public_key_b64,
     verify_request_signature,
 )
-from hushh_mcp.services.pod_role import PRIMARY_AT_ZERO, PodRole, PodRoleUnreadable  # noqa: E402
-from hushh_mcp.services.pod_standby_sync_checks import outcome  # noqa: E402
+from hushh_mcp.services.pod_role import PRIMARY_AT_ZERO, PodRole, PodRoleUnreadable
+from hushh_mcp.services.pod_standby_sync_checks import outcome
 
 ROUTE = "/api/one/runtime/standby/sync"
 

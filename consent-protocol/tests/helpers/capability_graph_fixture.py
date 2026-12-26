@@ -89,7 +89,7 @@ class Repo:
 
     def git(self, *args: str) -> str:
         completed = subprocess.run(  # noqa: S603 - fixed git executable, test-owned arguments
-            ["git", *args],  # noqa: S607
+            ["git", *args],
             cwd=self.root,
             check=True,
             capture_output=True,

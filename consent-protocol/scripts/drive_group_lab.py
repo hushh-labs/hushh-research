@@ -19,11 +19,11 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.services.drive_groups.contract import (  # noqa: E402
+from hushh_mcp.services.drive_groups.contract import (
     EMBEDDING_DIMENSIONS,
     FileEvidence,
 )
-from hushh_mcp.services.embedding_client_leaf import MODEL_REVISION, EmbeddingClient  # noqa: E402
+from hushh_mcp.services.embedding_client_leaf import MODEL_REVISION, EmbeddingClient
 
 DEFAULT_FIXTURES = (
     Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "drive_groups" / "synthetic.jsonl"

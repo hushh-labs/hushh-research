@@ -24,12 +24,12 @@ from fastapi import HTTPException
 os.environ.setdefault("APP_SIGNING_KEY", "test_secret_key_for_ci_only_32chars_min")
 os.environ.setdefault("VAULT_DATA_KEY", "0" * 64)
 
-from api.routes.one import pod_migration  # noqa: E402
-from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog  # noqa: E402
-from hushh_mcp.services.pod_connector_keypair_service import (  # noqa: E402
+from api.routes.one import pod_migration
+from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+from hushh_mcp.services.pod_connector_keypair_service import (
     generate_pod_keypair,
 )
-from hushh_mcp.services.pod_migration_bundle import head_sha_of, seal_bundle  # noqa: E402
+from hushh_mcp.services.pod_migration_bundle import head_sha_of, seal_bundle
 
 
 @pytest.fixture

@@ -298,13 +298,13 @@ def test_approve_consent_does_not_reuse_broken_developer_token(monkeypatch):
             }
 
         async def find_covering_active_token(self, *_args, **_kwargs):
-            return {  # noqa: S106
+            return {
                 "token_id": "broken_old_token",
                 "scope": "attr.financial.analytics.quality_metrics",
             }
 
         async def get_consent_export_metadata(self, token_id: str):
-            assert token_id == "broken_old_token"  # noqa: S105
+            assert token_id == "broken_old_token"
             return None
 
         async def store_consent_export(self, **_kwargs):
@@ -337,7 +337,7 @@ def test_approve_consent_does_not_reuse_broken_developer_token(monkeypatch):
     )
 
     assert response.status_code == 200
-    assert response.json()["consent_token"] == "fresh_strict_token"  # noqa: S105
+    assert response.json()["consent_token"] == "fresh_strict_token"
     assert issued, "Expected broken strict export state to force a fresh token issuance"
 
 
@@ -363,13 +363,13 @@ def test_approve_consent_reused_developer_token_records_current_request(monkeypa
 
         async def find_covering_active_token(self, *_args, **_kwargs):
             return {
-                "token_id": "existing_one_kyc_token",  # noqa: S106
+                "token_id": "existing_one_kyc_token",
                 "scope": "attr.identity.*",
                 "expires_at": 123456789,
             }
 
         async def get_consent_export_metadata(self, token_id: str):
-            assert token_id == "existing_one_kyc_token"  # noqa: S105
+            assert token_id == "existing_one_kyc_token"
             return {
                 "scope": "attr.identity.*",
                 "refresh_status": "current",
@@ -395,7 +395,7 @@ def test_approve_consent_reused_developer_token_records_current_request(monkeypa
     )
 
     assert response.status_code == 200
-    assert response.json()["consent_token"] == "existing_one_kyc_token"  # noqa: S105
+    assert response.json()["consent_token"] == "existing_one_kyc_token"
     assert events[0]["action"] == "CONSENT_GRANTED"
     assert events[0]["request_id"] == "req_one_kyc_reuse"
     assert events[0]["metadata"]["reused_consent_token"] is True
@@ -549,7 +549,7 @@ def test_retired_ria_attr_scope_cannot_reuse_a_legacy_consent_token(monkeypatch)
 
         async def find_covering_active_token(self, *_args, **_kwargs):
             return {
-                "token_id": "existing_ria_token",  # noqa: S106
+                "token_id": "existing_ria_token",
                 "scope": "attr.financial.*",
                 "expires_at": 123456789,
             }

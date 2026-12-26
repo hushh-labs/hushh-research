@@ -469,7 +469,7 @@ def test_pool_instance_claims_isolated_per_cell() -> None:
             identity_principal_id="11111111-1111-4000-8000-000000000001",
             blob_url=f"https://{cell.storage_account}.blob.core.windows.net/pod-slot01",
             key_vault_key=f"https://{cell.key_vault_name}.vault.azure.net/keys/pod-log-key-slot01",
-            signing_secret_url=f"https://{cell.key_vault_name}.vault.azure.net/secrets/pod-signing-key-slot01",  # noqa: S106
+            signing_secret_url=f"https://{cell.key_vault_name}.vault.azure.net/secrets/pod-signing-key-slot01",
         )
 
     reg = UmbrellaCellRegistry({"environment": "dev", "cells": []})

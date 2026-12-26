@@ -48,7 +48,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1].parent))
 
-from hushh_mcp.services.gcp_run_client import load_operator_credentials  # noqa: E402
+from hushh_mcp.services.gcp_run_client import load_operator_credentials
 
 # The block whose total absence made the whole journey unreachable. Each is
 # separately revocable; any one missing breaks a different step.

@@ -25,7 +25,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from api.routes.one import pod_turn as pt  # noqa: E402
+from api.routes.one import pod_turn as pt
 
 OWNER = "user-1"
 PROJECTION = "Owner prefers concise answers and lives in Seattle."

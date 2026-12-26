@@ -330,7 +330,7 @@ def test_erasing_an_account_removes_its_holds_cursors_and_index_and_nobody_elses
         )
     db.execute_raw("DELETE FROM actor_profiles WHERE user_id = :u", {"u": OWNER})
     for table in ("calendar_holds", "calendar_sync_cursors", "calendar_event_index"):
-        left = {row["user_id"] for row in db.rows(f"SELECT DISTINCT user_id FROM {table}")}  # noqa: S608
+        left = {row["user_id"] for row in db.rows(f"SELECT DISTINCT user_id FROM {table}")}
         assert left == {OTHER}, table
 
 

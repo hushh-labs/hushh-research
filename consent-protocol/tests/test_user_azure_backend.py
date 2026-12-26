@@ -41,7 +41,7 @@ from tests.azure_arm_fake import POD_PRINCIPAL, FakeArm
 
 _HUSHH_ID = "ha1_abcdefghijklmnopqrstuvwxyz234567"
 _TENANT = "11111111-1111-1111-1111-111111111111"
-_PERSON_TOKEN = "person-token-for-tests"  # noqa: S105 - no service exists to authenticate to
+_PERSON_TOKEN = "person-token-for-tests"  # no service exists to authenticate to
 _SUB = "22222222-2222-2222-2222-222222222222"
 _SOURCE = "us-central1-docker.pkg.dev/hushh-pda-dev/one-pod/consent-protocol-pod"
 _OLD = "sha256:" + "b" * 64

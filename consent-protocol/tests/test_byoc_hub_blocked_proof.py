@@ -19,7 +19,7 @@ Dropping the owner-session gate on either path turns those tests red.
 
 from __future__ import annotations
 
-# ruff: noqa: S106 -- token-shaped strings below name test fixtures, not credentials.
+# token-shaped strings below name test fixtures, not credentials.
 from types import SimpleNamespace
 
 import pytest
