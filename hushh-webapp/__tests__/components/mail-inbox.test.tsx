@@ -716,6 +716,16 @@ describe("Inbox pages", () => {
       return answer(box, input, signal);
     });
     show();
+  it("puts the two parts of the first page in one order", async () => {
+    const [first, second, third] = rowsOf("work", 3) as [MailInboxRow, MailInboxRow, MailInboxRow];
+    mail.page.mockImplementation(async (_box, { cursor }) => (cursor
+      ? { items: [second], next_cursor: null, total: null } : { items: [first, third], next_cursor: "rest", total: 3 }));
+    show();
+    await waitFor(() => expect(subjects()).toEqual(["work subject 1", "work subject 2", "work subject 3"]));
+    // What a row's marks mean is said to a mouse as well.
+    for (const title of ["Unread", "Has attachment", "4 messages"]) expect(screen.getByTitle(title)).toBeInTheDocument();
+  });
+
     await screen.findByText("1 to 50 of 120");
     fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
     expect(await screen.findByText("Couldn’t load the next page.")).toBeVisible();
