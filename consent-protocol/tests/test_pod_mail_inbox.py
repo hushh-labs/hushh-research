@@ -900,6 +900,8 @@ def test_read_only_mail_uses_only_selected_cached_grant(gmail, client, monkeypat
         result = client.post(path, headers=SESSION, json=counts)
         assert result.status_code == 200, result.text
         assert result.json()["counts"]["drafts"] == 2
+        # The menu and the Inbox say the same unread number.
+        assert result.json()["counts"]["inbox"] == _page(client).json()["unread"] == gmail.unread
         gmail.broken["GET", "/profile"] = 401
         assert client.post(path, headers=SESSION, json=body).status_code != 200
     _connect(_login(generation=2))

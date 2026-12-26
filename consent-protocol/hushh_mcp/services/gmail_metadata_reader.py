@@ -803,55 +803,29 @@ class GmailMetadataReader:
         return await self._session(body, reads_bodies=effective_bodies > 0)
 
     async def folder_counts(self, *, inbox_after: int) -> dict[str, int | None]:
-        """Unread Inbox messages within Mail history, and conversations with a draft.
+        """Unread conversations in the whole Inbox, and conversations with a draft.
 
-        Drafts are counted as their list shows them: one row for each conversation. Mail itself
-        is never read.
+        Both are counted as their lists show them, one row for each conversation, so the unread
+        number is the one ``conversation_page`` gives. Mail itself is never read. ``inbox_after``
+        narrows nothing: it is given back because apps show no unread number without it.
         """
         if type(inbox_after) is not int or inbox_after <= 0:
             raise GmailMetadataError("invalid_argument")
 
-        async def unread(client: httpx.AsyncClient, token: str) -> int | None:
-            params: dict[str, Any] = {
-                "labelIds": ["INBOX", "UNREAD"],
-                "q": f"after:{inbox_after}",
-                "maxResults": 500,
-                "includeSpamTrash": "false",
-                "fields": "messages(id),nextPageToken",
-            }
-            ids: set[str] = set()
-            pages: set[str] = set()
-            for _ in range(4):
-                page = await self._get(client, token, "/messages", params, recheck=bool(pages))
-                entries = page.get("messages", [])
-                if not isinstance(entries, list) or len(entries) > params["maxResults"]:
-                    return None
-                for entry in entries:
-                    mid = entry.get("id") if isinstance(entry, dict) else None
-                    if not isinstance(mid, str) or not _ID.fullmatch(mid):
-                        return None
-                    ids.add(mid)
-                if "nextPageToken" not in page:
-                    return len(ids)
-                cursor = page["nextPageToken"]
-                if not isinstance(cursor, str) or not cursor or cursor in pages:
-                    return None
-                pages.add(cursor)
-                params["pageToken"] = cursor
-            # A capped listing is not a total. Gmail's resultSizeEstimate is not exact.
-            return None
-
         async def body(client: httpx.AsyncClient, token: str) -> dict[str, int | None]:
-            inbox, drafts = await asyncio.gather(
-                unread(client, token),
-                self._get(
-                    client, token, "/labels/DRAFT", {"fields": "threadsTotal"}, recheck=False
-                ),
+            async def count(label: str, field: str) -> int | None:
+                counted = await self._get(
+                    client, token, f"/labels/{label}", {"fields": field}, recheck=False
+                )
+                value = counted.get(field)
+                return value if type(value) is int and value >= 0 else None
+
+            unread, drafts = await asyncio.gather(
+                count("INBOX", "threadsUnread"), count("DRAFT", "threadsTotal")
             )
-            total = drafts.get("threadsTotal")
-            if type(total) is not int or total < 0:
+            if drafts is None:
                 raise GmailMetadataError("retryable")
-            return {"inbox": inbox, "drafts": total, "inbox_after": inbox_after}
+            return {"inbox": unread, "drafts": drafts, "inbox_after": inbox_after}
 
         return await self._session(body, reads_bodies=False)
 
