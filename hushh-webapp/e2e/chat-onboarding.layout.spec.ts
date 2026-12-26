@@ -165,6 +165,105 @@ test("names stack on a phone, and a typed name can be saved, renamed and reset",
   expect(errors).toEqual([]);
 });
 
+async function assertSuggestionGroups(
+  page: Page,
+  viewportWidth: number,
+  bubble: { x: number },
+) {
+  // Starters occupy three equal desktop tracks and one phone track, borderless,
+  // left-aligned and focusable.
+  {
+    const prompts = page.getByTestId("agent-prompt-suggestions").getByRole("button");
+    await expect(prompts).toHaveCount(3);
+    const geometries = await prompts.evaluateAll((nodes) => nodes.map((node) => {
+      const box = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      return { x: box.x, y: box.y, width: box.width, right: box.right, height: box.height,
+        textAlign: style.textAlign, border: style.borderTopWidth, fill: style.backgroundColor };
+    }));
+    for (const geometry of geometries) {
+      if (viewportWidth < 640) expect(Math.abs(geometry.x - bubble.x)).toBeLessThanOrEqual(6);
+      expect(geometry.right).toBeLessThanOrEqual(viewportWidth);
+      expect(geometry.height).toBeGreaterThanOrEqual(43.99);
+      expect(geometry.textAlign).toBe("left");
+      expect(geometry.border).toBe("0px");
+      expect(geometry.fill).toBe("rgba(0, 0, 0, 0)");
+      expect(Math.abs(geometry.width - geometries[0].width)).toBeLessThanOrEqual(1);
+      if (viewportWidth >= 640) expect(Math.abs(geometry.height - geometries[0].height)).toBeLessThanOrEqual(1);
+    }
+    expect(Math.abs(geometries[0].x - bubble.x)).toBeLessThanOrEqual(6);
+    if (viewportWidth < 640) {
+      for (let index = 1; index < geometries.length; index++)
+        expect(geometries[index].y - geometries[index - 1].y - geometries[index - 1].height).toBeCloseTo(0, 1);
+    }
+    if (viewportWidth >= 640) {
+      expect(geometries.every((geometry) => geometry.y === geometries[0].y)).toBe(true);
+      const firstGap = geometries[1].x - geometries[0].right;
+      expect(Math.abs(firstGap - (geometries[2].x - geometries[1].right))).toBeLessThanOrEqual(1);
+      // Compact starters use the production grid's sm:gap-3 (12px).
+      expect(firstGap).toBe(12);
+    }
+    await prompts.first().focus();
+    await expect(prompts.first()).toBeFocused();
+    expect(await prompts.first().evaluate((node) => getComputedStyle(node).boxShadow)).not.toBe("none");
+  }
+
+  // Follow-ups render inside the Muse "Suggested actions" inset card aligned to
+  // the assistant column, with 10px padding, 1px dashed borders, and concentric
+  // 8px inner button radius (R_inner = max(6px, 18px - 10px)).
+  {
+    const card = page.getByTestId("agent-follow-up-suggestions");
+    await expect(card.getByText("Suggested actions", { exact: true })).toBeVisible();
+    const cardGeometry = await card.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      return {
+        x: box.x,
+        right: box.right,
+        paddingLeft: style.paddingLeft,
+        outerRadius: style.borderBottomRightRadius,
+      };
+    });
+    expect(Math.abs(cardGeometry.x - bubble.x)).toBeLessThanOrEqual(6);
+    expect(cardGeometry.right).toBeLessThanOrEqual(viewportWidth);
+    expect(cardGeometry.paddingLeft).toBe("10px");
+    expect(cardGeometry.outerRadius).toBe("18px");
+
+    const prompts = card.getByRole("button");
+    await expect(prompts).toHaveCount(2);
+    const geometries = await prompts.evaluateAll((nodes) => nodes.map((node) => {
+      const box = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      return {
+        x: box.x,
+        right: box.right,
+        height: box.height,
+        textAlign: style.textAlign,
+        borderWidth: style.borderTopWidth,
+        borderStyle: style.borderTopStyle,
+        radius: style.borderTopLeftRadius,
+        fill: style.backgroundColor,
+      };
+    }));
+    for (const geometry of geometries) {
+      expect(Math.abs(geometry.x - cardGeometry.x - 10)).toBeLessThanOrEqual(1);
+      expect(geometry.right).toBeLessThanOrEqual(viewportWidth);
+      expect(geometry.height).toBeGreaterThanOrEqual(44);
+      expect(geometry.textAlign).toBe("left");
+      expect(geometry.borderWidth).toBe("1px");
+      expect(geometry.borderStyle).toBe("dashed");
+      expect(geometry.radius).toBe("8px");
+      expect(geometry.fill).toBe("rgba(0, 0, 0, 0)");
+    }
+    if (viewportWidth < 600) {
+      expect((await prompts.last().boundingBox())!.height).toBeGreaterThan(44);
+    }
+    await prompts.first().focus();
+    await expect(prompts.first()).toBeFocused();
+    expect(await prompts.first().evaluate((node) => getComputedStyle(node).boxShadow)).not.toBe("none");
+  }
+}
+
 async function assertContract(page: Page, viewportWidth: number) {
   // No sideways page scroll: the chip rail wraps inside the column.
   const overflow = await page.evaluate(
@@ -204,50 +303,7 @@ async function assertContract(page: Page, viewportWidth: number) {
   const firstChip = (await chips.first().boundingBox())!;
   expect(Math.abs(firstChip.x - bubble.x)).toBeLessThanOrEqual(6);
 
-  // Starters occupy three equal desktop tracks and one phone track. Follow-ups
-  // remain quiet text rows. Both are borderless, left-aligned and focusable.
-  for (const testId of ["agent-prompt-suggestions", "agent-follow-up-suggestions"]) {
-    const prompts = page.getByTestId(testId).getByRole("button");
-    const isStarter = testId === "agent-prompt-suggestions";
-    await expect(prompts).toHaveCount(isStarter ? 3 : 2);
-    const geometries = await prompts.evaluateAll((nodes) => nodes.map((node) => {
-      const box = node.getBoundingClientRect();
-      const style = getComputedStyle(node);
-      return { x: box.x, y: box.y, width: box.width, right: box.right, height: box.height,
-        textAlign: style.textAlign, border: style.borderTopWidth, fill: style.backgroundColor };
-    }));
-    for (const geometry of geometries) {
-      if (!isStarter || viewportWidth < 640) expect(Math.abs(geometry.x - bubble.x)).toBeLessThanOrEqual(6);
-      expect(geometry.right).toBeLessThanOrEqual(viewportWidth);
-      expect(geometry.height).toBeGreaterThanOrEqual(44);
-      expect(geometry.textAlign).toBe("left");
-      expect(geometry.border).toBe("0px");
-      expect(geometry.fill).toBe("rgba(0, 0, 0, 0)");
-    }
-    if (isStarter) {
-      for (const geometry of geometries) {
-        expect(Math.abs(geometry.width - geometries[0].width)).toBeLessThanOrEqual(1);
-        if (viewportWidth >= 640) expect(Math.abs(geometry.height - geometries[0].height)).toBeLessThanOrEqual(1);
-      }
-      expect(Math.abs(geometries[0].x - bubble.x)).toBeLessThanOrEqual(6);
-      if (viewportWidth < 640) {
-        for (let index = 1; index < geometries.length; index++)
-          expect(geometries[index].y - geometries[index - 1].y - geometries[index - 1].height).toBeCloseTo(0, 1);
-      }
-      if (viewportWidth >= 640) {
-        expect(geometries.every((geometry) => geometry.y === geometries[0].y)).toBe(true);
-        const firstGap = geometries[1].x - geometries[0].right;
-        expect(Math.abs(firstGap - (geometries[2].x - geometries[1].right))).toBeLessThanOrEqual(1);
-        // Compact starters use the production grid's sm:gap-3 (12px).
-        expect(firstGap).toBe(12);
-      }
-    } else if (viewportWidth < 600) {
-      expect((await prompts.last().boundingBox())!.height).toBeGreaterThan(44);
-    }
-    await prompts.first().focus();
-    await expect(prompts.first()).toBeFocused();
-    expect(await prompts.first().evaluate((node) => getComputedStyle(node).boxShadow)).not.toBe("none");
-  }
+  await assertSuggestionGroups(page, viewportWidth, bubble);
 
   // The tip's dismiss control keeps a full tap target.
   const dismiss = (await page.getByRole("button", { name: "Dismiss tip" }).boundingBox())!;
@@ -327,6 +383,16 @@ async function ownBubbleSelection(page: Page) {
 }
 
 for (const theme of ["light", "dark"] as const) {
+  test(`starters and follow-up inset card keep column alignment and concentric geometry (${theme})`, async ({ page }) => {
+    for (const width of [320, 390, 640, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const errors = await mount(page, theme);
+      const bubble = (await page.locator('[data-message-role="assistant"]').first().boundingBox())!;
+      await assertSuggestionGroups(page, width, bubble);
+      expect(errors).toEqual([]);
+    }
+  });
+
   test.describe(`phone (${theme})`, () => {
     test.use({ viewport: { width: 390, height: 844 } });
 

@@ -15,6 +15,19 @@ export const RUNTIME_CREDENTIAL_MODE_REF = "fixture:credential_mode";
 
 const userId = "synthetic-owner";
 const vaultKey = "ab".repeat(32);
+export const app = {};
+export const auth = { currentUser: null, settings: {} };
+export const getRecaptchaVerifier = () => {
+  throw new Error("No authentication mutation in this fixture");
+};
+export const prepareRecaptchaVerifier = async () => {
+  throw new Error("No authentication mutation in this fixture");
+};
+export const resetRecaptcha = () => {};
+export const AuthService = {
+  getIdToken: async () => "synthetic-id-token",
+  getCurrentUser: () => ({ uid: userId }),
+};
 export const useAuth = () => ({ user: { uid: userId }, userId });
 export const useVault = () => ({ isVaultUnlocked: true, vaultKey, vaultOwnerToken: "synthetic-owner-token" });
 export function useNativeNavigationOverlayRef<T extends HTMLElement>(ref?: Ref<T>) { return ref; }
