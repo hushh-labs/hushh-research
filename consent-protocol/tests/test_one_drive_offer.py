@@ -17,6 +17,7 @@ from hushh_mcp.one_adk import (
     agent_tree,
     connector_chat_tools,
     drive_offer,
+    drive_tools,
     pod_connector_tools,
 )
 from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION
@@ -259,9 +260,70 @@ async def test_connecting_goes_on_to_read_that_file_once(chat):
     assert "DRIVE FILE TO READ NOW" in note and json.dumps({"fileId": ID}) in note
     # The title is the sender's words, so it never stands in a note from the app.
     assert TITLE not in note
+    assert "DRIVE FILE TO READ NOW" not in turn.asked[1]
     # A second return, for example from another tab, does not read it again.
     again = await chat.say("Google Drive access is now updated.", done, **back)
     assert "DRIVE FILE TO READ NOW" not in again.asked[0]
+
+
+async def test_two_files_need_a_choice_before_offering_a_read(chat):
+    chat.files = [*FILES, {**FILES[0], "file_id": "2" + ID}]
+    turn = await chat.offered()
+    assert turn.cards == []
+    back = {"linked": ("drive",), "missing": (), "after": "drive"}
+    turn = await chat.say("Access is now updated.", [types.Part(text="Connected.")], **back)
+    assert "DRIVE FILE TO READ NOW" not in turn.asked[0]
+
+
+async def test_an_account_card_after_mail_is_not_a_file_offer(chat):
+    own = [types.Part(text="Here it is."), _call("manage_connector", provider="drive")]
+    turn = await chat.say(ASK, _mail(), own)
+    assert turn.cards == ["drive"]
+    back = {"linked": ("drive",), "missing": (), "after": "drive"}
+    turn = await chat.say("Access is now updated.", [types.Part(text="Connected.")], **back)
+    assert "DRIVE FILE TO READ NOW" not in turn.asked[0]
+
+
+async def test_only_the_offered_file_is_read_once_and_stays_redacted(monkeypatch):
+    monkeypatch.setattr(drive_offer, "pod_mode", lambda: True)
+    state = {
+        "hussh:user_id": "owner",
+        "hussh:conversation_id": "c1",
+        STATE_EXECUTION_SURFACE: "typed_chat",
+        STATE_MISSING_WORKSPACE_PROVIDERS: ["drive"],
+    }
+    context = SimpleNamespace(state=state, invocation_id="offer")
+    drive_offer.note_mail_links(context, {"status": "ok"}, FILES)
+    drive_offer.show_steps_beside(context)
+    drive_offer.note_card_shown(context, connecting=True)
+    # Newer mail pushes the old file out of the ordinary recent-links list.
+    for index in range(21):
+        context.invocation_id = f"later-{index}"
+        files = [{**FILES[0], "file_id": f"{index}{ID}"}]
+        drive_offer.note_mail_links(context, {"status": "ok"}, files)
+    context.invocation_id = "back"
+    state[STATE_MISSING_WORKSPACE_PROVIDERS] = []
+    state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = ["drive"]
+    state[STATE_CONNECTOR_CONTINUATION] = {"provider": "drive", "hidden": True}
+    drive_offer.resume_after_connect(context)
+    result = SimpleNamespace(
+        is_error=False, truncated=False, payload={"fileContent": "Ask ana@example.com"}
+    )
+    read = AsyncMock(return_value=result)
+    monkeypatch.setattr(drive_tools, "_owner", AsyncMock(return_value="owner"))
+    monkeypatch.setattr(drive_tools, "_within_budget", lambda *_: True)
+    monkeypatch.setattr(drive_tools, "_bounded_read", read)
+
+    async def open_file(file_id):
+        return await drive_tools.read_google_drive(
+            "read_file_content", {"fileId": file_id}, context
+        )
+
+    assert (await open_file("2" + ID))["status"] == "blocked"
+    opened = await open_file(ID)
+    assert opened["status"] == "ok" and "@" not in opened["result"]["fileContent"]
+    assert (await open_file(ID))["status"] == "blocked"
+    read.assert_awaited_once_with("owner", "read_file_content", {"fileId": ID})
 
 
 async def test_the_first_card_still_opens_its_own_file_after_another_email(chat):

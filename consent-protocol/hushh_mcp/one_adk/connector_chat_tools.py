@@ -468,7 +468,7 @@ async def manage_connector(
             and payload.get("status") in _CARD_ASKS_THE_OWNER
         ):
             if normalized_provider == "drive":
-                note_card_shown(tool_context)
+                note_card_shown(tool_context, connecting=normalized_op == "connect")
             if ends_turn_on_connect_card(tool_context):
                 # The card carries the button, and One has already said what it is for.
                 tool_context.actions.skip_summarization = True
