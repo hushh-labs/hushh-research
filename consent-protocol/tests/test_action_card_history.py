@@ -394,3 +394,26 @@ def test_a_settled_card_never_leaves_an_empty_reply_behind() -> None:
         _answer("t2", "Ok."),
     ]
     assert [row["content"] for row in _project(replaced)] == ["connect", "leave it", "Ok."]
+
+
+def test_a_drive_offer_under_an_email_answer_survives_a_reload_and_keeps_no_link() -> None:
+    """The card comes back with its id; the file the email linked to is not in the chat."""
+    file_id = "1NotesLaunchSyncAbCdEfGhIjKlMnOpQr"
+    files = [{"title": "Launch notes", "kind": "document", "file_id": file_id}]
+    structured = {"connector": "mail", "status": "ok"}
+    mail = _tool(
+        "one",
+        "ask_email_agent",
+        {"status": "ok", "structured": structured, "drive_links_detected": files},
+        "adk-mail",
+    )
+    card = _tool(
+        "one", "manage_connector", {"status": "connect_required", "provider": "drive"}, "adk-d"
+    )
+    saved = _saved([_user("one", "what did they say"), mail, card, _answer("one", "Notes are in.")])
+    [row] = [row for row in _opened(_saved(saved)) if row["role"] == "assistant"]
+    assert _card_ids(row) == _card_ids(_live(card)) and len(_card_ids(row)) == 1
+    assert "Connect Google Drive" in json.dumps(row)
+    # Neither the saved chat nor the live stream carries the link or its title.
+    for kept in (*(event.model_dump_json() for event in saved), json.dumps(_live(mail))):
+        assert file_id not in kept and "Launch notes" not in kept

@@ -130,6 +130,8 @@ def test_the_help_guide_travels_only_when_it_is_asked_for() -> None:
     assert "Never list features" in everyday
     # The full list is one tap away, and only there.
     assert "12 Dashboard areas" in everything
+    # A list of what One can do offers a missing account as a choice and opens no card.
+    assert "next steps line" in everything and "Never the connect line" in everything
     assert not any("12 Dashboard areas" in text for name, text in skills.items() if text != guide)
     sent = _instruction("typed_chat")
     assert "read_my_day." in sent and "load skill 'how-to-help'" in sent

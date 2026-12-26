@@ -154,6 +154,12 @@ from hushh_mcp.one_adk.consent_redaction import (
     track_consent_access,
 )
 from hushh_mcp.one_adk.day_brief import read_my_day
+from hushh_mcp.one_adk.drive_offer import (
+    note_direct_mail_read,
+    note_mail_links,
+    resume_after_connect,
+    resume_before_model,
+)
 from hushh_mcp.one_adk.drive_write_tools import (
     comment_on_drive_file,
     copy_drive_file,
@@ -1635,6 +1641,8 @@ async def _specialist_turn(
         payload["mail_cards"] = result.mail_cards
     if getattr(result, "reading_is_all", False):
         payload["reading_is_all"] = True
+    if getattr(result, "drive_links", None):
+        payload["drive_links"] = result.drive_links
     if not result.is_complete:
         # Proactive next step: an incomplete turn means the specialist is
         # waiting on the user; tell One to relay exactly that.
@@ -2164,16 +2172,25 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
 
     invocation = getattr(tool_context, "_invocation_context", None)
     handoff = _ANSWER.get()
+    files = result.pop("drive_links", None) or []
+    # Only the person's own full request counts: if One passed on a part of it, One still has
+    # the rest to do.
+    mail_only = bool(result.pop("reading_is_all", False)) and _same_words(
+        request, getattr(invocation, "user_content", None)
+    )
+    # A linked file leaves One something to say, so the specialist's words are not the last.
+    more_to_say = handoff is None and note_mail_links(
+        tool_context, result, files, mail_only=mail_only
+    )
     if (
-        result.pop("reading_is_all", False)
+        mail_only
+        and not more_to_say
         and handoff is None
         and invocation is not None
         and result.get("is_complete")
         and _sole_search(invocation, "ask_email_agent")
-        and _same_words(request, invocation.user_content)
     ):
-        # A private pod has no managed handoff below. Only the person's own full
-        # request counts: if One passed on a part of it, One still has the rest to do.
+        # A private pod has no managed handoff below.
         tool_context.state[STATE_MAIL_ANSWER_FINAL] = invocation.invocation_id
     if (
         handoff is not None
@@ -3074,6 +3091,8 @@ def _after_one_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any
     from hushh_mcp.one_adk.chat_task_state import record_chat_task_facts
 
     record_chat_task_facts(tool, tool_context, tool_response)
+    if getattr(tool, "name", None) in {"gmail_search_mail", "gmail_read_thread"}:
+        note_direct_mail_read(tool_context, tool_response)
     return after_external_read_tool(tool, args, tool_context, tool_response)
 
 
@@ -3258,6 +3277,7 @@ def build_one_text_agent(
             settle_pod_workspace_providers,
             track_current_consent,
             record_hidden_continuation_turn,
+            resume_after_connect,
             # A typed "cancel it" ends the prepared card before One answers.
             withdraw_rejected_review,
         ],
@@ -3283,6 +3303,7 @@ def build_one_text_agent(
             close_unfinished_turns_before_model,
             timed_one_before_model,
             inject_dynamic_turn_context_before_model,
+            resume_before_model,
             club_queued_input,
             chat_memory_before_model,
         ],

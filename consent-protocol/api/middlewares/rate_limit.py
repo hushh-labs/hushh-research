@@ -361,6 +361,11 @@ class RateLimits:
     CALENDAR_BRIEF = "30/minute"  # noqa: S105
     CALENDAR_WRITE = "30/minute"  # noqa: S105
 
+    # Drive reads One makes in chat, per person and per chat. Reading a file and looking
+    # one up both count, so no chat can spend the person's whole Google quota.
+    DRIVE_CHAT_READ = "60/minute"  # noqa: S105
+    DRIVE_CHAT_READ_ONE_CHAT = "20/minute"  # noqa: S105
+
     # Global fallback per IP
     GLOBAL_PER_IP = "100/minute"  # noqa: S105
 
