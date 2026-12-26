@@ -466,7 +466,7 @@ export function renderA2uiInputPrimitive(
               ctx.triggerAction,
               action.id ?? `${action.intent}-${index}`,
               {
-                uniformSize: resolveStockButtonSize(action.density ?? "compact"),
+                uniformSize: resolveStockButtonSize(action.density),
                 fullWidth: false,
                 pendingIntent: ctx.pendingIntent,
                 hostControls: ctx.hostControls,
