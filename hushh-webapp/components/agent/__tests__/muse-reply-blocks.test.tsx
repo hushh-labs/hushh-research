@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
@@ -16,6 +17,7 @@ vi.mock("@/components/agent/chat-markdown-link", async (importOriginal) => {
 
 import { splitAssistantReplyBlocks } from "@/lib/agent/muse-reply-blocks";
 import { AgentBubble } from "@/components/agent/workspace/agent-bubble";
+import { MuseReplyBlocks } from "@/components/agent/workspace/muse-reply-blocks";
 import { AgentFollowUpSuggestions } from "@/components/agent/agent-follow-up-suggestions";
 
 describe("splitAssistantReplyBlocks", () => {
@@ -102,7 +104,7 @@ describe("AgentBubble Muse reply interactions", () => {
     expect(screen.getByRole("button", { name: "Like" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Dislike" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Regenerate" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete reply" })).toBeInTheDocument();
 
     // Outside click closes menu
     fireEvent.pointerDown(document.body);
@@ -130,7 +132,7 @@ describe("AgentBubble Muse reply interactions", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
 
     fireEvent.click(firstMenuBtn);
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete reply" }));
     expect(onDelete).toHaveBeenCalledWith("muse-1");
 
     // Reopen and Escape closes menu
@@ -138,6 +140,34 @@ describe("AgentBubble Muse reply interactions", () => {
     expect(screen.getByRole("group", { name: "Actions for section 1" })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("group", { name: "Actions for section 1" })).toBeNull();
+  });
+
+  it.each([
+    ["a numbered list with blank lines", "1. One\n\n2. Two\n\n3. Three"],
+    ["a list item with a second paragraph", "1. One\n\n    More about one\n\n2. Two"],
+    ["a heading, its lead-in and the list", "## Today\n\nThree things:\n\n- a\n- b"],
+    ["a long code fence holding a short one", "````\n```\n\na\n```\n````"],
+    ["a reply that defines its links at the end", "See [the plan][p].\n\nThen act.\n\n[p]: https://example.com"],
+  ])("keeps %s in one block, unchanged", (_name, text) => {
+    expect(splitAssistantReplyBlocks(text).map((block) => block.markdown)).toEqual([text]);
+  });
+
+  it("writes a reply in the same blocks it settles into", () => {
+    const text = "First point.\n\nSecond point.";
+    const shown = () => [...document.querySelectorAll("[data-one-muse-block]")].map((node) => node.textContent);
+    const { rerender } = render(<MuseReplyBlocks text={text} messageId="m" isStreaming showCursor showBlockMenus={false} />);
+    const writing = shown();
+    expect(writing).toHaveLength(2);
+    expect(document.querySelectorAll('[data-agent-streaming-cursor="true"]')).toHaveLength(1);
+    rerender(<MuseReplyBlocks text={text} messageId="m" isStreaming={false} showCursor={false} showBlockMenus={false} />);
+    expect(shown()).toEqual(writing);
+  });
+
+  it("keeps a visible row of actions for touch and screen readers", () => {
+    const css = readFileSync("app/globals.css", "utf8");
+    const rule = css.indexOf('[data-muse-block-actions="true"]');
+    expect(css.lastIndexOf("@media (hover: hover) and (pointer: fine) and (min-width: 640px)", rule)).toBeGreaterThan(css.lastIndexOf("\n}\n", rule));
+    expect(css).not.toMatch(/data-message-status\][^{]*data-agent-response-actions="inline"\][^{]*\{\s*display: none/);
   });
 
   it("renders streaming replies with the Muse bubble surface and streaming cursor", () => {

@@ -49,7 +49,7 @@ export function AgentFollowUpSuggestions({
   disabled = false,
   busy = false,
   disabledReason,
-  presentation = "inset",
+  presentation = "plain",
   onSelect,
 }: {
   suggestions: readonly (string | NextAction)[];
