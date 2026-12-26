@@ -2876,6 +2876,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     <div className={styles.inboxLaneSwitcher}>
       <SegmentedTabs
         variant="compact"
+        className="h-9"
         value={lane}
         onValueChange={(next) => chooseLane(next as "people" | "circles")}
         ariaLabel="Message lanes"

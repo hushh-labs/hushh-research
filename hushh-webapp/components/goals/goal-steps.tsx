@@ -20,8 +20,10 @@ export function goalProgress(goal: Goal, tasks: ReadonlyMap<string, TodoItem>): 
   return `${goal.taskIds.filter(id => tasks.get(id)?.status === "done").length} of ${goal.taskIds.length} steps done`;
 }
 
-export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, onRename, onAdd, onRemoveUnavailable }: {
+export function GoalSteps({ goal, tasks, saving, showSummary = true, endedFocus, onConfirmEnded, onToggle, onRename, onAdd, onRemoveUnavailable }: {
   goal: Goal; tasks: ReadonlyMap<string, TodoItem>; saving: boolean; showSummary?: boolean;
+  /** Open steps whose booked calendar time has ended. Each one asks; none completes by itself. */
+  endedFocus?: ReadonlySet<string>; onConfirmEnded?: (task: TodoItem) => Promise<boolean>;
   onToggle: (task: TodoItem) => Promise<boolean>;
   onRename: (task: TodoItem, title: string) => Promise<boolean>;
   onAdd: (title: string) => Promise<boolean>;
@@ -58,7 +60,8 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
               const task = tasks.get(id);
               const done = task?.status === "done";
               return (
-                <li key={id} className="flex min-h-[52px] items-center gap-2 px-3 py-1.5 sm:px-4">
+                <li key={id} className="px-3 py-1.5 sm:px-4">
+                  <div className="flex min-h-10 items-center gap-2">
                   {task ? (
                     <>
                       <ShellActionSurface
@@ -129,6 +132,14 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
                       <Button variant="none" disabled={saving} onClick={() => void onRemoveUnavailable(id)}>Remove step</Button>
                     </>
                   )}
+                  </div>
+                  {task && !done && goal.status === "active" && editing !== id && onConfirmEnded && endedFocus?.has(id) ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-1 pl-12">
+                      <HelperText as="p">The time you booked has ended. Is this done?</HelperText>
+                      <ActionButton type="button" variant="secondary" size="compact" disabled={saving}
+                        aria-label={`Mark ${task.title} done`} onClick={() => void onConfirmEnded(task)}>Mark done</ActionButton>
+                    </div>
+                  ) : null}
                 </li>
               );
             })}

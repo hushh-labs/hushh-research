@@ -18,19 +18,20 @@ const session = { userId: "owner", vaultKey: "key", vaultOwnerToken: "token" };
 const saved = () => showMemorySaved({ getSession: () => session, previousMarkdown: before, markdown: after });
 const shown = async () => {
   await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled());
-  return mocks.toast.mock.calls[0] as unknown as [string, { description?: string; action: { onClick: () => void }; cancel: { onClick: () => void } }];
+  return mocks.toast.mock.calls[0] as unknown as [string, { position: string; description?: string; action: { onClick: () => void }; cancel: { onClick: () => void } }];
 };
 
 beforeEach(() => { vi.clearAllMocks(); mocks.replace.mockResolvedValue({ success: true }); });
 
 describe("a saved memory", () => {
-  it("says what changed in the single-block title and undoes it in one tap", async () => {
+  it("keeps private facts out of the saved notification and undoes in one tap", async () => {
     saved();
     const [title, options] = await shown();
-    expect(title).toBe("Saved to memory: Lives in Austin; Plays chess; Removes: Lives in Pune");
+    expect(title).toBe("Saved to Wiki");
+    expect(options.position).toBe("bottom-center");
     expect(options.description).toBeUndefined();
     options.action.onClick();
-    await vi.waitFor(() => expect(mocks.toast.success).toHaveBeenCalled());
+    await vi.waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith(expect.any(String), { id: "memory-saved", position: "bottom-center" }));
     expect(mocks.replace).toHaveBeenCalledWith(expect.objectContaining({ markdown: before, expectedMarkdown: after, revisionReason: "undo" }));
   });
 
@@ -38,7 +39,7 @@ describe("a saved memory", () => {
     mocks.replace.mockResolvedValue({ success: false, conflict: true });
     saved();
     (await shown())[1].action.onClick();
-    await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringContaining("History"), expect.anything()));
+    await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringContaining("History"), { id: "memory-saved", position: "bottom-center" }));
   });
 
   it("writes nothing once the vault has locked", async () => {
@@ -57,6 +58,7 @@ it("asks in a single title block with the changed facts and passes the answer on
   const [title, options] = await shown();
   expect(title).toBe("Save to memory? Lives in Austin; Plays chess; Removes: Lives in Pune");
   expect(options.description).toBeUndefined();
+  expect(options.position).toBe("bottom-center");
   options.cancel.onClick();
   expect(answer).toHaveBeenCalledWith(false);
   dismiss();
@@ -74,8 +76,8 @@ it("keeps many facts or a long fact inside the two-line toast title ceiling", as
   const longFact = "- Works best in the morning and keeps Friday afternoons completely free for quiet reading";
   const clipped = memoryToastTitle("saved", before, before.replace("- Lives in Pune", `- Lives in Pune\n${longFact}`));
   expect(clipped.length).toBeLessThanOrEqual(72);
-  expect(clipped).toMatch(/^Saved to memory: Works best in the morning .+\.\.\.$/);
-  expect(memoryToastTitle("saved", before, before)).toBe("Saved memory wording update");
+  expect(clipped).toBe("Saved to Wiki");
+  expect(memoryToastTitle("saved", before, before)).toBe("Saved to Wiki");
 });
 
 it("keeps a long change short", () => {

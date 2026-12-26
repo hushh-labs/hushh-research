@@ -205,6 +205,7 @@ class _Segment:
         self._wiki_lib: Any = None
         # The app's sealed memory.md copy; when there is one it is the only memory.
         self._document: Any = None
+        self._review_model: Any = None
 
     async def check(self):
         await self.lease.check()
@@ -252,6 +253,8 @@ class _Segment:
         single_memory = self._document is not None
         memory = None if single_memory else resolve_pod_memory_service()
         wiki_lib = None if single_memory else optional_pod_wiki_library()
+        if single_memory and self._document.background_review_allowed:
+            self._review_model = model
         self._memory = memory
         self._wiki_lib = wiki_lib
 
@@ -476,7 +479,21 @@ class _Segment:
         outputs = native_task_outputs(session)
         if outputs:
             result = next(iter(outputs.values()))["output"]
-            return "completed" if result["outcome"] == "completed" else "failed"
+            if result["outcome"] != "completed":
+                return "failed"
+            if self._review_model is not None and not checkpoint.pending:
+                from hushh_mcp.one_adk.scheduled_memory_review import review_scheduled_result
+
+                await review_scheduled_result(
+                    model=self._review_model,
+                    log=self.lease.journal.log,
+                    hushh_id=self.owner.hushh_id,
+                    owner_user_id=self.owner.owner,
+                    check=self.check,
+                    goal=self.lease.claimed["terms"]["goal"],
+                    summary=result["summary"],
+                )
+            return "completed"
         if checkpoint.pending:
             await self.storage.park()
             return "needs_review"

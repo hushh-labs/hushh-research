@@ -93,7 +93,7 @@ export function useChatMemory(input: {
       if (mounted.current && latest.current.userId === userId && latest.current.vaultKey === vaultKey) return;
       const left = waiting.current;
       waiting.current = null;
-      if (left) void instance.registerSnapshot(left).catch(() => undefined);
+      if (left) void instance.registerSnapshot({ ...left, turnComplete: true }).catch(() => undefined);
     };
   }, [userId, vaultKey, vaultEpoch, hasToken]);
   const runtime = useMemo(() => ({
@@ -115,7 +115,6 @@ export function useChatMemory(input: {
       await runtimeRef.current?.waitForCommit?.();
     },
     awaitSettled: async (maxWaitMs = 12_000) => {
-      await registration.current;
       return (await runtimeRef.current?.awaitSettled?.(maxWaitMs)) ?? true;
     },
     withdrawConversation: async (targetConversationId: string) => {
@@ -186,7 +185,7 @@ export function useChatMemory(input: {
     const left = waiting.current;
     if (left && left.conversationId !== conversationId) {
       waiting.current = null;
-      void instance.registerSnapshot(left).catch(() => undefined);
+      void instance.registerSnapshot({ ...left, turnComplete: true }).catch(() => undefined);
     }
     if (!messages.length) {
       if (left?.conversationId === conversationId) waiting.current = null;
@@ -205,10 +204,11 @@ export function useChatMemory(input: {
       waiting.current = held.length ? { conversationId, messages: held } : null;
       const stable = identified.filter(message => !message.waits).map(({ waits: _waits, ...message }) => message);
       if (!stable.length) return null;
-      await instance.registerSnapshot({ conversationId, messages: stable });
+      await instance.registerSnapshot({ conversationId, messages: stable, turnComplete: true });
       return cancelled ? null : stable;
     });
     registration.current = registered.then(() => undefined, () => undefined);
+    instance.trackRegistration?.(registered);
     const explicitCommit = registered.then(stable => {
       if (!stable || cancelled) return false;
       const lastUser = stable.findLast(message => message.role === "user");

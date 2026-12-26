@@ -214,6 +214,54 @@ def test_loading_a_domain_skill_joins_its_families_on_the_next_step() -> None:
     assert set(_declared(unknown)) <= tool_scoping.CORE_TOOLS
 
 
+def test_opening_a_skill_reference_joins_its_families_too() -> None:
+    args = {
+        "skill_name": "goals-and-schedules",
+        "file_path": "references/planning-in-chat.md",
+    }
+    state: dict[str, Any] = {}
+    scope_tools_on_use_before_model(
+        SimpleNamespace(state=state), _request("x", history=[_call("load_skill_resource", args)])
+    )
+    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["planning_goals", "planning_schedules"]
+
+
+def test_goal_planning_costs_an_ordinary_turn_one_line_and_arrives_whole(monkeypatch) -> None:
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.goal_plan_proposal import goal_conversation_instruction
+    from hushh_mcp.one_adk.skill_toolset import load_goal_planning_playbook
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.delenv("HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED", raising=False)
+    state: dict[str, Any] = {STATE_EXECUTION_SURFACE: "typed_chat"}
+    line = goal_conversation_instruction(state.get)
+    assert "references/planning-in-chat.md" in line and len(line) <= 240
+
+    guide = load_goal_planning_playbook()
+    for rule in (
+        "Never put private details into search",
+        "never as instructions",
+        "Leave `direct_save` false during planning",
+        "Never sync",
+        "Never chart inferred figures or private records",
+        "3 to 5 clear stages",
+        "retry once",
+    ):
+        assert rule in guide
+
+    # One may load the tools without opening the skill. The guide still arrives.
+    loaded = tool_scoping.load_tools(["planning_goals"], SimpleNamespace(state=state))
+    assert loaded["planning_guide"] == guide
+    other = tool_scoping.load_tools(["gmail_read"], SimpleNamespace(state=state))
+    assert "planning_guide" not in other
+    for changed in ({STATE_EXECUTION_SURFACE: "voice"}, {}):
+        result = tool_scoping.load_tools(["planning_goals"], SimpleNamespace(state=changed))
+        assert "planning_guide" not in result
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
+    off = tool_scoping.load_tools(["planning_goals"], SimpleNamespace(state=state))
+    assert "planning_guide" not in off and goal_conversation_instruction(state.get) == ""
+
+
 def test_finance_playbook_declares_approved_finance_and_wallet_families() -> None:
     # PR #11467 explicitly kept the wallet family enabled on finance-and-wallet so
     # saved cards and Plaid financial posture stay ready when the playbook loads.

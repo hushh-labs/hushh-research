@@ -60,7 +60,7 @@ def test_resume_failure_keeps_wrapped_private_details_out_of_worker_logs(caplog)
 
 
 @pytest.mark.parametrize("environment", ["dev", "production"])
-async def test_worker_failure_stays_failed_and_only_dev_logs_a_safe_site(
+async def test_worker_failure_stays_failed_and_logs_a_safe_site_everywhere(
     monkeypatch, caplog, environment
 ):
     from unittest.mock import AsyncMock
@@ -82,15 +82,59 @@ async def test_worker_failure_stays_failed_and_only_dev_logs_a_safe_site(
         await route.task_worker(wake, Response(), authorization="synthetic")
     failed.assert_awaited_once()
     records = [r for r in caplog.records if r.name == route.logger.name]
-    if environment == "production":
-        assert not records
-        return
     [record] = records
     SensitiveLogFilter().filter(record)
     assert record.exc_info is None
     message, line = record.getMessage().rsplit("=", 1)
     assert message == "pod.schedule_worker_failed kind=TimeoutError site=tasks_route line"
     assert int(line) > 0
+
+
+@pytest.mark.parametrize(
+    ("state", "logged"), [("completed", "completed"), ("owner words", "other")]
+)
+async def test_worker_logs_each_run_with_a_fixed_label_only(monkeypatch, caplog, state, logged):
+    import logging
+    from unittest.mock import AsyncMock
+
+    from fastapi import Response
+
+    from api.routes.one import pod_scheduled_tasks as route
+    from hushh_mcp.services import scheduler_identity
+    from hushh_mcp.services.pod_files import jobs
+
+    monkeypatch.setattr(jobs, "worker_origin", lambda: "https://worker.example.test")
+    monkeypatch.setattr(scheduler_identity, "verify_scheduler_request", lambda **_: None)
+    run = AsyncMock(return_value={"state": state, "summary": "private result"})
+    monkeypatch.setattr(route, "active_scheduled_tasks", lambda: SimpleNamespace(run=run))
+    wake = route.Wake(schedule_id="schedule_" + "a" * 32, revision=1, occurrence_id="b" * 32)
+    with caplog.at_level(logging.INFO, logger=route.logger.name):
+        await route.task_worker(wake, Response(), authorization="synthetic")
+    messages = [r.getMessage() for r in caplog.records if r.name == route.logger.name]
+    assert messages == [f"pod.schedule_run state={logged} notice=False"]
+
+
+@pytest.mark.parametrize("environment", ["dev", "uat", "production"])
+async def test_new_and_resumed_schedules_respect_lockdown_in_every_environment(
+    monkeypatch, environment
+):
+    from unittest.mock import AsyncMock
+
+    from fastapi import Response
+
+    from api.routes.one import pod_scheduled_tasks as route
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
+    runtime = SimpleNamespace(create=AsyncMock(return_value={}), control=AsyncMock(return_value={}))
+    claims = {"subject_id": "browser", "version": 1}
+    monkeypatch.setattr(route, "owner", lambda *_, **__: (runtime, claims, AsyncMock()))
+    await route.create_task(schedule_request(), Response(), authorization="synthetic")
+    resume = route.Control(
+        schedule_id="schedule_" + "a" * 32, revision=1, operation="resume", confirmed=True
+    )
+    await route.control_task(resume, Response(), authorization="synthetic")
+    assert runtime.create.await_args.kwargs["require_background_access"] is True
+    assert runtime.control.await_args.kwargs["require_background_access"] is True
 
 
 def test_sandbox_delivery_names_only_the_signed_owners_occurrence(monkeypatch):

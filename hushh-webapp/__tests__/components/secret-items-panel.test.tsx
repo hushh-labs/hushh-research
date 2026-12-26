@@ -79,6 +79,7 @@ describe("SecretItemsPanel", () => {
       onEdit: vi.fn(),
       onUpdate: vi.fn(),
       testId: "vault-keys-governance-group",
+      emptyLabel: "No keys, IDs, or notes yet",
     };
   }
 

@@ -427,6 +427,19 @@ def _reviewable_draft_tool(tool: Any, context: Any, args: dict[str, Any] | None 
             and goal_conversation_enabled(context.state.get)
             and context.state.get(STATE_RECEIPT_HANDBACK) != context.invocation_id
         )
+    if name == "review_saved_goal_workspace":
+        # A read can show that a saved step is finished. This only opens the owner's
+        # review card: after outside text, runs_when_asked() never runs it unasked.
+        from hushh_mcp.one_adk.goal_plan_proposal import (
+            goal_conversation_enabled,
+            review_saved_goal_workspace,
+        )
+
+        return (
+            tool.func is review_saved_goal_workspace
+            and goal_conversation_enabled(context.state.get)
+            and context.state.get(STATE_RECEIPT_HANDBACK) != context.invocation_id
+        )
     if name in {
         "open_calendar_invitation",
         "propose_calendar_event",

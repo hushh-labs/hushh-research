@@ -49,9 +49,15 @@ import {
   vaultCategoryForSecretKind,
   type VaultItemGovernance,
 } from "@/lib/pkm/vault-governance";
+import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
 
 export type SecretsSectionTab = OneVaultTab;
+
+/** Vault filters and menus stay small beside a mouse and reach 44px on phones and touch screens. */
+const vaultTouchTarget = "max-md:min-h-11 [@media(pointer:coarse)]:min-h-11";
+const vaultTouchMenu =
+  "max-md:[&_[data-slot=dropdown-menu-item]]:min-h-11 [@media(pointer:coarse)]:[&_[data-slot=dropdown-menu-item]]:min-h-11";
 
 const filterLabels = { all: "All", logins: "Logins", cards: "Cards", keys: "Keys & IDs" };
 
@@ -449,7 +455,7 @@ function SecretsListBody({
             Add
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" className={vaultTouchMenu}>
           <DropdownMenuItem
             data-voice-control-id="website-login-add"
             aria-label="Add website login"
@@ -477,6 +483,15 @@ function SecretsListBody({
     </div>
   );
 
+  // "None yet" is only true once the saved list has loaded.
+  const keysEmptyLabel = model.failed
+    ? "Keys, IDs, and notes are not available right now"
+    : model.loading
+      ? "Loading keys, IDs, and notes…"
+      : trimmedQuery
+        ? "No matching keys, IDs, or notes"
+        : "No keys, IDs, or notes yet";
+
   const keysSection = (
     <div className="space-y-4">
       {model.failed ? (
@@ -497,6 +512,7 @@ function SecretsListBody({
           onEdit: openEditSecret,
           onUpdate: updateItemGovernance,
           testId: "vault-keys-governance-group",
+          emptyLabel: keysEmptyLabel,
         }}
         items={nonLoginItems}
         revealed={model.revealed}
@@ -544,7 +560,7 @@ function SecretsListBody({
                 key={value}
                 type="button"
                 size="compact"
-                className="rounded-full px-3"
+                className={cn("rounded-full px-3", vaultTouchTarget)}
                 variant={section === value ? "secondary" : "ghost"}
                 aria-pressed={section === value}
                 onClick={() => handleTabChange(value)}

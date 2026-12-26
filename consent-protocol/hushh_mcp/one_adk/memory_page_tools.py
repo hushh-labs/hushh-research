@@ -22,6 +22,7 @@ from typing import Any
 
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.memory_telemetry import measure_memory_operation
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.state_keys import STATE_USER_ID
 from hushh_mcp.one_adk.wiki_recall_tools import (
@@ -62,6 +63,43 @@ def memory_page_id(slug: str) -> str:
 
 def memory_claim_id(statement: str) -> str:
     return f"wcl_{_short_hash(f'memory_claim|{_fact_key(statement)}')}"
+
+
+def accepts_pending_page(markdown: str) -> bool:
+    """A page the owner took over is never a destination for automation."""
+    for line in markdown.splitlines():
+        if marker := _MARKER_RE.match(line):
+            slug, *fields = (part.strip().lower() for part in marker.group(1).split("|"))
+            if slug == "pod-updates":
+                folders = [f.partition(":")[2].strip() for f in fields if f.startswith("folder:")]
+                return folders == ["notes"] and not any(
+                    f == "owner" or f.startswith("owner:") for f in fields
+                )
+    return True
+
+
+def with_pending_facts(markdown: str, facts: Iterable[str]) -> str:
+    """Project reviewed additions without replacing an existing owner page."""
+    if not accepts_pending_page(markdown):
+        return markdown
+    seen = {
+        memory_claim_id(match.group(1))
+        for line in markdown.splitlines()
+        if (match := _BULLET_RE.match(line))
+    }
+    bullets = "".join(f"- {fact}\n" for fact in facts if memory_claim_id(fact) not in seen)
+    if not bullets:
+        return markdown
+    offset = 0
+    on_updates = False
+    for line in markdown.splitlines(keepends=True):
+        if marker := _MARKER_RE.match(line):
+            if on_updates:
+                return markdown[:offset] + bullets + "\n" + markdown[offset:]
+            on_updates = marker.group(1).split("|", 1)[0].strip().lower() == "pod-updates"
+        offset += len(line)
+    heading = "" if on_updates else "<!-- PAGE: pod-updates | folder: notes -->\n# Pod updates\n"
+    return markdown + "\n\n" + heading + bullets
 
 
 def _page(meta: list[str], lines: list[str]) -> dict[str, Any]:
@@ -271,6 +309,7 @@ def _without_forgotten(supplied: str, stored: str, forgotten: Callable[[str], bo
     )
 
 
+@measure_memory_operation("wiki_recall")
 async def _look_up(name: str, args: dict[str, Any], tool_context: ToolContext) -> dict[str, Any]:
     from hushh_mcp.services.pod_memory_document import (
         get_cached_deletion_fence,
@@ -281,7 +320,8 @@ async def _look_up(name: str, args: dict[str, Any], tool_context: ToolContext) -
     owner = str(tool_context.state.get(STATE_USER_ID) or "").strip()
     if not owner:
         return _envelope("unavailable", code="vault_required")
-    supplied = _supplied_memory(tool_context)
+    scheduled = tool_context.state.get("temp:one_execution_surface") == "scheduled_task"
+    supplied = "" if scheduled else _supplied_memory(tool_context)
     hushh_id = (os.getenv("HUSSH_ID") or "").strip()
     try:
         # Read again on each call, so a fact forgotten during the conversation is gone from it.
@@ -290,6 +330,7 @@ async def _look_up(name: str, args: dict[str, Any], tool_context: ToolContext) -
             await asyncio.to_thread(_resolve_log),
             hushh_id=hushh_id,
             owner_user_id=owner,
+            background=scheduled,
         )
     except Exception as exc:  # noqa: BLE001 - the conversation continues without the lookup
         logger.warning("memory_pages.unavailable kind=%s", type(exc).__name__)
@@ -305,6 +346,8 @@ async def _look_up(name: str, args: dict[str, Any], tool_context: ToolContext) -
         fence = get_cached_deletion_fence(owner_user_id=owner, hushh_id=hushh_id)
         if fence is not None and not fence.unreadable:
             text = await asyncio.to_thread(_without_forgotten, supplied, stored, fence.matches_text)
+    if supplied and document and document.pending_facts:
+        text = with_pending_facts(text, document.pending_facts)
     known = (document.uploads, document.first_saved) if document else ()
     return await execute_pod_wiki_tool(MemoryDocumentPages(text, *known), name, args)
 
