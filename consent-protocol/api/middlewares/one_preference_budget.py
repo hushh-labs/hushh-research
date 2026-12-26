@@ -1,7 +1,17 @@
 """A per-owner write budget shared by workers, pods and retries."""
 
 from fastapi import HTTPException
-from sqlalchemy import case, column, literal, literal_column, or_, select, table, update
+from sqlalchemy import (
+    ColumnElement,
+    case,
+    column,
+    literal,
+    literal_column,
+    or_,
+    select,
+    table,
+    update,
+)
 from starlette.concurrency import run_in_threadpool
 
 from db.db_client import get_db
@@ -15,7 +25,7 @@ def _spend(owner: str) -> bool:
     # The row lock serializes concurrent writers. Database time keeps the
     # window identical across hosts. Never fall back to a process counter.
     with get_db().engine.begin() as connection:
-        minute = literal_column(
+        minute: ColumnElement[int] = literal_column(
             "CAST(strftime('%s','now') AS INTEGER) / 60"
             if connection.dialect.name == "sqlite"
             else "floor(extract(epoch from statement_timestamp()) / 60)"
