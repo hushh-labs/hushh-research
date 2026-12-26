@@ -487,8 +487,8 @@ def stage_traffic(route):
     return {
         route.EDGE: edge,
         route.API: api,
-        "api-rollback": revision("api-rollback", HUSHH_HUB_BASE_URL=HUB),
-        "api-old-stage": revision("api-old-stage", HUSHH_HUB_BASE_URL=STAGE),
+        "api-rollback": revision("api-rollback", HUSSH_HUB_BASE_URL=HUB),
+        "api-old-stage": revision("api-old-stage", HUSSH_HUB_BASE_URL=STAGE),
     }
 
 

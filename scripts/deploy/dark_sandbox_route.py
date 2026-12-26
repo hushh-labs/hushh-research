@@ -212,7 +212,7 @@ def superseded_stage_tags(
             continue
         spec = describe("revisions", name)["spec"]["containers"][0]
         hubs = [
-            v.get("value") for v in spec["env"] if v["name"] == "HUSHH_HUB_BASE_URL"
+            v.get("value") for v in spec["env"] if v["name"] == "HUSSH_HUB_BASE_URL"
         ]
         if hubs == [stage_hub]:
             old_apis.extend(tags)
