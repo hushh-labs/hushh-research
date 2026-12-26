@@ -469,7 +469,8 @@ type ConversationRow = { id: string; pressing: boolean; node: ReactNode };
 
 /** Rows that keep their place while mail is still being checked, then "Show all N". */
 function useConversationRows(rows: readonly ConversationRow[], limit: number, heading: RefObject<HTMLElement | null>, filling: { reserve: boolean; loading: boolean; away: boolean; grows?: boolean }) {
-  const [expanded, setExpanded] = useState(false);
+  // A list with a tab of its own opens whole, so its count and its rows agree.
+  const [expanded, setExpanded] = useState(filling.grows ?? false);
   const pressing = rows.filter((row) => row.pressing).map(({ id }) => id);
   // Those get a place first, so none is left behind "Show all" for one that can wait. The order stays as given.
   const given = rows.map(({ id }) => id);
@@ -565,10 +566,13 @@ function AttentionSection({ rows, reserve, loading, away, covered, failure: brie
 const NOTHING_WAITS = "Nothing is waiting on someone else.";
 
 /** What someone else has to do next, then what is done. */
-function FollowupsSection({ rows, reserve, loading, away, covered, heading, followups }: ConversationSectionProps) {
+function FollowupsSection({ rows, reserve, loading, away, covered, heading, followups, brief }: ConversationSectionProps) {
   // What the owner moves or tracks here shows at once, so this list always has room for a full one.
   const { shown, reserved, tools } = useConversationRows(rows, OVERVIEW_FOLLOWUPS_LIMIT, heading, { reserve, loading, away, grows: true });
   const ready = !followups || followups.ready;
+  const { windowDays = 0, historySince, mixedWindows } = brief.data?.coverage ?? {};
+  // One number of days is only true when every mailbox was read that far back.
+  const nothing = <>{NOTHING_WAITS}{windowDays > 0 && !historySince && !mixedWindows ? <span>{` One checked the last ${windowDays} days of mail.`}</span> : null}</>;
   return (
     <section className={`${styles.section} ${styles.needs} ${styles.waits}`} aria-labelledby="brief-followups-title" data-testid="mail-followups">
       <div className={`${styles.head} ${board.board} ${board.head}`}>
@@ -586,9 +590,9 @@ function FollowupsSection({ rows, reserve, loading, away, covered, heading, foll
           </div>
           {rows.length ? (
             <ConversationRows shown={shown} limit={OVERVIEW_FOLLOWUPS_LIMIT} reserved={reserved} testId="followups-list" left={loading ? "Still looking" : covered ? "Nothing else is waiting." : null} />
-          ) : <p className={styles.state} data-reserved="true" role="status">{covered ? NOTHING_WAITS : "Still looking"}</p>}
+          ) : <p className={styles.state} data-reserved="true" role="status">{covered ? nothing : "Still looking"}</p>}
         </section>
-      ) : covered && ready ? <p className={styles.state} role="status">{NOTHING_WAITS}</p> : null}
+      ) : ready ? <p className={styles.state} role="status">{covered ? nothing : "Some mail has not been checked yet, so follow-ups may be missing."}</p> : null}
       {followups?.done}
       {followups?.note}
     </section>

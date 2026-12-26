@@ -215,7 +215,7 @@ describe("Needs your attention", () => {
     expect(screen.getAllByTestId("attention-card")).toHaveLength(6);
   });
 
-  it("opens the chosen card’s email and reveals the fifth private suggestion in place", () => {
+  it("opens the chosen card’s email and has every follow-up on screen from the start", () => {
     const onWhy = vi.fn();
     const onDraft = vi.fn();
     const items = ["a", "b", "c", "d", "e"].map(name => attention(name));
@@ -225,7 +225,6 @@ describe("Needs your attention", () => {
     fireEvent.click(within(screen.getByTestId("attention-detail")).getByRole("button", { name: "View conversation" }));
     expect(onWhy).toHaveBeenCalledWith({title: "Task b", evidence: items[1]!.evidence, openFirst: true});
     expect(onDraft).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", {name: "Show all 5"}));
     fireEvent.click(within(screen.getAllByTestId("attention-card")[4]!).getByTestId("attention-action"));
     expect(onDraft).toHaveBeenCalledWith({key: "att_e", sourceId: sid("e"), draft: null});
   });
@@ -239,6 +238,20 @@ describe("Needs your attention", () => {
     expect(screen.queryByTestId("attention-detail")).toBeNull();
     fireEvent.click(screen.getByTestId("attention-open"));
     expect(screen.getByTestId("attention-detail")).toBeVisible();
+  });
+
+  it("says how far back it looked when nothing waits, and that some may be missing when it did not finish", () => {
+    const empty = briefOf([]);
+    const at = (coverage: Partial<MailBrief["coverage"]>) =>
+      <MailBriefSections {...props({ view: "followups", brief: part({ ...empty, coverage: { ...empty.coverage, windowDays: 30, mayBePartial: false, ...coverage } }) })} />;
+    const { rerender } = render(at({}));
+    const section = screen.getByTestId("mail-followups");
+    expect(section).toHaveTextContent("Nothing is waiting on someone else. One checked the last 30 days of mail.");
+    rerender(at({ mixedWindows: true }));
+    expect(section).not.toHaveTextContent("days of mail");
+    rerender(at({ mayBePartial: true }));
+    expect(section).toHaveTextContent("Some mail has not been checked yet, so follow-ups may be missing.");
+    expect(section).not.toHaveTextContent("Nothing is waiting");
   });
 
   it("offers no Show all when everything is already on screen", () => {
