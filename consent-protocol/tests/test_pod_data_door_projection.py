@@ -78,7 +78,12 @@ async def test_circle_reader_skips_chat_state_queries_for_system_circles(
         def list_circles(self, *, user_id):
             return [
                 {"id": "c-chat", "name": "Friends", "isSystem": False, "systemKind": None},
-                {"id": "c-trusted", "name": "Trusted Circle", "isSystem": True, "systemKind": "trusted"},
+                {
+                    "id": "c-trusted",
+                    "name": "Trusted Circle",
+                    "isSystem": True,
+                    "systemKind": "trusted",
+                },
                 {"id": "c-sms", "name": "SMS Circle", "isSystem": False, "systemKind": "sms"},
             ]
 
