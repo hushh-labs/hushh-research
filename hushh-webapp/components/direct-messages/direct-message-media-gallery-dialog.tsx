@@ -139,10 +139,10 @@ export function DirectMessageMediaGalleryDialog({
         }}
       >
         <DialogHeader className="gap-1 text-left">
-          <DialogTitle className="text-[var(--one-type-title-size,16px)] font-semibold tracking-tight">
+          <DialogTitle className="text-[length:var(--one-type-title-size,16px)] font-semibold tracking-tight">
             {peerLabel}
           </DialogTitle>
-          <DialogDescription className="text-[var(--one-type-caption-size,12px)] text-muted-foreground">
+          <DialogDescription className="text-[length:var(--one-type-caption-size,12px)] text-muted-foreground">
             Media, links, documents, and starred messages from loaded history.
           </DialogDescription>
         </DialogHeader>
@@ -153,12 +153,12 @@ export function DirectMessageMediaGalleryDialog({
           onBack={() => setViewing(null)} onJump={() => jump(selected.id)}
           onForward={onForward ? () => { jumpingRef.current = true; onOpenChange(false); onForward(selected); } : undefined}
         /> : <>
-        {/* Canonical Connect segmented tab strip: 36px rounded-[10px] track + rounded-[8px] elevated active pill */}
+        {/* Canonical Connect segmented tab strip: 36px rounded-[10px] track + rounded-[7px] elevated active pill */}
         <div
           role="tablist"
           aria-label="Shared items"
           onKeyDown={handleTabKeyDown}
-          className="relative grid h-9 grid-cols-4 rounded-[10px] bg-black/[0.05] p-[3px] dark:bg-white/[0.08]"
+          className="relative grid h-9 shrink-0 grid-cols-4 rounded-[10px] bg-black/[0.05] p-[3px] dark:bg-white/[0.08]"
         >
           <span
             aria-hidden="true"
@@ -177,7 +177,7 @@ export function DirectMessageMediaGalleryDialog({
                 aria-selected={selected}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  "relative z-10 flex items-center justify-center gap-1 rounded-[7px] px-2 text-[var(--one-type-caption-size,12px)] font-medium transition-colors duration-150",
+                  "relative z-10 flex items-center justify-center gap-1 rounded-[7px] px-2 text-[length:var(--one-type-caption-size,12px)] font-medium transition-colors duration-150",
                   selected
                     ? "text-[color:var(--app-accent)]"
                     : "text-muted-foreground hover:text-foreground",
@@ -185,7 +185,7 @@ export function DirectMessageMediaGalleryDialog({
               >
                 <span>{tab.label}</span>
                 {count > 0 ? (
-                  <span className="text-[var(--one-type-caption-size,12px)] tabular-nums opacity-75">{count}</span>
+                  <span className="text-[length:var(--one-type-caption-size,12px)] tabular-nums opacity-75">{count}</span>
                 ) : null}
               </button>
             );
@@ -409,8 +409,8 @@ function EmptyGalleryState({
       <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/[0.05] text-muted-foreground dark:bg-white/[0.08]">
         {icon}
       </span>
-      <p className="text-[var(--one-type-label-size,14px)] font-medium text-foreground">{title}</p>
-      <p className="max-w-xs text-[var(--one-type-caption-size,12px)] text-muted-foreground">{description}</p>
+      <p className="text-[length:var(--one-type-label-size,14px)] font-medium text-foreground">{title}</p>
+      <p className="max-w-xs text-[length:var(--one-type-caption-size,12px)] text-muted-foreground">{description}</p>
     </div>
   );
 }
