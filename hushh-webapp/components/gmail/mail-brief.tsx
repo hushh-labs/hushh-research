@@ -25,6 +25,7 @@ import { cardBadge, cardNotes } from "@/lib/mail/mail-card-badge";
 import { askedLine, daysUntil, whyLines } from "@/lib/mail/mail-why-lines";
 import { openIntent } from "@/lib/mail/open-intent";
 import { cardStamp, type ReminderRow } from "@/lib/mail/mail-reminder-model";
+import { mailStamp, withLocalDues } from "@/lib/mail/mail-time";
 import { foldAttentionRepeats, foldUpdateRepeats } from "@/lib/mail/mail-repeats";
 import {
   briefStageLine,
@@ -132,10 +133,8 @@ export function AttentionCard({
   /** Opens everything else the owner can do with the card: "Why this?", Snooze, Dismiss and more. */
   onMore?: (item: AttentionItem) => void;
 }) {
-  const label = item.context
-    ? `${item.context} · ${item.kind === "follow_up" ? "Follow-up" : "Reply"}`
-    // The name is enough on a row; the details have the address.
-    : item.person.replace(/\s*<[^>]*>\s*$/, "") || item.person;
+  // Who it is, always. The name is enough on a row; the details have the address.
+  const label = [item.person.replace(/\s*<[^>]*>\s*$/, "") || item.person, item.context].filter(Boolean).join(" · ");
   const titleId = useId();
   const mailboxId = useId();
   const mailbox = item.origin?.address;
@@ -156,9 +155,16 @@ export function AttentionCard({
   const why = () => onWhy(attentionWhy(item));
   const today = now ?? new Date();
   const overdue = several && open.some(({ due }) => due && (daysUntil(due.date, today) ?? 0) < 0);
-  const meta = several
+  const email = item.evidence.find(row => row.sourceId === item.action.sourceId);
+  const came = email && mailStamp(email.at, email.on, today);
+  const what = several
     ? `${open.length} ${open.length === 1 ? "task" : "tasks"}${overdue ? " · overdue" : ""}`
-    : item.due?.label ?? item.term ?? (item.kind === "follow_up" ? "Follow-up" : "Reply");
+    : item.due?.label ?? item.term;
+  const meta = [came && `${email.direction === "sent" ? "Sent" : "Received"} ${came}`, what].filter(Boolean).join(" · ")
+    || (item.kind === "follow_up" ? "Follow-up" : "Reply");
+  // Nobody asked the owner directly, or what was promised is not due yet: there is something to read, not to
+  // answer. The details still offer the draft.
+  const readFirst = item.kind === "follow_up" ? (daysUntil(item.due?.date ?? "", today) ?? 0) > 0 : item.askedRole === "cc_only";
   const draft = { key: item.id, sourceId: item.action.sourceId, draft: item.action.draft };
   const handOff = (action: () => void) => {
     if (detailOpen) {
@@ -233,7 +239,9 @@ export function AttentionCard({
         <p className={`${styles.fact} ${styles.cardMeta}`} data-testid="attention-meta"><span>{meta}</span></p>
         {/* One thing to do, and everything else behind the dots. */}
         <div className={styles.cardActions}>
-          {draftButton}
+          {readFirst && !busy ? (
+            <button type="button" className={list.action} aria-label={`View email: ${item.title}`} aria-describedby={mailboxDescription} aria-haspopup="dialog" onClick={openThread} data-testid="attention-view">View email</button>
+          ) : draftButton}
           {onMore ? moreButton : null}
         </div>
       </article>
@@ -592,8 +600,10 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const attentionHeading = useRef<HTMLHeadingElement>(null);
   const followupsHeading = useRef<HTMLHeadingElement>(null);
+  const now = props.now ?? new Date();
   const found = (props.attention ?? foldAttentionRepeats(brief.data?.attention ?? []))
-    .filter(item => !dismissed.has(cardVersion(item)));
+    .filter(item => !dismissed.has(cardVersion(item)))
+    .map(item => withLocalDues(item, now));
   // What the owner has to do is listed first, and counted. What someone else has to do is only in the Follow-ups tab.
   const { mine: attention, owed, waiting, moving } = props.followups?.split(found)
     ?? { mine: found.filter(ownerActs), owed: [], waiting: found.filter((item) => !ownerActs(item)), moving: [] };
@@ -628,7 +638,6 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
     dismissedFrom.current = (ownerActs(card) ? attentionHeading : followupsHeading).current;
   };
   const { reminders } = props;
-  const now = props.now ?? new Date();
   const view = props.view === undefined ? "overview" : props.view;
   const away = view !== "overview";
   const mailboxes = props.mailboxes?.map((box) => box.connection).join();

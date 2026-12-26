@@ -179,17 +179,31 @@ describe("Needs your attention", () => {
     // The owner's own come first, then what waits on someone else.
     const cards = [...waiting, mine!];
     expect(cards).toHaveLength(3);
-    expect(within(cards[0]!).getByText("IIT KGP · Follow-up")).toBeVisible();
+    expect(within(cards[0]!).getByText("Maya Rao · IIT KGP")).toBeVisible();
     expect(within(cards[0]!).getByRole("heading", { name: "Get the signed document" })).toBeVisible();
-    expect(within(cards[0]!).getByTestId("attention-meta")).toHaveTextContent("Promised 20 November");
+    expect(within(cards[0]!).getByTestId("attention-meta")).toHaveTextContent("Received Nov 19 · Promised Nov 20");
     expect(within(cards[0]!).getByRole("button", { name: "Draft follow-up" })).toBeVisible();
-    // Without a stated context the label is the person.
+    // Without a stated context the label is only the person.
     expect(within(cards[1]!).getByText("Maya Rao")).toBeVisible();
     rerender(at("overview"));
     expect(within(cards[2]!).getByTestId("attention-meta")).toHaveTextContent("30 to 45 days");
     expect(within(cards[2]!).getByRole("button", { name: "Draft reply" })).toBeVisible();
     // One list, so one kind of button: none is louder than the next.
     expect(new Set(cards.map((card) => within(card).getByTestId("attention-action").className)).size).toBe(1);
+  });
+
+  it("offers the email, not a draft, while a promise is not due or the owner was only copied", () => {
+    const onWhy = vi.fn();
+    const at = (item: AttentionItem, view: "overview" | "followups") => <MailBriefSections {...props({ view, onWhy, brief: part(briefOf([item])) })} />;
+    const promised = attention("a", { due: { date: "2026-12-02", role: "promised", label: "Promised 2 December" } });
+    const { rerender } = render(at(promised, "followups"));
+    expect(screen.queryByRole("button", { name: "Draft follow-up" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "View email: Task a" }));
+    expect(onWhy).toHaveBeenCalledWith(expect.objectContaining({ title: "Task a", openFirst: true }));
+    expect(openDetail().getByRole("button", { name: "Draft follow-up" })).toBeVisible();
+    closeDetail();
+    rerender(at(attention("b", { kind: "reply", obligations: [], askedRole: "cc_only", action: { kind: "draft_reply", sourceId: sid("b"), draft: null } }), "overview"));
+    expect(screen.getByRole("button", { name: "View email: Task b" })).toBeVisible();
   });
 
   it("shows at most four, and the rest in place with the real count", () => {
@@ -282,7 +296,7 @@ describe("one card for a conversation with several requests", () => {
     const rows = openDetail().getAllByTestId("attention-obligation");
     expect(rows.map((row) => row.getAttribute("data-status"))).toEqual(["open", "open", "resolved"]);
     expect(rows[0]).toHaveTextContent("Confirm the Birch quote");
-    expect(rows[1]).toHaveTextContent("Needed by 6 December");
+    expect(rows[1]).toHaveTextContent("Needed by Dec 6");
     expect(rows[2]).toHaveTextContent("Send the signed NDA");
     expect(rows[2]).toHaveTextContent("Done");
   });
@@ -324,7 +338,7 @@ describe("one card for a conversation with several requests", () => {
     render(<MailBriefSections {...props({ brief: part(briefOf([attention("solo", { due: { date: "2026-11-21", role: "promised", label: "Promised 21 November" } })])) })} />);
     const detail = openDetail();
     expect(detail.queryByTestId("attention-obligations")).toBeNull();
-    expect(detail.getByTestId("attention-due")).toHaveTextContent("Promised 21 November");
+    expect(detail.getByTestId("attention-due")).toHaveTextContent("Promised Nov 21");
   });
 });
 
@@ -702,7 +716,7 @@ describe("what matters most", () => {
       expect(target.reason).toContain("Maya Rao asked you directly.");
       expect(target.lines).toEqual([
         { label: "Owed", text: "Confirm Atlas demo time" },
-        { label: "Due", text: "Needed by 9 December. That was yesterday." },
+        { label: "Due", text: "Needed by Dec 9. That was yesterday." },
       ]);
     });
   });
