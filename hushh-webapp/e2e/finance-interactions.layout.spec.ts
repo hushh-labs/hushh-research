@@ -24,7 +24,7 @@ test.beforeAll(async () => {
   const reviewSource = fs.readFileSync(path.join(root, "components/finance/views/portfolio-review-view.tsx"), "utf8");
   saveActionClass = reviewSource.match(/data-portfolio-review-save\s+className="([^"]+)"/)![1];
   importShellClasses = [
-    "app/one/kai/import/page.tsx",
+    "app/one/finance/import/page.tsx",
     "app/one/setup/finance/import/finance-import-onboarding-setup-client.tsx",
   ].map(file => {
     const source = fs.readFileSync(path.join(root, file), "utf8");
@@ -64,16 +64,21 @@ test.beforeAll(async () => {
     },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
+      "process.env.NEXT_PUBLIC_FIREBASE_API_KEY": JSON.stringify("test-api-key"),
+      "process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN": JSON.stringify("fixture.firebaseapp.com"),
+      "process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID": JSON.stringify("fixture"),
+      "process.env.NEXT_PUBLIC_FIREBASE_APP_ID": JSON.stringify("1:123:web:fixture"),
       "process.env": "{}",
     },
     build: {
       outDir,
       emptyOutDir: false,
+      rolldownOptions: { output: { codeSplitting: false } },
       lib: {
         entry: path.join(root, "e2e/fixtures/finance-interactions.tsx"),
         name: "Fixture",
         cssFileName: "finance-interactions",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
@@ -111,11 +116,12 @@ test.beforeAll(async () => {
     build: {
       outDir,
       emptyOutDir: false,
+      rolldownOptions: { output: { codeSplitting: false } },
       lib: {
         entry: path.join(root, "e2e/fixtures/finance-market.tsx"),
         name: "MarketFixture",
         cssFileName: "finance-market",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "market.js",
       },
     },
@@ -160,7 +166,7 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
           document.body.dataset.navigationHref = (event as CustomEvent).detail.href;
         });
       });
-      await page.addScriptTag({ content: marketScript });
+      await page.addScriptTag({ type: "module", content: marketScript });
       await awaitProductFont(page);
 
       const status = page.getByTestId("market-header-status");
@@ -333,7 +339,7 @@ for (const result of ["success", "error"]) {
       body: `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body data-defer-news="true"><div id="root"></div></body></html>`,
     }));
     await page.goto("http://localhost/finance-market-news-fixture");
-    await page.addScriptTag({ content: marketScript });
+    await page.addScriptTag({ type: "module", content: marketScript });
     await page.getByRole("button", { name: "Load more", exact: true }).click();
     await expect(page.locator("body")).toHaveAttribute("data-news-pending", "true");
     await page.evaluate(() => window.dispatchEvent(new Event("finance-fixture-replace-news")));
@@ -364,7 +370,7 @@ async function mount(page: Page, width = 393, onboarding = false, advisorOnly = 
   await page.goto("http://localhost/finance-fixture");
   if (onboarding) await page.evaluate(() => { document.body.dataset.financeOnboarding = "true"; });
   if (advisorOnly) await page.evaluate(() => { document.body.dataset.advisorOnly = "true"; });
-  await page.addScriptTag({ content: script });
+  await page.addScriptTag({ type: "module", content: script });
   await page.locator("#root > main").waitFor({ state: "visible", timeout: 15000 }).catch(error => {
     throw new Error(runtimeErrors.join("\n") || String(error));
   });

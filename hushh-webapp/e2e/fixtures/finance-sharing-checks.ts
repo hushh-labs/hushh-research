@@ -16,7 +16,7 @@ for (const width of [393, 1024]) {
     const sharing = page.getByTestId("finance-received-only-fixture");
     await expect(sharing.getByRole("heading", { name: "Add your portfolio" })).toBeVisible();
     const options = sharing.getByRole("group", { name: "Portfolio source" });
-    await expect(options.getByRole("button", { name: /Connect your Plaid account/ })).toBeEnabled();
+    await expect(options.getByRole("button", { name: /Connect brokerage with Plaid/ })).toBeEnabled();
     await expect(options.getByRole("button", { name: /Upload a statement/ })).toBeEnabled();
     await expect(options.getByRole("button", { name: /Try a sample/ })).toBeEnabled();
     await expect(sharing.getByText("View net worth score", { exact: true })).toHaveCount(0);

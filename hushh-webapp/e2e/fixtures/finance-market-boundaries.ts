@@ -7,6 +7,7 @@ export const ApiService = {
   getKaiStockPriceHistory: async () => ({ points: [], stale: true, retrievedAt: null }),
   getKaiMarketNews: async () => ({ items: [] }),
 };
+export function isMarketInsightsEmptyError() { return false; }
 
 export const getTickerUniverseSnapshot = () => [];
 export const preloadTickerUniverse = async () => [];

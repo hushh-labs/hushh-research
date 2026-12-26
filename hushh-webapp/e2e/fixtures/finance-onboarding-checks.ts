@@ -214,7 +214,7 @@ export function registerFinanceOnboardingChecks(
         });
         expect(typography.bodyFamily).not.toBe("");
         expect(typography.family).toBe(typography.bodyFamily);
-        expect(typography.metrics).toEqual(["28px", "36px", "600"]);
+        expect(typography.metrics).toEqual(["16px", "22px", "600"]);
         const phone = page.locator("[data-demo-slide]");
         const text = await title.boundingBox();
         const art = await phone.boundingBox();
@@ -266,22 +266,19 @@ export function registerFinanceOnboardingChecks(
         const b = (await statement.boundingBox())!;
         const c = (await sample.boundingBox())!;
         expect(b.width).toBeCloseTo(c.width, 0);
-        if (width >= 768) {
-          expect(a.x + a.width).toBeLessThan(b.x);
-          expect(a.y).toBeCloseTo(b.y, 0);
+        expect(a.y + a.height).toBeLessThan(b.y);
+        expect(a.y + a.height).toBeLessThan(c.y);
+        if (width >= 560) {
+          expect(b.y).toBeCloseTo(c.y, 0);
+          expect(b.x + b.width).toBeLessThan(c.x);
+        } else {
           expect(b.x).toBeCloseTo(c.x, 0);
           expect(b.y + b.height).toBeLessThan(c.y);
-          expect(a.y + a.height).toBeCloseTo(c.y + c.height, 0);
-        } else {
-          expect(a.y + a.height).toBeLessThan(b.y);
-          expect(b.y).toBeCloseTo(c.y, 0);
-          expect(a.x).toBeCloseTo(b.x, 0);
-          expect(b.x + b.width).toBeLessThan(c.x);
-          expect(a.x + a.width).toBeCloseTo(c.x + c.width, 0);
         }
-        await expect(bank).toHaveAccessibleName(/Connect your Plaid account/);
-        await expect(bank.getByText("Recommended", { exact: true })).toBeVisible();
+        await expect(bank).toHaveAccessibleName(/Connect brokerage with Plaid/);
         await expect(page.getByText("Recommended", { exact: true })).toHaveCount(1);
+        await expect(page.getByText("Read-only", { exact: true })).toBeVisible();
+        await expect(page.getByText("Encrypted in your vault", { exact: true })).toBeVisible();
         await expect(page.getByRole("button", { name: "Connect account", exact: true })).toHaveCount(0);
         expect(
           await page.evaluate(

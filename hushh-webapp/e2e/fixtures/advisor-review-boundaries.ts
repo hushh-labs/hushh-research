@@ -92,6 +92,11 @@ export const AdvisorReviewService = {
 };
 
 export const PRIVATE_GOOGLE_CONNECTOR_CHANGED = "one:private-google-connector-changed";
+export const PRIVATE_MAIL_GRANTS_CHANGED = "one:private-mail-grants-changed";
+export function invalidatePrivateGoogleConnectionCache() {}
+export async function privateGoogleStatus() {
+  return { status: "disconnected", connected: false };
+}
 
 export const GoogleCalendarService = {
   status: async (_token: string, userId: string) => document.body.dataset.advisorCalendar === "connected"
