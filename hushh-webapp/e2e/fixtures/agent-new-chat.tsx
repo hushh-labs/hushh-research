@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AmbientChromeController } from "../../components/app-ui/ambient-chrome-mask";
 import { AgentChatWorkspace } from "../../components/agent/agent-chat-workspace";
@@ -7,6 +8,8 @@ import {
   BOTTOM_CHROME_COLUMN_CLASSNAME,
   BOTTOM_CHROME_INSET_CLASSNAME,
 } from "../../components/app-ui/bottom-chrome-column";
+import { OneVoiceControl } from "../../components/one-voice/one-voice-control";
+import { VoiceSessionProvider } from "../../components/one-voice/voice-session-provider";
 import { Toaster } from "../../components/ui/sonner";
 import { publishValidatedAuthSessionPrincipal } from "../../lib/auth/session-owner";
 import { OneModelConnection } from "../../components/agent/one-model-connection";
@@ -47,6 +50,17 @@ if (typingProof) {
 publishValidatedAuthSessionPrincipal(location.search.includes("anonymous=1") ? null : {
   firebaseUid: "new-chat-test-owner", ownerId: "new-chat-test-owner", accountGeneration: 0,
 });
+// The bar the other screens show, in the same retained shell as Chat.
+const dashboardBar = location.search.includes("bar=1");
+function ChatRoute() {
+  const [open, setOpen] = useState(true);
+  useEffect(() => {
+    const toggle = () => setOpen(value => !value);
+    window.addEventListener("fixture-route", toggle);
+    return () => window.removeEventListener("fixture-route", toggle);
+  }, []);
+  return open ? <AgentChatWorkspace className={typingProof ? "h-dvh" : undefined} /> : null;
+}
 const root = createRoot(document.getElementById("root")!);
 if (location.search.includes("model_frame=1")) {
   root.render(<div style={{ width: "min(100%, 340px)" }}><OneModelConnection fullWidth connection={{
@@ -60,12 +74,14 @@ if (location.search.includes("model_frame=1")) {
       <div className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center`}>
         <AgentDockVoiceBoundary>
           {location.search.includes("feedback=1")
-            ? <RetainedAgentBar><AgentBarSurface /></RetainedAgentBar>
+            ? <RetainedAgentBar>{dashboardBar
+              ? <VoiceSessionProvider enabled><OneVoiceControl /></VoiceSessionProvider>
+              : <AgentBarSurface />}</RetainedAgentBar>
             : <AgentBarSurface />}
         </AgentDockVoiceBoundary>
       </div>
     </div>
-    <AgentChatWorkspace className={typingProof ? "h-dvh" : undefined} />
+    <ChatRoute />
     <Toaster />
   </AgentDockProvider>,
 );

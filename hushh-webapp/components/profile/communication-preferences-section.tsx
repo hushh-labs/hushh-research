@@ -191,6 +191,22 @@ export function useCommunicationPreferencesEditor({ userId, vaultKey, vaultOwner
     draftRevision, changeDraft, changeField, save };
 }
 
+/**
+ * One's writing style lives in style.md. This form appears only to review a
+ * change One suggested in chat, and stays until the person leaves Preferences.
+ */
+export function SuggestedWritingStyleSection(props: CommunicationPreferencesProps) {
+  const { userId } = props;
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  useEffect(() => {
+    const show = () => { if (userId && readOwnerStyleProposal(userId)) setReviewing(userId); };
+    show();
+    window.addEventListener(OWNER_STYLE_PROPOSAL_EVENT, show);
+    return () => window.removeEventListener(OWNER_STYLE_PROPOSAL_EVENT, show);
+  }, [userId]);
+  return userId && reviewing === userId ? <CommunicationPreferencesSection {...props} /> : null;
+}
+
 export function CommunicationPreferencesSection(props: CommunicationPreferencesProps) {
   const model = useCommunicationPreferencesEditor(props);
 

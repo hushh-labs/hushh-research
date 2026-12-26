@@ -13,7 +13,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
-import { CORE_AGENT_MARKDOWN_META, isCoreAgentMarkdownId, saveMemoryPage } from "@/lib/pkm/agent-core-markdown-files";
+import {
+  CORE_AGENT_MARKDOWN_META, isCoreAgentMarkdownId, isUnwrittenCoreFile, loadCoreAgentMarkdownFile,
+  peekCoreAgentMarkdownFile, saveMemoryPage,
+} from "@/lib/pkm/agent-core-markdown-files";
 import { loadMemoryUploads, loadMemoryV2Revisions, peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
 import {
   MEMORY_IMPORT_MAX_CHARS, downloadMemoryMarkdown, groupMemoryPages, memoryPageFilename, memoryPagePreview,
@@ -108,7 +111,18 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
   const searching = Boolean(query.trim());
   const disabled = !unlocked || Boolean(working) || loading || failed;
 
-  const openPage = useCallback((page: MemoryV2Page, focusLine?: number) => {
+  // Starter text carries the saved name and writing style, so read them before the first tap.
+  useEffect(() => {
+    if (!ownerId || !vaultKey || !vaultOwnerToken) return;
+    for (const page of core) {
+      const docId = memoryPageFilename(page);
+      if (isCoreAgentMarkdownId(docId) && isUnwrittenCoreFile(page.body)) {
+        void loadCoreAgentMarkdownFile({ userId: ownerId, vaultKey, vaultOwnerToken, docId }).catch(() => undefined);
+      }
+    }
+  }, [core, ownerId, vaultKey, vaultOwnerToken]);
+
+  const showPage = useCallback((page: MemoryV2Page, focusLine?: number, starter?: string) => {
     const docId = memoryPageFilename(page);
     const files = uploads[page.slug] ?? [];
     setTarget({
@@ -117,15 +131,37 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
       title: docId,
       subtitle: [isCoreAgentMarkdownId(docId) ? CORE_AGENT_MARKDOWN_META[docId].subtitle : page.title,
         ...(files.length ? [`From ${files.join(", ")}`] : [])].join(" · "),
-      markdown: page.body,
+      markdown: starter ?? page.body,
       storedMarkdown: page.body,
       persisted: true,
-      isDefaultTemplate: false,
+      isDefaultTemplate: starter !== undefined,
       updatedAt: page.updated,
       focusLine,
       linkedPages: pages.filter((item) => item.slug !== page.slug && page.body.includes(`[[${item.slug}]]`)),
     });
   }, [pages, uploads]);
+
+  const opening = useRef(0);
+  const openPage = useCallback((page: MemoryV2Page, focusLine?: number) => {
+    const request = ++opening.current;
+    const docId = memoryPageFilename(page);
+    if (!ownerId || !vaultKey || !vaultOwnerToken || !isCoreAgentMarkdownId(docId) || !isUnwrittenCoreFile(page.body)) {
+      showPage(page, focusLine);
+      return;
+    }
+    const warm = peekCoreAgentMarkdownFile(ownerId, docId);
+    if (warm?.isDefaultTemplate) {
+      showPage(page, focusLine, warm.markdown);
+      return;
+    }
+    const epoch = snapshotVaultSessionEpoch();
+    const show = (starter?: string) => {
+      if (request === opening.current && isVaultSessionEpochCurrent(epoch)) showPage(page, focusLine, starter);
+    };
+    void loadCoreAgentMarkdownFile({ userId: ownerId, vaultKey, vaultOwnerToken, docId })
+      // A failed read shows the page as saved. Guessed settings could be saved over real ones.
+      .then((doc) => show(doc.isDefaultTemplate ? doc.markdown : undefined), () => show());
+  }, [ownerId, showPage, vaultKey, vaultOwnerToken]);
 
   const consumed = useRef<string | null>(null);
   useEffect(() => {
@@ -263,7 +299,9 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
         </div>
         <span className="hidden w-24 shrink-0 text-xs text-muted-foreground sm:inline-block">Markdown</span>
         <span className="hidden w-28 shrink-0 font-mono text-xs text-muted-foreground sm:inline-block">{page.updated ?? "—"}</span>
-        <span className="w-16 shrink-0 text-right font-mono text-xs text-muted-foreground">{memoryPageSize(page)}</span>
+        <span className="w-16 shrink-0 text-right font-mono text-xs text-muted-foreground">
+          {isCore && isUnwrittenCoreFile(page.body) ? "Starter" : memoryPageSize(page)}
+        </span>
       </button>
     );
   };

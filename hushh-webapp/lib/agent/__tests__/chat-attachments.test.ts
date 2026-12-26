@@ -109,7 +109,7 @@ describe("Personal Wiki & Core file reference pointers and auto-save contracts",
   it("explains automatic saving in the starter memory.md template without naming a setting", () => {
     const template = defaultCoreAgentMarkdown("memory.md", { agentName: "One" });
     expect(template).not.toContain("Auto-save");
-    expect(template).toContain("automatically captures and encrypts durable facts");
+    expect(template).toContain("Automatic memory capture is on by default");
     expect(template).not.toMatch(/[—–]/);
   });
 

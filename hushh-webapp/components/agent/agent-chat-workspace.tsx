@@ -55,6 +55,7 @@ import {
   type ClipboardEvent as ReactClipboardEvent,
   type ReactNode,
   type ComponentProps,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -149,7 +150,7 @@ import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/o
 import { incomingRequestCheckLabel } from "@/lib/agent/incoming-request-prompt";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import { runModelRuntimeAction, runModelSwitchWhenReady } from "@/components/agent/model-runtime-actions";
-import { useComposerFieldSize } from "@/components/agent/composer-layout";
+import { useComposerExpansion, useComposerFieldSize } from "@/components/agent/composer-layout";
 import { ModelSwitchNotice, useModelSwitchNotice } from "@/components/agent/model-switch-notice";
 import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
 import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
@@ -283,6 +284,7 @@ import {
   User,
   X,
   Zap,
+  AudioLines,
 } from "@/components/icons";
 import {
   ONE_CHAT_REPLY_MESSAGE_EVENT,
@@ -377,7 +379,6 @@ import {
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 import { loadPkmAgentLabContext } from "@/lib/profile/pkm-agent-lab-capture";
 import { AgentPkmContextStore } from "@/lib/agent/agent-pkm-context-store";
-import { ProfilePaneMicrophoneIcon } from "@/components/profile/profile-pane-icons";
 import { SecureCardAddForm } from "@/components/wallet/secure-card-add-form";
 import { SecureCardReveal } from "@/components/wallet/secure-card-reveal";
 import walletPresentationStyles from "@/components/wallet/wallet-connect-presentation.module.css";
@@ -478,7 +479,7 @@ import {
   useAgentDockFrame,
   useAgentDockHost,
 } from "@/components/agent/agent-dock";
-import { useNativeDockPort, useNativeDockPorts } from "@/components/agent/native-dock-port";
+import { useNativeDockFrame, useNativeDockPort } from "@/components/agent/native-dock-port";
 import { NativeHistoryClose, NativeHistoryOpener, type NativeChatChromeHandle } from "@/components/app-ui/native-chat-chrome";
 import { useOptionalLocationCommand } from "@/components/agent/location-command-provider";
 import {
@@ -1985,7 +1986,7 @@ export function AgentChatWorkspace({
   const isCanonicalChatRoute = retainedCanonicalRoot || isCanonicalChatActive;
   const agentDockHost = useAgentDockHost();
   const agentDockFrame = useAgentDockFrame();
-  const nativeDockPorts = useNativeDockPorts();
+  const nativeDockPorts = useNativeDockFrame();
   const agentDockOccluder = useMemo(() => ({
     getBoundingClientRect: () => {
       const layout = nativeDockPorts?.owned ? nativeDockPorts.layout : null;
@@ -4708,18 +4709,19 @@ export function AgentChatWorkspace({
   const composerPlaceholder = "Ask One anything...";
   const editorVisible = !showVoiceBar && !isPuppySurface;
   useComposerFieldSize(composerTextareaRef, agentDockHost, editorVisible, input, composerPlaceholder);
-  useEffect(() => {
-    if (editorVisible && composerExpanded && !input.trim()) setComposerExpanded(false);
-  }, [composerExpanded, editorVisible, input, setComposerExpanded]);
+  useComposerExpansion(composerTextareaRef, agentDockHost, editorVisible, input, composerExpanded, setComposerExpanded,
+    Boolean(nativeDockPorts?.owned));
 
   useLayoutEffect(() => {
     const surface = composerSurfaceRef.current;
     if (!surface || !editorVisible || typeof ResizeObserver === "undefined") return;
     // Animate the painted frame, including the retained shell that clips its
     // contents. Layout is already final. No per-keystroke geometry reads.
-    const frame = surface.parentElement?.closest<HTMLElement>('[data-agent-dock-surface="text"]') ?? surface;
+    // Coming back to Chat, the shell still reads "voice" when this runs.
+    const frame = surface.parentElement?.closest<HTMLElement>("[data-agent-dock-surface]") ?? surface;
     let previous = 0;
     let motion: Animation | undefined;
+    let held: Animation[] = [];
     const observer = new ResizeObserver(([entry]) => {
       const next = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect.height ?? 0;
       const before = previous;
@@ -4728,28 +4730,33 @@ export function AgentChatWorkspace({
           window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const from = motion?.playState === "running" ? frame.getBoundingClientRect().height : before;
       motion?.cancel();
+      held.forEach(animation => animation.cancel());
+      held = [];
       const spring = getComputedStyle(frame).getPropertyValue("--morphy-spring-default-ease").trim();
-      motion = frame.animate([
+      if (!spring) return;
+      const grow = frame.animate([
         { transformOrigin: "center bottom", transform: `translateZ(0) scaleY(${from / next})` },
         { transformOrigin: "center bottom", transform: "translateZ(0) scaleY(1)" },
-      ], { duration: 200, easing: spring || "cubic-bezier(0.2, 0, 0, 1)" });
+      ], { duration: 200, easing: spring });
+      motion = grow;
+      // Only the frame stretches. The microphone and actions undo it, so they
+      // hold their shape and seat while the bar grows above them.
+      const undo = Array.from({ length: 21 }, (_, step) => {
+        // Never seek to the end: that would finish the animation being sampled.
+        if (step < 20) grow.currentTime = step * 10;
+        const progress = step < 20 ? grow.effect?.getComputedTiming().progress ?? 1 : 1;
+        const scale = from / next + (1 - from / next) * progress;
+        return { transformOrigin: "center bottom", transform: `translateZ(0) scaleY(${1 / scale})` };
+      });
+      held = Array.from(surface.querySelectorAll(".agent-chat-composer-actions"), controls =>
+        controls.animate(undo, { duration: 200 }));
+      // One start time keeps both halves on the same frame.
+      const started = document.timeline.currentTime;
+      [grow, ...held].forEach(animation => { animation.startTime = started; });
     });
     observer.observe(frame);
-    return () => { observer.disconnect(); motion?.cancel(); };
+    return () => { observer.disconnect(); motion?.cancel(); held.forEach(animation => animation.cancel()); };
   }, [agentDockHost, editorVisible]);
-
-  useEffect(() => {
-    if (!composerExpanded) return;
-    const frame = window.requestAnimationFrame(() => {
-      const textarea = composerTextareaRef.current;
-      if (!textarea) return;
-      textarea.focus();
-      // Keep typing where the person was: at the end of what they wrote.
-      const end = textarea.value.length;
-      textarea.setSelectionRange(end, end);
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [composerExpanded]);
 
   useEffect(() => {
     return () => {
@@ -18551,35 +18558,52 @@ export function AgentChatWorkspace({
   const micUnavailableVisual = voiceUnavailable || micDisabled;
   const micDescription = voiceUnavailableNotice ?? activeVoiceUnavailableReason ?? undefined;
   const micTitle = activeVoiceUnavailableReason ?? "Start voice mode";
+  // Keep the controls under the pointer until the click lands.
+  const keepComposerFocus = (event: ReactMouseEvent<HTMLElement>) => {
+    if (document.activeElement === composerTextareaRef.current) event.preventDefault();
+  };
+  const composerState = composerExpanded ? "expanded"
+    : composerHasDraft || activeDriveSearchSelection || replyTarget ? "draft" : "idle";
+  // An empty box offers voice first. Stop takes the accent while One works.
+  const micLeads = composerState === "idle" && !composerShowsStop && !micUnavailableVisual;
+  // The microphone keeps the seat it has in the bar on every other screen, so
+  // opening Chat or typing never moves it. Only its colour changes.
+  const composerMic = agentVoiceEnabled ? (
+    <div
+      className="agent-chat-composer-actions one-editor-mic flex shrink-0 items-center"
+      onMouseDown={keepComposerFocus}
+    >
+      <ShellActionSurface
+        type="button"
+        data-native-voice-control-id="one_voice_agent_chat_start"
+        data-testid="one-voice-agent-chat-start"
+        data-agent-composer-action="mic"
+        data-agent-composer-primary={micLeads || undefined}
+        data-voice-unavailable={micUnavailableVisual || undefined}
+        ripple={!micDisabled}
+        className={
+          micDisabled
+            ? "text-[color:var(--app-secondary-label)] opacity-60"
+            : voiceUnavailable
+              ? "text-[color:var(--app-secondary-label)] opacity-80"
+              : micLeads
+                ? "text-[color:var(--app-accent-fg)]"
+                : "text-[color:var(--ios-account-label)]"
+        }
+        aria-disabled={micDisabled || undefined}
+        onClick={() => {
+          void handleComposerVoiceAction();
+        }}
+        aria-label="Start voice mode"
+        aria-description={micDescription}
+        title={micTitle}
+      >
+        <AudioLines className="size-4" />
+      </ShellActionSurface>
+    </div>
+  ) : null;
   const composerActionRail = (
     <>
-      {agentVoiceEnabled ? (
-        <ShellActionSurface
-          type="button"
-          data-native-voice-control-id="one_voice_agent_chat_start"
-          data-testid="one-voice-agent-chat-start"
-          wrapperClassName="one-editor-mic"
-          data-agent-composer-action="mic"
-          data-voice-unavailable={micUnavailableVisual || undefined}
-          ripple={!micDisabled}
-          className={
-            micDisabled
-              ? "text-[color:var(--app-secondary-label)] opacity-60"
-              : voiceUnavailable
-                ? "text-[color:var(--app-secondary-label)] opacity-80"
-                : "text-[color:var(--ios-account-label)]"
-          }
-          aria-disabled={micDisabled || undefined}
-          onClick={() => {
-            void handleComposerVoiceAction();
-          }}
-          aria-label="Start voice mode"
-          aria-description={micDescription}
-          title={micTitle}
-        >
-          <ProfilePaneMicrophoneIcon size={20} />
-        </ShellActionSurface>
-      ) : null}
       {composerShowsStop ? (
         // While One works, an empty composer offers Stop in Send's place.
         // A draft uses the saved send behavior. Queue users can override it once.
@@ -21882,17 +21906,18 @@ export function AgentChatWorkspace({
                         handleSelectLocalFiles(dropped, "device");
                       }
                     }}
-                    data-one-editor={composerHasDraft || composerExpanded || activeDriveSearchSelection || replyTarget ? "draft" : "idle"}
+                    data-one-editor={composerState}
                     className={cn(
                       "agent-chat-composer-surface relative flex min-w-0 overflow-hidden",
                       !isCanonicalChatRoute && "max-w-none bg-foreground/[0.045] shadow-[0_18px_55px_-42px_rgba(0,0,0,0.55)]",
                     )}
                   >
+                    {composerMic}
                     <div
                       role="group"
                       aria-label={composerDraftEmpty ? "Message composer, empty" : "Message composer, in use"}
                       data-composer-draft-empty={composerDraftEmpty}
-                      className="relative flex min-h-0 min-w-0 flex-1 items-center"
+                      className="one-editor-text relative flex min-h-0 min-w-0 flex-1 items-center"
                     >
                       <textarea
                         data-profile-composer="true"
@@ -21937,10 +21962,7 @@ export function AgentChatWorkspace({
                     </div>
                     <div
                       className="agent-chat-composer-actions flex shrink-0 items-center justify-end gap-1.5"
-                      onMouseDown={event => {
-                        // Keep the rail under the pointer until the click lands.
-                        if (document.activeElement === composerTextareaRef.current) event.preventDefault();
-                      }}
+                      onMouseDown={keepComposerFocus}
                     >
                       {!nativeDockPorts?.owned ? (
                         <AgentAttachmentLeadingControls
