@@ -9,6 +9,7 @@ import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events"
 import { TODO_LIST_PKM_DOMAIN } from "@/lib/services/todo-list-pkm-service";
 import { deleteEncryptedOwnerUiRecords, readEncryptedOwnerUiRecord, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
 import { parseMailBrief, type MailBrief, type MailHistoryChoice } from "./mail-brief-client";
+import { onOtherMailAccounts } from "./mail-accounts-read";
 import { keepPlaces, MAX_SLOW_CHECKS, slowDownMs } from "./mail-grouped-check";
 import { MailOverviewError } from "./mail-overview-client";
 import { promoteBrief } from "./mail-auto-track";
@@ -300,6 +301,9 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     return () => window.clearTimeout(timer);
   }, [current, refresh]);
   const accounts = useMemo(() => current?.accounts ?? NO_ACCOUNTS, [current]);
+  // When Connected accounts just read something else, this list is read again, so both say the same.
+  const listed = current?.mode === "private" && !current.failed ? accounts : null;
+  useEffect(() => listed ? onOtherMailAccounts(listed, refresh) : undefined, [listed, refresh]);
   const stored = choice?.scope === scope ? choice.slot : owner ? lastSlot(owner) : null;
   const available = useMemo(() => accounts.filter(row => row.status === "connected" && row.capabilities.read), [accounts]);
   const expired = useMemo(() => accounts.filter(row => !row.capabilities.read), [accounts]);

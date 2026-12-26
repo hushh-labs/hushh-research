@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { announceMailAccounts } from "../mail-accounts-read";
 import { PrivateMailSessionProvider, usePrivateMailSession } from "../private-mail-session";
 
 const mocks = vi.hoisted(() => ({ vault: vi.fn(), list: vi.fn(), brief: vi.fn(), tasks: vi.fn() }));
@@ -159,4 +160,19 @@ it("adds a mailbox to the ones shown, and leaves All mailboxes as it is", async 
   await screen.findByText("shown:B");
   fireEvent.click(screen.getByText("add C"));
   await screen.findByText("shown:B,C");
+});
+
+it("reads its mailboxes again only when Connected accounts read something else", async () => {
+  mocks.brief.mockImplementation(async (mailbox: { account: string }) => brief(mailbox.account, 1));
+  mocks.list.mockReset().mockResolvedValue([box("A"), box("B")]);
+  render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await screen.findByText("shown:A,B");
+  const reads = mocks.list.mock.calls.length;
+  type Read = Parameters<typeof announceMailAccounts>[0];
+  act(() => announceMailAccounts([box("B"), box("A")] as unknown as Read));
+  expect(mocks.list).toHaveBeenCalledTimes(reads);
+  mocks.list.mockResolvedValue([box("A"), lapsed("B")]);
+  act(() => announceMailAccounts([box("A"), lapsed("B")] as unknown as Read));
+  await screen.findByText("unavailable:B");
+  expect(mocks.list).toHaveBeenCalledTimes(reads + 1);
 });

@@ -24,6 +24,7 @@ import {
   isProductionVisitorPostureEnabled,
 } from '@/lib/agent/production-visitor-posture';
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from '@/lib/auth/session-owner';
+import { announceMailAccounts } from '@/lib/mail/mail-accounts-read';
 import { calendarPermissionRows } from '@/lib/calendar/calendar-permissions';
 import { MAX_CALENDAR_ACCOUNTS, lapsedAccountsNote } from '@/lib/calendar/calendar-account-status';
 import {
@@ -163,6 +164,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (!current()) return;
       const checkedAt = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       setAccountChecks(prev => ({ ...prev, [connector]: accounts ? { accounts, checkedAt } : null }));
+      if (accounts && connector === 'gmail') announceMailAccounts(accounts);
     };
     // Start every row, but release the detail's refresh control as soon as its own check finishes.
     const rows = GOOGLE_CONNECTORS.map(refreshRow);
