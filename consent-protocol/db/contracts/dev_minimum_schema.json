@@ -999,6 +999,12 @@
       "updated_at",
       "user_id"
     ],
+    "connection_request_budgets": [
+      "bucket",
+      "user_id",
+      "window_start",
+      "used"
+    ],
     "connection_scope_proposal_events": [
       "actor_user_id",
       "connection_scope_proposal_id",

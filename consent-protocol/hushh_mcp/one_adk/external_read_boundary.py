@@ -414,29 +414,29 @@ def _reviewable_draft_tool(tool: Any, context: Any, args: dict[str, Any] | None 
             and tool.func is getattr(booking_tools, name)
             and not calendar_untrusted_read(context)
         )
-    if name in {"propose_goal_plan", "propose_pod_schedule"}:
+    if name == "propose_pod_schedule":
+        from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
+        from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
+            sandbox_scheduled_delivery_enabled,
+        )
+
+        return (
+            tool.func is propose_pod_schedule
+            and context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+            and sandbox_scheduled_delivery_enabled()
+            and context.state.get(STATE_RECEIPT_HANDBACK) != context.invocation_id
+        )
+    if name in {"propose_goal_plan", "review_saved_goal_workspace"}:
+        # A connector read can inform a plan or a step review, never silent completion.
         from hushh_mcp.one_adk.goal_plan_proposal import (
             goal_conversation_enabled,
             propose_goal_plan,
-        )
-        from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
-
-        exact_draft = propose_goal_plan if name == "propose_goal_plan" else propose_pod_schedule
-        return (
-            tool.func is exact_draft
-            and goal_conversation_enabled(context.state.get)
-            and context.state.get(STATE_RECEIPT_HANDBACK) != context.invocation_id
-        )
-    if name == "review_saved_goal_workspace":
-        # A read can show that a saved step is finished. This only opens the owner's
-        # review card: after outside text, runs_when_asked() never runs it unasked.
-        from hushh_mcp.one_adk.goal_plan_proposal import (
-            goal_conversation_enabled,
             review_saved_goal_workspace,
         )
 
+        exact = propose_goal_plan if name == "propose_goal_plan" else review_saved_goal_workspace
         return (
-            tool.func is review_saved_goal_workspace
+            tool.func is exact
             and goal_conversation_enabled(context.state.get)
             and context.state.get(STATE_RECEIPT_HANDBACK) != context.invocation_id
         )

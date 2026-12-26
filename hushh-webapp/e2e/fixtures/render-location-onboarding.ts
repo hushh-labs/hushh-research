@@ -58,14 +58,14 @@ export async function buildOnboardingFixture() {
   fixtureCss = stripAppFontFaces(compiler.build([...candidates])) + productFontStyle();
 }
 
-export async function openFixture(page: Page, { ready = false, dark = false, banner = false, locationUnavailable = false } = {}) {
+export async function openFixture(page: Page, { ready = false, dark = false, banner = false, locationUnavailable = false, inviteError = false } = {}) {
   await page.goto("about:blank");
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/one-location/onboarding/*.webp", route => route.fulfill({ contentType: "image/webp", body: fs.readFileSync(path.join("public/one-location/onboarding", path.basename(new URL(route.request().url()).pathname))) }));
   await page.route("**/one-location/onboarding/check-in-location-pin.svg", route => route.fulfill({ contentType: "image/svg+xml", body: fs.readFileSync("public/one-location/onboarding/check-in-location-pin.svg") }));
   await page.setContent(`<html class="${dark ? "dark" : ""}"><head><base href="http://fixture.invalid/"><style>${fixtureCss}</style></head><body><div id="root"></div></body></html>`);
-  await page.evaluate(flags => { window.onboardingFixture = flags; }, { ready, banner, locationUnavailable });
+  await page.evaluate(flags => { window.onboardingFixture = flags; }, { ready, banner, locationUnavailable, inviteError });
   await mountBrowserFixtureModule(page, fixtureScript);
   await expect.poll(() => errors.length ? errors : page.getByTestId(banner ? "saved-places-banner" : "one-location-onboarding").count()).toBe(1);
   await awaitProductFont(page);

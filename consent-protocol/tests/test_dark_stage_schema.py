@@ -23,30 +23,31 @@ def current_inputs():
     )
 
 
-def inputs():
-    """Recreate the reviewed 504 inputs without widening the production rollout."""
+def pinned_inputs():
+    """Reconstruct the reviewed 504 fixture without extending the live rollout pin."""
     manifest, contract = current_inputs()
-    budget = "506_one_owner_preference_budget.sql"
-    manifest["ordered_migrations"].remove(budget)
-    manifest["groups"]["iam"].remove(budget)
-    del manifest["rollback_migrations"][budget]
+    for budget in ("505_connection_request_budgets.sql", "506_one_owner_preference_budget.sql"):
+        manifest["ordered_migrations"].remove(budget)
+        manifest["groups"]["iam"].remove(budget)
+        del manifest["rollback_migrations"][budget]
     for column in ("one_write_minute", "one_write_count"):
         contract["required_tables"]["vault_keys"].remove(column)
+    del contract["required_tables"]["connection_request_budgets"]
     contract["expected_migration_version"] = 504
     contract["expected_schema_head"] = 504
     return manifest, contract
 
 
-def test_dark_view_rejects_unreviewed_one_preference_budget():
+def test_dark_view_rejects_both_budgets_outside_the_reviewed_pin():
     manifest, contract = current_inputs()
-    pinned_manifest, pinned_contract = inputs()
+    pinned_manifest, pinned_contract = pinned_inputs()
     for pair in ((manifest, contract), (manifest, pinned_contract), (pinned_manifest, contract)):
         with pytest.raises(ValueError, match="unexpected canonical 504"):
             DARK.dark_view(*pair)
 
 
 def test_observe_only_projection_passes_the_production_guard(tmp_path):
-    manifest, contract = inputs()
+    manifest, contract = pinned_inputs()
     original = copy.deepcopy((manifest, contract))
     projected, schema = DARK.dark_view(manifest, contract)
     assert (manifest, contract) == original
@@ -65,7 +66,7 @@ def test_observe_only_projection_passes_the_production_guard(tmp_path):
     _, _, errors = GUARD._load_release_lane(
         manifest_path, release_environment="production", migration_files=files
     )
-    assert errors == ["release_manifest_repo_head_unaccounted:506_one_owner_preference_budget.sql"]
+    assert errors == [f"release_manifest_repo_head_unaccounted:{files[-1].filename}"]
     pinned_files = [item for item in files if item.version <= 504]
     selected, _, errors = GUARD._load_release_lane(
         manifest_path, release_environment="production", migration_files=pinned_files
@@ -100,7 +101,7 @@ def test_production_hold_for_26_12_12():
 
 
 def test_dark_view_rejects_an_unexpected_base_or_incomplete_contract():
-    m, c = inputs()
+    m, c = pinned_inputs()
     for index in (0, -8, -2, -1):
         broken = copy.deepcopy(m)
         broken["ordered_migrations"].pop(index)
@@ -117,7 +118,7 @@ def test_dark_view_rejects_an_unexpected_base_or_incomplete_contract():
 
 @pytest.mark.parametrize("table", ("user_push_installations", *DARK.PUSH_TABLES))
 def test_projection_requires_push_columns(table):
-    manifest, contract = inputs()
+    manifest, contract = pinned_inputs()
     column = "time_zone" if table == "user_push_installations" else "user_id"
     contract["required_tables"][table].remove(column)
     with pytest.raises(ValueError):

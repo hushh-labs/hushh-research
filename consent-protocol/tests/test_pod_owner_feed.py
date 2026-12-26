@@ -766,8 +766,11 @@ def test_signing_keeps_every_field_a_card_or_answer_reads(agent, monkeypatch, ki
         "durationHours": 4,
     }
     page = {"items": [row], "hasMore": False, "totalCount": 1}
+    admissions = []
     connections = SimpleNamespace(
-        search_directory=lambda *_a, **_k: page, list_connections_page=lambda *_a, **_k: page
+        admit_request=lambda owner, chat: admissions.append((owner, chat)),
+        search_directory=lambda *_a, **_k: page,
+        list_connections_page=lambda *_a, **_k: page,
     )
     circles = SimpleNamespace(
         list_circles=lambda **_k: [row], list_circle_members_page=lambda **_k: page
@@ -780,6 +783,7 @@ def test_signing_keeps_every_field_a_card_or_answer_reads(agent, monkeypatch, ki
     options = MetadataCommandReadOptions(kind=kind, query="asha", reference=reference, limit=8)
     prepared = asyncio.run(reads.read(**options.model_dump()))
     assert prepared["status"] == "observed" and prepared["items"]
+    assert admissions == ([(OWNER, chat_digest("chat"))] if kind == "directory" else [])
 
     async def reader(*_a, **_k):
         return {"projection": prepared, "observations": reads.observations()}

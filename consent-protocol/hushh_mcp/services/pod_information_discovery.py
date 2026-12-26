@@ -366,9 +366,13 @@ async def read_information_discovery(owner: str, options: InformationDiscoveryOp
         ]
     elif options.operation == "connection_requests":
         direction = "outgoing" if options.query.strip().lower() == "outgoing" else "incoming"
-        rows = await asyncio.to_thread(
-            ConnectionsService().list_requests, owner, direction=direction
-        )
+        service = ConnectionsService()
+        async with asyncio.timeout(8):
+            await asyncio.to_thread(service.admit_request, owner)
+            rows = await asyncio.to_thread(
+                service.list_requests, owner, direction=direction, limit=101
+            )
+        result["hasMore"] = len(rows) > 100
         result["connectionRequests"] = [
             {
                 "id": str(r.get("id") or ""),
@@ -390,14 +394,16 @@ async def read_information_discovery(owner: str, options: InformationDiscoveryOp
         if options.operation == "connections":
             people = await asyncio.to_thread(service.list_connections, user_id=owner)
         else:
-            page = await asyncio.to_thread(
-                service.search_directory,
-                owner,
-                query=options.query,
-                page=options.page,
-                limit=options.limit,
-                name_only=True,
-            )
+            async with asyncio.timeout(8):
+                await asyncio.to_thread(service.admit_request, owner)
+                page = await asyncio.to_thread(
+                    service.search_directory,
+                    owner,
+                    query=options.query,
+                    page=options.page,
+                    limit=options.limit,
+                    name_only=True,
+                )
             people = page["items"]
             result["hasMore"] = page["hasMore"]
         result["people"] = [
@@ -461,9 +467,11 @@ class PrivateInformationDiscovery:
 
     def list_connection_requests(self, *, direction: str = "incoming") -> list[dict]:
         clean_dir = "outgoing" if str(direction).strip().lower() == "outgoing" else "incoming"
-        return self._read(operation="connection_requests", query=clean_dir, fresh=True)[
-            "connectionRequests"
-        ]
+        page = self._read(operation="connection_requests", query=clean_dir, fresh=True)
+        if page["hasMore"]:
+            # This legacy caller cannot carry a continuation or prove a unique name.
+            raise ValueError("incomplete_request_list")
+        return page["connectionRequests"]
 
     def search_directory(
         self, user_id: str, *, query: str, page: int, limit: int, name_only: bool

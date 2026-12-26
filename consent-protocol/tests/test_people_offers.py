@@ -29,7 +29,6 @@ from hushh_mcp.one_adk.connector_continuation import (
 )
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.mail_instruction import STATE_EMAIL_DRAFT_ENVELOPE
-from hushh_mcp.one_adk.state_keys import STATE_VOICE_CONTEXT
 from hushh_mcp.services import pod_command_reads, pod_owner_feed_envelope
 from hushh_mcp.services.connect_person_ref import (
     TTL_SECONDS,
@@ -90,6 +89,9 @@ def chat(monkeypatch):
     chat.hussh = [dict(row) for row in HUSSH]
 
     class Connections:
+        def admit_request(self, owner, *, chat):
+            assert owner == "owner" and chat in {"", CHAT}
+
         def search_directory(self, _owner, *, query, **_options):
             said = query.casefold()
             return {"items": [r for r in chat.hussh if said in r["displayName"].casefold()]}
@@ -350,7 +352,7 @@ async def test_email_and_connect_with_use_the_same_card(chat):
 
 
 async def test_always_allow_covers_only_people_the_owner_asked_to_connect_with(chat):
-    chat.state[STATE_VOICE_CONTEXT] = {"voice_settings": {"always_allow": ["connect_requests"]}}
+    chat.state["temp:one_verified_approvals"] = ["connect_requests"]
 
     def cleared():
         return chat.state[people_offers.CONNECT_DIRECTIVE]["payload"].get("alwaysAllowed", False)
@@ -365,7 +367,7 @@ async def test_always_allow_covers_only_people_the_owner_asked_to_connect_with(c
     assert not cleared()
     await chat.say("meet Ari and Ros at 5", attendee_names=["Ari", "Ros"])
     assert not cleared()
-    chat.state[STATE_VOICE_CONTEXT] = {"voice_settings": {}}
+    chat.state["temp:one_verified_approvals"] = []
     await action_tools.run_app_action(
         "connect.send_request", ask, chat.context("connect with Menasri and Pema")
     )
@@ -592,3 +594,59 @@ async def test_a_person_the_owner_never_named_gets_no_card(chat):
         chat.context("get me the lease"), "owner", "Ros Menon", refused, asked="Ros"
     )
     assert cards(chat) is None
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_explicit_connect_first_keeps_the_verified_card(chat, enabled):
+    chat.state["temp:one_verified_approvals"] = ["connect_requests"] if enabled else []
+    await action_tools.list_my_connections(
+        chat.context("Connect with Menasri first"), query="Menasri", request_connection=True
+    )
+    payload = chat.state[people_offers.CONNECT_DIRECTIVE]["payload"]
+    assert payload.get("alwaysAllowed", False) is enabled
+    assert [p["name"] for p in cards(chat)["people"]] == ["Menasri Vale"]
+
+
+async def test_address_review_is_private_grant_bound_and_replica_safe(chat, monkeypatch):
+    from hushh_mcp.one_adk import address_review as review
+    from hushh_mcp.one_adk import person_history as history
+
+    person = {"name": "Lani", "email": "lani@studio.example", "source": history.PAST_MEETING}
+    reader = AsyncMock(return_value={"Lani": [person]})
+    binding = AsyncMock(return_value=("account", "grant"))
+    monkeypatch.setattr(review, "grant", binding)
+    monkeypatch.setattr(history, "_meetings", reader)
+    context = chat.context("Send a connection request to Lani")
+    await review.offer(
+        context,
+        "owner",
+        [person_lookup.PersonLookup(name="Lani", status="address_from_history", history=(person,))],
+    )
+    directive = chat.state[review.DIRECTIVE]
+    assert native_chat_output._validate_client_directive(directive) is None
+    assert native_chat_output._validate_client_directive(directive, state_key=review.DIRECTIVE)
+    slots = directive["payload"]["slots"]
+    assert review.valid(slots)
+    assert not review.valid({**slots, "email": person["email"]})
+    saved = json.dumps(chat.state)
+    assert person["email"] not in saved
+    token = slots["choices"][0]["id"]
+    snapshot = json.loads(saved)
+
+    async def read(owner="owner", chat_id="chat", handle=token):
+        return await review.reveal(context, snapshot, owner, chat_id, handle)
+
+    assert await read() == person["email"]
+    assert await read(owner="other") is None
+    assert await read(chat_id="other") is None
+    assert await read(handle="0" * 32) is None
+    binding.return_value = ("account", "new")
+    assert await read() is None
+    binding.return_value = ()
+    assert await read() is None
+    binding.return_value = ("account", "grant")
+    person["email"] = "other@studio.example"
+    assert await read() is None
+    person["email"] = "lani@studio.example"
+    monkeypatch.setattr(review, "now", lambda: 9999999999)
+    assert await read() is None

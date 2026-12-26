@@ -97,3 +97,19 @@ export function resetCalendarChatFixture() {
   vi.spyOn(ApiService, "getAgentChatHistory").mockImplementation(async ({ conversationId }) =>
     Response.json({ conversation_id: conversationId, messages: [] }));
 }
+
+vi.mock("@/lib/services/chat-approvals", () => {
+  const records = new Map<string, { revision: number; allowed: string[] }>();
+  return { chatApprovals: async (owner: string, patch?: { category: string; enabled: boolean; revision: number }) => {
+    const current = records.get(owner) ?? { revision: 0, allowed: [] };
+    if (!patch) return current;
+    if (current.revision !== patch.revision) throw new Error("stale");
+    const next = new Set(current.allowed);
+    if (patch.category === "all" && !patch.enabled) next.clear();
+    else if (patch.enabled) next.add(patch.category);
+    else next.delete(patch.category);
+    const record = { revision: current.revision + 1, allowed: [...next] };
+    records.set(owner, record);
+    return record;
+  } };
+});

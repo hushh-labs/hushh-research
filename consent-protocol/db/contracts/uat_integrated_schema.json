@@ -1071,6 +1071,12 @@
       "status",
       "updated_at"
     ],
+    "connection_request_budgets": [
+      "bucket",
+      "user_id",
+      "window_start",
+      "used"
+    ],
     "connection_requests": [
       "addressee_user_id",
       "created_at",

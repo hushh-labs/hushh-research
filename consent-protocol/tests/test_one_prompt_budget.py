@@ -132,6 +132,7 @@ async def test_connecting_with_someone_new_goes_to_the_tool_that_shows_their_car
 
     assert "connect with someone new also starts here, never with ask_consent_agent" in said
     assert "Send request appears" in said
+    assert "Connect with X first" in said and "request_connection=true" in said
 
 
 def _declaration(schema: dict[str, Any], name: str = "calendar_events") -> Any:
