@@ -16,10 +16,10 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from google.adk.events import Event
 from google.adk.sessions import BaseSessionService, Session
@@ -62,6 +62,9 @@ from hushh_mcp.services.chat_key import (
     ChatCipher,
     ChatKeyMismatchError,
 )
+
+if TYPE_CHECKING:
+    from hushh_mcp.one_adk.chat_exchange_removal import RemovedMessages
 
 logger = logging.getLogger(__name__)
 _SERIALIZER_BUILD_LOCK = threading.Lock()
@@ -1541,6 +1544,54 @@ class EncryptedAdkSessionService(BaseSessionService):
             return None
         self._set_revision(cleared, int(result.data[0]["revision"]))
         return cleared
+
+    async def remove_deleted_messages(
+        self,
+        *,
+        app_name: str,
+        user_id: str,
+        session_id: str,
+        exchanges: Collection[str] = (),
+        single_messages: Collection[str] = (),
+    ) -> RemovedMessages:
+        """Rewrite one conversation without what its owner deleted.
+
+        Compare-and-swap like every other write: a turn that saved first is kept
+        and this retries on it, and a turn that saves later rebases onto the
+        rewritten conversation, so it cannot bring the exchange back. The
+        conversation keeps its place in the list.
+        """
+        from hushh_mcp.one_adk.chat_exchange_removal import RemovedMessages, without_deleted
+
+        self._end_turn_reuse(app_name, user_id, session_id)
+        for _attempt in range(4):
+            session = await self.get_session(
+                app_name=app_name, user_id=user_id, session_id=session_id
+            )
+            if session is None:
+                return RemovedMessages()
+            changed = without_deleted(session, exchanges=exchanges, single_messages=single_messages)
+            if changed is None:
+                return RemovedMessages()
+            remaining, removed = changed
+            persistence_started_at = time.perf_counter()
+            try:
+                result = await self._repository.replace(
+                    **{
+                        "app": app_name,
+                        "user": user_id,
+                        "session": session.id,
+                        "revision": self._revision(session),
+                        "generated": True,
+                        "chat_marker": CHAT_CIPHERTEXT_LIKE,
+                        **self._encode(remaining),
+                    }
+                )
+            finally:
+                self._record_phase("persistence", persistence_started_at)
+            if result.data:
+                return removed
+        raise RuntimeError("Conversation changed while a message was being deleted.")
 
     async def is_legacy_session(self, *, app_name: str, user_id: str, session_id: str) -> bool:
         """True when the id is held by a conversation sealed with the platform key."""

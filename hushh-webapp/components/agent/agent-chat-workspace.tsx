@@ -143,6 +143,8 @@ import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/o
 import { incomingRequestCheckLabel } from "@/lib/agent/incoming-request-prompt";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import { runModelRuntimeAction, runModelSwitchWhenReady } from "@/components/agent/model-runtime-actions";
+import { useComposerFieldSize } from "@/components/agent/composer-layout";
+import { ModelSwitchNotice, useModelSwitchNotice } from "@/components/agent/model-switch-notice";
 import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
 import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
 import { createPuppyModelMenu } from "@/lib/agent/puppy-model-menu";
@@ -266,7 +268,6 @@ import { FEED_ATTENTION_LABEL } from "@/lib/agent/feed-attention";
 import { useFeedAttentionTurn } from "@/lib/agent/use-feed-attention-turn";
 import {
   ArrowBendUpLeft,
-  AudioLines,
   ChevronDown,
   ChevronLeft,
   KeyRound,
@@ -284,7 +285,10 @@ import {
 import {
   buildReplyExcerpt,
   deleteAgentChatMessage,
+  exchangeIds,
   formatReplyDraftText,
+  pairedExchange,
+  restoreMessages,
   saveChatCardAnswered,
 } from "@/lib/services/agent-chat-message-actions";
 import {
@@ -825,6 +829,7 @@ import {
   AGENT_PKM_CAPTURE_DEADLINE_MS,
   AGENT_PKM_EXPLICIT_SAVE_DEADLINE_MS,
   type AgentMessage,
+  withTurnRunId,
   replaceAssistantResponse,
   canRetryResponse,
   retireRetriedResponsePresentation,
@@ -2310,7 +2315,7 @@ export function AgentChatWorkspace({
     isCanonicalChatRoute, isVaultUnlocked ? applicationOwnerId ?? null : null, openingConversationId ?? conversationId,
   );
   const { input, setInput: writeInput, attachment: longPromptAttachment, setAttachment: writeAttachment,
-    expanded: composerExpanded, setExpanded: setComposerExpandedState } = composerDraft;
+    expanded: composerExpanded, setExpanded: setComposerExpanded } = composerDraft;
   const currentComposerContext = useRef(composerDraft.context);
   const composerEditGeneration = useRef(0);
   currentComposerContext.current = composerDraft.context;
@@ -3271,27 +3276,6 @@ export function AgentChatWorkspace({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const composerSurfaceRef = useRef<HTMLDivElement | null>(null);
-  const composerExpandedRef = useRef(composerExpanded);
-  composerExpandedRef.current = composerExpanded;
-  const composerTransitionRectRef = useRef<DOMRect | null>(null);
-  const composerSurfaceAnimationRef = useRef<Animation | null>(null);
-  const setComposerExpanded = useCallback((
-    expanded: boolean,
-    originRect?: DOMRect | null,
-  ) => {
-    if (composerExpandedRef.current === expanded) return;
-    const surface = composerSurfaceRef.current;
-    // Capture the currently presented box before cancelling an in-flight FLIP
-    // animation, so a quick second toggle continues smoothly from this frame.
-    const currentRect = originRect === undefined
-      ? surface?.getBoundingClientRect() ?? null
-      : originRect;
-    composerSurfaceAnimationRef.current?.cancel();
-    composerSurfaceAnimationRef.current = null;
-    composerTransitionRectRef.current = currentRect;
-    composerExpandedRef.current = expanded;
-    setComposerExpandedState(expanded);
-  }, [setComposerExpandedState]);
   const historyDrawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const profileTriggerPointerDownAtRef = useRef(0);
   const historyChromeRef = useRef<NativeChatChromeHandle | null>(null);
@@ -3905,7 +3889,7 @@ export function AgentChatWorkspace({
   const [runtimeMenuOwner, setRuntimeMenuOwner] = useState<string | null>(null);
   const runtimeKey = JSON.stringify([renderedWorkspaceOwnerId, chatChromeContext, hasChatAccess]);
   const runtimeEnabled = isCanonicalChatActive && hasChatAccess;
-  const pickerLink = usePuppyLink(runtimeEnabled && puppyLiveOnBuild && runtimeMenuOwner === runtimeKey);
+  const pickerLink = usePuppyLink(runtimeEnabled && puppyLiveOnBuild, isPuppySurface || runtimeMenuOwner === runtimeKey);
   useEffect(() => {
     if (hasChatAccess) return;
     driveCompilationAbortRef.current?.abort();
@@ -4218,7 +4202,7 @@ export function AgentChatWorkspace({
     isVaultUnlocked &&
     Boolean(vaultOwnerToken) &&
     tokenIsFresh &&
-    (isAgentWaking || chatWake.isChecking || isTurnReconnecting || slowNoticeState === "waking" || appOpening);
+    (isAgentWaking || chatWake.isChecking || slowNoticeState === "waking" || appOpening);
   const agentFault = resolveAgentFault({
     livePresence: chatWake.livePresence,
     deploymentState: chatWake.state,
@@ -4291,7 +4275,7 @@ export function AgentChatWorkspace({
     if (voiceState === "speaking") return "Speaking";
     if (voiceState === "error") return "Voice error";
     if (isVoiceConnecting) return "Voice connecting";
-    if (isTurnReconnecting) return wakeStatus;
+    if (isTurnReconnecting) return ONE_TURN_PHASE_LABELS.reconnecting;
     if (isWritingResponse) return activeFinanceSpecialist ? "Writing finance review…" : "Writing…";
     if (isToolWorking) return activeFinanceSpecialist ? "Reviewing finance data…" : "Working";
     if (directiveConnectWaiting) return "Waiting";
@@ -4656,94 +4640,38 @@ export function AgentChatWorkspace({
     };
   }, [applicationOwnerId, vaultKey, getVaultOwnerToken]);
 
+  const composerPlaceholder = "Ask One anything...";
+  const editorVisible = !showVoiceBar && !isPuppySurface;
+  useComposerFieldSize(composerTextareaRef, agentDockHost, editorVisible, input, composerPlaceholder);
   useEffect(() => {
-    const textarea = composerTextareaRef.current;
-    if (!textarea || showVoiceBar) return;
-    const surface = composerSurfaceRef.current;
-    const wasExpanded = composerExpanded;
-    const previousHeight = textarea.style.height;
-    const rectBeforeEmptyCollapse =
-      wasExpanded && !input.trim() ? surface?.getBoundingClientRect() ?? null : null;
-    textarea.style.height = "0px";
-    // The field grows a line at a time up to its CSS ceiling (about six
-    // lines), then scrolls inside itself, as in the reference composer. It no
-    // longer jumps into the tall editor on the second line (founder direction,
-    // 2026-09-29); that editor is only for opening a pasted-text attachment.
-    const ceiling = Number.parseFloat(window.getComputedStyle(textarea).maxHeight);
-    const nextHeight = Number.isFinite(ceiling)
-      ? Math.min(textarea.scrollHeight, ceiling)
-      : textarea.scrollHeight;
-
-    if (!input.trim() && wasExpanded) {
-      textarea.style.height = previousHeight;
-      setComposerExpanded(false, rectBeforeEmptyCollapse);
-      return;
-    }
-    // The expanded writing surface owns its fixed, spacious height.
-    textarea.style.height = composerExpanded ? "" : `${nextHeight}px`;
-  }, [agentDockHost, composerExpanded, input, setComposerExpanded, showVoiceBar]);
+    if (editorVisible && composerExpanded && !input.trim()) setComposerExpanded(false);
+  }, [composerExpanded, editorVisible, input, setComposerExpanded]);
 
   useLayoutEffect(() => {
-    const fromRect = composerTransitionRectRef.current;
-    composerTransitionRectRef.current = null;
     const surface = composerSurfaceRef.current;
-    const textarea = composerTextareaRef.current;
-    if (!fromRect || !surface || !textarea) return;
-
-    // Set the destination dimensions before measuring. The actual layout only
-    // changes once; the short transition below is compositor-only.
-    if (composerExpanded) {
-      textarea.style.height = "";
-    } else {
-      textarea.style.height = "0px";
-      const compactStyles = window.getComputedStyle(textarea);
-      const maxHeight = Number.parseFloat(compactStyles.maxHeight);
-      const desiredHeight = textarea.scrollHeight;
-      textarea.style.height = `${Number.isFinite(maxHeight)
-        ? Math.min(desiredHeight, maxHeight)
-        : desiredHeight}px`;
-    }
-
-    const toRect = surface.getBoundingClientRect();
-    if (
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
-      fromRect.width <= 0 || fromRect.height <= 0 ||
-      toRect.width <= 0 || toRect.height <= 0
-    ) {
-      return;
-    }
-
-    const easing =
-      window.getComputedStyle(document.documentElement)
-        .getPropertyValue("--motion-ease-emphasized")
-        .trim() || "cubic-bezier(0.2, 0, 0, 1)";
-    // FLIP keeps the composer's bottom edge as its anchor, so the expanded
-    // surface grows upward from the same place as the compact pill.
-    const animation = surface.animate(
-      [
-        {
-          transformOrigin: "left bottom",
-          transform: `translate3d(${fromRect.left - toRect.left}px, ${fromRect.bottom - toRect.bottom}px, 0) scale(${fromRect.width / toRect.width}, ${fromRect.height / toRect.height})`,
-        },
-        {
-          transformOrigin: "left bottom",
-          transform: "translate3d(0, 0, 0) scale(1, 1)",
-        },
-      ],
-      { duration: 120, easing, fill: "none" },
-    );
-    composerSurfaceAnimationRef.current = animation;
-    animation.onfinish = () => {
-      if (composerSurfaceAnimationRef.current === animation) {
-        composerSurfaceAnimationRef.current = null;
-      }
-    };
-    animation.oncancel = () => {
-      if (composerSurfaceAnimationRef.current === animation) {
-        composerSurfaceAnimationRef.current = null;
-      }
-    };
-  }, [composerExpanded]);
+    if (!surface || !editorVisible || typeof ResizeObserver === "undefined") return;
+    // Animate the painted frame, including the retained shell that clips its
+    // contents. Layout is already final. No per-keystroke geometry reads.
+    const frame = surface.parentElement?.closest<HTMLElement>('[data-agent-dock-surface="text"]') ?? surface;
+    let previous = 0;
+    let motion: Animation | undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect.height ?? 0;
+      const before = previous;
+      previous = next;
+      if (!before || !next || before === next || !frame.animate ||
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const from = motion?.playState === "running" ? frame.getBoundingClientRect().height : before;
+      motion?.cancel();
+      const spring = getComputedStyle(frame).getPropertyValue("--morphy-spring-default-ease").trim();
+      motion = frame.animate([
+        { transformOrigin: "center bottom", transform: `translateZ(0) scaleY(${from / next})` },
+        { transformOrigin: "center bottom", transform: "translateZ(0) scaleY(1)" },
+      ], { duration: 200, easing: spring || "cubic-bezier(0.2, 0, 0, 1)" });
+    });
+    observer.observe(frame);
+    return () => { observer.disconnect(); motion?.cancel(); };
+  }, [agentDockHost, editorVisible]);
 
   useEffect(() => {
     if (!composerExpanded) return;
@@ -8132,13 +8060,16 @@ export function AgentChatWorkspace({
     });
   }, [handleSelectConversation, applicationOwnerId]);
 
-  const handleCreateNewPuppyChat = puppyHistory.create;
+  const puppyReadOnly = pickerLink?.state === "quiet";
+  const handleCreateNewPuppyChat = useCallback(() => {
+    if (!puppyReadOnly) puppyHistory.create();
+  }, [puppyHistory, puppyReadOnly]);
   const handleSelectPuppyConversation = puppyHistory.select;
   const handleRenamePuppyConversation = (id: string, title: string) => {
-    puppyHistory.rename(id, title);
+    if (!puppyReadOnly) puppyHistory.rename(id, title);
   };
   const handleDeletePuppyConversation = (id: string) => {
-    puppyHistory.remove(id);
+    if (!puppyReadOnly) puppyHistory.remove(id);
   };
 
   const isOneStreamActive =
@@ -8789,13 +8720,26 @@ export function AgentChatWorkspace({
     if (next === "puppy") enterPuppySurface();
     else setAgentSurface(next);
   };
+  const hasStartedConversation = messages.some(
+    (message) => message.id !== "agent-greeting",
+  );
+  const modelSwitch = useModelSwitchNotice({
+    ownerId: isVaultUnlocked ? applicationOwnerId : null,
+    threadId: openingConversationId ?? conversationId,
+    hasTurns: !openingConversationId && (hasStartedConversation ||
+      (isPuppySurface && puppyConversations.some(row => row.id === puppyConversationId && row.message_count > 0))),
+    surface: agentSurface,
+    preference: modelPreference,
+    onSurfaceChange: changeChatRuntime,
+    onModelChange: handleOneModelChange,
+  });
   const runtimeControls = {
     surface: agentSurface,
     preference: modelPreference,
     saving: modelPreferenceSaving,
     puppyLive: puppyLiveOnBuild,
-    onSurfaceChange: changeChatRuntime,
-    onModelChange: handleOneModelChange,
+    onSurfaceChange: modelSwitch.onSurfaceChange,
+    onModelChange: modelSwitch.onModelChange,
   };
   const runtimeControlsRef = useRef(runtimeControls);
   useEffect(() => {
@@ -8919,54 +8863,64 @@ export function AgentChatWorkspace({
     return () => window.removeEventListener(ONE_CHAT_REPLY_MESSAGE_EVENT, listener);
   }, [handleReplyMessage]);
 
+  // Deleting either side removes the whole exchange, here and in what One reads next.
   const handleDeleteMessage = useCallback(
     (messageId: string) => {
-      const snapshot = messagesRef.current;
-      const targetIndex = snapshot.findIndex(
-        (item) => item.id === messageId || item.serverMessageId === messageId,
-      );
-      if (targetIndex < 0) return;
-      const target = snapshot[targetIndex]!;
-      const isLatestAssistant =
-        target.role === "assistant" && snapshot[snapshot.length - 1]?.id === target.id;
-      if (
-        target.role === "assistant" &&
-        (target.status === "streaming" || (isStreaming && isLatestAssistant))
-      ) {
-        return;
-      }
-      setMessages((current) => current.filter((item) => item.id !== target.id));
-      setReplyTarget((current) =>
-        current &&
-        (current.messageId === target.id ||
-          (target.serverMessageId && current.messageId === target.serverMessageId))
-          ? null
-          : current,
-      );
+      const before = messagesRef.current;
+      const removed = pairedExchange(before, messageId);
+      if (!removed.length || removed.some((item) => item.id === "agent-greeting")) return;
+      const latest = before[before.length - 1];
+      if (removed.some((item) => item.role === "assistant" &&
+        (item.status === "streaming" || (isStreaming && item.id === latest?.id)))) return;
+      const gone = new Set(removed.flatMap((item) => [item.id, ...(item.serverMessageId ? [item.serverMessageId] : [])]));
+      const drop = () => {
+        setMessages((current) => current.filter((item) => !gone.has(item.id) && !(item.serverMessageId && gone.has(item.serverMessageId))));
+        setReplyTarget((current) => (current && gone.has(current.messageId) ? null : current));
+      };
+      drop();
       const activeConversationId = conversationIdRef.current;
-      const persistedMessageId = target.serverMessageId ?? target.id;
-      if (!activeConversationId || !persistedMessageId || target.id === "agent-greeting") {
-        return;
-      }
+      if (!activeConversationId) return;
       const ownerUid = applicationOwnerId;
+      const mayBeUnsaved = removed.some((item) => item.status === "error");
       void (async () => {
+        const settled = new Set<string>();
+        const key = vaultKeyRef.current;
+        let partial = false;
         try {
-          await deleteAgentChatMessage(activeConversationId, persistedMessageId);
-          if (ownerUid) {
-            clearAgentChatHistoryCache(ownerUid, { includeDevice: false });
+          for (const id of exchangeIds(removed)) {
+            if (workspaceOwnerIdRef.current !== ownerUid || vaultKeyRef.current !== key) return;
+            if (settled.has(id)) continue;
+            const receipt = await deleteAgentChatMessage(activeConversationId, id, {
+              vaultKey: key, mayBeUnsaved,
+            });
+            if (receipt.messageIds.length) settled.add(id);
+            for (const goneId of receipt.messageIds) { settled.add(goneId); gone.add(goneId); }
           }
         } catch {
-          setMessages((current) => {
-            if (current.some((item) => item.id === target.id)) return current;
-            const next = [...current];
-            next.splice(Math.min(targetIndex, next.length), 0, target);
-            return next;
-          });
-          toast.error("Could not delete message. Please try again.");
+          if (workspaceOwnerIdRef.current !== ownerUid) return;
+          if (!settled.size) {
+            if (conversationIdRef.current === activeConversationId) {
+              setMessages((current) => restoreMessages(current, before, removed));
+            }
+            toast.error("Could not delete message. Please try again.");
+            return;
+          }
+          partial = true;
+        }
+        if (workspaceOwnerIdRef.current !== ownerUid) return;
+        const affected = before.filter(item => gone.has(item.id) || (item.serverMessageId && gone.has(item.serverMessageId)));
+        void chatMemory.withdrawMessages(activeConversationId, affected.map(item => item.id), before)
+          .catch(() => toast.error("Could not verify removal from pending memory."));
+        if (ownerUid) clearAgentChatHistoryCache(ownerUid, { includeDevice: true });
+        if (conversationIdRef.current === activeConversationId) drop();
+        if (partial) {
+          toast.error("Only part of the deletion was confirmed. Reopen the chat to check what remains.");
+        } else if (affected.some((item) => item.memoryCapture?.phase === "saved" || item.memoryCapture?.phase === "partial")) {
+          toast.info("Message deleted. What One saved to Memory stays until you remove it there.");
         }
       })();
     },
-    [applicationOwnerId, isStreaming],
+    [applicationOwnerId, chatMemory, isStreaming],
   );
 
   // Capture belongs to the unlocked owner session. Changing screens or chats
@@ -13074,6 +13028,7 @@ export function AgentChatWorkspace({
             });
             finalizeSettledTurn(finalConversationId, false);
           },
+          onRunId: (runId) => setMessages((current) => withTurnRunId(current, assistantMessageId, runId)),
           onServerMessageId: (serverMessageId) => {
             latestServerMessageId = serverMessageId;
             aliasAgentThoughtSummaryServerId({
@@ -13764,6 +13719,7 @@ export function AgentChatWorkspace({
               sources,
             }));
           },
+          onRunId: (runId) => setMessages((current) => withTurnRunId(current, assistantMessageId, runId)),
           onServerMessageId: (serverMessageId) => {
             if (!streamAbortController.signal.aborted) {
               setPendingSpecialistDirective(current =>
@@ -16010,9 +15966,6 @@ export function AgentChatWorkspace({
     [user?.displayName, user?.email],
   );
   const userAvatarUrl = useEffectiveAvatarUrl();
-  const hasStartedConversation = messages.some(
-    (message) => message.id !== "agent-greeting",
-  );
   const calendarRestorePending = Boolean(applicationOwnerId &&
     (handoff?.calendarSlot || handoff?.calendarInvitation || handoff?.calendarRequest || handoff?.calendarAttendance)?.ownerId === applicationOwnerId);
   // After unlock the welcome waits for history; the space must not stay blank.
@@ -18039,7 +17992,8 @@ export function AgentChatWorkspace({
       activeConversationId={isPuppySurface ? puppyConversationId : openingConversationId ?? conversationId}
       loading={sidebarHistoryLoading}
       disabled={isPuppySurface ? false : (!hasChatAccess || historyInteractionDisabled)}
-      createNewDisabled={isPuppySurface ? false : createNewChatDisabled}
+      createNewDisabled={isPuppySurface ? puppyReadOnly : createNewChatDisabled}
+      readOnly={isPuppySurface && puppyReadOnly}
       actionPendingId={historyActionPendingId}
       className={sidebarClassName}
       collapsed={collapsed}
@@ -18076,7 +18030,8 @@ export function AgentChatWorkspace({
     owner: renderedWorkspaceOwnerId, vaultEpoch: vaultSessionEpoch,
     ready: isCanonicalChatActive && hasChatAccess && !authLoading && !sessionVerificationRequired && isVaultUnlocked,
     disabled: !isPuppySurface && historyInteractionDisabled,
-    createDisabled: !isPuppySurface && createNewChatDisabled,
+    createDisabled: isPuppySurface ? puppyReadOnly : createNewChatDisabled,
+    readOnly: isPuppySurface && puppyReadOnly,
     open: isHistoryDrawerOpen, surface: agentSurface,
     conversations: isPuppySurface ? puppyConversations : historyListOwner.current &&
       isValidatedAuthSessionOwnerCurrent(historyListOwner.current.auth) && isVaultSessionEpochCurrent(historyListOwner.current.epoch)
@@ -18337,7 +18292,6 @@ export function AgentChatWorkspace({
       return undefined;
     },
   } : null);
-  const compactRootComposer = isCanonicalChatRoute && !composerExpanded;
   const composerHasDraft =
     input.length > 0 ||
     longPromptAttachment !== null ||
@@ -18356,40 +18310,14 @@ export function AgentChatWorkspace({
   const micUnavailableVisual = voiceUnavailable || micDisabled;
   const micDescription = voiceUnavailableNotice ?? activeVoiceUnavailableReason ?? undefined;
   const micTitle = activeVoiceUnavailableReason ?? "Start voice mode";
-  const rootLeadingVoiceButton = agentVoiceEnabled && compactRootComposer ? (
-    <ShellActionSurface
-      type="button"
-      data-native-voice-control-id="one_voice_agent_chat_start"
-      data-testid="one-voice-agent-chat-start"
-      data-agent-composer-action="mic"
-      data-agent-composer-primary={!micUnavailableVisual || undefined}
-      data-voice-unavailable={micUnavailableVisual || undefined}
-      ripple={!micDisabled}
-      className={
-        micDisabled
-          ? "text-[color:var(--app-secondary-label)] opacity-60"
-          : voiceUnavailable
-            ? "text-[color:var(--app-secondary-label)] opacity-80"
-            : "text-[color:var(--app-accent-fg)]"
-      }
-      aria-disabled={micDisabled || undefined}
-      onClick={() => {
-        void handleComposerVoiceAction();
-      }}
-      aria-label="Start voice mode"
-      aria-description={micDescription}
-      title={micTitle}
-    >
-      <AudioLines className="size-4" />
-    </ShellActionSurface>
-  ) : null;
   const composerActionRail = (
     <>
-      {agentVoiceEnabled && !compactRootComposer ? (
+      {agentVoiceEnabled ? (
         <ShellActionSurface
           type="button"
           data-native-voice-control-id="one_voice_agent_chat_start"
           data-testid="one-voice-agent-chat-start"
+          wrapperClassName="one-editor-mic"
           data-agent-composer-action="mic"
           data-voice-unavailable={micUnavailableVisual || undefined}
           ripple={!micDisabled}
@@ -18420,7 +18348,7 @@ export function AgentChatWorkspace({
           rippleEffect="fill"
           data-testid="agent-chat-stop-turn"
           data-agent-composer-action="stop"
-          data-agent-composer-primary={compactRootComposer || undefined}
+          data-agent-composer-primary="true"
           aria-label="Stop One"
           title="Stop One"
           onClick={() => {
@@ -18429,7 +18357,7 @@ export function AgentChatWorkspace({
         >
           <StopSquare className="h-3.5 w-3.5" />
         </ShellActionSurface>
-      ) : !compactRootComposer || composerHasDraft || !agentVoiceEnabled ? (
+      ) : (
         <>
           {queueWhileReplying && canInterruptAndSend && canSend ? (
             <button
@@ -18457,8 +18385,9 @@ export function AgentChatWorkspace({
           <ShellActionSurface
             variant="accent"
             type="submit"
+            wrapperClassName="one-editor-send"
             data-agent-composer-action="send"
-            data-agent-composer-primary={compactRootComposer || undefined}
+            data-agent-composer-primary="true"
             rippleEffect="fill"
             className="disabled:bg-black/[0.06] disabled:text-[rgba(0,0,0,0.36)] dark:disabled:bg-white/[0.08] dark:disabled:text-zinc-500"
             disabled={!canSend}
@@ -18476,7 +18405,7 @@ export function AgentChatWorkspace({
             <Send className="h-4 w-4" />
           </ShellActionSurface>
         </>
-      ) : null}
+      )}
     </>
   );
 
@@ -19205,8 +19134,8 @@ export function AgentChatWorkspace({
                 onOpenChange={(open) => setRuntimeMenuOwner(open ? runtimeKey : null)}
                 onPuppyHost={setPuppyPickerHost}
                 puppyModels={puppyModelMenu}
-                onSurfaceChange={changeChatRuntime}
-                onModelChange={handleOneModelChange}
+                onSurfaceChange={modelSwitch.onSurfaceChange}
+                onModelChange={modelSwitch.onModelChange}
               />
               <ShellActionSurface
                 variant="avatar"
@@ -19260,6 +19189,12 @@ export function AgentChatWorkspace({
             nativeReady={isCanonicalChatActive && hasChatAccess && isVaultUnlocked}
           />
 
+          {modelSwitch.message ? (
+            <AgentDockExtrasPortal enabled={isCanonicalChatRoute} routeActive={isCanonicalChatActive} visible={!showVoiceBar || isPuppySurface}>
+              <ModelSwitchNotice message={modelSwitch.message} compact={modelSwitch.compact} />
+            </AgentDockExtrasPortal>
+          ) : null}
+
           {/* Both transcripts are HIDDEN rather than unmounted inside ONE
               GPU-composited cross-slide stage so switching between Cloud (One)
               and Local (Puppy One) animates purely on transform and opacity
@@ -19295,7 +19230,7 @@ export function AgentChatWorkspace({
                     key={`${applicationOwnerId}:${vaultSessionEpoch}`}
                     pickerHost={puppyPickerHost}
                     modelMenu={puppyModelMenu}
-                    onReturnToCloud={() => changeChatRuntime("one")}
+                    onReturnToCloud={() => modelSwitch.onSurfaceChange("one")}
                     history={puppyHistory}
                     active={isPuppySurface && isVaultUnlocked && (!isCanonicalChatRoute || isCanonicalChatActive)}
                     sharedDock={isCanonicalChatRoute}
@@ -21694,34 +21629,17 @@ export function AgentChatWorkspace({
                         handleSelectLocalFiles(dropped, "device");
                       }
                     }}
+                    data-one-editor={composerHasDraft || composerExpanded || activeDriveSearchSelection || replyTarget ? "draft" : "idle"}
                     className={cn(
-                      composerExpanded
-                        ? "agent-chat-composer-surface relative mb-2 block overflow-hidden rounded-[24px]"
-                        : "agent-chat-composer-surface agent-chat-composer-compact flex min-w-0 items-end gap-2 overflow-hidden",
-                      !isCanonicalChatRoute && "max-w-none",
-                      composerExpanded
-                        ? isCanonicalChatRoute
-                          ? ""
-                          : "bg-foreground/[0.045] shadow-[0_18px_55px_-42px_rgba(0,0,0,0.55)] ring-1 ring-inset ring-foreground/[0.045]"
-                        : isCanonicalChatRoute
-                          ? ""
-                          : "bg-foreground/[0.045] shadow-[0_18px_55px_-42px_rgba(0,0,0,0.55)]",
+                      "agent-chat-composer-surface relative flex min-w-0 overflow-hidden",
+                      !isCanonicalChatRoute && "max-w-none bg-foreground/[0.045] shadow-[0_18px_55px_-42px_rgba(0,0,0,0.55)]",
                     )}
                   >
-                    {rootLeadingVoiceButton ? (
-                      <div className="agent-chat-composer-actions flex shrink-0 items-center">
-                        {rootLeadingVoiceButton}
-                      </div>
-                    ) : null}
                     <div
                       role="group"
                       aria-label={composerDraftEmpty ? "Message composer, empty" : "Message composer, in use"}
                       data-composer-draft-empty={composerDraftEmpty}
-                      className={
-                        composerExpanded
-                          ? "relative"
-                          : "relative flex min-h-0 min-w-0 flex-1 items-center"
-                      }
+                      className="relative flex min-h-0 min-w-0 flex-1 items-center"
                     >
                       <textarea
                         data-profile-composer="true"
@@ -21759,51 +21677,38 @@ export function AgentChatWorkspace({
                           recoveryInspectionPending ||
                           isVoiceConnecting
                         }
-                        placeholder={
-                          (composerExpanded
-                            ? "Write a longer message..."
-                            : isCanonicalChatRoute ? "Message One" : "Message One...")
-                        }
+                        placeholder={composerPlaceholder}
                         rows={1}
-                        className={
-                          composerExpanded
-                            ? cn(
-                                "block h-[30dvh] w-full resize-none overscroll-contain overflow-y-auto bg-transparent px-4 pb-14 pt-4 text-[16px] leading-6 text-foreground caret-[color:var(--app-accent)] outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60 sm:px-5 sm:pb-16 sm:pt-5 sm:text-sm break-words [overflow-wrap:anywhere] [word-break:break-word]",
-                                canInterruptAndSend && canSend ? "pr-44 sm:pr-48" : "pr-32 sm:pr-36",
-                              )
-                            : "agent-chat-composer-field block w-full min-w-0 resize-none overscroll-contain overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-0 bg-transparent text-[16px] text-foreground caret-[color:var(--app-accent)] outline-none shadow-none focus-visible:border-transparent focus-visible:ring-0 placeholder:text-muted-foreground/70 disabled:cursor-not-allowed disabled:opacity-60 break-words [overflow-wrap:anywhere] [word-break:break-word]"
-                        }
+                        className="agent-chat-composer-field block w-full min-w-0 resize-none overscroll-contain overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-0 bg-transparent text-foreground caret-[color:var(--app-accent)] outline-none shadow-none focus-visible:border-transparent focus-visible:ring-0 placeholder:text-muted-foreground/70 disabled:cursor-not-allowed disabled:opacity-60 break-words [overflow-wrap:anywhere] [word-break:break-word]"
                       />
                     </div>
-                        <div
-                          className={
-                            composerExpanded
-                              ? "absolute bottom-3 right-3 flex items-center gap-2 sm:bottom-4 sm:right-4"
-                              : "flex shrink-0 items-center gap-1.5"
-                          }
-                        >
-                          <div className="agent-chat-composer-actions flex items-center gap-0.5">
-                            {!nativeDockPorts?.owned ? (
-                              <AgentAttachmentLeadingControls
-                                key={`${composerDraft.context}:${vaultSessionEpoch}`}
-                                popoverAlign="end"
-                                onOpenChatTasks={openChatTasks}
-                                nativeAttachRequest={nativeAttachRequest}
-                                disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
-                                vaultUnlocked={isVaultUnlocked}
-                                ownerId={applicationOwnerId}
-                                vaultKey={vaultKey}
-                                vaultOwnerToken={vaultOwnerToken}
-                                attachmentCount={pendingMediaAttachments.length}
-                                trackOperation={trackComposerOperation}
-                                onSelectLocalFiles={handleSelectLocalFiles}
-                                onSelectOneFile={handleSelectOneFile}
-                                onRequireVault={() => setVaultDialogOpen(true)}
-                              />
-                            ) : null}
-                            {composerActionRail}
-                          </div>
-                        </div>
+                    <div
+                      className="agent-chat-composer-actions flex shrink-0 items-center justify-end gap-1.5"
+                      onMouseDown={event => {
+                        // Keep the rail under the pointer until the click lands.
+                        if (document.activeElement === composerTextareaRef.current) event.preventDefault();
+                      }}
+                    >
+                      {!nativeDockPorts?.owned ? (
+                        <AgentAttachmentLeadingControls
+                          key={`${composerDraft.context}:${vaultSessionEpoch}`}
+                          popoverAlign="end"
+                          onOpenChatTasks={openChatTasks}
+                          nativeAttachRequest={nativeAttachRequest}
+                          disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
+                          vaultUnlocked={isVaultUnlocked}
+                          ownerId={applicationOwnerId}
+                          vaultKey={vaultKey}
+                          vaultOwnerToken={vaultOwnerToken}
+                          attachmentCount={pendingMediaAttachments.length}
+                          trackOperation={trackComposerOperation}
+                          onSelectLocalFiles={handleSelectLocalFiles}
+                          onSelectOneFile={handleSelectOneFile}
+                          onRequireVault={() => setVaultDialogOpen(true)}
+                        />
+                      ) : null}
+                      {composerActionRail}
+                    </div>
                   </AgentBarSurface>
                 </form>
             </div>

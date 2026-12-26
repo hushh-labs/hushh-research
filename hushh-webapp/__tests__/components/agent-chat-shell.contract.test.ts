@@ -44,7 +44,7 @@ describe("private-agent chat shell contract", () => {
     expect(workspace).toContain("ShellActionSurface");
     expect(workspace).not.toContain("animate-in fade-in slide-in-from-bottom-1");
     expect(workspace).toContain('"agent-chat-composer"');
-    expect(workspace).toContain("agent-chat-composer-compact");
+    expect(workspace).toContain("data-one-editor=");
     // Persistent desktop column (2026-09-29): one solid chat-scoped surface
     // beside the conversation, separated by a hairline, never glass.
     expect(history).toContain('"border-r border-[color:var(--one-chat-divider)] bg-[color:var(--one-chat-sidebar)]"');
@@ -106,8 +106,7 @@ describe("private-agent chat shell contract", () => {
     const workspace = read("components/agent/agent-chat-workspace.tsx");
 
     // Founder direction (2026-09-29): no expand/collapse icon, and a second
-    // line no longer jumps into the tall editor. The tall editor remains only
-    // for opening a pasted-text attachment from its chip.
+    // line grows in the same editor, even when a pasted draft is opened.
     expect(workspace).not.toContain('"agent-chat-composer-expand"');
     expect(workspace).not.toContain("Expand message editor");
     expect(workspace).not.toContain("shouldAutoExpand");
@@ -121,19 +120,16 @@ describe("private-agent chat shell contract", () => {
     expect(workspace).not.toContain("<Sparkle");
     expect(read("components/agent/one-model-connection.tsx")).not.toContain("<Sparkle");
     expect(workspace).not.toContain("agent-chat-composer\"\n                      className=\"flex min-h-16 items-end gap-2 rounded-2xl border");
-    expect(workspace).toContain('"flex shrink-0 items-center gap-1.5"');
+    expect(workspace).toContain("agent-chat-composer-actions flex shrink-0 items-center justify-end gap-1.5");
     // One text box serves both sizes: two separate ones were swapped when a
     // long draft auto-expanded and keystrokes in that frame were lost.
     expect(workspace.match(/ref=\{composerTextareaRef\}/g) ?? []).toHaveLength(1);
-    expect(read("app/globals.css")).toContain("max-height: min(10rem, 24dvh)");
+    expect(read("app/globals.css")).toContain("max-height: min(32dvh, 220px)");
     // The transcript's bottom band follows the composer's measured height.
     expect(workspace).toContain("--agent-chat-composer-stack-height");
-    expect(workspace).toContain("h-[30dvh]");
-    expect(workspace).toContain("{ duration: 120, easing, fill: \"none\" }");
-    expect(workspace).toContain("transformOrigin: \"left bottom\"");
-    // `composerLong` was removed from this file some time ago; the expanded
-    // editor is driven by `composerExpanded` now. The stale name had left this
-    // whole case red, which is how a red suite stops being read at all.
+    expect(workspace).not.toContain("h-[30dvh]");
+    expect(workspace).toContain('transformOrigin: "center bottom"');
+    expect(workspace).toContain("prefers-reduced-motion: reduce");
     expect(workspace).toContain("composerExpanded ?");
     expect(workspace).not.toContain("Expanded message</span>");
     expect(workspace).not.toContain("Writing in expanded composer");
@@ -322,8 +318,8 @@ describe("private-agent chat shell contract", () => {
     expect(workspace).not.toContain("<AgentVoiceWaveInput");
     // A command result can outlive capture. Never measure the hidden editor;
     // its visibility change must trigger sizing when that result is dismissed.
-    expect(workspace).toContain("if (!textarea || showVoiceBar) return;");
-    expect(workspace).toContain("[agentDockHost, composerExpanded, input, setComposerExpanded, showVoiceBar]");
+    expect(workspace).toContain("const editorVisible = !showVoiceBar && !isPuppySurface;");
+    expect(workspace).toContain("useComposerFieldSize(composerTextareaRef, agentDockHost, editorVisible, input, composerPlaceholder)");
     expect(providers).toContain("pathname === ROUTES.HOME");
     expect(providers).toContain("agentBarHidden:");
   });

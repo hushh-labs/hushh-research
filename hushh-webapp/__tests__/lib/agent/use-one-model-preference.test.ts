@@ -96,3 +96,19 @@ it("keeps the verified badge painted without flashing null across same-owner rou
   );
   unmount();
 });
+
+it("confirms only a save that actually changes the effective model to the requested choice", async () => {
+  const { result } = renderHook(() => useOneModelPreference(user, true));
+  await waitFor(() => expect(result.current.modelPreference).toEqual(preference));
+  const confirmed = vi.fn();
+  mocks.set.mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValueOnce(preference)
+    .mockResolvedValueOnce({ ...preference, effective_model: "new" });
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    act(() => result.current.handleOneModelChange("new", confirmed));
+    await waitFor(() => expect(result.current.modelPreferenceSaving).toBe(false));
+    expect(mocks.set).toHaveBeenCalledTimes(attempt);
+    expect(confirmed).toHaveBeenCalledTimes(attempt === 3 ? 1 : 0);
+  }
+});

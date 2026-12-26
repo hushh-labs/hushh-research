@@ -142,7 +142,8 @@ describe("PuppyOneSurface identity", () => {
     expect(screen.queryByTestId("menu-models")).toBeNull();
   });
 
-  it("opens the Puppy composer on first activation without a second Start step", async () => {
+  it("opens the connected local bridge on first activation even with a quiet relay", async () => {
+    mocks.link.current = { ...reporting(), state: "quiet" };
     mocks.fetchPuppyStatus.mockResolvedValue({ connected: true, model: "local-model" });
     function Workspace() {
       const history = usePuppyConversations(mocks.owner, true);

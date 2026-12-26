@@ -1,6 +1,6 @@
 // Synthetic identity/vault ports only. Workspace, drawer, reset, queue and
 // informational AG-UI transport remain production code.
-import { createContext } from "react";
+import { createContext, useState } from "react";
 
 const user = { uid: "new-chat-test-owner", displayName: location.search.includes("long=1")
   ? "AlexandriaVeryLongPreferredFirstNameForChatLayoutVerification Owner"
@@ -47,11 +47,31 @@ export const useEntryWelcome = () => null;
 export const ModelPreferenceService = { get: async () => ({ choices: [], effective_model: "test" }) };
 const syntheticModelPreference = { choices: [], source: "owner_pod", effective_provider: "azure_openai", effective_model: "a-long-private-deployment-name", verification: "unverified" };
 const ignoreModelChange = () => {};
-export const useOneModelPreference = () => ({
-  modelPreference: location.search.includes("model=1") ? syntheticModelPreference : null,
-  modelPreferenceSaving: false,
-  handleOneModelChange: ignoreModelChange,
-});
+export function useOneModelPreference() {
+  const [model, setModel] = useState("gemini-helium");
+  if (location.search.includes("switch=1")) {
+    return {
+      modelPreference: {
+        user_id: user.uid, effective_model: model, effective_provider: "gemini",
+        selected_model: model, source: "user", verification: "unverified",
+        choices: [
+          { model_id: "gemini-helium", label: "Gemini Helium", is_default: true, is_active: model === "gemini-helium" },
+          { model_id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", is_default: false, is_active: model === "gemini-4-hydrogen" },
+        ],
+      },
+      modelPreferenceSaving: false,
+      handleOneModelChange(next: string, confirmed?: () => void) {
+        setModel(next);
+        confirmed?.();
+      },
+    };
+  }
+  return {
+    modelPreference: location.search.includes("model=1") ? syntheticModelPreference : null,
+    modelPreferenceSaving: false,
+    handleOneModelChange: ignoreModelChange,
+  };
+}
 const search = new URLSearchParams();
 export const usePathname = () => "/";
 export const useSearchParams = () => search;

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const runtimeMocks = vi.hoisted(() => ({
   registerSnapshot: vi.fn(async () => undefined),
+  withdrawSources: vi.fn(async () => undefined),
   withdrawConversation: vi.fn(async () => undefined),
   peekPendingMessages: vi.fn(() => []),
   recordUsage: vi.fn(async () => undefined),
@@ -31,6 +32,19 @@ describe("useChatMemory chat-switching and vault-lock boundaries", () => {
   afterEach(() => {
     cleanup();
     CacheService.getInstance().clear();
+  });
+
+  it("withdraws the matching restored occurrence without replaying it", async () => {
+    const messages = ["old", "next"].map(id =>
+      ({ id, role: "user" as const, restoredFromHistory: true, text: "Yes" }));
+    const { result } = renderHook(() => useChatMemory({
+      userId: "owner", vaultKey: "key", vaultEpoch: 1, vaultOwnerToken: "token",
+      getToken: () => "token", conversationId: "chat", messages,
+    }));
+    await result.current.withdrawMessages("chat", ["next"], messages);
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("user\n#2\nYes"));
+    expect(runtimeMocks.withdrawSources).toHaveBeenCalledWith("chat", [Buffer.from(bytes).toString("hex")]);
+    expect(runtimeMocks.registerSnapshot).not.toHaveBeenCalled();
   });
 
   it("ignores restored historical turns when switching chats while capturing live turns in that reopened chat", async () => {
