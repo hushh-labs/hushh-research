@@ -536,6 +536,7 @@ export function A2uiConnectorSurfaceCard({
                   : effectiveStatus === "unverified" ? "One could not verify access for this request."
                   : effectiveStatus === "restricted" ? "Review your deployment settings to use this connection."
                   : firstConnect && provider === "stripe_paying" ? meta.purpose
+                  : firstConnect && provider === "gmail" ? "Lets One read, organize and send mail from the account you pick."
                   : firstConnect ? `Connect ${meta.displayName} to continue.`
                   : meta.purpose}
               </SurfaceCardDescription>
