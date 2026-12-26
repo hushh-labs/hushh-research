@@ -1569,8 +1569,11 @@ async def test_account_reads_only_requested_grant_projection(monkeypatch, counts
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "operation,query,asked",
-    # Recent is the Inbox alone; a search covers all mail.
-    [("recent", {}, ("INBOX", None)), ("search", {"query": "priya"}, (None, "priya"))],
+    # Recent is the Inbox without bulk and no-reply mail; a search covers all mail.
+    [
+        ("recent", {}, ("INBOX", mail._FROM_PEOPLE)),
+        ("search", {"query": "priya"}, (None, "priya")),
+    ],
 )
 async def test_lists_group_a_conversation_and_date_it_without_its_thread_id(
     monkeypatch, operation, query, asked

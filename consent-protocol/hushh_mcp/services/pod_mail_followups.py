@@ -29,7 +29,11 @@ from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
 from hushh_mcp.services.gmail_conversation_changes import ConversationAction
-from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
+from hushh_mcp.services.gmail_metadata_reader import (
+    _NUDGE_QUERY,
+    GmailMetadataError,
+    GmailMetadataReader,
+)
 from hushh_mcp.services.mail_ai_policy import followups_wait_for_group_read
 from hushh_mcp.services.mail_promise_date import promise_deadline
 from hushh_mcp.services.mail_source_identity import (
@@ -45,6 +49,9 @@ from hushh_mcp.services.pod_gmail_local import PodGmailConnection
 from hushh_mcp.services.pod_mail_sync_state import resolve_store
 
 _logger = logging.getLogger(__name__)
+
+# Mail from people. Not every mailbox is sorted into tabs, so it is never asked for Primary by name.
+_FROM_PEOPLE = _NUDGE_QUERY.replace("category:primary ", "")
 
 
 def reply_mode(selection, message) -> str:
@@ -1413,7 +1420,10 @@ async def assess_mail(
         }
 
     if operation == "recent":
-        page = await reader.read("list_recent", {"limit": 12})
+        # What can be tracked: mail from people, as "needs a reply" reads it. A search finds the rest.
+        page = await reader.read(
+            "search_inbox", {"query": _FROM_PEOPLE, "mailbox": "inbox", "limit": 12}
+        )
     elif operation == "search":
         page = await reader.read(
             "search_inbox", {"query": selection.query, "mailbox": "anywhere", "limit": 12}

@@ -310,7 +310,7 @@ export function MailTrackDialog({
               </p>
             ) : rows.length === 0 ? (
               <p className={styles.state} role="status">
-                {applied ? "No emails matched this search." : "No recent conversations in this mailbox."}
+                {applied ? "No emails matched this search." : "No recent emails from people. Search to find any email."}
               </p>
             ) : (
               <ul className={styles.rows}>
