@@ -451,6 +451,21 @@ describe("Top app bar responsive contract", () => {
     expect(source).not.toContain("history.back()");
   });
 
+  it("keeps parent breadcrumb labels readable instead of crushing them beside long page titles", () => {
+    const source = read("components/app-ui/top-app-bar.tsx");
+    const trail = source.slice(
+      source.indexOf("function TopShellBreadcrumbTrail("),
+      source.indexOf("/* ── AppTopShell"),
+    );
+
+    expect(trail).toContain("const hasParent = items.length > 1;");
+    expect(trail).toContain('"min-w-0 flex-1"');
+    expect(trail).toContain('"min-w-0 truncate font-semibold text-current"');
+    expect(trail).toContain(
+      'className="max-w-[9rem] shrink-0 truncate whitespace-nowrap text-[color:var(--app-secondary-label)] transition-colors hover:text-current"',
+    );
+  });
+
   it("keeps setup back as navigation and root completion explicit", () => {
     const topBar = read("components/app-ui/top-app-bar.tsx");
     const back = read("lib/navigation/top-shell-back.ts");
