@@ -192,6 +192,9 @@ describe("clearing", () => {
     const updateActions = { remove: vi.fn(async () => undefined), restore: vi.fn(async () => undefined) };
     render(view(some(8), false, { updateActions }));
     fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    const ask = within(await screen.findByRole("alertdialog", { name: "Clear all 8 updates?" }));
+    expect(updateActions.remove).not.toHaveBeenCalled();
+    fireEvent.click(ask.getByRole("button", { name: "Clear all" }));
     expect(titles()).toEqual([]);
     expect(toast.mock.lastCall![0]).toBe("8 updates cleared");
     await waitFor(() => expect(updateActions.remove).toHaveBeenCalledOnce());
