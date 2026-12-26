@@ -46,8 +46,25 @@ export type KeptEmailDraft = {
   actionId?: string;
   /** When a schedule was asked for. Its ID is made here, so the server may never have seen it. */
   scheduling?: number;
+  /** The offer in the answer that opened it, so that answer does not offer it again. */
+  cardId?: string;
+  /** Several drafts come back in the order they were opened. */
+  openedAt?: number;
 };
 export type KeptEmailDraftChat = { ownerId: string; vaultKey: string | null; conversationId: string };
+
+/**
+ * Where a chat keeps its nth open draft. The first keeps the place it always had. The others
+ * never start with it, because a delete removes everything that starts with the place it is given.
+ */
+export const keptEmailSlotId = (conversationId: string, slot: number) =>
+  slot ? `${slot}/${conversationId}` : conversationId;
+
+/** Nothing waits there: no words, and no email on its way out. */
+export function isKeptEmailSlotFree(ownerId: string, id: string) {
+  const key = `${ownerId}:${id}`;
+  return !pending.has(key) && !onDisk.has(key) && !isKeptEmailSending(ownerId, id);
+}
 
 /** Keeps the unsent email of one chat on this device, sealed with the owner's vault key. */
 export function keepEmailDraft({ ownerId, vaultKey, conversationId }: KeptEmailDraftChat,

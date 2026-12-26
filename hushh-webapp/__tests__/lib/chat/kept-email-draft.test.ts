@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
-import { dropKeptEmailDraft, isKeptEmailSending, keepEmailDraft, lockKeptEmailDrafts, markKeptEmailPrepared, readKeptEmailDraft, settleKeptEmailSend, startKeptEmailSend } from "@/lib/chat/kept-email-draft";
+import { dropKeptEmailDraft, isKeptEmailSending, isKeptEmailSlotFree, keepEmailDraft, keptEmailSlotId, lockKeptEmailDrafts, markKeptEmailPrepared, readKeptEmailDraft, settleKeptEmailSend, startKeptEmailSend } from "@/lib/chat/kept-email-draft";
 import * as storage from "@/lib/storage/encrypted-owner-ui-cache";
 
 const chat = { ownerId: "owner", vaultKey: "a".repeat(64), conversationId: "chat-1" };
@@ -35,6 +35,23 @@ it("never brings back an email that was sent or dismissed, even while its last w
   vi.useRealTimers();
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(await readKeptEmailDraft(chat)).toBeNull();
+});
+
+it("keeps each open email of a chat apart, so dropping the first leaves the second", async () => {
+  // The first keeps the place every chat already used, so a draft kept by an older app comes back.
+  expect(keptEmailSlotId(chat.conversationId, 0)).toBe(chat.conversationId);
+  const second = { ...chat, conversationId: keptEmailSlotId(chat.conversationId, 1) };
+  keepEmailDraft(chat, kept("First"));
+  keepEmailDraft(second, kept("Second"));
+  expect(isKeptEmailSlotFree(chat.ownerId, second.conversationId)).toBe(false);
+  vi.runAllTimers();
+  vi.useRealTimers();
+  await vi.waitFor(async () => expect(await readKeptEmailDraft(second)).toEqual(kept("Second")));
+  dropKeptEmailDraft(chat.ownerId, chat.conversationId);
+  await vi.waitFor(async () => expect(await readKeptEmailDraft(chat)).toBeNull());
+  expect(await readKeptEmailDraft(second)).toEqual(kept("Second"));
+  dropKeptEmailDraft(second.ownerId, second.conversationId);
+  await vi.waitFor(() => expect(isKeptEmailSlotFree(chat.ownerId, second.conversationId)).toBe(true));
 });
 
 it("saves each chat's words on its own, and nothing after sign-out", async () => {
