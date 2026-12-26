@@ -110,7 +110,17 @@ def dns_answers(*ips):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("ips", [[], ["10.0.0.1"], ["8.8.8.8", "127.0.0.1"], ["100.64.0.1"]])
+@pytest.mark.parametrize(
+    "ips",
+    [
+        [],
+        ["10.0.0.1"],
+        ["8.8.8.8", "127.0.0.1"],
+        ["100.64.0.1"],
+        ["168.63.129.16"],
+        ["fec0::1"],
+    ],
+)
 async def test_dns_rejects_whole_mixed_or_private_answer_without_socket(monkeypatch, ips):
     backend = PublicNetworkBackend()
     backend._backend = AsyncMock()
