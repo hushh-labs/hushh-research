@@ -460,6 +460,10 @@ export function scanLine(brief: MailBrief): string {
     : `Checking… ${done} conversations read`;
 }
 
+/** The agent's number goes on from one check to the next, so it says how far a check is only while mail is first read or older mail is added. */
+const countsUp = ({ scanProgress, coverage }: MailBrief) =>
+  Boolean(scanProgress?.checked && (coverage.initialBootstrapCompleted !== true || coverage.extendingSince));
+
 /** One row of a list of conversations: an email One found, or a follow-up it tracks. */
 type ConversationRow = { id: string; pressing: boolean; node: ReactNode };
 
@@ -536,7 +540,7 @@ function AttentionSection({ rows, reserve, loading, away, covered, failure: brie
       {briefLoading || (brief.data?.scanInProgress && !briefFailure && !rows.length) ? (
         <div className={styles.state} data-reserved={reserved || undefined} role="status" aria-label="Checking recent mail" data-testid="brief-checking">
           <p>{briefLoading && props.stage ? briefStageLine(props.stage) : `${props.agentName ?? "One"} is looking over your mail`}</p>
-          {brief.data?.scanProgress?.checked ? <p>{scanLine(brief.data)}</p> : null}
+          {brief.data && countsUp(brief.data) ? <p>{scanLine(brief.data)}</p> : null}
         </div>
       ) : null}
       {waiting && !shown.length ? (
@@ -682,7 +686,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   return (
     <div className={styles.brief} data-testid="mail-brief">
       <div className={styles.view} hidden={view === "followups"}>
-      <MailOverviewBanner {...props.banner} brief={brief.data} failed={!!briefFailure} needsInput={attentionRows.length} reviewable={attention.length > 0} review={()=>setReviewing(true)} />
+      <MailOverviewBanner {...props.banner} brief={brief.data} failed={!!briefFailure} needsInput={attentionRows.length} reviewable={attention.length > 0} review={()=>setReviewing(true)} retry={props.onRetry} />
       {reviewing && <MailReviewDialog mailbox={props.verifiedMailbox} guidance={!!props.verifiedMailbox} items={attention} address={props.mailboxAddress} onClose={()=>setReviewing(false)} onSelect={select}/>}
       {guided && guidance && (
         <MailDraftGuidance

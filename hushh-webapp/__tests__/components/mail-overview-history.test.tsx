@@ -37,7 +37,7 @@ describe("Mailbox coverage", () => {
     fireEvent.click(screen.getByRole("button", { name: /Last 7 days synced/ }));
     expect(screen.getByText("How far back should One look for updates?")).toBeTruthy();
     expect(screen.getByText(/all 2 connected mailboxes/)).toBeTruthy();
-    expect(screen.getByText(/Some messages still need review/)).toBeTruthy();
+    expect(screen.getByText(/One could not be sure about some conversations/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "1 month" }));
     expect(choose).toHaveBeenCalledWith({ days: 30 });
   });
@@ -66,6 +66,18 @@ describe("Mailbox coverage", () => {
     fireEvent.change(screen.getByLabelText("Custom date"), { target: { value: "2025-02-10" } });
     fireEvent.click(screen.getByRole("button", { name: "Use date" }));
     expect(choose).toHaveBeenCalledWith({ since: Date.parse("2025-02-10") / 1000 });
+  });
+
+  it("says how many emails are left, when it last checked without seconds, and why a future date is refused", () => {
+    const retry = vi.fn();
+    render(<MailOverviewBanner {...props} mailboxFailed retry={retry} unchecked={12} brief={b.brief} extendHistory={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Mail history/ }));
+    expect(screen.getByText(/One has not checked 12 emails yet/)).toBeTruthy();
+    expect(screen.getByText(/^Last checked/).textContent).not.toMatch(/\d:\d\d:\d\d/);
+    fireEvent.change(screen.getByLabelText("Custom date"), { target: { value: "2999-01-01" } });
+    expect(screen.getByRole("alert").textContent).toBe("Choose a date that has already passed.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalledOnce();
   });
 
   it("offers only supported windows for shared hosting", () => {

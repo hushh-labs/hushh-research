@@ -535,6 +535,7 @@ export function PrivateMailOverview({
         mailboxCount: viewAll ? lanes.length : 1,
         checkingMailbox: lanes.some(lane => !lane.brief && lane.updating),
         mailboxFailed: lanes.some(lane => lane.error),
+        unchecked: pending.reduce((sum, row) => sum + row.count, 0),
       }}
       verifiedMailbox={box}
       mailboxes={lanes.map(({ box }) => box)}
