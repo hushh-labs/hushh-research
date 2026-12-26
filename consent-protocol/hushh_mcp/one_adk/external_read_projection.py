@@ -431,6 +431,26 @@ def durable_external_read_projection(session: Session) -> Session:
     for key in _EPHEMERAL:
         projected.state.pop(key, None)
     for event in projected.events:
+        # Persist only the read locator. Never restore a grant, RSVP proof or attendee.
+        directive = event.actions.state_delta.get("hussh:pending_directive:calendar_invitations")
+        payload = directive.get("payload") if isinstance(directive, dict) else None
+        if isinstance(payload, dict) and isinstance(payload.get("review"), dict):
+            import re
+
+            card = payload["review"].get("card")
+            if isinstance(card, str) and re.fullmatch(r"[0-9]{10}\.[a-f0-9]{24}", card):
+                locator = {
+                    key: payload[key]
+                    for key in ("accountId", "startAt", "endAt", "timeZone")
+                    if isinstance(payload.get(key), str)
+                    and len(payload[key]) <= 128
+                    and "@" not in payload[key]
+                }
+                if len(locator) == 4:
+                    event.custom_metadata = {
+                        **(event.custom_metadata or {}),
+                        "calendarReplyLookup": {**locator, "card": card},
+                    }
         for key in _EPHEMERAL:
             event.actions.state_delta.pop(key, None)
         if event.content is None:

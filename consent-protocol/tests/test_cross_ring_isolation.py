@@ -166,6 +166,6 @@ append_optional_env() { echo "$1=$2"; }
         )
         assert result.returncode == 0, result.stderr
         expected = ["OMNIGATEWAY_CLIENT_ID", "OMNIGATEWAY_CLIENT_SECRET"]
-        if lane == "production" and recovery == "false":
+        if lane == "production":
             expected.append("WORKOS_SSO_ENABLED=false")
         assert result.stdout.splitlines() == expected

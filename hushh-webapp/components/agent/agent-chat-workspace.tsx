@@ -17659,7 +17659,9 @@ export function AgentChatWorkspace({
     bumpJumpToLatestVisibility();
   }, [jumpEligible, messagesBelow, bumpJumpToLatestVisibility, clearJumpIdleTimer]);
   useEffect(() => () => clearJumpIdleTimer(), [clearJumpIdleTimer]);
-  const showJumpToLatest = !openingConversationId && jumpEligible;
+  // A long invitation review already has its own controls in the reading column.
+  const reviewingInvites = pendingSpecialistDirective?.directive.payload.type === "calendar.invitations";
+  const showJumpToLatest = !openingConversationId && jumpEligible && !reviewingInvites;
   const messagesBelowFrameRef = useRef<number | null>(null);
   const seenTranscriptMessagesRef = useRef<SeenTranscriptMessages>({
     scope: "", conversationId: null, ids: new Set(),
@@ -20686,11 +20688,23 @@ export function AgentChatWorkspace({
                       return <BookingWorkspace key={applicationOwnerId + payload.reviewId} getIdToken={() => user.getIdToken()} reviewId={payload.reviewId} close={() => setPendingSpecialistDirective(null)} />;
                     }
                     if (type === "calendar.invitations" && user && applicationOwnerId) {
-                      return <CalendarInvitationChat key={`${applicationOwnerId}:${vaultSessionEpoch}:${conversationId}:${String(payload.accountId || "default")}:${String(payload.eventId || "list")}:${String(payload.startAt || "")}`}
+                      return <CalendarInvitationChat conversationId={conversationId ?? undefined} key={`${applicationOwnerId}:${vaultSessionEpoch}:${conversationId}:${String(payload.accountId || "default")}:${String(payload.eventId || "list")}:${String(payload.startAt || "")}`}
                         owner={user} ownerId={applicationOwnerId} payload={payload} vaultOwnerCapability={vaultOwnerToken} confirmLegacyTransition={terms => confirmTransition(terms, 'calendar')}
                         expectedAccountId={calendarInvitationContext && calendarInvitationContext.selection.ownerId === applicationOwnerId && calendarInvitationContext.conversationId === conversationIdRef.current ? calendarInvitationContext.selection.accountId ?? "default" : undefined}
                         expectedAccountEmail={calendarInvitationContext && calendarInvitationContext.selection.ownerId === applicationOwnerId && calendarInvitationContext.conversationId === conversationIdRef.current ? calendarInvitationContext.selection.accountEmail : undefined}
-                        onBusyChange={setSpecialistBusy} onClose={() => { setPendingSpecialistDirective(null); setCalendarInvitationContext(null); }}
+                        onBusyChange={setSpecialistBusy} onClose={() => {
+                          const source = directive.sourceAssistantMessageId;
+                          const card = (payload.review as { card?: unknown } | undefined)?.card;
+                          if (source && typeof card === "string") {
+                            const { accountId = "default", timeZone, startAt, endAt } = payload;
+                            updateMessage(source, message => ({
+                              ...message,
+                              calendarReplyLookup: { card, accountId, timeZone, startAt, endAt },
+                            }));
+                          }
+                          setPendingSpecialistDirective(null);
+                          setCalendarInvitationContext(null);
+                        }}
                         onResult={result => appendMessage({ id: `calendar-rsvp-${crypto.randomUUID()}`, role: "assistant", ...stampNow(),
                           text: attendanceResultMessage(result), presentation: "calendar", status: result.calendar === "failed" || result.calendar === "unknown" ? "error" : "done",
                           renderAsPlainAssistantMessage: true })} />;

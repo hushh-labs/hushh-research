@@ -416,3 +416,193 @@ def test_new_conflict_on_another_account_invalidates_the_approved_accept(monkeyp
     assert result["calendar"] == "failed" and "availability changed" in result["calendar_error"]
     assert not [r for r in calendar.requests if r["method"] == "PATCH"]
     assert not mail.sends
+
+
+@pytest.mark.asyncio
+async def test_pending_series_projection_uses_actual_masters_and_one_conflict_set():
+    import json
+    from datetime import datetime, timedelta
+
+    from api.routes.one.pod_calendar_invitations import _invitation
+    from hushh_mcp.agents.calendar.tools import _listed_invitation
+
+    reader = Reader()
+    start = datetime.fromisoformat("2030-10-14T00:00:00+05:30")
+    items = []
+    for n, count in enumerate((90, 90, 65, 82)):
+        for d in range(count):
+            day = start + timedelta(days=d if n != 2 else 7 * (d // 5) + d % 5)
+            first = day + timedelta(minutes=[0, 1140, 1380, 1410][n])
+            last = first + timedelta(minutes=[1440, 150, 60, 90][n])
+            left, right = (
+                {"date": t.date().isoformat()} if n == 0 else {"dateTime": t.isoformat()}
+                for t in (first, last)
+            )
+            e = event(
+                f"{n}_{d}",
+                title=["Daily block", "Launch", "Optional", "Standup"][n],
+                ical_uid=f"series{n}",
+                recurring_event_id=f"series{n}",
+                start=left,
+                end=right,
+                original_start_time=left,
+                organizer={"email": "manish.singh@example.test"},
+            )
+            e["attendees"].append(
+                {
+                    "email": "manish.singh@example.test",
+                    "organizer": True,
+                    "response_status": "accepted",
+                }
+            )
+            e["attendees"].extend(
+                {
+                    "email": f"member{i}@example.test",
+                    "response_status": ["tentative", "declined", "needsAction"][i % 3],
+                }
+                for i in range(9)
+            )
+            items.append(e)
+    assert len(items) == 327
+    for title, offset in [("Growth", 23), ("Launch room", 24), ("Free", 23), ("Declined", 23)]:
+        items.append(
+            event(
+                title,
+                "declined" if title == "Declined" else "accepted",
+                title=title,
+                attendees=[{"email": "owner@example.com", "response_status": "declined"}]
+                if title == "Declined"
+                else [],
+                transparency="transparent" if title == "Free" else "opaque",
+                start={"dateTime": (start + timedelta(hours=offset)).isoformat()},
+                end={"dateTime": (start + timedelta(hours=offset + 1)).isoformat()},
+            )
+        )
+    reader.pages = {
+        ("primary", None): {"events": items[:250], "next_page_token": "two"},
+        ("primary", "two"): {"events": items[250:]},
+        ("work", None): {"events": []},
+    }
+    calls = []
+
+    async def master(**kw):
+        name = kw["event_id"]
+        calls.append(name)
+        return {
+            "event": event(
+                name,
+                recurrence=[
+                    "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
+                    if name == "series2"
+                    else "RRULE:FREQ=DAILY"
+                ],
+            )
+        }
+
+    reader.get_event = master
+    result = await CalendarScheduleService(calendar=reader).invitations(
+        user_id="owner",
+        start_at=start.isoformat(),
+        end_at=(start + timedelta(days=90)).isoformat(),
+        time_zone="Asia/Kolkata",
+    )
+    pending = [item for item in result["events"] if item["response_status"] == "needsAction"]
+    assert result["pending_count"] == len(pending) == 4
+    assert len(set(calls)) == len(calls) == 4
+    assert [e["instance_count"] for e in pending] == [90, 90, 65, 82]
+    assert all(e["series_available"] for e in pending)
+    assert pending[0]["daily_block"] and not pending[0]["conflicts"]
+    assert pending[1]["conflict_summary"] == "No conflicts"
+    assert pending[2]["recurrence_summary"] == "Weekdays"
+    assert {x["title"] for x in pending[3]["conflicts"]} == {"Optional", "Growth", "Launch room"}
+    card = _invitation(pending[3], "owner", "subject")
+    tool = _listed_invitation(pending[3], 4)
+    assert card["conflict_summary"] == tool["conflict_summary"]
+    assert "Optional" in tool["conflict_summary"] and "Launch room" in card["conflict_summary"]
+    assert card["next_time"] == tool["next_time"] == "Mon, Oct 14 · 11:30 PM - 1:00 AM IST"
+    assert len(card["attendees"]) == card["attendee_count"] == 11
+    assert "@" not in json.dumps([card["attendees"], tool])
+    assert card["attendees"][1]["display_name"] == "Manish Singh"
+    assert card["attendees"][1]["response_status"] == "accepted"
+
+
+@pytest.mark.asyncio
+async def test_all_day_exception_before_pending_does_not_lose_series_identity():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services.calendar_invitation_review import mark_daily_blocks
+
+    events = [
+        {
+            "id": str(i),
+            "calendar_id": "primary",
+            "recurring_event_id": "same",
+            "start": {"date": "2030-01-0" + str(i + 1)},
+            "response_status": status,
+        }
+        for i, status in enumerate(["accepted", "needsAction"])
+    ]
+    master = {
+        "id": "same",
+        "etag": "one",
+        "recurrence": ["RRULE:FREQ=DAILY"],
+        "attendees": [{"email": "owner@example.test", "response_status": "needsAction"}],
+    }
+    get = AsyncMock(return_value={"event": master})
+    service = SimpleNamespace(calendar=SimpleNamespace(get_event=get))
+    await mark_daily_blocks(service, events, "person", ("bound",), "owner@example.test")
+    get.assert_awaited_once()
+    assert events[1]["master_revision"] == events[0]["master_revision"]
+    assert all(e["_daily_block"] for e in events)
+    for item in events:
+        item.pop("_daily_block")
+    master["recurrence"] = ["RRULE:FREQ=DAILY;INTERVAL=2"]
+    await mark_daily_blocks(service, events, "person", ("bound",), "owner@example.test")
+    assert all(not e.get("_daily_block") for e in events)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("recurrence", "busy"),
+    [
+        (["RRULE:FREQ=DAILY;COUNT=5"], True),
+        (["RRULE:UNTIL=20300105;FREQ=DAILY"], True),
+        (["RRULE:FREQ=DAILY;BYDAY=MO"], True),
+        (["RRULE:FREQ=DAILY", "EXDATE;VALUE=DATE:20300105"], True),
+        (["RRULE:FREQ=DAILY;INTERVAL=1"], False),
+        (["RRULE:FREQ=DAILY"], False),
+        ([], True),
+    ],
+)
+async def test_only_unbounded_daily_blocks_can_hide_a_busy_overlap(recurrence, busy):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services.calendar_invitation_review import mark_daily_blocks
+    from hushh_mcp.services.calendar_invitations import conflicts_for
+
+    leave = {
+        "calendar_id": "primary",
+        "id": "leave-1",
+        # An old read must not hide leave when the fresh master is unavailable.
+        "_daily_block": True,
+        "recurrence": ["RRULE:FREQ=DAILY"],
+        "title": "Annual leave",
+        "recurring_event_id": "leave",
+        "start": {"date": "2030-01-01"},
+        "end": {"date": "2030-01-02"},
+    }
+    invite = {
+        "id": "review",
+        "calendar_id": "primary",
+        "start": {"dateTime": "2030-01-01T10:00:00Z"},
+        "end": {"dateTime": "2030-01-01T11:00:00Z"},
+    }
+    get = AsyncMock(return_value={"id": "leave", "recurrence": recurrence})
+    service = SimpleNamespace(calendar=SimpleNamespace(get_event=get))
+    events = [invite, leave]
+    await mark_daily_blocks(service, events, "person", ("bound",), "owner@example.test")
+    conflicts = conflicts_for(invite, events, "owner@example.test", "UTC")
+    assert [c["title"] for c in conflicts] == (["Annual leave"] if busy else [])
+    assert bool(conflicts_for(leave, events, "owner@example.test", "UTC")) is busy

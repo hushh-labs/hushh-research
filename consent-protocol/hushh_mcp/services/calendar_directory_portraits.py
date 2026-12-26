@@ -6,6 +6,7 @@ import asyncio
 from collections import Counter
 from collections.abc import Sequence
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from hushh_mcp.services.directory_identity_service import verified_directory_emails
 from hushh_mcp.services.one_location_agent_service import OneLocationAgentService
@@ -54,18 +55,34 @@ def _portrait_emails(events: object, account_emails: Sequence[str] = ()) -> list
     return sorted(emails)
 
 
+def _portrait_url(value: object) -> str | None:
+    if not isinstance(value, str) or not value.startswith("https://"):
+        return None
+    try:
+        url = urlsplit(value)
+        if (
+            url.hostname
+            and url.username is None
+            and url.password is None
+            and not any(c.isspace() for c in value)
+        ):
+            return value
+    except ValueError:
+        pass
+    return None
+
+
 def _profile(row: dict[str, Any]) -> dict[str, str | None] | None:
     """The same name and photo Connect shows; either may be absent, never both."""
     name = row.get("displayName")
-    photo = row.get("photoUrl")
     display_name = name.strip() if isinstance(name, str) else ""
-    photo_url = photo if isinstance(photo, str) else ""
+    photo_url = _portrait_url(row.get("photoUrl"))
     if not display_name and not photo_url:
         return None
     return {
         "userId": str(row["userId"]),
         "displayName": display_name or None,
-        "photoUrl": photo_url or None,
+        "photoUrl": photo_url,
     }
 
 
@@ -148,8 +165,29 @@ async def invitation_response_with_portraits(
     """Add owner-scoped portrait projection without changing the agent read."""
     result = await schedule.invitations(
         user_id=owner_user_id,
-        **window.model_dump(exclude={"account_id"}, exclude_none=True),
+        **window.model_dump(
+            exclude={"account_id", "review_card", "review_chat"}, exclude_none=True
+        ),
     )
+    if getattr(window, "review_card", None):
+        from hushh_mcp.services.calendar_invitation_review import display, people, person_name
+
+        for event in result.get("events") or []:
+            host = event.get("organizer") or {}
+            event["title"] = display(event.get("title")) or "Invitation"
+            event["description"] = display(event.get("description"), 4000, markup=True)
+            event["location"] = display(event.get("location"), 500)
+            event["attendees"] = people(event)
+            event["organizer"] = {"displayName": person_name(host)}
+            event["conflicts"] = [
+                {
+                    "title": display(c.get("title")) or "Busy",
+                    "start": c.get("start"),
+                    "end": c.get("end"),
+                }
+                for c in event.get("conflicts") or []
+            ]
+        return {**result, "people": {}}
     return {
         **result,
         "people": await calendar_directory_portraits(

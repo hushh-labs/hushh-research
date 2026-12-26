@@ -1642,6 +1642,37 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     expect(fixture.router.push).not.toHaveBeenCalledWith("/one/calendar");
   });
 
+  it("keeps the signed series review inside One and hides floating controls", async () => {
+    const startAt = "2030-10-14T00:00:00Z", endAt = "2030-10-15T00:00:00Z";
+    const events = ["Standup", "Launch", "Sync", "Huddle"].map((title, index) => ({
+      title, id: String(index), recurring_event_id: "series" + index, calendar_id: "primary",
+      start: { dateTime: "2030-10-14T10:00:00Z" }, end: { dateTime: "2030-10-14T10:30:00Z" },
+      response_status: "needsAction" as const, can_respond: true, series_available: true, conflicts: [],
+      review_ref: String(index).repeat(64), review_revision: "a".repeat(64), conflict_summary: "No conflicts",
+      organizer: { email: "host@example.test" }, next_time: "Mon, Oct 14 · 10:00 AM - 10:30 AM UTC",
+    }));
+    vi.spyOn(GoogleCalendarService, "invitations").mockResolvedValue({
+      events, pending_count: 4, unreadable_calendars: [], time_zone: "UTC", start_at: startAt, end_at: endAt, complete: true,
+    });
+    vi.spyOn(ApiService,"apiFetchStream").mockImplementation(async (_path,init) => {
+      const chat = JSON.parse(String(init?.body)).threadId;
+      const review = { card:"1893456000."+"c".repeat(24), chat, total:4, rows: events.map((event,i) => ({
+        ref:event.review_ref,revision:event.review_revision,proof:"b".repeat(64),decision:i<2?"accepted":"declined",reason:"Schedule reviewed.",
+      })) };
+      return sse("state", {directive: {kind:"action",delegateAgentId:"agent_calendar",
+        payload:{type:"calendar.invitations",filter:"pending",startAt,endAt,timeZone:"UTC",review}}});
+    });
+    workspace();
+    await screen.findByRole("textbox",{name:"Message One"});
+    act(()=>{useOneConversationSession.getState().createHandoff({reason:"user_requested",calendarRequest:{
+      ownerId:"owner",request:"Review pending Calendar invites",
+    }});});
+    expect(await screen.findByRole("button",{name:"Apply 4 replies"})).toBeVisible();
+    expect(screen.getAllByRole("button",{name:/Open invitation:/})).toHaveLength(4);
+    expect(screen.queryByRole("button",{name:/Jump to latest/})).toBeNull();
+    expect(screen.queryByText(/Thought process|Used 1 tool|host@example/)).toBeNull();
+  });
+
   it("retains an invitation through cold history failure and resumes the same chat after retry", async () => {
     clearAgentChatHistoryCache("owner");
     vi.mocked(ApiService.listAgentChatConversations).mockRejectedValueOnce(new Error("temporary history failure"));

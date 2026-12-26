@@ -444,6 +444,7 @@ class CalendarAccountBoardService:
         focus: dict[str, Any],
         invited_account_id: str,
         time_zone: str,
+        review_events: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Name busy meetings overlapping one invitation on the owner's other accounts.
 
@@ -486,7 +487,16 @@ class CalendarAccountBoardService:
                 return {**account, "reason_code": exc.reason_code or "calendar_unavailable"}
             email = snapshot["account_email"]
             conflicts = []
-            for event in snapshot["window_events"]:
+            if review_events is not None:
+                from hushh_mcp.services.calendar_invitations import add_conflicts
+
+                candidates = [
+                    {**e, "account_id": identity["account_id"]}
+                    for e in snapshot["window_events"]
+                    if _event_is_busy(e, email)
+                ]
+                add_conflicts(review_events, candidates, email, time_zone)
+            for event in snapshot["window_events"] if review_events is None else []:
                 if not _event_is_busy(event, email) or _same_meeting(focus, event, time_zone):
                     continue
                 left, right = event_bounds(event, time_zone)

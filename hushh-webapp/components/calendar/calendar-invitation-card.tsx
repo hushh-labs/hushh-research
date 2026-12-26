@@ -98,7 +98,7 @@ export function InvitationCard(props: InvitationCardProps) {
   const clashTitle = check?.clashes[0]?.title;
   const note = status === "expired" || status === "unchecked" ? guidance : null;
   // The time alone: the date above the list names the day, and the face and the details name who asked.
-  const when = interval ? upperRange(compactRange(interval, zone)) : event.start?.date ? "All day" : "";
+  const when = event.next_time || (interval ? upperRange(compactRange(interval, zone)) : event.start?.date ? "All day" : "");
 
   const actionsZone = status === "waiting" && hold ? (
     <div className={styles.rsvp} role="group" aria-label="Invitation response">
@@ -179,7 +179,7 @@ export function InvitationCard(props: InvitationCardProps) {
           </header>
 
           {/* Its own line under the face, across the card, so the meeting's name is never cut. */}
-          {status === "conflict" ? (
+          {event.conflict_summary ? <p className={styles.note}>{event.conflict_summary}</p> : status === "conflict" ? (
             <button type="button" className={styles.clash} aria-haspopup="dialog" onClick={props.onOverlaps}>
               <InvitationGlyph name="clock" size={14} />
               <span>
