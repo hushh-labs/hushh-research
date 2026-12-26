@@ -7,7 +7,7 @@ import { unwindBackLayer } from "../../lib/navigation/back-layers";
 
 declare global {
   interface Window {
-    onboardingFixture: { ready: boolean; banner?: boolean; locationUnavailable?: boolean };
+    onboardingFixture: { ready: boolean; banner?: boolean; locationUnavailable?: boolean; inviteError?: boolean };
     onboardingBack: () => boolean;
   }
 }
@@ -52,7 +52,12 @@ function Harness() {
       onSyncOnboardingContacts={async () => ({ status: "none", partial: false })}
       onPreviewCircleCode={async () => ({ name: "Family", ownerDisplayName: "Test User", memberCount: 3, alreadyMember: false })}
       onAcceptCircleCode={async () => {}}
-      onPrepareOnboardingCircleInvite={async () => ({ circleId: "fixture-circle", circleName: "Family", code: "ABCDEFGHJKLM" })}
+      onPrepareOnboardingCircleInvite={async () => {
+        if (window.onboardingFixture.inviteError) {
+          throw new Error("Couldn't create your circle code right now.");
+        }
+        return { circleId: "fixture-circle", circleName: "Family", code: "ABCDEFGHJKLM" };
+      }}
     />
   );
 }

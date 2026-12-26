@@ -5,7 +5,7 @@ test.beforeAll(buildOnboardingFixture);
 const VIEWPORTS = [
   { width: 320, height: 568 }, { width: 375, height: 667 },
   { width: 390, height: 844 }, { width: 430, height: 932 },
-  { width: 768, height: 1024 }, { width: 1440, height: 900 },
+  { width: 768, height: 1024 }, { width: 1280, height: 800 }, { width: 1440, height: 900 },
 ];
 
 // Keep the map and save controls usable across onboarding viewport heights.
@@ -66,7 +66,10 @@ for (const viewport of VIEWPORTS) {
     expect(mapFrame.y + mapFrame.height).toBeLessThan(controls.y);
     expect(mapFrame.x).toBeCloseTo(controls.x, 0);
     expect(mapFrame.width).toBeCloseTo(controls.width, 0);
-    await expect(page.getByRole("button", { name: "Save & continue" })).toHaveCSS("border-radius", "9px");
+    const saveButton = page.getByRole("button", { name: "Save & continue" });
+    const saveRadius = await saveButton.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius));
+    expect(saveRadius).toBeGreaterThanOrEqual(20);
+    expect((await saveButton.boundingBox())!.width).toBeCloseTo(controls.width, 0);
     const hint = await page.getByText("Using the captured point.", { exact: true }).evaluate(node => {
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -107,7 +110,8 @@ for (const width of [390, 1440]) {
     await expect(controls.getByText(/Couldn't find your location/)).toBeVisible();
     const retry = controls.getByRole("button", { name: "Retry location capture" });
     await expect(retry).toBeInViewport();
-    await expect(retry).toHaveCSS("border-radius", "9px");
+    const retryRadius = await retry.evaluate(node => parseFloat(getComputedStyle(node).borderTopLeftRadius));
+    expect(retryRadius).toBeGreaterThanOrEqual(20);
     await expect(controls.getByRole("button", { name: "Set up later" })).toBeInViewport();
 
     const bounds = (await map.boundingBox())!;
