@@ -271,7 +271,7 @@ export function AttentionCard({
                 type="button"
                 className={styles.badge}
                 onClick={() => handOff(why)}
-                aria-label={`${badge.label}. Why this?`}
+                aria-label={`${badge.label}. Why am I seeing this?`}
                 data-testid="attention-badge"
                 data-badge={badge.kind}
               >
@@ -306,7 +306,7 @@ export function AttentionCard({
                           evidence: obligationEvidence([obligation]),
                         }))
                       }
-                      aria-label={`${obligation.status === "resolved" ? (obligation.closedBy?.outcome === "cancelled" ? "Withdrawn" : "Done") : "Open"}: ${obligation.title}. Why this?`}
+                      aria-label={`${obligation.status === "resolved" ? (obligation.closedBy?.outcome === "cancelled" ? "Withdrawn" : "Done") : "Open"}: ${obligation.title}. Why am I seeing this?`}
                     >
                       <span className={styles.obligationTitle}>{obligation.title}</span>
                       <span className={styles.obligationNote}>
@@ -343,7 +343,7 @@ export function AttentionCard({
               <MailCardAvatars sender={senderIdentity} receiver={receiverIdentity} />
               <button type="button" className={styles.link} onClick={() => handOff(why)} data-testid="why-this">
                 <QuestionIcon aria-hidden="true" className="size-4 shrink-0" />
-                Why this?
+                Why am I seeing this?
               </button>
             </div>
             <div className={styles.actionRow}>

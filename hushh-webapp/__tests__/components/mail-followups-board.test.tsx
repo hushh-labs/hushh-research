@@ -97,7 +97,7 @@ describe("Follow-ups as one list", () => {
 
   it("offers each row only what applies to it", () => {
     mount();
-    const open = ["View conversation", "Why this?"], change = ["Snooze", "Mark done", "Dismiss"];
+    const open = ["View conversation", "Why am I seeing this?"], change = ["Snooze", "Mark done", "Dismiss"];
     expect(menu(OWED)).toEqual([...open, "Plan follow-up", "Move to in progress", ...change]);
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(menu(WAITING)).toEqual([...open, "Move to needs you", ...change]);
@@ -111,7 +111,7 @@ describe("Follow-ups as one list", () => {
     openDone();
     pick(OWED, "View conversation");
     expect(act.onEvidence).toHaveBeenLastCalledWith(expect.objectContaining({ participant: "Morgan Lee" }));
-    pick(OWED, "Why this?");
+    pick(OWED, "Why am I seeing this?");
     expect(act.onEvidence).toHaveBeenLastCalledWith(expect.objectContaining({ participant: "Morgan Lee" }), true);
     pick(OWED, "Plan follow-up");
     expect(act.onAction).toHaveBeenCalledWith(tasks[0]);
@@ -167,7 +167,7 @@ describe("Follow-ups as one list", () => {
     openDone();
     pick("Sent the file", "View sent email");
     expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({ source: sent.source }));
-    pick("Sent the file", "Why this?");
+    pick("Sent the file", "Why am I seeing this?");
     expect(onEvidence).toHaveBeenLastCalledWith(expect.objectContaining({ source: sid("v") }), true);
   });
 

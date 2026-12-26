@@ -123,7 +123,7 @@ for (const width of [360, 390, 768, 1280]) {
       await page.screenshot({ path: info.outputPath(`list-${width}-${theme}.png`), fullPage: true });
       await page.getByRole("button", { name: /^Actions for/ }).first().click();
       const items = page.getByRole("menuitem");
-      await expect(items).toHaveText(["View conversation", "Why this?", "Plan follow-up", "Move to in progress", "Snooze", "Mark done", "Dismiss"]);
+      await expect(items).toHaveText(["View conversation", "Why am I seeing this?", "Plan follow-up", "Move to in progress", "Snooze", "Mark done", "Dismiss"]);
       for (const box of await items.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).offsetHeight))) expect(box).toBeGreaterThanOrEqual(44);
       if (width === 390 || width === 1280) await page.screenshot({ path: info.outputPath(`menu-${width}-${theme}.png`) });
       await items.filter({ hasText: "Snooze" }).click();

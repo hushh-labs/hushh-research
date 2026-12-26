@@ -120,7 +120,7 @@ function UpdateRow({ entry, now, busy, failure, onWhy, onDraft, onDraftIntent, o
                 </button>
               ) : null}
               {badge ? (
-                <button type="button" className={brief.badge} onClick={() => onWhy({ title: entry.title, reason: mail.line, lines: cardNotes(mail.priority, mail.signals), evidence: mail.evidence })} aria-label={`${badge.label}. Why this?`} data-testid="update-badge" data-badge={badge.kind}>
+                <button type="button" className={brief.badge} onClick={() => onWhy({ title: entry.title, reason: mail.line, lines: cardNotes(mail.priority, mail.signals), evidence: mail.evidence })} aria-label={`${badge.label}. Why am I seeing this?`} data-testid="update-badge" data-badge={badge.kind}>
                   {badge.label}
                 </button>
               ) : null}
