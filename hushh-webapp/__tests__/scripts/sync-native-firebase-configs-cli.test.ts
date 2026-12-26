@@ -15,7 +15,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { syncNativeFirebaseConfigs } from "../../scripts/native/sync-native-firebase-configs.mjs";
 import { validateNativeFirebaseIdentity } from "../../scripts/native/native-firebase-identity.mjs";
-import { verifyPrebuiltNativeEnvironment } from "../../scripts/native/native-build-environment.mjs";
+import { iosBackendPlugins, verifyPrebuiltNativeEnvironment } from "../../scripts/native/native-build-environment.mjs";
 
 it("stages UAT Auth and Analytics without a production identity, then preserves production", () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "hushh-ios-firebase-split-")));
@@ -76,9 +76,10 @@ it("stages UAT Auth and Analytics without a production identity, then preserves 
     expect(readFileSync(fixtureAuth, "utf8")).toContain("Auth.auth(app: $0)");
     expect(readFileSync(fixtureMessaging, "utf8")).toContain("retrieveFCMToken(forSenderID: shared.options.gcmSenderID");
     const backend = "https://api.uat.hushh.ai";
-    writeFileSync(path.join(appPath, "capacitor.config.json"), JSON.stringify({ plugins: { One: { backendUrl: backend } } }));
+    const plugins = Object.fromEntries(iosBackendPlugins.map(name => [name, { backendUrl: backend }]));
+    writeFileSync(path.join(appPath, "capacitor.config.json"), JSON.stringify({ plugins }));
     const env = { APP_RUNTIME_PROFILE: "uat", NEXT_PUBLIC_BACKEND_URL: backend, NEXT_PUBLIC_FIREBASE_PROJECT_ID: "hushh-pda-uat" };
-    expect(() => verifyPrebuiltNativeEnvironment({ appPath, env })).not.toThrow();
+    expect(() => verifyPrebuiltNativeEnvironment({ appPath, env, appRoot })).not.toThrow();
 
     const staged = [bundled, bundledIdentity, path.join(appPath, "Info.plist")];
     const snapshot = () => staged.map((file) => readFileSync(file));
@@ -102,7 +103,7 @@ it("stages UAT Auth and Analytics without a production identity, then preserves 
     sync();
     expect(readFileSync(bundled, "utf8")).toBe(shared);
     expect(existsSync(bundledIdentity)).toBe(false);
-    expect(() => verifyPrebuiltNativeEnvironment({ appPath, env })).toThrow(/rebuild the app/);
+    expect(() => verifyPrebuiltNativeEnvironment({ appPath, env, appRoot })).toThrow(/rebuild the app/);
   } finally {
     vi.unstubAllEnvs();
     expect(root.startsWith(realpathSync(tmpdir()) + path.sep)).toBe(true);

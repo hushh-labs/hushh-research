@@ -3,7 +3,8 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseEnvFile } from "../testing/reviewer-test-identity.mjs";
-import { installedIosFirebaseField, SHARED_IOS_FIREBASE_RESOURCE, verifyBundledIosUatFirebase } from "./ios-firebase-config.mjs";
+import { installedIosFirebaseField, SHARED_IOS_FIREBASE_RESOURCE, verifyBundledIosUatFirebase, verifyPrebuiltIosSignIn } from "./ios-firebase-config.mjs";
+import { resolveIosFirebasePlist } from "./sync-native-firebase-configs.mjs";
 
 const profileLibrary = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../scripts/env/runtime_profile_lib.sh");
 const buildKeys = new Set(["APP_RUNTIME_PROFILE", "NEXT_DIST_DIR", "NODE_OPTIONS"]);
@@ -87,8 +88,28 @@ export function applyNativeAuditBuildEnvironment(appRoot) {
   console.log(`==> native audit profile: ${resolved.APP_RUNTIME_PROFILE}`);
 }
 
+// Match capacitor.config.ts and HushhProxyClient.sharedPluginConfigOrder.
+export const iosBackendPlugins = Object.freeze([
+  "HushhRuntime", "HushhVault", "HushhConsent", "PersonalKnowledgeModel",
+  "Kai", "HushhNotifications", "HushhAccount", "HushhSync",
+]);
+
+export function iosAuditAppPath(derivedDataPath, skipBuild, override) {
+  if (skipBuild && override) return path.resolve(override);
+  return path.join(derivedDataPath, "Build/Products/Debug-iphonesimulator/App.app");
+}
+
+const webappRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+export function verifyExplicitUatContinuity({ appPath, env, appRoot = webappRoot }) {
+  // Dev shares UAT's public environment label. Only an explicit UAT profile opts in.
+  if (!env.APP_RUNTIME_PROFILE || nativeProfileMetadata(env.APP_RUNTIME_PROFILE).profile !== "uat") return;
+  const selected = resolveNativeBuildEnvironment({ appRoot, env, audit: true });
+  verifyPrebuiltNativeEnvironment({ appPath, env: selected, appRoot });
+}
+
 // Read the installed bundle configuration, never infer its target from host env.
-export function verifyPrebuiltNativeEnvironment({ appPath, env }) {
+export function verifyPrebuiltNativeEnvironment({ appPath, env, appRoot = webappRoot }) {
   try {
     const config = JSON.parse(fs.readFileSync(path.join(appPath, "capacitor.config.json"), "utf8"));
     const backends = Object.values(config.plugins || {}).flatMap((plugin) =>
@@ -98,7 +119,14 @@ export function verifyPrebuiltNativeEnvironment({ appPath, env }) {
     const uat = env.APP_RUNTIME_PROFILE === "uat";
     const identityPlist = uat ? path.join(appPath, SHARED_IOS_FIREBASE_RESOURCE) : defaultPlist;
     const project = installedIosFirebaseField(identityPlist, "PROJECT_ID");
-    if (uat) verifyBundledIosUatFirebase(appPath);
+    if (uat) {
+      if (iosBackendPlugins.some(name => typeof config.plugins?.[name]?.backendUrl !== "string")) {
+        throw new Error("Missing UAT backend");
+      }
+      verifyBundledIosUatFirebase(appPath);
+      // Resolve identity from the selected checkout independently of the artifact.
+      verifyPrebuiltIosSignIn(appPath, resolveIosFirebasePlist(appRoot));
+    }
     if (!expected || backends.length === 0 || backends.some((url) => url.replace(/\/$/, "") !== expected)
       || !project || project !== env.NEXT_PUBLIC_FIREBASE_PROJECT_ID) throw new Error("mismatch");
   } catch {
