@@ -74,7 +74,7 @@ import {
 } from "@/lib/agent/main-chat-location";
 import { ApiError, apiErrorCode } from "@/lib/services/api-client";
 import { settleMainLocationBatch } from "@/lib/agent/main-chat-location-batch";
-import { exactDirectSharePlans, exactDirectShareTargets, formatLocationClockTime, literalShareProposal, locationAudienceNames, locationChoiceFromReply, locationConfirmActionLabel, locationDurationReply, locationPlanGroups, locationPlanSentence, locationReviewDecision, locationReviewText, locationTextPage, namesLocationAudience, nextLocationTextPage, parseQuickAudienceReply, parseShareAudienceModeReply, sameDirectShareRecipients, sameLocationAudienceName, stripUniqueMaskedPhone, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
+import { exactDirectSharePlans, exactDirectShareTargets, formatLocationClockTime, literalShareProposal, locationAudienceNames, locationChoiceFromReply, locationConfirmActionLabel, locationDurationReply, locationPlanGroups, locationPlanSentence, locationReviewDecision, locationReviewText, locationTextPage, namesLocationAudience, nextLocationTextPage, parseQuickAudienceReply, parseShareAudienceModeReply, sameDirectShareRecipients, sameLocationAudienceName, stripUniqueMaskedPhone, type DirectLocationShare, type LocationAudienceName, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 import { locationApprovalTier } from "@/lib/agent/approval-policy";
 import { AlwaysAllowToggle, AutoAllowedNote } from "@/components/agent/always-allow";
 import { isAlwaysAllowed } from "@/lib/agent/confirmation-tap-policy";
@@ -616,9 +616,10 @@ async function resolveRequestOnlyAudience(
   ask: MainLocationProposal,
   loadState: () => Promise<OneLocationState>,
 ): Promise<CompanionAskAudience | null> {
-  const requestOnly = (names?: string[]) => (names ?? []).filter((name) => !namesLocationAudience(share, name));
+  const requestOnly = (names?: string[], circle = false) =>
+    (names ?? []).filter((name) => !namesLocationAudience(share, { name, circle }));
   const people = requestOnly(ask.people);
-  const circles = requestOnly(ask.circles);
+  const circles = requestOnly(ask.circles, true);
   const audience: CompanionAskAudience = { targets: [], unmatched: [] };
   if (!people.length && !circles.length) return audience;
   const choices = await resolveMainLocationChoices({
@@ -696,7 +697,8 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   const [companionAskUnmatched, setCompanionAskUnmatched] = useState<string[]>([]);
   const requestOnlyAudience = useRef<Promise<CompanionAskAudience | null> | null>(null);
   /** The name in the share that each choice answers, in the same order as `choices`. */
-  const choiceNames = useRef<string[]>([]);
+  const choiceNames = useRef<LocationAudienceName[]>([]);
+  const [independentAskIds, setIndependentAskIds] = useState<Set<string | undefined>>(new Set());
   const requestsWithShare = Boolean(companionAskProposal) && (!companionAskHasExplicitAudience || companionAskTargets.length > 0);
   const resolvedTierKeyRef = useRef<string | null>(null);
   const [tier2Matches, setTier2Matches] = useState<DirectoryPersonMatch[]>([]);
@@ -719,7 +721,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   const [allMissingRecipients, setAllMissingRecipients] = useState<string[]>([]);
   // Names the share already reports as missing are not repeated for the request.
   const requestOnlyMissing = companionAskHasExplicitAudience ? companionAskUnmatched
-    .filter((name) => !unmatchedRecipients.some((missing) => sameLocationAudienceName(missing, name)))
+    .filter((name) => !unmatchedRecipients.some((missing) => missing.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase()))
     .map(formatPersonDisplayCase) : [];
   const notRequested = requestOnlyMissing.length
     ? `Note: ${requestOnlyMissing.join(", ")} ${requestOnlyMissing.length === 1 ? "isn’t" : "aren’t"} in your connections yet,`
@@ -1174,7 +1176,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         setUnmatchedRecipients(partialContinuation ? missingChoices.map((choice) => choice.label) : []);
         setAllMissingRecipients(allMissing ? missingChoices.map((choice) => choice.label) : []);
         const lookedUp = locationAudienceNames(lookup);
-        choiceNames.current = effectiveChoices.map((choice) => lookedUp[available.indexOf(choice)] ?? choice.label);
+        choiceNames.current = effectiveChoices.map((choice) => lookedUp[available.indexOf(choice)] ?? { name: choice.label, circle: false });
         setChoices(effectiveChoices);
         setSelected([]);
         setIntent(draft);
@@ -1194,10 +1196,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           const exact = exactDirectShareTargets(direct, effectiveChoices);
           if (exact) {
             setSelected(exact);
-            await withPending(async requestVersion => {
-              await pairRequestWithShare(draft.action, exact, requestVersion);
-              if (stillCurrent(requestVersion)) await prepare(draft, exact, requestVersion, false, direct);
-            });
+            await withPending(requestVersion => prepare(draft, exact, requestVersion, false, direct));
             markInitialized();
             return;
           }
@@ -1431,6 +1430,18 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         setStage("share-menu");
       }
     };
+    // Follow the actual share expansion. A second Circle read could return different members.
+    if (!stillCurrent(version)) return;
+    if (requestInSameReply && sharesPrivately(next.action)) {
+      await pairRequestWithShare(next.action, expanded, version, !direct && locationAudienceNames(next).length
+        ? (name) => {
+            const index = choiceNames.current.findIndex(item => sameLocationAudienceName(item, name));
+            const group = expansion[index];
+            return group?.status === "fulfilled" ? group.value : undefined;
+          }
+        : undefined);
+      if (!stillCurrent(version)) return;
+    }
     const distinct = [...new Map(expanded.map((item) => [
       item.grantId || item.requestId || item.personUserId, item,
     ])).values()];
@@ -1629,7 +1640,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     action: MainLocationAction,
     picks: MainLocationTarget[],
     version: number,
-    pickFor?: (name: string) => MainLocationTarget | undefined,
+    pickFor?: (name: LocationAudienceName) => MainLocationTarget[] | undefined,
   ) {
     const ask = requestInSameReply;
     const requested = ask ? locationAudienceNames(ask) : [];
@@ -1638,14 +1649,13 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     const shared = requested.filter((name) => namesLocationAudience(proposal, name));
     const wholeShare = locationAudienceNames(proposal).every((name) => namesLocationAudience(ask, name));
     if (shared.length && !pickFor && !wholeShare) return;
+    if (pickFor && shared.some(name => choiceNames.current.filter(item => sameLocationAudienceName(item, name)).length > 1)) return;
     const followed = !shared.length ? [] : pickFor ? shared.flatMap((name) => pickFor(name) ?? []) : picks;
     const requestOnly = await loadRequestOnlyAudience(ask);
-    const members = requestOnly && await Promise.all(
-      followed.map((pick) => expandMainLocationTarget(token, ownerId, pick)),
-    ).then((groups) => groups.flat(), () => null);
-    if (!stillCurrent(version) || !requestOnly || !members || (followed.length && !members.length)) return;
-    setCompanionAskTargets(distinctRequestTargets([...members, ...requestOnly.targets]));
-    setCompanionAskUnmatched([...requestOnly.unmatched, ...(pickFor ? shared.filter((name) => !pickFor(name)) : [])]);
+    if (!stillCurrent(version) || !requestOnly) return;
+    setIndependentAskIds(new Set(requestOnly.targets.map(target => target.personUserId)));
+    setCompanionAskTargets(distinctRequestTargets([...followed, ...requestOnly.targets]));
+    setCompanionAskUnmatched([...requestOnly.unmatched, ...(pickFor ? shared.filter(name => !pickFor(name)).map(item => item.name) : [])]);
     setPairedRequestId(ask.id);
   }
 
@@ -1653,11 +1663,6 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     setIntent(next);
     setSelected(targets);
     setFailedLabels([]);
-    // Someone picked from the full list replaces the names; a pick from a match keeps its name.
-    await pairRequestWithShare(next.action, targets, version, locationAudienceNames(next).length
-      ? (name) => targets[choiceNames.current.findIndex((item) => sameLocationAudienceName(item, name))]
-      : undefined);
-    if (!stillCurrent(version)) return;
     if (
       next.action !== "ask" &&
       needsTime(next.action) &&
@@ -1917,7 +1922,9 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           const newAskWithdrawables: Array<{ requestId: string; label: string; expiresAt?: string | null }> = [];
           let askTargetsToRequest: MainLocationTarget[] = [];
           if (companionAskHasExplicitAudience) {
-            askTargetsToRequest = [...companionAskTargets];
+            const deliveredIds = new Set(delivered.map(outcome => outcome.personUserId));
+            askTargetsToRequest = companionAskTargets.filter(target =>
+              independentAskIds.has(target.personUserId) || deliveredIds.has(target.personUserId));
             if (notRequested) askNotes.push(`${notRequested} so no location request was sent to them.`);
           } else {
             const seenUserIds = new Set<string>();
