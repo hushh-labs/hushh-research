@@ -297,16 +297,15 @@ class ProductionVerificationWorkflowTests(unittest.TestCase):
                 ),
                 "deploy",
             )
-            self.assertEqual(
-                verify.validate_dispatch(
-                    {**base_inputs, "promote_dark_train": "true"},
-                    event_name="workflow_dispatch",
-                    ref="refs/heads/main",
-                    repository="hushh-labs/hushh-research",
-                    hold_path=hold_path,
-                ),
-                "deploy",
-            )
+            for extra in ({}, {"emergency_source_ref": "hotfix/live", "emergency_reason": "INC-101"}):
+                with self.assertRaisesRegex(verify.VerificationError, "dark_stage_hold_active"):
+                    verify.validate_dispatch(
+                        {**base_inputs, **extra, "promote_dark_train": "true"},
+                        event_name="workflow_dispatch",
+                        ref="refs/heads/main",
+                        repository="hushh-labs/hushh-research",
+                        hold_path=hold_path,
+                    )
             with self.assertRaisesRegex(verify.VerificationError, "dark_stage_conflicting_posture"):
                 verify.validate_dispatch(
                     {
@@ -319,6 +318,18 @@ class ProductionVerificationWorkflowTests(unittest.TestCase):
                     repository="hushh-labs/hushh-research",
                     hold_path=hold_path,
                 )
+
+            hold_path.write_text(json.dumps({"active": False}), encoding="utf-8")
+            self.assertEqual(
+                verify.validate_dispatch(
+                    {**base_inputs, "promote_dark_train": "true"},
+                    event_name="workflow_dispatch",
+                    ref="refs/heads/main",
+                    repository="hushh-labs/hushh-research",
+                    hold_path=hold_path,
+                ),
+                "deploy",
+            )
 
 
 if __name__ == "__main__":

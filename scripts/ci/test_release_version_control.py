@@ -173,6 +173,43 @@ class ReleaseVersionControlTests(unittest.TestCase):
         self.assertEqual(extracted["rings"][0]["status"], "HELD_ON_BASELINE")
         self.assertEqual(extracted["rings"][1]["status"], "DARK_STAGE_COLD_READY")
 
+    def test_dark_readiness_requires_measured_traffic_and_pool(self) -> None:
+        dark = {"posture": "stage_dark", "warm_pods": 0, "public_traffic_percent": 0}
+        for field in ("warm_pods", "public_traffic_percent"):
+            for bad in (None, False, -1, "0"):
+                with self.subTest(field=field, value=bad):
+                    self.assertEqual(rvc.classify_ring_status({**dark, field: bad}), "DARK_STAGE_UNVERIFIED")
+        self.assertEqual(rvc.classify_ring_status({**dark, "public_traffic_percent": 1}), "DARK_STAGE_UNVERIFIED")
+        self.assertEqual(rvc.classify_ring_status({**dark, "warm_pods": 3}), "DARK_STAGE_WARM")
+        split = {**dark, "web_sha": "aa", "backend_sha": "bb"}
+        self.assertEqual(rvc.classify_ring_status(split), "SPLIT_SERVICE")
+
+    def test_single_view_keeps_operator_evidence_and_calls_out_gaps(self) -> None:
+        row = {
+            "environment": "stage_dark",
+            "posture": "stage_dark",
+            "name": "Dark stage",
+            "public_traffic_percent": 0,
+            "payment_modes": {"STRIPE_MODE": "unset"},
+        }
+        body = rvc.render_control_center_markdown({
+            "rings": [row],
+            "production_rehearsal": {"summary": "Owner hold"},
+            "mobile_stores": [{"channel": "iOS", "notes": "Awaiting approval"}],
+        })
+        visible = body.split(rvc.SNAPSHOT_MARKER_PREFIX)[0]
+        self.assertEqual(body.count(rvc.SNAPSHOT_MARKER_PREFIX), 1)
+        self.assertIn("DARK_STAGE_UNVERIFIED", visible)
+        self.assertIn("Review STRIPE_MODE", visible)
+        self.assertIn("Verify pool, image, model", visible)
+        self.assertIn("Owner hold", visible)
+        self.assertIn("Awaiting approval", visible)
+        self.assertNotIn("n/a", visible)
+        self.assertNotIn("Ready for explicit", visible)
+        for epic in ("#9744", "#10800", "#10174"):
+            self.assertIn(epic, visible)
+        self.assertNotIn("warm_pods", rvc.extract_snapshot_from_markdown(body)["rings"][0])
+
     def test_issue_templates_target_project_79_without_legacy_freeform_files(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
         template_dir = repo_root / ".github" / "ISSUE_TEMPLATE"

@@ -14,6 +14,22 @@ UAT_OWNER = "ONE_PLG_UAT_EXPORT_SECRET"
 UAT_DIRECTORY = "ONE_PLG_UAT_AUDIENCE_SECRET"
 
 
+_ACTIVITY_ALIASES = {
+    "ONE_PLG_DEV_EXPORT_SECRET": ("hushh-pda-dev", "ONE_PLG_ACTIVITY_EXPORT_SECRET"),
+    UAT_OWNER: ("hushh-pda-uat", "ONE_PLG_ACTIVITY_EXPORT_SECRET"),
+    UAT_DIRECTORY: ("hushh-pda-uat", "ONE_PLG_ACTIVITY_AUDIENCE_SECRET"),
+    "ONE_PLG_UAT_AUDIENCE_ENABLED": ("hushh-pda-uat", "ONE_PLG_ACTIVITY_AUDIENCE_ENABLED"),
+}
+
+
+def _mounted(name: str) -> str | None:
+    # Only the matching project can consume the canonical activity credential.
+    alias = _ACTIVITY_ALIASES.get(name)
+    if alias and os.getenv("GOOGLE_CLOUD_PROJECT") == alias[0] and alias[1] in os.environ:
+        return os.environ[alias[1]]
+    return os.getenv(name)
+
+
 def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
     value: dict[str, object] = {}
     for key, item in pairs:
@@ -24,18 +40,22 @@ def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _uat_settings() -> tuple[str, str, bool]:
-    raw = os.getenv(UAT_OWNER, "")
+    raw = _mounted(UAT_OWNER) or ""
     if len(raw) > 4096:
         return "", "", False
     if not raw.lstrip().startswith(("{", "[")):
         # Existing flat keys retain their previous, separately configured gate.
         return (
             raw,
-            os.getenv(UAT_DIRECTORY, ""),
-            os.getenv("ONE_PLG_UAT_AUDIENCE_ENABLED") == "true",
+            _mounted(UAT_DIRECTORY) or "",
+            _mounted("ONE_PLG_UAT_AUDIENCE_ENABLED") == "true",
         )
     # Mixed configuration has ambiguous rotation/activation semantics. Refuse it.
-    if os.getenv(UAT_DIRECTORY) or "ONE_PLG_UAT_AUDIENCE_ENABLED" in os.environ:
+    if (
+        _mounted(UAT_DIRECTORY)
+        or _mounted("ONE_PLG_UAT_AUDIENCE_ENABLED") is not None
+        or os.getenv(UAT_DIRECTORY)
+    ):
         return "", "", False
     try:
         value = json.loads(raw, object_pairs_hook=_unique_pairs)
@@ -78,12 +98,12 @@ def read_secret(name: str) -> str:
         return _uat_settings()[0]
     if name == UAT_DIRECTORY:
         return _uat_settings()[1]
-    return os.getenv(name, "")
+    return _mounted(name) or ""
 
 
 def secret_in_use(secret: str, names: Iterable[str]) -> bool:
     """Check both mounted and effective keys, including reciprocal worker isolation."""
-    return any(secret in {os.getenv(name, ""), read_secret(name)} for name in names)
+    return any(secret in {os.getenv(name), _mounted(name), read_secret(name)} for name in names)
 
 
 def uat_directory_enabled() -> bool:

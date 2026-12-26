@@ -271,7 +271,7 @@ def test_puppy_release_reaches_only_the_selected_lane(lane, switch):
         return
     assert result.returncode == 0, result.stderr
     if lane == "dev" and switch != "0":
-        assert result.stdout == ""
+        assert result.stdout == "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED=1"
     else:
         assert result.stdout == "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED=" + (
             lane if switch == "1" else "0"
