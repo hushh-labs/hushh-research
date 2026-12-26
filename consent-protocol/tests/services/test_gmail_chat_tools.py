@@ -2617,6 +2617,7 @@ async def test_a_scan_of_several_mailboxes_names_the_main_ones_receipts_too(monk
         "main": _FakeGmailService(account="sub-work", email=work),
         "other": _FakeGmailService(account="sub-home", email=home),
     }
+    failed = {"Uber": 0, "Lyft": 0}
 
     class _ScanReader:
         def __init__(self, *, gmail: Any, **_: Any) -> None:
@@ -2640,7 +2641,8 @@ async def test_a_scan_of_several_mailboxes_names_the_main_ones_receipts_too(monk
                 ],
                 "message_ids": [self._shop],
                 "thread_ids": [self._shop],
-                "all_matches_scanned": True,
+                "failed_count": failed[self._shop],
+                "all_matches_scanned": not failed[self._shop],
             }
 
     extra = {"account_id": "acct-home", "google_email": home}
@@ -2655,3 +2657,39 @@ async def test_a_scan_of_several_mailboxes_names_the_main_ones_receipts_too(monk
     }
     assert {card["account_email"] for card in result["live_sources"]} == {work, home}
     assert result["accounts_checked"] == [work, home]
+    assert "coverage_note" not in result
+
+    # Emails that could not be read in the second mailbox count too.
+    failed["Lyft"] = 3
+    result = await chat_tools.gmail_scan_receipts(_make_ctx(_owner_state("conv-named")))
+    assert result["scan_coverage"]["failed_to_load"] == 3
+    assert "never give a count of 0 as none" in result["coverage_note"]
+
+
+def test_an_email_not_checked_for_files_is_never_counted_as_having_none():
+    rows = [
+        {"subject": "opened", "body": "Hi"},
+        {"subject": "file", "body": "Hi", "attachments": ["plan.pdf"]},
+        {"subject": "headers only"},
+    ]
+    note = chat_tools._mark_attachments(rows, all_have_files=False)
+    assert note.startswith("1 of these emails were not checked for attachments")
+    assert rows[0]["attachments"] == [] and "attachments" not in rows[2]
+
+    assert chat_tools._mark_attachments(rows, all_have_files=True) is None
+    assert rows[2]["has_attachment"] is True
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("from:alex has:attachment", True),
+        ("(plan OR draft) has:attachment", True),
+        ("from:alex", False),
+        ("-has:attachment", False),
+        ("invoice OR has:attachment", False),
+        ("(invoice OR has:attachment)", False),
+    ],
+)
+def test_only_a_search_for_files_proves_every_result_has_one(query, expected):
+    assert chat_tools._asks_for_files(query) is expected

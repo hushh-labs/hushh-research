@@ -199,6 +199,14 @@ async def test_mailbox_numbers_say_which_mailbox_they_leave_out(mail: Any, mode:
     assert "reconnected" in result["account_auth_note"]
 
 
+async def test_numbers_from_one_mailbox_name_the_ones_never_asked(mail: Any) -> None:
+    result = await _mail_read("counts", mail.ctx)
+    assert f"This covers {MAIN} only. Not checked: {SECOND}." in result["other_mailboxes_note"]
+
+    mail.outcomes[MAIN] = GmailMetadataError("retryable")
+    assert "other_mailboxes_note" not in await _mail_read("counts", mail.ctx)
+
+
 async def test_a_mailbox_without_a_known_address_is_never_blank_or_an_id(
     mail: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

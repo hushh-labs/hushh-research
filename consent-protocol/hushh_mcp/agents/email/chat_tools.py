@@ -112,6 +112,10 @@ _RECEIPT_TYPES = {
     "statement": "Statement",
     "order_update": "Order update",
 }
+_RECEIPTS_NOT_ALL_READ_NOTE = (
+    "Not every matching email was read, so these totals and counts may be too low. Say that, and "
+    "never give a count of 0 as none."
+)
 _NOTHING_WAITING_NOTE = (
     "Checked up to 25 recent inbox conversations per mailbox, from the last 30 days, without "
     "Gmail's Promotions, Social, Updates and Forums. In none of them is a person's message the "
@@ -271,6 +275,33 @@ async def _ensure_pod_mail_credentials_loaded() -> None:
             await pod_store.ensure_loaded()
     except Exception:  # noqa: BLE001 - safe no-op outside pod runtime
         pass
+
+
+def _asks_for_files(query: str) -> bool:
+    """Whether Gmail returns only emails with a file. A choice such as (a OR b) is set aside."""
+    outside = re.sub(r"\([^()]*\)|\{[^{}]*\}", " ", query)
+    return " OR " not in outside and bool(
+        re.search(r"(?<![\w:-])has:attachment\b", outside, re.IGNORECASE)
+    )
+
+
+def _mark_attachments(items: list[dict[str, Any]], *, all_have_files: bool) -> str | None:
+    """Say which emails were looked at for files, so one that was not is never counted as none."""
+    unchecked = 0
+    for item in items:
+        if "body" in item:
+            item.setdefault("attachments", [])
+        elif all_have_files:
+            item["has_attachment"] = True
+        elif not item.get("attachments"):
+            unchecked += 1
+    if not unchecked:
+        return None
+    return (
+        f"{unchecked} of these emails were not checked for attachments: the ones without an "
+        "attachments list. If the owner asks about attachments, search again with has:attachment, "
+        "or say they were not checked. Never say they have none."
+    )
 
 
 def _live_source_cards(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1293,6 +1324,10 @@ async def gmail_search_mail(
         sensitive_masking=normalize_sensitive_masking(sensitive_masking),
     )
 
+    attachments_note = _mark_attachments(
+        items, all_have_files=bool(pinned_queries) and all(map(_asks_for_files, pinned_queries))
+    )
+
     merged_mids = [entry[1] for entry in merged_entries if entry[1]]
     merged_tids = [entry[2] for entry in merged_entries if entry[1] and entry[2]]
     merged_accts = [entry[3] for entry in merged_entries if entry[1]]
@@ -1322,6 +1357,7 @@ async def gmail_search_mail(
         "mailbox": target_mailbox,
         **({"window": window_meta} if window_meta else {}),
         "semantic_reranked": bool(result.get("semantic_reranked")),
+        **({"attachments_note": attachments_note} if attachments_note else {}),
         "untrusted_external_content": items,
         "coverage": result.get("coverage", {}),
         "live_sources": _live_source_cards(items),
@@ -1893,6 +1929,11 @@ async def gmail_scan_receipts(
                 scanned["listed_count"] = int(scanned.get("listed_count", 0)) + int(
                     extra_scan.get("listed_count", 0)
                 )
+                for count in ("failed_count", "estimated_total", "bodies_hydrated"):
+                    scanned[count] = int(scanned.get(count, 0)) + int(extra_scan.get(count, 0))
+                scanned["has_more_pages"] = bool(
+                    scanned.get("has_more_pages") or extra_scan.get("has_more_pages")
+                )
                 scanned["all_matches_scanned"] = bool(
                     scanned.get("all_matches_scanned", True)
                 ) and bool(extra_scan.get("all_matches_scanned", True))
@@ -2038,6 +2079,7 @@ async def gmail_scan_receipts(
             "bodies_hydrated": scanned.get("bodies_hydrated", 0),
             "duplicate_deliveries_collapsed": delivery_dups,
         },
+        **({} if all_scanned else {"coverage_note": _RECEIPTS_NOT_ALL_READ_NOTE}),
         "totals_by_currency": summary["totals_by_currency"],
         "counts": {
             "receipts_and_refunds": summary["receipt_count"],
@@ -2045,6 +2087,8 @@ async def gmail_scan_receipts(
             "refunds": summary["refund_count"],
             "pending_invoices": summary["pending_invoice_count"],
             "inward_credits_excluded": summary["inward_credit_count"],
+            "payment_not_confirmed": summary["unconfirmed_payment_count"],
+            "amount_not_clear": summary["ambiguous_amount_count"],
             "duplicate_transactions_collapsed": summary["duplicate_transactions_collapsed"],
             "shown_items": len(compact_items),
             "total_financial_items": len(summary["items"]),
@@ -2400,6 +2444,16 @@ async def gmail_mailbox_insights(
         payload: dict[str, Any], svc: GmailReceiptsService, email: str | None
     ) -> dict[str, Any]:
         used = _primary_gmail_account_info(user_id)[0] if svc is gmail else email
+        # The first mailbox that answers is the only one read. The rest were never asked.
+        later = [str(acct.get("google_email") or "").strip() for acct in extra_accounts]
+        if svc is not gmail:
+            later = later[later.index(str(email or "")) + 1 :]
+        if later:
+            names = ", ".join(_mailbox_name(name, "additional") for name in later)
+            payload["other_mailboxes_note"] = (
+                f"This covers {_mailbox_name(used, 'default' if svc is gmail else 'additional')} "
+                f"only. Not checked: {names}. Say so, and never count that mail as zero."
+            )
         return _merge_account_auth_metadata(
             payload,
             checked_emails=[used] if used else [],
