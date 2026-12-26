@@ -666,7 +666,7 @@ describe("Places in Mail", () => {
     expect(draft).not.toHaveAttribute("aria-pressed");
     fireEvent.click(draft);
     expect(screen.getByText("0 selected")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Select all \d+ on this page$/ }));
     expect(screen.getByText("2 selected")).toBeVisible();
     expect(screen.getByRole("button", { name: "Clear all" })).toBeVisible();
     fireEvent.click(within(screen.getByRole("group", { name: "Selected emails" })).getByRole("button", { name: "Delete" }));
@@ -716,6 +716,16 @@ describe("Places in Mail", () => {
 });
 
 describe("Inbox pages", () => {
+  it("puts the two parts of the first page in one order", async () => {
+    const [first, second, third] = rowsOf("work", 3) as [MailInboxRow, MailInboxRow, MailInboxRow];
+    mail.page.mockImplementation(async (_box, { cursor }) => (cursor
+      ? { items: [second], next_cursor: null, total: null } : { items: [first, third], next_cursor: "rest", total: 3 }));
+    show();
+    await waitFor(() => expect(subjects()).toEqual(["work subject 1", "work subject 2", "work subject 3"]));
+    // What a row's marks mean is said to a mouse as well.
+    for (const title of ["Unread", "Has attachment", "4 messages"]) expect(screen.getByTitle(title)).toBeInTheDocument();
+  });
+
   it("shows 50 at a time, has the next page ready, and keeps the pages it has seen", async () => {
     show();
     expect(await screen.findByText("1 to 50 of 120")).toBeVisible();
@@ -750,16 +760,6 @@ describe("Inbox pages", () => {
       return answer(box, input, signal);
     });
     show();
-  it("puts the two parts of the first page in one order", async () => {
-    const [first, second, third] = rowsOf("work", 3) as [MailInboxRow, MailInboxRow, MailInboxRow];
-    mail.page.mockImplementation(async (_box, { cursor }) => (cursor
-      ? { items: [second], next_cursor: null, total: null } : { items: [first, third], next_cursor: "rest", total: 3 }));
-    show();
-    await waitFor(() => expect(subjects()).toEqual(["work subject 1", "work subject 2", "work subject 3"]));
-    // What a row's marks mean is said to a mouse as well.
-    for (const title of ["Unread", "Has attachment", "4 messages"]) expect(screen.getByTitle(title)).toBeInTheDocument();
-  });
-
     await screen.findByText("1 to 50 of 120");
     fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
     expect(await screen.findByText("Couldn’t load the next page.")).toBeVisible();
@@ -981,8 +981,17 @@ describe("Inbox actions", () => {
     show();
     await screen.findByText("1 to 50 of 120");
     fireEvent.click(screen.getByRole("button", { name: "Select" }));
-    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
-    fireEvent.click(within(screen.getByRole("group", { name: "Selected emails" })).getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Select all \d+ on this page$/ }));
+    const remove = () => fireEvent.click(within(screen.getByRole("group", { name: "Selected emails" })).getByRole("button", { name: "Delete" }));
+    remove();
+    // This many at once are asked about first. Cancel keeps them, and what was chosen.
+    const ask = screen.getByRole("alertdialog", { name: "Delete 50 emails?" });
+    expect(ask).toHaveTextContent("They move to Trash in work@example.test.");
+    fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("50 selected")).toBeVisible();
+    expect(mail.act).not.toHaveBeenCalled();
+    remove();
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(subjects()).toEqual(["work subject 1"]));
     expect(mail.toast.error).toHaveBeenCalledWith("Couldn’t delete this email. Back in the list.", expect.anything());
   });

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 
 import { PaginatedListFooter } from "@/components/app-ui/paginated-list-footer";
 import { Archive, ArchiveRestore, CheckCircle2, MailOpen, Trash2 } from "@/components/icons";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { filterNames, filtersInAddress, isFiltered, mailListFilters, putFiltersInAddress, type MailFilters } from "@/lib/mail/mail-filters";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
@@ -46,9 +48,12 @@ import { useReceiptMonth } from "./use-receipt-month";
 import { useReceiptNotes, useReceiptRecurring } from "./use-receipt-recurring";
 import { useMailListView } from "./mail-view-toggle";
 import styles from "./mail-inbox.module.css";
+import workspace from "./mail-workspace.module.css";
 
 /** How long a list may sit on screen before it is checked for newer mail. */
 const FRESH_MS = 2 * 60_000;
+/** Deleting this many at once asks first. Fewer are one Undo away. */
+const ASK_BEFORE_DELETING = 10;
 
 export type MailInboxProps = {
   /** Every mailbox listed here. More than one is All Mail: merged by date, each row naming its own. */
@@ -152,6 +157,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const [view, setView] = useMailListView("hushh:mail-inbox-view");
   const [now, setNow] = useState(() => new Date());
   const [chosen, setChosen] = useState<ReadonlySet<string> | null>(null);
+  const [deleting, setDeleting] = useState<readonly InboxItem[] | null>(null);
   const [opened, setOpened] = useState<InboxItem | null>(null);
   const [blocked, setBlocked] = useState<FollowupMailbox | null>(null);
   const [checking, setChecking] = useState(false);
@@ -516,7 +522,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
           choosing={chosen ? <>
             <button type="button" className={styles.link} disabled={!pickable.length}
               onClick={() => setChosen(new Set(picked.length === pickable.length ? [] : pickable.map((item) => item.source)))}>
-              {picked.length === pickable.length && pickable.length ? "Clear all" : "Select all"}
+              {picked.length === pickable.length && pickable.length ? "Clear all" : `Select all ${pickable.length} on this page`}
             </button>
             <button type="button" className={styles.link} onClick={() => setChosen(null)}>Done</button>
           </> : null}>
@@ -592,11 +598,25 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             {kind === "trash" ? (
               <button type="button" disabled={!picked.length} onClick={() => act("untrash", picked)}><ArchiveRestore aria-hidden="true" />Restore</button>
             ) : (
-              <button type="button" disabled={!picked.length} onClick={() => act("trash", picked)}><Trash2 aria-hidden="true" />Delete</button>
+              <button type="button" disabled={!picked.length} onClick={() => (picked.length < ASK_BEFORE_DELETING ? act("trash", picked) : setDeleting(picked))}><Trash2 aria-hidden="true" />Delete</button>
             )}
           </div>
         ) : null}
       </section>
+      <AlertDialog open={deleting !== null} onOpenChange={(next) => { if (!next) setDeleting(null); }}>
+        <TaskAlertDialogContent taskSize="confirm" className={`${workspace.typography} ${workspace.portal}`}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {deleting?.length} emails?</AlertDialogTitle>
+            <AlertDialogDescription>
+              They move to Trash in {[...new Set(deleting?.map((item) => item.box.address))].join(" and ")}. You can restore them from there.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="action">Cancel</AlertDialogCancel>
+            <AlertDialogAction size="flow" variant="destructive" onClick={() => { if (deleting) act("trash", deleting); }}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </TaskAlertDialogContent>
+      </AlertDialog>
       <MailSnoozeDialog item={snoozing} onClose={() => setSnoozing(null)} onPick={(item, until) => {
         setSnoozing(null);
         if (opened && !search) close();
