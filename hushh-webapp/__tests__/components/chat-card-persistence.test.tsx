@@ -1597,6 +1597,25 @@ describe("several cards in one reply", { timeout: 20000 }, () => {
     expect(screen.getByText(stackedCards.connectAndMessage.say)).toBeVisible();
   });
 
+  it.each([7, "call-maya"])("deletes a kept email whose saved card id is %s", async (cardId) => {
+    fixture.vault.vaultKey = "a".repeat(64);
+    const asked = pod([reply("twoEmails")]);
+    const view = render(ui());
+    await ask("email Maya and Sam", stackedCards.twoEmails.say);
+    await kept();
+    const record = { ownerId: "owner", vaultKey: "a".repeat(64), namespace: `chat-email-draft:v1:${JSON.parse(asked[0]!).threadId}` };
+    const saved = await storage.readEncryptedOwnerUiRecord<object>(record);
+    expect(await storage.writeEncryptedOwnerUiRecord({ ...record, value: { ...saved!.value, cardId } })).toBe(true);
+    await reload(view);
+    await waitFor(() => expect(emails()).toEqual(["maya@example.test", "sam@example.test"]));
+    deletes = removes(0);
+    await deleteMessage(stackedCards.twoEmails.say);
+    expect(emails()).toEqual([]);
+    await kept();
+    expect(emails()).toEqual([]);
+    expect(await storedFirst(asked)).toBeNull();
+  });
+
   it("shows the other emails when one kept email cannot be drawn", async () => {
     fixture.vault.vaultKey = "a".repeat(64);
     pod([reply("twoEmails")]);

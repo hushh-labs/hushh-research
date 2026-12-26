@@ -182,29 +182,45 @@ export function keptEmailDraftVersion(ownerId: string, conversationId: string) {
   return versions.get(`${ownerId}:${conversationId}`) ?? 0;
 }
 
-/** The parts of a kept record that can be shown, or null when it holds no email. */
+const record = (part: unknown) => part && typeof part === "object" && !Array.isArray(part)
+  ? part as Record<string, unknown> : null;
+const text = (part: unknown) => typeof part === "string" && part ? part : undefined;
+const time = (part: unknown) => typeof part === "number" && Number.isFinite(part) ? part : undefined;
+
+/**
+ * A kept record as it can be used, or null when it holds no email. Built only from parts that were
+ * checked here, so nothing after this has to doubt what it reads.
+ */
 function readable(value: unknown): KeptEmailDraft | null {
-  const record = (part: unknown) => part && typeof part === "object" && !Array.isArray(part)
-    ? part as Record<string, unknown> : null;
   const kept = record(value);
   const draft = record(kept?.draft);
   if (!kept || !draft || typeof draft.body !== "string" || typeof draft.to !== "string") return null;
-  const text = (part: unknown) => typeof part === "string" ? part : undefined;
+  // It may have gone out with a send nobody can name any more, so it is not offered again.
+  if (kept.actionId !== undefined && !text(kept.actionId)) return null;
   // The account it goes out from is never guessed.
-  if (draft.senderMailbox !== undefined && !record(draft.senderMailbox)) return null;
+  const box = record(draft.senderMailbox);
+  const [account, connection, address] = [text(box?.account), text(box?.connection), text(box?.address)];
+  const senderMailbox = account && connection && address ? { account, connection, address } : undefined;
+  if (draft.senderMailbox !== undefined && !senderMailbox) return null;
   // Every other part of an email is text.
-  const words = Object.fromEntries(Object.entries(draft).filter(([name, part]) =>
-    typeof part === "string" || name === "senderMailbox"));
+  const words = Object.fromEntries(Object.entries(draft).filter(([, part]) => typeof part === "string"));
   const replyTo = record(kept.replyTo);
-  const kind = text(record(kept.options)?.primaryAction);
+  const sourceId = text(replyTo?.sourceId);
+  const options = record(kept.options);
+  const kind = options?.primaryAction;
   return {
-    ...kept,
-    draft: { cc: "", bcc: "", subject: "", ...words, to: draft.to, body: draft.body },
+    draft: { cc: "", bcc: "", subject: "", ...words, to: draft.to, body: draft.body, ...(senderMailbox && { senderMailbox }) },
     instruction: text(kept.instruction) ?? "",
-    options: { ...record(kept.options), primaryAction: kind === "send" || kind === "save_draft" || kind === "schedule" ? kind : undefined },
-    replyTo: text(replyTo?.sourceId) ? { sourceId: text(replyTo?.sourceId)!, expectedAccount: text(replyTo?.expectedAccount) ?? null } : undefined,
-    openedAt: Number.isFinite(kept.openedAt) ? Number(kept.openedAt) : undefined,
-    from: Array.isArray(kept.from) ? kept.from.filter((id): id is string => typeof id === "string") : undefined,
+    options: {
+      primaryAction: kind === "send" || kind === "save_draft" || kind === "schedule" ? kind : undefined,
+      scheduledSendAt: text(options?.scheduledSendAt), scheduledSendDisplay: text(options?.scheduledSendDisplay),
+      credentialWarning: options?.credentialWarning ? true : undefined,
+    },
+    replyTo: sourceId ? { sourceId, expectedAccount: text(replyTo?.expectedAccount) ?? null } : undefined,
+    actionId: text(kept.actionId), scheduling: time(kept.scheduling),
+    cardId: text(kept.cardId), replySource: text(kept.replySource), openedAt: time(kept.openedAt),
+    from: Array.isArray(kept.from) ? kept.from.filter((id): id is string => Boolean(text(id))) : undefined,
+    leaving: kept.leaving === true || undefined,
   };
 }
 

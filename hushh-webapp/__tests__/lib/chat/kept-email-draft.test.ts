@@ -143,13 +143,47 @@ it("fills in what a kept email is missing, and drops what is not an email", asyn
   await store({ draft: { to: "maya@example.test", subject: 7, body: "Friday?" }, openedAt: "soon", from: ["a1", 2], replyTo: {} });
   expect(await readKeptEmailDraft(chat)).toEqual({ instruction: "", options: {}, from: ["a1"],
     draft: { to: "maya@example.test", cc: "", bcc: "", subject: "", body: "Friday?" } });
+  const senderMailbox = { account: "work", connection: "c1", address: "maya@example.test" };
+  await store({ ...kept("Hi"), draft: { ...kept("Hi").draft, senderMailbox } });
+  expect((await readKeptEmailDraft(chat))?.draft.senderMailbox).toEqual(senderMailbox);
   // It is never sent from a guessed account.
   for (const value of [null, "words", { draft: null }, { draft: { to: "maya@example.test" } },
-    { ...kept("Hi"), draft: { ...kept("Hi").draft, senderMailbox: "work" } }]) {
+    { ...kept("Hi"), draft: { ...kept("Hi").draft, senderMailbox: { account: "work" } } }]) {
     await store(value);
     expect(await readKeptEmailDraft(chat)).toBeNull();
     await vi.waitFor(async () => expect(await storage.readEncryptedOwnerUiRecord({ ownerId: chat.ownerId,
       vaultKey: chat.vaultKey, namespace: `chat-email-draft:v1:${chat.conversationId}` })).toBeNull());
+  }
+});
+
+it.each([
+  ["cardId", "call-maya", [7, "", {}, true]],
+  ["replySource", "ms1.friday", [7, "", []]],
+  ["from", ["a1"], [7, "a1", [7, "", null]]],
+  ["openedAt", 5, ["5", null, {}]],
+  ["scheduling", 5, ["5", true]],
+  ["leaving", true, ["yes", 1, {}]],
+  ["replyTo", { sourceId: "ms1.friday", expectedAccount: "maya" }, [7, { sourceId: 7 }, { sourceId: "" }]],
+  ["options", { primaryAction: "schedule", scheduledSendAt: "2099-12-05T03:30:00Z", scheduledSendDisplay: "5 Dec", credentialWarning: true },
+    [7, [], { primaryAction: "erase", scheduledSendAt: 7, scheduledSendDisplay: {} }]],
+] as const)("reads a good %s back, and an unreadable one as if it was never saved", async (field, good, unreadable) => {
+  vi.useRealTimers();
+  await store({ ...kept("Friday?"), [field]: good });
+  expect(await readKeptEmailDraft(chat)).toEqual({ ...kept("Friday?"), [field]: good });
+  for (const value of unreadable) {
+    await store({ ...kept("Friday?"), [field]: value });
+    const read = await readKeptEmailDraft(chat);
+    expect(read).toEqual(field === "from" && Array.isArray(value) ? { ...kept("Friday?"), from: [] } : kept("Friday?"));
+  }
+});
+
+it("never offers an email again when it cannot read which send took it", async () => {
+  vi.useRealTimers();
+  await store({ ...kept("Maybe sent"), actionId: "action-1" });
+  expect((await readKeptEmailDraft(chat))?.actionId).toBe("action-1");
+  for (const actionId of [7, "", {}]) {
+    await store({ ...kept("Maybe sent"), actionId });
+    expect(await readKeptEmailDraft(chat)).toBeNull();
   }
 });
 
