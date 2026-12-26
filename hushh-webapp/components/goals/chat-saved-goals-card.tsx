@@ -1,7 +1,7 @@
 "use client";
 
 import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
-import { differenceInCalendarDays, parseISO } from "date-fns";
+import { differenceInCalendarDays, format, isValid, parseISO } from "date-fns";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@hushh/morphy/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -28,11 +28,18 @@ function isGoal(item: SavedItem): item is Goal {
   return "taskIds" in item;
 }
 
+function formatDetailDate(isoDate: string | null | undefined): string | null {
+  if (!isoDate) return null;
+  const parsed = parseISO(isoDate);
+  return isValid(parsed) ? format(parsed, "MMM d, yyyy") : isoDate;
+}
+
 function itemDetail(item: SavedItem): string | null {
   const status = isGoal(item)
     ? { active: "Active", completed: "Completed", archived: "Archived", deleted: null }[item.status]
     : item.status === "done" ? "Completed" : null;
-  return [status, isGoal(item) ? item.targetDate : item.date].filter(Boolean).join(" · ") || null;
+  const dateLabel = formatDetailDate(isGoal(item) ? item.targetDate : item.date);
+  return [status, dateLabel].filter(Boolean).join(" · ") || null;
 }
 
 function GoalProgress({
@@ -104,7 +111,7 @@ function GoalProgress({
         ) : null}
       </div>
       {overdueTasks.length > 0 ? (
-        <p role="note" data-one-type-role="caption" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-one-caption font-medium text-amber-700 dark:text-amber-300">
+        <p role="note" data-one-type-role="caption" className="rounded-[8px] border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-one-caption font-medium text-amber-800 dark:text-amber-300">
           {overdueTasks.length === 1 ? "1 step is overdue." : `${overdueTasks.length} steps are overdue.`} Mark it done or update the goal date.
         </p>
       ) : null}
@@ -119,27 +126,28 @@ function GoalProgress({
                   <div className="flex min-w-0 flex-1 items-start gap-2.5">
                     <span
                       aria-hidden="true"
+                      data-one-type-role="caption"
                       className={
                         isNext
-                          ? "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[11px] font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
-                          : "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-[11px] font-semibold text-muted-foreground"
+                          ? "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-one-caption font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                          : "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.08] text-one-caption font-semibold text-foreground/80"
                       }
                     >
                       {index + 1}
                     </span>
                     <div className="min-w-0 flex-1 break-words">
                       {isNext ? (
-                        <span className="mr-1.5 inline-flex items-center rounded-full bg-[color:var(--app-accent-tint)] px-2 py-0.5 align-middle text-[11px] font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]">
+                        <span data-one-type-role="caption" className="mr-1.5 inline-flex items-center rounded-full bg-[color:var(--app-accent-tint)] px-2 py-0.5 align-middle text-one-caption font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]">
                           Next
                         </span>
                       ) : null}
-                      <span className={isDone ? "text-muted-foreground" : "text-foreground"}>
+                      <span className={isDone ? "text-foreground/75" : "text-foreground"}>
                         {task.title}
                       </span>
                     </div>
                   </div>
                   {isDone ? (
-                    <span className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                    <span data-one-type-role="caption" className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-one-caption font-medium text-emerald-800 dark:text-emerald-300">
                       Done
                     </span>
                   ) : goal.status === "active" && onCompleteStep ? (
@@ -149,7 +157,7 @@ function GoalProgress({
                       variant="plain"
                       disabled={busy}
                       aria-label={`Done: ${task.title}`}
-                      className="h-8 min-h-8 shrink-0 rounded-full border border-border/80 bg-background px-3 text-xs font-medium text-foreground shadow-xs hover:bg-muted"
+                      className="h-9 min-h-9 [@media(pointer:coarse)]:min-h-11 shrink-0 rounded-full border border-border/80 bg-background px-3 text-one-caption font-medium text-foreground shadow-xs hover:bg-muted"
                       onClick={() => onCompleteStep(task)}
                     >
                       Done
@@ -393,7 +401,7 @@ export function ChatSavedGoalsCard({
         ) : null}
       </div>
       {message && (
-        <p role="status" className="rounded-xl bg-foreground/[0.04] px-3 py-2 text-one-body text-foreground/90">
+        <p role="status" className="rounded-[8px] bg-foreground/[0.04] px-3 py-2 text-one-body text-foreground/90">
           {message}
         </p>
       )}
@@ -423,13 +431,13 @@ export function ChatSavedGoalsCard({
               setSelectedId("");
               setMessage("");
             }}
-            className="min-h-11 w-full rounded-[14px] border border-border bg-background px-3.5 py-2 text-one-body" />}
+            className="min-h-11 w-full rounded-[8px] border border-border bg-background px-3.5 py-2 text-one-body" />}
           {selected ? (
             <div className="space-y-3 break-words">
               {isGoal(selected) && (
                 <>
                   {selected.outcome ? (
-                    <p className="text-one-body leading-relaxed text-muted-foreground">{selected.outcome}</p>
+                    <p className="text-one-body leading-relaxed text-foreground/85">{selected.outcome}</p>
                   ) : null}
                   <GoalProgress
                     goal={selected}
@@ -450,8 +458,8 @@ export function ChatSavedGoalsCard({
                   <Button
                     className={
                       offerSteps
-                        ? "min-h-10 rounded-full px-4"
-                        : "min-h-10 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
+                        ? "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4"
+                        : "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
                     }
                     type="button"
                     variant={offerSteps ? undefined : "plain"}
@@ -469,8 +477,8 @@ export function ChatSavedGoalsCard({
                   <Button
                     className={
                       offerSteps
-                        ? "min-h-10 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
-                        : "min-h-10 rounded-full px-4"
+                        ? "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
+                        : "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4"
                     }
                     type="button"
                     variant={offerSteps ? "plain" : undefined}
@@ -482,7 +490,7 @@ export function ChatSavedGoalsCard({
                 )}
                 {!isGoal(selected) && selected.status === "done" && undoTaskId === selected.id && (
                   <Button
-                    className="min-h-10 rounded-full border border-border/80 bg-background px-4 hover:bg-muted"
+                    className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 hover:bg-muted"
                     type="button"
                     variant="plain"
                     disabled={controlsDisabled}
@@ -493,7 +501,7 @@ export function ChatSavedGoalsCard({
                 )}
                 {!receiptGoalId && (matches.length > 1 || (!searching && items?.some(item => item.status !== "deleted" && item.id !== selected.id))) && (
                   <Button
-                    className="min-h-10 rounded-full border border-border/80 bg-background px-4 hover:bg-muted"
+                    className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 hover:bg-muted"
                     type="button"
                     variant="plain"
                     disabled={saving}
@@ -508,10 +516,12 @@ export function ChatSavedGoalsCard({
             <div role="group" aria-label="Matching items" className="max-h-64 space-y-1.5 overflow-auto">
               {matches.map(item => (
                 <Button key={item.id} type="button" variant={offerSteps ? undefined : "plain"} disabled={controlsDisabled}
-                  className="h-auto min-h-11 w-full justify-between gap-2 rounded-[14px] border border-border/65 bg-background/70 px-3.5 py-2.5 whitespace-normal break-words text-left hover:bg-muted/60"
+                  className="h-auto min-h-11 w-full rounded-[8px] border border-border/65 bg-background/70 px-3.5 py-2.5 whitespace-normal break-words text-left hover:bg-muted/60 [&>span]:w-full"
                   onClick={() => { setSelectedId(item.id); setSearching(false); }}>
-                  <span className="font-medium text-foreground">{item.title}</span>
-                  {itemDetail(item) && <span className="shrink-0 text-one-caption text-muted-foreground">{itemDetail(item)}</span>}
+                  <span className="flex w-full items-center justify-between gap-2">
+                    <span className="min-w-0 flex-1 font-medium text-foreground">{item.title}</span>
+                    {itemDetail(item) && <span data-one-type-role="caption" className="shrink-0 text-one-caption text-foreground/75">{itemDetail(item)}</span>}
+                  </span>
                 </Button>
               ))}
             </div>

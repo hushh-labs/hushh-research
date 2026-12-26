@@ -64,7 +64,7 @@ export function ChatGoalDraft({ plan, controls }: {
           )}
         </div>
         <h3 data-one-type-role="title" className="text-one-title font-semibold tracking-tight text-foreground">{plan.title}</h3>
-        <p className="whitespace-pre-wrap text-one-body leading-relaxed text-muted-foreground">{plan.outcome}</p>
+        <p className="whitespace-pre-wrap text-one-body leading-relaxed text-foreground/85">{plan.outcome}</p>
       </div>
       {approaches && (
         <div role="group" aria-label="Goal approaches" className="grid min-w-0 grid-cols-1 gap-2">
@@ -73,7 +73,7 @@ export function ChatGoalDraft({ plan, controls }: {
               aria-pressed={controls?.selection === String(index)} disabled={disabled}
               aria-labelledby={`${approachPickerId}-choice-${index}`}
               aria-describedby={`${approachPickerId}-effect-${index}`}
-              className="h-auto min-h-11 w-full min-w-0 justify-start rounded-xl border border-border px-3 py-2.5 text-left aria-pressed:bg-muted [&>span]:min-w-0 [&>span]:w-full"
+              className="h-auto min-h-11 w-full min-w-0 justify-start rounded-[8px] border border-border px-3 py-2.5 text-left aria-pressed:bg-muted [&>span]:min-w-0 [&>span]:w-full"
               onClick={controls && (() => controls.choose(index))}>
               <span className="min-w-0 w-full space-y-0.5 whitespace-normal text-left [overflow-wrap:anywhere]">
                 <span id={`${approachPickerId}-choice-${index}`} data-one-type-role="label" className="block text-one-label font-medium">{approach.label}</span>
@@ -144,12 +144,12 @@ export function ChatGoalDraft({ plan, controls }: {
       {controls?.error && <p role="alert" data-one-type-role="caption" className="text-one-caption text-muted-foreground">{controls.error}</p>}
       {controls?.recovery ?? (showActions && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
-          <Button type="button" className="min-h-10 rounded-full px-4" disabled={disabled} onClick={controls?.save}>Save goal</Button>
+          <Button type="button" className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4" disabled={disabled} onClick={controls?.save}>Save goal</Button>
           {isBuying && onAnswer ? (
             <Button
               type="button"
               variant="plain"
-              className="min-h-10 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
+              className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
               disabled={disabled}
               onClick={() => onAnswer(`Compare current prices now for ${plan.title}.`)}
             >
@@ -160,7 +160,7 @@ export function ChatGoalDraft({ plan, controls }: {
               <Button
                 type="button"
                 variant="plain"
-                className="min-h-10 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
+                className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
                 disabled={disabled}
                 onClick={() => onAnswer(`Change the target date for ${plan.title}.`)}
               >
@@ -169,7 +169,7 @@ export function ChatGoalDraft({ plan, controls }: {
               <Button
                 type="button"
                 variant="plain"
-                className="min-h-10 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
+                className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-3.5 text-foreground hover:bg-muted"
                 disabled={disabled}
                 onClick={() => onAnswer(`Add a reminder for ${plan.title}.`)}
               >
@@ -180,7 +180,7 @@ export function ChatGoalDraft({ plan, controls }: {
           <Button
             type="button"
             variant="plain"
-            className="min-h-10 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
+            className="min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full border border-border/80 bg-background px-4 text-foreground hover:bg-muted"
             disabled={disabled}
             onClick={controls?.edit}
           >

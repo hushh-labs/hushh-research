@@ -400,7 +400,7 @@ describe("Goals workspace", () => {
     });
     if (!request || !("workspace" in request)) throw new Error("Expected a saved-goal edit offer");
     const view = render(card(request.workspace));
-    const match = await screen.findByRole("button", { name: /Plan launch.*2028-06-01/ });
+    const match = await screen.findByRole("button", { name: /Plan launch.*Jun 1, 2028/ });
     expect(mocks.savePlan).not.toHaveBeenCalled();
     fireEvent.click(match);
     expect(screen.getByText(/0 of 1 steps complete/)).toBeVisible();
@@ -424,7 +424,7 @@ describe("Goals workspace", () => {
     expect(screen.getByLabelText("Goal name")).toHaveValue(revised.title);
 
     view.rerender(card({ target: "goal", intent: "complete", query: goal.title }));
-    fireEvent.click(await screen.findByRole("button", { name: /Plan launch.*2028-06-01/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Plan launch.*Jun 1, 2028/ }));
     const completeGoal = screen.getByRole("button", { name: "Mark goal complete" });
     expect(mocks.setStatus).not.toHaveBeenCalled();
     fireEvent.click(completeGoal);
