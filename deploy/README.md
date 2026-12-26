@@ -520,7 +520,12 @@ not restore a parallel `DATABASE_URL` deployment path.
 
 Dev, UAT, and production each select their own home Vertex project (`hushh-pda-dev`,
 `hushh-pda-uat`, `hushh-pda`). The [managed profiles](../consent-protocol/config/managed-ai-runtime.json)
-select `gemini-helium` for Dev and UAT and `gemini-4-hydrogen` for production.
+select `gemini-helium` for Dev, UAT and both dark and live production.
+Before promoting this profile, verify the production allowlist, a successful
+[`probe_gemini_generation_contract.py`](../consent-protocol/scripts/probe_gemini_generation_contract.py)
+baseline for `gemini-helium` on `hushh-pda` at `global`, and an active in-place
+Provisioned Throughput order for that model and endpoint. Keep
+`gemini-4-hydrogen` admitted for rollback.
 All three use `global` for text, `us-central1` for Live Voice and `gemini-embedding-001` for embeddings.
 
 GitHub deployment environments expose only the environment-specific WIF

@@ -68,7 +68,9 @@ def _consent_sse_enabled() -> bool:
     if explicit is not None:
         return _env_truthy("CONSENT_SSE_ENABLED")
 
-    # Secure default: off in production, on elsewhere.
+    # Hosted UAT and production disable the fallback. Dev and local retain it.
+    if os.getenv("HUSHH_DEPLOY_ENV") in {"uat", "production"}:
+        return False
     environment = str(os.getenv("ENVIRONMENT", "development")).strip().lower()
     return environment != "production"
 

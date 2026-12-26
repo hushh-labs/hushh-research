@@ -6,8 +6,7 @@ plus one line in ``FLEET_TEXT_MODEL_CHOICES`` -- not a redeploy of every lane.
 
 The provider registry supports two text releases and the catalog offers both (owner
 decision 2026-12-20, replacing the single-model catalog of 2026-11-14). Each lane's
-default comes from its managed profile: Gemini Helium on local, Dev, and UAT, and
-Gemini 4 Hydrogen on Production until Helium is promoted there.
+managed profile defaults to Gemini Helium. Gemini 4 Hydrogen remains selectable.
 """
 
 from __future__ import annotations
