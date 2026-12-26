@@ -200,8 +200,8 @@ describe("Workspace connector setup card", () => {
       const card = screen.getByTestId("workspace-connector-setup");
       const mark = card.querySelector(`img[data-connector-brand="${brand}"]`);
       expect(mark).toHaveAttribute("src", `/icons/connectors/${brand}.svg`);
-      // Muse reply bubble geometry and inset tone without an outer border.
-      expect(card).toHaveClass("w-full", "rounded-[6px_18px_18px_18px]");
+      // The reply shape, capped to a readable card width.
+      expect(card).toHaveClass("w-full", "max-w-[32rem]", "rounded-[6px_18px_18px_18px]");
       expect(card.className).not.toMatch(/border-border/);
     },
   );

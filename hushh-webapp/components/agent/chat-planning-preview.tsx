@@ -19,7 +19,7 @@ export type ChatPlanningOutcome =
   | { kind: "schedule_control"; state: "paused" | "scheduled" | "pending_delivery" | "cancelled" | "cancelling"; taskId: string };
 
 const RECEIPT_ACTION_CLASSNAME =
-  "inline-flex h-7 shrink-0 items-center justify-center rounded-full border border-foreground/10 bg-background/80 px-3 text-xs font-medium text-foreground transition-colors hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] dark:border-white/12 dark:bg-white/[0.08] dark:hover:bg-white/[0.14]";
+  "inline-flex min-h-11 shrink-0 items-center justify-center rounded-full border border-foreground/10 bg-background/80 px-4 text-xs font-medium text-foreground transition-colors hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] dark:border-white/12 dark:bg-white/[0.08] dark:hover:bg-white/[0.14]";
 
 export function ChatPlanningReceipt({ outcome, onOpenGoal }: { outcome: ChatPlanningOutcome; onOpenGoal?: (id: string) => void }) {
   if (outcome.kind === "schedule_view") return null;
@@ -36,7 +36,7 @@ export function ChatPlanningReceipt({ outcome, onOpenGoal }: { outcome: ChatPlan
     ));
     if (saved && outcome.confirmedInText) return action || null;
     return (
-      <div className="inline-flex w-fit max-w-full flex-wrap items-center gap-2.5 rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] px-3.5 py-2 text-sm text-foreground">
+      <div className="inline-flex w-fit max-w-full flex-wrap items-center gap-2.5 rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] min-h-11 px-3.5 py-1 text-sm text-foreground">
         {saved ? <CheckCircle className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" /> : null}
         <span className="font-medium">{saved ? "Goal saved" : "Goal proposal dismissed"}</span>
         {action}
@@ -59,7 +59,7 @@ export function ChatPlanningReceipt({ outcome, onOpenGoal }: { outcome: ChatPlan
     ? scheduledTaskHref(outcome.taskId) : ROUTES.ONE_TASKS;
 
   return (
-    <div className="inline-flex w-fit max-w-full flex-wrap items-center gap-2.5 rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] px-3.5 py-2 text-sm text-foreground">
+    <div className="inline-flex w-fit max-w-full flex-wrap items-center gap-2.5 rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] min-h-11 px-3.5 py-1 text-sm text-foreground">
       <span className="font-medium">{label}</span>
       <Link className={RECEIPT_ACTION_CLASSNAME} href={href}>View in Tasks</Link>
     </div>
