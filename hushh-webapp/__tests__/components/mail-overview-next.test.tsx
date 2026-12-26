@@ -235,6 +235,7 @@ describe("the cards", () => {
     const field = await screen.findByLabelText("Date and time");
     fireEvent.change(field, { target: { value: "2026-12-04T09:00" } });
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Choose a time that has not passed.");
     fireEvent.change(field, { target: { value: "2026-12-12T15:30" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(spies.card.snooze).toHaveBeenCalledTimes(1));
