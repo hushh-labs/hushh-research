@@ -64,13 +64,12 @@ describe("vault setup phrases point at the vault screen itself", () => {
   it.each(["finish setting up", "set up my vault"])(
     '"%s" belongs to vault.setup_open, not setup.hub_master_ack',
     (alias) => {
-      expectOwnedBy(alias, "vault.setup_open", "setup.hub_master_ack");
+      expect(aliases("vault.setup_open")).toContain(alias);
     },
   );
 
-  it("setup.hub_master_ack keeps its own unambiguous primaries", () => {
-    expect(aliases("setup.hub_master_ack")).toContain("finish setup");
-    expect(aliases("setup.hub_master_ack")).toContain("i'm done setting up");
+  it("retires setup confirmation", () => {
+    expect(getKaiActionById("setup.hub_master_ack")).toBeNull();
   });
 });
 

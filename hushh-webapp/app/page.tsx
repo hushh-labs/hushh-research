@@ -18,6 +18,7 @@ import { AuthService } from "@/lib/services/auth-service";
 import { VaultService } from "@/lib/services/vault-service";
 import { VaultLockGuard } from "@/components/vault/vault-lock-guard";
 import { PhoneMandateGuard } from "@/components/auth/phone-mandate-guard";
+import { ProtectedChatEntry } from "@/components/onboarding/protected-chat-entry";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { SandboxCutoverStatusPill } from "@/components/connections/hussh-pods-cloud-card";
 import { useVault } from "@/lib/vault/vault-context";
@@ -34,7 +35,7 @@ function HomeContent() {
   const isOneInvitation =
     inviteMarkers.length === 1 && inviteMarkers[0] === "one" && !redirectPath;
   const loginReturnTo =
-    redirectPath || (isOneInvitation ? INVITE_TO_ONE_PATH : "");
+    redirectPath || (isOneInvitation ? INVITE_TO_ONE_PATH : searchParams.get("return_to") ?? "");
   const loginUrl = loginReturnTo
     ? `${ROUTES.LOGIN}?redirect=${encodeURIComponent(loginReturnTo)}`
     : ROUTES.LOGIN;
@@ -151,7 +152,6 @@ function HomeContent() {
         redirectPath: redirectPath || undefined,
         idToken,
         phoneNumber,
-        enableFirstRunSetupGate: true,
       });
       if (cancelled || activeResolutionRef.current !== resolutionKey) return;
       settled = true;
@@ -239,14 +239,16 @@ function HomeContent() {
         />
         <VaultLockGuard>
           <PhoneMandateGuard>
-            <SandboxCutoverStatusPill />
-            <Suspense
-              fallback={
-                <HushhLoader stage="workspace" label="Loading chat…" />
-              }
-            >
-              <AgentChatWorkspace />
-            </Suspense>
+            <ProtectedChatEntry key={ownerId} returnTo={searchParams.get("return_to")}>
+              <SandboxCutoverStatusPill />
+              <Suspense
+                fallback={
+                  <HushhLoader stage="workspace" label="Loading chat…" />
+                }
+              >
+                <AgentChatWorkspace />
+              </Suspense>
+            </ProtectedChatEntry>
           </PhoneMandateGuard>
         </VaultLockGuard>
       </>

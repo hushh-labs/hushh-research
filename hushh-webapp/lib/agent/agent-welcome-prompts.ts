@@ -25,18 +25,17 @@
  *
  * Deliberately absent until a tool backs them: Drive reads (never-connected
  * copy is wrong), outbound sharing without explicit recipient confirmation,
- * and location sharing (needs setup and a circle). Connect and setup actions
- * for those live in One's chat onboarding ("What should I help with first?")
- * and the connectors drawer instead.
+ * and location sharing (needs setup and a circle). Connections remain
+ * available on demand in chat and through the connectors drawer.
  */
 export type AgentWelcomePrompt = string;
 
 const WELCOME_PROMPT_DECK: readonly (readonly AgentWelcomePrompt[])[] = [
   [
     "Where can you help me?",
-    "Connect my mail",
+    "Which emails need a reply?",
     "Set a goal",
-    "Share my location with family",
+    "What do you remember about me?",
   ],
   [
     "What's on my calendar this week?",
@@ -91,7 +90,7 @@ export function getWelcomePrompts(promptSetIndex: number): readonly AgentWelcome
 }
 
 /**
- * Curated Turn-1 prompts shown in Home Chat right after value-first onboarding.
+ * Curated Turn-1 prompts derived from cached connector state.
  * Prioritizes grounded prompts matching what the owner connected, filled to 3
  * unique starters strictly from `ALL_WELCOME_PROMPTS`.
  */
@@ -126,12 +125,11 @@ export function getPostSetupCuratedPrompts(
 
   const defaults: readonly AgentWelcomePrompt[] = [
     "Where can you help me?",
-    "Connect my mail",
+    "Which emails need a reply?",
     "Set a goal",
-    "Share my location with family",
+    "What do you remember about me?",
   ];
   for (const fallback of defaults) {
-    if (normalized.has("gmail") && fallback === "Connect my mail") continue;
     pushUnique(fallback);
   }
   return selected;

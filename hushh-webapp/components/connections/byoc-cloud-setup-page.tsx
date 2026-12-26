@@ -41,7 +41,6 @@ import { SetupExperienceStrip } from "@/components/onboarding/setup/setup-experi
 import { Button } from "@/components/ui/button";
 import { VaultFlow } from "@/components/vault/vault-flow";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
-import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { notifyGeminiRuntimeConfigurationChanged } from "@/lib/connections/gemini-runtime-configuration";
 import { useAuth } from "@/lib/firebase/auth-context";
 import {
@@ -176,7 +175,6 @@ function OwnerCloudSetupPage({
   const vaultOwnerToken = vaultContext?.vaultOwnerToken ?? null;
   const isVaultUnlocked = vaultContext?.isVaultUnlocked ?? false;
   const { capture: capturePortfolioReviewOwner } = useFinanceShareContextForVault(vaultContext);
-  const queueEntryWelcome = useOneConversationSession((state) => state.queueEntryWelcome);
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
   const [pendingDirectVaultFinish, setPendingDirectVaultFinish] = useState(false);
   const [finalizingSetup, setFinalizingSetup] = useState(false);
@@ -784,7 +782,6 @@ function OwnerCloudSetupPage({
         vaultKey,
         vaultOwnerToken,
       });
-      queueEntryWelcome(ownerId);
       await completion;
       setVaultDialogOpen(false);
       setPendingDirectVaultFinish(false);
@@ -820,7 +817,6 @@ function OwnerCloudSetupPage({
     ownerCurrent,
     capturePortfolioReviewOwner,
     ownerId,
-    queueEntryWelcome,
     resolveDirectOnboardingHref,
     router,
     vaultKey,

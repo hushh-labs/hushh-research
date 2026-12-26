@@ -26,17 +26,19 @@ def current_inputs():
 def pinned_inputs():
     """Reconstruct the reviewed 504 fixture without extending the live rollout pin."""
     manifest, contract = current_inputs()
-    budget = "505_connection_request_budgets.sql"
-    manifest["ordered_migrations"].remove(budget)
-    manifest["groups"]["iam"].remove(budget)
-    del manifest["rollback_migrations"][budget]
+    for budget in ("505_connection_request_budgets.sql", "506_one_owner_preference_budget.sql"):
+        manifest["ordered_migrations"].remove(budget)
+        manifest["groups"]["iam"].remove(budget)
+        del manifest["rollback_migrations"][budget]
+    for column in ("one_write_minute", "one_write_count"):
+        contract["required_tables"]["vault_keys"].remove(column)
     del contract["required_tables"]["connection_request_budgets"]
     contract["expected_migration_version"] = 504
     contract["expected_schema_head"] = 504
     return manifest, contract
 
 
-def test_dark_view_rejects_connection_budgets_outside_the_reviewed_pin():
+def test_dark_view_rejects_both_budgets_outside_the_reviewed_pin():
     manifest, contract = current_inputs()
     pinned_manifest, pinned_contract = pinned_inputs()
     for pair in ((manifest, contract), (manifest, pinned_contract), (pinned_manifest, contract)):

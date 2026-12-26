@@ -357,6 +357,8 @@ CREATE TABLE IF NOT EXISTS "vault_keys" (
   "setup_capability_ids" TEXT,
   "setup_capability_declined_ids" TEXT,
   "one_chat_onboarding" TEXT,
+  "one_write_minute" INTEGER,
+  "one_write_count" INTEGER,
   "one_business_profile_saved" INTEGER NOT NULL DEFAULT 0,
   "one_magic_intelligence_saved" INTEGER NOT NULL DEFAULT 0,
   "setup_capabilities_updated_at" INTEGER,

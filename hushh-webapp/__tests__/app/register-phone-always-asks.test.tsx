@@ -141,6 +141,15 @@ describe("PhoneMandatePageContent always asks", () => {
     navigateMock.mockReset();
   });
 
+  it("does not bounce a pending vault owner between chat and phone", async () => {
+    searchParamsMock.mockReturnValue(new URLSearchParams({ redirect: "/", entry: "one" }));
+    resolveAfterLoginMock.mockResolvedValue("/");
+    render(<PhoneMandatePageContent />);
+    await screen.findByRole("button", { name: "Complete phone verification" });
+    expect(syncIdentityMock).toHaveBeenCalledOnce();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
   // Back used to open the welcome route, which sends a signed-in person who
   // still owes a number straight back here, so the button looked dead.
   it.each([
@@ -162,7 +171,7 @@ describe("PhoneMandatePageContent always asks", () => {
     expect(resolveAfterLoginMock).toHaveBeenCalledWith(expect.objectContaining({ redirectPath: "/one" }));
   });
 
-  it("sends a new person to setup, never to hosting, even where they could host their own", async () => {
+  it("sends a new person to chat, never to hosting, even where they could host their own", async () => {
     vi.stubEnv("NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED", "1");
     vi.stubEnv("NEXT_PUBLIC_BYOC_SELECTABLE", "1");
     try {
@@ -172,7 +181,7 @@ describe("PhoneMandatePageContent always asks", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Complete phone verification" }));
       await waitFor(() => expect(replace).toHaveBeenCalled());
       const destination = String(replace.mock.calls.at(-1)?.[0]);
-      expect(destination).toMatch(/^\/one\/setup(\?|$)/);
+      expect(destination).toBe("/");
     } finally {
       vi.unstubAllEnvs();
     }
@@ -200,7 +209,7 @@ describe("PhoneMandatePageContent always asks", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it("keeps a freshly verified account in One setup before resolving any generic destination", async () => {
+  it("keeps a freshly verified account in protected chat before resolving any generic destination", async () => {
     // This models a stale generic resolver result. The fresh root state—not a
     // destination computed before verification—owns the account gate.
     resolveAfterLoginMock.mockResolvedValue("/register-phone?redirect=%2Fone%2Fsetup");
@@ -212,7 +221,7 @@ describe("PhoneMandatePageContent always asks", () => {
     );
 
     await waitFor(() => {
-      expect(replace).toHaveBeenCalledWith("/one/setup");
+      expect(replace).toHaveBeenCalledWith("/");
     });
     expect(bootstrapStateMock).toHaveBeenCalledWith("local-user", {
       force: true,
@@ -272,7 +281,7 @@ describe("PhoneMandatePageContent always asks", () => {
     const complete = await screen.findByRole("button", { name: "Complete phone verification" });
     syncIdentityMock.mockResolvedValue({ phone_verified: true });
     fireEvent.click(complete);
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/one/setup?return_to=%2Fcircle%2Fjoin%3Finvite%3Dreal_token"));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/?return_to=%2Fcircle%2Fjoin%3Finvite%3Dreal_token"));
   });
 
   it("retries an unknown invitation identity without redirecting or opening verification", async () => {

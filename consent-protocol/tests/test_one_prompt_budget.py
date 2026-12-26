@@ -19,6 +19,7 @@ from google.adk.sessions import InMemorySessionService
 from google.genai import types
 
 from hushh_mcp.one_adk.agent_tree import build_one_text_agent
+from hushh_mcp.one_adk.prompt_kernel import FIRST_CHAT_QUESTION, STATE_FIRST_CHAT_QUESTION
 from hushh_mcp.one_adk.tool_scoping import lean_declaration
 from hushh_mcp.runtime_settings import pod_mode
 
@@ -53,7 +54,7 @@ class _Capture(BaseLlm):
         yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text="Hi.")]))
 
 
-async def _first_request(connected: tuple[str, ...]) -> LlmRequest:
+async def _first_request(connected: tuple[str, ...], naming=False) -> LlmRequest:
     model = _Capture(model="gemini-helium")
     sessions = InMemorySessionService()
     await sessions.create_session(app_name="one", user_id="owner", session_id="chat")
@@ -69,6 +70,7 @@ async def _first_request(connected: tuple[str, ...]) -> LlmRequest:
             session_id="chat",
             new_message=types.Content(role="user", parts=[types.Part(text="hi")]),
             state_delta={
+                STATE_FIRST_CHAT_QUESTION: naming,
                 "hussh:user_id": "owner",
                 "temp:one_execution_surface": "typed_chat",
                 "temp:hussh:connected_workspace_providers": list(connected),
@@ -96,8 +98,10 @@ def _tools(request: LlmRequest) -> dict[str, str]:
 @pytest.mark.parametrize(
     ("connected", "rules", "schemas"), [(ACCOUNTS, 26_600, 34_500), ((), 26_000, 22_000)]
 )
-async def test_the_first_message_stays_inside_its_budget(connected, rules, schemas):
-    request = await _first_request(connected)
+@pytest.mark.parametrize("naming", [False, True])
+async def test_the_first_message_stays_inside_its_budget(connected, rules, schemas, naming):
+    request = await _first_request(connected, naming)
+    assert (FIRST_CHAT_QUESTION in str(request.config.system_instruction)) is naming
     declared = _tools(request)
 
     assert len(str(request.config.system_instruction)) <= rules
