@@ -97,6 +97,12 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
                             disabled={saving}
                             className="min-w-[140px] flex-1"
                             onChange={event => setName(event.target.value)}
+                            onKeyDown={event => {
+                              if (event.key === "Escape" && !saving) {
+                                event.preventDefault();
+                                close();
+                              }
+                            }}
                           />
                           <ActionButton type="submit" size="compact" disabled={saving || !name.trim()}>Save</ActionButton>
                           <ActionButton type="button" variant="secondary" size="compact" disabled={saving} onClick={close}>Cancel</ActionButton>
@@ -159,6 +165,12 @@ export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, o
                   disabled={saving}
                   className="min-w-[160px] flex-1 bg-[color:var(--app-card-surface-default-solid)]"
                   onChange={event => setName(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === "Escape" && !saving) {
+                      event.preventDefault();
+                      close();
+                    }
+                  }}
                 />
                 <ActionButton type="submit" size="compact" disabled={saving || !name.trim()}>Add</ActionButton>
                 <ActionButton type="button" variant="secondary" size="compact" disabled={saving} onClick={close}>Cancel</ActionButton>
