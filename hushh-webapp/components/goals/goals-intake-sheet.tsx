@@ -284,6 +284,7 @@ export function GoalsIntakeSheet({
     <Dialog open={open} onOpenChange={(next) => { if (!next) handleClose(); }}>
       <TaskDialogContent
         size="form"
+        data-one-type-scale="16-14-12"
         overlayClassName="backdrop-blur-xl bg-background/70 dark:bg-black/75"
         srDescription="Guided conversational goal planner across 10 life zones."
         showCloseButton={!saving}
@@ -365,7 +366,7 @@ export function GoalsIntakeSheet({
                         )}
                       >
                         <ZoneIcon className="size-4 shrink-0 text-muted-foreground" weight="regular" />
-                        <span className="truncate text-[13px] font-medium">{zone.label}</span>
+                        <span data-one-type-role="label" className="truncate text-one-label font-medium">{zone.label}</span>
                       </button>
                     );
                   })}
@@ -538,7 +539,7 @@ export function GoalsIntakeSheet({
               </div>
               {previewStages[0]?.steps[0] ? (
                 <div className="rounded-xl border border-[color:var(--app-accent)]/30 bg-[color:var(--app-accent-tint)]/20 px-3 py-2.5">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <p data-one-type-role="caption" className="text-one-caption font-semibold uppercase tracking-wide text-muted-foreground">
                     First step
                   </p>
                   <p className="mt-0.5 text-sm font-medium text-foreground">
@@ -548,7 +549,7 @@ export function GoalsIntakeSheet({
               ) : null}
               {previewStages.length ? (
                 <div className="space-y-2">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  <p data-one-type-role="caption" className="text-one-caption font-semibold uppercase tracking-wide text-muted-foreground">
                     Plan stages ({previewStages.length})
                   </p>
                   <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
@@ -561,7 +562,7 @@ export function GoalsIntakeSheet({
                           {stage.steps.map((step) => (
                             <li key={step.title} className="flex items-start justify-between gap-2">
                               <span>{step.title}</span>
-                              <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                              <span data-one-type-role="caption" className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-one-caption font-medium text-foreground">
                                 {step.owner === "one" ? "One" : "You"}
                               </span>
                             </li>

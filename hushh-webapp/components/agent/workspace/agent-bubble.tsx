@@ -69,6 +69,7 @@ import {
   type FilesMediaPreviewTarget,
 } from "@/components/files/files-media-preview-sheet";
 import { downloadChatAttachment, fetchChatAttachmentBytes } from "@/lib/agent/chat-attachments";
+import { incomingRequestCheckLabel } from "@/lib/agent/incoming-request-prompt";
 import { dispatchA2uiSurfaceIntent } from "@/lib/a2ui/intent-registry";
 import type { A2uiSurfaceFieldValues } from "@/lib/a2ui/agent-bridge";
 import {
@@ -649,7 +650,8 @@ export const AgentBubble = memo(function AgentBubble({
     !message.ephemeral &&
     !isStreaming &&
     visibleAssistantText.trim().length > 0;
-  const userMessageText = isUser ? message.text : "";
+  // One receives the full guarded request; the owner reads the short form.
+  const userMessageText = isUser ? incomingRequestCheckLabel(message.text) ?? message.text : "";
   const showUserActions =
     isUser &&
     !message.ephemeral &&
@@ -1134,7 +1136,7 @@ export const AgentBubble = memo(function AgentBubble({
             >
               <div {...userTouchHoldProps}>
                 {message.text ? (
-                  <span className="whitespace-pre-wrap break-words"><SecretPlaceholderText text={message.text} /></span>
+                  <span className="whitespace-pre-wrap break-words"><SecretPlaceholderText text={userMessageText} /></span>
                 ) : null}
                 {(message.attachments?.length || message.mediaAttachments?.length) ? (
                   <div className={cn(message.text && "mt-2")}>
@@ -1312,9 +1314,7 @@ export const AgentBubble = memo(function AgentBubble({
               <div className="flex min-w-0 flex-[1_1_12rem] items-center gap-2 text-one-body leading-[1.5] text-foreground">
                 <AlertCircle className="h-[18px] w-[18px] shrink-0 text-destructive" aria-hidden="true" />
                 <p role="status" data-testid="agent-message-error-notice" className="min-w-0 [overflow-wrap:anywhere]">
-                  {onRetry
-                    ? message.errorNotice.replace(/\s*(?:please\s+)?try again[.!]?\s*$/i, "").trim() || message.errorNotice
-                    : message.errorNotice}
+                  {message.errorNotice}
                 </p>
               </div>
               {onRetry ? (
@@ -1322,7 +1322,7 @@ export const AgentBubble = memo(function AgentBubble({
                   type="button"
                   onClick={onRetry}
                   disabled={retryDisabled}
-                  className="relative inline-flex h-7 shrink-0 items-center gap-1.5 overflow-hidden rounded-full border border-border/80 bg-background px-3 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] disabled:opacity-45"
+                  className="relative inline-flex h-7 max-sm:h-11 shrink-0 items-center gap-1.5 overflow-hidden rounded-full border border-border/80 bg-background px-3 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] disabled:opacity-45"
                   aria-label="Try again"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden />
@@ -1407,6 +1407,7 @@ export const AgentBubble = memo(function AgentBubble({
             data-testid="agent-message-user-actions"
             data-agent-user-actions="inline"
             data-hover-twin="true"
+            data-muse-block-actions={userMessageText.trim() ? "true" : undefined}
             className="mt-1 flex items-center justify-end gap-1 text-[11px] text-[rgba(0,0,0,0.46)] dark:text-zinc-500"
           >
             {userActionButtons}
@@ -1428,6 +1429,7 @@ export const AgentBubble = memo(function AgentBubble({
           // (see `hoverResponseActions`); touch keeps this row, always shown.
           data-hover-twin={hoverResponseActions ? "true" : undefined}
           data-below-cards={hasAttachedTurnCards && !isError ? "true" : undefined}
+          data-muse-block-actions={!isError && !(onReport && isAndroid()) ? "true" : undefined}
           className={cn(
             "flex items-center gap-2 text-[11px] text-[rgba(0,0,0,0.46)] dark:text-zinc-500",
             hasAttachedTurnCards ? "mt-2" : "mt-1",

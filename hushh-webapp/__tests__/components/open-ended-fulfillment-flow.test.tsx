@@ -41,8 +41,6 @@ import {
   OpenEndedAskA2uiView,
   OpenEndedOwnerFulfillmentCard,
   buildCompactActivityReceiptRecord,
-  buildOpenEndedBrowserPrompt,
-  buildOpenEndedOnePrompt,
   resolveReceiptEyebrow,
 } from "@/components/agent/open-ended-fulfillment-card";
 import { AnswerRequestCard } from "@/components/consent/answer-request-card";
@@ -51,6 +49,10 @@ import { bindFilesConnection } from "@/lib/files/connection";
 import { FilesService, type FileEntry } from "@/lib/files/service";
 import { getActiveA2uiMorphySummary } from "@/lib/a2ui/active-bridge-registry";
 import { ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
+import {
+  buildOpenEndedBrowserPrompt,
+  buildOpenEndedOnePrompt,
+} from "@/lib/agent/incoming-request-prompt";
 import { parseAgentToolResultExperience } from "@/lib/agent/agui-structured-experiences";
 import {
   decryptMarketplaceEnvelope,
@@ -1598,5 +1600,153 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     expect(view.queryByTestId("owner-unified-reply-composer")).toBeNull();
     expect(view.queryByTestId("owner-counter-offer-form")).toBeNull();
     view.unmount();
+  });
+
+  describe("Check with One does the check in one tap", () => {
+    const file = (name: string, id: string): FileEntry => ({
+      id, name, originalName: name, parent: "root", kind: "file", size: 512, received: 512,
+      receivedHash: id.repeat(64).slice(0, 64), state: "ready", revision: 1,
+    });
+    const openFiles = (names: string[]) => {
+      vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockResolvedValue(null as never);
+      vi.spyOn(FilesService, "list").mockResolvedValue({
+        entries: names.map((name, index) => file(name, String(index + 1))),
+        cursor: "",
+        chunkBytes: 4 * 1024 * 1024,
+      });
+      return bindFilesConnection({ check: () => undefined } as never, false);
+    };
+    const request = (requestId: string, question: string) => ({
+      requestId,
+      requesterUserId: "sample_uid",
+      requesterDisplayName: "Sample Person",
+      question,
+      status: "awaiting_owner_engagement" as const,
+      engagementMode: "owner_deferred" as const,
+      formatPreference: "either" as const,
+      offeredAmountCents: 0,
+      remindMonthly: false,
+      periodStart: null,
+      periodEnd: null,
+      resolutionMode: null,
+      resolutionSkippedReason: null,
+      proposedScopes: [],
+    });
+    const inspect = (question: string, institution = "Your records") =>
+      inspectLocalVaultStatements({
+        userId: "manish_uid",
+        vaultKey: "test-vault-key",
+        vaultOwnerToken: "test-vault-owner-token",
+        institution,
+        question,
+      });
+
+    it("never offers a camera snapshot or unrelated file for a request", async () => {
+      const release = openFiles([
+        "one-camera-1797111660365.jpeg",
+        "IMG_2041.jpg",
+        "Screenshot 2026-12-01.png",
+        "taxi-receipt.pdf",
+        "statement.pdf",
+      ]);
+      try {
+        for (const question of [
+          "Please share your portfolio",
+          "Please share your 2026 portfolio",
+          "Send me a photo of your tax file",
+          "你的投资组合",
+        ]) {
+          const result = await inspect(question);
+          expect(result.status, question).toBe("not_in_vault");
+          expect(result.candidates, question).toEqual([]);
+          expect(result.savedFiles).toHaveLength(5);
+        }
+      } finally {
+        release();
+      }
+    });
+
+    it("still offers a file that names the subject or the institution", async () => {
+      const release = openFiles(["one-camera-1797111660365.jpeg", "MyPortfolio2026.pdf", "schwab-oct.pdf", "2025 W-2.pdf"]);
+      try {
+        expect((await inspect("Please share your portfolios")).candidates.map((c) => c.fileName)).toEqual([
+          "MyPortfolio2026.pdf",
+        ]);
+        expect((await inspect("Can you send your W2?")).candidates.map((c) => c.fileName)).toEqual(["2025 W-2.pdf"]);
+        expect((await inspect("For our review", "Charles Schwab")).candidates.map((c) => c.fileName)).toEqual([
+          "schwab-oct.pdf",
+        ]);
+      } finally {
+        release();
+      }
+    });
+
+    it.each([
+      ["only a camera snapshot is saved", "one-camera-1797111660365.jpeg", "Not in Files yet"],
+      ["a matching file is saved", "portfolio.pdf", "Found in Files"],
+    ])("starts One on the first tap when %s", async (_case, name, badge) => {
+      const release = openFiles([name]);
+      const id = `one-tap-${name}`;
+      const engage = vi.spyOn(AnswerRequestService, "engage").mockResolvedValue({
+        requestId: id, status: "awaiting_owner", institutionName: null, recipientKey: null, fulfillmentSurface: null,
+      } as never);
+      const launch = vi.fn(() => true);
+      const view = render(
+        <OpenEndedOwnerFulfillmentCard request={request(id, "Please share your portfolio")} onLaunchBrowserPrompt={launch} />,
+      );
+      try {
+        await waitFor(() => expect(view.getByText(badge)).toBeTruthy());
+        fireEvent.click(view.getByRole("button", { name: "Check with One" }));
+        await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+        expect(engage).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(view.getByTestId("owner-steered-check-btn").textContent).toBe("Check again"));
+        expect(view.queryByRole("button", { name: "Ask One" })).toBeNull();
+      } finally {
+        view.unmount();
+        release();
+      }
+    });
+
+    it("keeps offering Check with One when One could not take the message", async () => {
+      vi.spyOn(AnswerRequestService, "engage").mockResolvedValue({
+        requestId: "refused", status: "awaiting_owner", institutionName: null, recipientKey: null, fulfillmentSurface: null,
+      } as never);
+      const launch = vi.fn(() => false);
+      const view = render(
+        <OpenEndedOwnerFulfillmentCard request={request("refused", "Your portfolio?")} onLaunchBrowserPrompt={launch} />,
+      );
+      fireEvent.click(view.getByRole("button", { name: "Check with One" }));
+      await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+      expect(view.getByTestId("owner-steered-check-btn").textContent).toBe("Check with One");
+      view.unmount();
+    });
+
+    it("refuses to seal another saved file when the reviewed one is missing", async () => {
+      const release = openFiles(["portfolio.pdf"]);
+      const read = vi.spyOn(FilesService, "readBytes");
+      const key = await ensureMarketplaceRecipientKey("sample_uid");
+      const view = render(
+        <OpenEndedOwnerFulfillmentCard
+          request={{
+            ...request("staged", "Please share your portfolio"),
+            status: "awaiting_owner",
+            recipientKey: key,
+            vaultBlobRef: {
+              fileId: "gone", fileName: "reviewed.pdf", sha256: "f".repeat(64), bytes: 512,
+              institution: "Your records", scopeLabel: "Shared Records",
+            },
+          }}
+        />,
+      );
+      try {
+        await waitFor(() => expect(FilesService.list).toHaveBeenCalled());
+        fireEvent.click(await view.findByRole("button", { name: /^(Share for free|Share free|Share file|Send file)/i }));
+        await waitFor(() => expect(view.getByText(/Select or attach a verified file/)).toBeTruthy());
+        expect(read).not.toHaveBeenCalled();
+      } finally {
+        view.unmount();
+        release();
+      }
+    });
   });
 });

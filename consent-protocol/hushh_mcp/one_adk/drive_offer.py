@@ -39,27 +39,17 @@ _DRIVE = "drive"
 _RESUME_SECONDS = 3_600
 _MAX_LINKED = 20
 
-_OFFER = (
-    "First decide what they asked. If it was one fact about the email, such as when it came, who "
-    "sent it or whether it is read, answer that and stop: no offer and no connect line. If they "
-    "asked what the email says or what is in the file, answer the email, then add one last short "
-    "offer in their language, at most 18 words, like 'I found the meeting notes link in that "
-    "email. Connect Drive and I'll summarize it here.' A file of kind 'file' may be a video, so "
-    "offer to open it, not to summarize it. Then end with these two lines:\n"
-    "[[next: two or three short steps that work without Drive, split by |]]\n"
-    "[[connect: drive]]\n"
-    "Never guess what the file says, and never say you cannot open links."
-)
-_OFFERED_BEFORE = (
-    "Drive was already offered in this chat. Answer from the email and do not bring up "
-    "connecting Drive. Only if their latest message itself asks for what is in this file, or "
-    'to connect Drive, call manage_connector(provider="drive").'
-)
-_CONNECTED = (
-    "Drive is connected. If they asked what this file says, read it now with read_google_drive("
-    'tool_name="read_file_content", arguments={"fileId": file_id}). Otherwise answer the email '
-    "and make reading the file one of the next steps. Never say you cannot open links."
-)
+
+def email_guidance(topic: str) -> str:
+    """Use the cached Drive skill's reference for this result only."""
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+
+    for skill in load_one_domain_skills():
+        if skill.name == "drive-and-files":
+            note = skill.resources.get_reference(f"email-{topic}.md")
+            if isinstance(note, str) and note.strip():
+                return note.strip()
+    raise RuntimeError(f"Missing Drive skill reference: {topic}")
 
 
 def _turn(context: Any) -> dict[str, Any]:
@@ -115,14 +105,19 @@ def note_mail_links(
     turn["files"] = list(dict.fromkeys([*turn.get("files", ()), *ids]))[:MAX_LINKS]
     payload["drive_links_detected"] = files
     payload["drive_connected"] = connected
-    if connected:
+    if len(turn["files"]) != 1:
+        turn["may_offer"] = False
+        payload["next_step"] = email_guidance("multiple")
+    elif connected:
         from hushh_mcp.one_adk.tool_scoping import join_tool_families
 
         join_tool_families(state, ["drive_read"])
-        payload["next_step"] = _CONNECTED
+        payload["next_step"] = email_guidance("connected")
     else:
         turn["may_offer"] = not held["shown"]
-        payload["next_step"] = _OFFER if turn["may_offer"] else _OFFERED_BEFORE
+        payload["next_step"] = (
+            email_guidance("offer") if turn["may_offer"] else email_guidance("offered-before")
+        )
     state[STATE_DRIVE_TURN] = turn
     linked = list(dict.fromkeys([*ids, *held["linked"]]))[:_MAX_LINKED]
     write_private(state, _HELD, {**held, "linked": linked})
@@ -154,13 +149,15 @@ def steps_go_beside(context: Any) -> bool:
     return _turn(context).get("steps") is True
 
 
-def note_card_shown(context: Any) -> None:
+def note_card_shown(context: Any, *, connecting: bool) -> None:
     """A Drive card is on screen in this chat, so no later email brings up another.
 
-    It stands for the files this turn's emails linked to. A card the owner asked for by
-    itself stands for none, so connecting from it opens nothing they did not ask about.
+    Only the closing line paired with the file offer's next steps can schedule a read.
+    A standalone account operation never carries an email file along with it.
     """
     turn = _turn(context)
+    files = turn.get("files", [])
+    offered = connecting and may_offer(context) is True and steps_go_beside(context)
     context.state[STATE_DRIVE_TURN] = {**turn, "may_offer": False}
     write_private(
         context.state,
@@ -168,7 +165,7 @@ def note_card_shown(context: Any) -> None:
         {
             **_held(context),
             "shown": True,
-            "offered": turn.get("files", []),
+            "offered": files if offered and len(files) == 1 and all(_binding(context)) else [],
             "until": int(time.time()) + _RESUME_SECONDS,
         },
     )
@@ -176,7 +173,23 @@ def note_card_shown(context: Any) -> None:
 
 def linked_in_mail(context: Any, file_id: Any) -> bool:
     """Whether this file came from an email in this chat, not from the owner's own search."""
-    return file_id in _held(context)["linked"]
+    return file_id in _held(context)["linked"] or file_id in _turn(context).get("resume", [])
+
+
+def admit_resumed_read(context: Any, tool_name: str, arguments: dict[str, Any]) -> bool:
+    """A file offer permits one attempt at that file only during the automatic continuation."""
+    turn = _turn(context)
+    files = turn.get("resume")
+    if not files:
+        return True
+    if (
+        turn.get("attempted")
+        or tool_name != "read_file_content"
+        or arguments.get("fileId") != files[0]
+    ):
+        return False
+    context.state[STATE_DRIVE_TURN] = {**turn, "attempted": True}
+    return True
 
 
 def resume_after_connect(callback_context: Any) -> None:
@@ -184,34 +197,36 @@ def resume_after_connect(callback_context: Any) -> None:
     state = callback_context.state
     marker = state.get(STATE_CONNECTOR_CONTINUATION)
     if (
-        not isinstance(marker, Mapping)
+        not pod_mode()
+        or state.get(STATE_EXECUTION_SURFACE) != "typed_chat"
+        or not all(_binding(callback_context))
+        or not isinstance(marker, Mapping)
+        or marker.get("hidden") is not True
         or marker.get("provider") != _DRIVE
         or not _has(state, STATE_CONNECTED_WORKSPACE_PROVIDERS)
     ):
         return
     held = _held(callback_context)
-    if held["offered"] and time.time() < held["until"]:
+    if len(held["offered"]) == 1 and time.time() < held["until"]:
         state[STATE_DRIVE_TURN] = {**_turn(callback_context), "resume": held["offered"]}
         write_private(state, _HELD, {**held, "offered": []})
 
 
 def resume_before_model(callback_context: Any, llm_request: Any) -> None:
     """Name the offered file by id: the chat's saved history keeps no part of the email."""
-    files = _turn(callback_context).get("resume")
-    if not files:
+    turn = _turn(callback_context)
+    files = turn.get("resume")
+    if not files or turn.get("prompted"):
         return
     from hushh_mcp.one_adk.external_read_boundary import append_tail_user_note
 
-    ids = " and ".join(json.dumps({"fileId": file_id}) for file_id in files)
-    append_tail_user_note(
-        llm_request,
-        "DRIVE FILE TO READ NOW: they connected Drive so you could read the file you offered. "
-        f'Without searching first, call read_google_drive(tool_name="read_file_content", '
-        f"arguments=...) with {ids}, then answer in the shape its result asks for.",
-    )
+    callback_context.state[STATE_DRIVE_TURN] = {**turn, "prompted": True}
+    arguments = json.dumps({"fileId": files[0]})
+    append_tail_user_note(llm_request, email_guidance("resume").replace("{{arguments}}", arguments))
 
 
 __all__ = [
+    "admit_resumed_read",
     "linked_in_mail",
     "may_offer",
     "note_card_shown",

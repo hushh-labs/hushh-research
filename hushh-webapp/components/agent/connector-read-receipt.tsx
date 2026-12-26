@@ -308,7 +308,7 @@ function ConnectorCardShell({
   return (
     <section
       aria-label={ariaLabel}
-      className="w-full min-w-0 max-w-[32rem] overflow-hidden rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] p-4 text-sm"
+      className="w-full min-w-0 max-w-[32rem] overflow-hidden rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)] p-4 text-sm"
       data-testid={testId}
     >
       <div className="flex min-w-0 flex-col gap-3">
@@ -598,7 +598,7 @@ function GoogleConnectorSetupCard({
         aria-label={`${label} connection`}
         data-testid="workspace-connector-setup"
         data-connector-state="signing_in"
-        className="w-full min-w-0 rounded-[16px] bg-foreground/[0.035] p-3.5 text-sm dark:bg-white/[0.045]"
+        className="w-full min-w-0 max-w-[32rem] rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)] p-4 text-sm"
       >
         <div className="flex flex-col items-center justify-center gap-2.5 text-center">
           <div className="flex items-center gap-2">
@@ -1211,7 +1211,7 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
         aria-label="Gmail connection"
         data-testid="workspace-connector-setup"
         data-connector-state="signing_in"
-        className="w-full min-w-0 rounded-[16px] bg-foreground/[0.035] p-3.5 text-sm dark:bg-white/[0.045]"
+        className="w-full min-w-0 max-w-[32rem] rounded-[6px_18px_18px_18px] bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)] p-4 text-sm"
       >
         <div className="flex flex-col items-center justify-center gap-2.5 text-center">
           <div className="flex items-center gap-2">

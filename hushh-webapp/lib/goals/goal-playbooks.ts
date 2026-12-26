@@ -1,4 +1,4 @@
-import type { Goal, GoalMode, GoalStage, GoalZoneId } from "./goal-model";
+import { sameGoalTitle, type Goal, type GoalMode, type GoalStage, type GoalZoneId } from "./goal-model";
 
 export type ClientPlaybookQuestion = {
   slot: string;
@@ -457,11 +457,10 @@ export function getGoalZone(zoneId: GoalZoneId | null | undefined): ClientGoalZo
 }
 
 export function detectDuplicateActiveGoal(title: string, goals: readonly Goal[]): Goal | null {
-  const normalized = title.trim().toLowerCase();
-  if (!normalized) return null;
+  if (!title.trim()) return null;
   for (const goal of goals) {
     if (goal.status !== "active") continue;
-    if (goal.title.trim().toLowerCase() === normalized) return goal;
+    if (sameGoalTitle(goal.title, title)) return goal;
   }
   return null;
 }

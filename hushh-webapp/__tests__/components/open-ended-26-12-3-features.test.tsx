@@ -3,12 +3,14 @@
 import "fake-indexeddb/auto";
 
 import {
-  buildOpenEndedBrowserPrompt,
-  buildOpenEndedOnePrompt,
 } from "@/components/agent/open-ended-fulfillment-card";
 import { describe, expect, it, vi } from "vitest";
 import { bindFilesConnection } from "@/lib/files/connection";
 import { FilesService, type FileEntry } from "@/lib/files/service";
+import {
+  buildOpenEndedBrowserPrompt,
+  buildOpenEndedOnePrompt,
+} from "@/lib/agent/incoming-request-prompt";
 import {
   consumePendingChatLaunch,
   queuePendingChatLaunch,
@@ -101,13 +103,15 @@ describe("26.12.3 Check with One recursive vault/wiki scan, unified reply & laun
       expect(result.status).toBe("ready_in_vault");
       expect(result.foldersScanned).toBe(3);
       expect(result.wikiPagesScanned).toBe(1);
-      expect(result.candidates.map((c) => c.fileName)).toEqual([
+      // Every folder is scanned, but only files about the request are offered.
+      expect(result.candidates.map((c) => c.fileName)).toEqual(["tokyo-trip-plan.md"]);
+      expect(result.savedFiles?.map((c) => c.fileName)).toEqual([
         "tokyo-trip-plan.md",
         "ana-flight-booking.pdf",
       ]);
       expect(result.candidates[0]?.origin).toBe("personal_wiki");
       expect(result.candidates[0]?.scopeLabel).toBe("Personal Wiki Note");
-      expect(result.candidates[1]?.folderPath).toBe("Travel");
+      expect(result.savedFiles?.[1]?.folderPath).toBe("Travel");
       expect(listSpy).toHaveBeenCalledTimes(3);
     } finally {
       releaseConn();

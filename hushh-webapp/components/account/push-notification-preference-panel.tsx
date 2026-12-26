@@ -7,7 +7,6 @@ import { IosPwaPushInstallSheet } from "@/components/feed/ios-pwa-push-install-s
 import { PROFILE_ICONS } from "@/components/icons/profile-icons";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/hooks/use-auth";
-import { detectLocalIanaTimeZone } from "@/lib/services/lifecycle-email-preference-service";
 import {
   PushNotificationPreferenceService,
   type PushNotificationPreference,
@@ -16,36 +15,18 @@ import {
 import { Button } from "@hushh/morphy/ui/button";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 
-const DEFAULT_LOCAL_PREF: PushNotificationPreference = {
-  messagesAndRequestsEnabled: true,
-  agentActivityEnabled: true,
-  dailyBriefEnabled: false,
-  nudgesAndUnfinishedWorkEnabled: false,
-  proactiveOptInAt: null,
-  quietHoursEnabled: true,
-  quietHoursStart: 22,
-  quietHoursEnd: 8,
-  timeZone: detectLocalIanaTimeZone() ?? "America/Los_Angeles",
-  timeZoneSource: "auto_detected",
-  mutedSubagents: [],
-  revision: 0,
-  registeredDeviceCount: 0,
-  registeredPlatforms: [],
-  dailySlotLimit: 6,
-  collapseTrayEnabled: true,
-};
-
 export function PushNotificationPreferencePanel() {
   const { userId } = useAuth();
+  return userId ? <OwnerPushPreferences key={userId} userId={userId} /> : null;
+}
+
+function OwnerPushPreferences({ userId }: { userId: string }) {
   const pushPrompt = useFeedPushPrompt("settings");
   const [pref, setPref] = useState<PushNotificationPreference | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const mountedRef = useRef(true);
-  const prefRef = useRef<PushNotificationPreference | null>(null);
-
-  useEffect(() => {
-    prefRef.current = pref;
-  }, [pref]);
+  const confirmedRef = useRef<PushNotificationPreference | null>(null);
+  const pending = useRef<PushNotificationPreferencePatch[]>([]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -55,7 +36,6 @@ export function PushNotificationPreferencePanel() {
   }, []);
 
   const loadPreferences = useCallback(async () => {
-    if (!userId) return;
     setLoadFailed(false);
     try {
       const data = await PushNotificationPreferenceService.read(
@@ -63,7 +43,7 @@ export function PushNotificationPreferencePanel() {
         () => mountedRef.current,
       );
       if (mountedRef.current) {
-        prefRef.current = data;
+        confirmedRef.current = data;
         setPref(data);
       }
     } catch {
@@ -77,43 +57,34 @@ export function PushNotificationPreferencePanel() {
     void loadPreferences();
   }, [loadPreferences]);
 
-  // Frame-1 0ms optimistic spring toggle: flips immediately, persists silently,
-  // and rolls back cleanly with a single error toast only on failure.
-  const applyOptimisticPatch = useCallback(
-    async (patch: PushNotificationPreferencePatch) => {
-      if (!userId) return;
-      const previous = prefRef.current ?? DEFAULT_LOCAL_PREF;
-      const optimistic: PushNotificationPreference = {
-        ...previous,
-        ...patch,
-      };
-      prefRef.current = optimistic;
-      setPref(optimistic);
+  // Show every tap immediately. Serialize writes against the last server
+  // revision and reapply pending choices over each acknowledgement.
+  async function save(patch: PushNotificationPreferencePatch) {
+    if (!confirmedRef.current) return;
+    const queue = pending.current;
+    queue.push(patch);
+    setPref((current) => current && { ...current, ...patch });
+    if (queue.length > 1) return;
+
+    while (queue.length && mountedRef.current) {
       try {
-        const confirmed = await PushNotificationPreferenceService.update(
+        confirmedRef.current = await PushNotificationPreferenceService.update(
           userId,
           () => mountedRef.current,
-          {
-            ...patch,
-            expectedRevision: previous.revision,
-          },
+          { ...queue[0], expectedRevision: confirmedRef.current.revision },
         );
-        if (mountedRef.current) {
-          prefRef.current = confirmed;
-          setPref(confirmed);
-        }
       } catch {
         if (mountedRef.current) {
-          prefRef.current = previous;
-          setPref(previous);
           morphyToast.error("Couldn't save your notification setting.");
         }
       }
-    },
-    [userId],
-  );
+      queue.shift();
+      if (mountedRef.current) {
+        setPref(Object.assign({}, confirmedRef.current, ...queue));
+      }
+    }
+  }
 
-  const activePref = pref ?? DEFAULT_LOCAL_PREF;
   const requiresOsSettings = Boolean(
     pushPrompt &&
       (pushPrompt.permission === "denied" ||
@@ -121,29 +92,6 @@ export function PushNotificationPreferencePanel() {
         pushPrompt.alarmPermissionNeeded),
   );
   const needsOsEnable = Boolean(pushPrompt && !requiresOsSettings);
-  const allPreferencesEnabled =
-    activePref.messagesAndRequestsEnabled &&
-    activePref.agentActivityEnabled &&
-    activePref.dailyBriefEnabled &&
-    activePref.nudgesAndUnfinishedWorkEnabled;
-  const notificationsEnabled = allPreferencesEnabled && !needsOsEnable;
-
-  const handleToggle = useCallback(
-    (checked: boolean) => {
-      void applyOptimisticPatch({
-        messagesAndRequestsEnabled: checked,
-        agentActivityEnabled: checked,
-        dailyBriefEnabled: checked,
-        nudgesAndUnfinishedWorkEnabled: checked,
-        ...(checked ? { quietHoursEnabled: true } : {}),
-      });
-      if (checked && pushPrompt) {
-        void pushPrompt.enable();
-      }
-    },
-    [applyOptimisticPatch, pushPrompt],
-  );
-
   if (loadFailed) {
     return (
       <div data-testid="push-notification-preference-panel">
@@ -200,9 +148,19 @@ export function PushNotificationPreferencePanel() {
     );
   }
 
-  const description = notificationsEnabled
-    ? "Messages, updates, daily briefs, and reminders."
-    : "Paused. Emergency SOS alerts always deliver.";
+  if (!pref) return null;
+
+  const notificationsEnabled =
+    (pref.messagesAndRequestsEnabled || pref.agentActivityEnabled) && !needsOsEnable;
+  const description = pushPrompt
+    ? "Enable notifications on this device."
+    : pref.messagesAndRequestsEnabled
+      ? pref.agentActivityEnabled
+        ? "Messages, requests, and One updates."
+        : "Messages and requests only."
+      : pref.agentActivityEnabled
+        ? "One updates only."
+        : "Messages and updates off. Emergency SOS alerts always deliver.";
 
   return (
     <div data-testid="push-notification-preference-panel">
@@ -217,7 +175,43 @@ export function PushNotificationPreferencePanel() {
             size="ios"
             aria-label="Push notifications"
             checked={notificationsEnabled}
-            onCheckedChange={handleToggle}
+            onCheckedChange={(checked) => {
+              void save({
+                messagesAndRequestsEnabled: checked,
+                agentActivityEnabled: checked,
+              });
+              if (checked && pushPrompt) void pushPrompt.enable();
+            }}
+          />
+        }
+      />
+      <SettingsRow
+        icon={PROFILE_ICONS.guide}
+        iconTone="capability"
+        title="Daily briefs"
+        description="A daily summary from One."
+        trailing={
+          <Switch
+            size="ios"
+            aria-label="Daily briefs"
+            checked={pref.dailyBriefEnabled}
+            onCheckedChange={(checked) => void save({ dailyBriefEnabled: checked })}
+          />
+        }
+      />
+      <SettingsRow
+        icon={PROFILE_ICONS.bell}
+        iconTone="capability"
+        title="Return reminders"
+        description="Nudges to revisit unfinished work."
+        trailing={
+          <Switch
+            size="ios"
+            aria-label="Return reminders"
+            checked={pref.nudgesAndUnfinishedWorkEnabled}
+            onCheckedChange={(checked) =>
+              void save({ nudgesAndUnfinishedWorkEnabled: checked })
+            }
           />
         }
       />

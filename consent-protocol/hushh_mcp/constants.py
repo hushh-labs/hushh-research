@@ -445,8 +445,8 @@ DEFAULT_TRUST_LINK_EXPIRY_MS = 1000 * 60 * 60 * 24 * 30  # 30 days
 # releases at all times; a roll-forward replaces the oldest, never adds a third.
 # Every text manifest, the memory chain included, names `gemini-default`; only
 # the Live head pins a model directly, and that pin stays explicit in its manifest.
-# Owner decision 2026-11-14: roll managed text fleet default to Gemini 4 Hydrogen on global.
-FLEET_TEXT_MODEL_DEFAULT = "gemini-4-hydrogen"
+# Keep the fallback aligned with the packaged managed text profiles.
+FLEET_TEXT_MODEL_DEFAULT = "gemini-helium"
 
 
 def fleet_text_model_from_env(overrides: "Mapping[str, str] | None" = None) -> str:

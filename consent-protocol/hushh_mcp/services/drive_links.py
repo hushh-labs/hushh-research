@@ -39,6 +39,9 @@ def drive_file(url: Any) -> tuple[str, str] | None:
         return None
     if parts.scheme != "https" or "@" in parts.netloc or port not in {None, 443}:
         return None
+    query = parse_qs(parts.query, keep_blank_values=True)
+    if any(key.casefold() == "resourcekey" for key in query):
+        return None
     if parts.hostname == "docs.google.com":
         found = _DOCS_PATH.fullmatch(parts.path)
         return (_KINDS[found.group(1)], found.group(2)) if found else None
@@ -46,7 +49,7 @@ def drive_file(url: Any) -> tuple[str, str] | None:
         return None
     if found := _FILE_PATH.fullmatch(parts.path):
         return "file", found.group(1)
-    named = parse_qs(parts.query).get("id", []) if _OPEN_PATH.fullmatch(parts.path) else []
+    named = query.get("id", []) if _OPEN_PATH.fullmatch(parts.path) else []
     return ("file", named[0]) if len(named) == 1 and _ONE_ID.match(named[0]) else None
 
 

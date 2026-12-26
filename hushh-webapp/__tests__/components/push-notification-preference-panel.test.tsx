@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PushNotificationPreferencePanel } from "@/components/account/push-notification-preference-panel";
 
@@ -67,8 +67,8 @@ vi.mock("@hushh/morphy/ui/button", () => ({
 const BASE_PREF = {
   messagesAndRequestsEnabled: true,
   agentActivityEnabled: true,
-  dailyBriefEnabled: true,
-  nudgesAndUnfinishedWorkEnabled: true,
+  dailyBriefEnabled: false,
+  nudgesAndUnfinishedWorkEnabled: false,
   quietHoursEnabled: true,
   quietHoursStart: 22,
   quietHoursEnd: 8,
@@ -102,53 +102,86 @@ describe("PushNotificationPreferencePanel", () => {
     cleanup();
   });
 
-  it("renders exactly one unified Push notifications switch and flips all categories optimistically on Frame 1", async () => {
-    let resolveUpdate: ((val: typeof BASE_PREF) => void) | undefined;
-    mocks.update.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveUpdate = resolve;
-        }),
-    );
-
+  it("shows migration 504 defaults and never labels live messages paused", async () => {
     render(<PushNotificationPreferencePanel />);
+    expect(await screen.findByRole("switch", { name: "Push notifications" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Daily briefs" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Return reminders" })).not.toBeChecked();
+    expect(screen.queryByText(/paused/i)).toBeNull();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
 
-    const pushSwitch = await screen.findByRole("switch", { name: "Push notifications" });
-    expect(screen.getAllByRole("switch")).toHaveLength(1);
-    expect(screen.getAllByTestId("settings-row")).toHaveLength(1);
-    expect(pushSwitch).toBeChecked();
+  it("reports delivery when messages alone are enabled", async () => {
+    mocks.read.mockResolvedValueOnce({ ...BASE_PREF, agentActivityEnabled: false });
+    render(<PushNotificationPreferencePanel />);
+    expect(await screen.findByRole("switch", { name: "Push notifications" })).toBeChecked();
+    expect(screen.getByText("Messages and requests only.")).toBeInTheDocument();
+  });
 
-    // Frame-1 0ms optimistic flip while PATCH is still in-flight (never disabled)
-    fireEvent.click(pushSwitch);
-    expect(pushSwitch).not.toBeChecked();
-    expect(pushSwitch).not.toBeDisabled();
-    expect(screen.queryByText(/Saving/i)).toBeNull();
-
-    resolveUpdate?.({
+  it("keeps the last tap visible and saves it with the confirmed revision", async () => {
+    let finish!: (value: typeof BASE_PREF) => void;
+    mocks.update.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    mocks.update.mockResolvedValueOnce({ ...BASE_PREF, revision: 3 });
+    render(<PushNotificationPreferencePanel />);
+    const toggle = await screen.findByRole("switch", { name: "Push notifications" });
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(toggle).not.toBeDisabled();
+    expect(mocks.update.mock.calls[0]![2]).toEqual({
+      messagesAndRequestsEnabled: false,
+      agentActivityEnabled: false,
+      expectedRevision: 1,
+    });
+    fireEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+    await act(async () => finish({
       ...BASE_PREF,
       messagesAndRequestsEnabled: false,
       agentActivityEnabled: false,
-      dailyBriefEnabled: false,
-      nudgesAndUnfinishedWorkEnabled: false,
       revision: 2,
+    }));
+    expect(toggle).toBeChecked();
+    expect(mocks.update.mock.calls[1]![2]).toEqual({
+      messagesAndRequestsEnabled: true,
+      agentActivityEnabled: true,
+      expectedRevision: 2,
     });
-    await waitFor(() =>
-      expect(mocks.update).toHaveBeenCalledWith(
-        "owner-push-ui-1",
-        expect.any(Function),
-        expect.objectContaining({
-          messagesAndRequestsEnabled: false,
-          agentActivityEnabled: false,
-          dailyBriefEnabled: false,
-          nudgesAndUnfinishedWorkEnabled: false,
-          expectedRevision: 1,
-        }),
-      ),
-    );
     expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
-  it("enables all categories and triggers OS permission prompt in one tap when notifications are not yet allowed", async () => {
+  it("rolls back a failed save without losing a later independent choice", async () => {
+    let fail!: (error: Error) => void;
+    mocks.update.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    mocks.update.mockResolvedValueOnce({ ...BASE_PREF, dailyBriefEnabled: true, revision: 2 });
+    render(<PushNotificationPreferencePanel />);
+    const push = await screen.findByRole("switch", { name: "Push notifications" });
+    const briefs = screen.getByRole("switch", { name: "Daily briefs" });
+    fireEvent.click(push);
+    fireEvent.click(briefs);
+    expect(push).not.toBeChecked();
+    expect(briefs).toBeChecked();
+    await act(async () => fail(new Error("network_down")));
+    expect(push).toBeChecked();
+    expect(briefs).toBeChecked();
+    expect(mocks.update.mock.calls[1]![2]).toEqual({ dailyBriefEnabled: true, expectedRevision: 1 });
+    expect(mocks.toastError).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["Daily briefs", "dailyBriefEnabled"],
+    ["Return reminders", "nudgesAndUnfinishedWorkEnabled"],
+  ])("changes only the explicit %s choice", async (label, field) => {
+    mocks.update.mockResolvedValueOnce({ ...BASE_PREF, [field]: true, revision: 2 });
+    render(<PushNotificationPreferencePanel />);
+    const toggle = await screen.findByRole("switch", { name: label });
+    await act(async () => { fireEvent.click(toggle); });
+    expect(toggle).toBeChecked();
+    expect(mocks.update.mock.calls[0]![2]).toEqual({ [field]: true, expectedRevision: 1 });
+    expect(mocks.enable).not.toHaveBeenCalled();
+  });
+
+  it("requests device permission without opting into proactive alerts or quiet hours", async () => {
     mocks.pushPrompt = {
       permission: "default",
       quietNative: false,
@@ -159,38 +192,17 @@ describe("PushNotificationPreferencePanel", () => {
       message: "Notifications are off.",
       actionLabel: "Turn on",
     };
-    mocks.read.mockResolvedValueOnce({
-      ...BASE_PREF,
-      dailyBriefEnabled: false,
-      nudgesAndUnfinishedWorkEnabled: false,
-    });
-    mocks.update.mockResolvedValueOnce({
-      ...BASE_PREF,
-      revision: 2,
-    });
-
+    mocks.read.mockResolvedValueOnce({ ...BASE_PREF, quietHoursEnabled: false });
+    mocks.update.mockResolvedValueOnce({ ...BASE_PREF, quietHoursEnabled: false, revision: 2 });
     render(<PushNotificationPreferencePanel />);
-
-    const pushSwitch = await screen.findByRole("switch", { name: "Push notifications" });
-    expect(screen.getAllByTestId("settings-row")).toHaveLength(1);
-    expect(pushSwitch).not.toBeChecked();
-
-    fireEvent.click(pushSwitch);
-
-    await waitFor(() =>
-      expect(mocks.update).toHaveBeenCalledWith(
-        "owner-push-ui-1",
-        expect.any(Function),
-        expect.objectContaining({
-          messagesAndRequestsEnabled: true,
-          agentActivityEnabled: true,
-          dailyBriefEnabled: true,
-          nudgesAndUnfinishedWorkEnabled: true,
-          quietHoursEnabled: true,
-          expectedRevision: 1,
-        }),
-      ),
-    );
+    const toggle = await screen.findByRole("switch", { name: "Push notifications" });
+    expect(toggle).not.toBeChecked();
+    await act(async () => { fireEvent.click(toggle); });
+    expect(mocks.update.mock.calls[0]![2]).toEqual({
+      messagesAndRequestsEnabled: true,
+      agentActivityEnabled: true,
+      expectedRevision: 1,
+    });
     expect(mocks.enable).toHaveBeenCalledTimes(1);
   });
 

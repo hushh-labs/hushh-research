@@ -262,7 +262,7 @@ function SurfaceNode({
           accent={resolveMorphySurfaceAccent(node.capabilityAccent)}
           data-a2ui-capability={node.capabilityAccent ?? "neutral"}
           className={cn(
-            "relative min-w-0 max-w-[32rem] !rounded-[6px_18px_18px_18px] !border-0 !bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] !shadow-none",
+            "relative min-w-0 max-w-[32rem] !rounded-[6px_18px_18px_18px] !border-0 !bg-[color:color-mix(in_oklab,var(--foreground)_6%,var(--background))] [--muted-foreground:color-mix(in_oklab,var(--foreground)_66%,var(--background))] [--app-section-label:var(--muted-foreground)] [--app-secondary-label:var(--muted-foreground)] !shadow-none",
             resolveSurfaceToneClass(node.surfaceTone),
             resolveCapabilityStripeClass(node.capabilityAccent),
           )}

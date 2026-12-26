@@ -13,10 +13,14 @@ from hushh_mcp.services.chat_push_delivery import deliver_chat_push, seal_previe
 from hushh_mcp.services.direct_message_route_cipher import DirectMessageRouteCipher
 from hushh_mcp.services.direct_messages_service import DirectMessageCipher, _opened_message_content
 
+_FORWARDED_MESSAGE_PREFIX = "hushh-forwarded:v1\n"
+
 
 def _notification_preview_text(raw_content: str) -> str:
     """Decode stored direct-message envelopes into human-readable push text."""
     body, attachment = _opened_message_content(raw_content)
+    if body.startswith(_FORWARDED_MESSAGE_PREFIX):
+        body = body[len(_FORWARDED_MESSAGE_PREFIX) :]
     if body.strip():
         return body[:160]
     if attachment:

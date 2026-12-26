@@ -251,10 +251,9 @@ async def native_chat_frames(
                     final_answer_id = None
                     last_visible_answer_id = None
                 if event.error_code or event.error_message:
-                    logger.warning(
-                        "one.native_stream_event_error code=%s",
-                        str(event.error_code or "unknown")[:64],
-                    )
+                    # Correlate the terminal step to the Edge request without logging
+                    # arbitrary provider-controlled error codes or message text.
+                    pod_phase("native_step_failed", opened)
                     yield _failed(_step_failure_code(event))
                     return
                 if announce_start and not started:

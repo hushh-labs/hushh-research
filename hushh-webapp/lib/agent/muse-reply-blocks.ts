@@ -6,7 +6,8 @@ export type MuseReplyBlock = {
   wide: boolean;
 };
 
-const FENCE_RE = /^\s*(`{3,}|~{3,})/;
+const FENCE_RE = /^\s*(`{3,}|~{3,})(.*)$/;
+const LINK_DEFINITION_RE = /^ {0,3}\[[^\]\n]+\]:\s*\S/m;
 const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)])\s+/;
 const HEADING_RE = /^\s*#{1,6}\s+/;
 const TABLE_SEPARATOR_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
@@ -46,56 +47,43 @@ function isWideBlock(block: string): boolean {
 }
 
 /**
- * Splits a settled markdown reply into discrete Muse-style message blocks
- * while keeping fenced code blocks, tables, headings, and colon lead-ins
- * attached to their following lists.
+ * Splits a reply into message blocks without changing what the markdown means.
+ * A list stays whole across blank lines, a heading keeps what follows it, a
+ * colon lead-in keeps its list, and a reply that defines links or footnotes is never split.
  */
 export function splitAssistantReplyBlocks(markdown: string): MuseReplyBlock[] {
   const normalized = markdown.replace(/\r\n?/g, "\n").trim();
   if (!normalized) return [];
 
-  const rawChunks: string[] = [];
-  const current: string[] = [];
-  let activeFence: string | null = null;
-
+  const chunks: string[] = [];
+  let current: string[] = [];
+  let fence: string | null = null;
+  const flush = () => {
+    if (current.length > 0) chunks.push(current.join("\n").trimEnd());
+    current = [];
+  };
   for (const line of normalized.split("\n")) {
-    const fenceMatch = line.match(FENCE_RE);
-    if (fenceMatch) {
-      const marker = fenceMatch[1]![0]!;
-      if (!activeFence) {
-        activeFence = marker;
-      } else if (activeFence === marker) {
-        activeFence = null;
-      }
-      current.push(line);
-      continue;
+    const match = line.match(FENCE_RE);
+    if (match) {
+      const marker = match[1]!;
+      if (!fence) fence = marker;
+      else if (marker[0] === fence[0] && marker.length >= fence.length && !match[2]!.trim()) fence = null;
     }
-
-    if (!activeFence && line.trim() === "") {
-      if (current.length > 0) {
-        rawChunks.push(current.join("\n").trim());
-        current.length = 0;
-      }
-      continue;
-    }
-
-    current.push(line);
+    if (!fence && line.trim() === "") flush();
+    else current.push(line);
   }
-
-  if (current.length > 0) {
-    rawChunks.push(current.join("\n").trim());
-  }
+  flush();
 
   const merged: string[] = [];
-  for (let i = 0; i < rawChunks.length; i += 1) {
-    const chunk = rawChunks[i]!;
-    const next = rawChunks[i + 1];
-    if (next && (isHeadingOnlyBlock(chunk) || (isLeadInParagraph(chunk) && isListBlock(next)))) {
-      merged.push(`${chunk}\n\n${next}`);
-      i += 1;
-      continue;
-    }
-    merged.push(chunk);
+  let inList = false;
+  let lead: "heading" | "colon" | null = null;
+  for (const chunk of LINK_DEFINITION_RE.test(normalized) ? [normalized] : chunks) {
+    const list = isListBlock(chunk);
+    const attached: boolean = lead === "heading" || (lead === "colon" && list) || (inList && (list || /^\s/.test(chunk)));
+    if (attached) merged[merged.length - 1] += `\n\n${chunk}`;
+    else merged.push(chunk);
+    inList = list || (attached && inList);
+    lead = isHeadingOnlyBlock(chunk) ? "heading" : isLeadInParagraph(chunk) ? "colon" : null;
   }
 
   return merged.map((blockMarkdown, index) => ({

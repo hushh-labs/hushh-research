@@ -26,12 +26,7 @@ import {
 } from "@/lib/agent/drive-batch-progress";
 import { driveOwnerCompileKey, type DriveOwnerCompileWindow } from "@/lib/agent/connector-read-receipt";
 import type { AgentChatToolEvent, AgentSource } from "@/lib/services/agent-chat-client";
-import type { A2uiSurface, A2uiSurfaces } from "@/lib/a2ui/surface-store";
-import {
-  MuseConnectorAppsCard,
-  museConnectorCopyFor,
-  type MuseConnectorAppRow,
-} from "@/components/agent/workspace/muse-connector-apps-card";
+import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
 import { ConnectorBrandMark, connectorBrandFor, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { Activity, AccountProfileIcon, ConnectedSystemsAgentIcon, ConsentAgentIcon, FinanceAgentIcon, Globe, LocationAgentIcon, MemoryAgentIcon, WalletAgentIcon } from "@/components/icons";
@@ -756,90 +751,6 @@ export function AgentTurnStreamPanel({
     isStreaming && !textSettled &&
     combinedProgressItems.length === 0 &&
     hasResponseText;
-
-  // Group 2+ connector cards in the same turn into one compact Muse
-  // "Connect your apps" bubble instead of stacking large white cards.
-  const connectorGroupRows: MuseConnectorAppRow[] = [];
-  const groupedNativeSurfaceIds = new Set<string>();
-  const groupedExperienceIds = new Set<string>();
-
-  const extractA2uiConnectorRow = (
-    surfaceId: string,
-    surface: A2uiSurface,
-  ): MuseConnectorAppRow | null => {
-    const kind = typeof surface.dataModel?.surfaceKind === "string"
-      ? surface.dataModel.surfaceKind
-      : "";
-    if (kind !== "connector_status") return null;
-    const provider = normalizeProvider(surface.dataModel?.provider);
-    if (!provider) return null;
-    const rawTitle = typeof surface.dataModel?.title === "string" ? surface.dataModel.title : undefined;
-    const copy = museConnectorCopyFor(provider, rawTitle);
-    const statusRaw = typeof surface.dataModel?.status === "string"
-      ? surface.dataModel.status.trim().toLowerCase()
-      : "";
-    const connected = statusRaw === "connected";
-    const intent = `connector.connect:${provider}`;
-    return {
-      id: `surface:${surfaceId}`,
-      provider,
-      title: copy.title,
-      detail: copy.detail,
-      connected,
-      onActivate: () => {
-        if (!isStreaming && !isError) {
-          return onA2uiSurfaceAction?.(surfaceId, intent, {
-            fieldValues: {},
-            secretRefsPresent: [],
-          });
-        }
-      },
-    };
-  };
-
-  for (const [id, surface] of dedupedNativeSurfaces) {
-    const row = extractA2uiConnectorRow(id, surface);
-    if (row) {
-      connectorGroupRows.push(row);
-      groupedNativeSurfaceIds.add(id);
-    }
-  }
-  for (const { id, experience } of experienceItems) {
-    if (experience.type === "one.a2ui_surface.v1") {
-      const row = extractA2uiConnectorRow(experience.surfaceId, experience.surface);
-      if (row) {
-        connectorGroupRows.push(row);
-        groupedExperienceIds.add(id);
-      }
-    } else if (experience.type === "one.workspace_connector_setup.v1") {
-      const provider = normalizeProvider(experience.provider);
-      if (provider) {
-        const copy = museConnectorCopyFor(provider);
-        connectorGroupRows.push({
-          id: `exp:${id}`,
-          provider,
-          title: copy.title,
-          detail: copy.detail,
-          connected: false,
-          onActivate: (trigger) => {
-            if (!isStreaming && !isError) {
-              onOpenConnections?.(experience.provider, trigger);
-            }
-          },
-        });
-        groupedExperienceIds.add(id);
-      }
-    }
-  }
-
-  const useMuseConnectorGroup = connectorGroupRows.length >= 2;
-  const remainingNativeSurfaces = useMuseConnectorGroup
-    ? dedupedNativeSurfaces.filter(([id]) => !groupedNativeSurfaceIds.has(id))
-    : dedupedNativeSurfaces;
-  const remainingExperienceItems = useMuseConnectorGroup
-    ? experienceItems.filter(({ id }) => !groupedExperienceIds.has(id))
-    : experienceItems;
-
   const hasCards = experienceItems.length > 0 || dedupedNativeSurfaces.length > 0;
   const pendingIndicator = hasCards ? null : <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />;
 
@@ -870,13 +781,7 @@ export function AgentTurnStreamPanel({
       structuredContent={
         hasCards ? (
           <div className="space-y-3">
-            {useMuseConnectorGroup ? (
-              <MuseConnectorAppsCard
-                items={connectorGroupRows}
-                disabled={isStreaming || isError}
-              />
-            ) : null}
-            {remainingNativeSurfaces.map(([id, surface]) => (
+            {dedupedNativeSurfaces.map(([id, surface]) => (
               <AgentTurnSurface key={id} surfaceId={id} surface={surface}
                 allowFinanceShare={Boolean(nativeFinanceActionMessageId) && !isStreaming && !isError}
                 financeActionOfferId={nativeFinanceActionMessageId && !isStreaming && !isError
@@ -888,7 +793,7 @@ export function AgentTurnStreamPanel({
                 onBridgeReady={onA2uiBridgeReady ? (bridge) => onA2uiBridgeReady(id, bridge) : undefined}
                 portfolioConversationId={allowNativePortfolioRead && !isError ? conversationId ?? undefined : undefined} />
             ))}
-            {remainingExperienceItems.map(({ id, experience }) => {
+            {experienceItems.map(({ id, experience }) => {
               const scopedCompilation = experience.type === "one.connector_read.v1" &&
                 experience.connector === "drive" && experience.ownerCompileQuery &&
                 experience.ownerCompileWindow && driveCompilation?.sourceKey ===

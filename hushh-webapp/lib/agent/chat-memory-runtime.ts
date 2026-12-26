@@ -872,7 +872,11 @@ export function createChatMemoryRuntime(deps: {
       if (backsOff) {
         failures += 1;
         const backoffBaseMs = Math.max(deps.idleMs ?? 0, DEFAULT_CHAT_MEMORY_RETRY_BACKOFF_MS);
-        retryAt = Date.now() + Math.min(MAX_RETRY_MS, backoffBaseMs * 2 ** (failures - 1));
+        // Replaying the same incompatible payload cannot fix an old Pod.
+        // Keep the encrypted batch for an upgrade or an explicit owner retry.
+        const unsupported = error instanceof Error && error.message === "POD_MEMORY_FORMAT_UNSUPPORTED";
+        retryAt = Date.now() + (unsupported ? MAX_RETRY_MS
+          : Math.min(MAX_RETRY_MS, backoffBaseMs * 2 ** (failures - 1)));
       }
       if (current()) console.warn("[ChatMemory] rewrite_not_committed");
       reportFailedRemoval(pending.messages, error instanceof Error ? error.message : "");
